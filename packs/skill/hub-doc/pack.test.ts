@@ -90,7 +90,8 @@ test('every authenticated caller discovers hub-doc and reads references via get_
     (await memberClient.call('get_nodes', { pack: `hub-doc@${manifest.version}`, file: 'references/setup-members-and-platforms.md' })).structuredContent,
   ).skill_file?.text ?? '';
   assert.match(setupText, /circle-hub user create/);
-  assert.match(setupText, /circle-hub user invite/);
+  assert.doesNotMatch(setupText, /user invite|邀请码/, 'invitation codes are retired (decision 212)');
+  assert.match(setupText, /用新密码重新登录，再确认连接/);
   assert.match(setupText, /circle-hub token issue/);
   assert.match(setupText, /circle-hub resource add plm/);
   assert.match(setupText, /plm-oauth/);

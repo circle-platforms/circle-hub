@@ -13,7 +13,6 @@ export interface ConfigurationAuthentication {
   user_history:ConfigurationRow[];
   oauth_clients:ConfigurationRow[];
   tokens:ConfigurationRow[];
-  invitations:ConfigurationRow[];
 }
 export interface ConfigurationRecord {
   seq:string;

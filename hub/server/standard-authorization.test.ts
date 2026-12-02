@@ -1,6 +1,6 @@
 // The MCP standard authorization end to end (decision 125): the official SDK client discovers the Hub's metadata from the
-// 401, registers, is sent to the authorization page, and after the invitation step and the approval exchanges the code
-// for a token it then calls tools with. Also: a signed-in browser approves without an invitation; every refusal of the
+// 401, registers, is sent to the authorization page, and after the sign-in and the approval exchanges the code
+// for a token it then calls tools with (decision 212: the account is the one signed in). Also: every refusal of the
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
@@ -62,16 +62,20 @@ async function member(): Promise<TestUser> {
   return server.createUser(`授权成员${counter}`);
 }
 
-async function signIn(token: string): Promise<string> {
-  const page = await send('/console/login');
+/** Signs in; with `next`, as a browser the page at `next` sent to sign in, which the sign-in leads back to. */
+async function signIn(token: string, next?: string): Promise<string> {
+  const page = await send(next === undefined ? '/console/login' : `/console/login?next=${encodeURIComponent(next)}`);
   const reply = await send('/console/login', {
     method: 'POST',
     headers: { ...FORM, cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: origin() },
-    body: form({ ...testConsoleCredentials(token), csrf: csrfOf(page.body) }),
+    body: form({ ...testConsoleCredentials(token), csrf: csrfOf(page.body), ...(next === undefined ? {} : { next }) }),
   });
   assert.equal(reply.status, 303, reply.body);
+  if (next !== undefined) assert.equal(reply.headers.location, next);
   return `circle_hub_session=${valueOf(cookieOf(reply, 'circle_hub_session'))}`;
 }
+const toSignIn = (path: string): string => `/console/login?next=${encodeURIComponent(path)}`;
+const boundOf = (cookie: string): string => cookie.split('; ').find((part) => part.startsWith('circle_hub_authorize='))!;
 
 async function register(redirect = 'http://127.0.0.1:43123/callback', name = 'MacBook 上的 Circle'): Promise<string> {
   const reply = await send('/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: name, redirect_uris: [redirect], token_endpoint_auth_method: 'none' }) });
@@ -107,15 +111,16 @@ async function post(path: string, fields: Record<string, string>, cookie = ''): 
   return send(path, { method: 'POST', headers: { ...FORM, origin: origin(), ...(cookie ? { cookie } : {}) }, body: form(fields) });
 }
 
-/** Through the invitation step to the approval; the redirect to the client with its code. */
-async function approveWithInvitation(url: string, invitation: string): Promise<URL> {
+/** A browser without a session is sent to sign in, comes back to the request and approves; the redirect to the client with its code. */
+async function approveAfterSignIn(url: string, token: string): Promise<URL> {
   const { path, page, cookie } = await openPage(url);
-  assert.match(page.body, /邀请码/);
-  const verified = await post(path, { csrf: csrfOf(page.body), step: 'identity', code: invitation }, cookie);
-  assert.equal(verified.status, 303, verified.body);
-  const confirm = await send(path, { headers: { cookie } });
+  assert.equal(page.status, 303, page.body);
+  assert.equal(page.headers.location, toSignIn(path));
+  const signedIn = `${await signIn(token, path)}; ${cookie}`;
+  const confirm = await send(path, { headers: { cookie: signedIn } });
   assert.match(confirm.body, /的身份允许/);
-  const approved = await post(path, approval(confirm.body), cookie);
+  assert.doesNotMatch(confirm.body, /邀请码/);
+  const approved = await post(path, approval(confirm.body), signedIn);
   assert.equal(approved.status, 303, approved.body);
   return new URL(String(approved.headers.location));
 }
@@ -183,9 +188,8 @@ describe('the MCP standard authorization', () => {
     assert.equal((await send('/.well-known/oauth-authorization-server', { method: 'POST', body: '' })).status, 405);
   });
 
-  test('the SDK client registers, is authorized through an invitation, and calls tools with the token it got', async () => {
+  test('the SDK client registers, the browser signs in and approves, and the client calls tools with the token it got', async () => {
     const user = await member();
-    const invitation = await server.records.principals.invite(server.admin.principal, user.user.id);
     const provider = new ScriptedProvider();
     const first = new Client({ name: 'scripted-circle', version: '1.0.0' });
     await assert.rejects(first.connect(new StreamableHTTPClientTransport(new URL(server.mcpUrl), { authProvider: provider })), UnauthorizedError);
@@ -194,7 +198,7 @@ describe('the MCP standard authorization', () => {
     assert.equal(authorization.origin, origin());
     assert.equal(authorization.searchParams.get('resource'), `${origin()}/mcp`);
 
-    const redirect = await approveWithInvitation(`${authorization.pathname}${authorization.search}`, invitation.code.toLowerCase());
+    const redirect = await approveAfterSignIn(`${authorization.pathname}${authorization.search}`, user.token);
     assert.equal(`${redirect.origin}${redirect.pathname}`, provider.redirectUrl);
     assert.equal(redirect.searchParams.get('state'), 'sdk-state');
     assert.equal(redirect.searchParams.get('iss'), origin());
@@ -214,7 +218,6 @@ describe('the MCP standard authorization', () => {
     assert.equal(token.client, provider.information!.client_id);
     assert.equal(token.label, 'MacBook 上的 Circle');
     assert.notEqual(token.last_used_at, null);
-    assert.deepEqual(await server.records.principals.checkInvitation(invitation.code), { ok: false, reason: 'used' });
 
     // The code was used; presented again it is refused and the token it gave is revoked (RFC 6749 4.1.2).
     const again = await exchange({ grant_type: 'authorization_code', code, client_id: provider.information!.client_id, redirect_uri: provider.redirectUrl, code_verifier: provider.verifier });
@@ -223,7 +226,7 @@ describe('the MCP standard authorization', () => {
     assert.equal(await server.records.principals.authenticate(`Bearer ${provider.saved!.access_token}`), null);
   });
 
-  test('a browser signed in to the console approves for its own account, without an invitation', async () => {
+  test('a browser signed in to the console approves for its own account', async () => {
     const user = await member();
     const session = await signIn(user.token);
     const client = await register();
@@ -232,7 +235,7 @@ describe('the MCP standard authorization', () => {
     assert.equal(page.status, 200);
     assert.match(page.body, new RegExp(`以 <b data-evidence>${user.user.name}</b>`));
     assert.match(String(page.headers['content-security-policy']), /form-action 'self' http:\/\/127\.0\.0\.1:43123(;|$)/);
-    assert.match(page.body, /以其他账号连接/, 'a signed-in browser may still use an invitation');
+    assert.doesNotMatch(page.body, /邀请码|以其他账号连接/);
     assert.doesNotMatch(page.body, /回调地址不在这台电脑上/, 'a loopback redirect stays on this machine');
     // A redirect URI on another host is named as such before anyone approves.
     const remote = await register('https://192.0.2.30/callback', '远程服务');
@@ -289,22 +292,21 @@ describe('the MCP standard authorization', () => {
 
   test('a request belongs to the browser that opened it: another browser can neither see nor finish it', async () => {
     const victim = await member();
-    const invitation = await server.records.principals.invite(server.admin.principal, victim.user.id);
     const client = await register();
     const { challenge } = pkce();
     // Whoever opens a request holds its cookie; a browser sent a link to that request does not.
-    const { path, page, cookie } = await openPage(authorizeUrl(client, challenge));
-    const elsewhere = await send(path);
-    assert.equal(elsewhere.status, 410);
-    assert.ok(!elsewhere.body.includes('MacBook') && !elsewhere.body.includes(client), 'nothing of the request is shown to another browser');
-    const typed = await post(path, { csrf: csrfOf(page.body), step: 'identity', code: invitation.code });
-    assert.equal(typed.status, 410, 'an invitation cannot be typed into a request another browser opened');
-    const other = await openPage(authorizeUrl(client, challenge));
+    const { path, page, cookie } = await openPage(authorizeUrl(client, challenge), await signIn(victim.token));
+    const unsigned = await send(path);
+    assert.equal(unsigned.status, 303);
+    assert.equal(unsigned.headers.location, toSignIn(path), 'a browser without a session is sent to sign in');
+    const elsewhere = await signIn((await member()).token);
+    const seen = await send(path, { headers: { cookie: elsewhere } });
+    assert.equal(seen.status, 410);
+    assert.ok(!seen.body.includes('MacBook') && !seen.body.includes(client), 'nothing of the request is shown to another browser');
+    assert.equal((await post(path, approval(page.body), elsewhere)).status, 410, 'an approval cannot be posted into a request another browser opened');
+    const other = await openPage(authorizeUrl(client, challenge), elsewhere);
     assert.equal((await send(path, { headers: { cookie: other.cookie } })).status, 410, 'the cookie of another request does not open this one');
-    // The browser that opened it identifies itself; only that browser can approve.
-    assert.equal((await post(path, { csrf: csrfOf(page.body), step: 'identity', code: invitation.code }, cookie)).status, 303);
-    assert.equal((await post(path, { ...approval((await send(path, { headers: { cookie } })).body) })).status, 410);
-    assert.deepEqual(await server.records.principals.checkInvitation(invitation.code).then((c) => c.ok), true, 'the refused approval used nothing');
+    assert.equal((await post(path, approval(page.body), cookie)).status, 303, 'only the browser that opened it approves');
   });
 
   test('registration accepts public clients with https, loopback http or private-use redirect URIs only', async () => {
@@ -367,32 +369,24 @@ describe('the MCP standard authorization', () => {
     assert.equal(JSON.parse((await exchange({ ...base, code: late, code_verifier: verifier })).body).error, 'invalid_grant');
   });
 
-  test('an authorization request ends after its lifetime, and after repeated wrong invitation codes', async () => {
+  test('an authorization request ends after its lifetime; a forged or foreign form, or an invitation step, is refused', async () => {
+    const session = await signIn((await member()).token);
     const client = await register();
     const { challenge } = pkce();
-    const { path, cookie } = await openPage(authorizeUrl(client, challenge));
+    const { path, cookie } = await openPage(authorizeUrl(client, challenge), session);
     clock += AUTHORIZATION_REQUEST_TTL_MS;
     const expired = await send(path, { headers: { cookie } });
     assert.equal(expired.status, 410);
     assert.match(expired.body, /连接请求已过期/);
 
-    const fresh = await openPage(authorizeUrl(client, challenge));
-    let page = fresh.page;
-    for (let attempt = 1; attempt < 5; attempt++) {
-      const wrong = await post(fresh.path, { csrf: csrfOf(page.body), step: 'identity', code: 'AAAA-BBBB-CCCC' }, fresh.cookie);
-      assert.equal(wrong.status, 400);
-      assert.match(wrong.body, /邀请码不正确/);
-      page = wrong;
-    }
-    const last = await post(fresh.path, { csrf: csrfOf(page.body), step: 'identity', code: 'AAAA-BBBB-CCCC' }, fresh.cookie);
-    assert.equal(last.status, 410);
-    assert.equal((await send(fresh.path, { headers: { cookie: fresh.cookie } })).status, 410);
-
-    // A form from elsewhere, or without the page's token, is refused.
-    const other = await openPage(authorizeUrl(client, challenge));
-    assert.equal((await post(other.path, { csrf: 'forged', step: 'identity', code: 'AAAA-BBBB-CCCC' }, other.cookie)).status, 403);
-    const foreign = await send(other.path, { method: 'POST', headers: { ...FORM, origin: 'http://192.0.2.20', cookie: other.cookie }, body: form({ csrf: csrfOf(other.page.body), step: 'decide', decision: 'approve' }) });
+    const other = await openPage(authorizeUrl(client, challenge), session);
+    assert.equal((await post(other.path, { ...approval(other.page.body), csrf: 'forged' }, other.cookie)).status, 403);
+    const foreign = await send(other.path, { method: 'POST', headers: { ...FORM, origin: 'http://192.0.2.20', cookie: other.cookie }, body: form(approval(other.page.body)) });
     assert.equal(foreign.status, 403);
+    const invitation = await post(other.path, { csrf: csrfOf(other.page.body), step: 'identity', code: 'AAAA-BBBB-CCCC' }, other.cookie);
+    assert.equal(invitation.status, 400, 'the page has no invitation step');
+    assert.match(invitation.body, /请求不正确/);
+    assert.equal((await post(other.path, approval(other.page.body), other.cookie)).status, 303, 'the request is still open');
   });
 });
 
@@ -433,25 +427,24 @@ describe('code replay and request floods', () => {
     const victim = await register();
     const flooder = await register('http://127.0.0.1:43123/callback', 'flood');
     const { challenge } = pkce();
-    const { path, cookie } = await openPage(authorizeUrl(victim, challenge));
+    const session = await signIn((await member()).token);
+    const { path, cookie } = await openPage(authorizeUrl(victim, challenge), session);
     for (let i = 0; i < 1000; i++) await send(authorizeUrl(flooder, challenge));
     assert.equal((await send(path, { headers: { cookie } })).status, 200, 'the victim\'s request is still open');
     const own = [];
-    for (let i = 0; i < 11; i++) own.push(await openPage(authorizeUrl(victim, challenge)));
+    for (let i = 0; i < 11; i++) own.push(await openPage(authorizeUrl(victim, challenge), session));
     assert.equal((await send(path, { headers: { cookie } })).status, 410, 'the eleventh request of a client ends its oldest');
     assert.equal((await send(own[10].path, { headers: { cookie: own[10].cookie } })).status, 200);
   });
 });
 
 describe('decisions, names and limits', () => {
-  test('a double submit of the approval gets the same redirect, and the invitation is taken once', async () => {
+  test('a double submit of the approval gets the same redirect, and one token comes of it', async () => {
     const user = await member();
-    const invitation = await server.records.principals.invite(server.admin.principal, user.user.id);
     const client = await register();
     const { verifier, challenge } = pkce();
-    const { path, page, cookie } = await openPage(authorizeUrl(client, challenge));
-    await post(path, { csrf: csrfOf(page.body), step: 'identity', code: invitation.code }, cookie);
-    const fields = approval((await send(path, { headers: { cookie } })).body);
+    const { path, page, cookie } = await openPage(authorizeUrl(client, challenge), await signIn(user.token));
+    const fields = approval(page.body);
     const [first, second] = await Promise.all([post(path, fields, cookie), post(path, fields, cookie)]);
     assert.equal(first.status, 303, first.body);
     assert.equal(second.status, 303, second.body);
@@ -459,8 +452,7 @@ describe('decisions, names and limits', () => {
     const code = new URL(String(first.headers.location)).searchParams.get('code')!;
     const exchanged = await exchange({ grant_type: 'authorization_code', code, client_id: client, redirect_uri: 'http://127.0.0.1:43123/callback', code_verifier: verifier });
     assert.equal(exchanged.status, 200, exchanged.body);
-    const [listed] = await server.records.principals.invitations(user.user.id);
-    assert.equal(listed.used_by_client, client);
+    assert.equal((await server.records.principals.tokens(user.user.id)).filter((token) => token.client === client).length, 1);
   });
 
   test('the approval names the account the page showed; another account signed in meanwhile is refused', async () => {
@@ -472,8 +464,7 @@ describe('decisions, names and limits', () => {
     const fields = approval(opened.page.body);
     assert.equal(fields.account, first.user.id);
     // The same browser signs in as someone else in another tab; the old page is submitted.
-    const bound = opened.cookie.split('; ').find((part) => part.startsWith('circle_hub_authorize='))!;
-    const switched = `${await signIn(second.token)}; ${bound}`;
+    const switched = `${await signIn(second.token)}; ${boundOf(opened.cookie)}`;
     const refused = await post(opened.path, fields, switched);
     assert.equal(refused.status, 409);
     assert.match(refused.body, new RegExp(`以 <b data-evidence>${second.user.name}</b>`), 'the page now names the account that is signed in');
@@ -564,23 +555,23 @@ async function deviceCodes(client: string, extra: Record<string, string> = {}): 
 }
 const poll = (client: string, deviceCode: string, extra: Record<string, string> = {}): Promise<Reply> => exchange({ grant_type: DEVICE_CODE_GRANT, device_code: deviceCode, client_id: client, ...extra });
 const errorOf = (reply: Reply): string => JSON.parse(reply.body).error as string;
-/** Types `typed` on the device page as a browser with `session` (a console session cookie, or none). */
-async function typeCode(typed: string, session = ''): Promise<Reply> {
-  const pageReply = await send(`/console/device?user_code=${encodeURIComponent(typed)}`, { headers: session ? { cookie: session } : {} });
+/** Types `typed` on the device page as a browser signed in with `session` (a console session cookie). */
+async function typeCodeAs(typed: string, session: string): Promise<Reply> {
+  const pageReply = await send(`/console/device?user_code=${encodeURIComponent(typed)}`, { headers: { cookie: session } });
   assert.equal(pageReply.status, 200, pageReply.body);
   const nonce = cookieOf(pageReply, 'circle_hub_device');
   assert.match(nonce ?? '', /^circle_hub_device=[A-Za-z0-9_-]{43}; Path=\/console\/device; HttpOnly; SameSite=Strict; Max-Age=900$/);
-  return post('/console/device', { csrf: csrfOf(pageReply.body), user_code: typed }, [session, `circle_hub_device=${valueOf(nonce)}`].filter(Boolean).join('; '));
+  return post('/console/device', { csrf: csrfOf(pageReply.body), user_code: typed }, `${session}; circle_hub_device=${valueOf(nonce)}`);
 }
 /** A typed code leads to an authorization page bound to this browser; the page and the browser's cookies. */
-async function devicePage(typed: string, session = ''): Promise<{ path: string; page: Reply; cookie: string }> {
-  const reply = await typeCode(typed, session);
+async function devicePage(typed: string, session: string): Promise<{ path: string; page: Reply; cookie: string }> {
+  const reply = await typeCodeAs(typed, session);
   assert.equal(reply.status, 303, reply.body);
   const path = pathOf(reply.headers.location);
   assert.match(path, /^\/console\/authorize\/[A-Za-z0-9_-]{43}$/);
   const bound = cookieOf(reply, 'circle_hub_authorize');
   assert.match(bound ?? '', new RegExp(`^circle_hub_authorize=[A-Za-z0-9_-]{43}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=600$`));
-  const cookie = [session, `circle_hub_authorize=${valueOf(bound)}`].filter(Boolean).join('; ');
+  const cookie = `${session}; circle_hub_authorize=${valueOf(bound)}`;
   return { path, page: await send(path, { headers: { cookie } }), cookie };
 }
 // Codes typed count per sender for fifteen minutes: each test starts a new window.
@@ -596,10 +587,9 @@ describe('the device authorization grant (RFC 8628)', () => {
     for (const typed of ['BCDF-GHJ', 'BCDF-GHJKL', 'ABCD-EFGH', 'BCDF-GHJ1', '', 'B'.repeat(65)]) assert.equal(normalizeUserCode(typed), null, typed);
   });
 
-  test('a person approves a code on the device page through an invitation, and the next poll gets the token once', async () => {
+  test('a browser without a session signs in, types the code and approves, and the next poll gets the token once', async () => {
     newWindow();
     const user = await member();
-    const invitation = await server.records.principals.invite(server.admin.principal, user.user.id);
     const client = await register(undefined, '终端里的 Circle');
     const codes = await deviceCodes(client, { resource: `${origin()}/mcp`, scope: 'not used here' });
     assert.match(codes.user_code, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
@@ -614,13 +604,23 @@ describe('the device authorization grant (RFC 8628)', () => {
     clock += 10_000;
     assert.equal(errorOf(await poll(client, codes.device_code)), 'authorization_pending');
 
-    // The code typed in lower case with a space; the page asks who the account is, then names it and the code.
-    const { path, page, cookie } = await devicePage(codes.user_code.toLowerCase().replace('-', ' '));
-    assert.match(page.body, /邀请码/);
-    const verified = await post(path, { csrf: csrfOf(page.body), step: 'identity', code: invitation.code }, cookie);
-    assert.equal(verified.status, 303, verified.body);
-    const confirm = await send(path, { headers: { cookie } });
+    // The link the client shows leads to the sign-in and back to the device page, for a GET and for a typed code alike.
+    const link = `/console/device?user_code=${codes.user_code}`;
+    const unsigned = await send(link);
+    assert.equal(unsigned.status, 303);
+    assert.equal(unsigned.headers.location, toSignIn(link));
+    const typedUnsigned = await post('/console/device', { csrf: 'x', user_code: codes.user_code });
+    assert.equal(typedUnsigned.status, 303);
+    assert.equal(typedUnsigned.headers.location, toSignIn('/console/device'));
+    const session = await signIn(user.token, link);
+    const prefilled = await send(link, { headers: { cookie: session } });
+    assert.match(prefilled.body, new RegExp(`name="user_code" value="${codes.user_code}"`));
+    assert.doesNotMatch(prefilled.body, /邀请码/);
+
+    // The code typed in lower case with a space; the page names the account signed in and the code.
+    const { path, page: confirm, cookie } = await devicePage(codes.user_code.toLowerCase().replace('-', ' '), session);
     assert.match(confirm.body, new RegExp(`以 <b data-evidence>${user.user.name}</b>`));
+    assert.doesNotMatch(confirm.body, /邀请码/);
     assert.match(confirm.body, new RegExp(`<dt>设备码</dt><dd><code>${codes.user_code}</code>`));
     assert.match(confirm.body, /与客户端显示的一致/);
     assert.doesNotMatch(confirm.body, /回调地址/);
@@ -639,9 +639,45 @@ describe('the device authorization grant (RFC 8628)', () => {
     assert.deepEqual(await server.records.principals.authenticate(`Bearer ${issued.access_token}`), user.principal);
     const [token] = (await server.records.principals.tokens(user.user.id)).filter((t) => t.client === client);
     assert.equal(token.label, '终端里的 Circle');
-    assert.deepEqual(await server.records.principals.checkInvitation(invitation.code), { ok: false, reason: 'used' });
     clock += 10_000;
     assert.equal(errorOf(await poll(client, codes.device_code)), 'invalid_grant', 'the approval is answered once');
+  });
+
+  test('a new member changes the initial password, is signed out, signs in with the new one and then types the code', async () => {
+    newWindow();
+    counter += 1;
+    const initial = 'synthetic-initial-password', changed = 'synthetic-changed-password';
+    const user = await server.records.principals.createUser(server.admin.principal, `授权新成员${counter}`, 'user', { password: initial, mustChange: true });
+    const client = await register();
+    const codes = await deviceCodes(client);
+    const link = `/console/device?user_code=${codes.user_code}`;
+    const login = async (password: string): Promise<Reply> => {
+      const page = await send(toSignIn(link));
+      return send('/console/login', { method: 'POST', headers: { ...FORM, cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: origin() }, body: form({ username: user.name, password, csrf: csrfOf(page.body), next: link }) });
+    };
+    const first = await login(initial);
+    const change = `/console/password?next=${encodeURIComponent(link)}`;
+    assert.equal(first.headers.location, change, 'the initial password leads to its change before anything else');
+    const forced = `circle_hub_session=${valueOf(cookieOf(first, 'circle_hub_session'))}`;
+    assert.equal((await send(link, { headers: { cookie: forced } })).headers.location, change, 'no device page before the change');
+    const page = await send(change, { headers: { cookie: forced } });
+    const done = await send('/console/password', { method: 'POST', headers: { ...FORM, cookie: forced, origin: origin() }, body: form({ csrf: csrfOf(page.body), current: initial, password: changed, confirm: changed, next: link }) });
+    assert.equal(done.status, 200, done.body);
+    assert.match(done.body, /密码已修改，请用新密码重新登录/);
+    assert.ok(done.body.includes(`href="${toSignIn(link).replaceAll('&', '&amp;')}"`), 'the sign-in link leads back to the device page');
+    assert.equal(valueOf(cookieOf(done, 'circle_hub_session')), '', 'the change signs the browser out');
+    assert.equal((await send(link, { headers: { cookie: forced } })).headers.location, toSignIn(link), 'the session of the initial password ended');
+    assert.equal((await login(initial)).status, 401);
+
+    const again = await login(changed);
+    assert.equal(again.headers.location, link);
+    const session = `circle_hub_session=${valueOf(cookieOf(again, 'circle_hub_session'))}`;
+    const confirm = await devicePage(codes.user_code, session);
+    assert.match(confirm.page.body, new RegExp(`以 <b data-evidence>${user.name}</b>`));
+    assert.equal((await post(confirm.path, approval(confirm.page.body), confirm.cookie)).status, 303);
+    const reply = await poll(client, codes.device_code);
+    assert.equal(reply.status, 200, reply.body);
+    assert.equal((await server.records.principals.authenticate(`Bearer ${JSON.parse(reply.body).access_token}`))?.id, user.id);
   });
 
   test('a signed-in browser approves for its own account; a refusal answers the next poll with access_denied, once', async () => {
@@ -652,7 +688,7 @@ describe('the device authorization grant (RFC 8628)', () => {
     const first = await deviceCodes(client);
     const { path, page, cookie } = await devicePage(first.user_code, session);
     assert.match(page.body, new RegExp(`以 <b data-evidence>${user.user.name}</b>`));
-    assert.match(page.body, /以其他账号连接/);
+    assert.doesNotMatch(page.body, /邀请码|以其他账号连接/);
     assert.equal((await post(path, approval(page.body), cookie)).status, 303);
     const reply = await poll(client, first.device_code);
     assert.equal(reply.status, 200, reply.body);
@@ -664,29 +700,26 @@ describe('the device authorization grant (RFC 8628)', () => {
     assert.match((await send(other.path, { headers: { cookie: other.cookie } })).body, /已拒绝/);
     assert.equal(errorOf(await poll(client, second.device_code)), 'access_denied');
     assert.equal(errorOf(await poll(client, second.device_code)), 'invalid_grant', 'a refusal is answered once');
-    const late = await typeCode(second.user_code, session);
+    const late = await typeCodeAs(second.user_code, session);
     assert.equal(late.status, 400);
     assert.match(late.body, /设备码不正确或已过期/);
   });
 
-  test('two browsers that typed the same code: the first decision counts, and no invitation is spent on the second', async () => {
+  test('two browsers that typed the same code: the first decision counts', async () => {
     newWindow();
     const user = await member();
     const session = await signIn(user.token);
     const someone = await member();
-    const invitation = await server.records.principals.invite(server.admin.principal, someone.user.id);
     const client = await register();
     const codes = await deviceCodes(client);
     const mine = await devicePage(codes.user_code, session);
-    const theirs = await devicePage(codes.user_code);
+    const theirs = await devicePage(codes.user_code, await signIn(someone.token));
     assert.notEqual(mine.path, theirs.path);
-    assert.equal((await post(theirs.path, { csrf: csrfOf(theirs.page.body), step: 'identity', code: invitation.code }, theirs.cookie)).status, 303);
-    const confirm = await send(theirs.path, { headers: { cookie: theirs.cookie } });
     assert.equal((await post(mine.path, approval(mine.page.body), mine.cookie)).status, 303);
-    const refused = await post(theirs.path, approval(confirm.body), theirs.cookie);
+    const refused = await post(theirs.path, approval(theirs.page.body), theirs.cookie);
     assert.equal(refused.status, 409);
     assert.match(refused.body, /设备码已过期或已在其他页面处理/);
-    assert.equal((await server.records.principals.checkInvitation(invitation.code)).ok, true, 'the invitation was not spent');
+    assert.equal((await server.records.principals.tokens(someone.user.id)).filter((token) => token.client === client).length, 0);
     const reply = await poll(client, codes.device_code);
     assert.equal(reply.status, 200, reply.body);
     assert.deepEqual(await server.records.principals.authenticate(`Bearer ${JSON.parse(reply.body).access_token}`), user.principal);
@@ -694,12 +727,14 @@ describe('the device authorization grant (RFC 8628)', () => {
 
   test('the device page and the endpoints refuse wrong, expired, foreign and forged requests, and too many typed codes', async () => {
     newWindow();
+    const session = await signIn((await member()).token);
+    const typeCode = (typed: string): Promise<Reply> => typeCodeAs(typed, session);
     const client = await register();
     const other = await register();
     const codes = await deviceCodes(client);
     assert.equal((await typeCode('BBBB-BBBB')).status, 400, 'a code nobody was given');
-    assert.equal((await post('/console/device', { csrf: 'forged', user_code: codes.user_code })).status, 403, 'a form without the page nonce');
-    const crossSite = await send('/console/device', { method: 'POST', headers: { ...FORM, origin: 'http://192.0.2.66' }, body: form({ csrf: 'x', user_code: codes.user_code }) });
+    assert.equal((await post('/console/device', { csrf: 'forged', user_code: codes.user_code }, session)).status, 403, 'a form without the page nonce');
+    const crossSite = await send('/console/device', { method: 'POST', headers: { ...FORM, origin: 'http://192.0.2.66', cookie: session }, body: form({ csrf: 'x', user_code: codes.user_code }) });
     assert.equal(crossSite.status, 403, 'a form from another origin');
     assert.equal(errorOf(await poll(other, codes.device_code)), 'invalid_grant', "another client's poll");
     assert.equal(errorOf(await poll(client, codes.device_code, { resource: 'http://192.0.2.1/mcp' })), 'invalid_target');

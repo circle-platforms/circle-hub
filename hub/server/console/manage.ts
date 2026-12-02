@@ -182,13 +182,6 @@ export const ACTIONS: Record<string, Action> = {
   'user-enable': { title: '恢复用户', back: USERS, build: (form) => fromRegistration('user-enable', form) },
   'user-rename': { title: '修改账户名', back: USERS, build: (form) => fromRegistration('user-rename', form) },
   'user-set-role': { title: '修改角色', back: USERS, build: (form) => fromRegistration('user-set-role', form) },
-  'user-invite': {
-    title: '签发邀请码',
-    back: USERS,
-    once: true,
-    onceNotice: '下面的邀请码只显示这一次：现在复制并交给该成员。邀请码 24 小时内有效，仅可使用一次。',
-    build: (form) => fromRegistration('user-invite', form),
-  },
   'token-issue': {
     title: '签发令牌',
     back: USERS,
@@ -316,13 +309,10 @@ export const ACTIONS: Record<string, Action> = {
       const role = form.get('role') || 'user';
       if (!(PERMISSION_ROLE as readonly string[]).includes(role)) throw new FormError('角色不对');
       const name = word(form, 'name', '姓名');
-      // An invitation code for the standard authorization, or a token for a client without it.
-      const connect = form.get('connect') || 'invitation';
-      if (connect !== 'invitation' && connect !== 'token') throw new FormError('连接方式不对');
-      return [
-        { argv: ['user', 'create', name, flag('role', role)] },
-        connect === 'token' ? { argv: ['token', 'issue', name, flag('label', form.get('label') || UNREPORTED_CLIENT)] } : { argv: ['user', 'invite', name] },
-      ];
+      const connect = form.get('connect') || 'password';
+      if (connect !== 'password' && connect !== 'token') throw new FormError('连接方式不对');
+      const create = { argv: ['user', 'create', name, flag('role', role)] };
+      return connect === 'token' ? [create, { argv: ['token', 'issue', name, flag('label', form.get('label') || UNREPORTED_CLIENT)] }] : [create];
     },
   },
   'system-add': {
@@ -526,12 +516,10 @@ export function actionForm(name: string, csrf: string, fields: Html | string, su
 }
 
 const TOKEN_ONCE = '下面的令牌只显示这一次：现在复制，保存到只有使用者能读的地方。离开这页就再也看不到它。';
-const INVITATION_ONCE = '下面的邀请码只显示这一次：现在复制并交给该成员。邀请码 24 小时内有效，仅可使用一次。';
 
-/** The notice of a command whose output holds a value shown once: a token, or an invitation code. */
+/** The notice of a command whose output holds a token, shown once. */
 function onceNotice(argv: readonly string[]): string | null {
-  if (argv[0] === 'token') return TOKEN_ONCE;
-  return argv[0] === 'user' && argv[1] === 'invite' ? INVITATION_ONCE : null;
+  return argv[0] === 'token' ? TOKEN_ONCE : null;
 }
 
 const INTERNAL_ID = /(?:usr_|tm_|exe_|res_)[0-9a-hjkmnp-tv-z]{26}/g;
@@ -624,7 +612,7 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
     ? ''
     : form.get('connect') === 'token'
       ? card({ title: '写入成员的客户端',hint:'把令牌保存为成员客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx))}</code></pre>${connected}`)
-      : card({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时在浏览器连接确认页输入邀请码并确认身份，完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${connected}`);
+      : card({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时，成员在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${connected}`);
   const afterSystem = last.code === 0 && action === ACTIONS['system-add'] && form !== undefined && (form.get('audience') === 'none' || form.get('audience') === '')
     ? card({ title: '使用对象' }, html`<p>还没有分配，暂时谁都不能使用。可在连接页或团队页再分配。</p>`)
     : '';

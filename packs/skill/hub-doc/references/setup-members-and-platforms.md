@@ -23,7 +23,7 @@
 | 入口 | 操作步骤 | 说明与时效 |
 | --- | --- | --- |
 | 网页控制台（`/console/operations/member`） | 填「用户名」、选「角色」（普通成员 `user` / 管理员 `admin`）、选「连接方式」、可选填「令牌标签」，提交「添加成员」 | 初始密码仅在结果页显示一次，首次密码登录必须修改 |
-| CLI 建账号 + 邀请码（推荐标准 MCP 客户端） | `circle-hub user create <名字>`，再执行 `circle-hub user invite <用户>` | 邀请码 24 小时内有效、仅可使用一次、仅显示这一次；成员在客户端发起 MCP 连接时于浏览器确认页输入邀请码确认，过期后可重新签发 |
+| CLI 建账号（推荐标准 MCP 客户端） | `circle-hub user create <名字>` | 命令打印初始密码，仅显示这一次；成员在客户端发起 MCP 连接时，在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接（使用设备码的客户端先输入设备码） |
 | CLI 建账号 + 访问令牌（无标准授权确认的客户端） | `circle-hub user create <名字>`，再执行 `circle-hub token issue <用户> [--label <标签>] [--raw]` | 令牌仅显示这一次；撤销用 `circle-hub token revoke <令牌编号>`，列出用 `circle-hub token list [<用户>]` |
 
 ### 3. 账号日常维护命令

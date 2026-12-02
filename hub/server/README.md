@@ -203,7 +203,7 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   address, http on a loopback address (any port at authorization, RFC 8252 7.3) or a private-use scheme named by a
   reversed domain name (`com.example.app:`, RFC 8252 7.1, which leaves out the operating system's handlers such as `tel:`
   or `ms-msdt:`), never a fragment or user information. At most 20 registrations per sender and 100 in all in 10 minutes
-  (then 503 `temporarily_unavailable`); a client that obtained no token and used no invitation within a day is removed at
+  (then 503 `temporarily_unavailable`); a client that obtained no token within a day is removed at
   a later registration. The self-chosen `client_name` loses control and format characters, keeps 100 characters, and
   labels the client's token.
 - **Metadata (`/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server`)**: neither document advertises `scopes_supported`. The Hub grants no OAuth scope (model 95 removed the `bot` scope gate, which advertised `["bot"]` only while a bot model was enabled), so there is nothing to advertise (RFC 8414 3.2, RFC 9728 3.2).
@@ -239,7 +239,7 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   cookie, SameSite=Strict, and is taken from this console's own origin only). Ten codes per sender in 15 minutes, right or
   wrong, then 429, so codes cannot be guessed at speed. A code of an undecided request opens an authorization request for
   it, bound to that browser with `circle_hub_authorize` exactly like one from `/oauth/authorize`, and the browser goes to
-  `/console/authorize/<request>`: the same identity step (invitation or console session) and confirm page, which shows
+  `/console/authorize/<request>`: the same confirm page for the account signed in to the console, which shows
   the user code to compare with the client's and warns against a code sent by someone else, instead of a redirect URI. The
   decision redirects nowhere: the page says how it was decided, and the client's next poll of `/oauth/token` with
   `grant_type=urn:ietf:params:oauth:grant-type:device_code` gets it. Until then the poll answers
@@ -247,14 +247,17 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   After the decision it answers `access_denied` once, or an ordinary Hub token once (the same kind and label as from a
   code). After that, and for another client's device code, it answers `invalid_grant`; after the lifetime it answers
   `expired_token`. When two browsers typed the same code, the first decision counts; the other page says the code was
-  handled and spends no invitation.
-- **Invitations**: `circle-hub user invite <user>` (an administrator; the console's 添加成员) prints a twelve-character
-  code once; the records keep its SHA-256 (`invitations`, migration 7), valid 24 hours, used once by the client it
-  authorized. Requests and codes live in memory and end with the process, like console sessions.
+  handled.
+- **The account** (decision 212, the owner on 2026-12-02): the device page and the authorization page need a console
+  session. A browser without one is sent to `/console/login?next=<the page>` and comes back after signing in with the
+  account's name and password; an account that still has its initial password changes it first, is signed out by the
+  change and signs in again with the new one. Invitation codes are retired: `circle-hub user invite`, the console's
+  签发邀请码 and the `invitations` table (dropped by migration 7) are gone. Requests and codes live in memory and end
+  with the process, like console sessions.
 
 Wire errors and descriptions are OAuth's own (ASCII, RFC 6749 5.2), not Hub codes. Circle's own client (the frozen
 baseline) has no OAuth yet; until the generic MCP-client improvement lands in the Circle repository, Circle connects with
-an issued token, while any client with the standard authorization connects with an invitation code.
+an issued token, while any client with the standard authorization connects by signing in on the authorization page.
 
 ## MCP (D05, D06)
 
@@ -530,8 +533,7 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   of the interface doc first): `me`, `overview?days=7|14|30`, `tasks[?pack&result&cursor]`, `tasks/<run>` (the waterfall's
   steps, the requests and the calls), `knowledge/lines`, `knowledge/nodes?root&path&cursor`, `knowledge/diff?from&to`,
   `knowledge/imports[/<job>]`, `packs`, `packs/<id>`, `systems`, `system-packs`, `environments`, `circles`, `records[?…]`,
-  `members`, `members/<id>` (with the invitations issued for the member: when, until when, used or open, by which client;
-  never a code), `secrets`, `hub`. The pages' session and visibility, built from the same helpers; GET or HEAD only (405
+  `members`, `members/<id>`, `secrets`, `hub`. The pages' session and visibility, built from the same helpers; GET or HEAD only (405
   otherwise); 401 in JSON without a session (no redirect); absent and forbidden alike 404 `SOURCE_UNAVAILABLE`; an error is
   `{code, message, fix}` with `code` null where no code is registered (not signed in, a bad parameter); codes come with their
   interface terms (`*_label`); token values and credential contents never appear.
@@ -543,7 +545,7 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   console's Origin (required: every browser sends it on a POST), the session's CSRF token in `X-CSRF-Token` (`/me` gives it)
   and a JSON object of strings and booleans; a member gets the neutral 404 before any body is read, an upload included; 400 for a refused parameter or exit code 2, 409 for exit code 1 (with what the
   command said), 503 without a command bridge, the neutral 404 for members and unknown objects. Adding a member answers the
-  invitation code (or the token) once, with the Circle entry.
+  initial password (and the token, when one was asked for) once, with the Circle entry.
 - **Search** (`console/search.ts`, decision 126): `GET /console/api/search?q=` and the page `/console/search?q=`, reached
   from the sidebar's 搜索 box on every signed-in page. Each kind is searched only within what the reader may see:
   - tasks: run id, pack, title, product, version, build and runner, among the reader's latest 300 runs;
@@ -639,16 +641,16 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
 
 - **The authorization page** (`/console/authorize/<request>`, `console/authorize.ts`, decision 125): the request the
   authorization endpoint accepted, for its 10 minutes, on the channel it was opened on, only for the browser holding the
-  request's cookie (any other gets the 410 page that says the request does not exist). Without a console session the page
-  asks for an invitation code (no password, owner-confirmed item 1); a signed-in browser confirms for its own account and
-  may still switch to an invitation; the page always names the account, the client (its self-chosen name and id), the
+  request's cookie (any other gets the 410 page that says the request does not exist). Without a console session the browser
+  is sent to sign in and comes back (decision 212, which replaces owner-confirmed item 1 and the invitation codes); a
+  signed-in browser confirms for its own account; the page always names the account, the client (its self-chosen name and id), the
   redirect URI and the resource, and says where the code goes when that is not a loopback address of this machine (a
   warning for an https host, which can then connect as the account; for a private-use scheme, the app that handles it
-  here). Five wrong codes end the request. The approval names the account the page showed and is refused when another
+  here). The approval names the account the page showed and is refused when another
   one is signed in by then; a request is decided once, and a second submit (a double click) gets the same answer, so the
   browser never drops the redirect that carries the code. Its forms carry the request's own CSRF token and must
   come from this server's origin; the confirm page's CSP allows its form to lead to the redirect URI's origin
-  (`form-action 'self' <origin>`). Approving takes the invitation (if one named the account), issues the code and sends the
+  (`form-action 'self' <origin>`). Approving issues the code and sends the
   browser to the redirect URI with `code`, `state` and `iss`; refusing sends `access_denied`. Back on the page, the browser
   sees that the request ended.
 - **One-time login links** (decisions 125 and 130): retired with U5 — no production caller for
@@ -723,8 +725,8 @@ The refresh target reader follows the [HTML shared declarative refresh steps](ht
 ## Management in the console (decision 122)
 
 Owner decision 122 (2026-10-31): administrators manage the Hub from the browser. Decision 124 keeps four of the operations
-as console pages under `/console/operations/`: adding a member (`member-add`: `user create`, then `user invite`, the
-initial password and invitation code shown once with this Hub's Circle entry for the standard authorization; or `token issue` for a client
+as console pages under `/console/operations/`: adding a member (`member-add`: `user create`, the
+initial password shown once with this Hub's Circle entry for the standard authorization; and `token issue` as well for a client
 without it), connecting a business system (`system-add`: live read-only verification of reachability and single-attempt login first, then `secret set` for typed credentials and `resource add`), publishing a task pack (`pack-stage`, then `pack-publish` or `pack-discard`, below) and importing knowledge
 (`knowledge-sync`). Every
 other operation (disabling a member, disconnecting a Circle, a spare login token, changing or withdrawing a credential,
@@ -1329,7 +1331,7 @@ contracts/src/sync.ts, which also generates the specification's error-code table
 The dedicated `/api/sync/v1` routes implement the versioned contracts in contracts/src/sync.ts: state, clients,
 sessions, frozen inventory, missing objects, batch upload/download, CAS commit, operation receipts, abort, mode check
 and mode change. They accept live access Bearers only, including registered OAuth clients; cookies, console-session
-Bearers and setup/invitation codes do not authenticate. There is no model tool or proxy to this API. Host, exact own
+Bearers and setup codes do not authenticate. There is no model tool or proxy to this API. Host, exact own
 Origin, HTTPS/proxy authority, no-store, body limits and shutdown use the existing listeners. JSON must be unambiguous
 UTF-8 with no duplicate keys; compressed request bodies and unknown fields/query keys are refused.
 

@@ -13,10 +13,9 @@ const schemas={
   user_history:z.strictObject({seq:z.string().regex(/^[1-9][0-9]*$/),user_id:UserId,name:z.string(),role:PermissionRoleSchema,disabled:z.boolean(),changed_by:UserId.nullable(),changed_at:time,password_changed:z.boolean(),deleted_at:optionalTime}),
   oauth_clients:z.strictObject({id,name:z.string(),redirect_uris:z.array(z.string()),created_at:time}),
   tokens:z.strictObject({id:TokenId,user_id:UserId,sha256:Sha256,label:z.string(),created_at:time,created_by:UserId.nullable(),last_used_at:optionalTime,revoked_at:optionalTime,revoked_by:UserId.nullable(),client_id:id.nullable(),console_session:z.boolean(),plugin_login:z.boolean(),expires_at:optionalTime,scope:z.array(TokenScopeSchema)}),
-  invitations:z.strictObject({id,user_id:UserId,sha256:Sha256,created_at:time,created_by:UserId,expires_at:time,used_at:optionalTime,used_by_client:id.nullable()}),
 } as const;
 export const CONFIGURATION_AUTH_TABLES:readonly (keyof typeof schemas)[]=Object.freeze(Object.keys(schemas) as (keyof typeof schemas)[]);
-const Authentication=z.strictObject({users:z.array(schemas.users),user_history:z.array(schemas.user_history),oauth_clients:z.array(schemas.oauth_clients),tokens:z.array(schemas.tokens),invitations:z.array(schemas.invitations)});
+const Authentication=z.strictObject({users:z.array(schemas.users),user_history:z.array(schemas.user_history),oauth_clients:z.array(schemas.oauth_clients),tokens:z.array(schemas.tokens)});
 
 export function validateConfigurationAuthentication(input:unknown):ConfigurationAuthentication {
   const result=Authentication.safeParse(input);
@@ -28,7 +27,6 @@ export function validateConfigurationAuthentication(input:unknown):Configuration
   }
   for(const row of state.user_history)if(!users.has(row.user_id)||row.changed_by!==null&&!users.has(row.changed_by))throw new RecordsError('认证快照缺少账户引用；不能恢复');
   for(const row of state.tokens)if(!users.has(row.user_id)||row.created_by!==null&&!users.has(row.created_by)||row.revoked_by!==null&&!users.has(row.revoked_by)||row.client_id!==null&&!clients.has(row.client_id))throw new RecordsError('认证快照缺少账户或客户端引用；不能恢复');
-  for(const row of state.invitations)if(!users.has(row.user_id)||!users.has(row.created_by)||row.used_by_client!==null&&!clients.has(row.used_by_client))throw new RecordsError('邀请码快照缺少账户或客户端引用；不能恢复');
   return state;
 }
 
@@ -44,7 +42,7 @@ export async function captureConfigurationAuthentication(db:Database,tx:Transact
 
 export async function restoreConfigurationAuthentication(db:Database,input:ConfigurationAuthentication,tx:Transaction):Promise<void> {
   const state=validateConfigurationAuthentication(input);
-  for(const table of ['users','oauth_clients','user_history','tokens','invitations'] as const){
+  for(const table of ['users','oauth_clients','user_history','tokens'] as const){
     if(!state[table].length)continue;
     const overriding=table==='user_history'?' OVERRIDING SYSTEM VALUE':'';
     await db.query(`INSERT INTO public.${table}${overriding} SELECT * FROM jsonb_populate_recordset(NULL::public.${table},$1::jsonb)`,[JSON.stringify(state[table])],tx);

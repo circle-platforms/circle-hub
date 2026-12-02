@@ -12,12 +12,13 @@ const APPLIED = [
   { version: 4, name: 'plugin_login_tokens', sha256: '663e141b0140c9434127c79f01cee215a12ece76375fa38c7c68c0293ab2d4fe' },
   { version: 5, name: 'knowledge_space_search_record', sha256: 'acf4f4c4181cefd35d2c42e4cec25a66a385ed6c08ded367be8a18f0e4616e6e' },
   { version: 6, name: 'bot_management_and_private_runs', sha256: '7573566c2bf597910ebc3c4277b3019d3f4929e76a925512febe97b58b71e322' },
+  { version: 7, name: 'drop_invitations', sha256: '3b1abbb659bf8431031c21a16852c5d4e0ab4bd574766eb2fda3ca2341e5db9c' },
 ];
 
 test('the applied migration source file keeps its reviewed bytes', () => {
   // An append requires reviewing this file digest; the per-migration SQL snapshots below stay fixed.
   const bytes = readFileSync(new URL('./migrations.ts', import.meta.url));
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), '012cea5c45949178ec71cef2949a40a154de0e6448e8c9c71b4f9784347ff4f4');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'c99842f6f3911efe81c955cf9986f8ce2d4a90c95eda048130e69981deb5f272');
 });
 
 test('every applied SQL migration retains its identity and exact bytes', () => {

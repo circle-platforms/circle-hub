@@ -149,12 +149,12 @@ ${fieldRow('confirm-password', '再次输入新密码', html`<input id="confirm-
     options.sessions.clearLoginAttempts(key);
     options.sessions.close(session.token);
     const next = safeNext(form.get('next')), state = await principals.passwordState(principal.id);
-    const token = state.mustChange ? null : (await principals.openConsoleSession(principal.id, state.revision))?.token ?? null;
+    const token = mustChange || state.mustChange ? null : (await principals.openConsoleSession(principal.id, state.revision))?.token ?? null;
     if (token !== null) {
       const fresh = options.sessions.open(token, secure);
       return sendHtml(response, 200, page(anonymous('密码已修改'), html`<p>密码已修改；该账户其他的控制台会话已失效。</p><p>${link(next, '继续')}</p>`), { 'set-cookie': cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, fresh.token, '/console', undefined, secure) });
     }
-    sendHtml(response, 200, page(anonymous('密码已修改'), html`<p>请用新密码重新登录。</p><p>${link('/console/login', '登录', { next })}</p>`), { 'set-cookie': cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure) });
+    sendHtml(response, 200, page(anonymous('密码已修改'), html`<p>密码已修改，请用新密码重新登录。</p><p>${link('/console/login', '登录', { next })}</p>`), { 'set-cookie': cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure) });
   } catch (error) {
     if (error instanceof LimitError) return show(429, '密码校验繁忙，请稍后重试');
     if (error instanceof TypeError) return show(400, error.message);

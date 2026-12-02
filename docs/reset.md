@@ -188,7 +188,7 @@ Circle Hub 用**重置和重建**处理不兼容版本更新、配置混乱或�
   - **恢复方法**：确认 `apply` 已发布全部包（若遇到未发布包缺 `directory` 的跨库限制，手工补跑 `circle-hub pack install <通用技能@版本>`、`circle-hub pack publish <包目录>`、`pack activate <产品知识来源>` 与 `pack assign`），再核对执行器 `proof.warrant_id`（`circle-hub executor show <执行器>` 读出），必要时先用 `circle-hub executor warrant <执行器> <核验函数@版本>` 对齐最新版本身份，再用 `circle-hub executor documents <执行器> <槽位>=<文档名>` 登记输入槽文档，都不用整份定义文件。
 - **F10. 在职管理员与发起人账号及客户端令牌**
   - **缺失后果**：没有在职管理员会导致 `apply` 与派发入口直接拒绝（「没有在职管理员负责作业未知结果的处置」）；即使 `apply` 恢复了账号行，旧库的 OAuth 令牌、控制台会话密码散列与用户授权关系也不会迁过来。
-  - **恢复方法**：按三步恢复路径先完成 `circle-hub init-admin <管理员> --password-stdin`，再为使用人签发一次性邀请或令牌（`circle-hub user invite <用户>` / `circle-hub token issue <用户>`），并让各客户端 Circle 重新完成 MCP 登录授权。
+  - **恢复方法**：按三步恢复路径先完成 `circle-hub init-admin <管理员> --password-stdin`，再为使用人重置初始密码或签发令牌（`circle-hub user password-reset <用户>` / `circle-hub token issue <用户>`），并让各客户端 Circle 重新完成 MCP 登录授权。
 
 ### 4. 运行态流水与冻结边界（F11–F13）
 
@@ -207,7 +207,7 @@ Circle Hub 用**重置和重建**处理不兼容版本更新、配置混乱或�
 3. **补齐密钥与包差距**：按名字补写 `vault/` 密钥（F2），必要时手工补发布/安装/启用缺源码目录的任务包并核对执行器 `proof.warrant_id`（F9）。
 4. **按顺序回写原文、变量与知识**：从旧到新用 `circle-hub doc put` 回写历史文档和证据原件，核对 `var set` 清单摘要与执行器一致性（F3、F4），再执行 `knowledge sync` / `seed` 建立知识构建身份（F8）。
 5. **现场清理后录基线**：确认测试环境与网关就绪且现场干净后，录制各新执行器的干净基线（F5）。
-6. **重发客户端授权与新运行**：为用户重发邀请或令牌（F10），由发起人重新发起覆盖派发窗口的预订（F7）及新的脚本编写/合并运行（F13；探针观察 F12 将随之自动生成）。
+6. **重发客户端授权与新运行**：为用户重置初始密码或签发令牌（F10），由发起人重新发起覆盖派发窗口的预订（F7）及新的脚本编写/合并运行（F13；探针观察 F12 将随之自动生成）。
 
 ---
 

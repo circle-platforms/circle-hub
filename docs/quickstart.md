@@ -123,7 +123,7 @@ curl -sS http://127.0.0.1:7420/healthz
    ```
 
 2. 在终端执行 `/mcp reload` 后按 MCP 登录提示打开浏览器。在桌面版从 MCP 服务器页面登录。登录完成后可调用 `mcp__Hub__list_task_packs`。
-3. **邀请成员（可选）**：`./bin/circle-hub user invite <账户名>` 生成 24 小时邀请码，成员在授权页输入。
+3. **添加成员（可选）**：`./bin/circle-hub user create <账户名>` 打印初始密码（只显示一次）。成员的客户端发起连接后，成员在浏览器中登录，修改密码后用新密码重新登录，再确认连接。
 4. **脚本排查或手动令牌（可选）**：`./bin/circle-hub token issue <账户名> --label "circle-local" --raw`，请求头 `Authorization: Bearer <令牌>`；在 Circle `settings.json` 中推荐用 `Bearer ${secret:CIRCLE_HUB_TOKEN}` 从 `secrets.json` 读取（`headers` 中直接 `${NAME}` 亦可从环境变量或 `secrets.json` 读取，但仍建议将静态令牌存进 `secrets.json`）。
 
 ---
