@@ -12,9 +12,9 @@ import { productionShareKey } from '../../records/api.ts';
 import { canSeeRun, itemCell, isAbandonedResult } from '../../runs/api.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, cellText, statusText, claimFields, coverageText, terminalKind, terminalText, type LayerTerminal } from '../claims.ts';
 import { countsLine, countsText } from '../text.ts';
-import { code, definitions, emptyBlock, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
+import { code, definitions, emptyAction, emptyBlock, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
 import { pendingCount, phaseOf, dispositionOf, taskChip } from './status.ts';
-import { TASK_RULE, owedOf, worksOf } from './work.ts';
+import { NOT_READ, TASK_RULE, owedOf, runsText, worksOf } from './work.ts';
 import { runStatistics } from '../../runs/api.ts';
 import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
 import { box, chip, pills, when } from './ui.ts';
@@ -79,7 +79,7 @@ function taskTabs(current: 'tasks' | 'runs' | 'requests', pack: string | undefin
 async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<PageResult> {
   const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: TASK_WINDOW, cursor: null, requests: false });
   const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
-  const works = worksOf(tasks);
+  const works = worksOf(tasks), cut = listing.next !== null;
   // A request waits until the engine closes it, whichever run handed in since: every run read is asked, not only those the items count by.
   const requests = await waitingRequests(ctx, tasks);
   const asked = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
@@ -87,7 +87,8 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
   if (view === 'requests') {
     const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
-    return { status: 200, body: page(chrome, pageLayout(html`${tabs}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
+    const unread = cut ? html`<p class="ch-meta" data-list-facts>只列最近 ${TASK_WINDOW} 次运行下发的请求；更早的运行下发的请求在各自任务页的「${TASK_TAB_LABEL.requests}」标签里</p>` : '';
+    return { status: 200, body: page(chrome, pageLayout(html`${tabs}${unread}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
   }
   const rows = await Promise.all(works.map(async (work) => {
     const task = work.lead, run = task.run, newest = work.rounds[0], line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
@@ -97,7 +98,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
     return [
       html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="ch-meta">${line}</p>` : ''}`,
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
-      html`${when(newest.run.started_at)}${work.rounds.length > 1 ? html` <p class="ch-meta"><a href="${rounds}">共运行 ${count(work.rounds.length)} 次</a>${newest === task ? '' : `，最近一次${uiLabelOf('run_phase', 'abandoned')}`}</p>` : ''}`,
+      html`${when(newest.run.started_at)}${work.rounds.length > 1 || cut ? html` <p class="ch-meta">${work.rounds.length > 1 ? html`<a href="${rounds}">${runsText(work.rounds.length, cut)}</a>` : runsText(work.rounds.length, cut)}${newest === task ? '' : `，最近一次${uiLabelOf('run_phase', 'abandoned')}`}${cut ? `，${NOT_READ}` : ''}</p>` : ''}`,
       work.items === 0 ? '' : `${count(work.delivered)} / ${count(work.items)}`,
       html`${taskChip(task.statistics)}${owed.pending > 0 ? html` ${there(chip(`${count(owed.pending)} 项未决`, 'unknown'))}` : ''}${owed.requests > 0 ? html` <p class="ch-meta">${there(`${requestsText(owed.requests, owed.rows)}请求${uiLabelOf('request_status', 'waiting')}`)}</p>` : ''}`,
     ];
@@ -116,12 +117,12 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
  */
 async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult> {
   if (!RUN_ID.test(runId)) return neutralPage(ctx);
-  const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: TASK_WINDOW, cursor: null, requests: false });
+  const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: TASK_WINDOW, cursor: null, requests: false }), cut = listing.next !== null;
   const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
   const work = worksOf(tasks).find((entry) => entry.rounds.some((task) => task.run.run === runId));
   if (work === undefined) {
-    // Tasks are worked out from the newest runs only; an older run still has its own page.
-    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；更早的运行在「全部运行」中逐次列出。' })), { inspector: null })) };
+    // Tasks are worked out from the newest runs only; an older run still has its own page, which is where this one leads.
+    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；这次运行自己的页面照常可以打开，更早的运行也在「全部运行」中逐次列出。', action: emptyAction(runPath(runId), '打开这次运行') })), { inspector: null })) };
   }
   const groups = groupRequests(await waitingRequests(ctx, work.rounds), (ctx.deps.now?.() ?? new Date()).getTime());
   const lead = work.lead.run, line = [lead.product, lead.version, lead.build].filter(Boolean).join(' / ');
@@ -135,7 +136,7 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
       work.holds.get(task.run.run) ?? 0,
     ];
   });
-  const facts = html`<p class="ch-meta" data-list-facts>共运行 ${count(work.rounds.length)} 次${work.items === 0 ? '' : ` · 已交付条目 ${count(work.delivered)} / ${count(work.items)}`} · ${tooltip('条目按哪次运行计', TASK_RULE + '。')}</p>`;
+  const facts = html`<p class="ch-meta" data-list-facts>${runsText(work.rounds.length, cut)}${cut ? `，${NOT_READ}` : ''}${work.items === 0 ? '' : ` · 已交付条目 ${count(work.delivered)} / ${count(work.items)}`} · ${tooltip('条目按哪次运行计', TASK_RULE + '。')}</p>`;
   const list = box(null, table(['开始时间', '条目', '结果', tooltip('计入的条目', '任务按这次运行的结果计的条目数；为 0 时，这次运行的条目都按别的运行计，或者它还没有交回结果。')], rows, '没有运行', 'task-runs', { hrefs: work.rounds.map((task) => runPath(task.run.run)) }), { flush: true });
   return {
     status: 200,

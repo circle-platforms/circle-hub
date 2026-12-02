@@ -11,7 +11,7 @@ import { html, table, link, liveModule, page, pageLayout, type Html } from './ht
 import type { PageContext, PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { isCleanPass, taskChip } from './status.ts';
-import { TASK_RULE, currentRuns, owedOf, worksOf, type Work } from './work.ts';
+import { NOT_READ, TASK_RULE, currentRuns, owedOf, runsText, worksOf, type Work } from './work.ts';
 import { groupRequests, requestTotals, requestsText } from './requests.ts';
 import { runPath, taskRunsPath } from './routes.ts';
 import { loadTasks, packTitles, taskTitle, waitingRequests, type TaskRow } from './tasks.ts';
@@ -37,15 +37,17 @@ export interface OverviewWindow {
   since: number;
   runs: RunRecordView[];
   more: boolean;
+  /** A run older than the days was seen, so the task of a row may have runs the page did not read. */
+  older: boolean;
   tasks: TaskRow[];
 }
 
 export async function loadOverviewWindow(ctx: PageContext, days: number): Promise<OverviewWindow> {
   const now = (ctx.deps.now?.() ?? new Date()).getTime();
   const since = startOfDay(now - (days - 1) * DAY);
-  const { runs, more } = await runsSince(ctx, since, RECENT_LIMIT);
+  const { runs, more, older } = await runsSince(ctx, since, RECENT_LIMIT);
   const tasks = await loadTasks(ctx, runs);
-  return { days, now, since, runs, more, tasks };
+  return { days, now, since, runs, more, older, tasks };
 }
 
 export function overviewDayBuckets(tasks: readonly TaskRow[], days: number, now: number): { start: number; end: number; inDay: TaskRow[] }[] {
@@ -60,20 +62,20 @@ export function overviewDayBuckets(tasks: readonly TaskRow[], days: number, now:
   });
 }
 
-/** The runs that started since `since`, newest first, at most `limit`; `more` when the window holds others. */
-export async function runsSince(ctx: PageContext, since: number, limit: number): Promise<{ runs: RunRecordView[]; more: boolean }> {
+/** The runs that started since `since`, newest first, at most `limit`; `more` when the window holds others, `older` when the list went on with a run before `since`. */
+export async function runsSince(ctx: PageContext, since: number, limit: number): Promise<{ runs: RunRecordView[]; more: boolean; older: boolean }> {
   const runs: RunRecordView[] = [];
   let cursor: string | null = null;
   do {
     const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: Math.min(limit + 1, 500), cursor, requests: false });
     for (const run of listing.items) {
-      if (Date.parse(run.started_at) < since) return { runs, more: false };
-      if (runs.length === limit) return { runs, more: true };
+      if (Date.parse(run.started_at) < since) return { runs, more: false, older: true };
+      if (runs.length === limit) return { runs, more: true, older: false };
       runs.push(run);
     }
     cursor = listing.next;
   } while (cursor !== null);
-  return { runs, more: false };
+  return { runs, more: false, older: false };
 }
 
 /** The checks of the results, each layer terminal under its interface term (display rule 5: unknown kept apart). */
@@ -109,7 +111,7 @@ export function blockers(tasks: readonly TaskRow[]): { label: string; value: num
 export async function overviewPage(ctx: PageContext): Promise<PageResult> {
   const raw = Number(ctx.url.searchParams.get('days') ?? '7');
   const days = (PERIODS as readonly number[]).includes(raw) ? raw : 7;
-  const [{ more, tasks, now, since }, titles] = await Promise.all([
+  const [{ more, older, tasks, now, since }, titles] = await Promise.all([
     step('list-runs', () => loadOverviewWindow(ctx, days)),
     packTitles(ctx),
   ]);
@@ -123,6 +125,8 @@ export async function overviewPage(ctx: PageContext): Promise<PageResult> {
   // A request waits until the engine closes it, whichever run handed in since: every run read is asked, not only those the items count by.
   const requests = await step('list-requests', () => waitingRequests(ctx, tasks));
   const scope = more ? `最近 ${days} 天内最近的 ${RECENT_LIMIT} 次运行` : `最近 ${days} 天`;
+  // Whether the page left runs unread: a task of a row may then reach beyond what it shows, and its row says so.
+  const cut = more || older;
   const awaiting = works.filter((work) => work.lead.phase === 'awaiting').length;
   const asked = groupRequests(requests, now), askedTotals = requestTotals(asked);
   const owed = new Map(works.map((work) => [work, owedOf(work, asked)]));
@@ -182,7 +186,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     const task=work.lead,newest=work.rounds[0];
     const who=task.run.runner?await ctx.userName(task.run.runner):uiLabelOf('execution_host',task.run.host);
     // The row opens the run it speaks by, or the list of the task's runs when what it owes lies on another of them.
-    return html`<a class="ch-row" href="${owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run)}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(newest.run.started_at)}${work.rounds.length>1?` · 共运行 ${count(work.rounds.length)} 次${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}`:''}</span></span> <span class="ch-row-end">${taskChip(task.statistics)}${owing(work)?html` <span class="ch-meta">${owing(work)}</span>`:''}</span></a>`;
+    return html`<a class="ch-row" href="${owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run)}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(newest.run.started_at)}${work.rounds.length>1||cut?` · ${runsText(work.rounds.length,cut)}${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}${cut?`，${NOT_READ}`:''}`:''}</span></span> <span class="ch-row-end">${taskChip(task.statistics)}${owing(work)?html` <span class="ch-meta">${owing(work)}</span>`:''}</span></a>`;
   }));
   const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它最新一次没有放弃的运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
   // One question per page (decision 151): what needs attention. The figures first, the tasks beside their statistics; no

@@ -12,11 +12,11 @@ import { runsPage } from './console/runs-pages.ts';
 const NOW = new Date('2026-11-04T08:00:00.000Z');
 const id = (n: number): string => `run_${String(n).padStart(26, '0')}`;
 const stat = (phase: RunStatistics['phase'], disposition?: RunStatistics['disposition'], pending = 0): RunStatistics => ({ phase, ...(disposition ? { disposition } : {}), summary: { verdict: 'pass', counts: { none: 0, pass: 1, inconc: 0, fail: 0, error: 0 }, confirmed: true, unconfirmed_judgments: 0 }, pending, checks: [], blockers: [] });
-interface Round { items: string[]; statistics: RunStatistics; requests?: string[]; /** Requests the engine closed (answered), which a listing of the waiting ones leaves out. */ closed?: string[]; /** The index of the round this one names as its predecessor. */ predecessor?: number }
+interface Round { items: string[]; statistics: RunStatistics; /** Hours before NOW the run started; by default its place in the list. */ hoursAgo?: number; requests?: string[]; /** Requests the engine closed (answered), which a listing of the waiting ones leaves out. */ closed?: string[]; /** The index of the round this one names as its predecessor. */ predecessor?: number }
 
 /** The runs of one member with one workflow on one subject, the first the newest, and the pages a reader opens on them. */
-function hub(rounds: readonly Round[]) {
-  const runs = rounds.map((round, n) => ({ ...runRecord, run: id(n), started_at: new Date(NOW.getTime() - n * 3_600_000).toISOString(), items: round.items.map((item) => ({ ...runRecord.items[0], id: item })), ...(round.predecessor === undefined ? {} : { predecessor: id(round.predecessor) }) }));
+function hub(rounds: readonly Round[], options: { next?: string | null } = {}) {
+  const runs = rounds.map((round, n) => ({ ...runRecord, run: id(n), started_at: new Date(NOW.getTime() - (round.hoursAgo ?? n) * 3_600_000).toISOString(), items: round.items.map((item) => ({ ...runRecord.items[0], id: item })), ...(round.predecessor === undefined ? {} : { predecessor: id(round.predecessor) }) }));
   const request = (n: number, at: number, missing: string, answered_by: string | null) => ({ record: `${n}${at}`.padStart(64, '0'), run: id(n), kind: 'clarification', audience: runRecord.runner, due: '2026-11-05T00:00:00.000Z', missing, next_action: '合成后续处理', source: 'e'.repeat(64), code: 'awaiting_step', answered_by });
   const requests = rounds.flatMap((round, n) => [...(round.requests ?? []).map((missing, at) => request(n, at, missing, null)), ...(round.closed ?? []).map((missing, at) => request(n, 10 + at, missing, 'c'.repeat(64)))]);
   const asked: string[][] = [];
@@ -28,7 +28,7 @@ function hub(rounds: readonly Round[]) {
     resources: { list: async () => [] },
     records: { callLog: { query: async () => ({ items: [], next: null }) }, store: {} },
     runs: {
-      listRuns: async () => ({ items: runs, next: null }),
+      listRuns: async () => ({ items: runs, next: options.next ?? null }),
       getRun: async () => null,
       getRunStatisticsBatch: async (_by: unknown, wanted: readonly string[]) => new Map(wanted.map((run) => [run, rounds[runs.findIndex((row) => row.run === run)].statistics])),
       listWaitingRequestsForRuns: async (_by: unknown, wanted: readonly string[]) => { asked.push([...wanted]); return requests.filter((row) => wanted.includes(row.run) && row.answered_by === null); },
@@ -38,7 +38,7 @@ function hub(rounds: readonly Round[]) {
   return {
     asked,
     tasks: async (query = '') => { const reply = await runsPage(ctx('/console/runs' + query)); return { status: reply.status, body: String(reply.body) }; },
-    overview: async () => String((await overviewPage(ctx('/console/overview'))).body),
+    overview: async (query = '') => String((await overviewPage(ctx('/console/overview' + query))).body),
   };
 }
 const rowOf = (body: string): string => /<tbody>(.*?)<\/tbody>/s.exec(body)?.[1] ?? '';
@@ -224,4 +224,48 @@ test('the figure of waiting requests says how many kinds and how many requests w
   // The runs of one task say it for each run.
   const runs = (await merged.tasks('?task=' + id(0))).body;
   assert.equal((runs.match(/1 项请求等待回应中/g) ?? []).length, 3);
+});
+
+test('a page that read only the newest runs says on every row that its task may reach beyond them, and the page of a task that aged out leads to the run itself', async () => {
+  // The run that delivered lies outside what was read; the newer run, still awaiting, is inside.
+  const cut = hub([{ items: ['a', 'b'], statistics: stat('awaiting') }], { next: 'older-runs' });
+  const list = await cut.tasks(), row = rowOf(list.body);
+  assert.match(row, /等待提交中/);
+  assert.match(row, /<td>0 \/ 2<\/td>/, 'what was read has no result for these items');
+  assert.match(row, /至少运行 1 次，更早的运行未读取/, 'so the row says that the figures are those of what was read');
+  assert.match(list.body, /只归并最近 120 次运行/);
+  const waiting = await cut.tasks('?view=requests');
+  assert.match(waiting.body, /更早的运行下发的请求/, 'the tab of requests says it lists the requests of the runs read');
+  // A page that read every run says nothing of the kind.
+  const whole = hub([{ items: ['a', 'b'], statistics: stat('awaiting') }]);
+  assert.doesNotMatch(rowOf((await whole.tasks()).body), /更早的运行未读取|至少运行/);
+  assert.doesNotMatch((await whole.tasks('?view=requests')).body, /更早的运行下发的请求/);
+  // The task of a row, opened from its link, says it too.
+  const runs = (await cut.tasks('?task=' + id(0))).body;
+  assert.match(runs, /至少运行 1 次，更早的运行未读取/);
+
+  // The page of the runs of a task whose run is outside what was read leads to that run's own page instead of ending there.
+  const gone = id(99), page = await cut.tasks('?task=' + gone);
+  assert.equal(page.status, 200);
+  assert.match(page.body, /这次运行不在最近 120 次运行内/);
+  assert.ok(page.body.includes(`<a class="ch-btn ch-btn--primary" href="/console/runs/${gone}">打开这次运行</a>`), 'a link to the run');
+  assert.ok(!page.body.replace(`/console/runs/${gone}`, '').includes(gone), 'the run is named by the link only');
+});
+
+test('the overview says on its rows that the task may reach beyond the days it reads, and only then', async () => {
+  // The run that delivered started ten days ago, outside the seven days; the newer run, still awaiting, is inside.
+  const pages = hub([{ items: ['a', 'b'], statistics: stat('awaiting') }, { items: ['a', 'b'], statistics: stat('completed', 'accepted'), hoursAgo: 240 }]);
+  const week = await pages.overview();
+  const rows = (body: string) => body.slice(body.indexOf('data-overview-tasks'), body.indexOf('data-overview-side'));
+  assert.match(rows(week), /等待提交中/);
+  assert.match(rows(week), /至少运行 1 次，更早的运行未读取/);
+  assert.match(week, /最近 7 天共运行 1 次/);
+  // Thirty days hold both runs: one task of two runs, read whole.
+  const month = await pages.overview('?days=30');
+  assert.match(rows(month), /共运行 2 次/);
+  assert.doesNotMatch(rows(month), /更早的运行未读取|至少运行/);
+  assert.match(rows(month), /2 \/ 2 个条目已交付/);
+  // Nothing older than the window: nothing to say.
+  const quiet = hub([{ items: ['a'], statistics: stat('awaiting') }]);
+  assert.doesNotMatch(rows(await quiet.overview()), /更早的运行未读取|至少运行/);
 });
