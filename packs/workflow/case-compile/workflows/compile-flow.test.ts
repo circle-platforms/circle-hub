@@ -66,14 +66,15 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
 });
 
 test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {
-  const native = SKILL.replaceAll('/', '\\');
+  const native = 'C:\\synthetic skills\\case-compile';
+  const normalized = native.replaceAll('\\', '/');
   const world = await makeWorld({});
   assert.equal((await world.run(startArgs({ skill: native }))).status, 'done');
   assertMatchesWorkflowCommands(world.commands);
-  const recompose = SKILL.replace(/case-compile$/, 'recompose');
+  const recompose = normalized.replace(/case-compile$/, 'recompose');
   for (const command of world.commands) {
     assert.ok(
-      commandLine(command).startsWith(`node "${SKILL}/tools/`) ||
+      commandLine(command).startsWith(`node "${normalized}/tools/`) ||
         commandLine(command).startsWith(`node "${recompose}/tools/`),
       command,
     );
@@ -698,7 +699,7 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
   const asked = SUBAGENT_ROLES.filter((role) => role.tools.includes('execute')).flatMap((role) => [...renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: SKILL, scopeText: '范围', frozenRunDir: 'plan-run' }).matchAll(/`(node ["'][^`]+)`/g)].map((found) => found[1]!));
   assert.deepEqual(asked.map((command) => /\/tools\/([a-z-]+\.ts)/.exec(command)![1]).sort(), ['check-plan.ts', 'check-plan.ts', 'check-record.ts', 'cmd-lookup.ts', 'cmd-lookup.ts', 'contract-lookup.ts'], 'the four checks and look-ups the task files of the three roles give');
   const windowsWorld = await makeWorld(failFirstTwo);
-  assert.equal((await windowsWorld.run(startArgs({ skill: SKILL.replaceAll('/', '\\') }))).status, 'done');
+  assert.equal((await windowsWorld.run(startArgs({ skill: 'C:\\synthetic skills\\case-compile' }))).status, 'done');
   const samples = [...world.commands, ...windowsWorld.commands, ...declared, ...asked];
   for (const command of samples) assert.ok(commandApproved(command, commands), command);
   const segments = samples.flatMap((command) => commandSegments(command) ?? []);
