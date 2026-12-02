@@ -55,6 +55,26 @@ test('initial passwords cannot bypass the first change through pages, APIs, mana
   const fresh=await login({username:user.name,password:next});assert.equal(fresh.headers.location,'/console/me','a member signs in to 我能做的事');
   assert.equal((await server.records.principals.authenticate('Bearer '+circle.token))?.id,user.id,'MCP token stays bound to its account');
 });
+test('a password that is not an initial one changes in a fresh session and ends every other session of the account',async()=>{
+  const before='synthetic-own-password',next='synthetic-changed-password';
+  const user=await server.records.principals.createUser(server.admin.principal,'合成自助改密成员','user',{password:before,mustChange:false});
+  const session=cookie(await login({username:user.name,password:before}),'circle_hub_session');
+  const elsewhere=cookie(await login({username:user.name,password:before}),'circle_hub_session');
+  assert.ok(session.length>'circle_hub_session='.length&&elsewhere.length>'circle_hub_session='.length&&session!==elsewhere);
+  assert.equal((await send('/console/me','GET',undefined,session)).status,200,'no change is forced on an account whose password is its own');
+  const form=await send('/console/password','GET',undefined,session);assert.equal(form.status,200);
+  assert.doesNotMatch(form.body,/首次登录必须修改密码/);
+  const changed=await send('/console/password','POST',{current:before,password:next,confirm:next,csrf:csrf(form.body)},session);
+  assert.equal(changed.status,200);assert.match(changed.body,/密码已修改；该账户其他的控制台会话已失效/);
+  assert.doesNotMatch(changed.body,/请用新密码重新登录/,'only the change of an initial password signs the browser out');
+  const continued=cookie(changed,'circle_hub_session');
+  assert.ok(continued.length>'circle_hub_session='.length&&continued!==session&&continued!==elsewhere,'the change continues in a session of its own');
+  assert.equal((await send('/console/me','GET',undefined,continued)).status,200,'the fresh session needs no second sign-in');
+  assert.equal((await send('/console/me','GET',undefined,session)).status,303,'the session the change was made in is revoked');
+  assert.equal((await send('/console/me','GET',undefined,elsewhere)).status,303,'every other console session of the account is revoked');
+  assert.equal((await login({username:user.name,password:before})).status,401);
+  assert.equal((await login({username:user.name,password:next})).headers.location,'/console/me');
+});
 test('only administrators reset a member password and the generated value is returned once',async()=>{
   const initial='synthetic-before-reset';
   const user=await server.records.principals.createUser(server.admin.principal,'合成待重置成员','user',{password:initial,mustChange:false});

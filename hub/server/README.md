@@ -668,7 +668,10 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `Path=/console; HttpOnly; SameSite=Strict` (no `Secure`: plain HTTP on loopback); the token stays in server memory and
   every page re-authenticates it, so a revoked token or a disabled account ends the session at the next page. Sessions
   end after 2 hours idle or 12 hours. Password changes/resets revoke password sessions; Circle disconnects do not.
-  `POST /console/password` changes the current account's password; `POST /console/password/reset` is administrator-only
+  `POST /console/password` changes the current account's password: when it is the account's own password the browser continues
+  in a fresh session and the account's other console sessions end (密码已修改；该账户其他的控制台会话已失效), and when it is an
+  initial password the change signs this browser out too and links to the sign-in with the page to return to (decision 212;
+  `console-password.test.ts` covers both); `POST /console/password/reset` is administrator-only
   and returns a random initial password once. Both require the session CSRF token and own origin.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
