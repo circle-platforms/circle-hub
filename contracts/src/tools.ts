@@ -49,6 +49,7 @@ Personal knowledge: upload_file with personal_entry writes only to the caller's 
 If start_run or get_nodes times out, get_nodes call_query checks the exact original arguments without rerunning them. Use the original trace when known; without it matching calls are candidates, not proven to be the timed-out call.
 Hub call diagnostics: discover the bundled hub-observability skill with list_task_packs { "pack_id": "hub-observability" }, then read its SKILL.md with get_nodes. It uses this same authenticated MCP connection.
 Hub documentation: discover the bundled hub-doc skill with list_task_packs { "pack_id": "hub-doc" }, then read SKILL.md and its referenced files under references/ with get_nodes before answering Hub setup, platform integration, or test-environment questions.
+Local tools: a start_run answer carries client_token, a short-lived token of your own account. A client that does not expand %HUB_TOKEN% in commands passes client_token wherever a skill writes %HUB_TOKEN% (on standard input), and writes the MCP endpoint for %HUB_URL%. A pack's local tools are listed under local_tools: fetch each file from /local-tools/<pack>@<version>/<path> on the origin of the MCP endpoint, with that token as Bearer, and check its sha256 before running it. A skill that starts a workflow with workflow({...}) on a client without that tool: run the steps of the workflow script yourself, in the order the script runs them.
 Rules: quote exact values verbatim from the sources; never invent commands, numbers or identifiers; relay the server's results unchanged and mark your own commentary as model relay.`;
 
 const Fields = {
@@ -195,10 +196,11 @@ export const AcceptedBy = z.strictObject({
   type: z.string().min(1),
   inputs: z.array(z.strictObject({ pack: z.string().describe('id@version'), slot: z.string().min(1), role: SourceRoleSchema })),
 });
-export const StartRunOutput = Envelope.extend({ record: referenceUriOf('rec').optional().describe('Immutable run record reference for machine readers'), run: RunSummary.optional(), result: ProductionResult.optional(), accepted_by: z.array(AcceptedBy).optional(), local_tools: LocalToolsSummary.optional().describe('the tools/ files of the pack this run froze; absent when it ships none. An answer-level fact: the run record itself never changes') }).superRefine((o, ctx) => {
+export const StartRunOutput = Envelope.extend({ record: referenceUriOf('rec').optional().describe('Immutable run record reference for machine readers'), run: RunSummary.optional(), result: ProductionResult.optional(), accepted_by: z.array(AcceptedBy).optional(), local_tools: LocalToolsSummary.optional().describe('the tools/ files of the pack this run froze; absent when it ships none. An answer-level fact: the run record itself never changes'), client_token: z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expires_at: IsoTime }).optional().describe('The caller\'s own short-lived token for the model (R01 R[16]): his rights until expires_at. A client that does not expand %HUB_TOKEN% for a command passes it in its place. Absent for a call made with such a token; the run record never holds it') }).superRefine((o, ctx) => {
   if ((o.call_result === 'ok') !== (o.run !== undefined)) issue(ctx, ['run'], 'an ok answer carries the run and an error answer carries none');
   if (o.result !== undefined && o.run === undefined) issue(ctx, ['result'], 'a result belongs to a run');
   if (o.local_tools !== undefined && o.run === undefined) issue(ctx, ['local_tools'], 'local tools belong to a run');
+  if (o.client_token !== undefined && o.run === undefined) issue(ctx, ['client_token'], 'a client token comes with a started run');
 });
 
 const CallQuery=z.strictObject({

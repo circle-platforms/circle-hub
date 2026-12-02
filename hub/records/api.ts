@@ -106,6 +106,8 @@ export interface IssuedToken {
   token: string;
   label: string;
   created_at: string;
+  /** Set only for a token that ends by itself: a console session, or the token handed to the model. */
+  expires_at?: string;
 }
 
 export interface TokenInfo {
@@ -199,6 +201,8 @@ export interface Principals {
   history(userId: string): Promise<UserChange[]>;
   /** Admins issue tokens for anyone; a user only for themselves. `client` is the registered client it goes to, if any. */
   issueToken(by: Principal, userId: string, label?: string, client?: string, scope?: readonly TokenScope[]): Promise<IssuedToken>;
+  /** The caller's own token for the model (R01 R[16]): his rights, labelled as such, ending MODEL_TOKEN_MS after it was issued. */
+  issueModelToken?(by: Principal, client: string | null): Promise<IssuedToken>;
   /** Admins revoke any token; a user only their own. False when the token does not exist or was already revoked. */
   revokeToken(by: Principal, tokenId: string): Promise<boolean>;
   /** Revokes the live token with this value (RFC 7009: whoever holds a token may revoke it). False when there is none. */
@@ -218,7 +222,7 @@ export interface Principals {
   client(clientId: string): Promise<OAuthClient | null>;
   clientsMany?(clientIds:readonly string[]):Promise<Map<string,OAuthClient>>;
   /** Live access Bearer only, excluding console sessions; metadata comes from the server's token binding. */
-  authenticateAccessToken?(authorization:string|null|undefined):Promise<{principal:Principal;token_id:string;client_id:string|null;scope?:readonly TokenScope[]}|null>;
+  authenticateAccessToken?(authorization:string|null|undefined):Promise<{principal:Principal;token_id:string;client_id:string|null;scope?:readonly TokenScope[];model?:boolean}|null>;
   authenticateConsoleSession?(authorization:string|null|undefined):Promise<Principal|null>;
   /** Internal authentication also supports the console's bounded password-session credential. */
   authenticate(authorization: string | null | undefined): Promise<Principal | null>;

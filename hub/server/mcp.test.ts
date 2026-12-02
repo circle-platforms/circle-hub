@@ -14,6 +14,7 @@ import type { PermissionRole } from '../../contracts/generated/vocabulary.ts';
 import { SubmitResultOutput } from '../../contracts/src/tools.ts';
 import { SERVER_INSTRUCTIONS, TOOLS } from '../../contracts/src/tools.ts';
 import { canonicalize, sha256Hex, type CallLogInput } from '../records/api.ts';
+import { MODEL_TOKEN_LABEL } from '../records/principals.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { storeLegacyHeld } from '../testing/records.ts';
 import { ROOT_1, defaultPacks, fakeWorkflowPack } from './fakes.ts';
@@ -479,6 +480,36 @@ describe('upload_file', () => {
 });
 
 describe('start_run, get_nodes, resolve_reference, submit_result', () => {
+  test('a start_run answer hands the model a short-lived token of the caller, the same one while it lasts, and none to a call made with it (R01 R[16])', async () => {
+    const user = await person(['review']);
+    const client = await connect(user);
+    const uploaded = await upload(client, MINDMAP);
+    const subject = String(uploaded.structuredContent.reference);
+    const run = await startRun(client, subject);
+    assert.equal(run.isError, false);
+    const handed = run.structuredContent.client_token as { token: string; expires_at: string };
+    assert.match(handed.token, /^[A-Za-z0-9_-]{43}$/);
+    const lifetime = Date.parse(handed.expires_at) - Date.now();
+    assert.ok(lifetime > 11 * 3600_000 && lifetime <= 12 * 3600_000, String(lifetime));
+    assert.equal((run.content[0].text ?? '').includes(handed.token), false, 'the words for the member do not carry it');
+    assert.ok((run.content[1].text ?? '').includes(handed.token), 'the part for the model to quote carries it, for a client that reads text only');
+    assert.deepEqual((await startRun(client, subject)).structuredContent.client_token, handed);
+    const model = await connect({ ...user, token: handed.token });
+    const fromModel = await startRun(model, subject);
+    assert.equal(fromModel.isError, false);
+    assert.equal(fromModel.structuredContent.client_token, undefined);
+    assert.equal((fromModel.content[1].text ?? '').includes('client_token'), false);
+    await model.close();
+    const listed = (await server.records.principals.tokens(user.user.id)).filter((info) => info.label === MODEL_TOKEN_LABEL);
+    assert.equal(listed.length, 1);
+    const lines = (await server.records.callLog.query(server.admin.principal, { userId: user.user.id, limit: 50 })).items;
+    assert.equal(JSON.stringify(lines).includes(handed.token), false, 'the value never reaches the call log');
+    assert.equal(await server.records.principals.revokeToken(user.principal, listed[0].id), true);
+    const renewed = (await startRun(client, subject)).structuredContent.client_token as { token: string };
+    assert.notEqual(renewed.token, handed.token, 'a revoked token is not handed again');
+    await client.close();
+  });
+
   test('start_run with an uploaded input and with an external object; a bad argument is a schema violation', async () => {
     const user = await person(['review']);
     const client = await connect(user, { sessionId: 'sess-start-1' });

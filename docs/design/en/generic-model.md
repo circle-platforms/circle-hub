@@ -4,7 +4,7 @@ nav_order: 7
 
 # Generic model
 
-The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 98, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
+The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 99, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
 
 ```sh
 node tools/show-element.ts B01 W06          # definition, fields and rules of elements
@@ -39,7 +39,7 @@ The Hub is a standard MCP server (D06): a local Circle, a bot and other clients 
 | Teaching and verification | T01–T04 | task pack, publish record and publish check, boundary validation, reference resolution ("resolve, don't restrict") |
 | Knowledge | K01–K06 | knowledge tree, knowledge entry, three writer layers, placement proposed by the bot (Jev) and verified by the Hub, pinned fetch and content-hash cache, a member's own knowledge base |
 | Integration and protocol | D01–D07 | integration specification, target premises, effect class and write declaration, effect safety mechanisms, call contract and uniform response, MCP tool surface, executor resource |
-| People and permissions | R01–R03 | permission role (user, administrator), visibility, bot |
+| People and permissions | R01–R03 | permission role (user, administrator), the short-lived token handed to the model, visibility, bot |
 
 The ten steps are node types, not a fixed order (P11).
 

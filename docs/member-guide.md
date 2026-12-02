@@ -48,6 +48,13 @@ nav_order: 4
 
 ---
 
+### 3. 在 Claude Code 等其他 MCP 客户端里连接
+
+Hub 是标准的 MCP 服务器，其他客户端按普通的 MCP 服务器条目连接即可。
+
+- **用 https 地址**：Claude Code 只在 https 上做 MCP 登录。地址形如 `https://<Hub主机>:<https端口>/mcp`；先信任 Hub 的根证书（向管理员要 `ca.crt`，Claude Code 把它的路径写进设置里的 `env.NODE_EXTRA_CA_CERTS`），再按客户端的 MCP 登录提示（Claude Code 里是 `/mcp`）在浏览器里授权。
+- **本地工具**：`start_run` 的回答带一个给模型的短期令牌（`client_token`）：权限与你的账号相同，十二小时内有效，可在控制台吊销。不替命令展开 `%HUB_TOKEN%` 的客户端由模型用它代替，并按回答里 `local_tools` 的清单从 Hub 下载本地工具、核对摘要。这些用法写在 Hub 的服务器说明里，连上就生效，不用装插件。
+
 ## 二、看自己能做的事（及默认审批提示）
 
 ### 1. 在网页控制台上看

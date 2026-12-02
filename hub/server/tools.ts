@@ -53,6 +53,8 @@ export interface ServerCallContext extends CallContext {
   traces?: Pick<TraceReader, 'show'>;
   /** What this session's client reported in MCP initialize (clientInfo), read only by writers; null when nothing was reported. */
   client?: () => Promise<ClientDeclaration | null>;
+  /** The access token this call came with: its registered client, and whether it is itself a token handed to the model. */
+  token?: { id: string; client: string | null; model: boolean };
 }
 
 /** What one JSON-RPC request contributes to its call-log line (B08). */
@@ -910,9 +912,40 @@ const startRun: Handler = async (deps, call, args) => {
         call.context.adminNote(`start_run: the local tools of ${summary.pack} were not listed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000));
       }
     }
+    const handed = await clientToken(deps, call);
+    if (handed !== null) answer = { ...answer, client_token: handed };
   }
   return { answer, text };
 };
+
+/** A token handed out is handed again to the same caller while it has more than this left. */
+const CLIENT_TOKEN_REUSE_MS = 2 * 60 * 60 * 1000;
+const handedTokens = new Map<string, { token: string; expires_at: string }>();
+
+/**
+ * The member's own short-lived token for the model (R01 R[16]), so that a client which does not expand %HUB_TOKEN% for a
+ * command can still run the local tools: never for a call that came with such a token, and the same one again while it lasts.
+ */
+async function clientToken(deps: ServerDeps, call: ToolCall): Promise<{ token: string; expires_at: string } | null> {
+  const caller = call.context.token;
+  const principals = deps.records.principals;
+  if (caller === undefined || caller.model || principals.issueModelToken === undefined) return null;
+  const now = (deps.now?.() ?? new Date()).getTime();
+  for (const [key, kept] of handedTokens) if (Date.parse(kept.expires_at) <= now) handedTokens.delete(key);
+  const key = call.principal.id + '\0' + caller.id;
+  const kept = handedTokens.get(key);
+  if (kept !== undefined && Date.parse(kept.expires_at) - now > CLIENT_TOKEN_REUSE_MS && (await principals.authenticate(`Bearer ${kept.token}`)) !== null) return kept;
+  try {
+    const issued = await principals.issueModelToken(call.principal, caller.client);
+    if (issued.expires_at === undefined) return null;
+    const handed = { token: issued.token, expires_at: issued.expires_at };
+    handedTokens.set(key, handed);
+    return handed;
+  } catch (error) {
+    call.context.adminNote(`start_run: no client token was issued: ${describeError(error)}`.slice(0, 1000));
+    return null;
+  }
+}
 
 /**
  * The inputs of the reader's packs that accept the type of a source the run read (decision 113): the type is `system:kind`
