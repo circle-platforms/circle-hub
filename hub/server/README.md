@@ -192,6 +192,15 @@ not one each. Handing a token out cannot fail a start_run whose run already exis
 fails, the answer has no `client_token`, the administrator's note names the failure (never a token), and the next call tries again.
 A call that came with the bot host's credential has no token id and is handed none, as a call made with such a token is.
 
+A model that holds a handed token can write it into what it sends, and a submission is stored as received in records that are never
+rewritten, so a request body that quotes a live token the Hub handed the caller (any of his, not only the one of the request) is
+refused with the words and the status of the guard for the token the request came with (`TOKEN_IN_REQUEST`, HTTP 400, JSON-RPC
+-32602): before anything in it is handled or stored, at `/mcp` and at `/components/<id>/mcp` alike, with a transport-failure line in
+his call log whose administrator reason says what and never holds a token (`token-echo.ts`). A token that was revoked meanwhile is
+harmless and passes; when the table cannot be asked, a quoted token counts as live. Limits: the Hub keeps only digests, so a token
+handed out before the Hub's last restart is no longer recognised in a body; and a token written inside base64 (the content of an
+uploaded file) is not the text the check looks for.
+
 **Body budget.** Each `/mcp` body may be as large as `limits.maxRequestBytes`; over all requests the process holds at most
 `AppOptions.maxInflightBodyBytes` (default four times the request cap) of request bodies, from reading until the request is
 answered. A declared body that does not fit, or a chunked one that stops fitting, is answered 503 with `Retry-After: 5`
@@ -1182,6 +1191,7 @@ in-memory operator tokens and loopback only:
 - `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
 - `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
 - `bot-running.test.ts`, `bot-cancel-running.test.ts`, `reset/host.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled, replaced, stopped or reset away while it runs a task (decisions 27 and 28): the question to the host and how its answer is read (since when included), the words of the refusals, and the commands against a host on a real socket that answers, is silent, is absent or died, with the console's form and preview beside the command.
+- `model-token-routes.test.ts`, `model-token.test.ts`, `access-auth.test.ts`: the token a start_run answer hands the model (R01 R[16]): the routes that take it and the ones that refuse it, the lookup of what the Hub handed out (one issuance for calls that arrive together, a failure that leaves the answer alone) and the check of a request body for it.
 - Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief

@@ -18,6 +18,7 @@ import { MODEL_TOKEN_LABEL } from '../records/principals.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { storeLegacyHeld } from '../testing/records.ts';
 import { ROOT_1, defaultPacks, fakeWorkflowPack } from './fakes.ts';
+import { TOKEN_IN_REQUEST } from './mcp.ts';
 import { pageCursor } from './text.ts';
 import { createTestServer, type TestMcpClient, type TestServer, type TestUser, type ToolCallResult } from './testing.ts';
 import { installTraceSink, type SpanRow } from '../telemetry/api.ts';
@@ -571,6 +572,47 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     await withoutToken('tokenIsLive');
     assert.deepEqual((await startRun(client, subject)).structuredContent.client_token, handed, 'the failed check did not lose the token kept for the caller');
     assert.equal(JSON.stringify(await told()).includes(handed.token), false, 'no note holds the token');
+    await client.close();
+  });
+
+  test('a request body that quotes a token the Hub handed the caller for the model is refused like one that quotes the token it came with: nothing handled or stored, no token in the answer or the log (R01 R[16])', async () => {
+    const user = await person(['review']);
+    const client = await connect(user);
+    const uploaded = await upload(client, MINDMAP);
+    const subject = String(uploaded.structuredContent.reference);
+    const started = await startRun(client, subject);
+    const handed = started.structuredContent.client_token as { token: string };
+    const runId = String((started.structuredContent.run as { run: string }).run);
+    const submissions = () => server.fakes.runs.runs.get(runId)!.submissions.length;
+    const quoting = (token: string) => JSON.stringify({ jsonrpc: '2.0', id: 77, method: 'tools/call', params: { name: 'submit_result', arguments: { run: runId, note: 'curl -H "Authorization: Bearer ' + token + '" and so on' } } });
+    const lines = async () => (await server.records.callLog.query(server.admin.principal, { userId: user.user.id, limit: 100 })).items;
+    const refusedWith = (reply: { status: number; json: unknown }) => {
+      assert.equal(reply.status, 400);
+      const error = (reply.json as { error: { code: number; message: string } }).error;
+      assert.equal(error.code, -32602);
+      assert.equal(error.message, TOKEN_IN_REQUEST, 'the same words as for the token the request came with');
+      assert.equal(JSON.stringify(reply.json).includes(handed.token), false, 'the answer does not repeat the token');
+    };
+    const before = submissions();
+
+    // The member's own token made the request; the token handed to the model is in what it says.
+    refusedWith(await post(user.token, quoting(handed.token)));
+    assert.equal(submissions(), before, 'nothing in it was handled or stored');
+    const refusals = (await lines()).filter((line) => line.call_result === 'transport_failure' && (line.admin_reasons ?? []).some((reason) => /held a token the Hub handed the caller for the model; nothing in it was handled or stored/.test(reason)));
+    assert.equal(refusals.length, 1, 'the refusal is a line of the member\'s own call log, with its reason for the administrator');
+    assert.equal(JSON.stringify(await lines()).includes(handed.token), false, 'and the call log does not hold the token');
+    // The one that is in a body sent with the token itself is the token the request came with, as before.
+    refusedWith(await post(handed.token, quoting(handed.token)));
+    assert.equal(submissions(), before);
+    // Another member's call is not touched by a token handed to this one, and a body without a token is handled.
+    const stranger = await person(['review']);
+    assert.equal((await post(stranger.token, quoting(handed.token))).status, 200, 'a token handed to someone else is no secret of this caller\'s');
+    assert.equal((await post(user.token, quoting('A'.repeat(43)))).status, 200);
+    // A revoked token in a body is harmless and passes.
+    const listed = (await server.records.principals.tokens(user.user.id)).filter((info) => info.label === MODEL_TOKEN_LABEL);
+    assert.equal(listed.length, 1);
+    assert.equal(await server.records.principals.revokeToken(user.principal, listed[0]!.id), true);
+    assert.equal((await post(user.token, quoting(handed.token))).status, 200, 'a token that no longer works is nothing to keep out of a record');
     await client.close();
   });
 

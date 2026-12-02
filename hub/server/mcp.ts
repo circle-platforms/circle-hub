@@ -41,7 +41,7 @@ import { retainReadReply } from './read-replies.ts';
 import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED, type AccessAuthResult } from './access-auth.ts';
 import { identifyRequest } from './request-entry.ts';
 import { privateDiagnosticScope, rejectedDiagnostics } from './call-diagnostics.ts';
-import { bearerToken } from './token-echo.ts';
+import { quotedToken } from './token-echo.ts';
 import {
   getResourceBroker,
   handleResourceStream,
@@ -349,9 +349,10 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
     } catch {
       return await refuse(400, -32700, 'Parse error: 请求体不是 UTF-8 编码的 JSON', 'request body is not UTF-8');
     }
-    // The caller's own token in the body refuses all of it, before anything in it is handled or stored (issue #105).
-    const token = bearerToken(authorization);
-    if (token !== null && text.includes(token)) return await refuse(400, -32602, TOKEN_IN_REQUEST, "the request body held the caller's own Hub token; nothing in it was handled or stored");
+    // The caller's own token in the body refuses all of it, before anything in it is handled or stored (issue #105); so does a token
+    // the Hub handed him for the model (R01 R[16]), which a model could write into a submission.
+    const quoted = await quotedToken(deps, principal, authorization, text);
+    if (quoted !== null) return await refuse(400, -32602, TOKEN_IN_REQUEST, quoted);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
