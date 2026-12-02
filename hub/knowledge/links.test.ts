@@ -16,6 +16,7 @@ import { newId } from '../records/api.ts';
 import { LINK_MATCH } from '../../contracts/generated/vocabulary.ts';
 import { LinkDeclaration,Producer, type KnownBuild } from '../../contracts/src/product.ts';
 import { LinksView } from '../../contracts/src/views.ts';
+import { GetNodesOutput } from '../../contracts/src/tools.ts';
 import { createKnowledgeReader } from './api.ts';
 import { resolveLiteral,LinkReading } from './links.ts';
 import {Lru} from './store.ts';
@@ -376,4 +377,18 @@ test('link pagination retains the product-wide snapshot when its pointer moves b
  const second=(await f.json(await f.read('limit=1&cursor='+encodeURIComponent(first.next)))).view;
  assert.equal(second.unversioned?.composition,firstScope.composition);
  assert.notEqual(second.unversioned?.composition,nextScope.composition);
+});
+
+test('a line mounted in the team space keeps its backlinks, addressed in the space root', async t => {
+  const f = await fixture(t);
+  const team = await f.w.knowledge.spaces!.ensure(f.w.admin, 'team');
+  const mount = team.body.products.find(p => p.root === f.first.root);
+  assert.ok(mount);
+  const page = await f.w.knowledge.getNodes({ root: team.root, paths: [mount.path + '/terms/alpha'], depth: 0 }, f.w.admin);
+  const backlinks = page?.nodes[0].backlinks;
+  assert.equal(backlinks?.total, 1);
+  assert.equal(backlinks?.entries[0].path, mount.path + '/notes/one');
+  assert.ok(backlinks?.entries[0].reference.startsWith(`tree:${team.root}${mount.path}/notes/one@`));
+  const parsed = GetNodesOutput.safeParse({ call_result: 'ok', errors: [], trace: '1'.repeat(32), root: team.root, ...page });
+  assert.ok(parsed.success, parsed.error?.message);
 });
