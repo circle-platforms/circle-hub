@@ -12,11 +12,11 @@ import { runsPage } from './console/runs-pages.ts';
 const NOW = new Date('2026-11-04T08:00:00.000Z');
 const id = (n: number): string => `run_${String(n).padStart(26, '0')}`;
 const stat = (phase: RunStatistics['phase'], disposition?: RunStatistics['disposition'], pending = 0): RunStatistics => ({ phase, ...(disposition ? { disposition } : {}), summary: { verdict: 'pass', counts: { none: 0, pass: 1, inconc: 0, fail: 0, error: 0 }, confirmed: true, unconfirmed_judgments: 0 }, pending, checks: [], blockers: [] });
-interface Round { items: string[]; statistics: RunStatistics; /** Hours before NOW the run started; by default its place in the list. */ hoursAgo?: number; requests?: string[]; /** Requests the engine closed (answered), which a listing of the waiting ones leaves out. */ closed?: string[]; /** The index of the round this one names as its predecessor. */ predecessor?: number }
+interface Round { items: string[]; /** Null when the reader may not read the run: the batch has no entry for it. */ statistics: RunStatistics | null; /** Another member's private run as a listing shows it to an administrator: the header row only, nothing of its content. */ private?: true; /** Hours before NOW the run started; by default its place in the list. */ hoursAgo?: number; requests?: string[]; /** Requests the engine closed (answered), which a listing of the waiting ones leaves out. */ closed?: string[]; /** The index of the round this one names as its predecessor. */ predecessor?: number }
 
 /** The runs of one member with one workflow on one subject, the first the newest, and the pages a reader opens on them. */
-function hub(rounds: readonly Round[], options: { next?: string | null } = {}) {
-  const runs = rounds.map((round, n) => ({ ...runRecord, run: id(n), started_at: new Date(NOW.getTime() - (round.hoursAgo ?? n) * 3_600_000).toISOString(), items: round.items.map((item) => ({ ...runRecord.items[0], id: item })), ...(round.predecessor === undefined ? {} : { predecessor: id(round.predecessor) }) }));
+function hub(rounds: readonly Round[], options: { next?: string | null; admin?: boolean } = {}) {
+  const runs = rounds.map((round, n) => ({ ...runRecord, run: id(n), started_at: new Date(NOW.getTime() - (round.hoursAgo ?? n) * 3_600_000).toISOString(), items: round.items.map((item) => ({ ...runRecord.items[0], id: item })), ...(round.predecessor === undefined ? {} : { predecessor: id(round.predecessor) }), ...(round.private ? { private_member_run: true, sources: [], parameters: {}, requirements: [], target_basis: [] } : {}) }));
   const request = (n: number, at: number, missing: string, answered_by: string | null) => ({ record: `${n}${at}`.padStart(64, '0'), run: id(n), kind: 'clarification', audience: runRecord.runner, due: '2026-11-05T00:00:00.000Z', missing, next_action: '合成后续处理', source: 'e'.repeat(64), code: 'awaiting_step', answered_by });
   const requests = rounds.flatMap((round, n) => [...(round.requests ?? []).map((missing, at) => request(n, at, missing, null)), ...(round.closed ?? []).map((missing, at) => request(n, 10 + at, missing, 'c'.repeat(64)))]);
   const asked: string[][] = [];
@@ -30,11 +30,11 @@ function hub(rounds: readonly Round[], options: { next?: string | null } = {}) {
     runs: {
       listRuns: async () => ({ items: runs, next: options.next ?? null }),
       getRun: async () => null,
-      getRunStatisticsBatch: async (_by: unknown, wanted: readonly string[]) => new Map(wanted.map((run) => [run, rounds[runs.findIndex((row) => row.run === run)].statistics])),
+      getRunStatisticsBatch: async (_by: unknown, wanted: readonly string[]) => new Map(wanted.flatMap((run) => { const statistics = rounds[runs.findIndex((row) => row.run === run)].statistics; return statistics === null ? [] : [[run, statistics] as const]; })),
       listWaitingRequestsForRuns: async (_by: unknown, wanted: readonly string[]) => { asked.push([...wanted]); return requests.filter((row) => wanted.includes(row.run) && row.answered_by === null); },
     },
   };
-  const ctx = (path: string): PageContext => ({ deps: deps as unknown as ServerDeps, principal: { id: runRecord.runner, name: '合成用户', role: 'user' }, admin: false, url: new URL(path, 'http://127.0.0.1'), userName: async () => '合成用户', chrome: (title: string, extra?: object) => ({ title, ...extra, user: { name: '合成用户', role: '成员', admin: false }, csrf: null }) }) as PageContext;
+  const ctx = (path: string): PageContext => ({ deps: deps as unknown as ServerDeps, principal: options.admin ? { id: 'usr_' + 'a'.repeat(26), name: '合成管理员', role: 'admin' } : { id: runRecord.runner, name: '合成用户', role: 'user' }, admin: options.admin ?? false, url: new URL(path, 'http://127.0.0.1'), userName: async () => '合成用户', chrome: (title: string, extra?: object) => ({ title, ...extra, user: { name: '合成用户', role: '成员', admin: false }, csrf: null }) }) as PageContext;
   return {
     asked,
     tasks: async (query = '') => { const reply = await runsPage(ctx('/console/runs' + query)); return { status: reply.status, body: String(reply.body) }; },
@@ -268,4 +268,52 @@ test('the overview says on its rows that the task may reach beyond the days it r
   // Nothing older than the window: nothing to say.
   const quiet = hub([{ items: ['a'], statistics: stat('awaiting') }]);
   assert.doesNotMatch(rows(await quiet.overview()), /更早的运行未读取|至少运行/);
+});
+
+test('an administrator looking at another member\'s private run meets only its header row: it joins no task, and no item, undecided requirement or request of it is counted, named or linked', async () => {
+  // As the engine lists it for him (hub/runs/engine/private-member-run.test.ts): who, which workflow, when; no items, no sources, no parameters, no result he may read.
+  const pages = hub([
+    { items: [], statistics: null, private: true, hoursAgo: 0 },
+    { items: [], statistics: null, private: true, hoursAgo: 1 },
+    { items: ['a', 'b'], statistics: stat('completed', 'accepted', 1), requests: ['合成待回应事项'], hoursAgo: 2 },
+  ], { admin: true });
+  const [privateNow, privateBefore, visible] = [id(0), id(1), id(2)];
+
+  // The tasks: the two header rows are two tasks of their own, apart from each other and from the member's visible run of the same workflow.
+  const list = await pages.tasks(), rows = [...rowOf(list.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
+  assert.match(list.body, /3 个任务，共运行 3 次/);
+  assert.deepEqual(rows.map(([run]) => run), [privateNow, privateBefore, visible], 'one row each, as the list of every run has them, each leading to the run as its own page answers him');
+  for (const [, cells] of rows.slice(0, 2)) {
+    assert.match(cells, /结果暂不可用/, 'a result he may not read is no result');
+    assert.doesNotMatch(cells, /<td>\d+ \/ \d+<\/td>/, 'no item is counted or shown');
+    assert.doesNotMatch(cells, /项未决|项请求|共运行|已交付/, 'nothing owed, nothing delivered, no other run of it');
+    assert.equal([...cells.matchAll(/href="([^"]+)"/g)].map((match) => match[1]).filter((target) => !target.startsWith('/console/runs/run_')).length, 0, 'the only links are to the run itself');
+  }
+  assert.match(rows[2][1], /<td>2 \/ 2<\/td>/, 'the visible run keeps its two items, whatever the header rows hold');
+  assert.match(rows[2][1], /1 项未决/);
+  assert.match(rows[2][1], /1 项请求等待回应中/);
+
+  // The overview counts the header rows as tasks and runs, as the list does, and nothing else of them.
+  const overview = await pages.overview();
+  assert.deepEqual([tile(overview, '任务'), tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['3', '2', '1', '1']);
+  assert.match(overview, /最近 7 天共运行 3 次/);
+  assert.match(overview, /<span class="ch-stat-value">2<span class="ch-stat-unit"> \/ 2<\/span>/, 'two items in all: those of the run he may read');
+  const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
+  for (const run of [privateNow, privateBefore]) {
+    const row = new RegExp(`<a class="ch-row" href="/console/runs/${run}">(.*?)</a>`, 's').exec(attention)?.[1] ?? '';
+    assert.match(row, /结果暂不可用/, run);
+    assert.doesNotMatch(row, /项未决|项请求|条目已交付|共运行/, run);
+  }
+
+  // Asked for the runs of a header row, the page lists that run alone, with nothing counted by it.
+  for (const run of [privateNow, privateBefore]) {
+    const page = await pages.tasks('?task=' + run);
+    assert.equal(page.status, 200);
+    assert.match(page.body, /共运行 1 次/);
+    assert.doesNotMatch(page.body, /已交付条目|项请求|项未决/);
+    const only = [...rowOf(page.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
+    assert.deepEqual(only.map(([found]) => found), [run], 'it is not the task of any other run');
+    assert.match(only[0][1], /<td class="num">0<\/td><td>.*<\/td><td class="num">0<\/td>$/s, 'no item of its own, and none counted by it');
+  }
+  assert.deepEqual(pages.asked.at(-1), [privateBefore], 'only the run asked for is asked for its requests');
 });
