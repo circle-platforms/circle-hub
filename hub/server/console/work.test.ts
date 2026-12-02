@@ -103,14 +103,14 @@ test('what a task owes counts a request once however many of its runs put it, an
   const now = Date.parse('2026-11-04T09:00:00.000Z');
   // The same request on both current runs, to two recipients, and another on r2 alone: two things to do.
   const both = groupRequests([request('r1', '甲'), request('r2', '甲'), request('r2', '甲', 'usr_b'), request('r2', '乙')], now);
-  assert.deepEqual(owedOf(work, both), { pending: 2, requests: 2, elsewhere: true }, 'the undecided requirements are on r1, not on the run the task speaks by');
+  assert.deepEqual(owedOf(work, both), { pending: 2, requests: 2, rows: 4, elsewhere: true }, 'the undecided requirements are on r1, not on the run the task speaks by; four requests of two kinds');
   const [clean] = worksOf([task('r1', 1, ['a', 'b']), task('r2', 2, ['b'], { statistics: stat('awaiting') })]);
-  assert.deepEqual(owedOf(clean, both), { pending: 0, requests: 2, elsewhere: true }, 'the request of r1 waits there, where the row of r2 does not open');
-  assert.deepEqual(owedOf(clean, groupRequests([request('r2', '甲'), request('r2', '甲', 'usr_b'), request('r2', '乙')], now)), { pending: 0, requests: 2, elsewhere: false }, 'both requests are on r2');
-  assert.deepEqual(owedOf(clean, groupRequests([request('r1', '丙')], now)), { pending: 0, requests: 1, elsewhere: true });
+  assert.deepEqual(owedOf(clean, both), { pending: 0, requests: 2, rows: 4, elsewhere: true }, 'the request of r1 waits there, where the row of r2 does not open');
+  assert.deepEqual(owedOf(clean, groupRequests([request('r2', '甲'), request('r2', '甲', 'usr_b'), request('r2', '乙')], now)), { pending: 0, requests: 2, rows: 3, elsewhere: false }, 'both kinds are on r2: the first asked of two recipients');
+  assert.deepEqual(owedOf(clean, groupRequests([request('r1', '丙')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: true });
   // A request of a run the task no longer counts the items by is still the task's to answer: the engine has not closed it.
   const [moved] = worksOf([task('r1', 1, ['a']), task('r2', 2, ['a'])]);
-  assert.deepEqual(owedOf(moved, groupRequests([request('r1', '丁')], now)), { pending: 0, requests: 1, elsewhere: true });
+  assert.deepEqual(owedOf(moved, groupRequests([request('r1', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: true });
 });
 
 /** A source the member gave a slot of the workflow, under the role the workflow gives that slot. */
@@ -179,10 +179,11 @@ test('a request waiting on any run of the task is owed by the task, even on a ru
   const now = Date.parse('2026-11-04T09:00:00.000Z');
   const [work] = worksOf([task('r1', 1, ['a'], { pending: 1 }), task('r2', 2, ['a'])]);
   assert.deepEqual(ids(work.current), ['r2'], 'the items count by r2, whose result stands');
-  assert.deepEqual(owedOf(work, groupRequests([request('r1', '丁')], now)), { pending: 0, requests: 1, elsewhere: true }, 'a request of r1 waits on, and its run is not the one the task speaks by');
-  assert.deepEqual(owedOf(work, groupRequests([request('r2', '丁')], now)), { pending: 0, requests: 1, elsewhere: false });
-  // Only the runs of the task are its: a request of any other run is another task's.
-  assert.deepEqual(owedOf(work, groupRequests([request('r9', '戊')], now)), { pending: 0, requests: 0, elsewhere: false });
-  // A request of the same kind on r1 and on r2 is one thing the task owes, but one of them is not on the run its row opens.
-  assert.deepEqual(owedOf(work, groupRequests([request('r1', '丁'), request('r2', '丁')], now)), { pending: 0, requests: 1, elsewhere: true });
+  assert.deepEqual(owedOf(work, groupRequests([request('r1', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: true }, 'a request of r1 waits on, and its run is not the one the task speaks by');
+  assert.deepEqual(owedOf(work, groupRequests([request('r2', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: false });
+  // Only the runs of the task are its: a request of any other run is another task's, also when it is of a kind the task owes.
+  assert.deepEqual(owedOf(work, groupRequests([request('r9', '戊')], now)), { pending: 0, requests: 0, rows: 0, elsewhere: false });
+  assert.deepEqual(owedOf(work, groupRequests([request('r2', '丁'), request('r9', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: false }, 'the request of r9 is not counted for this task');
+  // A request of the same kind on r1 and on r2 is one kind the task owes and two requests, and one of them is not on the run its row opens.
+  assert.deepEqual(owedOf(work, groupRequests([request('r1', '丁'), request('r2', '丁')], now)), { pending: 0, requests: 1, rows: 2, elsewhere: true });
 });

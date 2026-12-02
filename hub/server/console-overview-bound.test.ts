@@ -68,7 +68,7 @@ test('runs of one member and one workflow on the same items are one task: its fi
   const list = body.slice(body.indexOf('data-overview-tasks'), body.indexOf('data-overview-side'));
   assert.deepEqual([...list.matchAll(/href="\/console\/runs\?task=(run_\d+)"/g)].map((match) => match[1]), ['run_' + '0'.repeat(26)], 'one row, leading to the runs of the task, where each request stands on the run it waits on');
   assert.match(list, new RegExp(`共运行 ${RECENT} 次`));
-  assert.match(list, /1 项请求等待回应中/, 'the same request on twelve runs is one thing to do');
+  assert.match(list, /1 项，共 12 条请求等待回应中/, 'the same request on twelve runs is one kind of request, and twelve requests to answer');
   const tiles = body.slice(body.indexOf('data-overview-kpis'), body.indexOf('data-overview-tasks'));
   assert.match(tiles, new RegExp(`任务[\\s\\S]*?<span class="ch-stat-value">1<span class="ch-stat-unit"> 个</span></span><span class="ch-stat-note">最近 7 天共运行 ${RECENT} 次`));
   assert.match(tiles, new RegExp(`等待回应中的请求[\\s\\S]*?共 ${RECENT} 条，内容相同的合并计`), 'the twelve requests are merged into one, and the tile says so');

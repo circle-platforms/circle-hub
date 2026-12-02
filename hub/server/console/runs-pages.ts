@@ -18,7 +18,7 @@ import { TASK_RULE, owedOf, worksOf } from './work.ts';
 import { runStatistics } from '../../runs/api.ts';
 import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
 import { box, chip, pills, when } from './ui.ts';
-import { awaitingRequests, groupRequests } from './requests.ts';
+import { awaitingRequests, groupRequests, requestTotals, requestsText } from './requests.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { count, errorLine, filterForm, nextPage, segments, selectControl } from './components.ts';
 import { RUN_ID, SHA256, param } from './params.ts';
@@ -59,11 +59,15 @@ export const TASK_WINDOW = 120;
 
 const TASKS_HINT = 'Hub 按工作流要求检查提交结果；适用的检查可能包括引用溯源、原文比对和沙箱复验。每项是否执行及其结果，请查看检查明细。';
 /** The three lists of the page: the tasks, every run of them, and what still waits for an answer. */
-function taskTabs(current: 'tasks' | 'runs' | 'requests', pack: string | undefined, counts: { tasks?: number; requests?: number } = {}): Html {
+function taskTabs(current: 'tasks' | 'runs' | 'requests', pack: string | undefined, counts: { tasks?: number; requests?: { kinds: number; rows: number } } = {}): Html {
+  const waiting = html`${uiLabelOf('request_status', 'waiting')}的请求`, requests = counts.requests;
   return segments('任务页内容', [
     { href: runsPath(), label: '任务', count: counts.tasks, current: current === 'tasks' },
     { href: href(runsPath(), { pack, view: 'runs' }), label: '全部运行', current: current === 'runs' },
-    { href: href(runsPath(), { view: 'requests' }), label: html`${uiLabelOf('request_status', 'waiting')}的请求`, count: counts.requests, current: current === 'requests' },
+    // The number of kinds alone would stand for the people who have to act: when requests were merged the tab says both numbers.
+    requests !== undefined && requests.rows > requests.kinds
+      ? { href: href(runsPath(), { view: 'requests' }), label: html`${waiting} <span class="ch-count">${requestsText(requests.kinds, requests.rows)}</span>`, current: current === 'requests' }
+      : { href: href(runsPath(), { view: 'requests' }), label: waiting, count: requests?.kinds, current: current === 'requests' },
   ]);
 }
 
@@ -79,7 +83,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   // A request waits until the engine closes it, whichever run handed in since: every run read is asked, not only those the items count by.
   const requests = await waitingRequests(ctx, tasks);
   const asked = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
-  const tabs = taskTabs(view, undefined, { tasks: works.length, requests: asked.length });
+  const tabs = taskTabs(view, undefined, { tasks: works.length, requests: requestTotals(asked) });
   const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
   if (view === 'requests') {
     const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
@@ -95,7 +99,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
       html`${when(newest.run.started_at)}${work.rounds.length > 1 ? html` <p class="ch-meta"><a href="${rounds}">共运行 ${count(work.rounds.length)} 次</a>${newest === task ? '' : `，最近一次${uiLabelOf('run_phase', 'abandoned')}`}</p>` : ''}`,
       work.items === 0 ? '' : `${count(work.delivered)} / ${count(work.items)}`,
-      html`${taskChip(task.statistics)}${owed.pending > 0 ? html` ${there(chip(`${count(owed.pending)} 项未决`, 'unknown'))}` : ''}${owed.requests > 0 ? html` <p class="ch-meta">${there(`${count(owed.requests)} 项请求${uiLabelOf('request_status', 'waiting')}`)}</p>` : ''}`,
+      html`${taskChip(task.statistics)}${owed.pending > 0 ? html` ${there(chip(`${count(owed.pending)} 项未决`, 'unknown'))}` : ''}${owed.requests > 0 ? html` <p class="ch-meta">${there(`${requestsText(owed.requests, owed.rows)}请求${uiLabelOf('request_status', 'waiting')}`)}</p>` : ''}`,
     ];
   }));
   const list = works.length === 0
@@ -123,11 +127,11 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
   const lead = work.lead.run, line = [lead.product, lead.version, lead.build].filter(Boolean).join(' / ');
   const who = lead.runner === undefined ? uiLabelOf('execution_host', lead.host) : await ctx.userName(lead.runner);
   const rows = work.rounds.map((task) => {
-    const waiting = groups.filter((group) => group.runs.includes(task.run.run)).length;
+    const waiting = requestTotals(groups, new Set([task.run.run]));
     return [
       runLink(task.run, when(task.run.started_at)),
       task.run.items.length,
-      html`${resultCell(task)}${waiting > 0 ? html` <p class="ch-meta">${count(waiting)} 项请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
+      html`${resultCell(task)}${waiting.kinds > 0 ? html` <p class="ch-meta">${requestsText(waiting.kinds, waiting.rows)}请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
       work.holds.get(task.run.run) ?? 0,
     ];
   });

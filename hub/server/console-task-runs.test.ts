@@ -56,7 +56,7 @@ test('a re-run that was abandoned leaves the delivered result, its undecided req
   assert.doesNotMatch(row, /<span class="ch-badge[^>]*>已放弃/, 'the abandoned run is not what the task speaks by');
   assert.match(row, /<td>2 \/ 2<\/td>/);
   assert.match(row, /2 项未决/);
-  assert.match(row, /1 项请求等待回应中/, 'two requests that ask the same are one thing to do');
+  assert.match(row, /1 项，共 2 条请求等待回应中/, 'two requests that ask the same are one kind, and two requests to answer');
   assert.match(row, new RegExp(`<a href="/console/runs\\?task=${id(1)}">共运行 2 次</a>，最近一次已放弃`));
   assert.doesNotMatch(row, /在之前的运行中/, 'everything the task owes is on the run its row opens');
   // The requests tab still lists what waits, and the overview counts the same.
@@ -81,7 +81,7 @@ test('what a task owes on an earlier run links to the list of its runs, where ea
   assert.match(row, /<td>3 \/ 3<\/td>/, 'the run that only started takes nothing from the delivered result');
   assert.ok(row.includes(`<a href="${runs}" title="在之前的运行中">`), row);
   assert.match(row, /title="在之前的运行中"><span class="ch-badge[^>]*>(?:<span[^>]*><\/span>)?2 项未决/);
-  assert.match(row, /1 项请求等待回应中/, 'the same request on two runs of the task is one');
+  assert.match(row, /1 项，共 2 条请求等待回应中/, 'the same request on two runs of the task is one kind, and two requests to answer');
   assert.doesNotMatch(row, /2 项请求/);
   const overview = await pages.overview();
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
@@ -193,4 +193,35 @@ test('a kind of request that waits on several runs of a task links each of them,
   // One run keeps its one link.
   const one = hub([{ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] }]);
   assert.ok((await one.tasks('?view=requests')).body.includes(`<a href="/console/runs/${id(0)}" aria-describedby="request-kind-0">查看任务</a>`));
+});
+
+test('the figure of waiting requests says how many kinds and how many requests when some were merged, on the tile, the tab and the rows alike', async () => {
+  // One task run three times, each run issued the same request: one kind, three requests.
+  const merged = hub([0, 1, 2].map(() => ({ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
+  const row = rowOf((await merged.tasks()).body);
+  assert.match(row, /1 项，共 3 条请求等待回应中/, 'the task owes three requests of one kind');
+  assert.match((await merged.tasks()).body, /等待回应中的请求 <span class="ch-count">1 项，共 3 条<\/span>/, 'the tab says both');
+  assert.match((await merged.tasks('?view=requests')).body, /等待回应中的请求 <span class="ch-count">1 项，共 3 条<\/span>/, 'and so does the tab when it is the one shown');
+  const overview = await merged.overview();
+  assert.equal(tile(overview, '等待回应中的请求'), '1');
+  assert.match(overview, /等待回应中的请求[\s\S]*?共 3 条，内容相同的合并计/, 'the tile says both');
+  const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
+  assert.match(attention, /1 项，共 3 条请求等待回应中/, 'and the row of the task that needs attention');
+  // The same request on the runs of ten tasks, one of each: one kind, ten requests, one on each task.
+  const ten = hub(Array.from({ length: 10 }, (_, n) => ({ items: [`item-${n}`], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
+  const list = (await ten.tasks()).body;
+  assert.match(list, /10 个任务/);
+  assert.match(list, /等待回应中的请求 <span class="ch-count">1 项，共 10 条<\/span>/, 'a figure of one would hide ten people who have to act');
+  assert.equal((list.match(/1 项请求等待回应中/g) ?? []).length, 10, 'each task owes one request');
+  assert.doesNotMatch(list, /共 10 条请求等待回应中/);
+  assert.match(await ten.overview(), /等待回应中的请求[\s\S]*?共 10 条，内容相同的合并计/);
+  // Nothing merged: the figure is the one number it was.
+  const plain = hub([{ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成甲', '合成乙'] }]);
+  const page = (await plain.tasks()).body;
+  assert.match(page, /等待回应中的请求 <span class="ch-count">2<\/span>/);
+  assert.match(page, /2 项请求等待回应中/);
+  assert.doesNotMatch(page, /共 \d+ 条/);
+  // The runs of one task say it for each run.
+  const runs = (await merged.tasks('?task=' + id(0))).body;
+  assert.equal((runs.match(/1 项请求等待回应中/g) ?? []).length, 3);
 });

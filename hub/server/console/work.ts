@@ -6,7 +6,7 @@
 import type { SourceBinding } from '../../../contracts/src/run.ts';
 import { canonicalize } from '../../records/api.ts';
 import { subjectIdentities } from '../../runs/api.ts';
-import type { RequestGroup } from './requests.ts';
+import { requestTotals, type RequestGroup } from './requests.ts';
 import { packIdOf, type TaskRow } from './tasks.ts';
 
 export interface Work {
@@ -128,15 +128,18 @@ export function currentRuns(works: readonly Work[]): Set<string> {
  * A request waits until the engine closes it, whichever run later handed in over the same items: the engine answers only
  * the continuation requests of the run a revision names as its predecessor and leaves the others open, even on a run that
  * was superseded (hub/runs/engine/README.md, Supersession). The page reads the waiting requests of every run it holds and
- * leaves it to the engine to say which are closed. `elsewhere` says that some of what is owed lies on a run other than the
- * one the work speaks by, so a row that opens that run alone would not show it.
+ * leaves it to the engine to say which are closed. `requests` is the number of kinds of request and `rows` the number of
+ * requests they are on the runs of this work (a kind asked of three recipients is one of the first and three of the second).
+ * `elsewhere` says that some of what is owed lies on a run other than the one the work speaks by, so a row that opens that
+ * run alone would not show it.
  */
-export function owedOf(work: Work, groups: readonly RequestGroup[]): { pending: number; requests: number; elsewhere: boolean } {
+export function owedOf(work: Work, groups: readonly RequestGroup[]): { pending: number; requests: number; rows: number; elsewhere: boolean } {
   const lead = work.lead.run.run, runs = new Set(work.rounds.map((task) => task.run.run));
-  const waiting = groups.filter((group) => group.runs.some((run) => runs.has(run)));
+  const { kinds, rows } = requestTotals(groups, runs);
   return {
     pending: work.pending,
-    requests: waiting.length,
-    elsewhere: work.current.some((task) => task !== work.lead && task.pending > 0) || waiting.some((group) => group.runs.some((run) => run !== lead && runs.has(run))),
+    requests: kinds,
+    rows,
+    elsewhere: work.current.some((task) => task !== work.lead && task.pending > 0) || groups.some((group) => group.runs.some((run) => run !== lead && runs.has(run))),
   };
 }

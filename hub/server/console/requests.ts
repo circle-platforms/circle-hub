@@ -33,6 +33,25 @@ export function groupRequests(requests: readonly RunRequestView[], now: number):
   return [...groups.values()].sort((a, b) => Number(b.overdue > 0) - Number(a.overdue > 0) || a.due.localeCompare(b.due) || b.rows.length - a.rows.length);
 }
 
+/**
+ * How many kinds of request the groups hold and how many requests that is, the second being how many someone has to answer;
+ * with `runs`, only the requests on those runs (a task's, or one run's). A group that waits on none of them is not counted.
+ */
+export function requestTotals(groups: readonly RequestGroup[], runs?: ReadonlySet<string>): { kinds: number; rows: number } {
+  let kinds = 0, rows = 0;
+  for (const group of groups) {
+    const own = runs === undefined ? group.rows.length : group.rows.filter((row) => row.run !== undefined && runs.has(row.run)).length;
+    if (own > 0) { kinds++; rows += own; }
+  }
+  return { kinds, rows };
+}
+
+/**
+ * What a figure of waiting requests says: `3 项`, and `3 项，共 12 条` when some of the kinds are one request asked of
+ * several recipients or of several runs, so that the number of kinds never stands for the number of people who have to act.
+ */
+export const requestsText = (kinds: number, rows: number): string => (rows > kinds ? `${count(kinds)} 项，共 ${count(rows)} 条` : `${count(kinds)} 项`);
+
 /** The tasks a kind of request waits on: a link to the run it waits on, or to each of the first few when it waits on several. */
 function tasksCell(group: RequestGroup, index: number): Html | string {
   if (group.runs.length === 0) return '无';
