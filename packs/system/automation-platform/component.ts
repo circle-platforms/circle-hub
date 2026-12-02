@@ -29,11 +29,11 @@ export async function createAutomationPlatformComponent(deps: HostedComponentDep
   return {
     id: COMPONENT_ID,
     title: COMPONENT_TITLE,
-    async serverFor(principal) {
+    async serverFor(principal, context) {
       const caller = await identityOf(principal);
       // The token was valid a moment ago; an account that is disabled or gone since then is nobody this component answers.
       if (caller === null) throw new Error('the account of the caller is disabled or gone');
-      return createAutomationPlatformMcpServer({ store, caller });
+      return createAutomationPlatformMcpServer({ store, caller, ...(context?.origin === undefined ? {} : { origin: context.origin }) });
     },
     /**
      * What the administrator's page of components shows of this component: how many environments are registered and how many are held now,

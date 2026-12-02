@@ -10,7 +10,7 @@ import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from 
 import { adaptDocuments } from './environment-documents.ts';
 import { localMinute } from './occupancy-text.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
-import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
+import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, BedVerification, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
 
 /**
  * What the component starts on a member's behalf, and nothing else (D06 R[8]): the booking workflow's actions to take an environment, let
@@ -184,11 +184,29 @@ export function createHubAutomationBacking(deps: {
    * On-device verification for the environment: bound to the verification program an administrator registered at the address the
    * environment names, or not, and then what is missing. The registration of the environment stands either way.
    */
-  const bindToProgram = async (bed: StoredBedRecord, owner: { id: string; name: string }, inventorySha256: string): Promise<{ bound: boolean; said: string }> => {
+  const bindToProgram = async (bed: StoredBedRecord, owner: { id: string; name: string }, inventorySha256: string, origin?: string): Promise<BedVerification> => {
     const environment = bed.inventory.bed_id;
     if (deps.environments === undefined) return { bound: false, said: `环境 ${environment} 已登记。现在还不能上机验证：这里没有接到 Hub 的执行器登记。缺的是把组件接到 Hub 上（装好的 Hub 自带），要管理员来做。` };
     const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
-    if (!registered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
+    if (!registered.ok) {
+      // No program is registered for it: when the Hub holds an installation kit, the member is handed the one command that puts the
+      // program on his jump host, and nothing more is asked of an administrator.
+      const offered = origin === undefined || deps.environments.prepareProgram === undefined
+        ? null
+        : await deps.environments.prepareProgram({
+            owner,
+            environment,
+            host: bed.inventory.jump_host,
+            devices: bed.inventory.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: device.installed_build ?? null })),
+            origin,
+          });
+      if (offered === null || !offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}${offered === null ? '' : ` 成员自己安装也还做不了：${offered.said}`}` };
+      return {
+        bound: false,
+        said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳转机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳转机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令（不用 sudo，只装在这个账户自己的目录里，不改动测试框架本身）；它输出的最后一行以 RECEIPT 开头，把这一行原样交给 bed/program，Hub 核对后自己登记验证程序并绑定这套环境。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
+        install: { command: offered.command, expires_at: offered.expires_at },
+      };
+    }
     const devices = bed.inventory.devices.map((device) => device.name);
     const adapted = adaptDocuments(registered.program.documents, { name: environment, devices });
     if (!adapted.ok) return { bound: false, said: `环境 ${environment} 已登记。${adapted.said}` };
@@ -362,7 +380,7 @@ export function createHubAutomationBacking(deps: {
 
     bookingIdProblem,
 
-    async onRegister({ bed, owner }): Promise<{ ok: true; verification?: { bound: boolean; said: string } } | { ok: false; code?: CallErrorCategory; message: string }> {
+    async onRegister({ bed, owner, origin }): Promise<{ ok: true; verification?: BedVerification } | { ok: false; code?: CallErrorCategory; message: string }> {
       const problem = nameProblem(bed);
       if (problem !== null) return { ok: false, code: 'invalid_parameters', message: problem };
       // The environment must make an inventory the booking workflow reads, before anything is claimed or written.
@@ -393,7 +411,28 @@ export function createHubAutomationBacking(deps: {
       if (deps.environments === undefined) return { ok: true, verification: await bindToProgram(bed, named, '') };
       const published = await deps.environments.publishInventory({ owner: named, environment: bed.inventory.bed_id, manifest: document.manifest });
       if (!published.ok) return { ok: false, code: 'invalid_parameters', message: published.message };
-      return { ok: true, verification: await bindToProgram(bed, named, published.sha256) };
+      return { ok: true, verification: await bindToProgram(bed, named, published.sha256, origin) };
+    },
+
+    async onProgram({ bed, owner, endpoint, certificateSha256 }) {
+      const environment = bed.inventory.bed_id;
+      if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序。请管理员核对组件是否由 Hub 托管。' };
+      const named = { id: owner.user_id, name: owner.display_name };
+      const attached = await deps.environments.attachProgram({ owner: named, environment, host: bed.inventory.jump_host, endpoint, certificateSha256 });
+      if (!attached.ok) return { ok: true, bound: false, said: `环境 ${environment} 的验证程序还没有登记：${attached.said}` };
+      // The program is registered at that address: the environment is bound to it with the inventory it is registered with.
+      const withProgram: StoredBedRecord = { ...bed, inventory: { ...bed.inventory, gateway_endpoint: attached.endpoint } };
+      const document = inventoryDocumentOf(withProgram.inventory);
+      if (!document.ok) return { ok: false, code: 'invalid_parameters', message: document.message };
+      const published = await deps.environments.publishInventory({ owner: named, environment, manifest: document.manifest });
+      if (!published.ok) return { ok: false, code: 'invalid_parameters', message: published.message };
+      const verification = await bindToProgram(withProgram, named, published.sha256);
+      return {
+        ok: true,
+        bound: verification.bound,
+        endpoint: attached.endpoint,
+        said: verification.bound ? `环境 ${environment} 的验证程序已由 Hub 核对并登记，环境已绑定它，上机验证可以做了。` : `环境 ${environment} 的验证程序已由 Hub 核对并登记，但环境还没有绑上：${verification.said}`,
+      };
     },
 
     async onAcquire({ bed, caller }): Promise<{ ok: true; bookingId?: string } | { ok: false; code?: CallErrorCategory; message: string }> {

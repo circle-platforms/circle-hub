@@ -166,6 +166,16 @@ export interface BedLeaseState {
   owner: { user_id: string; display_name: string } | null;
 }
 
+/**
+ * Whether on-device verification is bound for an environment, in words, and, when it is not and the Hub holds an installation kit, the
+ * one command that installs the verification program on the environment's jump host.
+ */
+export interface BedVerification {
+  bound: boolean;
+  said: string;
+  install?: { command: string; expires_at: string };
+}
+
 export interface AutomationPlatformBacking {
   loadBeds?(): Promise<StoredBedRecord[]>;
   syncBed?(bed: StoredBedRecord): Promise<void>;
@@ -193,7 +203,13 @@ export interface AutomationPlatformBacking {
    * Makes the environment the owner's in the Hub. `verification` says, in words, whether on-device verification is bound for it and, if not,
    * what is missing and who can supply it: the member is told either way, and an environment that cannot be verified is still registered.
    */
-  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true; verification?: { bound: boolean; said: string } } | { ok: false; code?: CallErrorCategory; message: string }>;
+  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity; origin?: string }): Promise<{ ok: true; verification?: BedVerification } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * Registers the verification program the owner installed on the jump host of his environment (the receipt of the installation names
+   * its address and the digest of its certificate) and binds the environment to it, with the inventory the environment is registered
+   * with. `endpoint` is the address to keep for the environment when the program was registered, bound or not.
+   */
+  onProgram?(input: { bed: StoredBedRecord; owner: CallerIdentity; endpoint: string; certificateSha256: string }): Promise<{ ok: true; bound: boolean; said: string; endpoint?: string } | { ok: false; code?: CallErrorCategory; message: string }>;
   /**
    * Takes the environment for the caller. The number it answers with, when it has one, is the booking number: a backing that books
    * through a run answers with the run's number. Nothing in the store has changed when this is asked, and nothing changes if it refuses.

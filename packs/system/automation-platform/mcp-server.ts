@@ -42,6 +42,14 @@ const INTERACTIVE_DESTRUCTIVE_ANNOTATIONS = {
 
 const CONFIRMATION_ARGS_META = 'circle/confirmationArguments';
 
+/** The last line an installation of the verification program prints: where the program answers and the digest of the certificate it presents. */
+const ProgramReceiptSchema = z.looseObject({
+  ok: z.literal(true).describe('true when the installation ended with the program running; a receipt of a failed installation is not handed in'),
+  endpoint: z.string().min(1).max(300).describe('the address the program answers at, as the installation printed it'),
+  certificate_sha256: z.string().regex(/^[0-9a-f]{64}$/).describe('SHA-256 of the certificate the program presents, 64 lower-case hexadecimal digits'),
+});
+const RECEIPT_SCHEMA = publishedSchema(ProgramReceiptSchema);
+
 export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/list',
@@ -83,6 +91,21 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
     },
     annotations: { ...MUTATE_ANNOTATIONS },
     _meta: { [CONFIRMATION_ARGS_META]: ['foreign_activity_confirmed', 'topology_diff_confirmed'] },
+  },
+  {
+    name: 'bed/program',
+    description:
+      "Hand in the receipt of an installation of the verification program on the jump host of an environment the caller registered. When an environment has no verification program and the Hub holds an installation kit, bed/register answers with one command (on_device_verification.install.command): run it on the jump host as the account that runs the test framework (no sudo; it installs into that account's own directories and leaves the framework as it is), then pass the last line of its output, which starts with RECEIPT, as `receipt` (the whole line as text, or the JSON object in it). The Hub reads the certificate of the program at that address, checks it against the receipt, registers the program and binds the environment to it with the inventory the environment is registered with: the inventory is not sent again and no administrator is needed. The answer says whether on-device verification is possible now and, if not, what is missing. An installation that did not end with a RECEIPT line of ok true is not handed in: read its output, correct what it names and run the command again.",
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'receipt'],
+      properties: {
+        bed_id: { type: 'string', description: 'the environment, by the name it is registered under' },
+        receipt: { description: 'the RECEIPT line the installation printed last, as text, or the JSON object in that line', anyOf: [{ type: 'string', maxLength: 4000 }, RECEIPT_SCHEMA] },
+      },
+    },
+    annotations: { ...MUTATE_ANNOTATIONS, idempotentHint: true },
   },
   {
     name: 'bed/share',
@@ -260,6 +283,8 @@ export interface AutomationServerDeps {
   store: AutomationPlatformStore;
   /** Server-verified caller resolved from the HTTP Bearer token (never trusted from args.caller). */
   caller?: CallerIdentity;
+  /** The address of the Hub as the caller's client reached it, when a Hub hosts the component: what an installation command fetches from. */
+  origin?: string;
   resolveCaller?: CallerTokenResolver;
   /** Per-token caller directory for synthetic tests or static deployments. */
   tokens?: Readonly<Record<string, CallerIdentity>>;
@@ -372,8 +397,24 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
             ...(typeof args.foreign_activity_confirmed === 'boolean' ? { foreign_activity_confirmed: args.foreign_activity_confirmed } : {}),
             ...(args.expected_devices !== null && typeof args.expected_devices === 'object' ? { expected_devices: args.expected_devices as Record<string, number> } : {}),
             ...(typeof args.topology_diff_confirmed === 'boolean' ? { topology_diff_confirmed: args.topology_diff_confirmed } : {}),
-          }),
+          }, deps.origin === undefined ? {} : { origin: deps.origin }),
         );
+      }
+
+      if (name === 'bed/program') {
+        if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/program 需要 bed_id（环境登记的名字）。请写上后重试。' });
+        // The line as printed ("RECEIPT {…}") or the object in it: either way it is parsed as the object.
+        let receipt: unknown = args.receipt;
+        if (typeof receipt === 'string') {
+          const text = receipt.trim().replace(/^RECEIPT\s*/, '');
+          try { receipt = JSON.parse(text); } catch { return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：/receipt 不是安装命令输出的 RECEIPT 那一行（RECEIPT 后面是一个 JSON 对象）。请把那一行原样交回。' }); }
+        }
+        if (receipt !== null && typeof receipt === 'object' && (receipt as { ok?: unknown }).ok === false) {
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：这份回执写的是安装没有成功（ok 为 false），不能用来登记。请看安装命令输出里 STOP 那一行写的原因，改正后重新执行安装命令，再把新的 RECEIPT 交回。' });
+        }
+        const parsed = ProgramReceiptSchema.safeParse(receipt);
+        if (!parsed.success) return mcpReply(argumentRefusal('receipt', parsed.error, receipt));
+        return mcpReply(await deps.store.programAsync(caller, { bed_id: args.bed_id, endpoint: parsed.data.endpoint, certificate_sha256: parsed.data.certificate_sha256 }));
       }
 
       if (name === 'bed/share') {

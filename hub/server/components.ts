@@ -195,7 +195,7 @@ async function answer(request: IncomingMessage, response: ServerResponse, exchan
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   try {
     try {
-      server = await component.serverFor(principal);
+      server = await component.serverFor(principal, exchange.options.origin === undefined ? undefined : { origin: exchange.options.origin(request) });
       await server.connect(transport);
     } catch (error) {
       // The component could not build its server: an internal error, whose cause is the admin's, never the caller's.

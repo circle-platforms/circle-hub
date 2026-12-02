@@ -5,11 +5,13 @@
 // this module except through a hosted component's port, with what it writes fixed here: the environment's inventory, its copies of the
 // documents of a program an administrator registered, and an executor derived from that program. No credential goes to an address a
 // member names: the executor has the credential and the address of the program and nobody else's.
-import { ExecutorRegistry, deriveExecutor, isProgram, programOf, registrationMissing, sameAddress } from '../../dispatch/api.ts';
+import { createHash, randomBytes } from 'node:crypto';
+import { ExecutorRegistry, deriveExecutor, isProgram, programOf, programReach, registrationMissing, sameAddress, type ProgramReach } from '../../dispatch/api.ts';
 import type { LeaseService } from '../../leases/api.ts';
 import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
 import type { HostedEnvironments, KnownEnvironment } from '../../ports.ts';
 import { DOC_NAME, DocsError, type Docs } from '../docs.ts';
+import { alteredFile, loadProgramKits, programCommand, type ProgramDownloads, type ProgramKit } from './program-kits.ts';
 
 /** A content digest as an executor's definition writes it. */
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -26,7 +28,30 @@ export interface HostedEnvironmentsDeps {
   leases: Pick<LeaseService, 'registrations'>;
   /** The executors: what the registry holds, and the one place that registers them. */
   executors: Pick<ExecutorRegistry, 'sources' | 'readSource' | 'get' | 'add' | 'update'>;
+  /**
+   * Installable verification programs (D06 R[9]): where an administrator placed the kits, the download grants of this process, the
+   * named secrets of the vault, and how a program is reached before it is registered (replaced in tests). Without it no member is
+   * offered an installation, and a program is what an administrator registered, as before.
+   */
+  programs?: {
+    directory: string;
+    downloads: ProgramDownloads;
+    secrets: Pick<RecordsKit['variables'], 'setSecrets' | 'readSecrets'>;
+    reach?: ProgramReach;
+    log?: (line: string) => void;
+  };
 }
+
+/** The key under which the executor of a program installed from a kit names the kit. */
+export const INSTALLED_KIT = 'installed_kit';
+/** The name of the secret that holds the key the Hub calls the installed program of one environment with. */
+export const programKeyName = (environment: string): string => `PROGRAM_KEY_${environment.toUpperCase().replaceAll('-', '_')}`;
+/** The target a program installed for one environment is registered under, until it is bound: it names no environment an executor covers. */
+export const installedProgramTarget = (environment: string): string => `program-${environment}`;
+/** A jump host as it can be written into a command and compared with an address: a host name or an IP address, nothing else. */
+const HOST = /^[A-Za-z0-9]([A-Za-z0-9.:-]{0,253}[A-Za-z0-9])?$/;
+const hostOf = (text: string): string => text.trim().toLowerCase().replace(/^\[|\]$/g, '');
+const pemOf = (der: Uint8Array): string => `-----BEGIN CERTIFICATE-----\n${Buffer.from(der).toString('base64').replace(/(.{64})/g, '$1\n').trimEnd()}\n-----END CERTIFICATE-----\n`;
 
 /** Whether the bytes are the manifest this module published for the environment: one bed, named for it. */
 export function isInventoryOf(bytes: Uint8Array, environment: string): boolean {
@@ -175,7 +200,10 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const admin = await administrator();
       if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
       const sources = await deps.executors.sources(admin);
-      const named = sources.filter((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, endpoint));
+      let named = sources.filter((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, endpoint));
+      // The program the member installed for this very environment is the one meant, whatever address the registration writes: an
+      // environment has one, and a mistyped address must not take its verification away.
+      if (named.length === 0) named = sources.filter((entry) => isProgram(entry.source) && entry.source.target === installedProgramTarget(environment) && typeof entry.source.precheck_context[INSTALLED_KIT] === 'string');
       if (named.length === 0) {
         return { ok: false, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做（登记成停用、不带设备的执行器）。登记好以后重新登记这套环境，Hub 会把它绑上。` };
       }
@@ -193,6 +221,96 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         documents[slot] = bytes;
       }
       return { ok: true, program: { id: program.id, documents } };
+    },
+
+    async prepareProgram({ owner, environment, host, devices, origin }) {
+      const programs = deps.programs;
+      if (programs === undefined) return { ok: false, said: '这个 Hub 没有可以交给成员安装的验证程序。缺的是验证程序的登记，要管理员来做。' };
+      const admin = await administrator();
+      if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
+      const { kits, problems } = await loadProgramKits(programs.directory);
+      for (const problem of problems) programs.log?.('验证程序安装包不可用：' + problem);
+      if (kits.length === 0) return { ok: false, said: 'Hub 上没有验证程序的安装包。缺的是管理员把安装包放到 Hub 上（数据目录的 program-kits 下），或者直接登记一个验证程序。' };
+      if (kits.length > 1) return { ok: false, said: 'Hub 上有 ' + kits.length + ' 份验证程序的安装包，不能确定用哪一份。缺的是管理员只留一份。' };
+      const kit = kits[0]!;
+      if (!HOST.test(host.trim())) return { ok: false, said: '这套环境登记的跳转机地址不是主机名或 IP 地址，写不成安装命令。请把跳转机改成它的地址后重新登记。' };
+      // An environment that already has its command keeps it while it is valid: asking again must not change the key under an installation that is running.
+      const held = programs.downloads.of(environment);
+      if (held !== null && held.owner === owner.id && held.kit.id === kit.id && held.origin === origin) {
+        return { ok: true, command: programCommand(held), expires_at: new Date(held.expiresAt).toISOString(), title: kit.title };
+      }
+      const altered = await alteredFile(kit);
+      if (altered !== null) {
+        programs.log?.('验证程序安装包 ' + kit.id + ' 的文件 ' + altered + ' 与清单里的摘要不符，没有交给任何人');
+        return { ok: false, said: 'Hub 上的验证程序安装包不完整（有文件与清单不符）。缺的是管理员重新放一份。' };
+      }
+      // The key of this one program: made here, kept in the vault, and never sent anywhere before the program is attached. The
+      // jump host gets its digest, which opens nothing.
+      const key = randomBytes(32).toString('hex');
+      await programs.secrets.setSecrets(admin, [{ name: programKeyName(environment), value: key }], '成员 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序：Hub 调用它用的密钥，由 Hub 生成');
+      const grant = programs.downloads.open({
+        kit,
+        environment,
+        owner: owner.id,
+        origin,
+        facts: {
+          PROGRAM_ENVIRONMENT: environment,
+          PROGRAM_HOST: host.trim(),
+          PROGRAM_KEY_SHA256: createHash('sha256').update(key, 'utf8').digest('hex'),
+          PROGRAM_DEVICES: JSON.stringify(devices.map((device) => ({ name: device.name, type: device.type, addresses: [...device.addresses], build: device.build }))),
+        },
+      });
+      return { ok: true, command: programCommand(grant), expires_at: new Date(grant.expiresAt).toISOString(), title: kit.title };
+    },
+
+    async attachProgram({ owner, environment, host, endpoint, certificateSha256 }) {
+      const programs = deps.programs;
+      if (programs === undefined) return { ok: false, said: '这个 Hub 没有可以交给成员安装的验证程序，登记不了。' };
+      const admin = await administrator();
+      if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
+      let url: URL;
+      try { url = new URL(endpoint); } catch { return { ok: false, said: '安装回执里的地址不是一个网址。请把安装命令最后一行 RECEIPT 原样交回。' }; }
+      if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') return { ok: false, said: '安装回执里的地址不是 https 地址，或带了不该有的部分。请把安装命令最后一行 RECEIPT 原样交回。' };
+      // The key goes to the jump host the environment is registered with and to no other address a member writes.
+      if (hostOf(url.hostname) !== hostOf(host)) return { ok: false, said: '安装回执里的地址不在这套环境登记的跳转机上，Hub 不向别的地址发送密钥。请在登记的那台跳转机上安装，或先把环境的跳转机改对。' };
+      if (!/^[0-9a-f]{64}$/.test(certificateSha256)) return { ok: false, said: '安装回执里的证书摘要不是 64 位十六进制。请把安装命令最后一行 RECEIPT 原样交回。' };
+      const { kits } = await loadProgramKits(programs.directory);
+      if (kits.length !== 1) return { ok: false, said: kits.length === 0 ? 'Hub 上没有验证程序的安装包，登记不了。缺的是管理员把安装包放到 Hub 上。' : 'Hub 上有 ' + kits.length + ' 份验证程序的安装包，不能确定用哪一份。缺的是管理员只留一份。' };
+      const kit: ProgramKit = kits[0]!;
+      const name = programKeyName(environment);
+      let key: string;
+      try {
+        key = (await programs.secrets.readSecrets([{ name }]))[0]!.value;
+      } catch {
+        return { ok: false, said: 'Hub 没有为这套环境的验证程序生成过密钥。请重新登记这套环境，取得安装命令，在跳转机上执行后再交回执。' };
+      }
+      const reach = programs.reach ?? programReach;
+      const port = url.port === '' ? 443 : Number(url.port);
+      const certificate = await reach.certificate(hostOf(url.hostname), port);
+      if (certificate === null) return { ok: false, said: 'Hub 连不上跳转机上的验证程序（' + url.host + ' 没有应答）。请确认安装命令执行到了最后一行 RECEIPT、程序在运行，并且 Hub 所在的机器能连到这个地址和端口。' };
+      if (createHash('sha256').update(certificate).digest('hex') !== certificateSha256) return { ok: false, said: '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。请重新执行安装命令，把新的 RECEIPT 交回。' };
+      const pem = pemOf(certificate);
+      const status = await reach.ping(url.href, pem, key);
+      if (status === null) return { ok: false, said: 'Hub 用核对过的证书连不上这个验证程序。请确认程序在运行，再交一次回执。' };
+      if (status === 401 || status === 403) return { ok: false, said: '跳转机上的验证程序不认 Hub 为它生成的密钥：它是用一条已经作废的安装命令装的。请重新登记这套环境取得现在的安装命令，在跳转机上再执行一次。' };
+      if (status < 200 || status >= 300) return { ok: false, said: '跳转机上的验证程序答了 ' + status + '，不是正常应答。请查看安装命令的输出，修正后再交回执。' };
+      const note = '成员 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序，由成员在跳转机上安装、Hub 核对后代为登记';
+      const source = {
+        ...kit.executor,
+        enabled: false,
+        resources: [],
+        manifest_sha256: null,
+        target: installedProgramTarget(environment),
+        endpoint: url.href,
+        ca: pem,
+        credential: `${'$'}{secret:${name}}`,
+        precheck_context: { ...((kit.executor.precheck_context ?? {}) as Record<string, unknown>), [INSTALLED_KIT]: kit.id },
+      };
+      // The program installed for this environment before, if any, is the one that changes: one environment has one.
+      const earlier = (await deps.executors.sources(admin)).find((entry) => isProgram(entry.source) && entry.source.target === installedProgramTarget(environment) && typeof entry.source.precheck_context[INSTALLED_KIT] === 'string');
+      if (earlier === undefined) await deps.executors.add(admin, source, undefined, note);
+      else await deps.executors.update(admin, earlier.id, source, note);
+      return { ok: true, endpoint: url.href };
     },
 
     async bind({ owner, environment, program, inventory, devices, resources, documents }) {

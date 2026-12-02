@@ -30,6 +30,7 @@ import { AssemblyError } from './errors.ts';
 import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
 import { createComponentRuns } from './component-runs.ts';
 import { createHostedEnvironments } from './environments.ts';
+import { PROGRAM_KITS_DIRECTORY, ProgramDownloads } from './program-kits.ts';
 import { leaseRowsHeld } from './lease-rows.ts';
 import { createClaimGuard } from './claim-guard.ts';
 import { createEnvironmentDocumentRule, type EnvironmentDocumentRule } from './environment-documents.ts';
@@ -301,11 +302,13 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // 8. The components the Hub hosts in its own process (D06 R[8]), over the services they keep their state in. A command assembly
   // serves nobody and hosts none.
   const componentAttempts: HostedComponentAttempt[] = [];
+  // The installable verification programs an administrator placed under the data root, and what jump hosts may fetch of them.
+  const programDownloads = new ProgramDownloads(now ? { now } : {});
   // What a component is handed: the services it keeps its state in, and the Hub's own acts for a member's environment. The run port here
   // starts nothing; a component that declared a grant gets its own over the engine when it is started.
   const componentDeps: HostedComponentDeps | null = leases === undefined || dispatch === null
     ? null
-    : { records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry }), now: now ?? (() => new Date()), log: line => notes.log(line) };
+    : { records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry, programs: { directory: join(config.dataDir, PROGRAM_KITS_DIRECTORY), downloads: programDownloads, secrets: records.variables, log: line => notes.log(line) } }), now: now ?? (() => new Date()), log: line => notes.log(line) };
   const hosted: readonly HostedComponent[] = options.command === true || options.components === false || componentDeps === null
     ? []
     : await startComponents(componentDeps, options.components, { attempts: componentAttempts, engine: runs });
@@ -313,6 +316,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,
     documents: docs,
+    programDownloads,
     config,
     // The components go first: they use the leases and dispatch, and dispatch closes the pool of the leases.
     close: async () => {

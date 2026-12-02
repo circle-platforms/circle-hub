@@ -634,6 +634,35 @@ export interface HostedEnvironments {
    * these executors.
    */
   known(prefix: string): Promise<KnownEnvironment[]>;
+  /**
+   * What a member runs on the jump host of his own environment to put a verification program there, when the Hub holds a kit an
+   * administrator placed for it (D06 R[9]). The Hub makes a key for this one program, keeps it in its vault and hands the jump host
+   * only its digest; the command fetches the kit from the Hub by a code that expires. Nothing is registered yet: that is
+   * `attachProgram`, once the program answers. `said` tells why there is no command (no kit, no administrator, an address that
+   * cannot be written into a command), in words for the member.
+   */
+  prepareProgram?(input: {
+    owner: { id: string; name: string };
+    environment: string;
+    /** The jump host as the environment is registered with it. */
+    host: string;
+    devices: ReadonlyArray<{ name: string; type: string | null; addresses: readonly string[]; build: string | null }>;
+    /** The address of the Hub the member's client used: the jump host fetches from the same one. */
+    origin: string;
+  }): Promise<{ ok: true; command: string; expires_at: string; title: string } | { ok: false; said: string }>;
+  /**
+   * Registers the program a member installed with that command as a verification program at its address: the Hub's own act with the
+   * member named. The address must be on the jump host the environment is registered with; the Hub reads the certificate the
+   * program presents there, compares it with the digest the installation reported, calls the program once with the key it made
+   * for it, and only then registers it. The key goes to that address and nowhere else, and it opens nothing but this program.
+   */
+  attachProgram?(input: {
+    owner: { id: string; name: string };
+    environment: string;
+    host: string;
+    endpoint: string;
+    certificateSha256: string;
+  }): Promise<{ ok: true; endpoint: string } | { ok: false; said: string }>;
   bind(input: {
     owner: { id: string; name: string };
     environment: string;
@@ -701,7 +730,7 @@ export interface HostedComponent {
    * A server for one request of this caller, who is the member the Hub authenticated: never somebody an argument names. The host
    * connects it to one stateless exchange and closes it afterwards, so it holds nothing between requests.
    */
-  serverFor(caller: Principal): Promise<Server>;
+  serverFor(caller: Principal, context?: HostedCallContext): Promise<Server>;
   /**
    * Optional: a few facts of its own for the administrator's page of components and `circle-hub component list`, read for `caller`,
    * the administrator who is looking, so that what it says is what he may see. The Hub shows every label and value as given and
@@ -711,6 +740,12 @@ export interface HostedComponent {
   facts?(caller: Principal): Promise<readonly HostedComponentFact[]>;
   /** Releases what the component holds when the Hub stops: the assembly calls it once the app has answered what was in flight. */
   close?(): Promise<void>;
+}
+
+/** What the host knows of one request beside its caller. */
+export interface HostedCallContext {
+  /** The address of the Hub as this request reached it (scheme, host and port): what the caller's side can reach the Hub by. */
+  readonly origin: string;
 }
 
 /** One thing a component says of itself on the page of components: a label and its value, in Chinese for people (see `HostedComponent.facts`). */

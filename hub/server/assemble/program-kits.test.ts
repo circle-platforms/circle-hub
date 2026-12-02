@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { ProgramDownloads, alteredFile, bootstrapScript, handleProgramKit, loadProgramKits, programCommand, programKitTarget, type ProgramKit } from './program-kits.ts';
+
+const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+/** A kit directory with two files and its manifest; the callback edits the manifest before it is written. */
+async function kitIn(root: string, id: string, change: (manifest: Record<string, unknown>) => void = () => undefined): Promise<string> {
+  const directory = join(root, id);
+  await mkdir(directory, { recursive: true });
+  const script = '#!/bin/bash\necho "RECEIPT {}"\n';
+  const payload = 'synthetic payload';
+  await writeFile(join(directory, 'install.sh'), script);
+  await writeFile(join(directory, 'payload.bin'), payload);
+  const manifest: Record<string, unknown> = {
+    schema: 'program-kit@1',
+    id,
+    title: '合成验证程序',
+    script: 'install.sh',
+    files: [{ name: 'install.sh', sha256: sha(script), size: Buffer.byteLength(script) }, { name: 'payload.bin', sha256: sha(payload), size: Buffer.byteLength(payload) }],
+    executor: { schema: 'executor@1', environment: 'test' },
+  };
+  change(manifest);
+  await writeFile(join(directory, 'kit.json'), JSON.stringify(manifest));
+  return directory;
+}
+
+async function scratch(t: TestContext): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'program-kits-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+test('a kit is its manifest and its files; what cannot be used is named to the operator and left out', async (t) => {
+  const root = await scratch(t);
+  await kitIn(root, 'good');
+  await kitIn(root, 'other-id', (manifest) => { manifest.id = 'another'; });
+  await kitIn(root, 'no-script', (manifest) => { manifest.script = 'absent.sh'; });
+  await kitIn(root, 'short-file', (manifest) => { (manifest.files as Array<{ size: number }>)[1]!.size += 1; });
+  await kitIn(root, 'extra-member', (manifest) => { manifest.command = 'rm -rf /'; });
+  await mkdir(join(root, 'empty'));
+  await mkdir(join(root, 'Not_A_Kit'));
+  await mkdir(join(root, 'not-json'));
+  await writeFile(join(root, 'not-json', 'kit.json'), '{');
+  const { kits, problems } = await loadProgramKits(root);
+  assert.deepEqual(kits.map((kit) => kit.id), ['good']);
+  assert.equal(kits[0]!.directory, join(root, 'good'));
+  assert.equal(problems.length, 7);
+  for (const name of ['other-id', 'no-script', 'short-file', 'extra-member', 'empty', 'Not_A_Kit', 'not-json']) assert.ok(problems.some((line) => line.startsWith(name + ':')), name);
+  assert.ok(!problems.join('\n').includes('rm -rf'), 'a problem names where the manifest is wrong, never what it holds');
+});
+
+test('no directory of kits is no kit, not an error', async (t) => {
+  const root = await scratch(t);
+  assert.deepEqual(await loadProgramKits(join(root, 'absent')), { kits: [], problems: [] });
+});
+
+test('a file that is a link is no file of a kit', async (t) => {
+  const root = await scratch(t);
+  const directory = await kitIn(root, 'linked');
+  await rm(join(directory, 'payload.bin'));
+  await writeFile(join(root, 'elsewhere'), 'synthetic payload');
+  await symlink(join(root, 'elsewhere'), join(directory, 'payload.bin'));
+  const { kits, problems } = await loadProgramKits(root);
+  assert.equal(kits.length, 0);
+  assert.match(problems[0]!, /^linked: the file payload\.bin/);
+});
+
+test('a file whose bytes changed after the manifest was written is found before anything is handed out', async (t) => {
+  const root = await scratch(t);
+  const directory = await kitIn(root, 'kit');
+  const [kit] = (await loadProgramKits(root)).kits;
+  assert.equal(await alteredFile(kit!), null);
+  await writeFile(join(directory, 'payload.bin'), 'synthetic payloae');
+  assert.equal(await alteredFile(kit!), 'payload.bin');
+});
+
+const kitOf = async (t: TestContext): Promise<ProgramKit> => {
+  const root = await scratch(t);
+  await kitIn(root, 'kit');
+  return (await loadProgramKits(root)).kits[0]!;
+};
+
+test('a grant is found by its code until it expires, and an environment has one at a time', async (t) => {
+  const kit = await kitOf(t);
+  let now = Date.parse('2026-12-02T00:00:00.000Z');
+  const downloads = new ProgramDownloads({ now: () => new Date(now), ttlMs: 60_000 });
+  const first = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: { PROGRAM_ENVIRONMENT: 'bed-a' } });
+  assert.match(first.code, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(downloads.find(first.code), first);
+  assert.equal(downloads.of('bed-a'), first);
+  assert.equal(downloads.find('not-a-code'), null);
+  const second = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: {} });
+  assert.notEqual(second.code, first.code);
+  assert.equal(downloads.find(first.code), null, 'the earlier command of the environment stops working');
+  const other = downloads.open({ kit, environment: 'bed-b', owner: 'usr_b', origin: 'http://192.0.2.1:7420', facts: {} });
+  assert.equal(downloads.find(second.code), second);
+  now += 60_000;
+  assert.equal(downloads.find(second.code), null);
+  assert.equal(downloads.of('bed-a'), null);
+  assert.equal(downloads.find(other.code), null);
+});
+
+test('the command and the script quote what they are given, so that no value of an environment is read as shell', async (t) => {
+  const kit = await kitOf(t);
+  const downloads = new ProgramDownloads({ now: () => new Date('2026-12-02T00:00:00.000Z') });
+  const hostile = "x'; touch /tmp/owned; echo '";
+  const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: { PROGRAM_ENVIRONMENT: 'bed-a', PROGRAM_DEVICES: JSON.stringify([{ name: hostile }]) } });
+  assert.equal(programCommand(grant), "curl -fsS 'http://192.0.2.1:7420/program-kits/" + grant.code + "/bootstrap.sh' | bash");
+  const script = bootstrapScript(grant);
+  assert.ok(script.includes("fetch 'install.sh' '" + kit.files[0]!.sha256 + "'"));
+  assert.ok(script.includes("fetch 'payload.bin' '" + kit.files[1]!.sha256 + "'"));
+  assert.ok(script.includes("export PROGRAM_ENVIRONMENT='bed-a'"));
+  assert.ok(script.includes('exec bash "$D/"\'install.sh\' install'));
+  // The hostile value stays inside single quotes: every quote in it is closed, escaped and opened again.
+  const line = script.split('\n').find((one) => one.startsWith('export PROGRAM_DEVICES='))!;
+  assert.ok(line.includes("'\\''"), line);
+  assert.equal(line.replaceAll("'\\''", '').split("'").length - 1, 2, 'exactly the opening and the closing quote remain');
+});
+
+async function served(t: TestContext, downloads: ProgramDownloads | undefined): Promise<string> {
+  const server: Server = createServer((request, response) => {
+    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+    assert.ok(programKitTarget(pathname));
+    void handleProgramKit(request, response, pathname, downloads);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+}
+
+test('the jump host fetches the script and the files of its grant by the code, and nothing else', async (t) => {
+  const kit = await kitOf(t);
+  let now = Date.parse('2026-12-02T00:00:00.000Z');
+  const downloads = new ProgramDownloads({ now: () => new Date(now), ttlMs: 60_000 });
+  const base = await served(t, downloads);
+  const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: base, facts: { PROGRAM_ENVIRONMENT: 'bed-a' } });
+  const at = base + '/program-kits/' + grant.code;
+  const script = await fetch(at + '/bootstrap.sh');
+  assert.equal(script.status, 200);
+  assert.equal(await script.text(), bootstrapScript(grant));
+  const file = await fetch(at + '/files/payload.bin');
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get('content-length'), String(kit.files[1]!.size));
+  assert.equal(sha(new Uint8Array(await file.arrayBuffer())), kit.files[1]!.sha256);
+  assert.equal((await fetch(at + '/files/payload.bin', { method: 'HEAD' })).status, 200);
+  // The manifest, a file the manifest does not list, a path out of the directory, another method, another code: none is served.
+  for (const path of ['/files/kit.json', '/files/absent', '/files/..%2Fkit.json', '/files/payload.bin/extra', '/kit.json', '']) {
+    const response = await fetch(at + path);
+    assert.equal(response.status, 404, path);
+    await response.arrayBuffer();
+  }
+  assert.equal((await fetch(at + '/bootstrap.sh', { method: 'POST', body: 'x' })).status, 405);
+  assert.equal((await fetch(base + '/program-kits/' + 'A'.repeat(43) + '/bootstrap.sh')).status, 404);
+  now += 60_000;
+  const late = await fetch(at + '/bootstrap.sh');
+  assert.equal(late.status, 404);
+  assert.match(await late.text(), /已经过期/);
+});
+
+test('a Hub that hosts no component serves no kit', async (t) => {
+  const base = await served(t, undefined);
+  assert.equal((await fetch(base + '/program-kits/' + 'A'.repeat(43) + '/bootstrap.sh')).status, 404);
+});

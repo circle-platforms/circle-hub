@@ -64,6 +64,8 @@ export interface McpOptions {
   traces?: ToolCall['context']['traces'];
   /** The resource metadata URL an unauthenticated answer names (RFC 9728 5.1), for the MCP standard authorization. */
   resourceMetadata?: (request: IncomingMessage) => string;
+  /** The address of the Hub as a request reached it (the issuer OAuth uses): a hosted component is told it with the caller. */
+  origin?: (request: IncomingMessage) => string;
   /**
    * A tool call that is still working after `headersAfterMs` gets its response head sent, then one space every `keepaliveMs`
    * (insignificant whitespace before the JSON body), so a client that gives up on a silent connection (Node's fetch waits

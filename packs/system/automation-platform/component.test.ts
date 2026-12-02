@@ -121,7 +121,7 @@ describe('the component hosted by a Hub', () => {
     t.after(() => client.close());
     const listed = (await client.listTools()).tools.map((tool) => tool.name).sort();
     assert.deepEqual(listed, AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name).sort());
-    assert.equal(listed.length, 13);
+    assert.equal(listed.length, 14);
   });
 
   test('a member sees the environments that are his or shared with him and no others; an administrator sees all; nobody is shown the jump host or the gateway', async (t) => {

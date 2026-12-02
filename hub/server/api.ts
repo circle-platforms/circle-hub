@@ -30,6 +30,8 @@ export interface ServerDeps {
   config: HubConfig;
   close?(): Promise<void>;
   documents?: { list(): Promise<Array<{ name: string; sha256: string; size: number }>> };
+  /** What the jump hosts of members' environments may fetch of an installable verification program (D06 R[9]); absent where nothing is hosted. */
+  programDownloads?: import('./assemble/program-kits.ts').ProgramDownloads;
   records: RecordsKit;
   memberCapabilities(by: Principal, userId?: string, packSummaries?: readonly PackSummary[]): Promise<MemberCapabilities>;
   runs: RunsService;
