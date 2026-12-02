@@ -234,9 +234,15 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       if (kits.length > 1) return { ok: false, said: 'Hub 上有 ' + kits.length + ' 份验证程序的安装包，不能确定用哪一份。缺的是管理员只留一份。' };
       const kit = kits[0]!;
       if (!HOST.test(host.trim())) return { ok: false, said: '这套环境登记的跳转机地址不是主机名或 IP 地址，写不成安装命令。请把跳转机改成它的地址后重新登记。' };
-      // An environment that already has its command keeps it while it is valid: asking again must not change the key under an installation that is running.
+      // What the command tells the jump host of the environment: its name, its host and its devices as they stand now.
+      const named = {
+        PROGRAM_ENVIRONMENT: environment,
+        PROGRAM_HOST: host.trim(),
+        PROGRAM_DEVICES: JSON.stringify(devices.map((device) => ({ name: device.name, type: device.type, addresses: [...device.addresses], build: device.build }))),
+      };
+      // An environment that already has its command keeps it while it is valid and still says what the environment is: asking again must not change the key under an installation that is running.
       const held = programs.downloads.of(environment);
-      if (held !== null && held.owner === owner.id && held.kit.id === kit.id && held.origin === origin) {
+      if (held !== null && held.owner === owner.id && held.kit.id === kit.id && held.origin === origin && Object.entries(named).every(([name, value]) => held.facts[name] === value)) {
         return { ok: true, command: programCommand(held), expires_at: new Date(held.expiresAt).toISOString(), title: kit.title };
       }
       const altered = await alteredFile(kit);
@@ -254,10 +260,10 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         owner: owner.id,
         origin,
         facts: {
-          PROGRAM_ENVIRONMENT: environment,
-          PROGRAM_HOST: host.trim(),
+          PROGRAM_ENVIRONMENT: named.PROGRAM_ENVIRONMENT,
+          PROGRAM_HOST: named.PROGRAM_HOST,
           PROGRAM_KEY_SHA256: createHash('sha256').update(key, 'utf8').digest('hex'),
-          PROGRAM_DEVICES: JSON.stringify(devices.map((device) => ({ name: device.name, type: device.type, addresses: [...device.addresses], build: device.build }))),
+          PROGRAM_DEVICES: named.PROGRAM_DEVICES,
         },
       });
       return { ok: true, command: programCommand(grant), expires_at: new Date(grant.expiresAt).toISOString(), title: kit.title };

@@ -750,3 +750,27 @@ test('the program installed for an environment is bound to it like a program an 
   assert.deepEqual(derOf(after.ca), Buffer.from(OTHER_CERTIFICATE));
   assert.equal((await w.executors.sources(w.admin)).length, 2, 'the program and the executor of the environment');
 });
+
+test('a command whose facts are no longer the environment\'s is not handed out again: another jump host or another list of devices is another command, and the key held is the one of the command that stands', async (t) => {
+  const w = await installing(t);
+  const first = await w.prepare();
+  assert.ok(first.ok);
+  const firstCode = w.downloads.of('bed-x')!.code;
+  // The member corrects the jump host he wrote, and registers the environment again within the hour: the command installs for the host that stands now.
+  const moved = await w.prepare({ host: '192.0.2.60' });
+  assert.ok(moved.ok);
+  assert.notEqual(moved.command, first.command);
+  assert.equal(w.downloads.find(firstCode), null, 'the command for the host that was written first stops working');
+  assert.equal(w.downloads.of('bed-x')!.facts.PROGRAM_HOST, '192.0.2.60');
+  // A device was added to the environment.
+  const longer = [...DEVICES, { name: 'client1', type: 'client', addresses: ['192.0.2.12/26'], build: null }];
+  const grown = await w.prepare({ host: '192.0.2.60', devices: longer });
+  assert.ok(grown.ok);
+  assert.notEqual(grown.command, moved.command);
+  assert.deepEqual(JSON.parse(w.downloads.of('bed-x')!.facts.PROGRAM_DEVICES!), longer);
+  // The command and the key held are one pair, and the same environment asked again is the same command, with no new key.
+  assert.equal(w.downloads.of('bed-x')!.facts.PROGRAM_KEY_SHA256, digestOf(await w.key()));
+  const sets = w.set.length;
+  assert.deepEqual(await w.prepare({ host: '192.0.2.60', devices: longer }), grown);
+  assert.equal(w.set.length, sets);
+});
