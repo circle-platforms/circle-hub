@@ -534,6 +534,46 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     await other.close();
   });
 
+  test('start_run answers the run it started without a token when none can be handed to the model, whichever step fails: one run, the administrator told, the token kept for the caller not lost (R01 R[16])', async () => {
+    const user = await person(['review']);
+    const client = await connect(user);
+    const uploaded = await upload(client, MINDMAP);
+    const subject = String(uploaded.structuredContent.reference);
+    const principals = server.records.principals as unknown as Record<string, unknown>;
+    const failing = (name: 'issueModelToken' | 'tokenIsLive') => {
+      principals[name] = async () => {
+        throw new Error('synthetic failure of the token table');
+      };
+      return () => Reflect.deleteProperty(principals, name);
+    };
+    const runs = () => server.fakes.runs.runs.size;
+    const told = async () => (await server.records.callLog.query(server.admin.principal, { userId: user.user.id, tool: 'start_run', limit: 50 })).items.flatMap((line) => line.admin_reasons ?? []);
+    const withoutToken = async (name: 'issueModelToken' | 'tokenIsLive'): Promise<void> => {
+      const before = runs();
+      const reasons = (await told()).length;
+      const restore = failing(name);
+      let answered: ToolCallResult;
+      try {
+        answered = await startRun(client, subject);
+      } finally {
+        restore();
+      }
+      assert.equal(answered.isError, false, name + ': the run that was started is answered');
+      assert.ok(answered.structuredContent.run, name);
+      assert.equal(answered.structuredContent.client_token, undefined, name);
+      assert.equal(runs(), before + 1, name + ': exactly one run, so that no retry is needed');
+      const added = (await told()).slice(reasons);
+      assert.ok(added.some((reason) => /^start_run: no client token was issued: Error: synthetic failure of the token table$/.test(reason)), name + ': ' + added.join(' | '));
+    };
+    await withoutToken('issueModelToken');
+    const handed = (await startRun(client, subject)).structuredContent.client_token as { token: string };
+    assert.match(handed.token, /^[A-Za-z0-9_-]{43}$/, 'the next call hands one out');
+    await withoutToken('tokenIsLive');
+    assert.deepEqual((await startRun(client, subject)).structuredContent.client_token, handed, 'the failed check did not lose the token kept for the caller');
+    assert.equal(JSON.stringify(await told()).includes(handed.token), false, 'no note holds the token');
+    await client.close();
+  });
+
   test('start_run with an uploaded input and with an external object; a bad argument is a schema violation', async () => {
     const user = await person(['review']);
     const client = await connect(user, { sessionId: 'sess-start-1' });

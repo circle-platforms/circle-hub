@@ -184,6 +184,14 @@ each, and fails for a file of this package that authenticates an access token an
 `circle-hub` commands on the Hub's own machine check the token they are given (`CIRCLE_HUB_TOKEN`) with `principals.authenticate`, which
 takes any live token, a model token included; they need the database and the data root, which a client on another machine does not have.
 
+**What the Hub remembers of the tokens it handed out** (`model-token.ts`). Only their digests are stored; the values stay in process
+memory, by account and by the token the call came with, so that a later start_run of the same caller is handed the same token while
+more than two hours of it are left and `tokenIsLive` (a read that records no use of the token) says it is live. Calls of one caller
+and one calling token that arrive together share one issuance, so a client that starts several runs at once is handed one token,
+not one each. Handing a token out cannot fail a start_run whose run already exists: when the issuance or the check of the kept token
+fails, the answer has no `client_token`, the administrator's note names the failure (never a token), and the next call tries again.
+A call that came with the bot host's credential has no token id and is handed none, as a call made with such a token is.
+
 **Body budget.** Each `/mcp` body may be as large as `limits.maxRequestBytes`; over all requests the process holds at most
 `AppOptions.maxInflightBodyBytes` (default four times the request cap) of request bodies, from reading until the request is
 answered. A declared body that does not fit, or a chunked one that stops fitting, is answered 503 with `Retry-After: 5`
