@@ -37,6 +37,8 @@ export interface Options {
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
   openDecision?: (argv: string[]) => Out | undefined;
+  /** What the open tool says to stderr before its answer when it had to wait for the Hub: Circle puts stderr and stdout into one output, so these lines come first. */
+  openNotes?: () => string[];
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
   refuse?: (attempt: number) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
 }
@@ -137,7 +139,7 @@ export async function makeWorld(options: Options = {}) {
         opens++;
         const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
-        return { code: 0, output: '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') };
+        return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8')].join('\n') };
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
       if (tool === 'open-merge.ts') {

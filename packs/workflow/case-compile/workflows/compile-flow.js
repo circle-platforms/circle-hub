@@ -44,7 +44,7 @@ export const meta = {
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
-const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8
 const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
@@ -75,6 +75,9 @@ const safe = (w, n = 1500) => clip(String(w).replace(/[\r\n\0]+/g, ' ').replace(
 const within = (dir, name) => (dir === '.' ? name : dir + '/' + name)
 const firstLine = (out) => out.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? ''
 const lastJson = (out) => { const l = out.split('\n').map((r) => r.trim()).findLast((r) => r.startsWith('{')); if (l === undefined) return null; try { return JSON.parse(l) } catch { return null } }
+// A tool that waits says so on stderr, one `等待：` line each time it asks again, and Circle puts stderr and stdout into one output, so those lines come before what the tool concluded. The flow reads the conclusion (its first line, its last JSON line).
+const WAIT_NOTE = /^等待：/u
+const withoutNotes = (out) => out.split('\n').filter((l) => !WAIT_NOTE.test(l.trim())).join('\n')
 const exitWord = (c) => (c === EX.USAGE || c === EX.DATAERR ? WORD.invalid : c === EX.TEMPFAIL ? WORD.occupied : c === EX.NOPERM || c === EX.CONFIG ? WORD.denied : WORD.unavailable)
 const idemKey = (scope, node, step) => scope + ':' + node + ':' + step
 
@@ -142,7 +145,7 @@ async function sh(command, label) {
   let ran, rejected = false
   try { ran = await execute(line, { timeout: LIMIT, label }) }
   catch (error) { rejected = true; ran = { code: EX.UNAVAILABLE, output: String(error?.message ?? error) } }
-  const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = String(ran?.output ?? '')
+  const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = withoutNotes(String(ran?.output ?? ''))
   return { code, output, timedOut: code !== EX.OK && /Command ended: timeout/i.test(output), rejected }
 }
 async function runTransient(command, label, maxAttempts = 2) {
@@ -242,7 +245,14 @@ async function openCompile() {
     ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
-  const ran = await sh(nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE(), '开运行')
+  const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
+  let ran = await sh(command, '开运行')
+  // The Hub reads the manuals and the command tree of a build it has not read yet, which takes minutes. The tool waits for it within a budget of its own (below what one command may take) and, when that is not enough, opens nothing,
+  // writes nothing and says so: the reading goes on at the Hub, so the same command asked again joins it. That is no refusal, so what this launch took for itself (the booking) stays where it is until the waits are used up.
+  for (let waits = 1; waits < OPEN_WAITS && ran.code === EX.TEMPFAIL && lastJson(ran.output)?.schema === 'open-compile-wait@1'; waits++) {
+    log('Hub 还在读取这个构建的资料（手册、命令树），这次等了 ' + lastJson(ran.output).waited_seconds + ' 秒还没有读完；读取在 Hub 上继续，再开一次运行（第 ' + (waits + 1) + '/' + OPEN_WAITS + ' 次）')
+    ran = await sh(command, '开运行：等 Hub 读完资料')
+  }
   const line = firstLine(ran.output), dec = lastJson(ran.output)
   if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {

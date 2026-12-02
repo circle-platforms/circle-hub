@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { envelopeOf, givenBookingOf, hubRunReader, main, NotReady, plumbProblem, plumbStatusVia, settledBooking, type CallTool, type PlumbStatus, type ReadRun, type ToolAnswer } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hubRunReader, main, NotReady, OpenWait, plumbProblem, plumbStatusVia, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type PlumbStatus, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
@@ -36,10 +36,10 @@ const autoArgv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.
 const JEV_KEY = 'synthetic-jev-key-1234', MISSING_KEY = "标准输入第二行没有 Plumb 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Plumb 密钥时向管理员申请，保存为客户端密钥 PLUMB_API_KEY 后重跑", MISSING_JEV_KEY = "标准输入第三行没有 Jev 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后重跑";
 const plumbSkillMissing = (root: string) => `本机没有装 plumb 技能（${join(root, 'plumb', 'tools', 'plumb.ts')}），它是 Hub 发布的通用技能；下一步：使用者用客户端的技能安装从 Hub 装上 plumb 技能再开编译；Hub 上没有它时，请管理员先在 Hub 上执行 circle-hub pack install plumb@<版本>`;
 
-async function run(args: string[], connect: (o: string, b: string) => CallTool, root: string, plumb: PlumbStatus = async () => READY, stdin: string[] = ['synthetic-token-1234', 'synthetic-plumb-key'], readRun?: ReadRun) {
+async function run(args: string[], connect: (o: string, b: string) => CallTool, root: string, plumb: PlumbStatus = async () => READY, stdin: string[] = ['synthetic-token-1234', 'synthetic-plumb-key'], readRun?: ReadRun, wait?: WaitOptions) {
   const out: string[] = []; const write = process.stdout.write;
   process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
-  try { return { code: await main(args, async () => stdin, connect, root, plumb, readRun), out: out.join('') }; } finally { process.stdout.write = write; }
+  try { return { code: await main(args, async () => stdin, connect, root, plumb, readRun, wait), out: out.join('') }; } finally { process.stdout.write = write; }
 }
 async function setup(versions: Record<string, string> = { 'case-compile': '3.22.0', recompose: '1.3.0' }, plumbSkill = true) {
   const root = await makeSkills(versions, plumbSkill), dir = await mkdtemp(join(tmpdir(), 'open-compile-'));
@@ -547,4 +547,155 @@ test('a launch settles the booking it was given when the open record names anoth
   assert.deepEqual(givenBookingOf({ booking: BOOKING_B }), { given: { run: BOOKING_B, acquired: false } });
   assert.deepEqual(givenBookingOf({ booking: BOOKING_B, 'booking-acquired': 'yes' }), { given: { run: BOOKING_B, acquired: true } });
   for (const values of [{ 'booking-acquired': 'yes' }, { booking: BOOKING_B, 'booking-acquired': 'true' }, { 'booking-acquired': 'no' }, { booking: 'nope' }, { booking: 'RUN_01X' }]) assert.ok('problem' in givenBookingOf(values), JSON.stringify(values));
+});
+
+// The Hub is still reading the manuals and the command tree of the build: start_run's refusal at the build, the version line or the product line, which says since when and when it reads next.
+const READING_MESSAGE = '缺少构建 Fixture_Build_A 的资料（手册、命令树）：Hub 自 2026-12-02T08:00:00.000Z 起在从来源系统读取，还没有读完；下一次重读时间 2026-12-02T08:05:00.000Z';
+const READING_FIX = '读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run';
+const READING = (path = '/build', code = 'SOURCE_RETRYABLE') => said({ call_result: 'error', errors: [{ code, path, message: READING_MESSAGE, fix: READING_FIX }] }, true);
+const READING_WORDS = (path = '/build') => `${READING_MESSAGE}（位置 ${path}）；下一步：${READING_FIX}`;
+const WAIT_LINE = (seconds: number) => `等待：Hub 正在读取资料（手册、命令树），已等 ${seconds} 秒`;
+/** A clock that moves only when the tool sleeps or the scripted Hub takes its time: the budget is counted on it and nothing really sleeps. */
+function clock() {
+  let at = 0;
+  const slept: number[] = [], lines: string[] = [];
+  const wait: WaitOptions = { now: () => at, sleep: async (ms) => { slept.push(ms); at += ms; }, say: (line) => { lines.push(line); } };
+  return { wait, slept, lines, pass: (ms: number) => { at += ms; }, now: () => at };
+}
+/** A scripted Hub whose first answers to the start_run of a pack are the given ones; its own answers follow. */
+function readingFirst(answers: Parameters<typeof hub>[0], first: Record<string, ToolAnswer[]>) {
+  const scripted = hub(answers), inner = scripted.connect(), queues = new Map(Object.entries(first).map(([pack, rows]) => [pack, [...rows]]));
+  const call: CallTool = async (name, args) => {
+    const next = name === 'start_run' ? queues.get(String(args.pack))?.shift() : undefined;
+    if (next === undefined) return inner(name, args);
+    scripted.calls.push({ name, args });
+    return next;
+  };
+  return { calls: scripted.calls, connect: () => call };
+}
+const startsOf = (calls: Array<{ name: string; args: Record<string, unknown> }>, pack: string) => calls.filter((c) => c.name === 'start_run' && c.args.pack === pack);
+async function stderrOf<T>(body: () => Promise<T>): Promise<{ value: T; text: string[] }> {
+  const text: string[] = [], write = process.stderr.write;
+  process.stderr.write = ((chunk: string) => { text.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try { return { value: await body(), text }; } finally { process.stderr.write = write; }
+}
+
+test('the Hub answering that it is still reading the manuals and the command tree is told from the structure of the answer: SOURCE_RETRYABLE at the build, the version line or the product line, and nothing else', () => {
+  for (const path of ['/build', '/version', '/product']) assert.equal(versionBeingRead(READING(path)), true, path);
+  // Another place of the same code, another code at the same place, an answer that did not fail, and answers that have none of the structure: none of them is the Hub reading.
+  for (const path of ['/inputs/subject', '/inputs/contract', '/builds', '/product/x', '/Build', 'build', '']) assert.equal(versionBeingRead(READING(path)), false, path);
+  for (const code of ['SOURCE_ABSENT', 'SOURCE_UNAVAILABLE', 'SOURCE_NOT_PERMITTED', 'REFERENCE_UNRESOLVED', 'source_retryable']) assert.equal(versionBeingRead(READING('/build', code)), false, code);
+  assert.equal(versionBeingRead(said({ call_result: 'ok', errors: [{ code: 'SOURCE_RETRYABLE', path: '/build' }] })), false, 'an answer that did not fail');
+  for (const envelope of [null, {}, { errors: 'SOURCE_RETRYABLE /build' }, { errors: [null, 'x', 3, { code: 'SOURCE_RETRYABLE' }, { path: '/build' }, { code: 'SOURCE_RETRYABLE', path: 7 }, { code: 'SOURCE_RETRYABLE', path: ['/build'] }] }]) {
+    assert.equal(versionBeingRead({ failed: true, text: `${READING_MESSAGE} SOURCE_RETRYABLE /build`, envelope }), false, JSON.stringify(envelope));
+  }
+  // One of several errors is enough.
+  assert.equal(versionBeingRead(said({ call_result: 'error', errors: [{ code: 'REFERENCE_UNRESOLVED', path: '/inputs/subject', message: 'x' }, { code: 'SOURCE_RETRYABLE', path: '/version', message: 'y' }] }, true)), true);
+});
+
+test('start_run waits while the Hub reads: the same arguments again every 30 s with a line per ask, the budget is the tool\'s whichever run waits, and any other answer is returned at once', async () => {
+  const args = { pack: 'recompose', product: 'widget', build: 'Fixture_Build_A', inputs: { subject: { external: 'agile:mindmap:900001' } } };
+  const c = clock(), queue = [READING('/build'), READING('/version'), RECOMPOSED], seen: Array<Record<string, unknown>> = [];
+  const call: CallTool = async (name, given) => { assert.equal(name, 'start_run'); seen.push(given); return queue.shift()!; };
+  assert.equal(await startRunWaiting(call, c.wait)(args), RECOMPOSED);
+  assert.deepEqual(seen, [args, args, args]);
+  assert.deepEqual([c.slept, c.lines], [[30_000, 30_000], [WAIT_LINE(0), WAIT_LINE(30)]]);
+  for (const answer of [RECOMPOSED, READING('/inputs/subject'), READING('/build', 'SOURCE_ABSENT')]) {
+    const quiet = clock(), asked: unknown[] = [];
+    assert.equal(await startRunWaiting(async (_name, given) => { asked.push(given); return answer; }, quiet.wait)(args), answer);
+    assert.deepEqual([asked.length, quiet.slept, quiet.lines], [1, [], []]);
+  }
+
+  // The budget is the tool's: what the first run waited is spent for the second. 100 s, asked every 30 s from the first answer of the Hub.
+  const budget = clock(), script = [READING('/build'), READING('/build'), RECOMPOSED], asks: string[] = [];
+  const waiter = startRunWaiting(async (_name, given) => { asks.push(String(given.pack)); return script.shift() ?? READING('/product'); }, { ...budget.wait, budgetMs: 100_000 });
+  assert.equal(await waiter({ pack: 'recompose' }), RECOMPOSED);
+  const error = await waiter({ pack: 'case-compile' }).then(() => null, (e: unknown) => e);
+  assert.ok(error instanceof OpenWait && error instanceof NotReady);
+  assert.deepEqual([error.exitCode, error.payload, error.message], [75, { schema: 'open-compile-wait@1', waiting_for: 'version_knowledge', waited_seconds: 90, said: READING_WORDS('/product') }, `Hub 还在读取这个构建的资料（手册、命令树），这次等了 90 秒还没有读完；${READING_WORDS('/product')}`]);
+  assert.deepEqual([asks, budget.slept], [['recompose', 'recompose', 'recompose', 'case-compile', 'case-compile'], [30_000, 30_000, 30_000]]);
+  assert.deepEqual(budget.lines, [WAIT_LINE(0), WAIT_LINE(30), WAIT_LINE(60)]);
+
+  // A budget of nothing never waits: the first answer of the Hub reading is the wait.
+  const none = clock(), once: unknown[] = [];
+  await assert.rejects(startRunWaiting(async (_name, given) => { once.push(given); return READING('/version'); }, { ...none.wait, budgetMs: 0 })(args), (e: unknown) => e instanceof OpenWait && e.payload.waited_seconds === 0);
+  assert.deepEqual([once.length, none.slept, none.lines], [1, [], []]);
+});
+
+test('open-compile asks the Hub again while it reads the manuals and the command tree, opens the compile when it has read them, and says nothing of the waiting on the standard output', async () => {
+  const { root, at, read } = await setup(), c = clock();
+  const answers = { list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED };
+  const h = readingFirst(answers, { recompose: [READING('/build'), READING('/version')] });
+  const result = await run(argv(at('open-compile.json')), h.connect, root, undefined, undefined, undefined, c.wait);
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, new RegExp(`^就绪：用例重组运行 ${RECOMPOSE}、脚本编写运行 ${PLAN}，共 2 条用例`));
+  assert.ok(!result.out.includes('等待：'), 'the first line of the standard output is the one the flow reads, and the waiting is not on it');
+  assert.deepEqual(h.calls.map((call) => call.name + ':' + String(call.args.pack ?? '')), ['list_task_packs:', 'start_run:recompose', 'start_run:recompose', 'start_run:recompose', 'start_run:case-compile']);
+  assert.deepEqual([h.calls[2]!.args, h.calls[3]!.args], [h.calls[1]!.args, h.calls[1]!.args], 'the same arguments each time');
+  assert.deepEqual([c.slept, c.lines], [[30_000, 30_000], [WAIT_LINE(0), WAIT_LINE(30)]]);
+  const written = await read('open-compile.json');
+  assert.deepEqual([written.ready, written.recompose_run, written.plan_run], [true, RECOMPOSE, PLAN]);
+
+  // The plan run waits as well, on the same budget: what the first run waited is spent when the second asks.
+  const both = readingFirst(answers, { recompose: [READING('/product')], 'case-compile': [READING('/build'), READING('/version')] }), cb = clock();
+  const second = await run(argv(at('both.json')), both.connect, root, undefined, undefined, undefined, cb.wait);
+  assert.equal(second.code, 0, second.out);
+  const plans = startsOf(both.calls, 'case-compile');
+  assert.deepEqual([startsOf(both.calls, 'recompose').length, plans.length, plans[1]!.args, plans[2]!.args], [2, 3, plans[0]!.args, plans[0]!.args]);
+  assert.deepEqual([cb.slept, cb.lines], [[30_000, 30_000, 30_000], [WAIT_LINE(0), WAIT_LINE(30), WAIT_LINE(60)]]);
+
+  // Where the line goes by default: to stderr, one per ask, and never to the standard output.
+  const quiet = clock(), asked = await stderrOf(() => run(argv(at('stderr.json')), readingFirst(answers, { recompose: [READING('/build')] }).connect, root, undefined, undefined, undefined, { now: quiet.wait.now, sleep: quiet.wait.sleep }));
+  assert.deepEqual([asked.value.code, asked.text, asked.value.out.includes('等待：')], [0, [WAIT_LINE(0) + '\n'], false]);
+});
+
+test('open-compile gives up when the Hub has not read the manuals and the command tree within its budget: exit code 75, the first line and the payload last, nothing written, and no run beyond the one that waited', async () => {
+  const { root, at } = await setup(), c = clock();
+  const h = hub({ list_task_packs: packs(), 'start_run:recompose': READING('/build') });
+  const result = await run(argv(at('o.json')), h.connect, root, undefined, undefined, undefined, c.wait);
+  const payload = { schema: 'open-compile-wait@1', waiting_for: 'version_knowledge', waited_seconds: 420, said: READING_WORDS('/build') };
+  assert.equal(result.code, 75);
+  assert.equal(result.out, `暂时不可用：Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；${READING_WORDS('/build')}\n${JSON.stringify(payload)}\n`);
+  assert.equal(existsSync(at('o.json')), false, 'nothing is written to --out, so the same command can be run again');
+  assert.deepEqual([startsOf(h.calls, 'recompose').length, startsOf(h.calls, 'case-compile').length], [15, 0], 'asked every 30 s over the 420 s of the budget, and no plan run was opened');
+  assert.deepEqual([c.slept, c.lines.length], [Array.from({ length: 14 }, () => 30_000), 14]);
+
+  // Each ask takes what the Hub takes to answer (it waits 45 s itself before it says it is still reading): the tool is over at its budget and says how long it waited.
+  const slow = clock(), inner = hub({ list_task_packs: packs(), 'start_run:recompose': READING('/version') }), connect = () => async (name: string, args: Record<string, unknown>) => { if (name === 'start_run') slow.pass(45_000); return inner.connect()(name, args); };
+  const late = await run(argv(at('late.json')), connect, root, undefined, undefined, undefined, slow.wait);
+  assert.equal(late.code, 75);
+  assert.deepEqual([JSON.parse(late.out.trimEnd().split('\n').at(-1)!).waited_seconds, startsOf(inner.calls, 'recompose').length, slow.slept.length, slow.now()], [420, 6, 5, 420_000]);
+  assert.equal(existsSync(at('late.json')), false);
+});
+
+test('a refusal of another place or another code is not waited for, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
+  const { root, at } = await setup();
+  // SOURCE_RETRYABLE at the subject of the run, other codes at the places the Hub reads for a build: refused at the first answer, as before.
+  for (const [n, answer, path] of [[1, READING('/inputs/subject'), '/inputs/subject'], [2, READING('/build', 'SOURCE_ABSENT'), '/build'], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version']] as const) {
+    const c = clock(), h = hub({ list_task_packs: packs(), 'start_run:recompose': answer });
+    const refused = await run(argv(at(`refused-${n}.json`)), h.connect, root, undefined, undefined, undefined, c.wait);
+    assert.equal(refused.code, 65, path);
+    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n`);
+    assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines], [1, [], []], path);
+  }
+  const cp = clock(), plan = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': READING('/inputs/contract') });
+  const planRefused = await run(argv(at('plan.json')), plan.connect, root, undefined, undefined, undefined, cp.wait);
+  assert.equal(planRefused.code, 65);
+  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`);
+  assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [1, []]);
+
+  // The line of the compile is not settled (two lines carry the names) and the Hub is still reading: that is no question for the user. The tool waits, and the Hub's next answer settles the line.
+  const held = [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: '2099-01-01T00:00:00.000Z', run: BOOKING, jobs: [], mine: true }];
+  const twoLines = said({ call_result: 'ok', booking_documents: [bookingRow()], context: { leases: [{ prefix: 'bed/', packs: ['test-bed@1.0.0'], registrations: [], held }], observations: [{ label: 'bed-a/dut0', build: 'B1', base: null, observed_at: 't', packs: [] }] }, packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0', products: ['alpha', 'beta'] }, { pack: 'recompose@1.3.0', id: 'recompose', version: '1.3.0', products: ['alpha', 'beta'] }] });
+  const settled = said({ call_result: 'ok', record: 'rec:' + 'a'.repeat(64), run: { run: RECOMPOSE, product: 'alpha-line' } });
+  const cl = clock(), reading = readingFirst({ list_task_packs: twoLines, 'start_run:recompose': settled, 'start_run:case-compile': PLANNED }, { recompose: [READING('/product')] });
+  const opened = await run(autoArgv(at('line.json')), reading.connect, root, undefined, undefined, undefined, cl.wait);
+  assert.equal(opened.code, 0, opened.out);
+  assert.ok(!opened.out.includes('open-compile-decision@1'));
+  assert.deepEqual(startsOf(reading.calls, 'recompose').map((call) => ['product' in call.args, call.args.build]), [[false, 'B1'], [false, 'B1']]);
+  assert.deepEqual(startsOf(reading.calls, 'case-compile').map((call) => call.args.product), ['alpha-line']);
+  // Still reading when the budget is used up: the answer is the wait, never the question.
+  const endless = await run(autoArgv(at('line-2.json')), hub({ list_task_packs: twoLines, 'start_run:recompose': READING('/product') }).connect, root, undefined, undefined, undefined, clock().wait);
+  assert.equal(endless.code, 75);
+  assert.deepEqual([JSON.parse(endless.out.trimEnd().split('\n').at(-1)!).schema, endless.out.includes('open-compile-decision@1')], ['open-compile-wait@1', false]);
 });
