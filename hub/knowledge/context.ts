@@ -137,6 +137,8 @@ export interface KnowledgeContext {
   dataDir?: string | null;
   /** Optional listener invoked when cached source manifests are updated on demand. */
   onCacheUpdated?: (uris: readonly string[]) => void;
+  /** How long one call waits for a version that is being read from the source systems before it is told to ask again (45 s). */
+  versionWaitMs?: number;
   writes: WriteQueue;
 }
 

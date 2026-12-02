@@ -186,6 +186,11 @@ export interface EnsureVersionResult {
   query: string[];
   changed_uris?: string[];
   reason?: string;
+  /**
+   * The version is still being read from the source systems after the bounded time this call waited: since when, and when to ask
+   * again. The reading goes on by itself and a later call for the same version joins it. Nothing else of the result is settled yet.
+   */
+  pending?: { since: string; retry_at: string };
 }
 
 /**
