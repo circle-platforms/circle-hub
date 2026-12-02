@@ -92,7 +92,7 @@ mkdir -p "$CIRCLE_HUB_DATA_DIR"
 | `documents` | 命名文档：`bytesBase64` / `size` / `sha256` 必须一致；引用为 `doc:doc:<name>` |
 | `knowledgeSync` | 可选；无目标时写 `[]` |
 
-从已有实例迁到新机：在源实例 `circle-hub export` 得到定义（**不含**密钥与令牌、packs 通常**无** `directory`）；在新机 `init-admin` 后为每个要发布的包装上 `directory`，再 `apply`；成员密码仍须另办。
+从已有实例迁到新机：在源实例 `circle-hub export` 得到定义（**不含**密钥与令牌、packs 通常**无** `directory`）；在新机 `init-admin` 后为每个要发布的包装上 `directory`，再 `apply`；成员密码仍须另办：`apply` 建出的账户没有密码，它为每个这样的账户打印一行，写明用 `circle-hub user password-reset <用户>` 设初始密码，或用 `circle-hub token issue <用户>` 签发令牌。
 
 清零或重建后的正式三步：`reset --scope all` → `init-admin` → `apply`（清空账户且未 `--keep-config` 时不得在 `reset` 上同时带 `--definition`）。详见[重置和重建](reset.md)。
 

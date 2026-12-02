@@ -13,7 +13,7 @@ import type { Form, JobStore } from './manage.ts';
 import type { PageContext } from './context.ts';
 import type { RebuildNeeded } from './reset.ts';
 import type { HubFacts } from './settings.ts';
-import type { ConsoleSession, SessionStore } from './session.ts';
+import { safeNext, type ConsoleSession, type SessionStore } from './session.ts';
 import type { IdentityChallenges } from './member-identity.ts';
 import type { PackStaging } from './staging.ts';
 
@@ -72,8 +72,18 @@ export async function hasAdmin(deps: ServerDeps): Promise<boolean> {
   }
 }
 
-export function forbidden(response: ServerResponse, message: string): void {
-  sendHtml(response, 403, page(anonymous('拒绝'), html`${errorLine(message)}<p><a href="/console/login">重新登录</a></p>`));
+/**
+ * The address of the sign-in that leads back to `back`, passed through safeNext: a path of this console, with its query.
+ * Anything else, and the overview, is no way back and leaves the address bare.
+ */
+export function signInAddress(back: string | null | undefined): string {
+  const next = safeNext(back);
+  return next === HOME ? '/console/login' : `/console/login?next=${encodeURIComponent(next)}`;
+}
+
+/** The refusal of a form; `back` is the page the form was for, which signing in again leads back to. */
+export function forbidden(response: ServerResponse, message: string, back: string | null = null): void {
+  sendHtml(response, 403, page(anonymous('拒绝'), html`${errorLine(message)}<p><a href="${signInAddress(back)}">重新登录</a></p>`));
 }
 
 export function sameOrigin(request: IncomingMessage, own: ReadonlySet<string>): boolean {

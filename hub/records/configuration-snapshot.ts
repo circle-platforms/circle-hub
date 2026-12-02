@@ -27,7 +27,7 @@ async function assertCurrentSchema(db:Database,tx:Transaction):Promise<RecordMig
 function checkedConfigurationSnapshot(input:unknown):ConfigurationSnapshot {
   const header=Header.safeParse(input);
   if(!header.success)throw new RecordsError('受保护配置快照头不完整或格式不符；请用当前版本重新导出');
-  if(compareRecordMigrations(header.data.migrations).status!=='compatible')throw new RecordsError('受保护配置快照不是当前数据库结构，不能恢复；请使用当前定义文件');
+  if(compareRecordMigrations(header.data.migrations).status!=='compatible')throw new RecordsError('受保护配置快照的迁移登记与当前版本不一致，不能恢复；请用当前版本重新导出，或用部署定义文件恢复');
   const authentication=validateConfigurationAuthentication(header.data.authentication);
   const closure=validateConfigurationClosure(input);
   return {...closure,format,captured_at:header.data.captured_at,migrations:header.data.migrations,authentication};

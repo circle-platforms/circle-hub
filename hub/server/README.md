@@ -251,7 +251,14 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
 - **The account** (decision 212, the owner on 2026-12-02): the device page and the authorization page need a console
   session. A browser without one is sent to `/console/login?next=<the page>` and comes back after signing in with the
   account's name and password; an account that still has its initial password changes it first, is signed out by the
-  change and signs in again with the new one. Invitation codes are retired: `circle-hub user invite`, the console's
+  change and signs in again with the new one. The page to return to travels in `next` (always through `safeNext`: a path
+  of this console with its query, so the user code in the address of the device page comes back with it) and survives
+  every step between: a wrong password and a refused new password (policy, confirmation) show their form again with it,
+  the password form posts it as a field, an expired sign-in or password form and a password page without a session link
+  or send to the sign-in that leads back to it, and so does the link after the change (`signInAddress`,
+  `console/console-http.ts`). The pages that tell a member how to connect (我能做的事, and 添加成员 for the administrator) say
+  that a client of the device code shows a code to type after the sign-in and that a client of the authorization code shows
+  none and goes to the confirm page. Invitation codes are retired: `circle-hub user invite`, the console's
   签发邀请码 and the `invitations` table (dropped by migration 7) are gone. Requests and codes live in memory and end
   with the process, like console sessions.
 
@@ -663,7 +670,10 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `Path=/console; HttpOnly; SameSite=Strict` (no `Secure`: plain HTTP on loopback); the token stays in server memory and
   every page re-authenticates it, so a revoked token or a disabled account ends the session at the next page. Sessions
   end after 2 hours idle or 12 hours. Password changes/resets revoke password sessions; Circle disconnects do not.
-  `POST /console/password` changes the current account's password; `POST /console/password/reset` is administrator-only
+  `POST /console/password` changes the current account's password: when it is the account's own password the browser continues
+  in a fresh session and the account's other console sessions end (密码已修改；该账户其他的控制台会话已失效), and when it is an
+  initial password the change signs this browser out too and links to the sign-in with the page to return to (decision 212;
+  `console-password.test.ts` covers both); `POST /console/password/reset` is administrator-only
   and returns a random initial password once. Both require the session CSRF token and own origin.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
@@ -821,6 +831,13 @@ replaces the one it names on its publication: the function is moved first (`warr
 `documents` says so when the version is gone, and so does the line a publication prints for an executor that lacks documents.
 
 `knowledge retract` is an administrator command (the operator token, same as `knowledge sync`). It appends one `retraction@1` per target kind through `FeedingLayer.retract`. A retraction does not delete or rewrite the original record; the read side then shows the grounds as withdrawn. A target that already has a retraction record is not appended again. `--entry` takes a feeding record or any knowledge contribution record, including one grounded directly in tree entries. `--run` also lists, as entries of the same command, the contribution records the run's accepted results stored (`contributions.stored`), and prints how many it added; a run an older record retracted alone gets one entries record when the command is run again.
+
+`circle-hub apply <definition.json>` (`cli-apply.ts`) creates the accounts of a deployment definition without a password, since the
+definition holds none (decision 212 retired the invitation codes that used to let such an account in). For each account a run
+created it prints one line (`账户 <name>（<id>）还没有密码，…`): the account cannot sign in to the console, so no client's
+connection can be confirmed in the browser, until an administrator sets an initial password (`user password-reset <id>`) or issues
+a token (`token issue <id>`, which the client connects with). An account that was there already, or a second run, prints nothing,
+and the lines do not change the exit code.
 
 Records commands open the records as the runtime role without migrating. **State-changing built-ins** (`user create`
 once an admin exists, `user disable|enable|rename`, `token issue|revoke`) act as the enabled admin of the **operator token**,

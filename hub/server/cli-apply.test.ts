@@ -28,7 +28,7 @@ function fake(t: TestContext) {
   const records = {
     principals: {
       list: async () => accounts,
-      createUser: async (_by: unknown, name: string, role: typeof admin.role) => { calls.push('account'); const user = { ...admin, id: 'usr_00000000000000000000000002', name, role }; accounts.push(user); return user; },
+      createUser: async (_by: unknown, name: string, role: typeof admin.role) => { calls.push('account'); const user = { ...admin, id: `usr_${String(accounts.length + 1).padStart(26, '0')}`, name, role }; accounts.push(user); return user; },
       setDisabled: async (_by: unknown, id: string, disabled: boolean) => { calls.push('disable'); accounts.find(row => row.id === id)!.disabled = disabled; },
     },
     teams: {
@@ -139,6 +139,26 @@ test('existing differences report exact field paths without modifying or echoing
   assert.deepEqual(report.differences, [{ section: 'accounts', index: 0, fields: ['/role'] }]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(differentFields({ nested: { secret: 'old' } }, { nested: { secret: 'new' } }), ['/nested/secret']);
+});
+
+test('apply says of every account it creates that it has no password, and names the two ways to let it in', async t => {
+  const f = fake(t), root = await mkdtemp(join(tmpdir(), 'circle-hub-apply-accounts-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, 'deployment.json');
+  await writeFile(file, JSON.stringify({ schema: 'deployment@2', accounts: [{ name: admin.name, role: 'admin' }, { name: '合成成员甲', role: 'user' }, { name: '合成成员乙', role: 'user', disabled: true }] }));
+  assert.equal(await applyCommand(f.session, [file]), 0, f.output.join('\n'));
+  const notes = f.output.filter(line => line.includes('还没有密码'));
+  assert.equal(notes.length, 2, 'one line for each account this run created, none for the account that was there');
+  for (const [line, name, id] of [[notes[0], '合成成员甲', 'usr_00000000000000000000000002'], [notes[1], '合成成员乙', 'usr_00000000000000000000000003']] as const) {
+    assert.ok(line.startsWith(`账户 ${name}（${id}）还没有密码，不能登录控制台`), line);
+    assert.ok(line.includes(`circle-hub user password-reset ${id} 设置初始密码`), line);
+    assert.ok(line.includes(`circle-hub token issue ${id} 签发令牌`), line);
+    assert.doesNotMatch(line, /邀请|invit/i);
+  }
+  assert.equal(f.output.at(-1), '已配置 3 项；相同跳过 1 项；差异 0 项', 'the summary stays the last line');
+  f.output.length = 0;
+  assert.equal(await applyCommand(f.session, [file]), 0);
+  assert.deepEqual(f.output.filter(line => line.includes('密码')), [], 'a second run creates no account and says nothing of passwords');
 });
 
 test('missing exact pack dependency fails before creating accounts', async t => {
@@ -586,6 +606,12 @@ test('[PG] actual CLI children perform fresh init-admin stdin then apply and exp
   assert.equal(initialized.code, 0, 'Fresh init-admin child failed; diagnostics must not print stdin material');
   const applied = await child(['apply', definitionFile]);
   assert.equal(applied.code, 0, 'Definition apply child failed after standard first setup');
+  const member = await kit.principals.findByName('合成脚本成员');
+  assert.ok(member);
+  const noted = applied.stdout.split('\n').filter(line => line.includes('还没有密码'));
+  assert.equal(noted.length, 1, 'the account the run created has a line; the administrator init-admin created has none: ' + applied.stdout);
+  assert.ok(noted[0].startsWith(`账户 合成脚本成员（${member.id}）还没有密码，不能登录控制台`), noted[0]);
+  assert.ok(noted[0].includes(`circle-hub user password-reset ${member.id}`) && noted[0].includes(`circle-hub token issue ${member.id}`), noted[0]);
   const exported = await child(['export']);
   assert.equal(exported.code, 0, 'Definition export child failed');
   const actual = parseDeployment(JSON.parse(exported.stdout));

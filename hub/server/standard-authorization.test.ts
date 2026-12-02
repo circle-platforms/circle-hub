@@ -75,6 +75,32 @@ async function signIn(token: string, next?: string): Promise<string> {
   return `circle_hub_session=${valueOf(cookieOf(reply, 'circle_hub_session'))}`;
 }
 const toSignIn = (path: string): string => `/console/login?next=${encodeURIComponent(path)}`;
+const unescapeHtml = (text: string): string => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&');
+/** The page a form of the console leads back to: its hidden field `next`, which a browser posts with the form. */
+const nextOf = (body: string): string | undefined => {
+  const found = /<input type="hidden" name="next" value="([^"]*)">/.exec(body);
+  return found === null ? undefined : unescapeHtml(found[1]);
+};
+/** The first link to the sign-in a page offers, as the browser follows it. */
+const signInLinkOf = (body: string): string => unescapeHtml(/href="(\/console\/login[^"]*)"/.exec(body)![1]);
+/** Posts the sign-in form of `page` (the sign-in page, or the refusal that shows it again) as a browser does: its own nonce, its own `next`. */
+function postSignIn(page: Reply, username: string, password: string): Promise<Reply> {
+  const next = nextOf(page.body);
+  return send('/console/login', {
+    method: 'POST',
+    headers: { ...FORM, cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: origin() },
+    body: form({ username, password, csrf: csrfOf(page.body), ...(next === undefined ? {} : { next }) }),
+  });
+}
+/** Posts the password form of `page` for a browser holding `session`: its own CSRF token, its own `next`. */
+function postPassword(page: Reply, session: string, fields: { current: string; password: string; confirm: string }): Promise<Reply> {
+  const next = nextOf(page.body);
+  return send('/console/password', {
+    method: 'POST',
+    headers: { ...FORM, cookie: session, origin: origin() },
+    body: form({ ...fields, csrf: csrfOf(page.body), ...(next === undefined ? {} : { next }) }),
+  });
+}
 const boundOf = (cookie: string): string => cookie.split('; ').find((part) => part.startsWith('circle_hub_authorize='))!;
 
 async function register(redirect = 'http://127.0.0.1:43123/callback', name = 'MacBook 上的 Circle'): Promise<string> {
@@ -135,6 +161,52 @@ async function approvedCode(client: string, challenge: string, session: string):
 
 async function exchange(fields: Record<string, string>): Promise<Reply> {
   return send('/oauth/token', { method: 'POST', headers: FORM, body: form(fields) });
+}
+
+/**
+ * A new member (initial password) walks from `link`, the page a browser was sent away from, to the page again: the sign-in
+ * with two wrong passwords, the forced change with a refused and a mismatching new password, the sign-out the change is, and
+ * a second sign-in that first mistypes the old password. Every form is the one the page before it showed, so `link` is
+ * checked wherever a browser would keep it; the session cookie of the second sign-in, whose reply leads to `link`.
+ */
+async function signInThroughForcedChange(name: string, initial: string, changed: string, link: string): Promise<string> {
+  assert.equal((await send(link)).headers.location, toSignIn(link), 'a browser without a session is sent to sign in');
+  let page = await send(toSignIn(link));
+  assert.equal(nextOf(page.body), link, 'the sign-in page carries the page to return to');
+  for (const wrong of ['synthetic-wrong-one', 'synthetic-wrong-two']) {
+    const refused = await postSignIn(page, name, wrong);
+    assert.equal(refused.status, 401, refused.body);
+    assert.equal(nextOf(refused.body), link, 'a wrong password shows the sign-in again with the page to return to');
+    page = refused;
+  }
+  const first = await postSignIn(page, name, initial);
+  const change = `/console/password?next=${encodeURIComponent(link)}`;
+  assert.equal(first.headers.location, change, 'the initial password leads to its change before anything else');
+  const forced = `circle_hub_session=${valueOf(cookieOf(first, 'circle_hub_session'))}`;
+  let passwordPage = await send(change, { headers: { cookie: forced } });
+  assert.equal(nextOf(passwordPage.body), link, 'the password page carries the page to return to');
+  for (const [password, confirm, problem] of [['aaaaaaaaaaaa', 'aaaaaaaaaaaa', /同一个字符/], [changed, `${changed}-other`, /两次输入的新密码不一致/]] as const) {
+    const refused = await postPassword(passwordPage, forced, { current: initial, password, confirm });
+    assert.equal(refused.status, 400, refused.body);
+    assert.match(refused.body, problem);
+    assert.equal(nextOf(refused.body), link, 'a refused new password shows the form again with the page to return to');
+    passwordPage = refused;
+  }
+  const done = await postPassword(passwordPage, forced, { current: initial, password: changed, confirm: changed });
+  assert.equal(done.status, 200, done.body);
+  assert.match(done.body, /密码已修改，请用新密码重新登录/);
+  assert.equal(valueOf(cookieOf(done, 'circle_hub_session')), '', 'the change signs the browser out');
+  assert.equal(signInLinkOf(done.body), toSignIn(link), 'the link to sign in again leads back to the page');
+  let again = await send(signInLinkOf(done.body));
+  assert.equal(nextOf(again.body), link, 'the sign-in page the link opens carries the page to return to');
+  const stale = await postSignIn(again, name, initial);
+  assert.equal(stale.status, 401, 'the initial password no longer signs in');
+  assert.equal(nextOf(stale.body), link, 'the old password shows the sign-in again with the page to return to');
+  again = stale;
+  const signed = await postSignIn(again, name, changed);
+  assert.equal(signed.status, 303, signed.body);
+  assert.equal(signed.headers.location, link, 'the sign-in with the new password leads to the page that was asked for');
+  return `circle_hub_session=${valueOf(cookieOf(signed, 'circle_hub_session'))}`;
 }
 
 class ScriptedProvider implements OAuthClientProvider {
@@ -534,6 +606,58 @@ describe('console sign-in return path', () => {
     assert.equal(reply.headers.location, '/console/runs?phase=completed');
   });
 
+  test('a new member of an authorization-code request keeps the way back to its confirm page through the forced change', async () => {
+    counter += 1;
+    const initial = 'synthetic-initial-password', changed = 'synthetic-changed-password';
+    const user = await server.records.principals.createUser(server.admin.principal, `授权新成员${counter}`, 'user', { password: initial, mustChange: true });
+    const client = await register();
+    const { verifier, challenge } = pkce();
+    const { path, page, cookie } = await openPage(authorizeUrl(client, challenge));
+    assert.equal(page.headers.location, toSignIn(path));
+    const session = `${await signInThroughForcedChange(user.name, initial, changed, path)}; ${cookie}`;
+    const confirm = await send(path, { headers: { cookie: session } });
+    assert.equal(confirm.status, 200, confirm.body);
+    assert.match(confirm.body, new RegExp(`以 <b data-evidence>${user.name}</b>`));
+    const approved = await post(path, approval(confirm.body), session);
+    assert.equal(approved.status, 303, approved.body);
+    const code = new URL(String(approved.headers.location)).searchParams.get('code')!;
+    const issued = await exchange({ grant_type: 'authorization_code', code, client_id: client, redirect_uri: 'http://127.0.0.1:43123/callback', code_verifier: verifier });
+    assert.equal(issued.status, 200, issued.body);
+    assert.equal((await server.records.principals.authenticate(`Bearer ${JSON.parse(issued.body).access_token}`))?.id, user.id);
+  });
+
+  test('a sign-in form that expired still leads back to the page, and so does a password form', async () => {
+    const link = '/console/device?user_code=BCDF-GHJK';
+    const page = await send(toSignIn(link));
+    clock += 15 * 60 * 1000;
+    const expired = await postSignIn(page, '授权成员甲', 'synthetic-password');
+    assert.equal(expired.status, 403);
+    assert.match(expired.body, /表单已过期/);
+    assert.equal(signInLinkOf(expired.body), toSignIn(link), 'the link to sign in again carries the page that was asked for');
+
+    const initial = 'synthetic-initial-password';
+    counter += 1;
+    const user = await server.records.principals.createUser(server.admin.principal, `授权新成员${counter}`, 'user', { password: initial, mustChange: true });
+    const fresh = await send(toSignIn(link));
+    const first = await postSignIn(fresh, user.name, initial);
+    const forced = `circle_hub_session=${valueOf(cookieOf(first, 'circle_hub_session'))}`;
+    const passwordPage = await send(String(first.headers.location), { headers: { cookie: forced } });
+    const forged = await send('/console/password', { method: 'POST', headers: { ...FORM, cookie: forced, origin: origin() }, body: form({ csrf: 'forged', current: initial, password: 'synthetic-changed-password', confirm: 'synthetic-changed-password', next: nextOf(passwordPage.body)! }) });
+    assert.equal(forged.status, 403);
+    assert.equal(signInLinkOf(forged.body), toSignIn(link), 'a password form that is refused leads back to the page too');
+  });
+
+  test('the password page without a session sends the browser to sign in and back to the page it was for', async () => {
+    const link = '/console/authorize/synthetic-request';
+    const shown = await send(`/console/password?next=${encodeURIComponent(link)}`);
+    assert.equal(shown.status, 303);
+    assert.equal(shown.headers.location, toSignIn(link));
+    const posted = await send('/console/password', { method: 'POST', headers: { ...FORM, origin: origin() }, body: form({ csrf: 'none', current: 'x', password: 'y', confirm: 'y', next: link }) });
+    assert.equal(posted.status, 303);
+    assert.equal(posted.headers.location, toSignIn(link));
+    assert.equal((await send('/console/password')).headers.location, '/console/login', 'no page to return to is no next');
+  });
+
   test('a retired one-time login path and its JSON twin are absent', async () => {
     assert.equal((await send(`/console/login/${'x'.repeat(43)}`)).status, 404);
     const user = await member();
@@ -672,6 +796,26 @@ describe('the device authorization grant (RFC 8628)', () => {
     const again = await login(changed);
     assert.equal(again.headers.location, link);
     const session = `circle_hub_session=${valueOf(cookieOf(again, 'circle_hub_session'))}`;
+    const confirm = await devicePage(codes.user_code, session);
+    assert.match(confirm.page.body, new RegExp(`以 <b data-evidence>${user.name}</b>`));
+    assert.equal((await post(confirm.path, approval(confirm.page.body), confirm.cookie)).status, 303);
+    const reply = await poll(client, codes.device_code);
+    assert.equal(reply.status, 200, reply.body);
+    assert.equal((await server.records.principals.authenticate(`Bearer ${JSON.parse(reply.body).access_token}`))?.id, user.id);
+  });
+
+  test('a new member who mistypes the password and the new password still comes back to the device page with the user code', async () => {
+    newWindow();
+    counter += 1;
+    const initial = 'synthetic-initial-password', changed = 'synthetic-changed-password';
+    const user = await server.records.principals.createUser(server.admin.principal, `授权新成员${counter}`, 'user', { password: initial, mustChange: true });
+    const client = await register();
+    const codes = await deviceCodes(client);
+    const link = `/console/device?user_code=${codes.user_code}`;
+    const session = await signInThroughForcedChange(user.name, initial, changed, link);
+    const prefilled = await send(link, { headers: { cookie: session } });
+    assert.equal(prefilled.status, 200, prefilled.body);
+    assert.match(prefilled.body, new RegExp(`name="user_code" value="${codes.user_code}"`), 'the user code of the address is still typed in');
     const confirm = await devicePage(codes.user_code, session);
     assert.match(confirm.page.body, new RegExp(`以 <b data-evidence>${user.name}</b>`));
     assert.equal((await post(confirm.path, approval(confirm.page.body), confirm.cookie)).status, 303);

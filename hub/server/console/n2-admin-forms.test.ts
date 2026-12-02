@@ -7,7 +7,9 @@ import {
   commandFields,
   registeredActionForm,
 } from './command-form.ts';
-import { ACTIONS, displayCommandLine, resultPage, scrubInternalIds } from './manage.ts';
+import { ACTIONS, JobStore, displayCommandLine, resultPage, scrubInternalIds } from './manage.ts';
+import { operationsPage } from './operations.ts';
+import { PackStaging } from './staging.ts';
 import { TEAM_ACTIONS } from './team-actions.ts';
 import type { PageContext } from './context.ts';
 
@@ -77,6 +79,15 @@ test('member token and team batch assign forms post to admin actions', () => {
     { argv: ['pack', 'assign', 'flow-a', '--team=tm_0123456789abcdefghjkmnpqrs'] },
     { argv: ['pack', 'assign', 'flow-b', '--team=tm_0123456789abcdefghjkmnpqrs'] },
   ]);
+});
+
+test('the add-member page tells the steps of a client that shows a device code and of one that shows none', async () => {
+  const chrome = (title: string, extra = {}) => ({ title, ...extra, user: { name: '合成管理员', role: '管理员', admin: true }, csrf: 'synthetic-csrf' });
+  const ctx = { admin: true, csrf: 'synthetic-csrf', chrome } as unknown as PageContext;
+  const answer = await operationsPage(ctx, 'member', new JobStore(), new PackStaging());
+  assert.equal(answer.status, 200);
+  assert.match(answer.body.text, /输入客户端显示的设备码（客户端没有显示设备码时没有这一步），核对后确认连接/);
+  assert.doesNotMatch(answer.body.text, /邀请码/);
 });
 
 test('operations page wording no longer claims only four actions', async () => {

@@ -37,7 +37,7 @@ ${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="2
   return html`${steps(['填写成员', '生成初始密码', '成员确认连接', '等待连接中'], 0)}
 <section class="ch-section" data-columns="2">
 ${card({ title: '成员信息',hint:'创建成员时生成初始密码，选访问令牌时同时签发令牌；初始密码与令牌只在结果页显示一次，首次登录必须修改密码。' }, html`${form}`)}
-${card({ title: '成员如何连接', meta: 'MCP 标准连接确认', hint:'把结果页的配置写入成员的客户端，成员在客户端发起连接后按下面的步骤完成。' }, html`<ol class="ch-meta"><li>在浏览器打开的登录页用用户名和初始密码登录，按提示修改密码。</li><li>用新密码重新登录。</li><li>输入客户端显示的设备码，核对后确认连接。</li></ol><p class="ch-meta">忘记密码时在团队页重置。</p>`)}
+${card({ title: '成员如何连接', meta: 'MCP 标准连接确认', hint:'把结果页的配置写入成员的客户端，成员在客户端发起连接后按下面的步骤完成。' }, html`<ol class="ch-meta"><li>在浏览器打开的登录页用用户名和初始密码登录，按提示修改密码。</li><li>用新密码重新登录。</li><li>输入客户端显示的设备码（客户端没有显示设备码时没有这一步），核对后确认连接。</li></ol><p class="ch-meta">忘记密码时在团队页重置。</p>`)}
 </section>`;
 }
 
