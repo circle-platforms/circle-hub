@@ -328,13 +328,18 @@ test('the tokens handed to the model end with the token they were handed for, wi
   assert.equal(await kit.principals.revokeToken(ofMember, session.id), true);
   assert.deepEqual(await live(own, fourth, fifth), [true, false, true]);
   assert.equal((await revocations()).length, 7);
+  // Signing out of the console revokes the session by its value (login-pages.ts): that takes none of them either.
+  const signedIn = (await kit.principals.openConsoleSession(member.id, verified.revision))!;
+  assert.equal(await kit.principals.revokeTokenValue(signedIn.token), true);
+  assert.deepEqual(await live(own, fifth), [true, true]);
+  assert.equal((await revocations()).length, 8);
 
   // A password change ends them, with the console sessions and plugin logins it ends already; the member's own tokens stay.
   const sixth = await handed(own);
   tick();
   assert.equal(await kit.principals.changePassword(ofMember, PASSWORD, PASSWORD + 'x'), true);
   assert.deepEqual(await live(own, fifth, sixth), [true, false, false]);
-  const changed = (await revocations()).slice(7);
+  const changed = (await revocations()).slice(8);
   assert.deepEqual(changed.map((row) => row.token).sort(), [fifth.id, sixth.id].sort());
   assert.ok(changed.every((row) => row.by === member.id));
 
@@ -343,7 +348,7 @@ test('the tokens handed to the model end with the token they were handed for, wi
   tick();
   await kit.principals.resetPassword(admin, member.id);
   assert.deepEqual(await live(own, seventh), [true, false]);
-  const reset = (await revocations()).slice(9);
+  const reset = (await revocations()).slice(10);
   assert.deepEqual(reset.map((row) => row.token), [seventh.id]);
   assert.ok(reset.every((row) => row.by === admin.id));
 
@@ -351,7 +356,7 @@ test('the tokens handed to the model end with the token they were handed for, wi
   const eighth = await handed(own);
   tick();
   await kit.principals.setDisabled(admin, member.id, true);
-  const disabled = (await revocations()).slice(10);
+  const disabled = (await revocations()).slice(11);
   assert.deepEqual(disabled.map((row) => row.token), [eighth.id]);
   assert.ok(disabled.every((row) => row.by === admin.id));
   await kit.principals.setDisabled(admin, member.id, false);
