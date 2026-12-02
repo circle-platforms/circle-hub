@@ -583,12 +583,14 @@ test('S12-9 中途设备死机：没跑的两条不丢，各有一条记录，�
   }
 });
 
-// The time is said in the Hub's own clock (the run command of this file sets TZ=UTC): 03:47 is the minute the gateway reports.
+// The time is said in the Hub's own clock, which is the clock of this process: the minute the gateway reports, read in the zone the test runs in.
 test('S12-9 中途设备死机：回答写明是哪一台设备、从什么时候开始连不上', T, async () => {
   const s = await diedStory();
   const words = jobWords(s.job);
   assert.ok(words.includes('dut1'), '写明是哪一台：' + words.slice(0, 800));
-  assert.ok(words.includes('03:47'), '写明从什么时候开始：' + words.slice(0, 800));
+  const at = new Date(s.since);
+  const minute = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+  assert.ok(words.includes(minute), '写明从什么时候开始（' + minute + '）：' + words.slice(0, 800));
 });
 
 test('S12-9 中途设备死机：他修好以后从断的地方接着派发，只发没有结果的两条，不重跑已经有结果的', { ...T, timeout: 290_000 }, async () => {
