@@ -11,8 +11,8 @@ import { html, table, link, liveModule, page, pageLayout, type Html } from './ht
 import type { PageContext, PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { isCleanPass, taskChip } from './status.ts';
-import { TASK_RULE, currentRuns, owedOf, worksOf, type Work } from './work.ts';
-import { groupRequests } from './requests.ts';
+import { NOT_READ, TASK_RULE, currentRuns, owedOf, runsText, worksOf, type Work } from './work.ts';
+import { groupRequests, requestTotals, requestsText } from './requests.ts';
 import { runPath, taskRunsPath } from './routes.ts';
 import { loadTasks, packTitles, taskTitle, waitingRequests, type TaskRow } from './tasks.ts';
 import { sizeText, storageFacts } from './settings.ts';
@@ -37,15 +37,17 @@ export interface OverviewWindow {
   since: number;
   runs: RunRecordView[];
   more: boolean;
+  /** A run older than the days was seen, so the task of a row may have runs the page did not read. */
+  older: boolean;
   tasks: TaskRow[];
 }
 
 export async function loadOverviewWindow(ctx: PageContext, days: number): Promise<OverviewWindow> {
   const now = (ctx.deps.now?.() ?? new Date()).getTime();
   const since = startOfDay(now - (days - 1) * DAY);
-  const { runs, more } = await runsSince(ctx, since, RECENT_LIMIT);
+  const { runs, more, older } = await runsSince(ctx, since, RECENT_LIMIT);
   const tasks = await loadTasks(ctx, runs);
-  return { days, now, since, runs, more, tasks };
+  return { days, now, since, runs, more, older, tasks };
 }
 
 export function overviewDayBuckets(tasks: readonly TaskRow[], days: number, now: number): { start: number; end: number; inDay: TaskRow[] }[] {
@@ -60,20 +62,20 @@ export function overviewDayBuckets(tasks: readonly TaskRow[], days: number, now:
   });
 }
 
-/** The runs that started since `since`, newest first, at most `limit`; `more` when the window holds others. */
-export async function runsSince(ctx: PageContext, since: number, limit: number): Promise<{ runs: RunRecordView[]; more: boolean }> {
+/** The runs that started since `since`, newest first, at most `limit`; `more` when the window holds others, `older` when the list went on with a run before `since`. */
+export async function runsSince(ctx: PageContext, since: number, limit: number): Promise<{ runs: RunRecordView[]; more: boolean; older: boolean }> {
   const runs: RunRecordView[] = [];
   let cursor: string | null = null;
   do {
     const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: Math.min(limit + 1, 500), cursor, requests: false });
     for (const run of listing.items) {
-      if (Date.parse(run.started_at) < since) return { runs, more: false };
-      if (runs.length === limit) return { runs, more: true };
+      if (Date.parse(run.started_at) < since) return { runs, more: false, older: true };
+      if (runs.length === limit) return { runs, more: true, older: false };
       runs.push(run);
     }
     cursor = listing.next;
   } while (cursor !== null);
-  return { runs, more: false };
+  return { runs, more: false, older: false };
 }
 
 /** The checks of the results, each layer terminal under its interface term (display rule 5: unknown kept apart). */
@@ -109,28 +111,31 @@ export function blockers(tasks: readonly TaskRow[]): { label: string; value: num
 export async function overviewPage(ctx: PageContext): Promise<PageResult> {
   const raw = Number(ctx.url.searchParams.get('days') ?? '7');
   const days = (PERIODS as readonly number[]).includes(raw) ? raw : 7;
-  const [{ more, tasks, now, since }, titles] = await Promise.all([
+  const [{ more, older, tasks, now, since }, titles] = await Promise.all([
     step('list-runs', () => loadOverviewWindow(ctx, days)),
     packTitles(ctx),
   ]);
-  // A task is one piece of work: runs of one member and one workflow on the same items of one subject are its rounds, and
-  // every figure below counts each item by the newest run that handed in a result (work.ts). Nothing is written to an
-  // earlier run; its own page shows it as it was.
+  // A task is one piece of work: runs of one member and one workflow on the same items, with the same inputs and start
+  // parameters, are its rounds, and every figure below counts each item by the run, of those read, that started last and handed
+  // in a result (work.ts). Nothing is written to an earlier run; its own page shows it as it was.
   const works = worksOf(tasks), current = currentRuns(works);
   const currentTasks = tasks.filter((task) => current.has(task.run.run));
   const items = works.reduce((n, work) => n + work.items, 0), delivered = works.reduce((n, work) => n + work.delivered, 0);
   const pending = works.reduce((n, work) => n + work.pending, 0);
-  const requests = await step('list-requests', () => waitingRequests(ctx, currentTasks));
+  // A request waits until the engine closes it, whichever run handed in since: every run read is asked, not only those the items count by.
+  const requests = await step('list-requests', () => waitingRequests(ctx, tasks));
   const scope = more ? `最近 ${days} 天内最近的 ${RECENT_LIMIT} 次运行` : `最近 ${days} 天`;
+  // Whether the page left runs unread: a task of a row may then reach beyond what it shows, and its row says so.
+  const cut = more || older;
   const awaiting = works.filter((work) => work.lead.phase === 'awaiting').length;
-  const asked = groupRequests(requests, now);
+  const asked = groupRequests(requests, now), askedTotals = requestTotals(asked);
   const owed = new Map(works.map((work) => [work, owedOf(work, asked)]));
   // The four figures of the page; each says what it counts, and the first leads to the list it counts.
   const kpis = html`<section class="ch-tiles" data-overview-kpis>
 ${tile(kpi('任务', count(works.length), { unit: '个', note: `${scope}共运行 ${count(tasks.length)} 次${awaiting > 0 ? ` · ${uiLabelOf('run_phase', 'awaiting')} ${count(awaiting)}` : ''}`, hint: TASK_RULE + '。', state: 'info' }), '/console/runs', '查看任务列表')}
-${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按最新一次交回结果的运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
-${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务当前结果中尚无结论的要求项；已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
-${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length), { unit: '项', hint: '只计各任务当前结果和进行中的运行下发的请求，在接收人的客户端中处理；已被之后的结果取代的运行不计', ...(requests.length > asked.length ? { note: `共 ${count(requests.length)} 条，内容相同的合并计` } : {}), state: asked.length > 0 ? 'warn' : 'idle' }))}
+${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
+${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务按条目计入的运行里尚无结论的要求项；条目已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
+${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length), { unit: '项', hint: '计读到的每次运行下发、至今没有回应的请求，在接收人的客户端中处理；已回应的、被同一次运行之后的结果作废的不计', ...(askedTotals.rows > askedTotals.kinds ? { note: `共 ${count(askedTotals.rows)} 条，内容相同的合并计` } : {}), state: asked.length > 0 ? 'warn' : 'idle' }))}
 </section>`;
   // Each day's results: a column per day stacked by run phase, the held phase only while one exists.
   const shown = RUN_PHASE.filter((phase) => phase !== 'held' || tasks.some((task) => task.phase === 'held'));
@@ -176,14 +181,14 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
   const owes=(work:Work)=>owed.get(work)!;
   const attention=(work:Work)=>owes(work).requests>0||owes(work).pending>0?0:work.current.some(task=>task.phase!=='abandoned'&&!(task.statistics&&isCleanPass(task.statistics)))?1:2;
   const recent=works.map((work,index)=>({work,index})).sort((a,b)=>attention(a.work)-attention(b.work)||a.index-b.index).slice(0,8).map(({work})=>work);
-  const owing=(work:Work)=>[work.rounds.length>1&&work.items>0?`${count(work.delivered)} / ${count(work.items)} 个条目已交付`:'',owes(work).pending>0?`${count(owes(work).pending)} 项未决`:'',owes(work).requests>0?`${count(owes(work).requests)} 项请求${uiLabelOf('request_status','waiting')}`:''].filter(Boolean).join(' · ');
+  const owing=(work:Work)=>[work.rounds.length>1&&work.items>0?`${count(work.delivered)} / ${count(work.items)} 个条目已交付`:'',owes(work).pending>0?`${count(owes(work).pending)} 项未决`:'',owes(work).requests>0?`${requestsText(owes(work).requests,owes(work).rows)}请求${uiLabelOf('request_status','waiting')}`:''].filter(Boolean).join(' · ');
   const rows=await Promise.all(recent.map(async work=>{
     const task=work.lead,newest=work.rounds[0];
     const who=task.run.runner?await ctx.userName(task.run.runner):uiLabelOf('execution_host',task.run.host);
     // The row opens the run it speaks by, or the list of the task's runs when what it owes lies on another of them.
-    return html`<a class="ch-row" href="${owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run)}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(newest.run.started_at)}${work.rounds.length>1?` · 共运行 ${count(work.rounds.length)} 次${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}`:''}</span></span> <span class="ch-row-end">${taskChip(task.statistics)}${owing(work)?html` <span class="ch-meta">${owing(work)}</span>`:''}</span></a>`;
+    return html`<a class="ch-row" href="${owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run)}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(newest.run.started_at)}${work.rounds.length>1||cut?` · ${runsText(work.rounds.length,cut)}${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}${cut?`，${NOT_READ}`:''}`:''}</span></span> <span class="ch-row-end">${taskChip(task.statistics)}${owing(work)?html` <span class="ch-meta">${owing(work)}</span>`:''}</span></a>`;
   }));
-  const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它最新一次没有放弃的运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
+  const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它读到的运行里开始得最晚、没有放弃的那次运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
   // One question per page (decision 151): what needs attention. The figures first, the tasks beside their statistics; no
   // folded sections and nothing that is only planned.
   const rebuild = ctx.rebuildNeeded ? rebuildNeededBanner(ctx.rebuildNeeded) : '';

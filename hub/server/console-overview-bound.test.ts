@@ -60,17 +60,18 @@ test('the overview reads the requests of the runs it lists, however many request
   assert.match(large.body, new RegExp(`等待回应中的请求[\\s\\S]*?共 ${RECENT} 条，内容相同的合并计`), 'unanswered requests of the listed runs are still counted, the same request once');
 });
 
-test('runs of one member and one workflow on the same items are one task: the figures and the reads are those of its newest run', async () => {
+test('runs of one member and one workflow on the same items are one task: its figures are those of its newest run, and a request waiting on any run read is asked for and counted', async () => {
   const { body, read, calls } = await overview(5000, false, undefined, true);
-  assert.deepEqual(calls, ['run_' + '0'.repeat(26)], 'only the newest run is asked for its requests');
-  assert.equal(read, 2);
+  // A request waits until the engine closes it, whichever run handed in since: each run read is asked for what waits on it, and no other.
+  assert.deepEqual(calls.toSorted(), Array.from({ length: RECENT }, (_, n) => `run_${String(n).padStart(26, '0')}`), 'one read per run read');
+  assert.equal(read, 2 * RECENT);
   const list = body.slice(body.indexOf('data-overview-tasks'), body.indexOf('data-overview-side'));
-  assert.deepEqual([...list.matchAll(/href="\/console\/runs\/(run_\d+)"/g)].map((match) => match[1]), ['run_' + '0'.repeat(26)], 'one row, leading to the newest run');
+  assert.deepEqual([...list.matchAll(/href="\/console\/runs\?task=(run_\d+)"/g)].map((match) => match[1]), ['run_' + '0'.repeat(26)], 'one row, leading to the runs of the task, where each request stands on the run it waits on');
   assert.match(list, new RegExp(`共运行 ${RECENT} 次`));
-  assert.match(list, /1 项请求等待回应中/);
+  assert.match(list, /1 项，共 12 条请求等待回应中/, 'the same request on twelve runs is one kind of request, and twelve requests to answer');
   const tiles = body.slice(body.indexOf('data-overview-kpis'), body.indexOf('data-overview-tasks'));
   assert.match(tiles, new RegExp(`任务[\\s\\S]*?<span class="ch-stat-value">1<span class="ch-stat-unit"> 个</span></span><span class="ch-stat-note">最近 7 天共运行 ${RECENT} 次`));
-  assert.doesNotMatch(tiles, /内容相同的合并计/, 'one request of one run: nothing was merged');
+  assert.match(tiles, new RegExp(`等待回应中的请求[\\s\\S]*?共 ${RECENT} 条，内容相同的合并计`), 'the twelve requests are merged into one, and the tile says so');
 });
 
 test('the attention list puts the task that waits for someone first and says what it waits for', async () => {
