@@ -97,6 +97,12 @@ test('session lists page within the live account scope and trace trees hide othe
   assert.equal(second.next, null);
   assert.notEqual(second.calls[0].span_id, first.calls[0].span_id);
   assert.deepEqual(await observation(a, { calls: { ...calls, user: bob.user.id } }), { calls: [], next: null });
+  // A bound is any UTC instant the input schema takes: one written without a fraction of a second is the same instant as with it.
+  const since = await observation(a, { calls: { ...calls, limit: 10, from: '2000-01-01T00:00:00Z' } });
+  assert.ok('calls' in since);
+  assert.equal(since.calls.length, 2);
+  assert.deepEqual(await observation(a, { calls: { ...calls, to: '2000-01-01T00:00:00Z' } }), { calls: [], next: null });
+  assert.deepEqual(await observation(a, { calls: { ...calls, limit: 10, from: '2000-01-01T00:00:00.000Z', to: '2000-01-01T00:00:01Z' } }), { calls: [], next: null });
   const team = await observation(operator, { calls: { ...calls, limit: 10 } });
   assert.ok('calls' in team);
   assert.deepEqual(new Set(team.calls.map(call => call.user)), new Set([alice.user.id, bob.user.id]));

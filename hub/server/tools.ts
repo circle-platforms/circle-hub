@@ -1010,8 +1010,10 @@ const getNodes: Handler = async (deps, call, args) => {
       if (!(error instanceof RecordsError)) throw error;
       return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/observability/calls/cursor', '继续令牌无效', '从第一页重新读取')]) };
     }
+    // The input takes any UTC instant the schema accepts (with or without a fraction of a second); the call log reads the one stored form.
+    const instant = (value: string | undefined): string | undefined => (value === undefined ? undefined : new Date(value).toISOString());
     const page = await deps.records.callLog.query(call.principal, {
-      userId: user, sessionId: session, tool, runId: run, traceId: trace, from, to, cursor, limit,
+      userId: user, sessionId: session, tool, runId: run, traceId: trace, from: instant(from), to: instant(to), cursor, limit,
     });
     return { answer: { call_result: 'ok', errors: [], observability: { calls: page.items.map(observedCall), next: page.next } } };
   }
