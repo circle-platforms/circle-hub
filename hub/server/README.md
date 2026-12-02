@@ -251,7 +251,12 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
 - **The account** (decision 212, the owner on 2026-12-02): the device page and the authorization page need a console
   session. A browser without one is sent to `/console/login?next=<the page>` and comes back after signing in with the
   account's name and password; an account that still has its initial password changes it first, is signed out by the
-  change and signs in again with the new one. Invitation codes are retired: `circle-hub user invite`, the console's
+  change and signs in again with the new one. The page to return to travels in `next` (always through `safeNext`: a path
+  of this console with its query, so the user code in the address of the device page comes back with it) and survives
+  every step between: a wrong password and a refused new password (policy, confirmation) show their form again with it,
+  the password form posts it as a field, an expired sign-in or password form and a password page without a session link
+  or send to the sign-in that leads back to it, and so does the link after the change (`signInAddress`,
+  `console/console-http.ts`). Invitation codes are retired: `circle-hub user invite`, the console's
   签发邀请码 and the `invitations` table (dropped by migration 7) are gone. Requests and codes live in memory and end
   with the process, like console sessions.
 

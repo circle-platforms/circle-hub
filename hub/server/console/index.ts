@@ -8,7 +8,7 @@ import { cookiesOf, sendJson } from '../http.ts';
 import { sendConsoleAsset } from './assets.ts';
 import { authorizePage, authorizeRefusal, devicePage } from './authorize-page.ts';
 import { api } from './console-api-http.ts';
-import { type ConsoleOptions, ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME, sendHtml, redirect, anonymous, pageContext, principalOfConsoleSession } from './console-http.ts';
+import { type ConsoleOptions, ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME, sendHtml, redirect, anonymous, pageContext, principalOfConsoleSession, signInAddress } from './console-http.ts';
 import { handleAuthenticatedConsole } from './console-posts.ts';
 import { FAVICON_SVG, html, page } from './html.ts';
 import { login, loginPage, logout, passwordPage, setup, setupPage } from './login-pages.ts';
@@ -74,16 +74,17 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
     return redirect(response, '/console/password?next=' + encodeURIComponent(safeNext(url.pathname + url.search)));
   }
   // A session cookie the store no longer knows, or one whose token stopped working: the login page says the sign-in ended.
+  // `back` is the page the browser asked for (signInAddress passes it through safeNext), or null where no page is a way back.
   const toLogin = (back: string | null): void => {
     if (session !== null) options.sessions.close(session.token);
     const sent = cookiesOf(request).get(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE) !== undefined;
     const cookies = sent ? [cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure), cookie(secure ? SECURE_ENDED_COOKIE : ENDED_COOKIE, '1', '/console/login', 120, secure)] : [];
-    redirect(response, back === null || back === HOME ? '/console/login' : `/console/login?next=${encodeURIComponent(back)}`, cookies);
+    redirect(response, signInAddress(back), cookies);
   };
   if (segments[0] === 'authorize' || (segments[0] === 'device' && segments.length === 1)) {
     if (signedIn === null) {
       request.resume();
-      return toLogin(safeNext(`${url.pathname}${url.search}`));
+      return toLogin(`${url.pathname}${url.search}`);
     }
     return segments[0] === 'authorize' ? authorizePage(request, response, options, signedIn, secure, segments.slice(1)) : devicePage(request, response, url, options, secure);
   }
@@ -101,7 +102,7 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
   if (principal === null) {
     if (isAction || isKnowledgeAction || isMemberPost) request.resume();
     // After signing in, a page leads back to itself (an action to its page, not to the form's target).
-    return toLogin(isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : safeNext(`${url.pathname}${url.search}`));
+    return toLogin(isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : `${url.pathname}${url.search}`);
   }
   if (segments.length === 0) return redirect(response, principal.role === 'admin' ? HOME : '/console/me');
   const ctx = pageContext(options, request, url, principal, session!, secure);

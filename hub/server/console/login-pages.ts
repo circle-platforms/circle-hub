@@ -16,7 +16,7 @@ import { stepper } from './ui.ts';
 import {
   type ConsoleOptions, SETUP_COOKIE, SECURE_SETUP_COOKIE,
   ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME,
-  sendHtml, redirect, anonymous, hasAdmin, forbidden, sameOrigin, formOf, fields, mcpOrigin,
+  sendHtml, redirect, anonymous, hasAdmin, forbidden, sameOrigin, formOf, fields, mcpOrigin, signInAddress,
 } from './console-http.ts';
 
 function tlsNotice(options: ConsoleOptions, secure: boolean): Html | '' {
@@ -37,12 +37,14 @@ async function verifiedPostForm(
   formatError: string,
   checkCsrf: (form: URLSearchParams) => boolean,
   expiredError: string,
+  /** The page an expired form was for, from the form itself: the refusal links to the sign-in that leads back to it. */
+  wayBack: (form: URLSearchParams) => string | null = () => null,
 ): Promise<URLSearchParams | null> {
   if (!sameOrigin(request, options.ownOrigins())) { request.resume(); forbidden(response, originError); return null; }
   const form = await formOf(request);
   if (form === 'aborted') { response.destroy(); return null; }
   if (typeof form === 'string') { forbidden(response, formatError); return null; }
-  if (!checkCsrf(form)) { forbidden(response, expiredError); return null; }
+  if (!checkCsrf(form)) { forbidden(response, expiredError, wayBack(form)); return null; }
   return form;
 }
 
@@ -76,13 +78,15 @@ export async function login(request: IncomingMessage, response: ServerResponse, 
   const form = await verifiedPostForm(request, response, options, '登录表单只能从本控制台的页面提交', '登录请求的格式不对', (f) => {
     const n = f.get('csrf') ?? '';
     return n.length > 0 && cookieNonce === n && options.sessions.takeNonce(n, secure);
-  }, '表单已过期或不是本控制台发出的，请重新打开登录页');
+  }, '表单已过期或不是本控制台发出的，请重新打开登录页', (f) => f.get('next'));
   if (form === null) return;
+  // Every refusal shows the sign-in again with the page the form was for, so that a second attempt still leads back to it.
+  const refuse = (status: number, message: string): Promise<void> => loginPage(options, response, status, message, secure, false, form.get('next'));
   const rawName = (form.get('username') ?? '').trim();
   const name = rawName.length <= 200 && [...rawName].length <= 100 ? rawName : '';
   const peerKey = 'peer:' + (request.socket.remoteAddress ?? 'unknown');
   const accountKey = 'account:' + name;
-  if (!options.sessions.takeLoginAttempt(accountKey) || !options.sessions.takeLoginAttempt(peerKey, 50)) return loginPage(options, response, 429, '登录失败次数过多，请在 15 分钟后重试', secure);
+  if (!options.sessions.takeLoginAttempt(accountKey) || !options.sessions.takeLoginAttempt(peerKey, 50)) return refuse(429, '登录失败次数过多，请在 15 分钟后重试');
   const principals = options.deps.records.principals;
   const password = form.get('password') ?? '';
   let verified: PasswordVerifyResult;
@@ -94,17 +98,17 @@ export async function login(request: IncomingMessage, response: ServerResponse, 
       verified = result ? { ok: true, user: result.user, revision: result.revision, mustChange: result.mustChange } : { ok: false, reason: 'invalid' };
     }
   } catch (error) {
-    if (error instanceof LimitError) return loginPage(options, response, 429, '密码校验繁忙，请稍后重试', secure);
+    if (error instanceof LimitError) return refuse(429, '密码校验繁忙，请稍后重试');
     throw error;
   }
   if (!verified.ok) {
     if (verified.reason === 'disabled') {
-      return loginPage(options, response, 403, formatCallError('permission_denied', '这个账号已停用', '请联系管理员'), secure);
+      return refuse(403, formatCallError('permission_denied', '这个账号已停用', '请联系管理员'));
     }
-    return loginPage(options, response, 401, '用户名或密码无效，或账号不可用', secure);
+    return refuse(401, '用户名或密码无效，或账号不可用');
   }
   const token = (await principals.openConsoleSession(verified.user.id, verified.revision))?.token ?? null;
-  if (token === null) return loginPage(options, response, 401, '用户名或密码无效，或账号不可用', secure);
+  if (token === null) return refuse(401, '用户名或密码无效，或账号不可用');
   options.sessions.clearLoginAttempts(accountKey); options.sessions.clearLoginAttempts(peerKey);
   const session = options.sessions.open(token, secure);
   const principal = await (principals.authenticateConsoleSession?.('Bearer ' + token) ?? principals.authenticate('Bearer ' + token));
@@ -116,7 +120,17 @@ export async function login(request: IncomingMessage, response: ServerResponse, 
 }
 
 export async function passwordPage(request: IncomingMessage, response: ServerResponse, url: URL, options: ConsoleOptions, session: ConsoleSession | null, principal: Principal | null, secure: boolean, rest: string[]): Promise<void> {
-  if (!session || !principal) { request.resume(); return redirect(response, '/console/login'); }
+  // The page to return to after the change: the address of the form, and for a posted form (which posts to /console/password
+  // without a query) the field it carries. Every re-render of the form and the link to sign in again read it from here.
+  let back = url.searchParams.get('next');
+  if (!session || !principal) {
+    if (request.method === 'POST') {
+      const posted = await formOf(request);
+      if (posted === 'aborted') return void response.destroy();
+      if (typeof posted !== 'string') back = posted.get('next') ?? back;
+    } else request.resume();
+    return redirect(response, signInAddress(back));
+  }
   const mustChange = (await options.deps.records.principals.passwordState(principal.id)).mustChange;
   if (rest.length > 0) { request.resume(); return sendHtml(response, 404, page(anonymous(NEUTRAL), html``)); }
   const policyList = html`<div class="ch-meta" data-password-policy><p>密码要求：</p><ul>${PASSWORD_POLICY_RULES.map((rule) => html`<li>${rule}</li>`)}</ul></div>`;
@@ -125,7 +139,7 @@ export async function passwordPage(request: IncomingMessage, response: ServerRes
 ${postForm({
   action: '/console/password',
   csrf: session.csrf,
-  fields: html`<input type="hidden" name="next" value="${safeNext(url.searchParams.get('next'))}">
+  fields: html`<input type="hidden" name="next" value="${safeNext(back)}">
 <input type="text" name="username" value="${principal.name}" autocomplete="username" hidden readonly>
 ${fieldRow('current-password', '当前密码', html`<input id="current-password" type="password" name="current" autocomplete="current-password" maxlength="256" required>`)}
 ${fieldRow('new-password', '新密码', html`<input id="new-password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required>`, PASSWORD_POLICY_RULES.join('；'))}
@@ -136,7 +150,8 @@ ${fieldRow('confirm-password', '再次输入新密码', html`<input id="confirm-
   if (request.method !== 'POST') { request.resume(); return sendHtml(response, 405, page(anonymous('方法不允许'), html`<p>只接受 POST</p>`), { allow: 'POST' }); }
   if (!sameOrigin(request, options.ownOrigins())) { request.resume(); return forbidden(response, '密码表单只能从本控制台提交'); }
   const form = await formOf(request);
-  if (typeof form === 'string' || form.get('csrf') !== session.csrf) return forbidden(response, '表单已过期或不是本控制台发出的');
+  if (typeof form === 'string' || form.get('csrf') !== session.csrf) return forbidden(response, '表单已过期或不是本控制台发出的', typeof form === 'string' ? back : form.get('next') ?? back);
+  back = form.get('next') ?? back;
   const key = 'password:' + principal.id;
   if (!options.sessions.takeLoginAttempt(key)) return show(429, '密码操作失败次数过多，请在 15 分钟后重试');
   try {
@@ -148,7 +163,7 @@ ${fieldRow('confirm-password', '再次输入新密码', html`<input id="confirm-
     if (!await principals.changePassword(principal, form.get('current') ?? '', password)) return show(400, '当前密码无效，或新密码与当前密码相同');
     options.sessions.clearLoginAttempts(key);
     options.sessions.close(session.token);
-    const next = safeNext(form.get('next')), state = await principals.passwordState(principal.id);
+    const next = safeNext(back), state = await principals.passwordState(principal.id);
     const token = mustChange || state.mustChange ? null : (await principals.openConsoleSession(principal.id, state.revision))?.token ?? null;
     if (token !== null) {
       const fresh = options.sessions.open(token, secure);
