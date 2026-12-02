@@ -374,9 +374,10 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     },
   };
 
-  // Calls that register something for one environment run one after another. Each looks for what an earlier one registered before it
-  // adds or changes anything, so two that ran together would both find nothing and add the same program, or the same executor, twice:
-  // a client asks again when a call is slow, and the call that hands in a receipt can be repeated.
+  // Calls that make or register something for one environment run one after another. Each looks for what an earlier one made before it
+  // adds or changes anything, so two that ran together would both find nothing and make the same command with a key of its own, or
+  // add the same program, or the same executor, twice: a client asks again when a call is slow, and the call that hands in a receipt
+  // can be repeated.
   const queued = new Map<string, Promise<void>>();
   const oneAtATime = async <T>(environment: string, work: () => Promise<T>): Promise<T> => {
     const mine = (queued.get(environment) ?? Promise.resolve()).then(work);
@@ -390,6 +391,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
   };
   return {
     ...port,
+    prepareProgram: (input) => oneAtATime(input.environment, () => port.prepareProgram!(input)),
     attachProgram: (input) => oneAtATime(input.environment, () => port.attachProgram!(input)),
     bind: (input) => oneAtATime(input.environment, () => port.bind(input)),
   };

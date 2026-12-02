@@ -842,3 +842,14 @@ test('receipts handed in together for one environment register one program, and 
   // The one program is found for the environment, so that it is not told to wait for an administrator.
   assert.ok((await w.environments.program({ endpoint: 'http://127.0.0.1:2/mcp', environment: 'bed-x' })).ok);
 });
+
+test('commands asked for together for one environment are one command made with one key, and the key held is the one of that command', async (t) => {
+  const w = await installing(t);
+  // A client that gives up on a registration that is still being answered asks again: the same environment, at the same time.
+  const offered = await Promise.all([w.prepare(), w.prepare(), w.prepare()]);
+  for (const one of offered) assert.ok(one.ok);
+  assert.equal(new Set(offered.map((one) => (one.ok ? one.command : null))).size, 1, 'one command');
+  assert.equal(w.set.length, 1, 'one key');
+  const grant = w.downloads.of('bed-x')!;
+  assert.equal(grant.facts.PROGRAM_KEY_SHA256, digestOf(await w.key()), 'the key held is the one whose digest the command carries');
+});
