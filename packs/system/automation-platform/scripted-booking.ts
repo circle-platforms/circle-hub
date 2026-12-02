@@ -47,8 +47,10 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
     },
     async program({ endpoint }) {
       const found = programs.find((program) => program.endpoint === endpoint);
+      // As the real port answers: where no program is registered the answer says so (unregistered), the one case in which the component
+      // offers an installation.
       return found === undefined
-        ? { ok: false, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做。` }
+        ? { ok: false, unregistered: true, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做。` }
         : { ok: true, program: { id: found.id, documents: found.documents } };
     },
     async known() {
