@@ -324,10 +324,11 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   // Reading a version the Hub does not hold yet takes as long as the source systems take (every page of a build's manuals): minutes.
   // A caller waits for it a bounded time and is then told that it is still being read. The reading goes on, a later call for the same
   // version joins it instead of queueing another one behind it, and what a reading that somebody was told to wait for ended with
-  // (no root, or an error) is kept for the call that comes back to ask, so that asking again does not start it again: for twice as
-  // long as the reading took (what took long to find out is not found out again at once), two minutes at least and an hour at most.
+  // (no root, or an error) is kept two minutes for the call that comes back to ask, so that the caller who was told to ask again
+  // gets the answer of the reading he waited for. No longer than that: what an administrator changes meanwhile (a source restored,
+  // a build pinned, a pack published) must reach the member who asks again, which only a new reading does.
   const versionWaitMs = context.versionWaitMs ?? 45_000;
-  const VERSION_RETRY_MS = 30_000, VERSION_KEPT_MIN_MS = 120_000, VERSION_KEPT_MAX_MS = 3_600_000;
+  const VERSION_RETRY_MS = 30_000, VERSION_KEPT_MS = 120_000;
   interface VersionReading {
     since: Date;
     run: Promise<EnsureVersionResult>;
@@ -362,7 +363,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       const started: VersionReading = { since: context.now(), run: readVersion(product, productId, target, by, query), told: false, ended: null };
       versionReadings.set(key, started);
       const forget = (): void => { if (versionReadings.get(key) === started) versionReadings.delete(key); };
-      const keptUntil = (): number => clock() + Math.min(VERSION_KEPT_MAX_MS, Math.max(VERSION_KEPT_MIN_MS, 2 * (clock() - started.since.getTime())));
+      const keptUntil = (): number => clock() + VERSION_KEPT_MS;
       started.run.then(
         (result) => { if (started.told && result.root === null) started.ended = { until: keptUntil(), outcome: { result } }; else forget(); },
         (error: unknown) => { if (started.told) started.ended = { until: keptUntil(), outcome: { error } }; else forget(); },

@@ -79,7 +79,7 @@ test('a call waits a bounded time for a version that is being read, a later call
   assert.ok(ended.root, 'the version that was read has its root');
 });
 
-test('what a reading that a caller was told to wait for ended with, when it found no such version, is answered to the call that comes back without reading again, for twice as long as the reading took', { timeout: 120_000 }, async (t) => {
+test('what a reading that a caller was told to wait for ended with, when it found no such version, is answered to the call that comes back without reading again, for two minutes and no longer', { timeout: 120_000 }, async (t) => {
   const w = await makeWorld(postgres);
   t.after(w.close);
   standardSite(w.external);
@@ -115,11 +115,11 @@ test('what a reading that a caller was told to wait for ended with, when it foun
   const again = await k.ensureVersionReady!(product, target, w.user);
   assert.deepEqual(again, ended);
   assert.equal(slow.reads(), readsOfOne, 'asking again right away did not read the source systems again');
-  // Twenty minutes of reading are kept forty: still answered from what was kept after thirty-nine, read again after forty-one.
-  minutes(39);
+  // Kept two minutes however long the reading took: what an administrator changes meanwhile reaches the member who asks again.
+  minutes(1.9);
   assert.deepEqual(await k.ensureVersionReady!(product, target, w.user), ended);
   assert.equal(slow.reads(), readsOfOne);
-  minutes(2);
+  minutes(0.2);
   const later = await k.ensureVersionReady!(product, target, w.user);
   assert.equal(later.root, null);
   assert.ok(slow.reads() > readsOfOne, 'after that the source systems are asked again');
