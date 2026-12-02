@@ -13,15 +13,16 @@ import { canSeeRun, itemCell, isAbandonedResult } from '../../runs/api.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, cellText, statusText, claimFields, coverageText, terminalKind, terminalText, type LayerTerminal } from '../claims.ts';
 import { countsLine, countsText } from '../text.ts';
 import { code, definitions, emptyBlock, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
-import { pendingCount, phaseOf, dispositionOf } from './status.ts';
+import { pendingCount, phaseOf, dispositionOf, taskChip } from './status.ts';
+import { TASK_RULE, currentRuns, owedOf, worksOf } from './work.ts';
 import { runStatistics } from '../../runs/api.ts';
 import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
-import { box, pills, when } from './ui.ts';
+import { box, chip, pills, when } from './ui.ts';
 import { awaitingRequests, groupRequests } from './requests.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { count, errorLine, filterForm, nextPage, segments, selectControl } from './components.ts';
 import { RUN_ID, SHA256, param } from './params.ts';
-import { runPath, runsPath } from './routes.ts';
+import { runPath, runsPath, taskRunsPath } from './routes.ts';
 
 const CLAIM_TERM_NOTES: Record<string, string> = { 性质与依据等级: '这条结论是什么性质、靠什么得出。“观察上的规则”指由规则直接根据观察到的事实得出；“主张上的规则”指由规则根据已有的主张得出。' };
 const claimTerm = (label: string): string | Html => Object.hasOwn(CLAIM_TERM_NOTES, label) ? tooltip(label, CLAIM_TERM_NOTES[label]) : label;
@@ -53,12 +54,100 @@ type TaskTab = typeof TASK_TABS[number];
 const TASK_TAB_LABEL: Record<TaskTab, string> = { requirements: '验收要求', items: '条目', requests: '请求', process: '过程', sources: '来源', record: '技术信息' };
 
 export const TASKS_PER_PAGE = 30;
+/** How many of the newest runs the list of tasks is worked out from; the page says so when the Hub holds more. */
+export const TASK_WINDOW = 120;
+
+const TASKS_HINT = 'Hub 按工作流要求检查提交结果；适用的检查可能包括引用溯源、原文比对和沙箱复验。每项是否执行及其结果，请查看检查明细。';
+/** The three lists of the page: the tasks, every run of them, and what still waits for an answer. */
+function taskTabs(current: 'tasks' | 'runs' | 'requests', pack: string | undefined, counts: { tasks?: number; requests?: number } = {}): Html {
+  return segments('任务页内容', [
+    { href: runsPath(), label: '任务', count: counts.tasks, current: current === 'tasks' },
+    { href: href(runsPath(), { pack, view: 'runs' }), label: '全部运行', current: current === 'runs' },
+    { href: href(runsPath(), { view: 'requests' }), label: html`${uiLabelOf('request_status', 'waiting')}的请求`, count: counts.requests, current: current === 'requests' },
+  ]);
+}
+
+/**
+ * The tasks, one row each (work.ts), and the requests of the runs each task counts: the same reading as the overview, so
+ * the two pages give the same figures. A row opens the run the task speaks by; what it owes on another run links to the
+ * list of the task's runs, where every figure stands on the run that has it. Every run keeps its own row under 全部运行.
+ */
+async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<PageResult> {
+  const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: TASK_WINDOW, cursor: null, requests: false });
+  const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
+  const works = worksOf(tasks), current = currentRuns(works);
+  const requests = await waitingRequests(ctx, tasks.filter((task) => current.has(task.run.run)));
+  const asked = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
+  const tabs = taskTabs(view, undefined, { tasks: works.length, requests: asked.length });
+  const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
+  if (view === 'requests') {
+    const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '各任务当前计入的运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
+    return { status: 200, body: page(chrome, pageLayout(html`${tabs}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
+  }
+  const rows = await Promise.all(works.map(async (work) => {
+    const task = work.lead, run = task.run, newest = work.rounds[0], line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
+    const owed = owedOf(work, asked), rounds = taskRunsPath(run.run);
+    // What lies on an earlier run is a link to the task's runs: the row itself opens the run the task speaks by.
+    const there = (figure: Html | string): Html | string => owed.elsewhere ? html`<a href="${rounds}" title="在之前的运行中">${figure}</a>` : figure;
+    return [
+      html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="ch-meta">${line}</p>` : ''}`,
+      run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
+      html`${when(newest.run.started_at)}${work.rounds.length > 1 ? html` <p class="ch-meta"><a href="${rounds}">共运行 ${count(work.rounds.length)} 次</a>${newest === task ? '' : `，最近一次${uiLabelOf('run_phase', 'abandoned')}`}</p>` : ''}`,
+      work.items === 0 ? '' : `${count(work.delivered)} / ${count(work.items)}`,
+      html`${taskChip(task.statistics)}${owed.pending > 0 ? html` ${there(chip(`${count(owed.pending)} 项未决`, 'unknown'))}` : ''}${owed.requests > 0 ? html` <p class="ch-meta">${there(`${count(owed.requests)} 项请求${uiLabelOf('request_status', 'waiting')}`)}</p>` : ''}`,
+    ];
+  }));
+  const list = works.length === 0
+    ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
+    : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }), { flush: true });
+  const facts = works.length === 0 ? '' : html`<p class="ch-meta" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在「全部运行」`}</p>`;
+  // Before the first task there is nothing to switch between: the empty list stands alone.
+  return { status: 200, body: page(chrome, pageLayout(html`${works.length === 0 ? '' : tabs}${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })) };
+}
+
+/**
+ * The runs of one task, newest first: what each handed in, what waits on it and how many items the task counts by it. The
+ * figures of the task's row are the sums of this list, so a reader finds here the run a figure stands on.
+ */
+async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult> {
+  if (!RUN_ID.test(runId)) return neutralPage(ctx);
+  const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: TASK_WINDOW, cursor: null, requests: false });
+  const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
+  const work = worksOf(tasks).find((entry) => entry.rounds.some((task) => task.run.run === runId));
+  if (work === undefined) {
+    // Tasks are worked out from the newest runs only; an older run still has its own page.
+    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；更早的运行在「全部运行」中逐次列出。' })), { inspector: null })) };
+  }
+  const groups = groupRequests(await waitingRequests(ctx, work.rounds), (ctx.deps.now?.() ?? new Date()).getTime());
+  const lead = work.lead.run, line = [lead.product, lead.version, lead.build].filter(Boolean).join(' / ');
+  const who = lead.runner === undefined ? uiLabelOf('execution_host', lead.host) : await ctx.userName(lead.runner);
+  const rows = work.rounds.map((task) => {
+    const waiting = groups.filter((group) => group.runs.includes(task.run.run)).length;
+    return [
+      runLink(task.run, when(task.run.started_at)),
+      task.run.items.length,
+      html`${resultCell(task)}${waiting > 0 ? html` <p class="ch-meta">${count(waiting)} 项请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
+      work.holds.get(task.run.run) ?? 0,
+    ];
+  });
+  const facts = html`<p class="ch-meta" data-list-facts>共运行 ${count(work.rounds.length)} 次${work.items === 0 ? '' : ` · 已交付条目 ${count(work.delivered)} / ${count(work.items)}`} · ${tooltip('条目按哪次运行计', TASK_RULE + '。')}</p>`;
+  const list = box(null, table(['开始时间', '条目', '结果', tooltip('计入的条目', '任务按这次运行的结果计的条目数；为 0 时，这次运行的条目都按别的运行计，或者它还没有交回结果。')], rows, '没有运行', 'task-runs', { hrefs: work.rounds.map((task) => runPath(task.run.run)) }), { flush: true });
+  return {
+    status: 200,
+    body: page(ctx.chrome(`${taskTitle(lead, titles)} · 各次运行`, { active: 'tasks', crumbs: [link(runsPath(), '任务')], sub: `执行人 ${who}${line ? ` · ${line}` : ''}` }), pageLayout(html`${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })),
+  };
+}
 
 export async function runsPage(ctx: PageContext): Promise<PageResult> {
+  const ofTask = param(ctx, 'task');
+  if (ofTask !== undefined) return taskRunsView(ctx, ofTask);
   const pack = param(ctx, 'pack');
   const cursor = param(ctx, 'cursor');
   const wanted = param(ctx, 'phase');
   const filtering = pack !== undefined || wanted !== undefined;
+  // A page of the runs, or a filter by workflow or by result, is the list of every run; without any the page opens on the tasks.
+  const asked = param(ctx, 'view');
+  if (asked === 'requests' || (asked !== 'runs' && cursor === undefined && !filtering)) return tasksView(ctx, asked === 'requests' ? 'requests' : 'tasks');
   if (wanted !== undefined && !isRunPhase(wanted)) return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选的任务结果不对')) };
   const listing = await ctx.deps.runs.listRuns(ctx.principal, { pack, limit: TASKS_PER_PAGE, cursor: cursor ?? null, requests: false });
   const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
@@ -83,12 +172,11 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const requests=await waitingRequests(ctx,tasks);
   const waitingOf = new Map<string, number>();
   for (const request of requests) if (request.run) waitingOf.set(request.run, (waitingOf.get(request.run) ?? 0) + 1);
-  const view = param(ctx, 'view') === 'requests' ? 'requests' : 'tasks';
+  // Product, version and build belong to the workflows bound to a product line: a line under the name of a task that has one, no column.
   const rows = await Promise.all(shown.map(async (task) => {
-    const run = task.run, waiting = waitingOf.get(run.run) ?? 0;
+    const run = task.run, waiting = waitingOf.get(run.run) ?? 0, line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
     return [
-      runLink(run, html`<b>${taskTitle(run, titles)}</b>`),
-      [run.product, run.version, run.build].filter(Boolean).join(' / ') || '未指定',
+      html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="ch-meta">${line}</p>` : ''}`,
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
       when(run.started_at),
       run.items.length,
@@ -96,29 +184,24 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
     ];
   }));
   const filters = pills([
-    { label: '全部', count: tasks.length, path: runsPath(), params: { pack, cursor }, on: wanted === undefined },
-    ...RUN_PHASE.filter((phase) => (counts.get(phase) ?? 0) > 0 || phase === wanted).map((phase) => ({ label: uiLabelOf('run_phase', phase), count: counts.get(phase) ?? 0, path: runsPath(), params: { pack, cursor, phase }, on: phase === wanted })),
+    { label: '全部', count: tasks.length, path: runsPath(), params: { pack, cursor, view: 'runs' }, on: wanted === undefined },
+    ...RUN_PHASE.filter((phase) => (counts.get(phase) ?? 0) > 0 || phase === wanted).map((phase) => ({ label: uiLabelOf('run_phase', phase), count: counts.get(phase) ?? 0, path: runsPath(), params: { pack, cursor, phase, view: 'runs' }, on: phase === wanted })),
   ], '按任务结果筛选');
   const used = new Map<string, string>();
   for (const task of tasks) used.set(packIdOf(task.run.pack), taskTitle(task.run, titles));
   if (pack !== undefined && !used.has(pack)) used.set(pack, pack);
-  const filter = used.size < 2 && !filtering ? html`` : filterForm(runsPath(), html`<label>按${uiLabelOf('pack_kind','workflow')}筛选 ${selectControl('pack', [...used].map(([id, title]) => ({ value: id, label: title, selected: id === pack })), { value: '', label: html`全部${uiLabelOf('pack_kind','workflow')}`, selected: pack === undefined })}</label>${wanted === undefined ? '' : html`<input type="hidden" name="phase" value="${wanted}">`}`);
-  const next = listing.next === null ? html`` : nextPage(runsPath(), { pack, phase: wanted, cursor: listing.next });
+  const filter = used.size < 2 && !filtering ? html`` : filterForm(runsPath(), html`<label>按${uiLabelOf('pack_kind','workflow')}筛选 ${selectControl('pack', [...used].map(([id, title]) => ({ value: id, label: title, selected: id === pack })), { value: '', label: html`全部${uiLabelOf('pack_kind','workflow')}`, selected: pack === undefined })}</label><input type="hidden" name="view" value="runs">${wanted === undefined ? '' : html`<input type="hidden" name="phase" value="${wanted}">`}`);
+  const next = listing.next === null ? html`` : nextPage(runsPath(), { pack, phase: wanted, cursor: listing.next, view: 'runs' });
   const empty = tasks.length === 0 && !filtering;
   const list = empty
     ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
-    : box(null, html`${table(['任务', '产品 / 版本 / 构建', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
-  const tabs = segments('任务页内容', [
-    { href: href(runsPath(), { pack, result: wanted, cursor }), label: '任务', count: tasks.length, current: view === 'tasks' },
-    { href: href(runsPath(), { pack, cursor, view: 'requests' }), label: html`${uiLabelOf('request_status', 'waiting')}的请求`, count: requests.length, current: view === 'requests' },
-  ]);
-  const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '本页任务下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
-  const content = empty ? html`<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>` : view === 'requests'
-    ? html`${tabs}${liveModule('task-requests', ['request.updated'], waitingList)}`
-    : html`${tabs}<div class="ch-toolbar">${filters}${filter}</div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 个任务${filtering ? `，筛选后 ${count(shown.length)} 个` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
+    : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
+  const tabs = taskTabs('runs', pack);
+  const content = empty ? html`<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`
+    : html`${tabs}<div class="ch-toolbar">${filters}${filter}</div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
   return {
     status: 200,
-    body: page(ctx.chrome('任务', { active: 'tasks', hint: 'Hub 按工作流要求检查提交结果；适用的检查可能包括引用溯源、原文比对和沙箱复验。每项是否执行及其结果，请查看检查明细。' }), pageLayout(content,{inspector:null})),
+    body: page(ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT }), pageLayout(content,{inspector:null})),
   };
 }
 
@@ -269,7 +352,7 @@ export async function runPage(ctx: PageContext, runId: string): Promise<PageResu
   const summary = definitions([
     ['运行', technicalCode(run.run)],
     [uiLabelOf('pack_kind', 'workflow'), html`${run.pack} ${technicalCode(run.pack_digest)}`],
-    ['产品 / 版本 / 构建', [run.product, run.version, run.build].filter(Boolean).join(' / ') || '未指定'],
+    ...(run.product || run.version || run.build ? [['产品 / 版本 / 构建', [run.product, run.version, run.build].filter(Boolean).join(' / ')] as const] : []),
     ['锁定的知识版本', run.root === undefined ? '未锁定' : link('/console/knowledge/tree', '查看知识', { root: run.root, path: '/' })],
     ['执行人', run.runner === undefined ? '未记录' : await ctx.userName(run.runner)],
     [axisUiLabel('execution_host'), uiLabelOf('execution_host', run.host)],
@@ -399,7 +482,7 @@ ${projectedFields}</div>`;
   return {
     status: 200,
     body: page(
-      ctx.chrome(title, { active: 'tasks', crumbs: [link('/console/runs', '任务')], sub: html`${[run.product, run.version, run.build].filter(Boolean).join(' / ') || '未指定'} · 执行人 ${who} · 开始于 ${when(run.started_at)}` }),
+      ctx.chrome(title, { active: 'tasks', crumbs: [link('/console/runs', '任务')], sub: html`${run.product || run.version || run.build ? `${[run.product, run.version, run.build].filter(Boolean).join(' / ')} · ` : ''}执行人 ${who} · 开始于 ${when(run.started_at)}` }),
       pageLayout(html`${liveModule('task', ['task.updated', 'request.updated'], html`${outcome}${notices}`, { run: run.run })}
 ${tabs}
 ${liveModule('task-record', ['task.updated', 'request.updated'], html`<div class="ch-section" data-task-tab="${tab}">${body}</div>`, { run: run.run })}`,{inspector:null}),

@@ -282,8 +282,10 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
     ctx.deps.resources.list(ctx.principal),
     ctx.deps.records.principals.list(),
   ]);
+  // The registry of environments only names the environments assigned to this team: a team with none does not wait for it.
+  const namesEnvironments = assignments.resources.some((row) => !row.body.revoked && isExecutorObject(row.body.object));
   let executors: ExecutorView[] = [];
-  if (ctx.deps.dispatch) {
+  if (namesEnvironments && ctx.deps.dispatch) {
     try { executors = await ctx.deps.dispatch.executors(ctx.principal); } catch { executors = []; }
   }
   const executorById = new Map(executors.map((row) => [row.id, row]));

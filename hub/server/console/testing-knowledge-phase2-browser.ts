@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createTestHub } from '../testing-real.ts';
 import { openConsole } from '../../../tests/acceptance/support/console.ts';
 import { wordingProblems } from './testing-wording.ts';
+import { chooseTheme } from './testing-theme.ts';
 import { UNNAMED_CLIENT } from '../oauth.ts';
 
 const dir = await mkdtemp(join(tmpdir(), 'circle-hub-knowledge-phase2-browser-')), profile = join(dir, 'profile');
@@ -61,7 +62,7 @@ try {
     for (const width of [1440, 1024, 390]) for (const theme of ['dark', 'light']) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
       await before?.(); await open(url); assert.equal(lastStatus, 200, name);
-      await evaluate("document.querySelector('[data-theme-choice=" + theme + "]').click()"); await new Promise((r) => setTimeout(r, 100));
+      await evaluate(chooseTheme(theme)); await new Promise((r) => setTimeout(r, 100));
       const body = await evaluate('document.body.innerText'); assert.match(body, expected, name); assert.doesNotMatch(body, /该内容不存在或无权查看|Hub 内部错误|请求参数不对/);
       assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'), false, name + ' horizontal overflow ' + width + ' ' + theme);
       assert.deepEqual(wordingProblems(await evaluate('document.documentElement.outerHTML')), [], name);

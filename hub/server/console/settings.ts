@@ -11,7 +11,7 @@ import { inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, read
 import { commands } from './commands.ts';
 import { connectedClients, clientLabel, disconnectRef } from './circles.ts';
 import { CLIENT_COLUMNS, clientRow } from './connections.ts';
-import { code, href, html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
+import { code, href, html, link, liveModule, page, pageLayout, pre, table, themeSwitch, type Html } from './html.ts';
 import { circleEntry, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { registeredActionForm } from './command-form.ts';
 import { actionForm } from './manage.ts';
@@ -208,16 +208,41 @@ async function maskingCard(ctx: PageContext, dialogs: CommandDialog[]): Promise<
 }
 
 export async function settingsPage(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
+  if (ctx.url.searchParams.get('tab') === TAB_APPEARANCE) return appearanceSettings(ctx, run);
   return ctx.admin ? adminSettings(ctx, run) : memberSettings(ctx);
 }
 
-/** The two tabs of the settings page (decision 151, step 8): the first is the reader's own list, the second the Hub's state. */
-function settingsTabs(first: string, hub: boolean, total?: number, bot = false): Html {
+/** The tabs after the first, by the value `tab` has in the address of each; the first tab has none. */
+const TAB_HUB = 'hub', TAB_BOT = 'bot', TAB_APPEARANCE = 'appearance';
+type SettingsTab = typeof TAB_HUB | typeof TAB_BOT | typeof TAB_APPEARANCE | null;
+
+/**
+ * The tabs of the settings page (decision 151, step 8): the first is the reader's own list, then the Hub's state, the
+ * bot for an administrator, and last how this browser shows the console.
+ */
+function settingsTabs(first: string, current: SettingsTab, total?: number): Html {
   return segments('设置内容', [
-    { href: '/console/settings', label: first, count: total, current: !hub && !bot },
-    { href: href('/console/settings', { tab: 'hub' }), label: 'Hub 状态', current: hub },
-    ...(first === '凭据' ? [{ href: href('/console/settings', { tab: 'bot' }), label: '机器人', current: bot }] : []),
+    { href: '/console/settings', label: first, count: total, current: current === null },
+    { href: href('/console/settings', { tab: TAB_HUB }), label: 'Hub 状态', current: current === TAB_HUB },
+    ...(first === '凭据' ? [{ href: href('/console/settings', { tab: TAB_BOT }), label: '机器人', current: current === TAB_BOT }] : []),
+    { href: href('/console/settings', { tab: TAB_APPEARANCE }), label: '外观', current: current === TAB_APPEARANCE },
   ], 'data-settings-tabs');
+}
+
+/**
+ * How this browser shows the console. The theme is the one setting here: the fixed script keeps the choice in the
+ * browser, the Hub stores nothing, and without scripts the page follows the system.
+ */
+async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
+  const total = ctx.admin
+    ? (await secretsOf(ctx, run)).rows?.length
+    : (await ctx.deps.records.principals.tokens(ctx.principal.id)).filter((token) => token.revoked_at === null).length;
+  const theme = box(
+    { title: '主题', hint: '跟随系统时，控制台随操作系统的浅色或深色显示。' },
+    html`<div class="ch-actions">${themeSwitch()}</div><p class="ch-meta">主题保存在这个浏览器里，换浏览器或设备后需要重新选择，不影响其他成员。</p>`,
+  );
+  const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin ? '凭据' : '我的客户端', TAB_APPEARANCE, total)}<div class="ch-stack" data-settings-tab="appearance">${theme}</div></div>`;
+  return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '控制台在这个浏览器里的显示方式' }), pageLayout(body, { inspector: null })) };
 }
 
 function botModelForm(profile: BotProfile | null, csrf: string): Html {
@@ -391,7 +416,7 @@ export async function botPage(ctx: PageContext, _run: ((argv: string[]) => Promi
 async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
   const secrets = await secretsOf(ctx, run);
   const cards = await renderBotManagementCards(ctx);
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs('凭据', false, secrets.rows?.length, true)}<div class="ch-stack" data-settings-tab="bot">${cards}</div></div>`;
+  const body = html`<div class="ch-stack" data-settings>${settingsTabs('凭据', TAB_BOT, secrets.rows?.length)}<div class="ch-stack" data-settings-tab="bot">${cards}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '配置机器人模型、扫码登录应用、私聊通道与运行状态' }), pageLayout(body, { inspector: null })) };
 }
 
@@ -437,7 +462,7 @@ async function adminSettings(ctx: PageContext, run: ((argv: string[]) => Promise
 ${box({title:'服务器上的操作',hint:'控制台不执行这些操作；在运行 Hub 的服务器上执行。部署与回滚在运行 Hub 的服务器上通过 circle-hub deploy 和 circle-hub rollback 执行。'}, html`<div class="ch-actions">${stopping.map((dialog) => commandLink(dialog, dialog.title))}</div>`)}
 ${resetRebuildSection(ctx)}`
     : html`<section id="secrets">${box(null, secretBody, { flush: secrets.rows !== null })}</section>${setSecret}${masking ?? ''}`;
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs('凭据', hub, secrets.rows?.length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'secrets'}">${content}</div>
+  const body = html`<div class="ch-stack" data-settings>${settingsTabs('凭据', hub ? TAB_HUB : null, secrets.rows?.length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'secrets'}">${content}</div>
 ${liveModule('dialogs', ['member.connected'], dialogs.filter(dialog=>!selectedSecret||!dialog.id.startsWith('cmd-secret')).map(commandModal))}</div>`;
   const inspectorFacts: Array<readonly [string, string | Html]> = selectedSecret ? [
     ['内容', selectedSecret.withdrawn ? '已吊销' : '已加密'],
@@ -484,7 +509,7 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
 ${liveModule('my-circles', ['member.connected'], card({ title: ctx.principal.name, lead: html`<span class="ch-avatar" aria-hidden="true">${[...ctx.principal.name][0] ?? ''}</span>`, tail: chip(uiLabelOf('permission_role', ctx.principal.role), 'plain') }, html`${sectionHead('我的客户端', undefined, undefined, undefined, '每台设备上的客户端独立连接；名称和版本照客户端报的写；不再使用的设备可在下方断开')}${table([...CLIENT_COLUMNS,'操作'], rows, { title: '尚无已连接的客户端', text: '按“连接新的客户端”的配置连接后，客户端列在这里。' })}${disconnectControls}`))}
 ${card({ title: '连接新的客户端', meta: 'MCP 标准连接确认',hint:'下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。客户端发起连接后，在浏览器中登录控制台并确认连接。' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>`)}
 </section>`;
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs('我的客户端', hub, tokens.filter(token => token.revoked_at === null).length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'mine'}">${binding}${content}</div></div>`;
+  const body = html`<div class="ch-stack" data-settings>${settingsTabs('我的客户端', hub ? TAB_HUB : null, tokens.filter(token => token.revoked_at === null).length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'mine'}">${binding}${content}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '我的客户端与 Hub 状态',  }),pageLayout(body,{inspector:null})) };
 }
 

@@ -92,15 +92,18 @@ const logLine = (hub: TestHub, user: string, tool: string, callResult: 'ok' | 'e
   hub.records.callLog.append({ at, traceId: randomBytes(16).toString('hex'), spanId: randomBytes(8).toString('hex'), userId: user, sessionId: null, tool, runId: null, arguments: {}, callResult, durationMs: 1 });
 
 describe('the page of components', () => {
-  test('an administrator has the entry and sees the component: title, id, the address on the origin he looks from, that it is served, and that nobody types the address', async (t) => {
+  test('an administrator reaches the page from the tabs of the connections and sees the component: title, id, the address on the origin he looks from, that it is served, and that nobody types the address', async (t) => {
     const hub = await createTestHub({ ...options, postgres, components: [fake('demo-one', '合成组件甲', { tools: TOOLS })] });
     t.after(() => hub.close());
     const admin = await openConsole(hub, hub.admin.token);
     const overview = await admin.get('/console/overview');
-    assert.match(overview.body, /<a class="ch-nav-item[^"]*" href="\/console\/components"[^>]*><span class="ch-dot" aria-hidden="true"><\/span><span>组件<\/span><\/a>/, 'the entry is in his navigation');
+    assert.equal(overview.body.includes('/console/components'), false, 'the components are no place of the navigation');
+    const connections = await admin.get('/console/connections');
+    assert.match(connections.body, /<nav class="ch-seg" aria-label="连接内容" data-connection-tabs>.*<a href="\/console\/components">组件 <span class="ch-count">1<\/span><\/a><\/nav>/, 'the entry is the last tab of the connections');
     const page = await admin.get('/console/components');
     assert.equal(page.status, 200, page.body);
-    assert.match(page.body, /<a class="ch-nav-item[^"]*" href="\/console\/components" aria-current="page">/, 'and marked on its own page');
+    assert.match(page.body, /<a class="ch-nav-item[^"]*" href="\/console\/connections" aria-current="page">/, 'its page stands in the connections');
+    assert.match(page.body, /<nav class="ch-crumbs" aria-label="位置"><ol><li><a href="\/console\/connections">连接<\/a><\/li><li><a href="" aria-current="page">组件<\/a><\/li><\/ol><\/nav>/, 'under the way back to them');
     const box = boxOf(page.body, '合成组件甲');
     assert.match(box, /<code>demo-one<\/code>/);
     assert.match(box, /在服务/);
@@ -149,7 +152,7 @@ describe('the page of components', () => {
     assert.equal(page.status, 200);
     assert.match(mainOf(page.body), /这个 Hub 没有托管组件/);
     assert.equal(mainOf(page.body).includes('<table'), false);
-    assert.match((await admin.get('/console/overview')).body, /href="\/console\/components"/, 'the entry is there all the same');
+    assert.match((await admin.get('/console/connections')).body, /<a href="\/console\/components">组件 <span class="ch-count">0<\/span><\/a><\/nav>/, 'the tab is there all the same');
     assert.deepEqual(wordingProblems(page.body), []);
   });
 

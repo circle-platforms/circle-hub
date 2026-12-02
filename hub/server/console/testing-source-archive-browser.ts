@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createTestHub } from '../testing-real.ts';
 import { openConsole } from '../../../tests/acceptance/support/console.ts';
 import { wordingProblems } from './testing-wording.ts';
+import { chooseTheme } from './testing-theme.ts';
 import {legacyRootSource} from '../../knowledge/testing-capacity.ts';
 import {exactBytes,formatCapacity} from '../capacity.ts';
 const dir = await mkdtemp(join(tmpdir(), 'circle-hub-finish-block2-browser-')), profile = join(dir, 'profile');
@@ -86,7 +87,7 @@ try {
             }
             if(name.startsWith('member-'))assert.equal(await evaluate("document.querySelector('[data-inspector-content] h2')?.textContent"),user.user.name);
             if(name==='member-disabled'||name==='member-enable-dialog')assert.match(body,/已停用/);
-            await evaluate("document.querySelector('[data-theme-choice=" + theme + "]').click()");
+            await evaluate(chooseTheme(theme));
             await new Promise(r => setTimeout(r, 120));
             assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'), false, name + ' overflow ' + width + ' ' + theme);
             assert.deepEqual(wordingProblems(await evaluate('document.documentElement.outerHTML')), [], name);

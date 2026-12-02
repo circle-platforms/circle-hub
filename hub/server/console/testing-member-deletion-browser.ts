@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createTestHub } from '../testing-real.ts';
 import { openConsole } from '../../../tests/acceptance/support/console.ts';
 import { wordingProblems } from './testing-wording.ts';
+import { chooseTheme } from './testing-theme.ts';
 import {CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import {workflowPack,writePack} from '../../runs/packs/testing/builder.ts';
 const dir = await mkdtemp(join(tmpdir(), 'circle-hub-finish-block5-browser-')), profile = join(dir, 'profile');
@@ -74,7 +75,7 @@ try {
     const capture=async(name:string,url:string,expected:RegExp)=>{
       for(const width of [1440,1024,390])for(const theme of ['dark','light']){
         await cdp('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});await open(url);assert.equal(lastStatus,200,name+' actual HTTP response');
-        await evaluate("document.querySelector('[data-theme-choice="+theme+"]').click()");await new Promise(resolve=>setTimeout(resolve,100));
+        await evaluate(chooseTheme(theme));await new Promise(resolve=>setTimeout(resolve,100));
         assert.equal(await evaluate("document.documentElement.getAttribute('data-theme')"),theme,'the external theme controller must run under CSP');
         const css=await evaluate("[...document.querySelectorAll('link[rel=stylesheet]')].map(node=>({path:new URL(node.href).pathname,integrity:node.integrity,loaded:!!node.sheet,rules:node.sheet?.cssRules.length??0}))");
         assert.equal(css.length,1);assert.ok(css.every((sheet:any)=>sheet.path.startsWith('/console/assets/')&&sheet.path.endsWith('.css')&&sheet.integrity.startsWith('sha256-')&&sheet.loaded&&sheet.rules>0),'external CSS must load and parse');
