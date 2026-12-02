@@ -4,7 +4,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
-- Harden the member-side tools on Windows (#380): keep pack source file names portable, check regular files without POSIX-only uid and mode assumptions, quote compile-flow commands for the native shell, pass the three credentials over stdin, use the `attribute` role for failure analysis, and retain the late-bound recomposition result when opening a merge. This covers `case-compile`, `recompose`, `command-tools`, `jev-judge` 1.0.2, `run-tools` 1.0.5 and static skill checks, with embedded dependencies refreshed in `judge-tools` 1.0.2 and `plumb` 1.0.6. Hub server and bot-host platform support is unchanged.
+- Harden the member-side tools on Windows (#380): keep pack source file names portable, check regular files without POSIX-only uid and mode assumptions, quote compile-flow commands for the native shell, pass the three credentials over stdin, use the `attribute` role for failure analysis, and retain the late-bound recomposition result when opening a merge. This covers `case-compile`, `recompose`, `command-tools`, `jev-judge`, `run-tools` and static skill checks. Hub server and bot-host platform support is unchanged.
 
 - Call the items of `regression-scope` (1.8.15) and `maintenance-sweep` (1.8.16) 原始用例 in the answers of their runs: both declare the `item_label` their cases have, as the compile and review workflows do. Without it an empty scope read 「没有需要核对的条目」.
 

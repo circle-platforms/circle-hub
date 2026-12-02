@@ -73,7 +73,7 @@ test('scenario 19 under load: ten 67-item MCP submissions each launch a fixed nu
   let launches = 0,parserLaunches=0,stopped=0;
   childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
     const child = spawn(...args);
-    if (args[1]?.some(arg => String(arg).replaceAll('\\', '/').endsWith('/bootstrap.ts'))){
+    if (args[1]?.some(arg => String(arg).endsWith('/bootstrap.ts'))){
       if(args[1].some(arg=>parserDirectories.includes(String(arg))))parserLaunches++;
       else { launches++; child.once('exit', (_code, signal) => { if (signal !== null) stopped++; }); }
     }

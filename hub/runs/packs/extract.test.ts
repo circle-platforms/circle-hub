@@ -52,30 +52,25 @@ function extractor(events: TamperEvent[] = [], root = join(temp.path, `x${++n}`)
 }
 
 const mode = async (path: string): Promise<number> => (await lstat(path)).mode & 0o777;
-const expectMode = async (path: string, expected: number, message?: string): Promise<void> => {
-  if (process.platform !== 'win32') assert.equal(await mode(path), expected, message);
-};
 
 test('extraction writes a read-only tree at <root>/<digest> whose pack.json is the canonical manifest', async () => {
   const f = await fixture();
   const x = extractor();
   const { directory, bytes } = await x.extract(f.pack.digest, f.source);
   assert.equal(directory, join(x.root, f.pack.digest));
-  await expectMode(directory, 0o500);
+  assert.equal(await mode(directory), 0o500);
   for (const file of f.pack.manifest.files) {
-    await expectMode(join(directory, file.path), 0o400, file.path);
+    assert.equal(await mode(join(directory, file.path)), 0o400, file.path);
     assert.equal(sha256Hex(await readFile(join(directory, file.path))), file.sha256);
     assert.equal(sha256Hex(bytes.get(file.path) as Uint8Array), file.sha256);
   }
-  for (const folder of ['functions', 'tables', 'samples', 'samples/positive']) await expectMode(join(directory, folder), 0o500, folder);
+  for (const folder of ['functions', 'tables', 'samples', 'samples/positive']) assert.equal(await mode(join(directory, folder)), 0o500, folder);
   const manifestBytes = await readFile(join(directory, 'pack.json'));
   assert.equal(sha256Hex(manifestBytes), f.pack.digest);
   assert.deepEqual(manifestBytes, Buffer.from(canonicalBytes(f.pack.manifest)));
-  await assert.rejects(writeFile(join(directory, 'SKILL.md'), 'changed'), { code: process.platform === 'win32' ? 'EPERM' : 'EACCES' });
-  if (process.platform !== 'win32') {
-    await assert.rejects(writeFile(join(directory, 'new.json'), '{}'), { code: 'EACCES' });
-    await assert.rejects(unlink(join(directory, 'tables', 'titles.json')), { code: 'EACCES' });
-  }
+  await assert.rejects(writeFile(join(directory, 'SKILL.md'), 'changed'), { code: 'EACCES' });
+  await assert.rejects(writeFile(join(directory, 'new.json'), '{}'), { code: 'EACCES' });
+  await assert.rejects(unlink(join(directory, 'tables', 'titles.json')), { code: 'EACCES' });
   assert.deepEqual((await readdir(x.root)).filter((name) => name.startsWith('.tmp-')), [], 'no temporary directory is left');
 });
 
@@ -103,7 +98,7 @@ test('a reused tree is verified every time; one changed byte is detected, set as
   assert.notEqual(sha256Hex(kept), titles?.sha256);
 });
 
-test('an extra file, a changed mode, a link in place of a file and a missing file are each detected', async (t) => {
+test('an extra file, a changed mode, a link in place of a file and a missing file are each detected', async () => {
   const tamperings: [string, (dir: string) => Promise<void>, RegExp][] = [
     ['extra file', async (dir) => {
       await chmod(join(dir, 'tables'), 0o700);
@@ -115,7 +110,7 @@ test('an extra file, a changed mode, a link in place of a file and a missing fil
     ['link', async (dir) => {
       await chmod(join(dir, 'functions'), 0o700);
       await unlink(join(dir, 'functions', 'util.ts'));
-      await symlink(process.platform === 'win32' ? join(dir, 'SKILL.md') : '/etc/hosts', join(dir, 'functions', 'util.ts'));
+      await symlink('/etc/hosts', join(dir, 'functions', 'util.ts'));
       await chmod(join(dir, 'functions'), 0o500);
     }, /functions\/util\.ts 是符号链接/],
     ['missing file', async (dir) => {
@@ -124,24 +119,16 @@ test('an extra file, a changed mode, a link in place of a file and a missing fil
       await chmod(join(dir, 'functions'), 0o500);
     }, /缺少文件 functions\/util\.ts/],
   ];
-  for (const [what, tamper, expected] of tamperings.filter(([what]) => process.platform !== 'win32' || !what.startsWith('writable'))) {
+  for (const [what, tamper, expected] of tamperings) {
     const f = await fixture();
     const events: TamperEvent[] = [];
     const x = extractor(events);
     const { directory } = await x.extract(f.pack.digest, f.source);
-    try {
-      await tamper(directory);
-    } catch (error) {
-      if (process.platform === 'win32' && what === 'link' && (error as NodeJS.ErrnoException).code === 'EPERM') {
-        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
-        return;
-      }
-      throw error;
-    }
+    await tamper(directory);
     await x.extract(f.pack.digest, f.source);
     assert.equal(events.length, 1, what);
     assert.ok(events[0].problems.some((p) => expected.test(p)), `${what}: ${JSON.stringify(events[0].problems)}`);
-    await expectMode(directory, 0o500, `${what}: rebuilt read-only`);
+    assert.equal(await mode(directory), 0o500, `${what}: rebuilt read-only`);
   }
 });
 
@@ -182,7 +169,7 @@ test('a staged tree is promoted into place or discarded; an existing tree wins o
   const x = extractor();
   const files = f.pack.files.map((file) => ({ path: file.path, bytes: file.bytes }));
   const discarded = await x.stage(f.pack.digest, f.pack.manifestBytes, files);
-  await expectMode(discarded.directory, 0o500);
+  assert.equal(await mode(discarded.directory), 0o500);
   await discarded.discard();
   await assert.rejects(lstat(discarded.directory), { code: 'ENOENT' });
   const promoted = await x.stage(f.pack.digest, f.pack.manifestBytes, files);
@@ -242,8 +229,8 @@ test('a read-only tree reaches its place where the system refuses to rename a re
   await chmod(join(root, 'from', 'sub'), 0o500);
   await chmod(join(root, 'from'), 0o500);
   await moveReadOnlyDirectory(join(root, 'from'), join(root, 'to'), macos15Rename);
-  await expectMode(join(root, 'to'), 0o500);
-  await expectMode(join(root, 'to', 'sub'), 0o500);
+  assert.equal(await mode(join(root, 'to')), 0o500);
+  assert.equal(await mode(join(root, 'to', 'sub')), 0o500);
   assert.equal(await readFile(join(root, 'to', 'sub', 'f'), 'utf8'), 'x');
   await assert.rejects(lstat(join(root, 'from')), { code: 'ENOENT' });
 });
@@ -255,6 +242,6 @@ test('a refused rename onto a tree already in place is the lost race: rethrown, 
   await chmod(join(root, 'from'), 0o500);
   await chmod(join(root, 'to'), 0o500);
   await assert.rejects(moveReadOnlyDirectory(join(root, 'from'), join(root, 'to'), macos15Rename), { code: 'EACCES' });
-  await expectMode(join(root, 'from'), 0o500);
-  await expectMode(join(root, 'to'), 0o500);
+  assert.equal(await mode(join(root, 'from')), 0o500);
+  assert.equal(await mode(join(root, 'to')), 0o500);
 });

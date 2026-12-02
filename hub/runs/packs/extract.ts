@@ -1,5 +1,5 @@
 // Extraction of published packs into read-only directories that pack functions run in (C03 R[0]): <root>/<pack digest>,
-// files 0400 and directories 0500 where POSIX modes exist, created atomically (a temporary directory renamed into place) and verified against the
+// files 0400 and directories 0500, created atomically (a temporary directory renamed into place) and verified against the
 // object digests every time it is used. A tree that no longer matches is moved to <root>/.quarantine and built again from
 // the verified objects. Concurrent extractions of one digest share one build in a process and race safely across processes.
 import { randomBytes } from 'node:crypto';

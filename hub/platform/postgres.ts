@@ -110,7 +110,7 @@ const MANAGED_CONF = 'circle-hub.conf';
 const IDENT_MAP = 'owner';
 
 export function binaryPackage(): string {
-  return `@embedded-postgres/${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}`;
+  return `@embedded-postgres/${process.platform}-${process.arch}`;
 }
 
 async function present(path: string): Promise<boolean> {
@@ -134,11 +134,7 @@ export async function resolveBinaries(root: string = CODE_ROOT): Promise<Postgre
     }
   }
   for (const dir of candidates) {
-    const binaries = {
-      initdb: join(dir, process.platform === 'win32' ? 'initdb.exe' : 'initdb'),
-      pg_ctl: join(dir, process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl'),
-      postgres: join(dir, process.platform === 'win32' ? 'postgres.exe' : 'postgres'),
-    };
+    const binaries = { initdb: join(dir, 'initdb'), pg_ctl: join(dir, 'pg_ctl'), postgres: join(dir, 'postgres') };
     let complete = true;
     for (const tool of TOOLS) complete &&= await present(binaries[tool]);
     if (complete) return binaries;
@@ -165,7 +161,7 @@ export function currentUser(): string {
 }
 
 function quoteConf(value: string): string {
-  return `'${value.replaceAll('\\', '/').replaceAll("'", "''")}'`;
+  return `'${value.replaceAll("'", "''")}'`;
 }
 
 const MIB = 1024 * 1024;
@@ -213,7 +209,7 @@ export function availableMemory(): number {
 
 /** The pg_stat_statements library of the binaries' installation (lib/postgresql next to bin). */
 export function statementStatisticsLibrary(binaries: PostgresBinaries): string {
-  return join(dirname(binaries.postgres), '..', 'lib', 'postgresql', `pg_stat_statements${process.platform === 'win32' ? '.dll' : process.platform === 'darwin' ? '.dylib' : '.so'}`).replaceAll('\\', '/');
+  return join(dirname(binaries.postgres), '..', 'lib', 'postgresql', `pg_stat_statements${process.platform === 'darwin' ? '.dylib' : '.so'}`);
 }
 
 export function managedConf(layout: Layout, port: number, tuning?: ManagedTuning): string {

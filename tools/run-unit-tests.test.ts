@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
-import { testBatches } from './run-unit-tests.ts';
-import { mergeJunitReports } from './test-report.ts';
 import { fileURLToPath } from 'node:url';
 import { suiteTestFiles, testSuiteProblems } from '../.github/checks/test-suites.ts';
 import { unitArguments, unitFiles, PARSER_BOUNDS, SENTINELS, classifyLanes, laneArguments, runUnitTests, sentinelConcurrency, sharedConcurrency, unitLane, unitSeconds, unitShardFiles, UNIT_MEASURED_SECONDS } from './run-unit-tests.ts';
@@ -117,26 +115,4 @@ test('every tracked test file is run by a runner or listed as not run, with its 
   }
   assert.ok(unit.has('scripts/real/circle-guard.test.ts'));
   assert.ok(unit.has('scripts/real/circle-home.test.ts'));
-});
-
-test('test batches bound Windows command lines without dropping files', () => {
-  const files = ['a'.repeat(20), 'b'.repeat(20), 'c'.repeat(5)];
-  const batches = testBatches(files, 30);
-  assert.deepEqual(batches, [[files[0]], [files[1]], [files[2]]]);
-  assert.deepEqual(batches.flat(), files);
-  assert.deepEqual(testBatches(['a.test.ts', 'b.test.ts'], 30), [['a.test.ts', 'b.test.ts']]);
-});
-
-test('junit batches preserve test cases, failures and aggregate counts', () => {
-  const first = '<?xml version="1.0" encoding="utf-8"?><testsuites><testcase file="a.test.ts" name="one" time="1.5"/><testcase file="a.test.ts" name="bad" time="1.5"><failure type="testCodeFailure">synthetic</failure></testcase><!-- tests 2 --><!-- pass 1 --><!-- fail 1 --><!-- duration_ms 3 --></testsuites>';
-  const second = '<?xml version="1.0" encoding="utf-8"?><testsuites><testcase file="b.test.ts" name="two" time="2.5"/><!-- tests 1 --><!-- pass 1 --><!-- fail 0 --><!-- duration_ms 4 --></testsuites>';
-  const merged = mergeJunitReports([first, second]);
-  assert.match(merged, /file="a.test.ts"/);
-  assert.match(merged, /file="b.test.ts"/);
-  assert.match(merged, /<failure type="testCodeFailure">synthetic<\/failure>/);
-  assert.match(merged, /<!-- tests 3 -->/);
-  assert.match(merged, /<!-- pass 2 -->/);
-  assert.match(merged, /<!-- fail 1 -->/);
-  assert.match(merged, /<!-- duration_ms 7 -->/);
-  assert.throws(() => mergeJunitReports(['not xml']), /invalid junit report/);
 });

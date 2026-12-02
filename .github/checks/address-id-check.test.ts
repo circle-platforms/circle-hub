@@ -211,7 +211,7 @@ describe('exception manifest parsing and bidirectional evaluation', () => {
 });
 
 describe('temporary git repository integration', () => {
-  it('fails when the exception manifest is missing and enforces full check on git-tracked files', (t) => {
+  it('fails when the exception manifest is missing and enforces full check on git-tracked files', () => {
     withTempGitRepo({ 'docs/a.md': 'ok 192.0.2.1' }, (dir) => {
       const problems = addressAndIdProblems(dir);
       assert.equal(problems.length, 1);
@@ -245,15 +245,7 @@ describe('temporary git repository integration', () => {
         assert.match(stale[0]!, /例外已失效/);
 
         writeFileSync(join(dir, 'packs/p/nul.md'), `ok\0${unexemptIp}\0end\n`, 'utf8');
-        try {
-          symlinkSync(`target-${unexemptIp}.txt`, join(dir, 'docs/dangling-link'));
-        } catch (error) {
-          if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
-            t.skip('creating a file symlink needs Windows Developer Mode or elevation');
-            return;
-          }
-          throw error;
-        }
+        symlinkSync(`target-${unexemptIp}.txt`, join(dir, 'docs/dangling-link'));
         execFileSync('git', ['add', 'packs/p/nul.md', 'docs/dangling-link'], { cwd: dir });
         const rawHits = addressAndIdProblems(dir);
         assert.ok(rawHits.some((p) => p.includes('packs/p/nul.md:1:')));

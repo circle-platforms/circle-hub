@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "run-tools",
-  "version": "1.0.5",
+  "version": "1.0.4",
   "kind": "skill",
   "title": "运行工具",
   "description": "客户端本地工具围绕 Hub 运行要做的事：取运行导出、分文件提交。工作流内嵌使用，不判断内容",

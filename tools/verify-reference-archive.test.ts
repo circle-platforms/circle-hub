@@ -24,7 +24,6 @@ function fixture(t: { after(fn: () => void): void }) {
   const source = join(root, 'source');
   mkdirSync(source);
   execFileSync('git', ['init', '--quiet', source]);
-  execFileSync('git', ['-C', source, 'config', 'core.autocrlf', 'false']);
   const originals = ['node.ts', 'node/a.ts', '层级/资料.md'];
   for (const [index, path] of originals.entries()) {
     mkdirSync(dirname(join(source, path)), { recursive: true });
@@ -129,7 +128,7 @@ test('a symlink cannot replace the approved archive root', (t) => {
     writeFileSync(target, readFileSync(join(f.root, file.destination)));
   }
   rmSync(path, { recursive: true });
-  symlinkSync(moved, path, process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkSync(moved, path, 'dir');
   assert.throws(
     () => verifyReferenceArchive(f.root, f.manifest),
     /ordinary directory/,

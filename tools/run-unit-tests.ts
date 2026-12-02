@@ -9,14 +9,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { globSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { availableParallelism, loadavg, platform, tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, Database } from '../hub/records/db.ts';
 import { migrate } from '../hub/records/migrations.ts';
 import { startPostgres } from '../hub/testing/postgres.ts';
 import type { TemporaryPostgres } from '../hub/testing/postgres.ts';
-import { junitArguments, mergeJunitReports } from './test-report.ts';
+import { junitArguments } from './test-report.ts';
 import { LOCAL_UNIT_SECONDS } from './local-test-timings.ts';
 import { orderedArguments, slowestFirst, usesCoverage } from './ordered-test-runner.ts';
 import { parseShard, shardFiles } from './test-shards.ts';
@@ -86,7 +86,7 @@ export type UnitGroup = 'all' | 'regular' | 'parser-bounds';
 export type UnitLane = 'shared' | 'isolated' | 'sentinel';
 
 export function unitFiles(group: string = 'all'): string[] {
-  const all = [...new Set(globSync(UNIT_PATTERNS, { cwd: ROOT }).map((file) => file.replaceAll('\\', '/')))].sort();
+  const all = [...new Set(globSync(UNIT_PATTERNS, { cwd: ROOT }))].sort();
   if (group === 'all') return all;
   if (group === 'regular') return all.filter((file) => !PARSER_BOUND_SET.has(file));
   if (group === 'parser-bounds') return all.filter((file) => PARSER_BOUND_SET.has(file));
@@ -211,45 +211,6 @@ export function testArguments(files: readonly string[], concurrency: number, rep
   return ordered ? orderedArguments(files, concurrency, report) : laneArguments(files, concurrency, report);
 }
 
-export function testBatches(files: readonly string[], maxChars = 24_000): string[][] {
-  const batches: string[][] = [];
-  let batch: string[] = [], chars = 0;
-  for (const file of files) {
-    if (batch.length && chars + file.length + 3 > maxChars) {
-      batches.push(batch);
-      batch = [];
-      chars = 0;
-    }
-    batch.push(file);
-    chars += file.length + 3;
-  }
-  if (batch.length) batches.push(batch);
-  return batches;
-}
-
-async function runLane(files: string[], concurrency: number, env: NodeJS.ProcessEnv, children: ChildProcess[], report?: string, ordered = false): Promise<number> {
-  const batches = testBatches(files), parts: string[] = [];
-  let failed = 0;
-  try {
-    for (const [index, batch] of batches.entries()) {
-      const output = report === undefined ? undefined : batches.length === 1 ? report : `${report}.part-${index}.xml`;
-      if (output !== undefined && output !== report) parts.push(output);
-      const child = spawnLane(batch, concurrency, env, output, ordered);
-      if (child) children.push(child);
-      const code = await exitOf(child);
-      if (failed === 0 && code !== 0) failed = code;
-      if (child?.signalCode) break;
-    }
-    if (report !== undefined && parts.length) {
-      const { writeFileSync } = await import('node:fs');
-      writeFileSync(report, mergeJunitReports(parts.map((file) => readFileSync(file, 'utf8'))));
-    }
-    return failed;
-  } finally {
-    await Promise.all(parts.map((file) => rm(file, { force: true })));
-  }
-}
-
 function spawnLane(files: string[], concurrency: number, env: NodeJS.ProcessEnv, report?: string, ordered = false): ChildProcess | undefined {
   if (files.length === 0) return undefined;
   return spawn(process.execPath, testArguments(files, concurrency, report, ordered), { cwd: ROOT, env, stdio: 'inherit' });
@@ -277,7 +238,7 @@ function samplePeaks(postmaster: number, into: Peaks): void {
   } catch {
     /* ipcs is informational */
   }
-  if (postmaster <= 0 || platform() === 'win32') return;
+  if (postmaster <= 0) return;
   const listed = execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,rss=,pcpu='], { encoding: 'utf8' });
   let rss = 0;
   let cpu = 0;
@@ -372,7 +333,9 @@ export async function runUnitTests(group: UnitGroup = 'all', shard?: Shard, repo
     // Public CI partitions keep one process and a global worker cap; shared lanes are local-all only.
     if (group !== 'all') {
       if (shard !== undefined) process.stderr.write(`unit ${group} shard ${shard.index}/${shard.total}: ${sharded.length} files\n`);
-      return await runLane(sharded, sharedConcurrency(group), stringEnv(), children, report);
+      const child = spawnLane(sharded, sharedConcurrency(group), stringEnv(), report);
+      if (child) children.push(child);
+      return await exitOf(child);
     }
     return await runLocalLanes(files, children);
   } finally {
@@ -394,7 +357,9 @@ async function runLocalLanes(files: string[], children: ChildProcess[]): Promise
   let compileCache: string | undefined;
   const exits: Promise<number>[] = [];
   const launch = (files: string[], concurrency: number, env: NodeJS.ProcessEnv, ordered = false): Promise<number> => {
-    const done = runLane(files, concurrency, { ...env, ...(compileCache ? { NODE_COMPILE_CACHE: compileCache } : {}) }, children, undefined, ordered);
+    const child = spawnLane(files, concurrency, { ...env, ...(compileCache ? { NODE_COMPILE_CACHE: compileCache } : {}) }, undefined, ordered);
+    if (child) children.push(child);
+    const done = exitOf(child);
     exits.push(done);
     return done;
   };
