@@ -271,6 +271,34 @@ test('the receipt of an installation registers the program, binds the environmen
   assert.equal(w.scripted.bound.length, 2, 'the Hub is asked to bind each time; it is the Hub that makes it one executor');
 });
 
+test('a booking taken before the environment was bound holds the devices and no run: once it is bound the member is told that a compile cannot use that booking and how to book again', async (t) => {
+  const w = await installingWorld(t);
+  assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
+  // Not bound yet: the booking is lease rows under a number of its own, which no run has.
+  const early = await w.store.acquireAsync(w.owner, { bed_id: 'bed-x' });
+  assert.ok(early.ok, early.text);
+  const booking = String((early.data as { booking_id: string }).booking_id);
+  const done = await w.store.programAsync(w.owner, RECEIPT);
+  assert.ok(done.ok, done.text);
+  assert.equal(done.text, '环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，上机验证可以做了。'
+    + ' 注意：这套环境现在的预订 ' + booking + ' 是绑定之前做的，它只占着设备，编译和上机验证用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。');
+  // Registered again while that booking still holds it, the same is said; released and booked again, the booking is a run and nothing is added.
+  const bound = w.store.getRaw('bed-x')!.inventory.gateway_endpoint;
+  const held = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', bound) }, { origin: ORIGIN });
+  assert.ok(held.ok, held.text);
+  assert.match(held.text, new RegExp('这套环境现在的预订 ' + booking + ' 是绑定之前做的'));
+  const released = await w.store.releaseAsync(w.owner, { bed_id: 'bed-x' });
+  assert.ok(released.ok, released.text);
+  // What the Hub knows once the environment is bound (the scripted Hub is told it): an enabled executor covers it, so the booking is a run.
+  w.scripted.known.push({ environment: 'bed-x', executors: [{ id: 'exe_0123456789abcdefghjkmnpqrs', enabled: true }], owner: null, document: null, devices: [], assigned: { users: [w.owner.user_id], teams: [], everyone: false } });
+  const later = await w.store.acquireAsync(w.owner, { bed_id: 'bed-x' });
+  assert.ok(later.ok, later.text);
+  assert.notEqual(String((later.data as { booking_id: string }).booking_id), booking);
+  const again = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', bound) }, { origin: ORIGIN });
+  assert.ok(again.ok, again.text);
+  assert.doesNotMatch(again.text, /绑定之前做的/);
+});
+
 test('a program that is registered but cannot be bound to the environment is registered all the same: the member is told what is missing and the address is kept', async (t) => {
   const w = await installingWorld(t);
   // The profile of the program names a device the environment does not have.

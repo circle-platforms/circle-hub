@@ -212,7 +212,20 @@ export function createHubAutomationBacking(deps: {
     if (!adapted.ok) return { bound: false, said: `环境 ${environment} 已登记。${adapted.said}` };
     const bound = await deps.environments.bind({ owner, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
     if (!bound.ok) return { bound: false, said: `环境 ${environment} 已登记。${bound.said}` };
-    return { bound: true, said: `环境 ${environment} 已登记，并绑定了管理员登记的验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。` };
+    return { bound: true, said: `环境 ${environment} 已登记，并绑定了管理员登记的验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}` };
+  };
+
+  /**
+   * What is added when an environment has just been bound while a booking taken before that still holds it: that booking is lease rows
+   * under a number of its own and no run, so a compile cannot find the environment's executor and documents by it.
+   */
+  const bookedBeforeBinding = async (bedId: string): Promise<string> => {
+    if (deps.runs === undefined) return '';
+    const held = (await activeBedEntries(bedId))[0];
+    if (held === undefined || held.user === undefined) return '';
+    const holder = await principalOf(held.user);
+    if (holder === null || await deps.runs.getRun(holder, held.run) !== null) return '';
+    return ` 注意：这套环境现在的预订 ${held.run} 是绑定之前做的，它只占着设备，编译和上机验证用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。`;
   };
 
   /** What a run the engine refused says to the member, in the words of the category it belongs to. */
@@ -437,7 +450,7 @@ export function createHubAutomationBacking(deps: {
         ok: true,
         bound: verification.bound,
         endpoint: attached.endpoint,
-        said: verification.bound ? `${checked}，环境已绑定它，上机验证可以做了。` : `${checked}，但环境还没有绑上：${verification.said}`,
+        said: verification.bound ? `${checked}，环境已绑定它，上机验证可以做了。${await bookedBeforeBinding(environment)}` : `${checked}，但环境还没有绑上：${verification.said}`,
       };
     },
 
