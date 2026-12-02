@@ -327,6 +327,9 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   // (no root, or an error) is kept two minutes for the call that comes back to ask, so that the caller who was told to ask again
   // gets the answer of the reading he waited for. No longer than that: what an administrator changes meanwhile (a source restored,
   // a build pinned, a pack published) must reach the member who asks again, which only a new reading does.
+  // A version the Hub already holds is never told to wait: reading it again is the Hub checking its sources against the source systems,
+  // and a caller whose wait runs out while that goes on proceeds with the root there is. The check ends by itself, and a later run
+  // sees what it found.
   const versionWaitMs = context.versionWaitMs ?? 45_000;
   const VERSION_RETRY_MS = 30_000, VERSION_KEPT_MS = 120_000;
   interface VersionReading {
@@ -337,6 +340,18 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     ended: { until: number; outcome: { result: EnsureVersionResult } | { error: unknown } } | null;
   }
   const versionReadings = new Map<string, VersionReading>();
+
+  /** The root a run of this version would lock now, or null when the Hub holds none for it. */
+  const heldRoot = async (productId: string, target: { build?: string | null; line?: string | null }): Promise<ReadRoot | null> => {
+    if (target.build) {
+      const b = await builds.resolve(productId, target.build);
+      return b ? rootForRead(productId, { build: target.build, line: b.line }) : null;
+    }
+    if (target.line) return rootForRead(productId, { line: target.line });
+    const all = await builds.known(productId);
+    const withRoot = all.find((b) => b.root !== null);
+    return withRoot ? rootForRead(productId, { build: withRoot.name, line: withRoot.line }) : null;
+  };
 
   const ensureVersionReady = async (
     productId: string,
@@ -376,6 +391,9 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), versionWaitMs); timer.unref(); }),
     ]).finally(() => clearTimeout(timer));
     if (waited !== null) return waited.result;
+    // What the Hub holds is not held up by its own checking: the run goes on with the root there is.
+    const held = await heldRoot(productId, target);
+    if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query };
     reading.told = true;
     return { ok: false, root: null, searched: [], query, pending: { since: reading.since.toISOString(), retry_at: new Date(clock() + VERSION_RETRY_MS).toISOString() } };
   };
@@ -394,16 +412,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
         if (manifests.length > 0) await hydrateOfflineProduct(context, builds, product, admin);
       }
 
-      const resolveExisting = async (): Promise<ReadRoot | null> => {
-        if (target.build) {
-          const b = await builds.resolve(productId, target.build);
-          return b ? rootForRead(productId, { build: target.build, line: b.line }) : null;
-        }
-        if (target.line) return rootForRead(productId, { line: target.line });
-        const all = await builds.known(productId);
-        const withRoot = all.find((b) => b.root !== null);
-        return withRoot ? rootForRead(productId, { build: withRoot.name, line: withRoot.line }) : null;
-      };
+      const resolveExisting = (): Promise<ReadRoot | null> => heldRoot(productId, target);
 
       const existing = await resolveExisting();
       if (existing !== null) {

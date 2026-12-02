@@ -155,3 +155,53 @@ test('a reading that ends within the time a call waits is answered as before, an
   assert.equal(second.pending, undefined);
   assert.ok(reads > readsOfOne);
 });
+
+test('a version the Hub holds is never told to wait: when the Hub is busy reading for the product, a run of it goes on with the root there is', { timeout: 120_000 }, async (t) => {
+  const w = await makeWorld(postgres);
+  t.after(w.close);
+  standardSite(w.external);
+  // Reads pass until the test holds them.
+  let hold: Promise<void> | null = null;
+  const external: ExternalReaderPort = {
+    accepts: (id) => w.external.accepts(id),
+    read: async (id: string, ctx: ExternalReadContext): Promise<ExternalRead> => { if (hold !== null) await hold; return w.external.read(id, ctx); },
+  };
+  const k = createKnowledge({
+    ...TEST_KNOWLEDGE_READ_PORTS,
+    records: w.kit,
+    parsers: createTestParserRegistry(),
+    packs: w.packs,
+    external,
+    sandbox: { requireOsIsolation: await sandboxIsolation() },
+    admin: w.admin,
+    dataDir: w.kit.dataDir,
+    versionWaitMs: 40,
+  });
+  const product = w.product.product.id, held = { build: 'Rel_ACME_1_2_15' }, other = { build: 'Rel_ACME_9_9_99' };
+  // The version is read for the first time, however long that takes: asked until it is there.
+  let first = await k.ensureVersionReady!(product, held, w.user);
+  for (let asked = 0; first.pending !== undefined && asked < 2000; asked++) first = await k.ensureVersionReady!(product, held, w.user);
+  assert.ok(first.root, 'the version has its root');
+  const root = first.root.root;
+
+  // The source systems stop answering while the Hub reads another version of the product: readings of one product go one at a time.
+  let open!: () => void;
+  hold = new Promise<void>((resolve) => { open = resolve; });
+  const busy = await k.ensureVersionReady!(product, other, w.user);
+  assert.ok(busy.pending, 'the version the Hub does not hold is told to wait, as before');
+
+  // A run of the version the Hub holds is behind that reading. Its wait runs out, and it goes on with the root there is.
+  const second = await k.ensureVersionReady!(product, held, w.user);
+  assert.equal(second.pending, undefined, 'a version that has a root is not told to wait');
+  assert.equal(second.ok, true);
+  assert.equal(second.root?.root, root);
+  // The next one is answered the same way while the Hub is still busy.
+  const third = await k.ensureVersionReady!(product, held, w.user);
+  assert.equal(third.pending, undefined);
+  assert.equal(third.root?.root, root);
+
+  open();
+  let ended = await k.ensureVersionReady!(product, other, w.user);
+  for (let asked = 0; ended.pending !== undefined && asked < 2000; asked++) ended = await k.ensureVersionReady!(product, other, w.user);
+  assert.equal(ended.root, null, 'the other version does not exist, which the reading that was waited for says');
+});
