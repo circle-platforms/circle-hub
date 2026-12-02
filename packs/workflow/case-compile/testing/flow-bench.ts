@@ -47,7 +47,7 @@ export async function makeWorld(options: Options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'compile-flow-'));
   process.chdir(dir);
   const count = options.cases ?? 1;
-  const commands: string[] = [], logs: string[] = [], phases: string[] = [], pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [], pauses: number[] = [];
+  const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [], pauses: number[] = [];
   const merges = new Map<string, { plan: string; cases: string[] }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
@@ -115,7 +115,7 @@ export async function makeWorld(options: Options = {}) {
     assert.equal(inCommand, false, 'one command at a time');
     inCommand = true;
     try {
-      commands.push(command);
+      commands.push(command); labels.push(opts.label ?? '');
       assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
       const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
       const line = first!.replace(/^\(echo [^)]*\) \| /, '');
@@ -194,9 +194,11 @@ export async function makeWorld(options: Options = {}) {
         const missingRaw = options.unsent?.(tally('device run asked for'));
         if (missingRaw !== undefined) {
           const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
-          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'not_dispatched', missing_facts: [mf], job: 'bbbb', plan_run: merge.plan, ended: 'done', rows: [] }] });
-          const resp = { outcomes: { not_dispatched: 1 }, missing_facts: [mf], message: '有 1 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: 1, ended: ['done'], verdicts: {} };
-          return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
+          // The Hub keeps a refused job for every submission of the plans of a run (the merge itself, then each submit-plans.ts) and lists them all; here each carries the facts of this read.
+          const refused = 1 + resubmits.filter((call) => call.run === run).length, facts = Array.from({ length: refused }, () => mf);
+          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: facts.map((fact, k) => ({ outcome: 'not_dispatched', missing_facts: [fact], job: 'bbbb' + (k ? String(k) : ''), plan_run: merge.plan, ended: 'done', rows: [] })) });
+          const resp = { outcomes: { not_dispatched: refused }, missing_facts: facts, message: '有 ' + refused + ' 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
+          return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
         const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { dut0: join(folder, 'cases', autoid, 'session-1.txt') } }));
         for (const row of rows) {
@@ -262,7 +264,7 @@ export async function makeWorld(options: Options = {}) {
   if (options.card !== false) await writeFile('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n');
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const source = readFileSync(FLOW, 'utf8'), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
-  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string) => phases.push(title))) as Record<string, unknown>, commands, logs, phases, pauses, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, most: () => most, source };
+  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string) => phases.push(title))) as Record<string, unknown>, commands, labels, logs, phases, pauses, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, most: () => most, source };
 }
 
 export async function capturing(call: () => Promise<number>): Promise<Out> {
