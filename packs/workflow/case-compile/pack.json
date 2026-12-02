@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.10",
+  "version": "3.30.11",
   "kind": "workflow",
   "dependencies": [
     {
@@ -199,8 +199,8 @@
     },
     {
       "path": "functions/booking.ts",
-      "sha256": "f7acdfc0f15b0d0bb6cd41f8e8ebb5c2c5cc31533e267b9c3a3c2876c2a502e0",
-      "size": 10744
+      "sha256": "f1ebe9b8a1b19834b0857afcf6269864d8cdcbe4089f9d33762832a8ab3a6dd8",
+      "size": 10768
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -834,7 +834,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "53b282c594bd1318f8f7f20f4814020e71dec5c70f8f78fd2042270aa128ae4c",
+      "sha256": "5f0c994400344ac56afb62f1933d413e3adaa97000dc51e0298b9106c27d7f34",
       "size": 196522
     },
     {
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "b97ad20587941cbb5f767718c0bffebf7f0803b62a6f1e4f07d50bd08d4b4fda",
+      "sha256": "2270d5391cf1423ec9e10bcbf612ecfeb086c3885eb975c10d20b09cbe6f037c",
       "size": 196526
     },
     {
@@ -969,7 +969,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "62cc401b142e0557c296df291698f0106d2cdeb7fa599af703ec8787573f40d4",
+      "sha256": "ba5a850beedd81f0664adefcd89eebe102dde3486e4c4dc9835a2904df695e00",
       "size": 196475
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "bd26f5615e8a593526de700c830217de211431a06cc751b415e036d532d06110",
+      "sha256": "fd12d0f0a4c6cc1855fee4aad1067133ed49756f4d0ea8b90853858cc4841cc5",
       "size": 196479
     },
     {
@@ -1114,7 +1114,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "3caea4ac9b9dca276b8178ee0de0a575b502f1bcbc4ac9ddbdd964f00e0b7e30",
+      "sha256": "0c627067edd04af644995e3fd7b1ea46623ce9dd57bf3a1e33711ed7f9e13b3f",
       "size": 407
     },
     {
@@ -1164,8 +1164,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "b443a00eb268dc0805f0ffdad17283641343f453bd0a50f1f1c97beaa156fde5",
-      "size": 9476
+      "sha256": "09ae7c22db708f2532cb2de644db03b2a02ee0ad4eac8c858b6424f13945d9e5",
+      "size": 9612
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "776f64f0c618cba377bd1fcb8ae4561e6291de79407bc194e3a6abe63ce6e75a",
-      "size": 53679
+      "sha256": "16f244374202f4b747387bfeb3068d1b19cbfcab30b7d23e30101e6546f5195e",
+      "size": 56300
     }
   ]
 }
