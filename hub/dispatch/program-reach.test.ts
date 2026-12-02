@@ -23,10 +23,10 @@ interface Material {
 }
 
 /** A self-signed certificate (EC P-256) naming the given subject alternative names, as the openssl command line makes it. */
-async function certificate(t: TestContext, altNames: string): Promise<Material> {
+async function certificate(t: TestContext, altNames: string, constraints = 'basicConstraints=critical,CA:TRUE'): Promise<Material> {
   const dir = await mkdtemp(join(tmpdir(), 'program-reach-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(join(dir, 'cert.conf'), `[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=synthetic\n[ext]\nsubjectAltName=${altNames}\nbasicConstraints=critical,CA:TRUE\n`);
+  await writeFile(join(dir, 'cert.conf'), `[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=synthetic\n[ext]\nsubjectAltName=${altNames}\n${constraints}\n`);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '1', '-config', join(dir, 'cert.conf'), '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' });
   const cert = await readFile(join(dir, 'cert.pem'), 'utf8');
   return { cert, key: await readFile(join(dir, 'key.pem'), 'utf8'), der: new X509Certificate(cert).raw };
@@ -131,6 +131,15 @@ test('the key is never accepted by a listener that presents another certificate 
   // And the right one still answers, so the refusals above are not a listener that never answered.
   assert.equal(await programReach.ping(at(program.port), real.cert, KEY), 200);
   assert.equal(program.seen.length, 1);
+});
+
+test('a certificate the program made for itself is trusted whether or not it says it is a certificate authority', async (t) => {
+  for (const constraints of ['basicConstraints=CA:FALSE', 'basicConstraints=critical,CA:TRUE', 'keyUsage=digitalSignature\nextendedKeyUsage=serverAuth', '']) {
+    const material = await certificate(t, 'IP:127.0.0.1', constraints);
+    const program = await listener(t, material);
+    assert.equal(await programReach.ping(at(program.port), material.cert, KEY), 200, JSON.stringify(constraints));
+    assert.equal(sha256((await programReach.certificate('127.0.0.1', program.port))!), sha256(material.der));
+  }
 });
 
 test('a redirect is returned as it is: the key follows it nowhere', async (t) => {
