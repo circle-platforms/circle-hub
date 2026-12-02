@@ -530,7 +530,9 @@ test('a jump host that is no host name or address cannot be written into a comma
 
 test('a jump host or a Hub address that only this machine or its own link answers at is refused in words: the Hub installs to no such address and nothing is made', async (t) => {
   const w = await installing(t);
-  const locals = ['localhost', 'LOCALHOST', 'localhost.', 'app.localhost', '127.0.0.1', '127.255.255.254', ip4(0, 0, 0, 0), ip4(169, 254, 169, 254), ip4(224, 0, 0, 1), ip4(239, 255, 255, 250), ip4(255, 255, 255, 255), '::1', '[::1]', '::', 'fe80::1', 'febf::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:' + ip4(169, 254, 169, 254)];
+  const locals = ['localhost', 'LOCALHOST', 'localhost.', 'app.localhost', '127.0.0.1', '127.255.255.254', ip4(0, 0, 0, 0), ip4(169, 254, 169, 254), ip4(224, 0, 0, 1), ip4(239, 255, 255, 250), ip4(255, 255, 255, 255), '::1', '[::1]', '::', 'fe80::1', 'febf::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:' + ip4(169, 254, 169, 254),
+    // The same addresses as a URL parser writes an IPv4 address that is written as IPv6: in hexadecimal.
+    '::ffff:7f00:1', '::ffff:7fff:fffe', '::ffff:a9fe:a9fe', '::ffff:e000:1', '::ffff:0:1'];
   for (const host of locals) {
     const offered = await w.prepare({ host });
     assert.ok(!offered.ok, host);
@@ -538,7 +540,7 @@ test('a jump host or a Hub address that only this machine or its own link answer
   }
   // The jump host fetches from the address the member's client reached the Hub by: one that only this machine answers at is of no use to it.
   // An address that cannot be read is refused the same way, and so is every way of writing the same local address that a URL parser reads.
-  const origins = ['http://127.0.0.1:7420', 'http://localhost:7420', 'http://LOCALHOST:7420', 'https://127.0.0.1:7443', 'http://[::1]:7420', 'http://' + ip4(0, 0, 0, 0) + ':7420', 'http://' + ip4(169, 254, 169, 254), 'http://[fe80::1]:7420', 'http://hub.localhost:7420', 'http://user@127.0.0.1:7420', 'http://127.1:7420', 'http://2130706433:7420', '', 'not an origin', 'http://'];
+  const origins = ['http://127.0.0.1:7420', 'http://localhost:7420', 'http://LOCALHOST:7420', 'https://127.0.0.1:7443', 'http://[::1]:7420', 'http://' + ip4(0, 0, 0, 0) + ':7420', 'http://' + ip4(169, 254, 169, 254), 'http://[fe80::1]:7420', 'http://hub.localhost:7420', 'http://user@127.0.0.1:7420', 'http://127.1:7420', 'http://2130706433:7420', 'http://[::ffff:127.0.0.1]:7420', 'http://[::ffff:' + ip4(169, 254, 169, 254) + ']', '', 'not an origin', 'http://'];
   for (const origin of origins) {
     const offered = await w.prepare({ origin });
     assert.ok(!offered.ok, JSON.stringify(origin));
@@ -869,7 +871,7 @@ test('one address has one program: a receipt for an address where another progra
 test('a receipt on an address that only this machine or its own link answers at is refused even when the jump host, the fetch and the receipt all name it: the Hub calls no such address', async (t) => {
   const w = await installing(t);
   assert.ok((await w.prepare()).ok);
-  for (const local of ['127.0.0.1', 'localhost', '[::1]', ip4(169, 254, 169, 254), ip4(0, 0, 0, 0), 'fe80::1', '::ffff:127.0.0.1', '::ffff:' + ip4(169, 254, 169, 254)]) {
+  for (const local of ['127.0.0.1', 'localhost', '[::1]', ip4(169, 254, 169, 254), ip4(0, 0, 0, 0), 'fe80::1', '::ffff:127.0.0.1', '::ffff:' + ip4(169, 254, 169, 254), '::ffff:7f00:1', '::ffff:a9fe:a9fe']) {
     const bare = local.replace(/^\[|\]$/g, '');
     w.fetched(bare);
     const written = bare.includes(':') ? '[' + bare + ']' : bare;

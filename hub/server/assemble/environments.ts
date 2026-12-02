@@ -65,7 +65,16 @@ const isLocal = (host: string): boolean => {
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   const family = isIP(host);
   if (family === 4) return /^(127\.|0\.|169\.254\.)/.test(host) || /^(22[4-9]|2[3-5][0-9])\./.test(host);
-  if (family === 6) return host === '::1' || host === '::' || /^fe[89ab][0-9a-f]:/.test(host) || host.startsWith('ff') || /^::ffff:(127\.|0\.|169\.254\.)/.test(host);
+  if (family === 6) {
+    // An IPv4 address written as IPv6 is local when the IPv4 address is. A URL parser writes it in hexadecimal (::ffff:7f00:1), which is how
+    // the host of an address in a receipt or of the Hub's own address arrives here.
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+    if (mapped !== null) {
+      const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
+      return isLocal([high >> 8, high & 255, low >> 8, low & 255].join('.'));
+    }
+    return host === '::1' || host === '::' || /^fe[89ab][0-9a-f]:/.test(host) || host.startsWith('ff') || /^::ffff:(127\.|0\.|169\.254\.)/.test(host);
+  }
   return false;
 };
 const pemOf = (der: Uint8Array): string => `-----BEGIN CERTIFICATE-----\n${Buffer.from(der).toString('base64').replace(/(.{64})/g, '$1\n').trimEnd()}\n-----END CERTIFICATE-----\n`;
