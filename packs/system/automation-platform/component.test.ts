@@ -712,7 +712,8 @@ describe('a member whose environment has no verification program installs one hi
   /** Where the installation reports its program: on the jump host the inventories of this file name. */
   const ENDPOINT = 'https://192.0.2.50:8443/mcp';
   const DIGEST = 'c'.repeat(64);
-  const commandOf = (origin: string): string => `curl -fsS '${origin}/program-kits/${CODE}/bootstrap.sh' | bash`;
+  /** What the real port makes of a command: quotes, a digest and a pipe, which the member copies as they stand. */
+  const commandOf = (origin: string): string => 'S="$(curl -fsSk \'' + origin + '/program-kits/' + CODE + '/bootstrap.sh\')" && [ "$(printf \'%s\' "$S" | sha256sum | cut -d" " -f1)" = \'' + 'd'.repeat(64) + '\' ] || { echo \'停止：安装脚本没有从 Hub 取到\'; false; } && bash -c "$S"';
   const receipt = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({ ok: true, endpoint: ENDPOINT, certificate_sha256: DIGEST, ...patch });
   /** The last line the installation prints. */
   const printed = (patch: Record<string, unknown> = {}): string => `RECEIPT ${JSON.stringify(receipt(patch))}`;
@@ -728,16 +729,19 @@ describe('a member whose environment has no verification program installs one hi
     const prepared: Array<Parameters<NonNullable<HostedEnvironments['prepareProgram']>>[0]> = [];
     const attached: Array<Parameters<NonNullable<HostedEnvironments['attachProgram']>>[0]> = [];
     const bindings: Array<{ owner: { id: string; name: string }; environment: string; program: string }> = [];
-    const behaviour: { refuse: string | null } = { refuse: null };
+    const behaviour: { refuse: { kind: 'receipt' | 'unreachable' | 'setup'; said: string } | null; program: Awaited<ReturnType<HostedEnvironments['program']>> | null } = { refuse: null, program: null };
     const environments: HostedEnvironments = {
       ...hub.booking.environments,
+      async program(input) {
+        return behaviour.program ?? hub.booking.environments.program(input);
+      },
       async prepareProgram(input) {
         prepared.push(input);
         return { ok: true, command: commandOf(input.origin), expires_at: EXPIRES, title: '合成验证程序' };
       },
       async attachProgram(input) {
         attached.push(input);
-        if (behaviour.refuse !== null) return { ok: false, said: behaviour.refuse };
+        if (behaviour.refuse !== null) return { ok: false, kind: behaviour.refuse.kind, said: behaviour.refuse.said };
         hub.booking.programs.push({ id: `exe_installed_${input.environment}`, endpoint: input.endpoint, documents: { contract: Buffer.from(JSON.stringify({ schema: 'runner-contract@1' })), profile: Buffer.from(JSON.stringify(PROFILE)) } });
         return { ok: true, endpoint: input.endpoint };
       },
@@ -792,7 +796,7 @@ describe('a member whose environment has no verification program installs one hi
     for (const answer of answers) {
       assert.equal(answer.isError, false, answer.text);
       assert.equal(verificationOf(answer).bound, true);
-      assert.match(answer.text, /的验证程序已由 Hub 核对并登记，环境已绑定它，上机验证可以做了/);
+      assert.match(answer.text, /^环境 bed-[abc] 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，上机验证可以做了。$/);
     }
     // What the Hub was asked to register: the program at the address of the receipt, for the member who owns the environment, on his jump host.
     assert.deepEqual(kit.attached, [
@@ -821,7 +825,7 @@ describe('a member whose environment has no verification program installs one hi
     const component = await hub.start({ environments: kit.environments });
     assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
     const refusals: Array<[string, Record<string, unknown>, RegExp]> = [
-      ['an installation that did not succeed, as the line', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":false,"error":"synthetic"}' }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）.*STOP/],
+      ['an installation that did not succeed, as the line', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":false,"error":"synthetic"}' }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）.*STOP 或“停止”.*再把新的 RECEIPT 填进 receipt。$/],
       ['an installation that did not succeed, as the object', { bed_id: 'bed-a', receipt: receipt({ ok: false }) }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）/],
       ['text that is not the line', { bed_id: 'bed-a', receipt: 'hello' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
       ['the word and nothing after it', { bed_id: 'bed-a', receipt: 'RECEIPT' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
@@ -873,7 +877,7 @@ describe('a member whose environment has no verification program installs one hi
     }
     const missing = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-zzz', receipt: printed() });
     assert.equal(missing.code, 'not_found');
-    assert.match(missing.text, /^不存在：自动化平台未找到环境 bed-zzz/);
+    assert.match(missing.text, /^未找到：自动化平台里没有环境 bed-zzz/);
     assert.match(missing.text, /bed\/register/);
     assert.equal(kit.attached.length, 0, 'the Hub was asked to register nothing');
     assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', 'the environment is as it was');
@@ -894,23 +898,61 @@ describe('a member whose environment has no verification program installs one hi
     assert.deepEqual(kit.bindings.map((call) => [call.environment, call.owner]), [['bed-a', { id: hub.owner.id, name: '甲' }]], 'and the environment is bound for him: his is the executor it is given to');
   });
 
-  test('a program the Hub does not register leaves the environment as it was: the member is told why, the address is not kept and nothing is bound; when it is registered it is bound', async (t) => {
+  test('a receipt the Hub cannot take is answered as invalid parameters and a program that does not answer as temporarily unavailable, each with what the Hub said: the address is not kept and nothing is bound; when it is registered it is bound', async (t) => {
     const hub = await launch(t);
     const kit = withKit(hub);
     const component = await hub.start({ environments: kit.environments });
     assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
-    kit.behaviour.refuse = '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。';
-    const refused = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
-    assert.equal(refused.isError, false, 'the answer is whether on-device verification is possible now, and what is missing');
-    assert.equal(verificationOf(refused).bound, false);
-    assert.match(refused.text, /^环境 bed-a 的验证程序还没有登记：这个地址上的程序出示的证书不是安装回执里的那一张/);
-    assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', 'the address he registered the environment with');
-    assert.deepEqual(hub.booking.bound, []);
+    const cases: Array<['receipt' | 'unreachable' | 'setup', string, string, string]> = [
+      ['receipt', '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。', 'invalid_parameters', '参数无效：'],
+      ['unreachable', 'Hub 连不上跳板机上的验证程序（192.0.2.50:8443 没有应答）。', 'temporarily_unavailable', '暂时不可用：'],
+      ['setup', 'Hub 上没有验证程序的安装包，登记不了。缺的是管理员把安装包放到 Hub 上。', 'temporarily_unavailable', '暂时不可用：'],
+    ];
+    for (const [kind, said, code, prefix] of cases) {
+      kit.behaviour.refuse = { kind, said };
+      const refused = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+      assert.equal(refused.isError, true, kind);
+      assert.equal(refused.code, code, kind);
+      assert.equal(refused.text, prefix + '环境 bed-a 的验证程序没有登记。' + said, kind);
+      assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', kind + ': the address he registered the environment with');
+      assert.deepEqual(hub.booking.bound, [], kind);
+    }
+    assert.equal(kit.attached.length, 3, 'the Hub was asked each time');
     kit.behaviour.refuse = null;
     const done = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+    assert.equal(done.isError, false, done.text);
     assert.equal(verificationOf(done).bound, true, done.text);
     assert.equal(await storedEndpoint(hub.records, 'bed-a'), ENDPOINT);
     assert.equal(hub.booking.bound.length, 1);
+  });
+
+  test('an installation is offered only where no program is registered for the environment at all: a program that is there and cannot be bound is said as it is, and nobody is told to install over it', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    // A program is registered at the address the environment names, and its profile names a device the environment does not have.
+    const named = { ...PROFILE, seats: [{ object: 'seat-object', device: 'ghost0', ordinal: 0 }] };
+    hub.booking.programs.push({ id: 'exe_registered', endpoint: 'http://192.0.2.50:8443/mcp', documents: { contract: Buffer.from(JSON.stringify({ schema: 'runner-contract@1' })), profile: Buffer.from(JSON.stringify(named)) } });
+    const registered = await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN });
+    assert.equal(registered.isError, false, registered.text);
+    assert.equal(verificationOf(registered).bound, false);
+    assert.equal(verificationOf(registered).install, undefined);
+    assert.match(registered.text, /点名了环境 bed-a 里没有的设备：ghost0/);
+    assert.doesNotMatch(registered.text, /bed\/program|RECEIPT|成员自己安装/);
+    assert.equal(kit.prepared.length, 0, 'the Hub was not asked for a command');
+    // A program that is registered and bound to another environment is the administrator's to sort out: it is said as it is.
+    kit.behaviour.program = { ok: false, said: '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
+    const taken = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-c'), gateway_endpoint: 'http://192.0.2.52:8443/mcp' } }, { origin: ORIGIN });
+    assert.equal(taken.isError, false, taken.text);
+    assert.equal(verificationOf(taken).install, undefined);
+    assert.ok(taken.text.endsWith('环境 bed-c 已登记。现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。'), taken.text);
+    assert.doesNotMatch(taken.text, /bed\/program|RECEIPT|成员自己安装/);
+    assert.equal(kit.prepared.length, 0, 'nor was it asked for this one');
+    kit.behaviour.program = null;
+    // An environment whose program is no program anywhere is offered one.
+    const bare = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-b'), gateway_endpoint: 'http://192.0.2.51:8443/mcp' } }, { origin: ORIGIN });
+    assert.equal(verificationOf(bare).install?.command, commandOf(ORIGIN));
+    assert.deepEqual(kit.prepared.map((call) => call.environment), ['bed-b']);
   });
 
   test('a Hub whose environments port cannot register a program says it cannot, and registers nothing', async (t) => {
