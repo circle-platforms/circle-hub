@@ -16,7 +16,7 @@ import { packCommand } from './cli-pack.ts';
 import { CliError, UsageError } from './errors.ts';
 import type { Session } from './cli-session.ts';
 
-export const APPLY_USAGE = 'apply <部署定义.json>（已有定义相同则跳过，差异列出字段，不覆盖；新建的账户没有密码，输出里逐个写明怎样放行）';
+export const APPLY_USAGE = 'apply <部署定义.json>（已有定义相同则跳过，差异列出字段，不覆盖；新建的账户没有密码，输出里逐个写明怎样设初始密码或签发令牌）';
 export const EXPORT_USAGE = 'export（导出部署定义，不包含密钥值、令牌、密码或密钥库内容）';
 
 export function parseDeployment(input: unknown): Definition {
