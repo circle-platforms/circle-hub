@@ -255,6 +255,8 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     async prepareProgram({ owner, environment, host, devices, origin }) {
       const programs = deps.programs;
       if (programs === undefined) return { ok: false, said: '这个 Hub 没有可以由成员安装的验证程序。缺的是验证程序的登记，要管理员来做。' };
+      // One at a time for an environment: two registrations at once get one key and one command.
+      return serialized(environment, async () => {
       try {
         const admin = await administrator();
         if (admin === null) return { ok: false, said: `${NO_ADMIN}。` };
@@ -302,6 +304,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         programs.log?.('为环境 ' + environment + ' 准备验证程序安装命令时出错：' + (error instanceof Error ? error.name + '：' + error.message.slice(0, 300) : 'Error'));
         return { ok: false, said: 'Hub 准备安装命令时出错，原因已记在运行日志里。请管理员查看后，重新登记这套环境再试。' };
       }
+      });
     },
 
     async attachProgram({ owner, environment, host, endpoint, certificateSha256 }) {
@@ -374,6 +377,8 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     },
 
     async bind({ owner, environment, program, inventory, devices, resources, documents }) {
+      // One at a time for an environment: a registration repeated at once must not add its executor twice.
+      return serialized(environment, async () => {
       const admin = await administrator();
       if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
       const current = await deps.executors.readSource(program);
@@ -409,6 +414,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         if (user !== null && !user.disabled) await deps.records.authorizations.assignResource({ id: user.id, name: user.name, role: user.role }, executor.id, owner.id);
       }
       return { ok: true, executor: executor.id, check: null };
+      });
     },
   };
 }

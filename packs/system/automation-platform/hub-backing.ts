@@ -199,7 +199,8 @@ export function createHubAutomationBacking(deps: {
         devices: bed.inventory.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: device.installed_build ?? null })),
         origin,
       });
-      if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳板机上还没有 Hub 登记的验证程序，成员自己安装也还做不了：${offered.said}` };
+      // What an administrator can do is said as before, and why the member cannot install it himself is said after it.
+      if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said} 成员自己安装现在也做不了：${offered.said}` };
       return {
         bound: false,
         said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳板机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt，Hub 核对后自己登记验证程序并绑定这套环境。命令停在 STOP 或“停止”时，按那一行写的原因改正后重新执行。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
