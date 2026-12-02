@@ -317,7 +317,7 @@ curl -sS http://127.0.0.1:7420/healthz
 - **跨不兼容基线正式三步恢复**：
   1. `./bin/circle-hub reset --scope all`（保留 `keys/` 与 `vault/` 不删）
   2. `./bin/circle-hub init-admin <管理员> --password-stdin`（原子替换失效操作令牌文件）
-  3. `./bin/circle-hub apply <部署定义.json>`，然后按 [reset.md — 重建之后要补登记的东西（F1–F13）](reset.md#重建之后要补登记的东西) 逐项补写 `doc put`、历史证据原件、`bed baseline record` 并重发成员客户端邀请。
+  3. `./bin/circle-hub apply <部署定义.json>`，然后按 [reset.md — 重建之后要补登记的东西（F1–F13）](reset.md#重建之后要补登记的东西) 逐项补写 `doc put`、历史证据原件、`bed baseline record`，并让成员重新连上客户端：`apply` 建出的账户没有密码，它为每个这样的账户打印一行；请为每位成员运行 `circle-hub user password-reset <用户>` 设初始密码（成员登录、改密后用新密码重新登录，再确认连接），或运行 `circle-hub token issue <用户>` 签发令牌，让客户端用令牌连接。
 
 ---
 

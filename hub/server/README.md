@@ -827,6 +827,13 @@ replaces the one it names on its publication: the function is moved first (`warr
 
 `knowledge retract` is an administrator command (the operator token, same as `knowledge sync`). It appends one `retraction@1` per target kind through `FeedingLayer.retract`. A retraction does not delete or rewrite the original record; the read side then shows the grounds as withdrawn. A target that already has a retraction record is not appended again. `--entry` takes a feeding record or any knowledge contribution record, including one grounded directly in tree entries. `--run` also lists, as entries of the same command, the contribution records the run's accepted results stored (`contributions.stored`), and prints how many it added; a run an older record retracted alone gets one entries record when the command is run again.
 
+`circle-hub apply <definition.json>` (`cli-apply.ts`) creates the accounts of a deployment definition without a password, since the
+definition holds none (decision 212 retired the invitation codes that used to let such an account in). For each account a run
+created it prints one line (`账户 <name>（<id>）还没有密码，…`): the account cannot sign in to the console, so no client's
+connection can be confirmed in the browser, until an administrator sets an initial password (`user password-reset <id>`) or issues
+a token (`token issue <id>`, which the client connects with). An account that was there already, or a second run, prints nothing,
+and the lines do not change the exit code.
+
 Records commands open the records as the runtime role without migrating. **State-changing built-ins** (`user create`
 once an admin exists, `user disable|enable|rename`, `token issue|revoke`) act as the enabled admin of the **operator token**,
 exactly as the assembly's commands do (`operatorAdmin(ctx)` and `operatorAct(ctx)` of `cli-admin.ts`, loaded only when a

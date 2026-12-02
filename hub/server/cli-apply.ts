@@ -16,7 +16,7 @@ import { packCommand } from './cli-pack.ts';
 import { CliError, UsageError } from './errors.ts';
 import type { Session } from './cli-session.ts';
 
-export const APPLY_USAGE = 'apply <部署定义.json>（已有定义相同则跳过，差异列出字段，不覆盖）';
+export const APPLY_USAGE = 'apply <部署定义.json>（已有定义相同则跳过，差异列出字段，不覆盖；新建的账户没有密码，输出里逐个写明怎样放行）';
 export const EXPORT_USAGE = 'export（导出部署定义，不包含密钥值、令牌、密码或密钥库内容）';
 
 export function parseDeployment(input: unknown): Definition {
@@ -223,7 +223,10 @@ export async function exportDeployment(session:Session):Promise<Definition> {
   });
 }
 
-export interface DeploymentReport { created: number; skipped: number; missingConfiguration: string[]; syncTasks: DeploymentSyncTask[]; syncCurrent: Array<{product:string;line:string|null}>; differences: Array<{ section: string; index: number; fields: string[] }>; }
+/** An account this run created: the definition carries no password, so it has none until an administrator sets one or issues a token. */
+export interface AccountWithoutPassword { id: string; name: string }
+
+export interface DeploymentReport { created: number; skipped: number; withoutPassword: AccountWithoutPassword[]; missingConfiguration: string[]; syncTasks: DeploymentSyncTask[]; syncCurrent: Array<{product:string;line:string|null}>; differences: Array<{ section: string; index: number; fields: string[] }>; }
 
 export async function applyDeployment(session: Session, input: unknown, base = session.ctx.io.cwd): Promise<DeploymentReport> {
   const definition = parseDeployment(input);
@@ -236,7 +239,7 @@ export async function applyDeployment(session: Session, input: unknown, base = s
   const packs = await loadPacks(session, definition, base);
   const current = await readDeploymentState(session);
   const selectedExecutors = executorMatches(definition.executors, current);
-  const report: DeploymentReport = { created: 0, skipped: 0, differences: [], missingConfiguration: definition.missingConfiguration, syncTasks: [], syncCurrent: [] };
+  const report: DeploymentReport = { created: 0, skipped: 0, withoutPassword: [], differences: [], missingConfiguration: definition.missingConfiguration, syncTasks: [], syncCurrent: [] };
   try {
     const compare = (section: string, index: number, before: unknown, after: unknown): boolean => {
       const fields = differentFields(before, after);
@@ -249,6 +252,7 @@ export async function applyDeployment(session: Session, input: unknown, base = s
       const found = exactName(current.accounts,account.name,row=>row.name);
       if (found) { compare('accounts', index, { name: found.name, role: found.role, disabled: found.disabled }, { name: account.name, role: account.role, disabled: account.disabled }); continue; }
       const user = await records.principals.createUser(by, account.name, account.role); report.created++;
+      report.withoutPassword.push({ id: user.id, name: user.name });
       if (account.disabled) { await records.principals.setDisabled(by, user.id, true); report.created++; }
       current.accounts.push({ id: user.id, name: user.name, role: user.role, disabled: account.disabled });
     }
@@ -390,6 +394,8 @@ export async function applyCommand(session: Session, args: readonly string[]): P
   for (const difference of report.differences) session.out(`${difference.section}[${difference.index}] 与现状不同：${difference.fields.join('、')}；未覆盖`);
   for (const task of report.syncTasks) session.out('知识同步后台任务 ' + task.id + '；产品 ' + task.product + '；版本线 ' + (task.line ?? '使用产品声明的默认选择') + '；查询进度：' + task.progressCommand);
   for (const target of report.syncCurrent) session.out('知识同步已核对到最新：' + target.product + '；版本线 ' + (target.line ?? '使用产品声明的默认选择'));
+  // The definition holds no password or token (decision 212 retired the invitation codes, which used to let such an account in).
+  for (const account of report.withoutPassword) session.out(`账户 ${account.name}（${account.id}）还没有密码，不能登录控制台，客户端的连接也无法在浏览器里确认；请管理员运行 circle-hub user password-reset ${account.id} 设置初始密码，或运行 circle-hub token issue ${account.id} 签发令牌，让客户端用令牌连接`);
   for (const missing of report.missingConfiguration) session.out(`缺少配置：${missing}`);
   session.out(`已配置 ${report.created} 项；相同跳过 ${report.skipped} 项；差异 ${report.differences.length} 项`);
   return report.differences.length || report.missingConfiguration.length ? 1 : 0;
