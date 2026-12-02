@@ -1028,7 +1028,7 @@ export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prio
   if (priorHistory.status === 'unavailable_from_hub') return wrapProseLine(`- 同用例历史上机记录（${statusLabel}）：`, `没有取到。${priorHistory.unavailable_reason ?? PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON}`);
   if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) return wrapProseLine(`- 同用例历史上机记录（${statusLabel}）：`, `Hub 列出的此前上机里，没有哪一次的报告带这一条用例（按 ${priorHistory.match_key} 对，0 条）。`);
   const out: string[] = [...wrapProseLine(`- 同用例历史上机记录（${statusLabel}，共 ${priorHistory.entries.length} 条，按 ${priorHistory.match_key} 对）：`, priorHistory.disclaimer)];
-  const folderOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1), nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+  const folderOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1), nameOf = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
   for (const entry of priorHistory.entries) {
     const facts = [`上机 ${entry.verification_run}`, entry.plan_run ? `计划 ${entry.plan_run}` : '计划未记录', entry.build ? `构建 ${entry.build}` : '构建未记录', entry.ended_at ? `结束 ${entry.ended_at}` : '结束时刻未记录', `结论 ${entry.verdict}${priorVerdictLabel(entry.verdict)}`].join(' | ');
     const parts: string[] = [];

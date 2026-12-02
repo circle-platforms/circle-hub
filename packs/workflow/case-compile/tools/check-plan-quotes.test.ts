@@ -123,7 +123,7 @@ test('from a run download the refusal says which lines of knowledge/manual.txt t
   const report=JSON.parse(refused.stdout) as {ok:boolean;problems:Array<{code:string;pointer:string;message:string}>;hub_checks:Array<{check:string;ran:boolean}>};
   assert.equal(report.ok,false);assert.equal(report.hub_checks.find(row=>row.check==='expected_quotes')!.ran,true);
   const quotes=report.problems.filter(row=>row.code==='QUOTE_MISMATCH');assert.equal(quotes.length,2,JSON.stringify(report.problems));
-  const text=Buffer.from(files.find(file=>file.name==='knowledge/manual.txt')!.bytes).toString('utf8').split('\n');
+  const text=Buffer.from(files.find(file=>file.name===join('knowledge','manual.txt'))!.bytes).toString('utf8').split('\n');
   for(const [problem,statement] of [[quotes[0]!,PUBLISH],[quotes[1]!,HOST_SIGNED]] as const){
    const at=text.findIndex(line=>line.startsWith(`· 引用 ${ref(CHAPTER,statement)}`))+1;assert.ok(at>1,statement);
    assert.equal(text[at],statement,'the statement is the line under the heading');

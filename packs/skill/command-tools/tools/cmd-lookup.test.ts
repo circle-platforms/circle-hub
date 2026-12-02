@@ -73,7 +73,7 @@ test('CLI supports --param, --heads, --check, --commands-file and --json without
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('CLI works without text files and matches run-directory containment and symlink error contracts', async () => {
+test('CLI works without text files and matches run-directory containment and symlink error contracts', async (t) => {
   const { dir, run: runDir, file } = await download({ withText: false });
   try {
     const bare = await run(['--run', runDir, '--param', 'orbit beacon add'], dir);
@@ -96,19 +96,28 @@ test('CLI works without text files and matches run-directory containment and sym
     await refused(['--run', '../elsewhere', '--param', 'orbit'], /超出当前工作目录/);
     await refused(['--run', runDir, '--commands-file', '../outside.json'], /超出当前工作目录/);
     await refused(['--run', file, '--param', 'orbit beacon add'], /^参数无效：--run plan-run\/run\.json 不是普通目录。/);
-    await symlink(join(dir, runDir), join(dir, 'link-run'));
+    await symlink(join(dir, runDir), join(dir, 'link-run'), process.platform === 'win32' ? 'junction' : undefined);
     await refused(['--run', 'link-run', '--param', 'orbit beacon add'], /^参数无效：--run 目录 link-run 不能是符号链接/);
     await mkdir(join(dir, 'empty'));
-    await refused(['--run', 'empty', '--param', 'orbit'], /^不存在：找不到 .*run\.json 文件 empty\/run\.json。/);
-    await symlink(join(dir, runDir, 'run.json'), join(dir, 'empty', 'run.json'));
-    await refused(['--run', 'empty', '--param', 'orbit'], /^参数无效：.*run\.json 文件 empty\/run\.json 不能是符号链接/);
-    await rm(join(dir, 'empty', 'run.json')); await mkdir(join(dir, 'empty', 'run.json'));
-    await refused(['--run', 'empty', '--param', 'orbit'], /^参数无效：--run 目录里的 run\.json empty\/run\.json 不是普通文件/);
+    await refused(['--run', 'empty', '--param', 'orbit'], /^不存在：找不到 .*run\.json 文件 empty[\\/]run\.json。/);
+    await rm(join(dir, 'empty', 'run.json')).catch(() => undefined); await mkdir(join(dir, 'empty', 'run.json'));
+    await refused(['--run', 'empty', '--param', 'orbit'], /^参数无效：--run 目录里的 run\.json empty[\\/]run\.json 不是普通文件/);
     await mkdir(join(dir, 'bare')); await writeFile(join(dir, 'bare', 'run.json'), JSON.stringify(fixture.runJson()));
     await refused(['--run', 'bare', '--param', 'orbit'], /^不存在：.*knowledge\/nodes\.jsonl/);
     await writeFile(join(dir, 'bad.json'), '[]');
     await refused(['--run', runDir, '--commands-file', 'bad.json'], /非空命令字符串数组/);
     try { resolveRun(file, resolveCwdRoots(dir)); assert.fail(); } catch (err) { assert.ok(formatCallError(err).includes('不是普通目录')); }
+    await rm(join(dir, 'empty', 'run.json'), { recursive: true });
+    try {
+      await symlink(join(dir, runDir, 'run.json'), join(dir, 'empty', 'run.json'));
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
+    await refused(['--run', 'empty', '--param', 'orbit'], /^参数无效：.*run\.json 文件 empty\/run\.json 不能是符号链接/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

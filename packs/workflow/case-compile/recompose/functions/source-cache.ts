@@ -1,13 +1,18 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, writeFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { isRecord } from './text.ts';
 
-const ownedByUser = (uid: number) => uid === process.getuid!();
+export const cacheUserId = (): string | number =>
+  process.getuid?.() ?? createHash('sha256').update(userInfo().username).digest('hex').slice(0, 16);
+const ownedByUser = (uid: number) => process.platform === 'win32' || uid === process.getuid!();
+const privateMode = (mode: number) => process.platform === 'win32' || (mode & 0o077) === 0;
 const regularDirectory = async (path: string): Promise<boolean> => {
   const info = await lstat(path).catch(() => null);
-  return !!info && info.isDirectory() && !info.isSymbolicLink() && ownedByUser(info.uid) && (info.mode & 0o077) === 0;
+  return !!info && info.isDirectory() && !info.isSymbolicLink() && ownedByUser(info.uid) && privateMode(info.mode);
 };
 async function createDirectory(path: string): Promise<boolean> {
   try { await mkdir(path, { mode: 0o700 }); } catch { }
@@ -15,7 +20,7 @@ async function createDirectory(path: string): Promise<boolean> {
 }
 async function readRegular(path: string, limit: number): Promise<Buffer | null> {
   const info = await lstat(path).catch(() => null);
-  if (!info?.isFile() || !ownedByUser(info.uid) || (info.mode & 0o077) !== 0 || info.isSymbolicLink() || info.nlink !== 1 || info.size > limit) return null;
+  if (!info?.isFile() || !ownedByUser(info.uid) || !privateMode(info.mode) || info.isSymbolicLink() || info.nlink !== 1 || info.size > limit) return null;
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const actual = await handle.stat();
@@ -34,7 +39,7 @@ async function readRegular(path: string, limit: number): Promise<Buffer | null> 
 export async function writeOwnedRegularFile(file: string, bytes: string | Uint8Array): Promise<boolean> {
   const info = await lstat(file).catch(() => null);
   if (info) {
-    if (!info.isFile() || !ownedByUser(info.uid) || (info.mode & 0o077) !== 0 || info.isSymbolicLink() || info.nlink !== 1) return false;
+    if (!info.isFile() || !ownedByUser(info.uid) || !privateMode(info.mode) || info.isSymbolicLink() || info.nlink !== 1) return false;
     const handle = await open(file, constants.O_WRONLY | constants.O_NOFOLLOW);
     try {
       const actual = await handle.stat();

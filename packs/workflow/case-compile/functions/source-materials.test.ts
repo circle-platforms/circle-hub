@@ -30,10 +30,19 @@ test('a missing manifest supports the old root JSON layout but invalid or escapi
     await writeFile(join(root,'sources.json'),JSON.stringify([{slot:'contract',reference:`src:${sha256(a)}`,file:'../outside'}])); await assert.rejects(()=>readSourceManifest(root)); assert.deepEqual(await readFile(join(root,'contract.json')),a);
   } finally { await rm(root,{recursive:true,force:true}); }
 });
-test('manifest file links and source links never provide material bytes', async () => {
+test('manifest file links and source links never provide material bytes', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cc-material-link-'));
   try {
-    await writeFile(join(root,'outside'),a); await mkdir(join(root,'sources')); await symlink(join(root,'outside'),join(root,'sources','linked'));
+    await writeFile(join(root,'outside'),a); await mkdir(join(root,'sources'));
+    try {
+      await symlink(join(root,'outside'),join(root,'sources','linked'));
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
     await writeFile(join(root,'sources.json'),JSON.stringify([{slot:'contract',reference:`src:${sha256(a)}`,file:'sources/linked'}])); await assert.rejects(()=>readSourceManifest(root));
   } finally { await rm(root,{recursive:true,force:true}); }
 });

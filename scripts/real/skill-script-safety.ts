@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { builtinModules } from 'node:module';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep, posix } from 'node:path';
 
 export interface CallReview {
   file: string;
@@ -94,7 +94,8 @@ export function callSnippet(source: ts.SourceFile, call: ts.CallExpression | ts.
 
 export function scanSkillScripts(files: ReadonlyMap<string, string>, reviews: readonly CallReview[] = REVIEWED_SKILL_CALLS): ScriptAudit {
   const virtual = '/skill-static-check';
-  const sources = new Map([...files].map(([file, text]) => [resolve(virtual, file), ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS)]));
+  const virtualFile = (...parts: string[]): string => posix.join(virtual, ...parts);
+  const sources = new Map([...files].map(([file, text]) => [virtualFile(file), ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS)]));
   const program = ts.createProgram([...sources.keys()], { noLib: true, noResolve: true, allowJs: true, checkJs: true, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext }, {
     getSourceFile: file => sources.get(file), getDefaultLibFileName: () => '', writeFile: () => {}, getCurrentDirectory: () => virtual,
     getDirectories: () => [], fileExists: file => sources.has(file), readFile: file => sources.get(file)?.text,
@@ -104,7 +105,7 @@ export function scanSkillScripts(files: ReadonlyMap<string, string>, reviews: re
   const reviewUses = new Map<CallReview, number>();
   const add = (file: string, source: ts.SourceFile, node: ts.Node, operation: string, reason: string, site?: { call: string; snippetSha256: string }) => issues.push({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, operation, reason, ...site });
   for (const [file] of files) {
-    const source = sources.get(resolve(virtual, file))!;
+    const source = sources.get(virtualFile(file))!;
     const literal = (node: ts.Expression | undefined, seen = new Set<ts.Node>()): string | null => {
       if (!node || seen.has(node)) return null; seen.add(node); node = unwrap(node);
       if (ts.isStringLiteralLike(node)) return node.text;
@@ -162,7 +163,7 @@ export function scanSkillScripts(files: ReadonlyMap<string, string>, reviews: re
     };
     const dependency = (node: ts.Node, name: string | null) => {
       if (name !== null && moduleName(name).startsWith('node:')) return;
-      if (name !== null && name.startsWith('.') && (name.endsWith('.json') || sources.has(resolve(virtual, file, '..', name)))) return;
+      if (name !== null && name.startsWith('.') && (name.endsWith('.json') || sources.has(virtualFile(file, '..', name)))) return;
       add(file, source, node, 'import', '代码依赖不在已核对的清单内或模块名是动态值；请使用清单内自包含脚本并重新检查');
     };
     const requireReview = (node: ts.CallExpression | ts.NewExpression, operation: string, reason: string) => {
@@ -229,13 +230,14 @@ function relativeModules(file: string, text: string): string[] {
  */
 export function clientSkillSources(files: ReadonlyMap<string, string>): Map<string, string> {
   const virtual = '/skill-static-check';
-  const byResolved = new Map([...files].map(([file]) => [resolve(virtual, file), file]));
+  const virtualFile = (...parts: string[]): string => posix.join(virtual, ...parts);
+  const byResolved = new Map([...files].map(([file]) => [virtualFile(file), file]));
   const included = new Set<string>();
   const visit = (file: string): void => {
     if (included.has(file) || !files.has(file)) return;
     included.add(file);
     for (const name of relativeModules(file, files.get(file)!)) {
-      const target = byResolved.get(resolve(virtual, file, '..', name));
+      const target = byResolved.get(virtualFile(file, '..', name));
       if (target) visit(target);
     }
   };

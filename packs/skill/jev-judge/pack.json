@@ -1,14 +1,14 @@
 {
   "schema": "pack@1",
   "id": "jev-judge",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "skill",
   "title": "Jev 判断客户端",
   "description": "客户端侧的 TypeSafe Jev 判断：供把 Jev 作为判断器的工作流内嵌的客户端模块，和只在集成者已放行的主目录里用的命令行；请求只发往固定地址，密钥只从标准输入收，超时的请求不重发，不代 Hub 调用模型。",
   "embeds": [
     {
       "pack": "run-tools",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "http-resilience"
     }
   ],
@@ -50,8 +50,8 @@
     },
     {
       "path": "functions/modules/jev-client/files.ts",
-      "sha256": "ce8234a2d13eb431d95eb56b289df2b2848f50939c5e6e1792e7d66f2e58f3b9",
-      "size": 1545
+      "sha256": "6465f296fd0e5753efd37dcfe109994c22887f1bf46f2ee7a339ca24855f0659",
+      "size": 2095
     },
     {
       "path": "functions/modules/jev-client/index.ts",

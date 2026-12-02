@@ -23,4 +23,4 @@
 | `invalid_response` | 暂时不可用 | 应答不合格、太大、不是 UTF-8 或出现密钥 |
 | `audit_failed` | 参数无效或暂时不可用 | 审计文件在请求前或应答后写不进 |
 
-- 嵌入：`embeds` 写入 `{ "pack": "jev-judge", "version": "1.0.1", "module": "jev-client" }`。验证：`node --test --test-concurrency=1 "packs/skill/jev-judge/**/*.test.ts"`、`node packs/skill/jev-judge/api.ts check`、`npx tsc --noEmit`。
+- 嵌入：`embeds` 写入 `{ "pack": "jev-judge", "version": "1.0.2", "module": "jev-client" }`。验证：`node --test --test-concurrency=1 "packs/skill/jev-judge/**/*.test.ts"`、`node packs/skill/jev-judge/api.ts check`、`npx tsc --noEmit`。

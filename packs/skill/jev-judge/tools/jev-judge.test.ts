@@ -295,7 +295,7 @@ describe('the request file', () => {
     assert.ok(!message.includes(space.dir), 'the path is not repeated');
   });
 
-  it('must be a regular file, not a folder and not a link', async () => {
+  it('must be a regular file, not a folder and not a link', async (t) => {
     const space = await fresh();
     await rm(space.input);
     await mkdir(space.input);
@@ -304,7 +304,15 @@ describe('the request file', () => {
     const target = join(linked.dir, 'target.json');
     await writeFile(target, JSON.stringify(mixedRequest));
     await rm(linked.input);
-    await symlink(target, linked.input);
+    try {
+      await symlink(target, linked.input);
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
     await failure(linked, /^参数无效：无法读取 --input 指的文件（ELOOP）。/u);
   });
 
@@ -357,7 +365,7 @@ describe('the output folder', () => {
     const linked = await fresh();
     const real = join(linked.dir, 'real');
     await mkdir(real);
-    await symlink(real, linked.out);
+    await symlink(real, linked.out, process.platform === 'win32' ? 'junction' : undefined);
     assert.match(await refused(argvOf(linked)), /^参数无效：--out 指的路径已经存在，但不是目录。/u);
     assert.deepEqual(await readdir(real), []);
   });
@@ -408,8 +416,10 @@ describe('a call that goes through', () => {
     assert.equal(audit.length, 1);
     assert.deepEqual([audit[0]!.attempt, audit[0]!.http_status, audit[0]!.error_code, audit[0]!.model, audit[0]!.questions, audit[0]!.question_types], [1, 200, null, 'jev-1.14.0', 3, ['noul', 'choice', 'score']]);
 
-    for (const name of ['answers.json', 'audit.jsonl']) assert.equal((await stat(join(space.out, name))).mode & 0o777, 0o600, name);
-    assert.equal((await stat(space.out)).mode & 0o077, 0, 'the folder it made is closed to others');
+    if (process.platform !== 'win32') {
+      for (const name of ['answers.json', 'audit.jsonl']) assert.equal((await stat(join(space.out, name))).mode & 0o777, 0o600, name);
+      assert.equal((await stat(space.out)).mode & 0o077, 0, 'the folder it made is closed to others');
+    }
   });
 
   it('shows the answers, the model version and the disclosure in Chinese', async () => {

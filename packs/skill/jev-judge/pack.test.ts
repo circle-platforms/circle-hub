@@ -46,9 +46,9 @@ after(async () => {
 const read = (rel: string): Promise<string> => readFile(join(PACK_DIR, rel), 'utf8');
 
 describe('the pack and its manifest', () => {
-  it('is jev-judge 1.0.1, a skill, with the files of this list and a manifest that is current', async () => {
+  it('is jev-judge 1.0.2, a skill, with the files of this list and a manifest that is current', async () => {
     const manifest = JSON.parse(await read('pack.json')) as { schema: string; id: string; version: string; kind: string; files: Array<{ path: string }> };
-    assert.deepEqual([manifest.schema, manifest.id, manifest.version, manifest.kind], ['pack@1', 'jev-judge', '1.0.1', 'skill']);
+    assert.deepEqual([manifest.schema, manifest.id, manifest.version, manifest.kind], ['pack@1', 'jev-judge', '1.0.2', 'skill']);
     assert.deepEqual(manifest.files.map((entry) => entry.path), PACK_FILES);
     assert.deepEqual(await manifestProblems(PACK_DIR), [], 'run node packs/skill/jev-judge/api.ts sign after a change to a pack file');
   });
@@ -56,7 +56,7 @@ describe('the pack and its manifest', () => {
   it('lists every file that is a pack file, and tests, the readme and the test helpers are not', async () => {
     const onDisk = (await readdir(PACK_DIR, { recursive: true, withFileTypes: true }))
       .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name).slice(PACK_DIR.length))
+      .map((entry) => join(entry.parentPath, entry.name).slice(PACK_DIR.length).replaceAll('\\', '/'))
       .filter((rel) => rel !== 'pack.json' && isPackFile(rel))
       .sort();
     assert.deepEqual(onDisk, PACK_FILES);

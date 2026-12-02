@@ -331,7 +331,7 @@ function formatProblemError(
 type CachedCheckReply = { code: number; stdout: string; stderr: string };
 async function readPlanCache(cachePath: string): Promise<Record<string, CachedCheckReply>> {
   const info = await lstat(cachePath).catch(() => null);
-  if (!info?.isFile() || info.isSymbolicLink() || info.uid !== process.getuid!() || info.size > 1024 * 1024) return {};
+  if (!info?.isFile() || info.isSymbolicLink() || (process.platform !== 'win32' && info.uid !== process.getuid!()) || info.size > 1024 * 1024) return {};
   try {
     const parsed = JSON.parse(await readFile(cachePath, 'utf8'));
     if (!isRecord(parsed) || parsed.schema !== CHECK_CACHE_SCHEMA || !isRecord(parsed.entries)) return {};

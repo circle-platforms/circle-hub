@@ -14,7 +14,7 @@ import {
 } from './generated/skills/run-tools/hub-client/index.ts';
 import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { CallFailure } from './text.ts';
-import { localKnowledgeCache, localSourceCache } from './source-cache.ts';
+import { cacheUserId, localKnowledgeCache, localSourceCache } from './source-cache.ts';
 import { assertEmptySourceOutput, sourceMaterialNames } from './source-materials.ts';
 export { sourceFileName } from './source-materials.ts';
 export {
@@ -51,7 +51,7 @@ const HOOKS: RetryHooks = { localSourceCache, localKnowledgeCache, sourceMateria
 const withHooks = (control?: RetryControl): RetryControl => ({ ...control, hooks: control?.hooks ?? HOOKS });
 
 export const downloadRetryControl = (_out: string, control?: RetryControl): RetryControl => ({
-  ...withHooks(control), sourceCacheDirectory: control?.sourceCacheDirectory ?? join(tmpdir(), `circle-hub-source-cache-${process.getuid!()}`),
+  ...withHooks(control), sourceCacheDirectory: control?.sourceCacheDirectory ?? join(tmpdir(), `circle-hub-source-cache-${cacheUserId()}`),
 });
 export const fetchBytesOnce = (url: string, bearer: string, limit: number, opts?: Parameters<typeof hubFetchBytesOnce>[3]) => rethrowAsync(() => hubFetchBytesOnce(url, bearer, limit, opts));
 export const getOnce = (url: string, bearer: string, opts?: Parameters<typeof hubGetOnce>[2]) => rethrowAsync(() => hubGetOnce(url, bearer, opts));

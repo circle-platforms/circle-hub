@@ -11,7 +11,7 @@ import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
-export const SKILL = '/synthetic skills/case-compile';
+export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
 export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'synthetic-jev-key'];
 export const RECOMPOSE_RUN = 'run_01recomposerecompose00', BOOKING = 'run_01bookingbookingbooking0';
 const REFERENCE = 'rec:' + 'a'.repeat(64), DOCS = { contract: 'doc:doc:runner-contract@' + '1'.repeat(64), inventory: 'doc:doc:bed-topology@' + '2'.repeat(64), profile: 'doc:doc:runtime-profile@' + '3'.repeat(64) };
@@ -51,7 +51,7 @@ export async function makeWorld(options: Options = {}) {
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
   const deviceRuns = { n: 0 }, sliceLeft = { n: -1 };
   let opens = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), inCommand = false, working = 0, most = 0;
-  const wordsOf = (line: string): string[] => [...line.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+  const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
   const at = (words: string[], name: string): string | undefined => { const i = words.indexOf(name); return i < 0 ? undefined : words[i + 1]; };
   const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
   const allAutoids = Array.from({ length: count }, (_, n) => autoidOf(n));
@@ -116,10 +116,12 @@ export async function makeWorld(options: Options = {}) {
       commands.push(command);
       assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
       const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
-      const words = wordsOf(heredoc ? first!.slice(0, -" <<'EOF'".length) : first!);
+      const line = first!.replace(/^\(echo [^)]*\) \| /, '');
+      const words = wordsOf(heredoc ? line.slice(0, -" <<'EOF'".length) : line);
       assert.equal(words[0], 'node');
       const tool = basename(words[1]!), argv = words.slice(2);
-      const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l === '%PLUMB_API_KEY%' ? SECRETS[1]! : l === '%JEV_API_KEY%' ? SECRETS[2]! : l)) : [];
+      const piped = first!.includes('(echo ');
+      const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l === '%PLUMB_API_KEY%' ? SECRETS[1]! : l === '%JEV_API_KEY%' ? SECRETS[2]! : l)) : piped ? SECRETS.filter((_, index) => first!.includes('%' + ['HUB_TOKEN', 'PLUMB_API_KEY', 'JEV_API_KEY'][index] + '%')) : [];
       const overridden = await options.intercept?.(tool, argv, tally(tool + ' ' + (tool === 'pipeline.ts' ? argv[0] : '')));
       if (overridden) return overridden;
       if (tool === 'pipeline.ts') {

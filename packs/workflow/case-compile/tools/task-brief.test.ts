@@ -29,6 +29,11 @@ import {
   writeTaskBrief,
 } from './task-brief.ts';
 
+const shellQuote = (value: string) => {
+  const portable = value.replaceAll('\\', '/');
+  return process.platform === 'win32' ? `"${portable}"` : `'${portable}'`;
+};
+
 test('single-source roles drive both bundled agents/*.md and rendered task briefs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-roles-'));
   try {
@@ -60,11 +65,11 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     assert.ok(writerBrief.includes(scopeVerbatim));
     assert.ok(writerBrief.includes('使用者原话，由主会话记录'));
     assert.ok(writerBrief.includes(`技能目录（只读）：${packDir}`));
-    assert.ok(writerBrief.includes(`${packDir}/slots.schema.json`));
-    assert.ok(writerBrief.includes(`${packDir}/examples/submit-result.json`));
-    assert.ok(writerBrief.includes(`${packDir}/tables/blocks-format.json`));
-    assert.ok(writerBrief.includes(`${packDir}/tools/delivery.md`));
-    assert.ok(writerBrief.includes(`node '${packDir}/tools/check-plan.ts' --file`));
+    assert.ok(writerBrief.includes(join(packDir, 'slots.schema.json')));
+    assert.ok(writerBrief.includes(join(packDir, 'examples', 'submit-result.json')));
+    assert.ok(writerBrief.includes(join(packDir, 'tables', 'blocks-format.json')));
+    assert.ok(writerBrief.includes(join(packDir, 'tools', 'delivery.md')));
+    assert.ok(writerBrief.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file`));
     assert.ok(!writerBrief.includes('<技能目录>'));
     assert.ok(writerRole.body.includes('按测试环境改写、前置与清理'));
     assert.ok(!writerBrief.includes(writerRole.body));
@@ -105,7 +110,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
   }
 });
 
-test('task-brief rejects missing, header-only, oversized, binary, or escaping scope files and bad paths', async () => {
+test('task-brief rejects missing, header-only, oversized, binary, or escaping scope files and bad paths', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-guard-'));
   try {
     const packDir = realpathSync(await stage(join(root, 'skill')));
@@ -123,12 +128,20 @@ test('task-brief rejects missing, header-only, oversized, binary, or escaping sc
     await writeFile(join(workDir, 'bad-scope.md'), Buffer.from('scope\0text', 'utf8'));
     await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'bad-scope.md', cwd: workDir, packRoot: packDir }, /包含空字节/);
     await writeFile(join(workDir, 'real-scope.md'), '全部 3 条用例', 'utf8');
-    await symlink(join(workDir, 'real-scope.md'), join(workDir, 'link-scope.md'));
-    await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: 'audit/c1.brief.json', outPath: 'audit/c1.verdict.json', scopePath: 'link-scope.md', cwd: workDir, packRoot: packDir }, /不能是符号链接/);
     await writeFile(join(outsideDir, 'outside-scope.md'), 'x', 'utf8');
     await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: '../outside/b.json', outPath: 'audit/c1.verdict.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /超出当前工作目录/);
     await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: 'audit/c1.brief.json', outPath: outsideDir, scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /超出当前工作目录/);
     await badRun({ role: 'unknown-role', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /未知子代理角色/);
+    try {
+      await symlink(join(workDir, 'real-scope.md'), join(workDir, 'link-scope.md'));
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
+    await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: 'audit/c1.brief.json', outPath: 'audit/c1.verdict.json', scopePath: 'link-scope.md', cwd: workDir, packRoot: packDir }, /不能是符号链接/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -150,7 +163,7 @@ test('staged task-brief CLI resolves installed skill dir from import.meta.url an
     assert.ok(run.stdout.includes('subagent_type="case-fidelity:fidelity-auditor"'));
     assert.ok(!run.stdout.includes('general-purpose'));
     assert.ok(!run.stdout.includes('Circle 1.17.0'));
-    assert.ok(run.stdout.includes('audit/case-201.abcdef12.task.md'));
+    assert.ok(run.stdout.includes(join('audit', 'case-201.abcdef12.task.md')));
     assert.ok(!run.stdout.includes(scope));
     assert.ok(run.stdout.length <= 500);
     const taskContent = await readFile(join(workDir, 'audit/case-201.abcdef12.task.md'), 'utf8');
@@ -158,7 +171,7 @@ test('staged task-brief CLI resolves installed skill dir from import.meta.url an
     assert.ok(taskContent.includes(scope));
     assert.ok(taskContent.includes(`技能目录（只读）：${packDir}`));
     assert.ok(!taskContent.includes('<技能目录>'));
-    assert.ok(taskContent.includes(`node '${packDir}/tools/check-plan.ts' --file 'audit/case-201.abcdef12.verdict.json' --brief 'audit/case-201.abcdef12.brief.json'`));
+    assert.ok(taskContent.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file ${shellQuote('audit/case-201.abcdef12.verdict.json')} --brief ${shellQuote('audit/case-201.abcdef12.brief.json')}`));
 
     const errChunks: string[] = [];
     const stderrWrite = process.stderr.write.bind(process.stderr);
@@ -271,7 +284,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
       { cwd: workDir, encoding: 'utf8' },
     );
     assert.equal(r3Cli.status, 0, r3Cli.stderr);
-    assert.ok(r3Cli.stdout.includes('briefs/r3-00.task.md'));
+    assert.ok(r3Cli.stdout.includes(join('briefs', 'r3-00.task.md')));
     assert.ok(r3Cli.stdout.includes('第 3 轮'));
     assert.ok(!r3Cli.stdout.includes('widget init-alpha') && !r3Cli.stdout.includes('先建对象再查询'));
     assert.ok(r3Cli.stdout.length <= 500);
@@ -576,7 +589,7 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     const sourceRows = sourcesListed.split('\n').filter((row) => row.startsWith('{') && /"path":"/.test(row));
     assert.ok(sourceRows.length > 0);
     for (const row of sourceRows) assert.match(row, /"bytes":\d+/, row.slice(0, 80));
-    assert.ok(r3Unified.includes('run/sources/contract.json'));
+    assert.ok(sourceRows.some((row) => JSON.parse(row).path === join('run', 'sources', 'contract.json')));
     assert.ok(!r3Unified.includes('run/contract.json'));
     assert.ok(!r3Unified.includes('B_ERR') && !r3Unified.includes('PPPPPP'));
     assert.ok(r3Unified.includes('连续 2 轮命中同类错误'), 'D8: contract failure_markers loaded via task-brief.ts drove streak detection');
@@ -664,7 +677,7 @@ test('task-brief --help and -h return 0 with complete usage, and missing --brief
   }
 });
 
-test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-char verbatim device line byte-for-byte with shifted 1-based line disclosure, and prints only a short stdout notice', async () => {
+test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-char verbatim device line byte-for-byte with shifted 1-based line disclosure, and prints only a short stdout notice', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-file-'));
   try {
     const packDir = realpathSync(await stage(join(root, 'skill')));
@@ -808,9 +821,9 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
     assert.ok(written.dispatchPrompt.includes('subagent_type="case-compile:compile-writer"'));
     assert.ok(!written.dispatchPrompt.includes('general-purpose'));
     assert.ok(!written.dispatchPrompt.includes('Circle 1.17.0'));
-    assert.ok(written.dispatchPrompt.includes('briefs/0.task.md'));
+    assert.ok(written.dispatchPrompt.includes(join('briefs', '0.task.md')));
     assert.ok(written.dispatchPrompt.includes(`共 ${written.lineCount} 行`));
-    assert.ok(written.dispatchPrompt.includes('plans/0.json'));
+    assert.ok(written.dispatchPrompt.includes(join('plans', '0.json')));
     assert.ok(written.dispatchPrompt.includes('read_file'));
     assert.ok(!written.dispatchPrompt.includes(secretScopeSnippet));
     assert.ok(!written.dispatchPrompt.includes('机密'));
@@ -841,20 +854,6 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
       }),
       /不能与输入、范围或目标输出文件相同/,
     );
-    await symlink(join(workDir, 'briefs', '0.md'), join(workDir, 'briefs', 'link.md'));
-    await assert.rejects(
-      () => writeTaskBrief({
-        role: '脚本编写',
-        caseRef: CASE,
-        briefPath: 'briefs/0.md',
-        outPath: 'plans/0.json',
-        taskFilePath: 'briefs/link.md',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /符号链接/,
-    );
-
     const toolPath = join(packDir, 'tools', 'task-brief.ts');
     const cli = spawnSync(
       process.execPath,
@@ -871,11 +870,32 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
     assert.equal(cli.status, 0, cli.stderr);
     assert.equal(cli.stderr, '');
     assert.ok(cli.stdout.trim().length <= 500);
-    assert.ok(cli.stdout.includes('briefs/cli-task.md'));
+    assert.ok(cli.stdout.includes(join('briefs', 'cli-task.md')));
     assert.ok(!cli.stdout.includes(secretScopeSnippet));
     const cliWritten = await readFile(join(workDir, 'briefs', 'cli-task.md'), 'utf8');
     assert.ok(cliWritten.includes(secretScopeSnippet));
     assert.ok(cliWritten.includes(longScopeLine));
+    try {
+      await symlink(join(workDir, 'briefs', '0.md'), join(workDir, 'briefs', 'link.md'));
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
+    await assert.rejects(
+      () => writeTaskBrief({
+        role: '脚本编写',
+        caseRef: CASE,
+        briefPath: 'briefs/0.md',
+        outPath: 'plans/0.json',
+        taskFilePath: 'briefs/link.md',
+        cwd: workDir,
+        packRoot: packDir,
+      }),
+      /符号链接/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1010,13 +1030,13 @@ test('the writer is taught the command lookup: its task file prints the command 
     const given = { caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'plans/01.json', cwd: workDir, packRoot: packDir };
     const withRun = await buildTaskBrief({ ...given, role: '脚本编写', runDir: 'plan-run' });
     const commandToolsDir = join(realpathSync(root), 'command-tools');
-    const lookup = `node '${commandToolsDir}/tools/cmd-lookup.ts' --run '${workDir}/plan-run' --param '<命令词，可带参数>'`;
-    const contractLookup = `node '${packDir}/tools/contract-lookup.ts' --run '${workDir}/plan-run' --method '<对象>.<方法>'`;
+    const lookup = `node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'plan-run'))} --param '<命令词，可带参数>'`;
+    const contractLookup = `node ${shellQuote(join(packDir, 'tools', 'contract-lookup.ts'))} --run ${shellQuote(join(workDir, 'plan-run'))} --method '<对象>.<方法>'`;
     assert.ok(withRun.includes(`\`${lookup}\``), withRun);
     assert.ok(withRun.includes(`\`${contractLookup}\``), withRun);
-    assert.ok(withRun.includes(`\`node '${packDir}/tools/check-plan.ts' --file 'plans/01.json' --run '${workDir}/plan-run'\``), 'the check takes the run directory too');
+    assert.ok(withRun.includes(`\`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file ${shellQuote('plans/01.json')} --run ${shellQuote(join(workDir, 'plan-run'))}\``), 'the check takes the run directory too');
     assert.ok(!/--run '[^']*run\.json'/.test(withRun), 'no printed command passes the run.json file');
-    assert.ok(new RegExp(`合约与块查询工具（\`tools/contract-lookup\\.ts\`，[0-9.]+ (KB|MB|字节)）：${packDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/tools/contract-lookup\\.ts`).test(withRun), 'each reference is listed with its size');
+    assert.ok(new RegExp(`合约与块查询工具（\`tools/contract-lookup\\.ts\`，[0-9.]+ (KB|MB|字节)）：${join(packDir, 'tools', 'contract-lookup.ts').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(withRun), 'each reference is listed with its size');
     const listed = (name: string) => { const row = new RegExp('（`' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '`，([0-9.]+) (KB|MB)）').exec(withRun); assert.ok(row, name); return Number(row![1]) * (row![2] === 'MB' ? 1024 : 1); };
     assert.ok(withRun.indexOf('`tools/plan-fields.md`') < withRun.indexOf('`slots.schema.json`'));
     assert.ok(listed('slots.schema.json') > 4 * listed('tools/plan-fields.md'));
@@ -1024,11 +1044,12 @@ test('the writer is taught the command lookup: its task file prints the command 
     for (const form of ["`--methods '<对象>'` 列某对象的方法", "`--block '<块种类>'` 查块种类的必填、可选字段和示例"]) assert.ok(withRun.includes(form), form);
     assert.ok(withRun.includes('不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读'));
     assert.ok(withRun.indexOf(lookup) < withRun.indexOf('写入后执行自检'), 'the lookup is told before the check');
-    assert.ok(withRun.includes(`node '${packDir}/tools/check-plan.ts' --file`), 'the check is still told');
+    assert.ok(withRun.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file`), 'the check is still told');
 
     const bare = await buildTaskBrief({ ...given, role: '脚本编写' });
-    assert.ok(bare.includes(`node '${commandToolsDir}/tools/cmd-lookup.ts' --run '<运行目录>' --param`));
-    assert.ok(bare.includes(`node '${packDir}/tools/contract-lookup.ts' --run '<运行目录>' --method`));
+    const bareLookup = `node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote('<运行目录>')} --param`;
+    assert.ok(bare.includes(bareLookup), bare);
+    assert.ok(bare.includes(`node ${shellQuote(join(packDir, 'tools', 'contract-lookup.ts'))} --run ${shellQuote('<运行目录>')} --method`));
     assert.ok(!bare.includes('<下载目录>/run.json'));
 
     const writer = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
@@ -1047,7 +1068,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(recomposerRole.includes('只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）'));
     assert.ok(recomposerRole.includes("可以跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全"));
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
-    assert.ok(recomposerTask.includes(`\`node '${commandToolsDir}/tools/cmd-lookup.ts' --run '${workDir}/recompose-run' --param '<命令词，可带参数>'\``), recomposerTask);
+    assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<命令词，可带参数>'\``), recomposerTask);
     assert.ok(recomposerTask.includes("换成 `--heads '<命令词前缀>'` 列某个前缀下的命令头"));
     for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
     assert.ok(recomposerTask.indexOf('cmd-lookup.ts') < recomposerTask.indexOf('写入后执行自检'), 'the lookup is told before the check');
@@ -1092,6 +1113,40 @@ test('--run means one thing in task-brief.ts and cmd-lookup.ts: the run director
     assert.ok(cli.stderr.startsWith('参数无效：--run plan-run/run.json 不是普通目录。'), cli.stderr);
     assert.ok(cli.stderr.trimEnd().endsWith(form), cli.stderr);
     assert.equal(cli.stderr.trim().split('\n').length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the generated self-check command executes when the skill and workspace paths contain spaces', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc task spaces-'));
+  try {
+    const packDir = realpathSync(await stage(join(root, 'installed skill')));
+    const workDir = join(root, 'work space');
+    await mkdir(workDir, { recursive: true });
+    await mkdir(join(workDir, 'plans'), { recursive: true });
+    await writeFile(
+      join(workDir, 'plans', 'skipped.json'),
+      JSON.stringify({ item: 'doc:space', handling: 'skipped', reason: 'synthetic' }),
+      'utf8',
+    );
+    const role = SUBAGENT_ROLES.find((candidate) => candidate.key === 'plan')!;
+    const brief = renderTaskBrief({
+      role,
+      caseRef: 'doc:space',
+      briefPath: 'briefs/01.md',
+      outPath: 'plans/skipped.json',
+      skillDir: packDir,
+      scopeText: '只做带空格路径的合成用例。',
+    });
+    const command = /`(node [^`\r\n]*--file [^`\r\n]*)`/.exec(brief)?.[1];
+    assert.ok(command, brief);
+    const checked = spawnSync(command, {
+      cwd: workDir,
+      shell: true,
+      encoding: 'utf8',
+    });
+    assert.equal(checked.status, 0, checked.stderr);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

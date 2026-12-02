@@ -77,7 +77,7 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   };
   await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^参数无效：来源文件与清单摘要不一致/);
   await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^参数无效：来源文件与清单摘要不一致/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources\/contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
+  await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
   await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json 里没有冻结的 slots\.schema/);
   await refuse({}, ['--method', 'nothing'], /^参数无效：--method 的值要写成 <对象>\.<方法>/);
   await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods 的值是一个对象名/);

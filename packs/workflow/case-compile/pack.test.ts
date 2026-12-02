@@ -222,7 +222,7 @@ test('the client skill and the closing procedure carry the reference rules on pa
     assert.ok(closing.includes(phrase), phrase);
   }
   assert.ok(renderedBrief.includes('compile-writer'));
-  assert.ok(renderedBrief.includes("--file 'plans/1.json'"));
+  assert.ok(renderedBrief.includes(process.platform === 'win32' ? '--file "plans/1.json"' : "--file 'plans/1.json'"));
   assert.ok(!renderedBrief.includes(writerRole.body), 'named role rules are installed once, while task inputs carry the current identity');
   assert.ok(!skill.includes('纯描述判断') && !writer.includes('纯描述判断'), 'the runner has no judgement by description: a sentence in text is searched for word by word');
   for (const phrase of [

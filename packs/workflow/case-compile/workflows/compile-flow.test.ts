@@ -8,7 +8,7 @@ import { labelOf } from '../functions/generated/vocabulary.ts';
 import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
-import { commandApproved } from '../testing/circle-approval.ts';
+import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
 
@@ -19,27 +19,30 @@ const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.j
 };
 const PLACEHOLDERS = ['%HUB_URL%', '%PLUMB_URL%', '%HUB_TOKEN%', '%PLUMB_API_KEY%', '%JEV_API_KEY%'];
 const CATEGORY_RE = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：[\s\S]+。$/;
-const toolOf = (c: string): string => c.split('\n')[0]!.replace(/^node '[^']*\/(?:recompose|case-compile)\/tools\/|^node '[^']*\/tools\//, '').split("'")[0]!;
-const shape = (cs: string[]): string[] => cs.map((c) => { const t = toolOf(c), w = c.split('\n')[0]!.slice(c.split('\n')[0]!.indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
-const word = (c: string, name: string): string => { const f = [...c.split('\n')[0]!.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!); return f[f.indexOf(name) + 1]!; };
+const quote = (value: string): string => process.platform === 'win32' ? '"' + value + '"' : "'" + value + "'";
+const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+const commandLine = (command: string): string => command.split('\n')[0]!.replace(/^\(echo [^)]*\) \| /, '');
+const toolOf = (c: string): string => commandLine(c).replace(/^node ["'][^"']*\/(?:recompose|case-compile)\/tools\/|^node ["'][^"']*\/tools\//, '').split(/["']/)[0]!;
+const shape = (cs: string[]): string[] => cs.map((c) => { const t = toolOf(c), w = commandLine(c).slice(commandLine(c).indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
+const word = (c: string, name: string): string => { const f = wordsOf(commandLine(c)); return f[f.indexOf(name) + 1]!; };
 const readJson = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
 const failFirstTwo: Options = { verdict: (run) => (run < 3 ? 'fail' : 'pass'), slices: 1 };
 
 function assertMatchesWorkflowCommands(commands: readonly string[]): void {
   for (const command of commands) {
     const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
-    const tokens = [...(heredoc ? first!.slice(0, -" <<'EOF'".length) : first!).matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+    const tokens = wordsOf(commandLine(command).slice(0, heredoc ? -" <<'EOF'".length : undefined));
     const scriptMatch = /\/([^/'"]+\/tools\/[a-z-]+\.ts)$/.exec(tokens[1]!);
     assert.ok(scriptMatch, command);
     const tool = scriptMatch[1]!, sub = tool.endsWith('/pipeline.ts') ? tokens[2]! : null, opts = new Set<string>();
     for (let i = sub ? 3 : 2; i < tokens.length; i += 2) { assert.ok(tokens[i]!.startsWith('--'), command); opts.add(tokens[i]!.slice(2)); }
-    const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')) : [];
+    const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')) : first!.includes('(echo ') ? PLACEHOLDERS.filter((name) => name !== '%HUB_URL%' && name !== '%PLUMB_URL%' && first!.includes(name)) : [];
     const matched = COMMANDS_DECL.commands.some((spec) => {
       if (spec.tool !== tool || spec.subcommand !== sub || JSON.stringify(spec.stdin) !== JSON.stringify(stdin)) return false;
       const optSet = new Set(spec.optional ?? []), declared = new Set(Object.keys(spec.options));
       return [...opts].every((o) => declared.has(o)) && [...declared].filter((d) => !optSet.has(d)).every((r) => opts.has(r));
     });
-    assert.ok(matched, `command not covered by compile-flow.commands.json: ${first}`);
+    assert.ok(matched, `command not covered by compile-flow.commands.json: ${first}\n${JSON.stringify({ tool, sub, stdin, options: [...opts] })}`);
   }
 }
 
@@ -62,6 +65,84 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', 'Plumb 判定服务没有就绪'], ['open-compile.ts', '问不到 Plumb 状态'], ['open-compile.ts', '就绪：']] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
 });
 
+test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {
+  const native = 'C:\\synthetic skills\\case-compile';
+  const normalized = native.replaceAll('\\', '/');
+  const world = await makeWorld({});
+  assert.equal((await world.run(startArgs({ skill: native }))).status, 'done');
+  assertMatchesWorkflowCommands(world.commands);
+  const recompose = normalized.replace(/case-compile$/, 'recompose');
+  for (const command of world.commands) {
+    assert.ok(
+      commandLine(command).startsWith(`node "${normalized}/tools/`) ||
+        commandLine(command).startsWith(`node "${recompose}/tools/`),
+      command,
+    );
+  }
+});
+
+test('workflow command quoting and token stdin survive a real shell', async () => {
+  const world = await makeWorld({});
+  assert.equal((await world.run(startArgs())).status, 'done');
+  const original = world.commands.find(
+    (command) => toolOf(command) === 'assemble-delivery.ts',
+  )!;
+  const script = wordsOf(commandLine(original))[1]!;
+  mkdirSync(join(world.dir, 'synthetic tools'), { recursive: true });
+  const executable = join(world.dir, 'synthetic tools', 'capture.ts');
+  writeFileSync(
+    executable,
+    `import { writeFileSync } from 'node:fs';
+const chunks: Buffer[] = [];
+for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+writeFileSync('shell-receipt.json', JSON.stringify({ args: process.argv.slice(2), stdin: Buffer.concat(chunks).toString('utf8') }));
+`,
+  );
+  const command = original.replace(
+    quote(script),
+    quote(
+      process.platform === 'win32'
+        ? executable.replaceAll('\\', '/')
+        : executable,
+    ),
+  );
+  assert.ok(!command.includes(SECRETS[0]!), command);
+  const checked = spawnSync(command, {
+    cwd: world.dir,
+    shell: true,
+    encoding: 'utf8',
+    timeout: 20000,
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      PATHEXT: process.env.PATHEXT,
+      HUB_URL: 'http://127.0.0.1:9/mcp',
+      HUB_TOKEN: SECRETS[0],
+    },
+  });
+  assert.equal(checked.status, 0, checked.stderr || String(checked.error));
+  const receipt = readJson(join(world.dir, 'shell-receipt.json')) as {
+    args: string[];
+    stdin: string;
+  };
+  assert.equal(
+    receipt.stdin,
+    process.platform === 'win32'
+      ? `${SECRETS[0]} \r\n`
+      : '%HUB_TOKEN%\n',
+    JSON.stringify({ command, stdout: checked.stdout, stderr: checked.stderr, receipt }),
+  );
+  assert.equal(receipt.args[receipt.args.indexOf('--out') + 1], 'delivery-1');
+  assert.equal(
+    receipt.args[receipt.args.indexOf('--hub') + 1],
+    process.platform === 'win32'
+      ? 'http://127.0.0.1:9/mcp'
+      : '%HUB_URL%',
+  );
+  assert.equal(checked.stdout, '');
+  assert.equal(checked.stderr, '');
+});
+
 test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state delivery, checkpoint, and command declaration parity', async () => {
   const world = await makeWorld(failFirstTwo), result = await world.run(startArgs());
   assertMatchesWorkflowCommands(world.commands);
@@ -78,11 +159,19 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   const cp = readJson('compile-checkpoint.json');
   assert.deepEqual([cp.schema, cp.node, cp.verified, Boolean(cp.idempotency['compile:open_compile:1']), Boolean(cp.idempotency['compile:deliver:delivery-1'])], ['compile-checkpoint@1', 'deliver', 3, true, true]);
   const at = (t: string, n = 0) => world.commands.filter((c) => toolOf(c) === t)[n]!;
-  const ONE = "<<'EOF'\n%HUB_TOKEN%\nEOF", THREE = "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
-  assert.equal(at('open-compile.ts'), "node '" + run('open-compile.ts') + "' --hub %HUB_URL% --plumb %PLUMB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'Fixture_Build_A' --booking '" + BOOKING + "' --booking-acquired yes --out 'open-compile.json' " + THREE);
-  assert.equal(at('download-returns.ts', 0), "node '" + run('download-returns.ts') + "' --hub %HUB_URL% --run 'run_01mergemergemergemerge01' --out 'returns-1' --wait 420 " + ONE);
+  const ONE = process.platform === 'win32' ? '(echo %HUB_TOKEN%) | ' : "<<'EOF'\n%HUB_TOKEN%\nEOF", THREE = process.platform === 'win32' ? '(echo %HUB_TOKEN% & echo %PLUMB_API_KEY% & echo %JEV_API_KEY%) | ' : "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
+  const withStdin = (command: string, stdin: string) => process.platform === 'win32' ? `${stdin}${command}` : `${command} ${stdin}`;
+  for (const command of world.commands.filter((line) => shape([line])[0] === 'pipeline.ts next')) {
+    const label = word(command, '--finished');
+    assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
+  }
+  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, THREE));
+  assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
-  assert.equal(at('assemble-delivery.ts'), "node '" + run('assemble-delivery.ts') + "' --hub %HUB_URL% --runs 'run_01mergemergemergemerge01,run_01mergemergemergemerge02,run_01mergemergemergemerge03' --recompose '" + RECOMPOSE_RUN + "' --state 'pipeline.json' --returns 'rework-3/returns-1' --open 'rework-3/open-compile.json' --out 'delivery-1' " + ONE);
+  const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
+  assert.equal(word(analysisBrief, '--role'), 'attribute');
+  assert.ok(commandLine(analysisBrief).includes(' --role attribute '), analysisBrief);
+  assert.equal(at('assemble-delivery.ts'), withStdin(`node ${quote(run('assemble-delivery.ts'))} --hub %HUB_URL% --runs ${quote('run_01mergemergemergemerge01,run_01mergemergemergemerge02,run_01mergemergemergemerge03')} --recompose ${quote(RECOMPOSE_RUN)} --state ${quote('pipeline.json')} --returns ${quote(join('rework-3', 'returns-1'))} --open ${quote(join('rework-3', 'open-compile.json'))} --out ${quote('delivery-1')}`, ONE));
   assert.deepEqual([world.delivered[0]!.notes, result.status, result.delivery, world.deviceRuns.n], [{ cases: {} }, 'done', 'delivery-1', 3]);
   const kept = readJson(join('rework-2', 'notes', '00.json'));
   assert.deepEqual([kept.round, Object.keys(kept.cases), kept.cases[autoidOf(0)].evidence], [2, [autoidOf(0)], LOG_LINE]);
@@ -215,7 +304,7 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
 
   const wMergeRef = await makeWorld({ refuse: (n) => (n === 1 ? { kind: 'merge', cases: [{ item: 'doc:00', requirement: 'workbook_verified', words: '合成：工作簿对不上' }] } : undefined) });
   assert.equal((await wMergeRef.run(startArgs())).status, 'done');
-  assert.equal(word(wMergeRef.commands.find((c) => c.includes(' reopen '))!, '--refused'), 'merge-1/refused.json');
+  assert.equal(word(wMergeRef.commands.find((c) => c.includes(' reopen '))!, '--refused'), join('merge-1', 'refused.json'));
 
   const wPlanCap = await makeWorld({ refuse: () => ({ kind: 'plan', cases: [{ item: 'doc:00', requirement: 'expected_grounded', words: '合成原话' }] }) }), sPlan = await wPlanCap.run(startArgs());
   assert.equal(sPlan.status, 'stopped'); assert.match(String(sPlan.reason), /^暂时不可用：Hub 一再不接受脚本合并，重交 2 次仍没有判正确/);
@@ -267,7 +356,7 @@ test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipe
 
   const brief = fileURLToPath(new URL('../tools/task-brief.ts', import.meta.url)), asked = wOdd.commands.filter((c) => toolOf(c) === 'task-brief.ts');
   await writeLookupDownload(word(asked[0]!, '--run'), lookupFixture());
-  const words = [...asked[0]!.split('\n')[0]!.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!).slice(2);
+  const words = wordsOf(asked[0]!.split('\n')[0]!).slice(2);
   assert.equal(spawnSync(process.execPath, [brief, ...words], { encoding: 'utf8', cwd: process.cwd() }).status, 0);
 
   const hint = { autoid: autoidOf(0), missing: '缺失事实', next_action: '补齐', legal_form: '{}' };
@@ -412,7 +501,7 @@ test('a launch given another booking than the finished compile was opened under 
   let mark = world.commands.length;
   assert.equal((await world.run(startArgs())).status, 'done');
   assert.deepEqual(touched(mark), ['pipeline.ts position', 'assemble-delivery.ts']);
-  assert.equal(deliveries(mark)[0], first.replace("'delivery-1'", "'delivery-2'"));
+  assert.equal(deliveries(mark)[0], first.replace(quote('delivery-1'), quote('delivery-2')));
 
   // Another booking, taken for this launch: nothing goes to the devices, and the delivery is told which booking is this launch's and that it took it itself.
   mark = world.commands.length;
@@ -420,14 +509,20 @@ test('a launch given another booking than the finished compile was opened under 
   assert.equal(again.status, 'done');
   assert.deepEqual(touched(mark), ['pipeline.ts position', 'assemble-delivery.ts']);
   assertMatchesWorkflowCommands(world.commands);
-  assert.equal(deliveries(mark)[0], first.replace("'delivery-1'", "'delivery-3'").replace(" <<'EOF'", " --booking '" + OTHER_BOOKING + "' --booking-acquired yes <<'EOF'"));
+  assert.equal(
+    deliveries(mark)[0],
+    first.replace(
+      quote('delivery-1'),
+      `${quote('delivery-3')} --booking ${quote(OTHER_BOOKING)} --booking-acquired yes`,
+    ),
+  );
   assert.ok(world.logs.some((line) => line.includes('不是开运行记录里的那份')), 'the flow says in its log that it settles the booking this launch was given');
 
   // A booking the user already had is not said to be taken by the compile; keeping and releasing are passed on as they always were, beside the booking.
   for (const [given, expected] of [
-    [{ booking_acquired: false }, ["--booking '" + OTHER_BOOKING + "'"]],
-    [{ keep_booking: true }, ["--booking '" + OTHER_BOOKING + "' --booking-acquired yes", '--keep-booking yes']],
-    [{ booking_acquired: false, release_booking: true }, ["--booking '" + OTHER_BOOKING + "'", '--release-booking yes']],
+    [{ booking_acquired: false }, ['--booking ' + quote(OTHER_BOOKING)]],
+    [{ keep_booking: true }, ['--booking ' + quote(OTHER_BOOKING) + ' --booking-acquired yes', '--keep-booking yes']],
+    [{ booking_acquired: false, release_booking: true }, ['--booking ' + quote(OTHER_BOOKING), '--release-booking yes']],
   ] as const) {
     mark = world.commands.length;
     assert.equal((await world.run(startArgs({ booking: OTHER_BOOKING, ...given }))).status, 'done');
@@ -508,7 +603,7 @@ test('a compile that ends with nothing to deliver settles its bookings as a deli
   assert.ok(!String(done.reply).includes('仍保留'), 'it no longer says the booking stays');
   assert.ok(!String(done.reply).includes(BOOKING), 'no run number in what the user reads');
   const settle = world.commands.find((command) => command.includes('--end nothing_delivered'))!;
-  assert.ok(settle.includes("--end nothing_delivered") && settle.includes("--booking '" + BOOKING + "' --booking-acquired yes"), settle);
+  assert.ok(settle.includes("--end nothing_delivered") && settle.includes('--booking ' + quote(BOOKING) + ' --booking-acquired yes'), settle);
 
   // The same folder again, this launch given another booking it took itself: the one the compile ran on was released before, and only the new one is asked of the Hub.
   released.length = 0;
@@ -547,7 +642,7 @@ test('a launch that cannot open its compile releases the booking it took itself 
   assert.ok(!String(stopped.reason).includes('参数不变），它从状态接着做'), 'the next step is not to start again unchanged: the booking it names is released');
   assert.deepEqual(shape(world.commands), ['pipeline.ts position', 'open-compile.ts', 'pipeline.ts stop']);
   const settle = world.commands[2]!;
-  assert.ok(settle.includes('--end not_opened') && settle.includes("--booking '" + BOOKING + "' --booking-acquired yes"), settle);
+  assert.ok(settle.includes('--end not_opened') && settle.includes('--booking ' + quote(BOOKING) + ' --booking-acquired yes'), settle);
   assert.ok(!settle.includes('--release-booking'), 'only a booking this launch took is released, whatever else was said');
 
   // A booking the member brought stays: nothing is asked of the Hub, and the stop says what it said before.
@@ -583,8 +678,8 @@ test('a delivery that cannot be made again because the pack was upgraded stops w
 });
 
 // What the member approves when the workflow starts (meta.commands and meta.tools of Circle 1.19.0): the commands the script runs and those its subagents run, and the file tools the
-// subagents work with. The card shows the form of a command with secrets as `%NAME%`, and the lines of a heredoc are commands of their own to the rule that matches them
-// (testing/circle-approval.ts). Nothing is declared that no command or role needs, and nothing that runs is left out.
+// subagents work with. The card shows the form of a command with secrets as `%NAME%`, and the lines of a heredoc or the echo forms of the Windows stdin pipe are commands of their own to the rule that matches them
+// (testing/circle-approval.ts). Nothing is declared that no command or role needs, and nothing that runs is left out. The Windows world proves the stdin echo forms on every host.
 test('meta declares exactly the commands and tools the flow and its subagents run, so that a member who approves the workflow once is not asked call by call', async () => {
   const literal = SOURCE.slice('export const meta = '.length, SOURCE.indexOf('\n}\n') + 2);
   const { commands, tools } = new Function('return ' + literal)() as { commands: string[]; tools: string[] };
@@ -601,13 +696,16 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
   };
   const declared = COMMANDS_DECL.commands.map(render);
   // The commands of the subagents: those the task file of each role gives them, as the code that writes it says them.
-  const asked = SUBAGENT_ROLES.filter((role) => role.tools.includes('execute')).flatMap((role) => [...renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: SKILL, scopeText: '范围', frozenRunDir: 'plan-run' }).matchAll(/`(node '[^`]+)`/g)].map((found) => found[1]!));
+  const asked = SUBAGENT_ROLES.filter((role) => role.tools.includes('execute')).flatMap((role) => [...renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: SKILL, scopeText: '范围', frozenRunDir: 'plan-run' }).matchAll(/`(node ["'][^`]+)`/g)].map((found) => found[1]!));
   assert.deepEqual(asked.map((command) => /\/tools\/([a-z-]+\.ts)/.exec(command)![1]).sort(), ['check-plan.ts', 'check-plan.ts', 'check-record.ts', 'cmd-lookup.ts', 'cmd-lookup.ts', 'contract-lookup.ts'], 'the four checks and look-ups the task files of the three roles give');
-  const samples = [...world.commands, ...declared, ...asked];
+  const windowsWorld = await makeWorld(failFirstTwo);
+  assert.equal((await windowsWorld.run(startArgs({ skill: 'C:\\synthetic skills\\case-compile' }))).status, 'done');
+  const samples = [...world.commands, ...windowsWorld.commands, ...declared, ...asked];
   for (const command of samples) assert.ok(commandApproved(command, commands), command);
+  const segments = samples.flatMap((command) => commandSegments(command) ?? []);
   for (const [n, pattern] of commands.entries()) {
     const others = commands.filter((_, other) => other !== n);
-    assert.ok(samples.some((command) => !commandApproved(command, others)), `nothing the flow or its subagents run needs ${pattern}`);
+    assert.ok(segments.some((command) => !commandApproved(command, others)), `nothing the flow or its subagents run needs ${pattern}`);
   }
   // Nothing else is covered, and a command with another command after it is not covered by what the first one is.
   for (const command of ['rm -rf out', "node '/x/tools/unknown.ts' a", "node '/x/tools/pipeline.ts' evil --state s", "node -e 'process.exit()'", 'curl http://192.0.2.1/', "node '/x/tools/check-plan.ts' --brief b", declared[0] + '; rm -rf out', declared[0] + ' && curl http://192.0.2.1/', "node '/x/tools/pipeline.ts' position --state s | tee out"]) assert.ok(!commandApproved(command, commands), command);

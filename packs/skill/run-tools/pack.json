@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "run-tools",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "kind": "skill",
   "title": "运行工具",
   "description": "客户端本地工具围绕 Hub 运行要做的事：取运行导出、分文件提交。工作流内嵌使用，不判断内容",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/modules/hub-client/index.ts",
-      "sha256": "bcc0a10bd3012c2f73981dc6a385b09bbb2e12d216d079df024aec4de8e75c86",
-      "size": 37246
+      "sha256": "251d59ff37039f5a3fce71a2c873b0bd644cde433cfe86aa3fcaa438877c7c1b",
+      "size": 37242
     },
     {
       "path": "functions/modules/hub-client/vocabulary.ts",
