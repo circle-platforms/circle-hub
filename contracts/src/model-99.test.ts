@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { MODEL_VERSION } from '../generated/protocol.ts';
 import { TokenIssuanceBody } from './tokens.ts';
-import { StartRunOutput } from './tools.ts';
+import { SERVER_INSTRUCTIONS, StartRunOutput } from './tools.ts';
 
 // Model 99 holds two rulings of the owner of 2026-12-02: decision 212 retires invitation codes (R01 R[12]), and decision 213
 // lets a start_run answer hand the model a short-lived token of the caller (R01 R[16]).
@@ -43,4 +43,15 @@ test('the start_run answer may carry client_token, only beside a started run, an
   const field = published.outputSchema.properties.client_token;
   assert.deepEqual(Object.keys(field.properties ?? {}).sort(), ['expires_at', 'token']);
   assert.deepEqual([...(field.required ?? [])].sort(), ['expires_at', 'token']);
+});
+
+test('the paragraph of the server instructions on the client token starts within the first 1,500 characters, whole, where a client that shows 2,000 of them shows it', () => {
+  const at = SERVER_INSTRUCTIONS.indexOf('Local tools: ');
+  assert.ok(at >= 0, 'the instructions have the paragraph');
+  assert.ok(at < 1500, 'it starts at ' + at);
+  const paragraph = SERVER_INSTRUCTIONS.slice(at).split('\n')[0]!;
+  assert.ok(at + paragraph.length <= 2000, 'it ends at ' + (at + paragraph.length));
+  for (const word of ['client_token', '%HUB_TOKEN%', '%HUB_URL%', '/local-tools/<pack>@<version>/<path>', 'sha256']) assert.ok(paragraph.includes(word), word);
+  assert.ok(SERVER_INSTRUCTIONS.startsWith('This server verifies results'), 'the flow still comes first');
+  assert.ok(SERVER_INSTRUCTIONS.trimEnd().endsWith('mark your own commentary as model relay.'), 'and the rules last');
 });
