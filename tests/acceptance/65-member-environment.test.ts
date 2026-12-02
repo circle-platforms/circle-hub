@@ -15,9 +15,20 @@
 //     possible yet, what is missing and who can supply it;
 //   - a member cannot make an administrator's environment his by registering its name (its executor given to others, given to nobody, or
 //     taken back from everybody), nor another member's; the member who registered his own environment registers it again (an updated
-//     inventory) and it stays his, bound once.
+//     inventory) and it stays his, bound once;
+//   - where no administrator registered a program but the Hub holds an installation kit, the member is given one command, the jump host
+//     fetches the kit from the Hub by the code in it (played here with HTTP requests, no shell is run), and the receipt of the installation
+//     makes the Hub read the certificate of the program at that address, call it with the key it made, register it and bind the
+//     environment: taking the environment is then a booking run, as for an environment with a program an administrator registered.
 // Synthetic names and addresses only; no device is read or written.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { X509Certificate, createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -362,4 +373,147 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.deepEqual((await hub().leases.registrations('bed/' + REBOUND_ENVIRONMENT + '/')).map((row) => row.owner), [maker.user.id], 'the name is his again');
     assert.equal((await bound()).length, 1, 'and still one executor');
   });
+
+  // ---------------------------------------------------------------- the member installs the program himself
+
+  /** A self-signed certificate that names 127.0.0.1, as the program an installation starts presents; PEM, key and DER. */
+  async function programCertificate(directory: string): Promise<{ cert: string; key: string; der: Buffer }> {
+    await writeFile(join(directory, 'cert.conf'), '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=synthetic-program\n[ext]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n');
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '1', '-config', join(directory, 'cert.conf'), '-keyout', join(directory, 'key.pem'), '-out', join(directory, 'cert.pem')], { stdio: 'ignore' });
+    const cert = await readFile(join(directory, 'cert.pem'), 'utf8');
+    return { cert, key: await readFile(join(directory, 'key.pem'), 'utf8'), der: new X509Certificate(cert).raw };
+  }
+  const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+  test('where no administrator registered a program but the Hub holds a kit, the member installs one on his jump host and hands in the receipt: the Hub registers the program, binds the environment, and taking it is a booking run', async (t) => {
+    const KIT_ENVIRONMENT = 'bed-kit';
+    const registry = hub().hub.dispatch!.registry;
+    const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-program-kit-'));
+    const kits = join(hub().records.dataDir, 'program-kits');
+    t.after(async () => {
+      await rm(scratch, { recursive: true, force: true });
+      // The kit is this scenario's: the Hub of the other scenarios holds none.
+      await rm(kits, { recursive: true, force: true });
+    });
+
+    // What an administrator does once: places a kit under the data root of the Hub. Its files are what the jump host fetches; its executor is
+    // the definition every program installed from it is registered with (here the one of the stand-in the other scenarios use).
+    const script = '#!/bin/bash\n# Synthetic: the scenario plays what a jump host does with the files and runs no shell.\nexit 0\n';
+    const payload = 'synthetic program files';
+    const { id: _id, credential: _credential, endpoint: _endpoint, ca: _ca, ...definition } = (await registry.readSource(program))!.source;
+    await mkdir(join(kits, 'synthetic-kit'), { recursive: true });
+    await writeFile(join(kits, 'synthetic-kit', 'install.sh'), script);
+    await writeFile(join(kits, 'synthetic-kit', 'program.bin'), payload);
+    await writeFile(join(kits, 'synthetic-kit', 'kit.json'), JSON.stringify({
+      schema: 'program-kit@1',
+      id: 'synthetic-kit',
+      title: '合成验证程序',
+      script: 'install.sh',
+      files: [{ name: 'install.sh', sha256: sha256(script), size: Buffer.byteLength(script) }, { name: 'program.bin', sha256: sha256(payload), size: Buffer.byteLength(payload) }],
+      executor: definition,
+    }));
+
+    // The member registers the environment on a jump host that is this machine, naming an address no program answers to.
+    const mine = await door(maker);
+    const placeholder = 'https://127.0.0.1:9/mcp';
+    const written = { ...inventory(KIT_ENVIRONMENT, placeholder), jump_host: '127.0.0.1' };
+    const registered = await mine.call('bed/register', { inventory: written });
+    assert.equal(registered.isError, false, registered.text);
+    assert.equal(registered.data.on_device_verification.bound, false);
+    const command: string = registered.data.on_device_verification.install.command;
+    assert.match(command, new RegExp(`^curl -fsS '${hub().url.replaceAll('.', '\\.')}/program-kits/[A-Za-z0-9_-]{43}/bootstrap\\.sh' \\| bash$`), 'the one command: the Hub the member reached, and the code the Hub made for this environment');
+    assert.match(registered.text, /bed\/program/);
+    assert.ok(registered.text.includes(command));
+    assert.equal((await executorsOf(KIT_ENVIRONMENT)).length, 0, 'nothing is registered before the program answers');
+    const key = (await hub().records.variables.readSecrets([{ name: 'PROGRAM_KEY_BED_KIT' }]))[0]!.value;
+
+    // The jump host: fetches the script by that address with no token, then each file the script names, and checks each against its digest.
+    const script_url = /^curl -fsS '([^']+)' \| bash$/.exec(command)![1]!;
+    const base = script_url.slice(0, -'/bootstrap.sh'.length);
+    const fetchedScript = await fetch(script_url);
+    assert.equal(fetchedScript.status, 200);
+    const text = await fetchedScript.text();
+    const named = [...text.matchAll(/^fetch '([^']+)' '([0-9a-f]{64})'$/gm)].map((one) => ({ name: one[1]!, sha256: one[2]! }));
+    assert.deepEqual(named.map((one) => one.name), ['install.sh', 'program.bin']);
+    for (const file of named) {
+      const response = await fetch(`${base}/files/${file.name}`);
+      assert.equal(response.status, 200, file.name);
+      assert.equal(sha256(new Uint8Array(await response.arrayBuffer())), file.sha256, file.name);
+    }
+    assert.equal((await fetch(`${base}/files/kit.json`)).status, 404, 'the manifest is not among what is served');
+    const facts = Object.fromEntries([...text.matchAll(/^export (PROGRAM_[A-Z0-9_]+)='(.*)'$/gm)].map((one) => [one[1]!, one[2]!]));
+    assert.deepEqual(Object.keys(facts).sort(), ['PROGRAM_DEVICES', 'PROGRAM_ENVIRONMENT', 'PROGRAM_HOST', 'PROGRAM_KEY_SHA256']);
+    assert.equal(facts.PROGRAM_ENVIRONMENT, KIT_ENVIRONMENT);
+    assert.equal(facts.PROGRAM_HOST, '127.0.0.1');
+    assert.deepEqual((JSON.parse(facts.PROGRAM_DEVICES!) as Array<{ name: string }>).map((device) => device.name), MANIFEST_DOC.beds[0]!.devices.map((device) => device.name));
+    assert.equal(facts.PROGRAM_KEY_SHA256, sha256(key), 'the jump host holds the digest of the key');
+    assert.ok(!text.includes(key), 'and never the key');
+
+    // What the installation starts: a program that answers to the key whose digest it was given, behind the certificate it made.
+    const material = await programCertificate(scratch);
+    const called: Array<{ authorization: string | undefined; body: string }> = [];
+    const stand = createServer({ key: material.key, cert: material.cert }, (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const presented = /^Bearer (\S+)$/.exec(request.headers.authorization ?? '')?.[1];
+        called.push({ authorization: request.headers.authorization, body: Buffer.concat(chunks).toString('utf8') });
+        response.writeHead(presented !== undefined && sha256(presented) === facts.PROGRAM_KEY_SHA256 ? 200 : 401, { 'content-type': 'application/json' }).end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => stand.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise<void>((resolve) => { stand.closeAllConnections(); stand.close(() => resolve()); }));
+    const endpoint = `https://127.0.0.1:${(stand.address() as AddressInfo).port}/mcp`;
+
+    // The member hands in the last line of the installation.
+    const receipt = `RECEIPT ${JSON.stringify({ ok: true, endpoint, certificate_sha256: sha256(material.der) })}`;
+    const handed = await mine.call('bed/program', { bed_id: KIT_ENVIRONMENT, receipt });
+    assert.equal(handed.isError, false, handed.text);
+    assert.equal(handed.data.on_device_verification.bound, true, handed.text);
+    assert.match(handed.text, /已由 Hub 核对并登记，环境已绑定它，上机验证可以做了/);
+    // The Hub called the program once, with the key it made, and the program knew it.
+    assert.equal(called.length, 1);
+    assert.equal(called[0]!.authorization, `Bearer ${key}`);
+    assert.equal((JSON.parse(called[0]!.body) as { method: string }).method, 'ping');
+    // The program is registered as one: disabled, without devices, at that address, trusting that certificate, under the key the Hub made.
+    const installed = (await registry.sources(hub().admin.principal)).filter((entry) => entry.source.target === 'program-' + KIT_ENVIRONMENT);
+    assert.equal(installed.length, 1);
+    assert.deepEqual([installed[0]!.source.enabled, installed[0]!.source.resources], [false, []]);
+    assert.equal(installed[0]!.source.endpoint, endpoint);
+    assert.deepEqual(new X509Certificate(installed[0]!.source.ca).raw, material.der);
+    assert.equal(installed[0]!.source.credential, '${secret:PROGRAM_KEY_BED_KIT}');
+    assert.equal(installed[0]!.source.precheck_context.installed_kit, 'synthetic-kit');
+    // The environment is bound to it, the executor is his, and nothing of the key is in what the Hub keeps of the executor.
+    const [executor, ...others] = await executorsOf(KIT_ENVIRONMENT);
+    assert.deepEqual(others, [], 'one executor for the environment');
+    assert.equal(executor!.source.enabled, true);
+    assert.equal(executor!.source.precheck_context.bound_program, installed[0]!.id);
+    assert.equal(executor!.source.endpoint, endpoint);
+    assert.deepEqual(executor!.source.resources, MANIFEST_DOC.beds[0]!.devices.map((device) => `bed/${KIT_ENVIRONMENT}/${device.name}`));
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', maker.user.id, executor!.id), true);
+    assert.ok(!JSON.stringify(executor!.source).includes(key));
+    // Nobody but the owner hands in a receipt for it.
+    const refused = await (await door(colleague)).call('bed/program', { bed_id: KIT_ENVIRONMENT, receipt });
+    assert.equal(refused.data.code, 'permission_denied', refused.text);
+    assert.equal(called.length, 1, 'the program was not called again');
+
+    // Taking it is what it is for an environment with a program an administrator registered: a booking run of the member.
+    const taken = await mine.call('bed/acquire', { bed_id: KIT_ENVIRONMENT });
+    assert.equal(taken.isError, false, taken.text);
+    const run = await runRecord(String(taken.data.booking_id));
+    assert.equal(run.runner, maker.user.id);
+    assert.match(run.pack, /^test-bed@/);
+    assert.equal((await mine.call('bed/release', { bed_id: KIT_ENVIRONMENT })).isError, false);
+
+    // The environment registered again, with the address he wrote the first time: bound again, no second installation, no second executor.
+    const calledBefore = called.length;
+    const again = await mine.call('bed/register', { inventory: written });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(again.data.on_device_verification.bound, true, again.text);
+    assert.equal(again.data.on_device_verification.install, undefined, 'no command: the program is installed');
+    assert.deepEqual((await executorsOf(KIT_ENVIRONMENT)).map((entry) => entry.id), [executor!.id]);
+    assert.equal(called.length, calledBefore, 'binding again does not call the program');
+    assert.ok(called.every((call) => call.authorization === `Bearer ${key}`), 'whatever the Hub sent the program, it sent with the one key it made for it, which the executor takes from the vault');
+  });
+
 });
