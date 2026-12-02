@@ -67,7 +67,7 @@ const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
 const saidBy = (error) => String(error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : error).split('\n')[0].trim()
 // The subagent types of this flow are `<skill>:<agent>`: the skill before the colon is what a Circle must have installed.
 const missingAgent = (type, label, said) => failure(WORD.missing, '这台 Circle 派不出子代理 ' + type + '（' + label + '）：' + clip(said, 200), '这个子代理由技能 ' + String(type).split(':')[0] + ' 提供：Hub 上安装这个技能以后（发布依赖它的工作流时 Hub 会一并安装），Circle 连上 Hub 会自己把它装到本机；装好后' + again)
-const windowsPath = (value) => typeof value === 'string' && (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\'))
+const windowsPath = (value) => typeof value === 'string' && (/^[A-Za-z]:[\\/]/.test(value) || value.includes('\\'))
 const windows = () => windowsPath(ctx.skill)
 const normalizePath = (value) => windowsPath(value) ? value.replaceAll('\\', '/').replace(/\/+$/, '') : value.replace(/\/+$/, '')
 const q = (v) => windows() ? '"' + String(v) + '"' : "'" + String(v) + "'"

@@ -8,7 +8,7 @@ import { labelOf } from '../functions/generated/vocabulary.ts';
 import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
-import { commandApproved } from '../testing/circle-approval.ts';
+import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
 
@@ -701,9 +701,10 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
   assert.equal((await windowsWorld.run(startArgs({ skill: SKILL.replaceAll('/', '\\') }))).status, 'done');
   const samples = [...world.commands, ...windowsWorld.commands, ...declared, ...asked];
   for (const command of samples) assert.ok(commandApproved(command, commands), command);
+  const segments = samples.flatMap((command) => commandSegments(command) ?? []);
   for (const [n, pattern] of commands.entries()) {
     const others = commands.filter((_, other) => other !== n);
-    assert.ok(samples.some((command) => !commandApproved(command, others)), `nothing the flow or its subagents run needs ${pattern}`);
+    assert.ok(segments.some((command) => !commandApproved(command, others)), `nothing the flow or its subagents run needs ${pattern}`);
   }
   // Nothing else is covered, and a command with another command after it is not covered by what the first one is.
   for (const command of ['rm -rf out', "node '/x/tools/unknown.ts' a", "node '/x/tools/pipeline.ts' evil --state s", "node -e 'process.exit()'", 'curl http://192.0.2.1/', "node '/x/tools/check-plan.ts' --brief b", declared[0] + '; rm -rf out', declared[0] + ' && curl http://192.0.2.1/', "node '/x/tools/pipeline.ts' position --state s | tee out"]) assert.ok(!commandApproved(command, commands), command);

@@ -34,11 +34,14 @@ function segments(tokens: readonly string[]): string[][] {
 const matches = (pattern: string, value: string): boolean => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`).test(value);
 const covering = (pattern: string): string[] => (pattern.trim().endsWith(':*') ? [pattern.trim().slice(0, -2), `${pattern.trim().slice(0, -2)} *`] : [pattern.trim()]);
 
+export function commandSegments(command: string): string[] | null {
+  const tokens = words(command);
+  return tokens === null ? null : segments(tokens).map((part) => part.join(' '));
+}
+
 /** Whether a workflow whose meta.commands are `patterns` runs `command` without asking: every segment of it matches one of them. */
 export function commandApproved(command: string, patterns: readonly string[]): boolean {
   const all = patterns.flatMap(covering);
-  const tokens = words(command);
-  if (tokens === null) return false;
-  const parts = segments(tokens);
-  return parts.length > 0 && parts.every((part) => all.some((pattern) => matches(pattern, part.join(' '))));
+  const parts = commandSegments(command);
+  return parts !== null && parts.length > 0 && parts.every((part) => all.some((pattern) => matches(pattern, part)));
 }

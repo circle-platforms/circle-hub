@@ -154,8 +154,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "25f39967cacd9e264f260fd36054f4489d73792863fec6715cc8002c38ba141c",
-      "size": 77732
+      "sha256": "2463092335728f30f89774e8d24cb3aa213b509c4739b2f66df542860c9510c2",
+      "size": 77794
     },
     {
       "path": "functions/bed.ts",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "cb08e58175bdfe13cee55deee25e7609067898ebc4453dd83823ce91e3746a8d",
-      "size": 52328
+      "sha256": "15d8b9d0555c82f25db7e60b91fa494eaf9d53a6cd6dc99dc30f3faac8a5e5df",
+      "size": 52324
     }
   ]
 }
