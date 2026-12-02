@@ -100,6 +100,8 @@ Model 98 (decision 206, the owner's rulings of 2026-11-29 and 2026-11-30) rewrit
 
 Model 99 (decision 212, the owner's ruling of 2026-12-02) rewrites `R01 R[12]` and adds `R01.changes99`: invitation codes are retired. The account of a standard authorization is the one signed in to the console, and the Hub issues, checks and takes no invitation code. `token-issuance@1` and the `token_action` axis are unchanged, so the invitation records written before (`issue`, `use`) are read as written; nothing writes new ones. No protocol code, record kind, vocabulary axis or MCP tool changes: `protocol-codes.ts` changes by `MODEL_VERSION` only.
 
+Model 99 also adds `R01 R[16]` (decision 213, the owner's ruling of 2026-12-02): a start_run answer hands the model a short-lived token of the caller (`client_token` in `StartRunOutput`, with `token` and `expires_at`), his rights and no more, for twelve hours, so that a client which does not expand `%HUB_TOKEN%` for a command can run a pack's local tools and fetch them from `/local-tools`. A call made with such a token gets none, the same caller gets the same token while more than two hours of it are left, and its value goes into no record, log or run record. `client_token` is an optional output member, allowed only beside a started run; no input, record kind, vocabulary axis or protocol code changes. `MODEL_VERSION` advances to `99`.
+
 ## Editing `contracts/codes.json`
 
 One entry per core interpreter result: `{ "code": "core.<interpreter>.<name>", "interpreter": "<interpreter>", "when": "…", "fix": "…" }`.

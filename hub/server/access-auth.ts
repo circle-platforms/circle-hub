@@ -56,7 +56,7 @@ export const CONSOLE_SESSION_REFUSED = formatCallError(
 );
 
 export type AccessAuthResult =
-  | { ok: true; principal: Principal; token_id: string | null; client_id: string | null; scope: readonly TokenScope[] }
+  | { ok: true; principal: Principal; token_id: string | null; client_id: string | null; scope: readonly TokenScope[]; model?: boolean }
   | { ok: false; reason: 'unauthenticated' | 'console_session' };
 
 export async function authenticateAccessOnly(principals: Principals, authorization: string | null | undefined): Promise<AccessAuthResult> {
@@ -69,6 +69,7 @@ export async function authenticateAccessOnly(principals: Principals, authorizati
         token_id: access.token_id,
         client_id: access.client_id,
         scope: access.scope ?? [],
+        ...(access.model === true ? { model: true } : {}),
       };
     }
     if (typeof authorization === 'string' && authorization.length > 0) {

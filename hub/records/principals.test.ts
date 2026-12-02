@@ -8,6 +8,7 @@ import type { TestRecordsKit } from '../testing/records.ts';
 import type { Principal } from './api.ts';
 import { sha256Hex } from './digest.ts';
 import { AccessError, ConflictError } from './errors.ts';
+import { MODEL_TOKEN_LABEL } from './principals.ts';
 
 let postgres: TemporaryPostgres;
 before(async () => {
@@ -149,4 +150,25 @@ test('names are validated and unique; lookups never throw on bad input', async (
   assert.deepEqual(await kit.principals.tokens('bad'), []);
   assert.equal(await kit.principals.revokeToken(admin, 'tok_bad'), false);
   await assert.rejects(kit.principals.createUser({ id: 'usr_00000000000000000000000000', name: 'ghost', role: 'admin' }, 'x'), AccessError);
+});
+
+test('the token handed to the model is the caller\'s own, labelled, ends after twelve hours and is known as such when it comes back (R01 R[16])', async (t) => {
+  let clock = Date.parse('2026-12-02T08:00:00.000Z');
+  const kit = await openTestRecords({ postgres, now: () => new Date(clock) });
+  t.after(() => kit.close());
+  const { user: adminUser } = await kit.principals.bootstrapAdmin('管理员');
+  const member = await kit.principals.createUser(asPrincipal(adminUser), '成员');
+  const own = await kit.principals.issueToken(asPrincipal(member), member.id);
+  const handed = await kit.principals.issueModelToken!(asPrincipal(member), null);
+  assert.equal(handed.user, member.id);
+  assert.equal(handed.label, MODEL_TOKEN_LABEL);
+  assert.equal(handed.expires_at, '2026-12-02T20:00:00.000Z');
+  assert.equal(JSON.stringify(await rows(kit, 'SELECT * FROM tokens')).includes(handed.token), false);
+  assert.equal((await kit.principals.authenticateAccessToken!(`Bearer ${handed.token}`))?.model, true);
+  assert.equal((await kit.principals.authenticateAccessToken!(`Bearer ${own.token}`))?.model, false);
+  assert.deepEqual((await kit.principals.tokens(member.id)).map((info) => info.label).sort(), ['', MODEL_TOKEN_LABEL].sort());
+  clock = Date.parse('2026-12-02T20:00:00.000Z');
+  assert.equal(await kit.principals.authenticate(`Bearer ${handed.token}`), null);
+  assert.deepEqual(await kit.principals.authenticate(`Bearer ${own.token}`), asPrincipal(member));
+  await assert.rejects(kit.principals.issueModelToken!(asPrincipal(member), 'cli_' + '0'.repeat(26)), ConflictError);
 });

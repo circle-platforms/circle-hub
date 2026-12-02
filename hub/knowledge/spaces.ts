@@ -1298,7 +1298,7 @@ export class KnowledgeSpaces {
       if (!page)
         return null;
       const alias = (path: string) => mount.path + (path === '/' ? '' : path);
-      return { ...page, next: page.next ? Buffer.from(JSON.stringify({ mount: binding, cursor: page.next })).toString('base64url') : null, nodes: page.nodes.map(node => ({ ...node, path: alias(node.path), reference: refOf(query.root, alias(node.path)), children: node.children.map(child => ({ ...child, path: alias(child.path) })), entries: node.entries.map(entry => ({ ...entry, reference: refOf(query.root, alias(node.path), entry.entry) })) })) };
+      return { ...page, next: page.next ? Buffer.from(JSON.stringify({ mount: binding, cursor: page.next })).toString('base64url') : null, nodes: page.nodes.map(node => ({ ...node, path: alias(node.path), reference: refOf(query.root, alias(node.path)), children: node.children.map(child => ({ ...child, path: alias(child.path) })), entries: node.entries.map(entry => ({ ...entry, reference: refOf(query.root, alias(node.path), entry.entry) })), ...(node.backlinks ? { backlinks: { ...node.backlinks, entries: node.backlinks.entries.map(linked => ({ ...linked, path: alias(linked.path), reference: refOf(query.root, alias(linked.path), linked.reference.slice(linked.reference.lastIndexOf('@') + 1)) })) } } : {}) })) };
     }
     const paths = query.paths.map(pathCheck);
     if (!Number.isInteger(query.depth) || query.depth < 0 || query.depth > 6 || paths.length > 256)

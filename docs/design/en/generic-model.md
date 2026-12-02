@@ -39,7 +39,7 @@ The Hub is a standard MCP server (D06): a local Circle, a bot and other clients 
 | Teaching and verification | T01–T04 | task pack, publish record and publish check, boundary validation, reference resolution ("resolve, don't restrict") |
 | Knowledge | K01–K06 | knowledge tree, knowledge entry, three writer layers, placement proposed by the bot (Jev) and verified by the Hub, pinned fetch and content-hash cache, a member's own knowledge base |
 | Integration and protocol | D01–D07 | integration specification, target premises, effect class and write declaration, effect safety mechanisms, call contract and uniform response, MCP tool surface, executor resource |
-| People and permissions | R01–R03 | permission role (user, administrator), visibility, bot |
+| People and permissions | R01–R03 | permission role (user, administrator), the short-lived token handed to the model, visibility, bot |
 
 The ten steps are node types, not a fixed order (P11).
 

@@ -360,7 +360,7 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
     // A tool call may name the client's trace in `_meta` too; a valid header stays first.
     const declared = headerTrace === null ? metaTraceContext(parsed) : null;
     if (declared !== null) updateTrace({ traceId: declared.traceId, parentSpanId: declared.parentSpanId });
-    await answer(request, response, options, principal, declared?.traceId ?? traceId, sessionId, parsed, started, tokenId);
+    await answer(request, response, options, principal, declared?.traceId ?? traceId, sessionId, parsed, started, tokenId, tokenId === null ? null : { client: access.client_id, model: access.model === true });
   } finally {
     hold.release();
   }
@@ -377,6 +377,7 @@ async function answer(
   parsed: unknown,
   started: number,
   tokenId: string | null = null,
+  holder: { client: string | null; model: boolean } | null = null,
 ): Promise<void> {
   const { deps } = options;
   const own = isRequest(parsed) ? { key: idKey(parsed.id), state: stateOf(parsed, started) } : null;
@@ -466,7 +467,7 @@ async function answer(
     }
     const declared = deps.records.callLog.declaredClient;
     const client = declared ? () => declared.call(deps.records.callLog, principal.id, session, tokenId) : undefined;
-    const call: ToolCall = { principal, state, context: { traceId, sessionId, signal: AbortSignal.any([extra.signal, disconnected.signal, cancelled.signal]), adminNote: noteOn(state), ...(options.traces ? { traces: options.traces } : {}), ...(client ? { client } : {}) } };
+    const call: ToolCall = { principal, state, context: { traceId, sessionId, signal: AbortSignal.any([extra.signal, disconnected.signal, cancelled.signal]), adminNote: noteOn(state), ...(options.traces ? { traces: options.traces } : {}), ...(client ? { client } : {}), ...(tokenId !== null && holder !== null ? { token: { id: tokenId, ...holder } } : {}) } };
     // The arguments as received (the server's own parse), not the SDK's validated copy: its record schema drops members
     // such as `__proto__`, and submit_result must reach the runs service exactly as sent (W07).
     const args = isPlainObject(state.args) ? state.args : message.params.arguments;
