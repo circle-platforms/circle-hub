@@ -244,7 +244,7 @@ test('the guide says where the automation environment component is and what it o
   assert.match(skill, /重新连接 Hub，不要编地址/);
   // The tools it has: every one of them, the count, and no other bed/ tool.
   const tools: string[] = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name);
-  assert.equal(tools.length, 13);
+  assert.equal(tools.length, 14);
   assert.match(section, new RegExp('现有 ' + tools.length + ' 个工具'), 'the number of tools is the number the code has');
   for (const name of tools) assert.ok(section.includes('`' + name + '`'), name + ' is described in the section');
   const named = new Set([...(guide + setup + skill).matchAll(/\bbed\/[a-z_]+/g)].map((found) => found[0]));

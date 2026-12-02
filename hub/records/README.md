@@ -607,6 +607,10 @@ repair, previews, admin and user views, tamper detection; cluster cleanup on SIG
   (`origin.generated.generator`) and **pointer components** (`MoveInput.component`) are checked as contracts `Versioned`
   instead of `^[a-z][a-z0-9_.-]*@[0-9]+$`, so a leading-zero major (`name@01`, `name@00`) that was accepted before is now
   a `TypeError` (contracts refuses it so that `x@01` and `x@1` cannot both exist; see Needs, connectors).
+- **The inputs of a generated origin are bounded, and the bound has a name (2026-12-02).** `origin.generated.inputs` names at most
+  `MAX_GENERATED_INPUTS` (200) references of at most 600 characters each; more is a `TypeError`, as before. The number is
+  exported so that a caller that makes an artifact from more than that names them through artifacts that list them (the
+  checkpoint of a knowledge sync does: `hub/knowledge/sync-checkpoint.ts`).
 - **Changes of the review of the follow-ups (2026-10-22)**, nothing renamed or removed. Added: the optional `record`
   option of `Artifacts.source()` and `text()` (a read pinned to one record). Changed behaviour: another person's upload
   or record no longer outranks the Hub's records or the reader's own (decision 6); `acceptFindings` refuses a truncated
