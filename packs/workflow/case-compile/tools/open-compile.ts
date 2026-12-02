@@ -25,6 +25,14 @@ export class OpenDecision extends Error {
   readonly payload: { schema: 'open-compile-decision@1'; decision: 'booking' | 'product'; question: string; options: DecisionOption[]; pass_back: string };
   constructor(decision: 'booking' | 'product', question: string, options: DecisionOption[], pass_back: string) { super(question); this.payload = { schema: 'open-compile-decision@1', decision, question, options, pass_back }; }
 }
+/** The tool waited as long as its budget allows and the Hub is still reading the manuals and the command tree of the build: nothing was opened or written, and the reading goes on there, so the same command asked again joins it. */
+export class OpenWait extends NotReady {
+  readonly payload: { schema: 'open-compile-wait@1'; waiting_for: 'version_knowledge'; waited_seconds: number; said: string };
+  constructor(waitedSeconds: number, said: string) {
+    super(`Hub 还在读取这个构建的资料（手册、命令树），这次等了 ${waitedSeconds} 秒还没有读完；${said}`, SYSEXITS.EX_TEMPFAIL);
+    this.payload = { schema: 'open-compile-wait@1', waiting_for: 'version_knowledge', waited_seconds: waitedSeconds, said };
+  }
+}
 export interface ToolAnswer { failed: boolean; text: string; envelope: Record<string, unknown> | null }
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
@@ -341,9 +349,50 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }
-export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun?: ReadRun): Promise<Opened> {
+// What the tool says to stderr each time it asks the Hub again. Circle puts stderr and stdout into one output, so the flow leaves the lines that begin with it out of what it reads.
+const WAIT_NOTE = '等待：';
+/** The Hub's answer that it is still reading the manuals and the command tree of the build from the source systems: start_run's SOURCE_RETRYABLE at the build, the version line or the product line. Structure only, never the words. */
+const READING_PATHS: ReadonlySet<string> = new Set(['/build', '/version', '/product']);
+export function versionBeingRead(answer: ToolAnswer): boolean {
+  const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors : [];
+  return answer.failed && errors.some((error) => isRecord(error) && error.code === 'SOURCE_RETRYABLE' && typeof error.path === 'string' && READING_PATHS.has(error.path));
+}
+/** How the tool waits for the Hub to read a build; each member can be given, so that a test runs without a real clock or sleep. */
+export interface WaitOptions {
+  /** Milliseconds between two asks; 30 s. */
+  everyMs?: number;
+  /** Milliseconds the tool waits in all, over both runs it opens; 420 s, which leaves the rest of the 600 s the flow gives one command to the calls the tool makes before and after. */
+  budgetMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Where the one line per ask goes; stderr. */
+  say?: (line: string) => void;
+}
+export type StartRun = (args: Record<string, unknown>) => Promise<ToolAnswer>;
+/**
+ * start_run for the two runs a compile opens, which waits while the Hub reads the manuals and the command tree of a build it has not read yet (minutes, the first time a compile is opened on a build).
+ * The Hub answers within a bounded time with the refusal versionBeingRead tells, the reading goes on there, and the same arguments asked again join it: they are asked again every `everyMs` until the
+ * answer is another one or the budget is used up. The budget is the tool's, counted from the first ask that was answered so, whichever of its two runs waits; an ask that waits opens and writes nothing.
+ */
+export function startRunWaiting(call: CallTool, wait: WaitOptions = {}): StartRun {
+  const { everyMs = 30_000, budgetMs = 420_000, now = Date.now, sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); }), say = (line: string) => { process.stderr.write(`${line}\n`); } } = wait;
+  let since: number | undefined;
+  return async (args) => {
+    for (;;) {
+      const asked = now(), answer = await call('start_run', args);
+      if (!versionBeingRead(answer)) return answer;
+      since ??= asked;
+      const waited = now() - since, seconds = Math.round(waited / 1000);
+      if (waited + everyMs > budgetMs) throw new OpenWait(seconds, refusalWords(answer));
+      say(`${WAIT_NOTE}Hub 正在读取资料（手册、命令树），已等 ${seconds} 秒`);
+      await sleep(everyMs);
+    }
+  };
+}
+export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
   const context = await resolveCompileContext(call, options, skillsRoot, plumb, jev, readRun);
   const { booking, build, version, documents, undecided } = context;
+  const startRun = startRunWaiting(call, wait);
   // Not known yet when the tool could not tell the line: the first run the Hub opens names it, and the later calls use that.
   let product = context.product;
   const top = () => compact({ product, build, version });
@@ -352,14 +401,14 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   let recomposeRun: Record<string, unknown>, recomposeRecord: string;
   if (options.reuse) { recomposeRun = { run: options.reuse.run }; recomposeRecord = options.reuse.record; }
   else {
-    const recompose = await call('start_run', { pack: 'recompose', ...top(), inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
+    const recompose = await startRun({ pack: 'recompose', ...top(), inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
     if (product === undefined && lineUnsettled(recompose)) throw productDecision(undecided ?? []);
     const opened = runOf(recompose);
     if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR);
     recomposeRun = opened; recomposeRecord = recompose.envelope.record;
     product ??= str(opened.product);
   }
-  const plan = await call('start_run', {
+  const plan = await startRun({
     pack: 'case-compile', ...top(), predecessor: booking,
     inputs: { subject: subjectInput(options.subject), contract: { external: documents.contract }, inventory: { external: documents.inventory }, profile: { external: documents.profile }, recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun.run } },
     parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}) },
@@ -407,10 +456,10 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
+export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : async () => null);
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse }) as OpenOptions;
-  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader);
+  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return { opened, record, judge };
@@ -624,7 +673,7 @@ export async function preflightAutomationEnvironment(
   };
 }
 
-export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun): Promise<number> {
+export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
   try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'booking-acquired': false, out: true, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false }, USAGE) as Record<string, string>; }
   catch (error) { process.stdout.write(`无法编译：开运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`); return SYSEXITS.EX_USAGE; }
@@ -634,12 +683,14 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const exclude = args.exclude ? args.exclude.split(',').map((v) => v.trim()).filter(Boolean) : undefined, reuse = args['recompose-run'] ? { run: args['recompose-run'], record: args['recompose-record']! } : undefined;
     validateOpenInput({ hub: args.hub!, plumbUrl: args.plumb, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse });
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
-    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse }, connect, skillsRoot, plumbStatus, readRun);
+    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse }, connect, skillsRoot, plumbStatus, readRun, wait);
     const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
     if (error instanceof OpenDecision) { process.stdout.write(`${formatCallError(new CallFailure('invalid_parameters', error.payload.question, error.payload.pass_back))}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
+    // The Hub is still reading: the first line is the one the flow reads and the payload is the last, as for a decision. Nothing was written to --out, so the same command can be run again.
+    if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
     const words = error instanceof NotReady ? error.message : `开运行工具出错：${error instanceof Error ? error.message : String(error)}`;
     process.stdout.write(`${error instanceof BookingRefusal ? formatCallError(error) : '无法编译：' + words}\n`);
     return error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);

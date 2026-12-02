@@ -62,7 +62,7 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
   assert.deepEqual([COMMANDS_DECL.schema, COMMANDS_DECL.workflow, COMMANDS_DECL.commands.length >= 16], ['workflow-commands@1', 'compile-flow', true]);
   const tool = (name: string) => readFileSync(new URL('../tools/' + name, import.meta.url), 'utf8');
-  for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', 'Plumb 判定服务没有就绪'], ['open-compile.ts', '问不到 Plumb 状态'], ['open-compile.ts', '就绪：']] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
+  for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', 'Plumb 判定服务没有就绪'], ['open-compile.ts', '问不到 Plumb 状态'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
 });
 
 test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {
@@ -663,6 +663,59 @@ test('a launch that cannot open its compile releases the booking it took itself 
   const paused = await going.run(startArgs());
   assert.equal(paused.status, 'stopped');
   assert.deepEqual([released, going.commands.some((command) => command.includes(' --end '))], [[], false]);
+});
+
+// The Hub reads the manuals and the command tree of a build it has not read yet, which takes minutes. The open tool waits for it within a budget of its own and, when that is not enough, answers that the Hub is still reading,
+// with nothing opened and nothing written. The flow runs the same command again, up to OPEN_WAITS runs in all, and keeps what this launch took for itself (the booking) while it does.
+const OPEN_WAITS = Number(/\bOPEN_WAITS = (\d+)/.exec(SOURCE)![1]);
+const READING_SAID = '缺少构建 Fixture_Build_A 的资料（手册、命令树）：Hub 自 2026-12-02T08:00:00.000Z 起在从来源系统读取，还没有读完；下一次重读时间 2026-12-02T08:05:00.000Z（位置 /build）；下一步：读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run';
+const STILL_READING_LINE = `暂时不可用：Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；${READING_SAID}`;
+// What the tool prints when it has waited its budget out: the line it said to stderr for each ask (Circle puts stderr and stdout into one output, so they come first), its own first line, and the payload as the last line.
+const STILL_READING = { code: SYSEXITS.EX_TEMPFAIL, output: ['等待：Hub 正在读取资料（手册、命令树），已等 45 秒', '等待：Hub 正在读取资料（手册、命令树），已等 120 秒', STILL_READING_LINE, JSON.stringify({ schema: 'open-compile-wait@1', waiting_for: 'version_knowledge', waited_seconds: 420, said: READING_SAID })].join('\n') };
+const opensOf = (commands: string[]) => commands.filter((command) => toolOf(command) === 'open-compile.ts');
+
+test('the Hub is still reading the manuals and the command tree of the build: the flow runs the open tool again, keeps the booking it took while it waits, and goes on when the tool opens the compile', async (t) => {
+  const hub = await bookingHub(t), { released } = hub;
+  const world = await makeWorld({ hubUrl: hub.url, openNotes: () => ['等待：Hub 正在读取资料（手册、命令树），已等 45 秒'], intercept: (tool, _argv, count) => (tool === 'open-compile.ts' && count <= 2 ? STILL_READING : undefined) });
+  const done = await world.run(startArgs());
+  assertMatchesWorkflowCommands(world.commands);
+  assert.equal(done.status, 'done');
+  const opens = opensOf(world.commands);
+  assert.equal(opens.length, 3);
+  assert.deepEqual([...new Set(opens)], [opens[0]], 'the same command each time');
+  assert.deepEqual(shape(world.commands).slice(0, 5), ['pipeline.ts position', 'open-compile.ts', 'open-compile.ts', 'open-compile.ts', 'pipeline.ts position']);
+  const waits = world.logs.filter((line) => line.startsWith('Hub 还在读取这个构建的资料（手册、命令树）'));
+  assert.equal(waits.length, 2, 'one line for each time the tool is run again');
+  assert.match(waits[0]!, /^Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；读取在 Hub 上继续，再开一次运行（第 2\/\d+ 次）$/);
+  assert.ok(world.logs.some((line) => line.startsWith('就绪：用例重组运行')), 'what the tool concluded is its first line, however many lines of waiting came before it');
+  assert.deepEqual([released, world.commands.some((command) => command.includes(' --end '))], [[], false], 'a tool that waits is no refusal: the booking this launch took is not released');
+
+  // The waits are used up: OPEN_WAITS runs in all, and then the stop that was always taken for a compile that could not be opened. The booking this launch took itself is released, once, and only then.
+  const stuck = await makeWorld({ hubUrl: hub.url, intercept: (tool) => (tool === 'open-compile.ts' ? STILL_READING : undefined) });
+  const stopped = await stuck.run(startArgs());
+  assertMatchesWorkflowCommands(stuck.commands);
+  assert.ok(OPEN_WAITS >= 2);
+  assert.deepEqual(shape(stuck.commands), ['pipeline.ts position', ...Array.from({ length: OPEN_WAITS }, () => 'open-compile.ts'), 'pipeline.ts stop']);
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
+  assert.equal(stopped.reason, STILL_READING_LINE + '。测试环境的预订已释放。处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变。');
+  assert.deepEqual(released, [BOOKING]);
+  assert.equal(stuck.logs.filter((line) => line.startsWith('Hub 还在读取这个构建的资料（手册、命令树）')).length, OPEN_WAITS - 1);
+
+  // A booking the member brought stays, as for every stop of this kind; the next step is the one it had.
+  released.length = 0;
+  const brought = await makeWorld({ hubUrl: hub.url, intercept: (tool) => (tool === 'open-compile.ts' ? STILL_READING : undefined) });
+  const kept = await brought.run(startArgs({ booking_acquired: false }));
+  assert.deepEqual([released, opensOf(brought.commands).length, kept.reason], [[], OPEN_WAITS, STILL_READING_LINE + '。处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。']);
+
+  // Any other answer after a wait is handled as it always was: a question for the user leaves the booking alone, and a refusal releases the one this launch took.
+  const asks = await makeWorld({ hubUrl: hub.url, intercept: (tool, _argv, count) => (tool === 'open-compile.ts' && count === 1 ? STILL_READING : undefined), openDecision: () => ({ code: SYSEXITS.EX_DATAERR, output: '参数无效：当前账户同时持有多个有效测试环境预订。\n' + JSON.stringify({ schema: 'open-compile-decision@1', decision: 'booking', question: '请选择预订', options: [{ booking: BOOKING, label: 'bed-a' }, { booking: OTHER_BOOKING, label: 'bed-b' }], pass_back: '补写 booking 后再启动 compile-flow' }) }) });
+  const paused = await asks.run(startArgs());
+  assert.deepEqual([paused.status, paused.question, opensOf(asks.commands).length, released], ['needs_decision', '请选择预订', 2, []]);
+  const refusal = '暂时不可用：测试环境 bed-a 的执行器没有登记执行器规则的文档。请管理员核对后再开编译。';
+  const refused = await makeWorld({ hubUrl: hub.url, intercept: (tool, _argv, count) => (tool === 'open-compile.ts' ? (count === 1 ? STILL_READING : { code: SYSEXITS.EX_UNAVAILABLE, output: refusal }) : undefined) });
+  const stoppedAfter = await refused.run(startArgs());
+  assert.deepEqual([stoppedAfter.status, opensOf(refused.commands).length, released], ['stopped', 2, [BOOKING]]);
+  assert.ok(String(stoppedAfter.reason).startsWith(refusal + '测试环境的预订已释放。'), String(stoppedAfter.reason));
 });
 
 test('a delivery that cannot be made again because the pack was upgraded stops with the step that can succeed, not with a start again unchanged', async () => {
