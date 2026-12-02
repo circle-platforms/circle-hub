@@ -882,6 +882,18 @@ describe('a member whose environment has no verification program installs one hi
     assert.equal(kit.attached.length, 1);
   });
 
+  test('an administrator hands in the receipt for a member\'s environment: the Hub names the member whose environment it is, binds it for him and gives him its executor', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
+    const byAdmin = await ask(component, hub.admin, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+    assert.equal(byAdmin.isError, false, byAdmin.text);
+    assert.equal(verificationOf(byAdmin).bound, true);
+    assert.deepEqual(kit.attached.map((call) => call.owner), [{ id: hub.owner.id, name: '甲' }], 'the program is registered for the member whose environment it is');
+    assert.deepEqual(kit.bindings.map((call) => [call.environment, call.owner]), [['bed-a', { id: hub.owner.id, name: '甲' }]], 'and the environment is bound for him: his is the executor it is given to');
+  });
+
   test('a program the Hub does not register leaves the environment as it was: the member is told why, the address is not kept and nothing is bound; when it is registered it is bound', async (t) => {
     const hub = await launch(t);
     const kit = withKit(hub);

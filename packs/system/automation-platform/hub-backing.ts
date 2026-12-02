@@ -414,10 +414,11 @@ export function createHubAutomationBacking(deps: {
       return { ok: true, verification: await bindToProgram(bed, named, published.sha256, origin) };
     },
 
-    async onProgram({ bed, owner, endpoint, certificateSha256 }) {
+    async onProgram({ bed, endpoint, certificateSha256 }) {
       const environment = bed.inventory.bed_id;
       if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序。请管理员核对组件是否由 Hub 托管。' };
-      const named = { id: owner.user_id, name: owner.display_name };
+      // The member whose environment it is, whoever hands the receipt in (an administrator may): it is his program, and his is the executor it is given to.
+      const named = { id: bed.owner.user_id, name: bed.owner.display_name };
       const attached = await deps.environments.attachProgram({ owner: named, environment, host: bed.inventory.jump_host, endpoint, certificateSha256 });
       if (!attached.ok) return { ok: true, bound: false, said: `环境 ${environment} 的验证程序还没有登记：${attached.said}` };
       // The program is registered at that address: the environment is bound to it with the inventory it is registered with.
