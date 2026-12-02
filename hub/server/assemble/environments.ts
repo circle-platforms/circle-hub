@@ -209,7 +209,10 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const admin = await administrator();
       if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
       const sources = await deps.executors.sources(admin);
-      let named = sources.filter((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, endpoint));
+      // A program a member installed is the program of the environment it was installed for and of no other: the address another
+      // member writes does not bind his environment to it.
+      const installedElsewhere = (source: { target: string; precheck_context: Record<string, unknown> }): boolean => typeof source.precheck_context[INSTALLED_KIT] === 'string' && source.target !== installedProgramTarget(environment);
+      let named = sources.filter((entry) => isProgram(entry.source) && !installedElsewhere(entry.source) && sameAddress(entry.source.endpoint, endpoint));
       // The program the member installed for this very environment is the one meant, whatever address the registration writes: an
       // environment has one, and a mistyped address must not take its verification away.
       if (named.length === 0) named = sources.filter((entry) => isProgram(entry.source) && entry.source.target === installedProgramTarget(environment) && typeof entry.source.precheck_context[INSTALLED_KIT] === 'string');

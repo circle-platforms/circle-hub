@@ -794,3 +794,31 @@ test('a directory of kits that cannot be read does not stop the member: he is to
   assert.equal(w.downloads.of('bed-x'), null);
   assert.deepEqual(w.reached(), { certificate: 0, ping: 0 });
 });
+
+
+test('the program installed for an environment is that environment\'s: another environment that writes its address is not bound to it, and is offered an installation of its own', async (t) => {
+  const w = await installing(t);
+  assert.ok((await w.prepare()).ok);
+  assert.ok((await w.attach()).ok);
+  const [installed] = await w.registered();
+  // Another member's environment names the address the first member's program answers at.
+  const taken = await w.environments.program({ endpoint: RECEIPT_ENDPOINT, environment: 'bed-y' });
+  assert.ok(!taken.ok, 'the program of bed-x is not the program of bed-y');
+  assert.match(taken.said, /Hub 里没有登记地址是 https:\/\/192\.0\.2\.50:8443\/mcp 的验证程序/);
+  // The environment that was installed for still finds it, by the address and without it.
+  for (const endpoint of [RECEIPT_ENDPOINT, 'http://127.0.0.1:2/mcp']) {
+    const found = await w.environments.program({ endpoint, environment: 'bed-x' });
+    assert.ok(found.ok, endpoint);
+    assert.equal(found.program.id, installed!.id);
+  }
+  // A program an administrator registered at an address is any environment's, as before.
+  await addSyntheticExecutor(w.kit, w.executors, w.admin, programSource('http://127.0.0.1:3/mcp', { target: 'program-shared' }), 'synthetic-key');
+  assert.ok((await w.environments.program({ endpoint: 'http://127.0.0.1:3/mcp', environment: 'bed-y' })).ok);
+  // And an environment with a program installed of its own keeps it, whatever address it writes, even the address of another's.
+  assert.ok((await w.prepare({ environment: 'bed-y' })).ok);
+  assert.ok((await w.attach({ environment: 'bed-y', endpoint: `https://${JUMP_HOST}:7443/mcp` })).ok);
+  const own = await w.environments.program({ endpoint: RECEIPT_ENDPOINT, environment: 'bed-y' });
+  assert.ok(own.ok);
+  assert.notEqual(own.program.id, installed!.id);
+  assert.equal((await w.executors.readSource(own.program.id))!.source.target, 'program-bed-y');
+});
