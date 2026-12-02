@@ -12,7 +12,7 @@ export { BACKGROUND_STEPS, TIMED_BACKGROUND_STEPS, STEP_NAMES, USAGE_NAMES, ACCO
 export { createPool, Database, iso, normalizeTime, pageLimit, type Row, type PgTransaction } from './db.ts';
 export {historyUsage,chargedBytes,safeBytes,forgetCapacityCharges,type CapacityHistory,type CapacityUsage} from './personal-capacity.ts';
 export {INITIAL_PERSONAL_EPOCH,disclosedExistence,personalOwnerOf,recordExistence} from './personal-payloads.ts';
-export {ordinaryUploaderOf} from './artifacts.ts';
+export {MAX_GENERATED_INPUTS,ordinaryUploaderOf} from './artifacts.ts';
 import type {PgPersonalSync} from './personal-sync.ts';
 import type {PgPersonalPayloads} from './personal-payloads.ts';
 export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchRow } from './space-index.ts';
@@ -53,7 +53,6 @@ export { decodeCursor } from './db.ts';
 export { canonicalize, canonicalBytes, canonicalByteLength, createCanonicalEncoder, CanonicalizationError } from './canonical.ts';
 export { sha256Hex, digestOf, recordDigest, isSha256, SHA256_PATTERN } from './digest.ts';
 export { newId, ulid, idTime, isId } from './ids.ts';
-export { INVITATION_TTL_MS, normalizeInvitation } from './principals.ts';
 export { initialPassword, PASSWORD_POLICY_RULES, passwordPolicyProblem, validPassword } from './password.ts';
 export type { VaultReadinessIssue } from './errors.ts';
 export { RecordsError, IntegrityError, LimitError, AccessError, ConflictError, MigrationError, VaultError, VaultReadinessError } from './errors.ts';
@@ -106,6 +105,8 @@ export interface IssuedToken {
   token: string;
   label: string;
   created_at: string;
+  /** Set only for a token that ends by itself: a console session, or the token handed to the model. */
+  expires_at?: string;
 }
 
 export interface TokenInfo {
@@ -129,24 +130,6 @@ export interface OAuthClient {
   redirect_uris: string[];
   created_at: string;
 }
-
-/** An invitation as listed; its code is shown once when issued and never stored. */
-export interface InvitationInfo {
-  id: string;
-  user: string;
-  created_at: string;
-  created_by: string;
-  expires_at: string;
-  used_at: string | null;
-  used_by_client: string | null;
-}
-
-export interface IssuedInvitation extends InvitationInfo {
-  code: string;
-}
-
-/** What an invitation code names: its invitation and account, or why it cannot be used. */
-export type InvitationCheck = { ok: true; invitation: string; user: User; expires_at: string } | { ok: false; reason: 'absent' | 'used' | 'expired' | 'disabled' };
 
 /** Result of checking an account name and password; only exact password match on a non-deleted disabled account surfaces `disabled`. */
 export type PasswordCheck =
@@ -199,26 +182,31 @@ export interface Principals {
   history(userId: string): Promise<UserChange[]>;
   /** Admins issue tokens for anyone; a user only for themselves. `client` is the registered client it goes to, if any. */
   issueToken(by: Principal, userId: string, label?: string, client?: string, scope?: readonly TokenScope[]): Promise<IssuedToken>;
-  /** Admins revoke any token; a user only their own. False when the token does not exist or was already revoked. */
+  /**
+   * The caller's own token for the model (R01 R[16]): his rights, labelled as such, ending MODEL_TOKEN_MS after it was issued.
+   * `calledWith` is the id of the token the call came with: when it is not live where the new one is written, nothing is issued.
+   */
+  issueModelToken?(by: Principal, client: string | null, calledWith?: string): Promise<IssuedToken>;
+  /**
+   * Admins revoke any token; a user only their own. False when the token does not exist or was already revoked. Revoking a token
+   * that is neither a console session nor itself a token handed to the model also ends every live token handed to the model for the
+   * account (R01 R[16]): the table does not say for which token each was minted, so the next start_run hands out a new one.
+   */
   revokeToken(by: Principal, tokenId: string): Promise<boolean>;
-  /** Revokes the live token with this value (RFC 7009: whoever holds a token may revoke it). False when there is none. */
+  /** Revokes the live token with this value (RFC 7009: whoever holds a token may revoke it), with the same effect as revokeToken. False when there is none. */
   revokeTokenValue(token: string): Promise<boolean>;
+  /** The account's tokens, newest first; console sessions and tokens past their end are not listed (an expired token is not a client). */
   tokens(userId: string): Promise<TokenInfo[]>;
   /** Same public metadata and ordering as tokens; console-session credentials remain excluded. */
   tokensMany?(userIds:readonly string[]):Promise<Map<string,TokenInfo[]>>;
-  /** Admins invite an enabled account: a code valid INVITATION_TTL_MS that the authorization page takes once. */
-  invite(by: Principal, userId: string): Promise<IssuedInvitation>;
-  /** Looks a code up without using it. */
-  checkInvitation(code: string): Promise<InvitationCheck>;
-  /** Marks the invitation used by `clientId`; null when it was used meanwhile, expired, or its account was disabled. */
-  takeInvitation(invitationId: string, clientId: string): Promise<User | null>;
-  invitations(userId: string): Promise<InvitationInfo[]>;
+  /** Whether an access token is live now (not revoked or expired, its account enabled), read without recording a use of it. */
+  tokenIsLive?(authorization:string|null|undefined):Promise<boolean>;
   /** Registers a client; refused (LimitError) while too many registered in the last minutes. */
   registerClient(name: string, redirectUris: readonly string[]): Promise<OAuthClient>;
   client(clientId: string): Promise<OAuthClient | null>;
   clientsMany?(clientIds:readonly string[]):Promise<Map<string,OAuthClient>>;
   /** Live access Bearer only, excluding console sessions; metadata comes from the server's token binding. */
-  authenticateAccessToken?(authorization:string|null|undefined):Promise<{principal:Principal;token_id:string;client_id:string|null;scope?:readonly TokenScope[]}|null>;
+  authenticateAccessToken?(authorization:string|null|undefined):Promise<{principal:Principal;token_id:string;client_id:string|null;scope?:readonly TokenScope[];model?:boolean}|null>;
   authenticateConsoleSession?(authorization:string|null|undefined):Promise<Principal|null>;
   /** Internal authentication also supports the console's bounded password-session credential. */
   authenticate(authorization: string | null | undefined): Promise<Principal | null>;

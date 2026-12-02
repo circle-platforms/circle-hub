@@ -171,6 +171,36 @@ token,revoke}`; `/console/**`; anything else 404. Responses carry `nosniff`,
 `no-referrer`: under `no-referrer` a browser sends `Origin: null` with every form POST (Fetch, "append a request Origin
 header"), so nobody could sign in to the console; requests to other origins still get no referrer.
 
+**The token a start_run answer hands the model** (`client_token`, R01 R[16]) is the member's own for twelve hours and is taken only
+where the model acts as the member or fetches what its tools need: `POST /mcp` (and its resource stream), `POST /components/<id>/mcp`,
+`/local-tools` and `/run-export`. Every other route that takes an access token refuses it the way it refuses a console session's token,
+before any body is read and before any effect: the interfaces of the member himself (`/api/bot/v1` with its files, sessions, shares and
+saved secrets) with 403 `BOT_CLIENT_FORBIDDEN`, and the personal sync API (`/api/sync/v1/**`) with its 401 `SOURCE_UNAVAILABLE` and the
+same sentence as `detail`: "无权限：发给模型的短期令牌只用于一次运行的工具和本地工具，不能用于此入口。请使用成员自己的访问令牌。" (`MODEL_TOKEN_REFUSED`);
+the console takes console sessions only. The rule has one place, `authenticateAccessOnly` in `access-auth.ts`: it answers `model_token`
+unless the call passes `ACCEPT_MODEL_TOKEN`, which the four routes above do and nothing else does, so a route added later refuses the token
+until somebody decides otherwise there. `model-token-routes.test.ts` lists the routes from the code's own tables, checks both answers for
+each, and fails for a file of this package that authenticates an access token and is not listed. Not a route, and left as it was: the
+`circle-hub` commands on the Hub's own machine check the token they are given (`CIRCLE_HUB_TOKEN`) with `principals.authenticate`, which
+takes any live token, a model token included; they need the database and the data root, which a client on another machine does not have.
+
+**What the Hub remembers of the tokens it handed out** (`model-token.ts`). Only their digests are stored; the values stay in process
+memory, by account and by the token the call came with, so that a later start_run of the same caller is handed the same token while
+more than two hours of it are left and `tokenIsLive` (a read that records no use of the token) says it is live. Calls of one caller
+and one calling token that arrive together share one issuance, so a client that starts several runs at once is handed one token,
+not one each. Handing a token out cannot fail a start_run whose run already exists: when the issuance or the check of the kept token
+fails, the answer has no `client_token`, the administrator's note names the failure (never a token), and the next call tries again.
+A call that came with the bot host's credential has no token id and is handed none, as a call made with such a token is.
+
+A model that holds a handed token can write it into what it sends, and a submission is stored as received in records that are never
+rewritten, so a request body that quotes a live token the Hub handed the caller (any of his, not only the one of the request) is
+refused with the words and the status of the guard for the token the request came with (`TOKEN_IN_REQUEST`, HTTP 400, JSON-RPC
+-32602): before anything in it is handled or stored, at `/mcp` and at `/components/<id>/mcp` alike, with a transport-failure line in
+his call log whose administrator reason says what and never holds a token (`token-echo.ts`). A token that was revoked meanwhile is
+harmless and passes; when the table cannot be asked, a quoted token counts as live. Limits: the Hub keeps only digests, so a token
+handed out before the Hub's last restart is no longer recognised in a body; and a token written inside base64 (the content of an
+uploaded file) is not the text the check looks for.
+
 **Body budget.** Each `/mcp` body may be as large as `limits.maxRequestBytes`; over all requests the process holds at most
 `AppOptions.maxInflightBodyBytes` (default four times the request cap) of request bodies, from reading until the request is
 answered. A declared body that does not fit, or a chunked one that stops fitting, is answered 503 with `Retry-After: 5`
@@ -203,7 +233,7 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   address, http on a loopback address (any port at authorization, RFC 8252 7.3) or a private-use scheme named by a
   reversed domain name (`com.example.app:`, RFC 8252 7.1, which leaves out the operating system's handlers such as `tel:`
   or `ms-msdt:`), never a fragment or user information. At most 20 registrations per sender and 100 in all in 10 minutes
-  (then 503 `temporarily_unavailable`); a client that obtained no token and used no invitation within a day is removed at
+  (then 503 `temporarily_unavailable`); a client that obtained no token within a day is removed at
   a later registration. The self-chosen `client_name` loses control and format characters, keeps 100 characters, and
   labels the client's token.
 - **Metadata (`/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server`)**: neither document advertises `scopes_supported`. The Hub grants no OAuth scope (model 95 removed the `bot` scope gate, which advertised `["bot"]` only while a bot model was enabled), so there is nothing to advertise (RFC 8414 3.2, RFC 9728 3.2).
@@ -239,7 +269,7 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   cookie, SameSite=Strict, and is taken from this console's own origin only). Ten codes per sender in 15 minutes, right or
   wrong, then 429, so codes cannot be guessed at speed. A code of an undecided request opens an authorization request for
   it, bound to that browser with `circle_hub_authorize` exactly like one from `/oauth/authorize`, and the browser goes to
-  `/console/authorize/<request>`: the same identity step (invitation or console session) and confirm page, which shows
+  `/console/authorize/<request>`: the same confirm page for the account signed in to the console, which shows
   the user code to compare with the client's and warns against a code sent by someone else, instead of a redirect URI. The
   decision redirects nowhere: the page says how it was decided, and the client's next poll of `/oauth/token` with
   `grant_type=urn:ietf:params:oauth:grant-type:device_code` gets it. Until then the poll answers
@@ -247,14 +277,24 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   After the decision it answers `access_denied` once, or an ordinary Hub token once (the same kind and label as from a
   code). After that, and for another client's device code, it answers `invalid_grant`; after the lifetime it answers
   `expired_token`. When two browsers typed the same code, the first decision counts; the other page says the code was
-  handled and spends no invitation.
-- **Invitations**: `circle-hub user invite <user>` (an administrator; the console's 添加成员) prints a twelve-character
-  code once; the records keep its SHA-256 (`invitations`, migration 7), valid 24 hours, used once by the client it
-  authorized. Requests and codes live in memory and end with the process, like console sessions.
+  handled.
+- **The account** (decision 212, the owner on 2026-12-02): the device page and the authorization page need a console
+  session. A browser without one is sent to `/console/login?next=<the page>` and comes back after signing in with the
+  account's name and password; an account that still has its initial password changes it first, is signed out by the
+  change and signs in again with the new one. The page to return to travels in `next` (always through `safeNext`: a path
+  of this console with its query, so the user code in the address of the device page comes back with it) and survives
+  every step between: a wrong password and a refused new password (policy, confirmation) show their form again with it,
+  the password form posts it as a field, an expired sign-in or password form and a password page without a session link
+  or send to the sign-in that leads back to it, and so does the link after the change (`signInAddress`,
+  `console/console-http.ts`). The pages that tell a member how to connect (我能做的事, and 添加成员 for the administrator) say
+  that a client of the device code shows a code to type after the sign-in and that a client of the authorization code shows
+  none and goes to the confirm page. Invitation codes are retired: `circle-hub user invite`, the console's
+  签发邀请码 and the `invitations` table (dropped by migration 7) are gone. Requests and codes live in memory and end
+  with the process, like console sessions.
 
 Wire errors and descriptions are OAuth's own (ASCII, RFC 6749 5.2), not Hub codes. Circle's own client (the frozen
 baseline) has no OAuth yet; until the generic MCP-client improvement lands in the Circle repository, Circle connects with
-an issued token, while any client with the standard authorization connects with an invitation code.
+an issued token, while any client with the standard authorization connects by signing in on the authorization page.
 
 ## MCP (D05, D06)
 
@@ -530,8 +570,7 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   of the interface doc first): `me`, `overview?days=7|14|30`, `tasks[?pack&result&cursor]`, `tasks/<run>` (the waterfall's
   steps, the requests and the calls), `knowledge/lines`, `knowledge/nodes?root&path&cursor`, `knowledge/diff?from&to`,
   `knowledge/imports[/<job>]`, `packs`, `packs/<id>`, `systems`, `system-packs`, `environments`, `circles`, `records[?…]`,
-  `members`, `members/<id>` (with the invitations issued for the member: when, until when, used or open, by which client;
-  never a code), `secrets`, `hub`. The pages' session and visibility, built from the same helpers; GET or HEAD only (405
+  `members`, `members/<id>`, `secrets`, `hub`. The pages' session and visibility, built from the same helpers; GET or HEAD only (405
   otherwise); 401 in JSON without a session (no redirect); absent and forbidden alike 404 `SOURCE_UNAVAILABLE`; an error is
   `{code, message, fix}` with `code` null where no code is registered (not signed in, a bad parameter); codes come with their
   interface terms (`*_label`); token values and credential contents never appear.
@@ -543,7 +582,7 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   console's Origin (required: every browser sends it on a POST), the session's CSRF token in `X-CSRF-Token` (`/me` gives it)
   and a JSON object of strings and booleans; a member gets the neutral 404 before any body is read, an upload included; 400 for a refused parameter or exit code 2, 409 for exit code 1 (with what the
   command said), 503 without a command bridge, the neutral 404 for members and unknown objects. Adding a member answers the
-  invitation code (or the token) once, with the Circle entry.
+  initial password (and the token, when one was asked for) once, with the Circle entry.
 - **Search** (`console/search.ts`, decision 126): `GET /console/api/search?q=` and the page `/console/search?q=`, reached
   from the sidebar's 搜索 box on every signed-in page. Each kind is searched only within what the reader may see:
   - tasks: run id, pack, title, product, version, build and runner, among the reader's latest 300 runs;
@@ -639,16 +678,16 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
 
 - **The authorization page** (`/console/authorize/<request>`, `console/authorize.ts`, decision 125): the request the
   authorization endpoint accepted, for its 10 minutes, on the channel it was opened on, only for the browser holding the
-  request's cookie (any other gets the 410 page that says the request does not exist). Without a console session the page
-  asks for an invitation code (no password, owner-confirmed item 1); a signed-in browser confirms for its own account and
-  may still switch to an invitation; the page always names the account, the client (its self-chosen name and id), the
+  request's cookie (any other gets the 410 page that says the request does not exist). Without a console session the browser
+  is sent to sign in and comes back (decision 212, which replaces owner-confirmed item 1 and the invitation codes); a
+  signed-in browser confirms for its own account; the page always names the account, the client (its self-chosen name and id), the
   redirect URI and the resource, and says where the code goes when that is not a loopback address of this machine (a
   warning for an https host, which can then connect as the account; for a private-use scheme, the app that handles it
-  here). Five wrong codes end the request. The approval names the account the page showed and is refused when another
+  here). The approval names the account the page showed and is refused when another
   one is signed in by then; a request is decided once, and a second submit (a double click) gets the same answer, so the
   browser never drops the redirect that carries the code. Its forms carry the request's own CSRF token and must
   come from this server's origin; the confirm page's CSP allows its form to lead to the redirect URI's origin
-  (`form-action 'self' <origin>`). Approving takes the invitation (if one named the account), issues the code and sends the
+  (`form-action 'self' <origin>`). Approving issues the code and sends the
   browser to the redirect URI with `code`, `state` and `iss`; refusing sends `access_denied`. Back on the page, the browser
   sees that the request ended.
 - **One-time login links** (decisions 125 and 130): retired with U5 — no production caller for
@@ -661,7 +700,10 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `Path=/console; HttpOnly; SameSite=Strict` (no `Secure`: plain HTTP on loopback); the token stays in server memory and
   every page re-authenticates it, so a revoked token or a disabled account ends the session at the next page. Sessions
   end after 2 hours idle or 12 hours. Password changes/resets revoke password sessions; Circle disconnects do not.
-  `POST /console/password` changes the current account's password; `POST /console/password/reset` is administrator-only
+  `POST /console/password` changes the current account's password: when it is the account's own password the browser continues
+  in a fresh session and the account's other console sessions end (密码已修改；该账户其他的控制台会话已失效), and when it is an
+  initial password the change signs this browser out too and links to the sign-in with the page to return to (decision 212;
+  `console-password.test.ts` covers both); `POST /console/password/reset` is administrator-only
   and returns a random initial password once. Both require the session CSRF token and own origin.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
@@ -723,8 +765,8 @@ The refresh target reader follows the [HTML shared declarative refresh steps](ht
 ## Management in the console (decision 122)
 
 Owner decision 122 (2026-10-31): administrators manage the Hub from the browser. Decision 124 keeps four of the operations
-as console pages under `/console/operations/`: adding a member (`member-add`: `user create`, then `user invite`, the
-initial password and invitation code shown once with this Hub's Circle entry for the standard authorization; or `token issue` for a client
+as console pages under `/console/operations/`: adding a member (`member-add`: `user create`, the
+initial password shown once with this Hub's Circle entry for the standard authorization; and `token issue` as well for a client
 without it), connecting a business system (`system-add`: live read-only verification of reachability and single-attempt login first, then `secret set` for typed credentials and `resource add`), publishing a task pack (`pack-stage`, then `pack-publish` or `pack-discard`, below) and importing knowledge
 (`knowledge-sync`). Every
 other operation (disabling a member, disconnecting a Circle, a spare login token, changing or withdrawing a credential,
@@ -819,6 +861,13 @@ replaces the one it names on its publication: the function is moved first (`warr
 `documents` says so when the version is gone, and so does the line a publication prints for an executor that lacks documents.
 
 `knowledge retract` is an administrator command (the operator token, same as `knowledge sync`). It appends one `retraction@1` per target kind through `FeedingLayer.retract`. A retraction does not delete or rewrite the original record; the read side then shows the grounds as withdrawn. A target that already has a retraction record is not appended again. `--entry` takes a feeding record or any knowledge contribution record, including one grounded directly in tree entries. `--run` also lists, as entries of the same command, the contribution records the run's accepted results stored (`contributions.stored`), and prints how many it added; a run an older record retracted alone gets one entries record when the command is run again.
+
+`circle-hub apply <definition.json>` (`cli-apply.ts`) creates the accounts of a deployment definition without a password, since the
+definition holds none (decision 212 retired the invitation codes that used to let such an account in). For each account a run
+created it prints one line (`账户 <name>（<id>）还没有密码，…`): the account cannot sign in to the console, so no client's
+connection can be confirmed in the browser, until an administrator sets an initial password (`user password-reset <id>`) or issues
+a token (`token issue <id>`, which the client connects with). An account that was there already, or a second run, prints nothing,
+and the lines do not change the exit code.
 
 Records commands open the records as the runtime role without migrating. **State-changing built-ins** (`user create`
 once an admin exists, `user disable|enable|rename`, `token issue|revoke`) act as the enabled admin of the **operator token**,
@@ -1159,6 +1208,7 @@ in-memory operator tokens and loopback only:
 - `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
 - `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
 - `bot-running.test.ts`, `bot-cancel-running.test.ts`, `reset/host.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled, replaced, stopped or reset away while it runs a task (decisions 27 and 28): the question to the host and how its answer is read (since when included), the words of the refusals, and the commands against a host on a real socket that answers, is silent, is absent or died, with the console's form and preview beside the command.
+- `model-token-routes.test.ts`, `model-token.test.ts`, `access-auth.test.ts`: the token a start_run answer hands the model (R01 R[16]): the routes that take it and the ones that refuse it, the lookup of what the Hub handed out (one issuance for calls that arrive together, a failure that leaves the answer alone) and the check of a request body for it.
 - Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief
@@ -1237,7 +1287,7 @@ in-memory operator tokens and loopback only:
 
 `circle-hub local-tools verify <目录> --digest <包号>` 必须带包号。先比目录里 pack.json 的 SHA-256 和这个包号，不等就失败；再按 pack.json 重算每个文件，指出第一处不符的路径并列出多出的文件。只读，不联网，拒绝链接。清单里某个文件的摘要或大小不符时，报的是这个文件的路径。它也能核对集成者手工安装的完整清单目录。同步修改清单和文件会得到另一个包号，用发布时的包号核，这一份过不了。输出只含包号、版本、文件数、字节数及不符路径，不含文件正文或令牌。没有运行任何下载代码。
 
-客户端中立契约（任何 MCP 客户端同样适用，不只 Circle）：`list_task_packs` 的每个包带 `digest`，带 `tools/` 的包还带 `local_tools`（文件清单和钉到 id@version、包号的安装命令，不带令牌）；`start_run` 的回答为本次冻结的版本重复同一披露。没有 `circle-hub` CLI 的客户端按同一协议直连本出口：`GET /local-tools/<包>@<版本>` 取规范清单、核对包号，再逐文件取原字节、核对大小与 SHA-256，全部通过才改名落盘。建议安装根用通用的技能目录 `~/.agents/skills/<包>/`（保留清单相对路径，含 SKILL.md 与 pack.json），Circle 与 DeepSeek Harness 都读这个目录。包规程里的 `%HUB_URL%` 是 Hub 的 MCP 端点基址、`%HUB_TOKEN%` 是 Bearer 令牌：客户端在本地工具执行时展开，模型只写名字，令牌的值不进模型参数、结果、日志或 Git；没有这两个占位符的客户端用自己的等价机制。本地工具是包作者发布的代码，Hub 只做静态扫描不是沙箱，客户端安装与执行前由人审阅并放行。本地跑出来的结果只是“客户端预览”，算数的是 Hub 的重算核验；产物生成所需的在运行、已受理结果、原样提交和绑定原件字节走 `/run-export/<运行>`（决定 104）。支持 macOS 和 Linux，Windows 不做。
+客户端中立契约（任何 MCP 客户端同样适用，不只 Circle）：`list_task_packs` 的每个包带 `digest`，带 `tools/` 的包还带 `local_tools`（文件清单和钉到 id@version、包号的安装命令，不带令牌）；`start_run` 的回答为本次冻结的版本重复同一披露。没有 `circle-hub` CLI 的客户端按同一协议直连本出口：`GET /local-tools/<包>@<版本>` 取规范清单、核对包号，再逐文件取原字节、核对大小与 SHA-256，全部通过才改名落盘。建议安装根用通用的技能目录 `~/.agents/skills/<包>/`（保留清单相对路径，含 SKILL.md 与 pack.json），Circle 与 DeepSeek Harness 都读这个目录。包规程里的 `%HUB_URL%` 是 Hub 的 MCP 端点基址、`%HUB_TOKEN%` 是 Bearer 令牌：客户端在本地工具执行时展开，模型只写名字，令牌的值不进模型参数、结果、日志或 Git。不替命令展开占位符的客户端（Claude Code、agy 这类通用 MCP 客户端）用 `start_run` 回答里的 `client_token` 代替 `%HUB_TOKEN%`（R01 R[16]）：它是调用者本人权限的短期令牌，十二小时失效，可在控制台吊销；它会进模型的上下文，这是有意的例外，因为模型经 MCP 本来就有同样的权限。用这种令牌发起的调用不再附新的；同一个调用者剩余超过两小时的令牌原样再给，只留在进程内存里。本地工具是包作者发布的代码，Hub 只做静态扫描不是沙箱，客户端安装与执行前由人审阅并放行。本地跑出来的结果只是“客户端预览”，算数的是 Hub 的重算核验；产物生成所需的在运行、已受理结果、原样提交和绑定原件字节走 `/run-export/<运行>`（决定 104）。支持 macOS 和 Linux，Windows 不做。
 
 读取说明收尾（hub-read-absence）：管理员备注上限 2,000 字，MCP 当前只写理由条数和管理员详情入口，不拼接理由原文。MCP 把每条完整理由分别交给 CallLog，迁移 4 的 call_reasons 在同一调用事务中一次批量写入；管理员查询与控制台“完整理由”展示它们，普通读者、调用记录正文和 JSONL 均不带完整理由。理由按序、只追加，重复 span 不重写；NUL 与不成对代理项先规范化。结果记录引用重查两次仍缺时，给出的是缺少引用这一事实，不改已经算出的校验结果；同一提交再交可恢复引用而不多算修复轮。缺陷计数的持久口径是上述 metric=1 理由行数，按追踪／运行归属查询，不另向模型回显内部异常。
 
@@ -1329,7 +1379,7 @@ contracts/src/sync.ts, which also generates the specification's error-code table
 The dedicated `/api/sync/v1` routes implement the versioned contracts in contracts/src/sync.ts: state, clients,
 sessions, frozen inventory, missing objects, batch upload/download, CAS commit, operation receipts, abort, mode check
 and mode change. They accept live access Bearers only, including registered OAuth clients; cookies, console-session
-Bearers and setup/invitation codes do not authenticate. There is no model tool or proxy to this API. Host, exact own
+Bearers and setup codes do not authenticate. There is no model tool or proxy to this API. Host, exact own
 Origin, HTTPS/proxy authority, no-store, body limits and shutdown use the existing listeners. JSON must be unambiguous
 UTF-8 with no duplicate keys; compressed request bodies and unknown fields/query keys are refused.
 
@@ -1570,6 +1620,10 @@ The page of components (`/console/components`, `console/components-page.ts`; dec
 `circle-hub component list [--json] [--as <admin>]` (`cli-component.ts`, registered with the other administrators' read commands) says the same of each component, less the tools: its title, id and address, whether it is served and what it says of itself. It is a process of its own and hosts nothing, so whether a component is served is what the running Hub's discovery document says, asked at the address the configuration gives (`http://<host>:<port>`; unknown, with the reason, when no Hub answers there or the configuration has no fixed port), and what a component says of itself is read by starting it in the command over the Hub's records and leases, which serves nobody and writes nothing. Needs from another package: `hub/records/trace-names.ts` has the command's trace name `run-component` (`hub/telemetry/names.test.ts` wants one for every registered command).
 
 What the Hub hands a component besides its records, leases and dispatch (`HostedComponentDeps`): a run port (`runs`, `assemble/component-runs.ts`) and the Hub's own act for a member's environment (`environments`, `assemble/environments.ts`). A component that starts runs on a member's behalf declares a grant (a `RunGrant`: one pack and the values one of its parameters may take; `startComponents` takes it from the factory), and the port reaches no further: a start of another pack, another value or a personal-space pack never reaches the engine, a start inside it reaches the engine with `CallContext.authority` naming that one pack, so the user need not have it assigned, and the engine still applies every rule of a run to him; a component without a grant is handed a port that starts nothing. No `RunRecord` field says a run came through a component (that needs a field in the run record, `contracts/src/run.ts`); the call log has the component call and the run is the member's own. `environments` writes only what an environment of a member needs and no request of a member writes otherwise: the inventory document, the copies of a registered verification program's documents and the executor derived from it (as the first enabled administrator, the member named in the note), and answers which executors cover which environments and whom they are given to. `createClaimGuard` (`assemble/claim-guard.ts`) is the lease service's guard against making an administrator's environment one's own. The documents the Hub writes for an environment are read by those who may use it and by administrators (`assemble/environment-documents.ts`, the `restriction` of `docs.ts`): the reader of named documents asks, after its own rule (a run of the reader's own, of a workflow that declares the input), whether the document is an environment's (a derived executor names it or its content is that executor's inventory; or it is the inventory the Hub published for a registered environment no executor covers) and refuses it with `SOURCE_NOT_PERMITTED` to an account that may not use that environment, saying whose the environment is and who holds it now (never what the document holds).
+
+Installable verification programs (decision 214, `D06 R[9]` as amended; `assemble/program-kits.ts`, `assemble/environments.ts`). An administrator places a kit under `<data root>/program-kits/<id>/`: `kit.json` (`program-kit@1`: `id`, `title`, the `files` with their SHA-256 and size, the `script` among them, and `executor`, the definition every program installed from the kit is registered with, without what each has of its own) beside the files; a kit whose manifest or files do not fit, a link in place of a kit and a directory that cannot be read are named in the operator's log and offered to nobody, and so is a kit whose file no longer has the digest the manifest names. The Hub knows nothing of what a kit installs. `prepareProgram` (asked by a component only for an environment that has no program at all) needs exactly one kit, a jump host that is a host name or an IP address and not a local one, and a Hub address the jump host can use (not a loopback one). The key of the program is made once and stored as the named secret `PROGRAM_KEY_<ENVIRONMENT>` (the reason names the member); asking again reads it and never changes it, so a running program is not locked out by a second registration. It opens a download grant in memory (`ProgramDownloads`: one per environment, valid for an hour, forgotten by a restart) and answers one command; while a grant of the same owner, kit, Hub address and facts is valid the same command is answered. The command fetches `GET /program-kits/<code>/bootstrap.sh` into a variable, compares its SHA-256 with the digest written in the command and only then runs it: a transfer that failed, stopped half-way or was altered runs nothing and says so. The route and `/program-kits/<code>/files/<name>` take no token: the code, 256 random bits, is what the Hub made for that one environment, only the files the manifest lists are served, and the request log names the path without the code. The script fetches each file, checks it against the manifest's digest, exports `PROGRAM_KIT`, `PROGRAM_ENVIRONMENT`, `PROGRAM_HOST`, `PROGRAM_KEY_SHA256` and `PROGRAM_DEVICES` (JSON), every value single-quoted, and runs the kit's script with `install`. The transfers do not verify the Hub's certificate (`-k`), since a jump host does not know a Hub's own certificate: what is run is decided by the digests. The Hub keeps the address the script was fetched from. `attachProgram` takes the receipt: the address must be `https`, without user, query or fragment, on the jump host the environment is registered with, and that host must be the one that fetched the script of the environment's valid grant (so a receipt is the receipt of an installation the Hub handed out, and the Hub is not sent to an address somebody names); the key in the vault must be the one the grant was made with; no other program may be registered at the address. The Hub then reads the certificate there (`hub/dispatch/program-reach.ts`), refuses one whose SHA-256 is not the receipt's before any key is sent, calls the program once with the key over a connection that trusts that certificate alone (so the program must present a self-signed certificate that names the jump host's address; 401 or 403: installed with another command; another status or no answer: refused), and registers or updates the program of that environment, one receipt at a time for an environment: the kit's `executor` with `enabled: false`, no resources, `target` `program-<environment>`, the address, the certificate as `ca`, the secret reference, and `precheck_context.installed_kit`. `program()` finds the program installed for an environment when no program is registered at the address a registration writes, and gives a program installed for one environment to no other. What fails inside the Hub (a kit file that cannot be read, the vault, a kit whose `executor` the registry refuses) is written to the operator's log and answered as the Hub's own trouble; nothing of a key, a code or a certificate is logged.
+
+What the first real installation and the review after it changed (2026-12-03). A receipt is taken from any address that fetched the script of the command (`fetchedFrom` is a list of up to 16 addresses, the first ones stay), so reading the script elsewhere after the jump host ran it does not invalidate the installation. The jump host of an environment that installs must be an IP address: the Hub knows which machine installed by the address the script was fetched from, which a name could never equal, so a name is refused when the command is asked for (and a receipt for one is refused). Limits that follow from the same check: a jump host that reaches the Hub through a proxy or an address translation is seen under the other address and its receipt is refused; and an environment whose program is gone (a jump host that was installed anew) is still found bound to its registered program and is offered no new command, so an administrator has to change or remove that registration first. A kit's definition is registered at the version of its workflow that is in use (`proofInUse`), and `publication-follow.ts` moves a verification program with each publication like an enabled executor: a kit is not rebuilt because a workflow was published. `get_nodes` normalises the bounds of an observability query to the stored form of an instant.
 
 ## Members' own knowledge bases and versions without a manual (goal page step 08 kind 12, step 15 kind 4)
 

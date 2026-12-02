@@ -99,6 +99,9 @@ function validMasking(masking: ArtifactMasking | undefined, origin: ArtifactOrig
   }) };
 }
 
+/** How many inputs the origin of a generated artifact names at most: what was made from more names them through artifacts that list them. */
+export const MAX_GENERATED_INPUTS = 200;
+
 function validOrigin(origin: ArtifactOrigin): ArtifactOrigin {
   const members = typeof origin === 'object' && origin !== null ? Object.keys(origin) : [];
   if (members.length !== 1) throw new TypeError('origin must have exactly one of read, upload or generated');
@@ -118,7 +121,7 @@ function validOrigin(origin: ArtifactOrigin): ArtifactOrigin {
   if ('generated' in origin) {
     const generated = origin.generated;
     if (!Versioned.safeParse(generated?.generator).success) throw new TypeError('origin.generated.generator must be name@major (contracts Versioned)');
-    if (!Array.isArray(generated.inputs) || generated.inputs.length > 200 || generated.inputs.some((input) => typeof input !== 'string' || input.length === 0 || input.length > 600)) {
+    if (!Array.isArray(generated.inputs) || generated.inputs.length > MAX_GENERATED_INPUTS || generated.inputs.some((input) => typeof input !== 'string' || input.length === 0 || input.length > 600)) {
       throw new TypeError('origin.generated.inputs must be references');
     }
     const readBack = generated.read_back ?? null;

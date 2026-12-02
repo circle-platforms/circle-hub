@@ -5,7 +5,7 @@ import type {RequestBody} from '../../requests/api.ts';
 import { PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { Principal } from '../../records/api.ts';
-import { createDocumentCache, parseReference, resolveReference, type RecordReader } from '../../refs/api.ts';
+import { ReferenceSyntaxError, createDocumentCache, normalizeReference, parseReference, resolveReference, type RecordReader } from '../../refs/api.ts';
 import { ENGINE_COMPONENT, type EngineContext } from './deps.ts';
 import { canSeeRun, canViewRun, identityOf, principalOf, recordReader, sourceReader } from './readers.ts';
 import {isMemoryRecord} from '../../../contracts/src/memory.ts';
@@ -15,16 +15,19 @@ import {attemptEvidence} from './retry-evidence.ts';
 import {receivedDigest} from './util.ts';
 import {unavailableError} from './errors.ts';
 import {queryRead} from './query-scope.ts';
-import {groundsOf,groundsWithSources,resultGrounds,sourceGrounds} from './ground-extraction.ts';
+import {groundParses,groundsOf,groundsWithSources,resultGrounds,sourceGrounds} from './ground-extraction.ts';
 import {resultSummaryOf,storedSummariesOf,type ResultSummary} from './result-summary.ts';
 import {INDEX} from './store.ts';
-export {forgetExtractedGrounds,groundsOf} from './ground-extraction.ts';
+export {forgetExtractedGrounds,groundParses,groundsOf} from './ground-extraction.ts';
 
 async function withdrawalReferences(ctx:EngineContext,value:unknown,trustedResult=false):Promise<string[]>{
   const diagnostics=trustedResult?new Set((Array.isArray(value)?value:[value]).flatMap(result=>(result as ValidationResult).unavailable_references??[])):new Set<string>();
   const references=new Set(groundsOf(value).filter(reference=>!diagnostics.has(reference))),work=[...references],seen=new Set<string>();
   while(work.length){const reference=work.pop()!;if(seen.has(reference))continue;seen.add(reference);
-    const ref=parseReference(reference);if(ref.scheme!=='rec')continue;
+    // A string the contract takes for a ground and the parser refuses cites nothing, so nothing behind it can be withdrawn.
+    let ref:ReturnType<typeof parseReference>;
+    try{ref=parseReference(reference);}catch(error){if(!(error instanceof ReferenceSyntaxError))throw error;continue;}
+    if(ref.scheme!=='rec')continue;
     const record=await ctx.deps.records.store.get(ref.record);if(record?.kind!=='validation_result')continue;
     for(const ground of groundsOf(record.body).filter(ground=>!(record.body as ValidationResult).unavailable_references?.includes(ground)))if(!references.has(ground)){references.add(ground);work.push(ground);}
   }
@@ -40,10 +43,20 @@ export async function groundsAudience(ctx:EngineContext,run:RunRecord,value:Vali
   const permissionOptions={pending:options.pending,...(provisional?{provisionalSubmission:provisional.digest}:{}),proven:new Set<string>()};
   const submitter=options.submitter??await ctx.deps.records.principals.get(run.runner??run.configurer??'');
   const diagnostic=new Set(options.recorded?value.unavailable_references??[]:[]);
+  // A ground of a new result that the parser refuses (it can only come from what a function wrote: one in the submission is
+  // refused before this) is listed with the unavailable references, and the log says how many: it is never evidence.
+  const loose=options.recorded?[]:grounds.filter(reference=>!groundParses(reference));
+  if(loose.length){
+    // Said once for a result: the check runs again on the same result when a start produces it.
+    const fresh=loose.filter(reference=>!value.unavailable_references?.includes(reference)).length;
+    for(const reference of loose)diagnostic.add(reference);
+    value.unavailable_references=[...new Set([...(value.unavailable_references??[]),...loose])];
+    if(fresh>0)ctx.log({traceId:null,run:run.run,what:'result grounds',detail:`${fresh} ground(s) of the result are not canonical references; they are not evidence and are listed as unavailable`});
+  }
   const claims=[...value.cross_item,...Object.values(value.partitions).flatMap(items=>items.flatMap(item=>item.requirements.flatMap(requirement=>requirement.claims)))];
   if(options.recorded&&submitter)for(const reference of grounds.filter(reference=>!diagnostic.has(reference)))if(!await groundsReadableBy(ctx,run,[reference],submitter,permissionOptions))return unavailableError();
   if(!options.recorded&&submitter){
-    for(const reference of grounds)if(!await groundsReadableBy(ctx,run,[reference],submitter,permissionOptions)){
+    for(const reference of grounds)if(!diagnostic.has(reference)&&!await groundsReadableBy(ctx,run,[reference],submitter,permissionOptions)){
       // Evidence already read successfully cannot become an absent diagnostic after a concurrent grant revocation.
       if(run.sources.some(source=>source.reference===reference)||claims.some(claim=>claim.warrant.producer==='function'&&claim.warrant.id==='quote@1'&&claim.statement.verdict==='pass'&&claim.grounds.includes(reference)))return unavailableError();
       // Submitter-scoped exact validators already saw the same opaque absence. Do not disclose whether it exists.
@@ -78,6 +91,14 @@ export async function groundsReadableBy(ctx:EngineContext,run:RunRecord,value:un
     if(depth>64||seen.has(reference))return false;seen.add(reference);
     const spaces=ctx.deps.knowledge?.spaces,legacy=sourceReader(ctx.deps.records.artifacts,'function',atRun.sources);
     const identity=identityOf(by,pending?undefined:atRun.run);
+    // A string the contract takes for a ground and the parser refuses is not a reference. What a reader could get through it is
+    // what its canonical spelling points at, so that target is what is checked; a string with no canonical spelling points at
+    // nothing, and there is nothing behind it to read or to withhold.
+    if(!groundParses(reference)){
+      let canonical:string;
+      try{canonical=normalizeReference(reference);}catch(error){if(!(error instanceof ReferenceSyntaxError))throw error;return true;}
+      return check(canonical,seen,depth,atRun,pending,inheritedInput);
+    }
     const ref=parseReference(reference);
     const frozenInput=ref.scheme==='rec'&&atRun.sources.some(binding=>{const input=parseReference(binding.reference);return input.scheme==='rec'&&input.record===ref.record&&(input.pointer===undefined||ref.pointer===input.pointer||ref.pointer?.startsWith(input.pointer+'/'));});
     if(ref.scheme==='rec'){

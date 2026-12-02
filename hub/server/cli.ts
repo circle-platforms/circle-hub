@@ -363,21 +363,9 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     if (changed.role !== 'admin') await sayIfLost(io, act);
     return 0;
   },
-    'invite': async () => {
-    const { values, positionals } = parse(rest, { as: { type: 'string' } }, 1);
-    noAs(values.as);
-    const by = await operatorOf(ctx, options);
-    const kit = await ctx.records();
-    const user = await requireUser(kit, positionals[0]);
-    const invitation = await kit.principals.invite(by, user.id);
-    io.stdout(terminalSafe(`已为 ${user.name} 签发邀请码，${invitation.expires_at} 前有效，仅可使用一次。邀请码只显示这一次：`));
-    io.stdout(invitation.code);
-    io.stdout('成员的 Circle 连接这个 Hub 时，浏览器打开授权页，在授权页输入邀请码');
-    return 0;
-  },
   };
   const handler = sub !== undefined && Object.hasOwn(handlers, sub) ? handlers[sub] : undefined;
-  if (handler === undefined) throw new UsageError('user 的子命令是 create、list、disable、enable、rename、set-role、delete、password-reset 或 invite');
+  if (handler === undefined) throw new UsageError('user 的子命令是 create、list、disable、enable、rename、set-role、delete 或 password-reset');
   return handler();
 }
 

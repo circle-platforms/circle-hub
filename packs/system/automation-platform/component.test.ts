@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { LeaseService } from '../../../hub/leases/api.ts';
-import type { HostedComponent } from '../../../hub/ports.ts';
+import type { HostedCallContext, HostedComponent, HostedEnvironments } from '../../../hub/ports.ts';
 import { Database, createPool, newId, type Principal } from '../../../hub/records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../../../hub/testing/records.ts';
@@ -66,13 +66,13 @@ async function launch(t: { after(fn: () => unknown): void }, options: { postgres
   };
   const [owner, colleague, outsider] = [await member('甲'), await member('乙'), await member('丙')];
   const booking = scriptedBooking(realLeases);
-  const start = (): Promise<HostedComponent> =>
+  const start = (options: { environments?: HostedEnvironments } = {}): Promise<HostedComponent> =>
     createAutomationPlatformComponent({
       records,
       leases,
       dispatch: { activeLeaseJobs: async (keys: readonly string[]) => control.jobs.filter((row) => keys.includes(row.key)) },
       runs: booking.runs,
-      environments: booking.environments,
+      environments: options.environments ?? booking.environments,
       now: () => new Date(),
       log: (line) => control.logs.push(line),
     });
@@ -80,8 +80,8 @@ async function launch(t: { after(fn: () => unknown): void }, options: { postgres
 }
 
 /** One call of one member, as the host makes it: a server for him alone, closed afterwards. */
-async function ask(component: HostedComponent, as: Principal, name: string, args: Record<string, unknown> = {}): Promise<Answer> {
-  const server = await component.serverFor(as);
+async function ask(component: HostedComponent, as: Principal, name: string, args: Record<string, unknown> = {}, context?: HostedCallContext): Promise<Answer> {
+  const server = await component.serverFor(as, context);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'synthetic', version: '0' });
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -121,7 +121,7 @@ describe('the component hosted by a Hub', () => {
     t.after(() => client.close());
     const listed = (await client.listTools()).tools.map((tool) => tool.name).sort();
     assert.deepEqual(listed, AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name).sort());
-    assert.equal(listed.length, 13);
+    assert.equal(listed.length, 14);
   });
 
   test('a member sees the environments that are his or shared with him and no others; an administrator sees all; nobody is shown the jump host or the gateway', async (t) => {
@@ -699,5 +699,298 @@ describe('what a member is told of who holds an environment that is not assigned
     const given = await ask(component, hub.colleague, 'bed/register', { inventory: declared });
     assert.equal(given.code, 'occupied');
     assert.match(given.text, /甲 自 .* 起占用/);
+  });
+});
+
+// ---------------------------------------------------------------- the member installs the verification program of his environment himself (D06 R[9])
+
+describe('a member whose environment has no verification program installs one himself', () => {
+  type Hub = Awaited<ReturnType<typeof launch>>;
+  const ORIGIN = 'http://192.0.2.1:7420';
+  const CODE = 'k'.repeat(43);
+  const EXPIRES = '2026-12-02T01:00:00.000Z';
+  /** Where the installation reports its program: on the jump host the inventories of this file name. */
+  const ENDPOINT = 'https://192.0.2.50:8443/mcp';
+  const DIGEST = 'c'.repeat(64);
+  /** What the real port makes of a command: quotes, a digest and a pipe, which the member copies as they stand. */
+  const commandOf = (origin: string): string => 'S="$(curl -fsSk \'' + origin + '/program-kits/' + CODE + '/bootstrap.sh\')" && [ "$(printf \'%s\' "$S" | sha256sum | cut -d" " -f1)" = \'' + 'd'.repeat(64) + '\' ] || { echo \'停止：安装脚本没有从 Hub 取到\'; false; } && bash -c "$S"';
+  const receipt = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({ ok: true, endpoint: ENDPOINT, certificate_sha256: DIGEST, ...patch });
+  /** The last line the installation prints. */
+  const printed = (patch: Record<string, unknown> = {}): string => `RECEIPT ${JSON.stringify(receipt(patch))}`;
+  const PROFILE = { schema: 'runtime-profile@1', bed: 'program-bed', device_count: 2, seats: [{ object: 'seat-object', device: 'dut0', ordinal: 0 }], hosts: [{ object: 'host-object', method: 'run', device: 'client0' }] };
+  type Verification = { bound: boolean; said: string; install?: { command: string; expires_at: string } };
+  const verificationOf = (answer: Answer): Verification => answer.data.on_device_verification as Verification;
+
+  /**
+   * The environments port of the scripted Hub with what the member's installation asks of the real one: a command for the jump host, and a
+   * program that is registered at the address the receipt names (the checks the Hub makes before it is hub/server/assemble/environments.test.ts).
+   */
+  function withKit(hub: Hub) {
+    const prepared: Array<Parameters<NonNullable<HostedEnvironments['prepareProgram']>>[0]> = [];
+    const attached: Array<Parameters<NonNullable<HostedEnvironments['attachProgram']>>[0]> = [];
+    const bindings: Array<{ owner: { id: string; name: string }; environment: string; program: string }> = [];
+    const behaviour: { refuse: { kind: 'receipt' | 'unreachable' | 'setup'; said: string } | null; program: Awaited<ReturnType<HostedEnvironments['program']>> | null } = { refuse: null, program: null };
+    const environments: HostedEnvironments = {
+      ...hub.booking.environments,
+      async program(input) {
+        return behaviour.program ?? hub.booking.environments.program(input);
+      },
+      async prepareProgram(input) {
+        prepared.push(input);
+        return { ok: true, command: commandOf(input.origin), expires_at: EXPIRES, title: '合成验证程序' };
+      },
+      async attachProgram(input) {
+        attached.push(input);
+        if (behaviour.refuse !== null) return { ok: false, kind: behaviour.refuse.kind, said: behaviour.refuse.said };
+        hub.booking.programs.push({ id: `exe_installed_${input.environment}`, endpoint: input.endpoint, documents: { contract: Buffer.from(JSON.stringify({ schema: 'runner-contract@1' })), profile: Buffer.from(JSON.stringify(PROFILE)) } });
+        return { ok: true, endpoint: input.endpoint };
+      },
+      async bind(input) {
+        bindings.push({ owner: input.owner, environment: input.environment, program: input.program });
+        return hub.booking.environments.bind(input);
+      },
+    };
+    return { environments, prepared, attached, bindings, behaviour };
+  }
+
+  /** The address of the verification program an environment is kept with, as the Hub's records hold it now. */
+  async function storedEndpoint(records: TestRecordsKit, bedId: string): Promise<string | undefined> {
+    const page = await records.store.find<{ detail: { bed: { inventory: { gateway_endpoint: string } } } }>({ kind: 'action', key: 'automation.bed_state', value: bedId, newestFirst: true, limit: 1 });
+    return page.items[0]?.body.detail.bed.inventory.gateway_endpoint;
+  }
+
+  test('the registration is given the command and where to hand in the receipt when the Hub holds a kit and the request carries the address of the Hub, and nothing of the kind when it does not', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    const registered = await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN });
+    assert.equal(registered.isError, false, registered.text);
+    assert.equal(verificationOf(registered).bound, false);
+    assert.deepEqual(verificationOf(registered).install, { command: commandOf(ORIGIN), expires_at: EXPIRES });
+    assert.ok(registered.text.includes(commandOf(ORIGIN)), 'the member reads the command in the text as well');
+    assert.match(registered.text, /bed\/program/);
+    assert.match(registered.text, /RECEIPT/);
+    assert.match(registered.text, /192\.0\.2\.50/, 'the jump host the command is for');
+    assert.deepEqual(kit.prepared.map((call) => [call.origin, call.environment, call.host, call.owner.id]), [[ORIGIN, 'bed-a', '192.0.2.50', hub.owner.id]]);
+    assert.deepEqual(((await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ bed_id: string }>).map((bed) => bed.bed_id), ['bed-a'], 'the environment is registered all the same');
+    // A request that carries no address of the Hub is offered nothing: the jump host would have nowhere to fetch from.
+    const without = await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-b') });
+    assert.equal(without.isError, false, without.text);
+    assert.equal(verificationOf(without).install, undefined);
+    assert.doesNotMatch(without.text, /bed\/program/);
+    assert.equal(kit.prepared.length, 1, 'the Hub was not asked for a command');
+  });
+
+  test('bed/program takes the line the installation printed, or the object in it, and the environment is bound to the program the Hub registered; the address is kept with the environment', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    let component = await hub.start({ environments: kit.environments });
+    for (const bed of ['bed-a', 'bed-b', 'bed-c']) assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory(bed) }, { origin: ORIGIN })).isError, false);
+    const other = 'https://192.0.2.50:9443/mcp';
+    const third = 'https://192.0.2.50:7443/mcp';
+    const answers = [
+      await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: `  ${printed()}\n` }),
+      await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-b', receipt: { ...receipt({ endpoint: other }), program_version: 'more than the Hub reads' } }),
+      await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-c', receipt: `RECEIPT${JSON.stringify(receipt({ endpoint: third }))}` }),
+    ];
+    for (const answer of answers) {
+      assert.equal(answer.isError, false, answer.text);
+      assert.equal(verificationOf(answer).bound, true);
+      assert.match(answer.text, /^环境 bed-[abc] 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，上机验证可以做了。$/);
+    }
+    // What the Hub was asked to register: the program at the address of the receipt, for the member who owns the environment, on his jump host.
+    assert.deepEqual(kit.attached, [
+      { owner: { id: hub.owner.id, name: '甲' }, environment: 'bed-a', host: '192.0.2.50', endpoint: ENDPOINT, certificateSha256: DIGEST },
+      { owner: { id: hub.owner.id, name: '甲' }, environment: 'bed-b', host: '192.0.2.50', endpoint: other, certificateSha256: DIGEST },
+      { owner: { id: hub.owner.id, name: '甲' }, environment: 'bed-c', host: '192.0.2.50', endpoint: third, certificateSha256: DIGEST },
+    ]);
+    assert.deepEqual(hub.booking.bound.map((one) => [one.environment, one.program]), [['bed-a', 'exe_installed_bed-a'], ['bed-b', 'exe_installed_bed-b'], ['bed-c', 'exe_installed_bed-c']]);
+    // The environment keeps the address, as the Hub's records hold it, also for a process that starts afterwards.
+    assert.deepEqual([await storedEndpoint(hub.records, 'bed-a'), await storedEndpoint(hub.records, 'bed-b')], [ENDPOINT, other]);
+    component = await hub.start({ environments: kit.environments });
+    assert.deepEqual(((await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ bed_id: string }>).map((bed) => bed.bed_id), ['bed-a', 'bed-b', 'bed-c']);
+    assert.equal(await storedEndpoint(hub.records, 'bed-b'), other);
+    // Registered again at that address, the environment is bound again and no new installation is offered.
+    const asked = kit.prepared.length;
+    const again = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-b'), gateway_endpoint: other } }, { origin: ORIGIN });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(verificationOf(again).bound, true, again.text);
+    assert.equal(verificationOf(again).install, undefined);
+    assert.equal(kit.prepared.length, asked);
+  });
+
+  test('a receipt that cannot be used is refused as invalid parameters that name the field, and the Hub is asked nothing', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
+    const refusals: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['an installation that did not succeed, as the line', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":false,"error":"synthetic"}' }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）.*STOP 或“停止”.*再把新的 RECEIPT 填进 receipt。$/],
+      ['an installation that did not succeed, as the object', { bed_id: 'bed-a', receipt: receipt({ ok: false }) }, /^参数无效：这份回执写的是安装没有成功（ok 为 false）/],
+      ['text that is not the line', { bed_id: 'bed-a', receipt: 'hello' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
+      ['the word and nothing after it', { bed_id: 'bed-a', receipt: 'RECEIPT' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
+      ['the line with something that is no JSON after the word', { bed_id: 'bed-a', receipt: 'RECEIPT {"ok":true' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
+      ['an empty text', { bed_id: 'bed-a', receipt: '' }, /^参数无效：\/receipt 不是安装命令输出的 RECEIPT 那一行/],
+      ['no receipt', { bed_id: 'bed-a' }, /^参数无效：\/receipt 必填/],
+      ['a receipt that is a number', { bed_id: 'bed-a', receipt: 5 }, /^参数无效：\/receipt 要写成对象/],
+      ['a receipt that is a list', { bed_id: 'bed-a', receipt: [] }, /^参数无效：\/receipt 要写成对象/],
+      ['a digest that is not hexadecimal', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'xyz' }) }, /^参数无效：\/receipt\/certificate_sha256 /],
+      ['a digest of upper-case digits', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'C'.repeat(64) }) }, /^参数无效：\/receipt\/certificate_sha256 /],
+      ['a digest one digit short', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'c'.repeat(63) }) }, /^参数无效：\/receipt\/certificate_sha256 /],
+      ['no digest', { bed_id: 'bed-a', receipt: { ok: true, endpoint: ENDPOINT } }, /^参数无效：\/receipt\/certificate_sha256 必填/],
+      ['no address', { bed_id: 'bed-a', receipt: { ok: true, certificate_sha256: DIGEST } }, /^参数无效：\/receipt\/endpoint 必填/],
+      ['an address that is empty', { bed_id: 'bed-a', receipt: receipt({ endpoint: '' }) }, /^参数无效：\/receipt\/endpoint /],
+      ['an address that is too long', { bed_id: 'bed-a', receipt: receipt({ endpoint: `https://192.0.2.50/${'x'.repeat(300)}` }) }, /^参数无效：\/receipt\/endpoint /],
+      ['an address that is a number', { bed_id: 'bed-a', receipt: receipt({ endpoint: 5 }) }, /^参数无效：\/receipt\/endpoint 要写成字符串/],
+      ['no statement that it succeeded', { bed_id: 'bed-a', receipt: { endpoint: ENDPOINT, certificate_sha256: DIGEST } }, /^参数无效：\/receipt\/ok /],
+      ['a statement that is the word', { bed_id: 'bed-a', receipt: receipt({ ok: 'true' }) }, /^参数无效：\/receipt\/ok /],
+      ['no environment', { receipt: printed() }, /^参数无效：bed\/program 需要 bed_id/],
+      ['an empty environment', { bed_id: '', receipt: printed() }, /^参数无效：bed\/program 需要 bed_id/],
+      ['an environment that is a number', { bed_id: 5, receipt: printed() }, /^参数无效：bed\/program 需要 bed_id/],
+    ];
+    for (const [label, args, said] of refusals) {
+      const refused = await ask(component, hub.owner, 'bed/program', args);
+      assert.equal(refused.isError, true, label);
+      assert.equal(refused.code, 'invalid_parameters', label);
+      assert.match(refused.text, said, label);
+    }
+    // What is wrong with a field is also said as data, by the pointer of the field.
+    const digest = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: receipt({ certificate_sha256: 'xyz' }) });
+    assert.deepEqual((digest.data.problems as Array<{ path: string }>).map((problem) => problem.path), ['/receipt/certificate_sha256']);
+    assert.match(digest.text, /inputSchema/);
+    assert.equal(kit.attached.length, 0, 'none of them reached the Hub');
+    assert.equal(hub.booking.bound.length, 0);
+  });
+
+  test('only the owner of the environment or an administrator hands in a receipt, and an environment nobody registered is not found', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
+    // Somebody it is shared with uses the environment; the program on its jump host is not his to register.
+    assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' })).isError, false);
+    for (const who of [hub.colleague, hub.outsider]) {
+      const refused = await ask(component, who, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+      assert.equal(refused.code, 'permission_denied', who.name);
+      assert.match(refused.text, /^无权限：/);
+      assert.match(refused.text, /联系主人/);
+    }
+    const missing = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-zzz', receipt: printed() });
+    assert.equal(missing.code, 'not_found');
+    assert.match(missing.text, /^未找到：自动化平台里没有环境 bed-zzz/);
+    assert.match(missing.text, /bed\/register/);
+    assert.equal(kit.attached.length, 0, 'the Hub was asked to register nothing');
+    assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', 'the environment is as it was');
+    const done = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+    assert.equal(done.isError, false, done.text);
+    assert.equal(kit.attached.length, 1);
+  });
+
+  test('an administrator hands in the receipt for a member\'s environment: the Hub names the member whose environment it is, binds it for him and gives him its executor', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
+    const byAdmin = await ask(component, hub.admin, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+    assert.equal(byAdmin.isError, false, byAdmin.text);
+    assert.equal(verificationOf(byAdmin).bound, true);
+    assert.deepEqual(kit.attached.map((call) => call.owner), [{ id: hub.owner.id, name: '甲' }], 'the program is registered for the member whose environment it is');
+    assert.deepEqual(kit.bindings.map((call) => [call.environment, call.owner]), [['bed-a', { id: hub.owner.id, name: '甲' }]], 'and the environment is bound for him: his is the executor it is given to');
+  });
+
+  test('a receipt the Hub cannot take is answered as invalid parameters and a program that does not answer as temporarily unavailable, each with what the Hub said: the address is not kept and nothing is bound; when it is registered it is bound', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
+    const cases: Array<['receipt' | 'unreachable' | 'setup', string, string, string]> = [
+      ['receipt', '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。', 'invalid_parameters', '参数无效：'],
+      ['unreachable', 'Hub 连不上跳板机上的验证程序（192.0.2.50:8443 没有应答）。', 'temporarily_unavailable', '暂时不可用：'],
+      ['setup', 'Hub 上没有验证程序的安装包，登记不了。缺的是管理员把安装包放到 Hub 上。', 'temporarily_unavailable', '暂时不可用：'],
+    ];
+    for (const [kind, said, code, prefix] of cases) {
+      kit.behaviour.refuse = { kind, said };
+      const refused = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+      assert.equal(refused.isError, true, kind);
+      assert.equal(refused.code, code, kind);
+      assert.equal(refused.text, prefix + '环境 bed-a 的验证程序没有登记。' + said, kind);
+      assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp', kind + ': the address he registered the environment with');
+      assert.deepEqual(hub.booking.bound, [], kind);
+    }
+    assert.equal(kit.attached.length, 3, 'the Hub was asked each time');
+    kit.behaviour.refuse = null;
+    const done = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+    assert.equal(done.isError, false, done.text);
+    assert.equal(verificationOf(done).bound, true, done.text);
+    assert.equal(await storedEndpoint(hub.records, 'bed-a'), ENDPOINT);
+    assert.equal(hub.booking.bound.length, 1);
+  });
+
+  test('an installation is offered only where no program is registered for the environment at all: a program that is there and cannot be bound is said as it is, and nobody is told to install over it', async (t) => {
+    const hub = await launch(t);
+    const kit = withKit(hub);
+    const component = await hub.start({ environments: kit.environments });
+    // A program is registered at the address the environment names, and its profile names a device the environment does not have.
+    const named = { ...PROFILE, seats: [{ object: 'seat-object', device: 'ghost0', ordinal: 0 }] };
+    hub.booking.programs.push({ id: 'exe_registered', endpoint: 'http://192.0.2.50:8443/mcp', documents: { contract: Buffer.from(JSON.stringify({ schema: 'runner-contract@1' })), profile: Buffer.from(JSON.stringify(named)) } });
+    const registered = await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN });
+    assert.equal(registered.isError, false, registered.text);
+    assert.equal(verificationOf(registered).bound, false);
+    assert.equal(verificationOf(registered).install, undefined);
+    assert.match(registered.text, /点名了环境 bed-a 里没有的设备：ghost0/);
+    assert.doesNotMatch(registered.text, /bed\/program|RECEIPT|成员自己安装/);
+    assert.equal(kit.prepared.length, 0, 'the Hub was not asked for a command');
+    // A program that is registered and bound to another environment is the administrator's to sort out: it is said as it is.
+    kit.behaviour.program = { ok: false, said: '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
+    const taken = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-c'), gateway_endpoint: 'http://192.0.2.52:8443/mcp' } }, { origin: ORIGIN });
+    assert.equal(taken.isError, false, taken.text);
+    assert.equal(verificationOf(taken).install, undefined);
+    assert.ok(taken.text.endsWith('环境 bed-c 已登记。现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。'), taken.text);
+    assert.doesNotMatch(taken.text, /bed\/program|RECEIPT|成员自己安装/);
+    assert.equal(kit.prepared.length, 0, 'nor was it asked for this one');
+    kit.behaviour.program = null;
+    // An environment whose program is no program anywhere is offered one.
+    const bare = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-b'), gateway_endpoint: 'http://192.0.2.51:8443/mcp' } }, { origin: ORIGIN });
+    assert.equal(verificationOf(bare).install?.command, commandOf(ORIGIN));
+    assert.deepEqual(kit.prepared.map((call) => call.environment), ['bed-b']);
+  });
+
+  test('a Hub whose environments port cannot register a program says it cannot, and registers nothing', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') }, { origin: ORIGIN })).isError, false);
+    const refused = await ask(component, hub.owner, 'bed/program', { bed_id: 'bed-a', receipt: printed() });
+    assert.equal(refused.isError, true);
+    assert.equal(refused.code, 'temporarily_unavailable');
+    assert.match(refused.text, /^暂时不可用：/);
+    assert.equal(await storedEndpoint(hub.records, 'bed-a'), 'http://192.0.2.50:8443/mcp');
+  });
+
+  test('the tool tells what it takes: the environment and the receipt, as the line or as the object; it changes the Hub, can be repeated, and is not put to the person at every call', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    const server = await component.serverFor(hub.owner);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'synthetic', version: '0' });
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    t.after(() => client.close());
+    const tool = (await client.listTools()).tools.find((one) => one.name === 'bed/program')!;
+    assert.ok(tool !== undefined);
+    assert.match(tool.description ?? '', /bed\/register/);
+    assert.match(tool.description ?? '', /RECEIPT/);
+    const schema = tool.inputSchema as { type: string; required: string[]; additionalProperties: boolean; properties: Record<string, { anyOf?: Array<{ type?: string; maxLength?: number; required?: string[]; properties?: Record<string, { pattern?: string }> }> }> };
+    assert.equal(schema.type, 'object');
+    assert.deepEqual([...schema.required].sort(), ['bed_id', 'receipt']);
+    assert.equal(schema.additionalProperties, false);
+    const forms = schema.properties.receipt!.anyOf!;
+    assert.equal(forms.length, 2);
+    assert.deepEqual(forms.map((form) => form.type).sort(), ['object', 'string']);
+    assert.equal(forms.find((form) => form.type === 'string')!.maxLength, 4000);
+    const object = forms.find((form) => form.type === 'object')!;
+    assert.deepEqual([...object.required!].sort(), ['certificate_sha256', 'endpoint', 'ok']);
+    assert.equal(object.properties!.certificate_sha256!.pattern, '^[0-9a-f]{64}$');
+    assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+    assert.equal(tool._meta?.['circle/requiresUserInteraction'], undefined);
+    assert.equal(tool._meta?.['circle/confirmationArguments'], undefined);
   });
 });

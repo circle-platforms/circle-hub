@@ -70,7 +70,7 @@ export const isReleased = (settled: Settled): boolean => settled.state === 'rele
 
 export const CHECKPOINT_FILE = 'compile-checkpoint.json';
 const checkpointFile = (statePath: string): string => join(dirname(statePath), CHECKPOINT_FILE);
-const BASE_CHECKPOINT = { schema: 'compile-checkpoint@1', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {} };
+const BASE_CHECKPOINT = { schema: 'compile-checkpoint@1', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, relaunch_resubmits: {}, stopped_unsent: {} };
 
 async function readCheckpoint(statePath: string): Promise<Record<string, unknown> | null> {
   try { const value: unknown = JSON.parse(await readFile(checkpointFile(statePath), 'utf8')); return isRecord(value) ? value : null; } catch { return null; }

@@ -5,7 +5,7 @@ import {RunRecord} from '../../../contracts/src/run.ts';
 import {ValidationResult} from '../../../contracts/src/validation.ts';
 import {SourceRoleSchema} from '../../../contracts/generated/vocabulary.ts';
 import type {EngineContext} from './deps.ts';
-import {groundsOf,groundsAudience,groundsReadableBy,guardedRecords,hasWithdrawnGrounds} from './grounds.ts';
+import {groundParses,groundsOf,groundsAudience,groundsReadableBy,guardedRecords,hasWithdrawnGrounds} from './grounds.ts';
 import {withQueryReads} from './query-scope.ts';
 
 const ref=(digit:string)=>'rec:'+digit.repeat(64);
@@ -50,6 +50,37 @@ test('a successful quote cannot be reclassified as absent after its grant disapp
   assert.equal((await groundsAudience(ctx,run,value,{submitter:user}))?.code,'SOURCE_UNAVAILABLE');assert.equal(value.unavailable_references,undefined);
 });
 
+test('a ground the reference parser refuses is not evidence: a new result lists it as unavailable, the log counts it once without repeating it, and no check is interrupted',async()=>{
+  // `%62` is the letter b: the contract takes the string for a ground, the parser refuses the escape.
+  const user={id:runRecord.runner,name:'合成提交者',role:'user' as const},loose='tree:'+'a'.repeat(64)+'/manual/%62ook',run=RunRecord.parse({...runRecord,sources:[],items:[]});
+  const value=ValidationResult.parse({...accepted,partitions:partitions({}),cross_item:[{...fixtureClaim,resolutions:[],grounds:[loose],validity:{status:'valid',bound:[],premises:[]}}]});
+  const asked:string[][]=[],logged:Array<{run:string|null;what:string;detail:string}>=[];
+  const ctx={log:(entry:{run:string|null;what:string;detail:string})=>{logged.push(entry);},deps:{knowledge:{spaces:{hasWithdrawnGrounds:async(references:readonly string[])=>{asked.push([...references]);return false;}}},records:{principals:{get:async()=>user,list:async()=>[user]},store:{find:async()=>({items:[],next:null})},artifacts:{records:async()=>[],canRead:async()=>false}}}} as unknown as EngineContext;
+  assert.equal(groundParses(loose),false);
+  assert.equal(await groundsAudience(ctx,run,value,{submitter:user}),null);
+  assert.deepEqual(value.unavailable_references,[loose]);
+  assert.deepEqual(logged.map(entry=>[entry.run,entry.what]),[[run.run,'result grounds']]);
+  assert.match(logged[0].detail,/^1 ground/);assert.ok(!logged[0].detail.includes('%62'),'the log does not repeat the string');
+  assert.deepEqual(asked,[[]],'the withdrawal check is asked about the evidence that is left, which is none');
+  // A start checks the result it produced a second time: the same strings are not reported as new ones.
+  assert.equal(await groundsAudience(ctx,run,value,{submitter:user}),null);
+  assert.deepEqual(value.unavailable_references,[loose]);
+  assert.equal(logged.length,1);
+  assert.equal(await hasWithdrawnGrounds(ctx,[loose]),false,'a value that names the string is read without an error');
+  assert.deepEqual(asked.at(-1),[loose],'and the string is passed on as it is: the knowledge side skips what it cannot parse');
+});
+test('what a reader could get through a loosely written reference is what its canonical spelling points at: that target decides, and a string with no canonical spelling stands in nobody\'s way',async()=>{
+  const by={id:runRecord.runner,name:'合成成员',role:'user' as const},root='a'.repeat(64),run=RunRecord.parse({...runRecord,sources:[]});
+  let readable=new Set(['synthetic-product']);
+  const ctx={deps:{records:{store:{},artifacts:{}},packs:{readableProducts:async()=>readable},knowledge:{rootInfo:async()=>[{product:'synthetic-product'}]}}} as unknown as EngineContext;
+  // `%70` is the letter p; `%FF` is no UTF-8 at all, so the second string has no canonical spelling.
+  const loose=`tree:${root}/synthetic/%70ath`,pointless=`tree:${root}/synthetic/%FFpath`;
+  assert.equal(await withQueryReads(ctx,current=>groundsReadableBy(current,run,[loose,pointless],by)),true);
+  readable=new Set();
+  assert.equal(await withQueryReads(ctx,current=>groundsReadableBy(current,run,[loose],by)),false,'the product the canonical target belongs to decides, as for the canonical spelling itself');
+  assert.equal(await withQueryReads(ctx,current=>groundsReadableBy(current,run,[`tree:${root}/synthetic/path`],by)),false);
+  assert.equal(await withQueryReads(ctx,current=>groundsReadableBy(current,run,[pointless],by)),true,'nothing is behind it to read or to withhold');
+});
 test('cached receipts use opaque absence when the submitter lost its own ground permission',async()=>{
   const user={id:runRecord.runner,name:'合成提交者',role:'user' as const},reference='src:'+'b'.repeat(64),run=RunRecord.parse({...runRecord,sources:[],items:[]});
   const value=ValidationResult.parse({...accepted,partitions:partitions({}),cross_item:[{...fixtureClaim,resolutions:[],grounds:[reference],validity:{status:'valid',bound:[],premises:[]}}]});

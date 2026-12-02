@@ -32,6 +32,7 @@ import type { ServerDeps } from './api.ts';
 import { clipNote, describeError, describeInternalError } from './notes.ts';
 import { recordReaderFor, sourceReaderFor } from './readers.ts';
 import { fixByRole, type CallerRole } from './fix-by-role.ts';
+import { clientTokenFor } from './model-token.ts';
 import { modelReferencesText, fallbackText, pageCursorProblem, toolText, type TextContext } from './text.ts';
 import { callStatus } from './call-status.ts';
 import { supplementsOf, versionNotices } from './version-notes.ts';
@@ -53,6 +54,8 @@ export interface ServerCallContext extends CallContext {
   traces?: Pick<TraceReader, 'show'>;
   /** What this session's client reported in MCP initialize (clientInfo), read only by writers; null when nothing was reported. */
   client?: () => Promise<ClientDeclaration | null>;
+  /** The access token this call came with: its registered client, and whether it is itself a token handed to the model. */
+  token?: { id: string; client: string | null; model: boolean };
 }
 
 /** What one JSON-RPC request contributes to its call-log line (B08). */
@@ -910,6 +913,9 @@ const startRun: Handler = async (deps, call, args) => {
         call.context.adminNote(`start_run: the local tools of ${summary.pack} were not listed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000));
       }
     }
+    // The run exists and its answer goes out whatever happens here: when no token can be handed out the answer has none, and only the administrator's note says why.
+    const handed = await clientTokenFor(deps, call);
+    if (handed !== null) answer = { ...answer, client_token: handed };
   }
   return { answer, text };
 };
@@ -1004,8 +1010,10 @@ const getNodes: Handler = async (deps, call, args) => {
       if (!(error instanceof RecordsError)) throw error;
       return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/observability/calls/cursor', '继续令牌无效', '从第一页重新读取')]) };
     }
+    // The input takes any UTC instant the schema accepts (with or without a fraction of a second); the call log reads the one stored form.
+    const instant = (value: string | undefined): string | undefined => (value === undefined ? undefined : new Date(value).toISOString());
     const page = await deps.records.callLog.query(call.principal, {
-      userId: user, sessionId: session, tool, runId: run, traceId: trace, from, to, cursor, limit,
+      userId: user, sessionId: session, tool, runId: run, traceId: trace, from: instant(from), to: instant(to), cursor, limit,
     });
     return { answer: { call_result: 'ok', errors: [], observability: { calls: page.items.map(observedCall), next: page.next } } };
   }

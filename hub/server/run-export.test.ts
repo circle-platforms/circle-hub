@@ -11,11 +11,18 @@ const RUN_REFERENCE = `rec:${'a'.repeat(64)}`;
 const ACCEPTED_RESULT_REFERENCE = `rec:${'b'.repeat(64)}`;
 const bytes = Buffer.from('{"synthetic":"contract"}');
 const SHA = createHash('sha256').update(bytes).digest('hex');
-const users: Record<string, { id: string; role: string }> = { 'Bearer runner-token': { id: 'u_runner', role: 'user' }, 'Bearer other-token': { id: 'u_other', role: 'user' } };
+const users: Record<string, { id: string; role: string }> = { 'Bearer runner-token': { id: 'u_runner', role: 'user' }, 'Bearer other-token': { id: 'u_other', role: 'user' }, 'Bearer model-token': { id: 'u_runner', role: 'user' } };
 function deps(accepted = true): ServerDeps {
   return {
     records: {
-      principals: { authenticate: async (header: string | null) => (header && users[header]) ?? null },
+      principals: {
+        authenticate: async (header: string | null) => (header && users[header]) ?? null,
+        // The token a start_run answer hands the model is one of the runner's access tokens that knows what it is (R01 R[16]).
+        authenticateAccessToken: async (header: string | null) => {
+          const principal = (header && users[header]) || null;
+          return principal === null ? null : { principal, token_id: 'tok_' + header!.slice(7, 13), client_id: null, scope: [], model: header === 'Bearer model-token' };
+        },
+      },
       artifacts: { sourceForRun: async (principal: { id: string }, sha: string, run: string) => principal.id === 'u_runner' && run === RUN && sha === SHA ? { bytes } : null },
       callLog: { append: async () => {} },
     },
@@ -40,6 +47,16 @@ test('the runner reads its run, accepted result and submission, and the exact by
   const source = await fetch(`${s.origin}/run-export/${RUN}/sources/${SHA}`, { headers: { authorization: 'Bearer runner-token' } });
   assert.equal(source.status, 200); assert.deepEqual(Buffer.from(await source.arrayBuffer()), bytes);
   assert.match(source.headers.get('content-digest') ?? '', /^sha-256=:/);
+});
+
+test('the token a start_run answer hands the model reads the run and the exact bytes of a bound source as the runner does (R01 R[16])', async (t) => {
+  const s = await serve(deps()); t.after(s.close);
+  const handed = await fetch(`${s.origin}/run-export/${RUN}`, { headers: { authorization: 'Bearer model-token' } });
+  assert.equal(handed.status, 200);
+  assert.equal(((await handed.json()) as Record<string, any>).run_reference, RUN_REFERENCE);
+  const source = await fetch(`${s.origin}/run-export/${RUN}/sources/${SHA}`, { headers: { authorization: 'Bearer model-token' } });
+  assert.equal(source.status, 200);
+  assert.deepEqual(Buffer.from(await source.arrayBuffer()), bytes);
 });
 
 test('no token, another user, an unbound source, a malformed path and a run without an accepted result are refused', async (t) => {

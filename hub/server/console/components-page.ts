@@ -18,6 +18,7 @@ import { code, emptyBlock, html, link, nameTables, page, table, type Html } from
 import { DAY_MS } from './params.ts';
 import { evidence, facts } from './presentation.ts';
 import { box, chip, count } from './ui.ts';
+import { adminConnectionTabs } from './connection-tabs.ts';
 
 /** How long the page waits for one component to list its tools, how many tools of one component it lists, and how many call-log lines it counts for one tool. */
 export const TOOLS_WAIT_MS = 5000;
@@ -224,14 +225,16 @@ export async function componentsPage(ctx: PageContext, log: (line: string) => vo
   const servedCount = rows.filter((row) => row.component !== null).length;
   const sub = rows.length === 0 ? undefined : `共 ${count(rows.length)} 个 · ${count(servedCount)} 个在服务${servedCount < rows.length ? ` · ${count(rows.length - servedCount)} 个没有启动` : ''}`;
   const chrome = ctx.chrome('组件', {
-    active: 'components',
+    active: 'connections',
     hint: 'Hub 在自己的进程里托管的组件，每个是一个标准 MCP 服务器，有自己的一组工具，不在 Hub 自己的 /mcp 里。这一页只读：随 Hub 启动哪些组件由装配决定，这里不能开关。',
     ...(sub === undefined ? {} : { sub }),
   });
+  // The same strip as the connections page draws, the components being its last tab: the page is no end of the way.
+  const tabs = adminConnectionTabs('components', { components: rows.length });
   if (rows.length === 0) {
-    return { status: 200, body: page(chrome, emptyBlock({ title: '这个 Hub 没有托管组件', text: '装好的 Hub 随它启动哪些组件由装配决定；有组件时列在这里，这一页只读。' })) };
+    return { status: 200, body: page(chrome, html`${tabs}${emptyBlock({ title: '这个 Hub 没有托管组件', text: '装好的 Hub 随它启动哪些组件由装配决定；有组件时列在这里，这一页只读。' })}`) };
   }
   const boxes: Html[] = [];
   for (const row of rows) boxes.push(await componentBox(ctx, row, shared));
-  return { status: 200, body: page(chrome, html`<div class="ch-stack" data-components>${boxes}</div>`) };
+  return { status: 200, body: page(chrome, html`<div class="ch-stack" data-components>${tabs}${boxes}</div>`) };
 }

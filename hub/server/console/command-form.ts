@@ -26,7 +26,6 @@ export const REGISTERED_ACTIONS = {
   'user-rename': 'user.rename',
   'user-set-role': 'user.set-role',
   'password-reset': 'user.password-reset',
-  'user-invite': 'user.invite',
   'token-issue': 'token.issue',
   'token-revoke': 'token.revoke',
   'team-create': 'team.create',

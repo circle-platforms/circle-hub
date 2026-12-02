@@ -607,6 +607,10 @@ repair, previews, admin and user views, tamper detection; cluster cleanup on SIG
   (`origin.generated.generator`) and **pointer components** (`MoveInput.component`) are checked as contracts `Versioned`
   instead of `^[a-z][a-z0-9_.-]*@[0-9]+$`, so a leading-zero major (`name@01`, `name@00`) that was accepted before is now
   a `TypeError` (contracts refuses it so that `x@01` and `x@1` cannot both exist; see Needs, connectors).
+- **The inputs of a generated origin are bounded, and the bound has a name (2026-12-02).** `origin.generated.inputs` names at most
+  `MAX_GENERATED_INPUTS` (200) references of at most 600 characters each; more is a `TypeError`, as before. The number is
+  exported so that a caller that makes an artifact from more than that names them through artifacts that list them (the
+  checkpoint of a knowledge sync does: `hub/knowledge/sync-checkpoint.ts`).
 - **Changes of the review of the follow-ups (2026-10-22)**, nothing renamed or removed. Added: the optional `record`
   option of `Artifacts.source()` and `text()` (a read pinned to one record). Changed behaviour: another person's upload
   or record no longer outranks the Hub's records or the reader's own (decision 6); `acceptFindings` refuses a truncated
@@ -709,13 +713,13 @@ error. A source reference without the authorized run continues to use the reader
 
 ## MCP 标准授权的存储（决定 125，2026-11-01）
 
-迁移 7 `standard_authorization` 追加三处可变存储，已应用迁移 1–6 的 SQL 不变（`migrations.snapshot.test.ts` 把 6、7 也固定下来，并更新文件摘要）：
+决定 125 当时追加三处可变存储。迁移合并成一份基线以后，它们按 `migrations.ts` 现在的编号落在：`oauth_clients` 和 `tokens.client_id` 在基线（迁移 1）里，`invitations` 也在基线里、由迁移 7 `drop_invitations` 删除，`tokens.scope` 由迁移 3 `token_scope` 加上。已应用迁移的 SQL 不变（`migrations.snapshot.test.ts` 固定每一条的名字和摘要，以及 `migrations.ts` 的文件摘要）：
 
-- `oauth_clients`：客户端自己登记的名字（1–100 字，无控制字符）和 1–10 个回调地址；`registerClient` 在 10 分钟窗口内最多接受 100 次登记，超出抛 `LimitError`（按 `CLIENT_LOCK` 串行，并发时也不超），并顺带删除一天内既没换到令牌、也没用过邀请码的客户端（每次至多 100 个）。`client(id)` 查找。
-- `invitations`：管理员签发的邀请码，`invite(by, userId)` 只返回一次明文，表里只存规范化后（大写，去掉空格和连字符，O、I、L 读作 0、1、1）的 SHA-256；`INVITATION_TTL_MS` 为 24 小时。`checkInvitation(code)` 只查不用，给出账号或原因（不存在、已使用、已过期、账号已停用）；`takeInvitation(id, clientId)` 在一个事务里以条件更新取用一次，并记下用它授权的客户端，账号已停用时整笔回滚、邀请码保持未用。
+- `oauth_clients`：客户端自己登记的名字（1–100 字，无控制字符）和 1–10 个回调地址；`registerClient` 在 10 分钟窗口内最多接受 100 次登记，超出抛 `LimitError`（按 `CLIENT_LOCK` 串行，并发时也不超），并顺带删除一天内没换到令牌的客户端（每次至多 100 个）。`client(id)` 查找。
+- `invitations`：邀请码随决定 212（所有者 2026-12-02）停用，迁移 7 删除这张表，`invite`、`checkInvitation`、`takeInvitation` 和 `invitations` 不再存在；标准授权的账号是浏览器登录控制台的账号。
 - `tokens.client_id`、`tokens.scope`：`issueToken(by, userId, label, client, scope)` 签发的令牌属于哪个已登记的客户端与 `token_scope`（迁移 3 `token_scope` 新增 `scope text[] NOT NULL DEFAULT '{}'`，只允许 `'bot'`；模型第 95 版起经 OAuth 签发的令牌不带范围，列和词表留着，让此前签出的令牌照常读出），`TokenInfo.client`、`TokenInfo.scope` 读出；不存在的客户端或未注册的 scope 拒签。`revokeTokenValue(token)` 按令牌值吊销（RFC 7009：持有者可吊销），吊销人记为令牌所属账号。
 
-运行角色对 `oauth_clients` 有 `SELECT, INSERT, DELETE`（只为删除没用上的客户端；被令牌或邀请码引用的，外键不让删），对 `invitations` 另有 `UPDATE (used_at, used_by_client)`；令牌标签的 100 字按码点计，与 PostgreSQL 的 `length()` 一致；`hub/platform/ownership.test.ts` 的逐表拒绝清单含这两张表。令牌和邀请码的签发、使用与吊销当时只记在这些可变存储里，合约里没有对应的记录类型；模型 38 起另写 `token_issuance` 记录，见下文“Token and invitation issuance records”。测试：`standard-authorization.test.ts`。
+运行角色对 `oauth_clients` 有 `SELECT, INSERT, DELETE`（只为删除没用上的客户端；被令牌引用的，外键不让删）；令牌标签的 100 字按码点计，与 PostgreSQL 的 `length()` 一致；`hub/platform/ownership.test.ts` 的逐表拒绝清单含这张表。令牌的签发与吊销当时只记在这些可变存储里，合约里没有对应的记录类型；模型 38 起另写 `token_issuance` 记录，见下文“Token and invitation issuance records”。测试：`standard-authorization.test.ts`。
 
 `RecordStore.countIndexed`（决定 126）：一条 SQL 统计一组 (key, value) 索引项下的不同记录，按记录类型和 `created_at >= since` 过滤，有上限；不读记录正文。控制台用它统计知识条目近 30 天被引用的次数。
 
@@ -1187,7 +1191,8 @@ The integrator, as contracts owner, approved the model change on 2026-11-04. Mod
 (签发 `issue`, 使用 `use`, 吊销 `revoke`); R01 R[12] states the rule. One kind with an action field follows the
 precedent of `knowledge_space_grant` with `knowledge_grant_action`, and keeps the record name the console interface
 document had asked for (「令牌签发」). The subject is told apart by which id the body carries (`token` or `invitation`),
-so no second axis is needed. The body is a closed union of four shapes:
+so no second axis is needed. The body is a closed union of four shapes; since decision 212 (2026-12-02) retired
+invitation codes nothing writes the two invitation shapes, and the records written before stay as they are:
 
 | Action | Body |
 | --- | --- |
@@ -1201,17 +1206,14 @@ the record with `provenance: observed`, `created_at` equal to the body's `at`, u
 happens at most once per token or invitation; a second write is an `IntegrityError`) and index entries
 `token.issuance.user` and `token.issuance.subject`. It is called inside the transaction that changes the row:
 `#issue` (bootstrap, `issueToken`, console sessions), `revokeToken`, `revokeTokenValue` (now one transaction),
-`#replacePassword` (the console sessions a password change or reset revokes, one record each), `invite` and
-`takeInvitation`. A refused change writes nothing, and a failing record write rolls the row change back
+`#revokeSessionTokens` (the console sessions, plugin logins and tokens handed to the model that a password change, a reset or disabling the account revokes, one record each). A refused change writes nothing, and a failing record write rolls the row change back
 (`token-issuance.test.ts`). `PgPrincipals` takes the kit's record store; constructed without one, it writes through a
 store on the same database, so no caller can skip the records. A search of the TypeScript sources finds no other INSERT
-or UPDATE on `tokens` or `invitations`.
+or UPDATE on `tokens`.
 
-Not recorded, by design: `checkInvitation` only reads; its outcome becomes a `use` record or nothing. The OAuth
-consent, the authorization code and the failed-code counter live in process memory; what they decide reaches the
-store only as an invitation `use` and a token `issue` with its client. A token's every use still only refreshes
-`tokens.last_used_at` (at most once a minute); a record per request would repeat the call log. A deleted member's
-unused invitations are not changed (`#locked` refuses a tombstone, so they can no longer be used), so nothing is recorded.
+Not recorded, by design: the OAuth consent and the authorization code live in process memory; what they decide
+reaches the store only as a token `issue` with its client. A token's every use still only refreshes
+`tokens.last_used_at` (at most once a minute); a record per request would repeat the call log.
 
 Member deletion: migrations 19, 21, 22 and 23 revoke a deleted member's live tokens inside
 `hub_begin_member_deletion`, and applied migrations never change. No new migration is needed: `PgMemberDeletions.prepare`
@@ -1221,10 +1223,33 @@ those tokens now carry the deletion's time and actor, and appends one `revoke` r
 set to the operation id, in the same transaction. That id is the unique key of the later `member_deletion` record, which
 links the two. A repeated `prepare` of the same operation returns before revoking and writes nothing.
 
-History before model 38 is not backfilled: issuance, use and revocation before this change are recorded only in the
-`tokens` and `invitations` rows (`created_by`, `created_at`, `revoked_by`, `revoked_at`, `used_at`, `used_by_client`),
-which remain the record for that period. The console and the CLI still read token and invitation lists from those
-rows, unchanged. Records are read through the existing administrator-only branch of the record reader; members cannot
+The token handed to the model (R01 R[16], decision 213). A row of `tokens` is one when it has the label `发给模型的短期令牌`
+(`MODEL_TOKEN_LABEL`), an end (`expires_at`) and is no console session; `issueModelToken(by, client, calledWith)` is the only path that
+writes one, and `authenticateAccessToken` says so (`model`) when it comes back. `calledWith` is the id of the token the call came
+with: it is read `FOR SHARE` where the new token is written, so a token revoked meanwhile (its revocation takes that row `FOR UPDATE`
+and then ends the tokens handed to the model) either comes first and nothing is issued, or finds the new one and ends it. A token
+handed to the model ends in four ways:
+
+- by itself, twelve hours after it was issued: it is not marked revoked, the `issue` record names its end, and it is not listed
+  any more (`tokens` and `tokensMany` leave out every token past its `expires_at`, revoked or not, so that no page and no
+  `token list` shows it as a live client);
+- with a token it was handed for: `revokeToken` and `revokeTokenValue` end **every** live token handed to the model for the account
+  when the token they revoke is neither a console session nor itself a token handed to the model, in the same transaction, one
+  `revoke` record each (`by` as for the token revoked). The table has no column that says for which token each was minted, and
+  adding one would need a migration, so the effect is wider than it has to be: the next start_run of a client that still has a
+  token of its own hands it a new one, and the Hub's in-process memory of what it handed out is checked against the table each time
+  (`tokenIsLive`), so it never hands out one that ended;
+- with the login: a password change, an administrator's reset and disabling the account end them with the console sessions and
+  plugin logins (`#revokeSessionTokens`), one record each; enabling the account again does not bring them back;
+- with the member: member deletion revokes every live token of the member, these included, as above.
+
+`tokenIsLive(authorization)` reads whether an access token is live without recording a use of it: the Hub's own check of a token it
+handed out must not look like its holder's calls in `last_used_at`.
+
+History before model 38 is not backfilled: issuance and revocation before this change are recorded only in the
+`tokens` rows (`created_by`, `created_at`, `revoked_by`, `revoked_at`), which remain the record for that period;
+the invitations of that period went with their table (migration 7). The console and the CLI still read token lists
+from those rows, unchanged. Records are read through the existing administrator-only branch of the record reader; members cannot
 read them by `rec:`.
 
 ## The masking dictionary (B02 R[11], decision 159)
@@ -1288,3 +1313,9 @@ The existing call-log query accepts an exact declared session id. On this line t
 ## Records of the older vocabulary are read in the current one (decision 206, model 97)
 
 A record written before model 97 keeps its stored bytes and its digest: nothing is migrated, rebuilt or rewritten, and a read writes nothing. `verifiedRecord` (`store.ts`), the one place every read of the store passes after the digest is checked, converts the bodies of the kinds `claim`, `run`, `submission`, `validation_result` and `action` (schemas `claim@1`, `run@1`, `submission@1`, `validation@1`, `action@1`) with `upcastRecordBody` of `contracts/src/stored-vocabulary.ts`, which owns every old-to-current table. `StoredRecord.body` is the current reading; `StoredRecord.stored_body` is the body exactly as stored and is present only when `body` is a conversion (what a digest was computed over is `stored_body ?? body`: `rec:` resolution in `hub/runs/engine/readers.ts` hands it to refs). A body already in the current vocabulary, a kind or schema the model did not touch, and a `result_summary` come back as stored (a summary of the older shape is a projection: its readers work it out again from its result). A body that holds both vocabularies, or an old value the body cannot decide (an `unchecked` layer without its reason, an `unknown` verdict without one), is refused as `IntegrityError` with `RECORD_VOCABULARY_UNREADABLE` (model 98; `StoredVocabularyError.code`, `stored-shapes.ts`, `vocabularyRefusal`): it names the record and says what to do. The code is the registered one for exactly this refusal; model 97 used `SOURCE_INTEGRITY_UNPROVEN`, the nearest code registered then. `stored-shapes.ts` also converts the objects kept outside the record table: `currentProjection` (the report object a dispatched job stores) and `currentExecutorDefinition` (an executor definition or its source). `circle-hub records verify --shape` (`hub/server/records-shape.ts`) reads the converted kinds through the store and checks them against the current shapes.
+
+## The protected configuration snapshot and what it refuses (decision 212)
+
+`configuration-snapshot.ts` exports and restores the configuration of a database as one snapshot (`circle-hub-configuration-snapshot@1`; the server writes it into a private file, `protected-deployment@1`). The snapshot carries the list of applied migrations of the database it was exported from (version, name and checksum of each). `validateConfigurationSnapshot`, which `restoreConfigurationSnapshot` runs before it writes anything, refuses in this order: a header that is incomplete or of another format (`受保护配置快照头不完整或格式不符；请用当前版本重新导出`); a migration list that is not this version's (`受保护配置快照的迁移登记与当前版本不一致，不能恢复；请用当前版本重新导出，或用部署定义文件恢复`); the authentication part, a strict object of `users`, `user_history`, `oauth_clients` and `tokens` (`受保护快照的账户或认证字段不符合当前结构；请用当前版本重新导出，不能恢复这份快照`); then the closure.
+
+The comparison of the migration list needs to know nothing of what changed between two versions: a snapshot exported under another list is refused as a whole, whatever its other parts hold, and this version does not convert it. That is what happens to every snapshot exported before migration 7 (`drop_invitations`, decision 212): its list lacks that migration. Its authentication part still holds `invitations`, but that part is not what refuses it, since it is read only when the migration list is this version's (`configuration-snapshot.test.ts` builds such a snapshot and shows both refusals). What to do is the same as for any snapshot of another structure: export again with this version, from a database migrated to it (a keep-config reset exports a new snapshot each time it runs), or restore from a deployment definition (`circle-hub export`, then `apply`; it holds no password, token or secret value). The server wraps these sentences: `applyProtectedConfiguration` (`cli-apply.ts`) answers 受保护配置文件校验失败，未调用配置恢复 and names the way out (archive and initialize, or the deployment definition file; during a reset, the checked backup the reset restores), and a stage of a reset says only which stage failed (`reset/operation.ts`).

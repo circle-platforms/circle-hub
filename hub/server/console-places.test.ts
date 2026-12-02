@@ -126,7 +126,7 @@ describe('the eight places', () => {
     for (const [path, place] of Object.entries(pages)) {
       const reply = await get(path, admin);
       assertPage(reply, path);
-      assert.match(reply.body, new RegExp(`<a class="ch-nav-item(?: [^"]*)?" href="[^"]+" aria-current="page"><span class="ch-dot" aria-hidden="true"></span><span>${place}</span>`), `${path} marks ${place}`);
+      assert.match(reply.body, new RegExp(`<a class="ch-nav-item(?: [^"]*)?" href="[^"]+" aria-current="page"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="[^"]+"></path></svg><span>${place}</span>`), `${path} marks ${place}`);
     }
     assert.equal((await get('/console', admin)).headers.location, '/console/overview');
   });
@@ -312,6 +312,18 @@ describe('operations and commands', () => {
     const history=await get('/console/workflows/review?tab=versions',admin);assert.match(history.body,/当前显示/);assert.doesNotMatch(history.body,/这里显示的是较早的版本/);
     const skillPage=await get('/console/skills/synthetic-skill',admin);
     assert.deepEqual([...(/<nav class="ch-seg" aria-label="通用技能内容" data-pack-tabs>([\s\S]*?)<\/nav>/.exec(skillPage.body)?.[1]??'').matchAll(/<a href="[^"]+"(?: aria-current="page")?>([^<]+)/g)].map(match=>match[1].trim()),['版本记录','技术信息'],'a skill declares no acceptance');
+    // Installing and uninstalling act on this skill only: its id and version are fixed in the forms, nothing is typed, and
+    // uninstalling opens a confirmation that says what it changes before anything is sent.
+    assert.doesNotMatch(skillPage.body,/<input(?![^>]*type="hidden")[^>]*name="pack"/,'no box to type another skill into');
+    assert.match(skillPage.body,/<form method="post" action="\/console\/admin\/do\/pack-install"[^>]*>[\s\S]*?<input type="hidden" name="pack" value="synthetic-skill@[^"]+">/);
+    assert.match(skillPage.body,/<a class="ch-btn ch-btn--danger" href="#skill-uninstall">卸载…<\/a>/);
+    const confirmation=/<div class="ch-dialog" id="skill-uninstall"[\s\S]*?<\/form><\/div>/.exec(skillPage.body)?.[0]??'';
+    assert.match(confirmation,/action="\/console\/admin\/do\/pack-uninstall"/);assert.match(confirmation,/<input type="hidden" name="pack" value="synthetic-skill">/);
+    assert.match(confirmation,/卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。/);assert.match(confirmation,/已发布的版本保留，可以重新安装/);
+    assert.equal((skillPage.body.match(/class="ch-btn ch-btn--primary"/g)??[]).length,1,'one primary action on the page');
+    // This synthetic Hub has no registry to read: the page says the state cannot be read instead of calling the skill published and usable.
+    assert.match(skillPage.body,/安装状态暂不可读/);
+    assert.match(skillPage.body,/<th scope="col">版本<\/th>/,'the version record names each version');
     // Issue 229: the abstract column heads of the requirement table say what they mean.
     assert.ok(detail.body.includes(DONE_RULE_NOTE)&&detail.body.includes(ACCEPTED_PRODUCER_NOTE),'the workflow page explains the delivery rule and the accepted producer');
     assert.match(detail.body,/结构/);assert.doesNotMatch(detail.body,/class="stages"/);
@@ -367,6 +379,15 @@ describe('operations and commands', () => {
     const hubTab=await get('/console/settings?tab=hub',admin);
     assert.match(hubTab.body,/<a href="\/console\/settings\?tab=hub" aria-current="page">Hub 状态<\/a>/);assert.doesNotMatch(hubTab.body,/<a href="\/console\/settings" aria-current="page">/);
     assert.match(hubTab.body,/data-hub-state/);assert.match(hubTab.body,/服务器上的操作/);assert.doesNotMatch(hubTab.body,/id="secrets"/);
+    // The theme is chosen on the appearance tab of the settings, by an administrator and a member alike, and on no other page.
+    for(const cookie of [admin,await signIn(user.token)]){
+      const appearance=await get('/console/settings?tab=appearance',cookie);
+      assert.match(appearance.body,/<a href="\/console\/settings\?tab=appearance" aria-current="page">外观<\/a>/);
+      assert.match(appearance.body,/data-theme-switch hidden role="radiogroup" aria-label="主题"/);
+      assert.match(appearance.body,/<noscript><span class="ch-meta">主题跟随系统<\/span><\/noscript>/);
+      assert.doesNotMatch(appearance.body,/id="secrets"|data-hub-state|id="mine"/);
+      assert.doesNotMatch((await get('/console/settings',cookie)).body,/data-theme-switch/);
+    }
     const memberHub=await get('/console/settings?tab=hub',session);
     assert.match(memberHub.body,/data-hub-state/);assert.doesNotMatch(memberHub.body,/服务器上的操作|备份命令|id="mine"/);
     assert.match((await get('/console/settings',session)).body,/<a href="\/console\/settings" aria-current="page">我的客户端/);

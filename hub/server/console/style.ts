@@ -179,8 +179,9 @@ const SHELL_CSS = `
 .ch-nav form { margin: 0; }
 .ch-nav .ch-input { width: 100%; }
 .ch-nav-item > span:last-child, .ch-nav-foot .ch-section > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The line between two groups of places (decision 151). */
-.ch-nav-sep { flex: none; width: auto; height: 0; margin: var(--space-2) var(--space-2); border: 0; border-top: 1px solid var(--line-hairline); }
+/* The places stand in named groups; the icon of the current place takes its area's colour where it has one. */
+.ch-nav-list > .ch-nav-label:first-child { margin-top: 0; }
+.ch-nav-item[aria-current]:is(.area-task, .area-knowledge, .area-workflow) > svg { color: var(--area); }
 .ch-nav-sub section { margin: 0; min-width: 0; }
 .ch-inspector > .ch-section { margin: 0; }
 /* The folder tree is nested lists of links (accessibility guide, lists); a folder inside a folder is indented. */
@@ -194,7 +195,6 @@ const SHELL_CSS = `
 .ch-nav-foot { flex-wrap: wrap; gap: var(--space-2); }
 .ch-nav-foot > .ch-actions { width: 100%; flex-wrap: nowrap; }
 .ch-nav-foot .ch-section { flex: 1; gap: 0; min-width: 0; }
-.ch-nav-foot .ch-seg { max-width: 100%; }
 .ch-nav-foot form { flex: none; }
 .ch-seg button[aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
 [data-sign-in] { box-sizing: border-box; width: min(440px, calc(100% - 32px)); margin: auto; background: var(--surface-2); padding: var(--space-6); border-radius: var(--radius-xl); box-shadow: none; }
@@ -241,6 +241,9 @@ const HEALTH_CSS = `
 /* The knowledge folder list: the table fits its box (the statement wraps, the other columns keep their text on one line) instead of
    scrolling inside it; on a narrow screen each entry is a block with its column names beside the values. */
 /* A pack's requirement table fills the page: its two long columns wrap, the short ones stay on one line. */
+/* The lists of tasks and of runs fit the pane: the name and the result wrap, who and when stay on one line. */
+.ch-table[data-view="tasks"], .ch-table[data-view="requests"] { width: 100%; }
+.ch-table[data-view="tasks"] td:nth-child(2), .ch-table[data-view="tasks"] td:nth-child(3) time { white-space: nowrap; }
 .ch-table[data-view="pack-requirements"] { width: 100%; }
 .ch-table[data-view="pack-requirements"] td:first-child, .ch-table[data-view="pack-requirements"] td:nth-child(n+3):nth-child(-n+6) { white-space: nowrap; }
 .ch-table[data-view="pack-requirements"] td:nth-child(2) { min-width: 18rem; }

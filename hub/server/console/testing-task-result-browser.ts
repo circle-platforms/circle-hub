@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startPostgres } from '../../testing/postgres.ts';
 import { createTestServer, testConsoleCredentials } from '../testing.ts';
+import { chooseTheme } from './testing-theme.ts';
 
 const browser = process.env.CHROME_BIN;
 assert.ok(browser, 'CHROME_BIN must name the isolated test browser executable');
@@ -66,7 +67,7 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: `http://127.0.0.1:${server.port}/console/runs/${summary.run}${view}` });
     for (let i = 0; i < 100 && !(await evaluate("document.readyState==='complete'&&location.pathname.startsWith('/console/runs/')&&!!document.querySelector('[data-task-outcome]')")); i++) await new Promise((r) => setTimeout(r, 100));
-    await evaluate(`document.querySelector('[data-theme-choice=${theme}]').click()`); await new Promise((r) => setTimeout(r, 150));
+    await evaluate(chooseTheme(theme)); await new Promise((r) => setTimeout(r, 150));
     const y = await evaluate(probe);
     assert.equal(y.overflow, false, `no horizontal overflow at ${width} ${view} ${theme}`);
     // Wherever the main column is shown, the result block is above the execution timeline and in the first screen; where only the

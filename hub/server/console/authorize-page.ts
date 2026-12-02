@@ -1,21 +1,20 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { uiLabelOf, type TokenScope } from '../../../contracts/generated/vocabulary.ts';
+import type { Principal } from '../../records/api.ts';
 import { cookiesOf, setCommonHeaders } from '../http.ts';
 import {
   AUTHORIZATION_REQUEST_TTL_MS, AUTHORIZE_COOKIE, AUTHORIZE_PAGE, DEVICE_PAGE,
   SECURE_AUTHORIZE_COOKIE, peerOf, responseUri,
 } from '../oauth.ts';
 import {
-  MAX_DEVICE_CODE_ATTEMPTS, MAX_INVITATION_FAILURES, authorizeSecurityPolicy,
-  confirmPage, deviceCodePage, endedPage, expiredPage, identityPage, invitationProblem, refusedPage,
+  MAX_DEVICE_CODE_ATTEMPTS, authorizeSecurityPolicy,
+  confirmPage, deviceCodePage, endedPage, expiredPage, refusedPage,
 } from './authorize.ts';
 import { isBotEnabled } from '../personal-bot.ts';
 import { html, page } from './html.ts';
+import { DEVICE_COOKIE, SECURE_DEVICE_COOKIE, cookie } from './session.ts';
 import {
-  DEVICE_COOKIE, SECURE_DEVICE_COOKIE, cookie, type ConsoleSession,
-} from './session.ts';
-import {
-  type ConsoleOptions, sendHtml, redirect, anonymous, forbidden, sameOrigin, formOf,
+  type ConsoleOptions, sendHtml, anonymous, forbidden, sameOrigin, formOf,
 } from './console-http.ts';
 
 async function readAuthorizeForm(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions, originMsg: string, formatMsg: string, checkCsrf: (f: URLSearchParams) => boolean, expiredMsg: string): Promise<URLSearchParams | null> {
@@ -30,7 +29,7 @@ export function authorizeRefusal(response: ServerResponse, status: number, messa
   sendHtml(response, status, refusedPage(message));
 }
 
-export async function authorizePage(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions, session: ConsoleSession | null, secure: boolean, rest: string[]): Promise<void> {
+export async function authorizePage(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions, account: Principal, secure: boolean, rest: string[]): Promise<void> {
   const store = options.authorizations;
   const open = rest.length === 1 && store !== undefined ? store.get(rest[0]) : null;
   const bound = open !== null && cookiesOf(request).get(secure ? SECURE_AUTHORIZE_COOKIE : AUTHORIZE_COOKIE) === open.browser;
@@ -38,13 +37,9 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
     request.resume();
     return sendHtml(response, 410, expiredPage());
   }
-  const principals = options.deps.records.principals;
-  const signedIn = session === null ? null : await (principals.authenticateConsoleSession?.(`Bearer ${session.token}`) ?? principals.authenticate(`Bearer ${session.token}`));
-  const named = open.invitation !== null ? { id: open.invitation.user, name: open.invitation.name, role: open.invitation.role, via: 'invitation' as const } : signedIn !== null ? { ...signedIn, via: 'session' as const } : null;
   const show = async (status: number, error: string | null): Promise<void> => {
-    if (named === null) return sendHtml(response, status, identityPage(open, error));
     const botEnabled = await isBotEnabled(options.deps.records?.vault);
-    sendHtml(response, status, confirmPage(open, { id: named.id, name: named.name, role: uiLabelOf('permission_role', named.role) }, named.via, open.csrf, error, botEnabled), { 'content-security-policy': authorizeSecurityPolicy(open.redirectUri) });
+    sendHtml(response, status, confirmPage(open, { id: account.id, name: account.name, role: uiLabelOf('permission_role', account.role) }, open.csrf, error, botEnabled), { 'content-security-policy': authorizeSecurityPolicy(open.redirectUri) });
   };
   const go = (location: string): void => {
     setCommonHeaders(response);
@@ -67,19 +62,6 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
     return 'location' in decided ? go(decided.location) : show(decided.status, decided.error);
   }
   if (open.ended !== null) return sendHtml(response, 200, endedPage(open));
-  if (step === 'identity') {
-    const check = await principals.checkInvitation(form.get('code') ?? '');
-    if (!check.ok) {
-      open.failures += 1;
-      if (open.failures >= MAX_INVITATION_FAILURES) {
-        store!.end(open.id);
-        return sendHtml(response, 410, expiredPage(`邀请码连续 ${MAX_INVITATION_FAILURES} 次验证错误，该连接请求已结束。`));
-      }
-      return show(400, invitationProblem(check.reason));
-    }
-    open.invitation = { id: check.invitation, user: check.user.id, name: check.user.name, role: check.user.role };
-    return redirect(response, `/console/authorize/${open.id}`);
-  }
   if (step !== 'decide') return show(400, '请求不正确，请重新选择');
   const decision = form.get('decision');
   if (decision !== 'approve' && decision !== 'deny') return show(400, '请求不正确，请重新选择');
@@ -94,29 +76,24 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
       options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）的授权请求被拒绝`);
       return open.device !== null ? here : to({ error: 'access_denied', error_description: 'the request was refused' });
     }
-    if (named === null) return { status: 401, error: '请先输入邀请码' };
-    if (form.get('account') !== named.id) return { status: 409, error: '页面显示的账号已变化：请核对下面的账号后重新确认连接' };
+    if (form.get('account') !== account.id) return { status: 409, error: '页面显示的账号已变化：请核对下面的账号后重新确认连接' };
     if (open.device !== null && !store!.devicePending(open)) return deviceGone;
-    if (named.via === 'invitation' && (await principals.takeInvitation(open.invitation!.id, open.client.id)) === null) {
-      open.invitation = null;
-      return { status: 409, error: `邀请码已失效（已使用、已过期，或账号${uiLabelOf('account_status', 'disabled')}）：请管理员重新签发` };
-    }
     const consented: readonly TokenScope[] = [];
     if (open.device !== null) {
-      if (!store!.decideDevice(open, named.id, consented)) return deviceGone;
-      options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）获设备码授权，账号 ${named.id}`);
+      if (!store!.decideDevice(open, account.id, consented)) return deviceGone;
+      options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）获设备码授权，账号 ${account.id}`);
       return here;
     }
-    const code = store!.grant(open, named.id, consented);
+    const code = store!.grant(open, account.id, consented);
     if (code === null) return { status: 409, error: '该连接请求已处理' };
-    options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）获授权，账号 ${named.id}`);
+    options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）获授权，账号 ${account.id}`);
     return to({ code });
   };
   open.decision = decide();
   const decided = await open.decision;
   if (!('location' in decided)) open.decision = null;
   if ('location' in decided) return go(decided.location);
-  return decided.status === 409 && open.invitation === null && named?.via === 'invitation' ? sendHtml(response, 409, identityPage(open, decided.error)) : show(decided.status, decided.error);
+  return show(decided.status, decided.error);
 }
 
 export async function devicePage(request: IncomingMessage, response: ServerResponse, url: URL, options: ConsoleOptions, secure: boolean): Promise<void> {

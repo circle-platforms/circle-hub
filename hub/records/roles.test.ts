@@ -75,10 +75,8 @@ test('the runtime role does what the Hub needs, and nothing that could rewrite o
   assert.equal((await kit.principals.rename(admin, member.id, '成员改名')).name, '成员改名');
   const issued = await kit.principals.issueToken(admin, user.id, '第二枚');
   assert.equal(await kit.principals.revokeToken(admin, issued.id), true);
-  // The standard authorization's stores (migration 7): a client, an invitation taken by it, a token for it, revocation by value.
+  // The standard authorization's stores: a client, a token for it, revocation by value.
   const client = await kit.principals.registerClient('Circle', ['http://127.0.0.1:43123/callback']);
-  const invitation = await kit.principals.invite(admin, user.id);
-  assert.equal((await kit.principals.takeInvitation(invitation.id, client.id))?.id, user.id);
   const bound = await kit.principals.issueToken(admin, user.id, client.name, client.id);
   assert.equal(await kit.principals.revokeTokenValue(bound.token), true);
   await kit.authorizations.assign(admin, user.id, 'case-review');
@@ -138,8 +136,6 @@ test('the runtime role does what the Hub needs, and nothing that could rewrite o
     'DELETE FROM tokens',
     'DELETE FROM pointers',
     "UPDATE oauth_clients SET name = 'x'",
-    "UPDATE invitations SET user_id = user_id",
-    'DELETE FROM invitations',
     "UPDATE record_keys SET key='changed'",
     'DELETE FROM record_keys',
     'TRUNCATE record_keys',

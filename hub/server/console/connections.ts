@@ -15,17 +15,14 @@ import { loadReadinessReports, readinessUnknownNotice } from './environment-read
 import { box, button, card, chip, commandLink, commandModal, duration, when, type CommandDialog, type DotState, type Tone } from './ui.ts';
 import { count, errorLine, segments, postForm } from './components.ts';
 import { field } from './presentation.ts';
-import { byId, shownVersion } from './packs.ts';
+import { byId, shownVersion, teamWorkflowTitles } from './packs.ts';
 import { componentEndpointPath } from '../component-path.ts';
 import { componentRows } from './components-page.ts';
+import { packWarrant } from '../../dispatch/api.ts';
+import { adminConnectionTabs, CONNECTION_TABS, CONNECTION_TAB_LABEL, type ConnectionTab } from './connection-tabs.ts';
 import { componentsPath, executorDefinitionPath } from './routes.ts';
 
 export type Circle = ConnectedClient;
-
-/** The tabs of the connections page, in the order shown. */
-const CONNECTION_TABS = ['systems', 'packs', 'clients', 'environments'] as const;
-type ConnectionTab = typeof CONNECTION_TABS[number];
-const CONNECTION_TAB_LABEL: Record<ConnectionTab, string> = { systems: '业务系统', packs: uiLabelOf('pack_kind', 'system'), clients: '客户端', environments: '运行环境' };
 
 const DAY = 86_400_000;
 
@@ -173,7 +170,8 @@ function environmentNote(executors: readonly ExecutorView[]): string {
     const code = environmentState(e).code;
     counts.set(code, (counts.get(code) ?? 0) + 1);
   }
-  const head = `${uiLabelOf('environment_state', 'available')} ${count(counts.get('available') ?? 0)} 个，共 ${count(executors.length)} 个`;
+  // An environment may have several executors, one for each workflow that runs on it: the line says both numbers.
+  const head = `${uiLabelOf('environment_state', 'available')} ${count(counts.get('available') ?? 0)} 个，共 ${count(executors.length)} 个执行器，分属 ${count(new Set(executors.map((e) => e.target)).size)} 个运行环境`;
   const parts = ENVIRONMENT_STATE.filter((code) => code !== 'available' && (counts.get(code) ?? 0) > 0).map((code) => `${uiLabelOf('environment_state', code)} ${counts.get(code)}`);
   return parts.length > 0 ? `${head}；${parts.join('，')}` : head;
 }
@@ -348,10 +346,15 @@ export async function resourceAudienceText(ctx: PageContext, resourceId: string)
 /** Read-only lists and a single authorized selection share one inspector. */
 export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const now=(ctx.deps.now?.()??new Date()).getTime(),circles=await circlesOf(ctx),resources=ctx.admin?await ctx.deps.resources.list(ctx.principal):[];
+ const systemId=ctx.url.searchParams.get('system'),circleId=ctx.url.searchParams.get('circle'),environmentId=ctx.url.searchParams.get('environment');
+ const asked=ctx.url.searchParams.get('tab');
+ // The registry of environments (each executor's state and its calls of a day) and the readiness reports are read only for
+ // the tab that shows them: read for every tab, they made each of the other lists wait for them.
+ const environmentsShown=environmentId!==null||asked==='environments';
  let executors:ExecutorView[]|null=null,executorsFailed=false;
- if(ctx.admin&&ctx.deps.dispatch){try{executors=await ctx.deps.dispatch.executors(ctx.principal);}catch{executorsFailed=true;}}
+ if(environmentsShown&&ctx.admin&&ctx.deps.dispatch){try{executors=await ctx.deps.dispatch.executors(ctx.principal);}catch{executorsFailed=true;}}
  let memberTargets:string[]=[];
- if(!ctx.admin){
+ if(environmentsShown&&!ctx.admin){
   try{
    const capabilities=await ctx.deps.memberCapabilities(ctx.principal);
    memberTargets=[...new Set(capabilities.environments.map(item=>item.name))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
@@ -360,13 +363,11 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const readinessTargets=ctx.admin
   ?[...new Set((executors??[]).map(executor=>executor.target))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
   :memberTargets;
- const readinessCards=await loadReadinessReports(ctx.deps.dispatch?.readiness,ctx.principal,readinessTargets);
- const systemId=ctx.url.searchParams.get('system'),circleId=ctx.url.searchParams.get('circle'),environmentId=ctx.url.searchParams.get('environment');
+ const readinessCards=environmentsShown?await loadReadinessReports(ctx.deps.dispatch?.readiness,ctx.principal,readinessTargets):[];
  const chosen=resources.find(resource=>resource.id===systemId),circle=circles.find(circle=>circle.token.id===circleId),environment=executors?.find(executor=>executor.id===environmentId);
  if([systemId,circleId,environmentId].filter(Boolean).length>1||systemId&&!chosen||circleId&&!circle||environmentId&&!environment)return neutralPage(ctx);
  const recent=circles.filter(circle=>circle.token.last_used_at!==null&&now-Date.parse(circle.token.last_used_at)<DAY).length;
  // Decision 151, step 7: one list a tab instead of four lists down one page. A selected system, client or environment opens
- const asked=ctx.url.searchParams.get('tab');
  const tab:ConnectionTab=!ctx.admin
   ?(asked==='environments'||environment?'environments':'clients')
   :chosen?'systems':circle?'clients':environment?'environments':CONNECTION_TABS.find(key=>key===asked)??'systems';
@@ -374,10 +375,10 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const systemPacks=new Map([...byId(listings).values()].map(shownVersion).filter(pack=>pack.kind==='system').map(pack=>[pack.id,pack]));
  // A system names the access it was configured from by that access's title; its identifier stays in the pane's technical details.
  const systemPackTitle=(resource:ResourceListing)=>{const pack=systemPacks.get(resource.system_pack.split('@')[0]);return pack?pack.title:'未找到';};
- const counts:Partial<Record<ConnectionTab,number>>={systems:resources.length,packs:systemPacks.size,clients:circles.length,environments:ctx.admin?(executors?.length??readinessTargets.length):readinessTargets.length};
+ const counts:Partial<Record<ConnectionTab,number>>={systems:resources.length,packs:systemPacks.size,clients:circles.length,...(environmentsShown?{environments:readinessTargets.length}:{})};
  const memberTabs=([{href:href('/console/connections'),label:CONNECTION_TAB_LABEL.clients,count:counts.clients,current:tab==='clients'},{href:href('/console/connections',{tab:'environments'}),label:CONNECTION_TAB_LABEL.environments,count:counts.environments,current:tab==='environments'}] as const);
  const tabs=ctx.admin
-  ?liveModule('connections',['member.connected','system.added','system.status','environment.status'],segments('连接内容',CONNECTION_TABS.map(key=>({href:href('/console/connections',key==='systems'?{}:{tab:key}),label:CONNECTION_TAB_LABEL[key],count:counts[key],current:key===tab})),'data-connection-tabs'))
+  ?liveModule('connections',['member.connected','system.added','system.status','environment.status'],adminConnectionTabs(tab,{...counts,components:componentRows(ctx.deps).length}))
   :liveModule('connections',['member.connected','environment.status'],segments('连接内容',[...memberTabs],'data-connection-tabs'));
  // The reads of the last day are worked out only where they show: the list of systems, or the pane of a selected one.
  const reads=tab==='systems'?await systemReads(ctx,resources.map(resource=>resource.id)):new Map<string,never>();
@@ -387,8 +388,11 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const period=reads===null?undefined:[...reads.values()][0];
  const systemFacts=html`<p class="ch-meta" data-tab-facts>已启用 ${count(resources.filter(resource=>resource.enabled).length)} 个，共 ${count(resources.length)} 个${period?html` · 统计时段 ${when(period.since)} 至 ${when(period.until)}`:''}</p>`;
  const orderedExecutors=executors===null?null:executorsByTarget(executors).flatMap((group)=>group.rows);
- const environmentRows=(orderedExecutors??[]).map(executor=>{const state=environmentState(executor),latest=executor.state?.latest,calls=executor.calls_24h;let gateway=executor.endpoint;try{gateway=new URL(gateway).origin;}catch{}return [link('/console/connections',executor.target,{environment:executor.id}),technicalCode(executor.id),executor.state?.known.version?executor.state.reported_version?technicalCode(executor.state.reported_version):'未上报':'未知',gateway,executor.resources.length,environmentCheckCell(executor),executor.state?.known.latest?latest?html`${latest.run?link('/console/runs/'+latest.run,when(latest.at)):when(latest.at)}<div class="ch-meta">${uiLabelOf('effect_outcome',latest.outcome)}${latest.frozen?' · 执行结果未确认':''}</div>`:'尚无执行':'未知',calls?calls.calls===0&&!calls.partial?'近 24 小时无调用':html`${calls.partial?'至少 ':''}${calls.calls} 次<div class="ch-meta">中位 ${calls.median_ms===null?'未知':duration(calls.median_ms)} · 最慢 ${calls.slowest_ms===null?'未知':duration(calls.slowest_ms)}</div>`:'暂不可用',html`${chip(state.text,state.tone)}${state.detail.map(line=>html`<p class="ch-meta">${line}</p>`)}`];});
- const environmentTable=!ctx.admin?html`<p class="ch-meta">运行环境仅管理员可见；已分配的测试环境在「我能做的事」。${link('/console/me','打开')}</p>`:executors===null?html`<p class="ch-meta">${executorsFailed?'运行环境列表暂不可用。':'这个 Hub 进程未接入在运行环境上执行；运行环境在运行 Hub 的服务器上以 circle-hub executor 登记。'}</p>`:table(['测试环境（按目标）','执行器','执行器版本','网关','资源','最近核对','最近执行','响应时间','状态'],environmentRows,{title:'尚无运行环境',text:'在运行 Hub 的服务器上以 circle-hub executor 登记后列在这里。'},undefined,{selected:orderedExecutors!.findIndex(executor=>executor.id===environmentId),hrefs:orderedExecutors!.map(executor=>href('/console/connections',{environment:executor.id}))});
+ // Two executors of one environment differ in the workflow whose verification they run: the row names it.
+ const workflowTitles=teamWorkflowTitles(listings);
+ const executorPurpose=(executor:ExecutorView)=>{const title=workflowTitles.get(packWarrant(executor.warrant)?.pack??'');return title===undefined?'':html` <p class="ch-meta">用途：${title}</p>`;};
+ const environmentRows=(orderedExecutors??[]).map(executor=>{const state=environmentState(executor),latest=executor.state?.latest,calls=executor.calls_24h;let gateway=executor.endpoint;try{gateway=new URL(gateway).origin;}catch{}return [html`${link('/console/connections',executor.target,{environment:executor.id})}${executorPurpose(executor)}`,technicalCode(executor.id),executor.state?.known.version?executor.state.reported_version?technicalCode(executor.state.reported_version):'未上报':'未知',gateway,executor.resources.length,environmentCheckCell(executor),executor.state?.known.latest?latest?html`${latest.run?link('/console/runs/'+latest.run,when(latest.at)):when(latest.at)}<div class="ch-meta">${uiLabelOf('effect_outcome',latest.outcome)}${latest.frozen?' · 执行结果未确认':''}</div>`:'尚无执行':'未知',calls?calls.calls===0&&!calls.partial?'近 24 小时无调用':html`${calls.partial?'至少 ':''}${calls.calls} 次<div class="ch-meta">中位 ${calls.median_ms===null?'未知':duration(calls.median_ms)} · 最慢 ${calls.slowest_ms===null?'未知':duration(calls.slowest_ms)}</div>`:'暂不可用',html`${chip(state.text,state.tone)}${state.detail.map(line=>html`<p class="ch-meta">${line}</p>`)}`];});
+ const environmentTable=!ctx.admin?html`<p class="ch-meta">运行环境仅管理员可见；已分配的测试环境在「我能做的事」。${link('/console/me','打开')}</p>`:executors===null?html`<p class="ch-meta">${executorsFailed?'运行环境列表暂不可用。':'这个 Hub 进程未接入在运行环境上执行；运行环境在运行 Hub 的服务器上以 circle-hub executor 登记。'}</p>`:table(['运行环境','执行器','执行器版本','网关','资源','最近核对','最近执行','响应时间','状态'],environmentRows,{title:'尚无运行环境',text:'在运行 Hub 的服务器上以 circle-hub executor 登记后列在这里。'},undefined,{selected:orderedExecutors!.findIndex(executor=>executor.id===environmentId),hrefs:orderedExecutors!.map(executor=>href('/console/connections',{environment:executor.id}))});
  const readinessSection=html`<div class="ch-stack" data-environment-readiness>${readinessTargets.length?readinessCards.map(card=>card.body):ctx.deps.dispatch?.readiness?html`<p class="ch-meta">${ctx.admin?'尚无运行环境目标。':'尚无已分配的运行环境；请管理员分配后重读。'}</p>`:readinessUnknownNotice()}${!ctx.deps.dispatch?.readiness&&readinessTargets.length?html`<p class="ch-meta">上列目标的只读报告尚未接线；页面不作许可判断。</p>`:''}</div>`;
  const dialogs:CommandDialog[]=[];let inspector:Html;
  if(chosen){const toggle=commands.resourceToggle(chosen),relogin=commands.resourceResetLogin(chosen);dialogs.push(toggle,relogin);inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">业务系统</span>${chip(systemState(chosen).text,systemState(chosen).tone)}</div><h2 class="ch-panel-title">${chosen.name}</h2>${facts([['环境',isEnvironment(chosen.environment)?uiLabelOf('environment',chosen.environment):chosen.environment],['使用范围',audienceById.get(chosen.id)??'未知'],['访问方式','只读'],['访问地址',html`${Object.values(chosen.origins??{}).map(origin=>html`<p>${origin}</p>`)}`],['近 24 小时读取',reads===null?'暂不可用':readsText(reads.get(chosen.id))]])}${technical(html`${code(chosen.id)} ${code(chosen.system_pack)}`)}<footer class="ch-inspector-actions">${commandLink(toggle,chosen.enabled?'停用…':'启用…',chosen.enabled?'ch-btn ch-btn--danger':'ch-btn ch-btn--secondary')}${commandLink(relogin,'重新认证…')}</footer></div>`;

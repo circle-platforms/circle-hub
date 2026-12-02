@@ -84,7 +84,9 @@ extraction pattern, not here). `naming.ts deviceSpelling` is that one declared r
 folding, no other separator handling. The sync lists the spelling of every build with its own tree as its verified alias:
 name-only, the build as its base, no sources of its own; the provenance is this naming declaration alone. A device
 version probe then recognises the extracted value by exact comparison against the locked build and its verified aliases;
-the Hub core never normalises, folds or strips separators. The build choice never selects the alias over the build.
+the Hub core never normalises, folds or strips separators. The build choice never selects the alias over the build. A
+build a run asks for in this spelling is found because the sync plan matches a required name against both spellings of an
+entry (Sync plan, below); the Hub hands the name over as it was asked and compares nothing itself.
 
 ## Decisions
 
@@ -144,6 +146,17 @@ Sync plan
   the command-tree source the page declares for it. The equality with an entry's build name is exact: no transformation
   of any kind, not even case folding; no keywords, prefixes or patterns. A pinned name the read pages do not list is
   reported in the plan note item by item, never guessed.
+- A build the Hub requires of the plan (`options.required_builds`, set by the Hub and not declared by the pack: the build
+  a run asked for on demand, in the spelling it was asked for, and the bases that listed aliases rest on) is listed as a
+  build of its own tree on any read page of the lines asked for, mainline or opted-in, released or not and newest or not,
+  carrying the command-tree source the page declares for it. A required name matches an entry when it equals the entry's
+  build name exactly or the entry's device display spelling exactly (`naming.ts deviceSpelling`, described above): no other
+  transformation, not even case folding, and a half-converted spelling matches nothing. The build is then treated like any
+  chosen build: its base is resolved (a required FAMY build without a tree of its own is listed as an alias, and its base
+  is listed with its tree) and a build that is its own base is also listed under its device spelling as a name-only alias,
+  so the Hub finds it by the spelling a device shows. A required name the read pages do not list, or whose line is outside
+  `options.lines`, adds nothing and is never guessed; the plan note names the required names that no read page lists.
+  Entries of `required_builds` that are not strings are ignored, like those of the other options.
 - `syncBuilds` produces each base build that is released or the base of a released alias, has a command tree and is not
   in `existingRoots`; it lists every resolved alias (`{ alias, base, released, platform }`, `released` null for an
   unreleased alias) for the knowledge package to record, even when the base root exists, and why other released builds

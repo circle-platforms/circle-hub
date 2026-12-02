@@ -1,5 +1,5 @@
 import type { DispatchNote } from '../../dispatch/api.ts';
-import {groundsAudience} from './grounds.ts';
+import {groundParses,groundsAudience,groundsOf} from './grounds.ts';
 
 import {firstDeclarationGrowth,unknownOnlyRequirement} from './incremental.ts';
 import {effectiveSubmission,submissionOrigin,type EffectiveSubmission} from './independence.ts';
@@ -23,6 +23,7 @@ import { getInterpreter, type CheckOutcome } from '../../rules/api.ts';
 // items. Every call that reaches a run gets a stored receipt: a result too large for one record is answered not accepted.
 import type { z } from 'zod';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
+import { Ground } from '../../../contracts/src/reference.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import { CrossItemSubmission, ItemSubmission, Submission } from '../../../contracts/src/submission.ts';
 import type { SubmitResultOutput } from '../../../contracts/src/tools.ts';
@@ -33,7 +34,7 @@ import { CanonicalizationError, LimitError, canonicalize, isAdmin, recordExisten
 import type { LateInputRow } from '../../../contracts/src/validation.ts';
 import { resolveLateInputs } from './late-inputs.ts';
 import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
-import { parseReference, recReference } from '../../refs/api.ts';
+import { ReferenceSyntaxError, normalizeReference, parseReference, recReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
 import { describe, missingError, protocolError, unavailableError } from './errors.ts';
 import { outOfDateRefusal, outOfDateText, retiredVocabularyOf } from './old-pack.ts';
@@ -324,6 +325,28 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
   if (sessionMissing) {
     outcome = { ...outcome, result: notAccepted(base, [protocolError('SUBMISSION_SCHEMA_VIOLATION', '独立复核缺少本会话的 id，整份提交未受理', {path:'', fix:'在请求头 Circle-Session-Id 里带上本会话的 id（1 到 200 个可打印 ASCII 字符），把同一份提交原样再交'}), ...outcome.result.errors]), problems: new Set() };
   }
+  // A reference the parser refuses is an exact value that does not resolve (T03 R[3]). The checks have run all the same, and
+  // what they found stays in the answer (W08 R[1]). A result the checks accepted is refused only for a string it would carry as
+  // a ground, so a submission that was accepted before reads the same when it is validated again, and that refusal counts as
+  // a repair round of the requirement the string is in. One that is refused anyway is told of every such string, except where
+  // the exact checks already reported it.
+  if (early === null && parsed?.success === true && effective !== null) {
+    if (outcome.result.acceptance === 'accepted') {
+      const loose = new Set(groundsOf(outcome.result).filter((reference) => !groundParses(reference)));
+      const told = loose.size === 0 ? [] : withRounds(workflow, args, malformedReferences(args, loose), roundsUsed);
+      if (told.length > 0) {
+        const firm = requirementsOf(told);
+        const result = notAccepted(base, [...told, ...outcome.result.errors]);
+        if (outcome.result.locks.late !== undefined) result.locks.late = outcome.result.locks.late;
+        outcome = { result, problems: new Set([...firm, ...outcome.problems]), waiting: new Set([...(outcome.waiting ?? [])].filter((key) => !firm.has(key))), ...(outcome.retryAttempts === undefined ? {} : { retryAttempts: outcome.retryAttempts }) };
+      }
+    } else {
+      const told = new Set(outcome.result.errors.filter((error) => error.code === 'REFERENCE_UNRESOLVED').map((error) => error.path));
+      const added = withRounds(workflow, args, malformedReferences(args).filter((error) => error.path === '' || !told.has(error.path)), roundsUsed);
+      // Told only: the refusal they join keeps its own count of repair rounds (a submission without a session id counts none).
+      if (added.length > 0) outcome = { ...outcome, result: { ...outcome.result, errors: [...outcome.result.errors, ...added] } };
+    }
+  }
   if(outcome.result.acceptance==='accepted'){const refusal=await groundsAudience(ctx,run,outcome.result,{submitter:user});if(refusal)outcome={result:notAccepted(base,[refusal]),problems:new Set()};}
   if(outcome.result.acceptance==='accepted')await applyDispatchResults(ctx,run,outcome.result);
   await recordResultRequests(ctx,run,outcome.result,roundsUsed,args);
@@ -419,6 +442,43 @@ function earlyProblem(kept: Kept, received: ReturnType<typeof receivedDigest>, a
     });
   }
   return null;
+}
+
+/** How many malformed references one answer names; the others are counted in a last line, so the answer stays bounded. */
+const MAX_NAMED_REFERENCES = 32;
+
+/**
+ * Strings of a submission that the contract takes for a ground (src, tree or rec) and the reference parser refuses: an
+ * escape where none is needed, an escape that is not UTF-8. Such a string cites nothing, while the grounds of a result are
+ * read from these same strings (ground-extraction.ts). Each one is an error of the submission, with where it is and, when
+ * its target is plain, how it is spelled; `only` keeps the search to the strings named in it.
+ */
+function malformedReferences(args: unknown, only?: ReadonlySet<string>): ProtocolError[] {
+  const found: ProtocolError[] = [];
+  let more = 0;
+  const stack: { value: unknown; path: string }[] = [{ value: args, path: '' }];
+  while (stack.length > 0) {
+    const top = stack.pop()!;
+    if (typeof top.value === 'string') {
+      if (!top.value.includes(':') || (only !== undefined && !only.has(top.value)) || !Ground.safeParse(top.value).success) continue;
+      try {
+        parseReference(top.value);
+      } catch (error) {
+        if (!(error instanceof ReferenceSyntaxError)) throw error;
+        if (found.length >= MAX_NAMED_REFERENCES) { more++; continue; }
+        let canonical: string | null = null;
+        try { canonical = normalizeReference(top.value); } catch (again) { if (!(again instanceof ReferenceSyntaxError)) throw again; }
+        found.push(protocolError('REFERENCE_UNRESOLVED', `引用格式不对：${error.message}`, { path: clipPointer(top.path), ...(canonical === null ? {} : { fix: `按规范写法改写这条引用：${canonical}` }) }));
+      }
+    } else if (Array.isArray(top.value)) {
+      for (let i = top.value.length - 1; i >= 0; i--) stack.push({ value: top.value[i], path: `${top.path}/${i}` });
+    } else if (top.value !== null && typeof top.value === 'object') {
+      const entries = Object.entries(top.value);
+      for (let i = entries.length - 1; i >= 0; i--) stack.push({ value: entries[i][1], path: `${top.path}${pointerOf(entries[i][0])}` });
+    }
+  }
+  if (more > 0) found.push(protocolError('REFERENCE_UNRESOLVED', `另有 ${more} 处引用同样不是规范写法`, { path: '', fix: '按 get_nodes、resolve_reference 给出的引用原样改写' }));
+  return found;
 }
 
 /** Rounds left on whole-rejection errors inside a requirement's statements (scenario 2: the receipt carries the rounds left). */

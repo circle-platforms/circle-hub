@@ -2,7 +2,7 @@ import {field as sharedField,technicalCode} from './presentation.ts';
 // The four management operations the console runs (proposal decision 6 of 2026-10-31), as step-by-step pages in the design
 // canvas's Operations board: adding a member, connecting a business system, publishing a task pack and importing knowledge.
 // Each form posts to /console/admin/do/<action>, which runs the same `circle-hub` commands as the command line (decision
-// 75). Adding a member issues an invitation code for the standard authorization, or a token for a client without it;
+// 75). Adding a member creates the account with its initial password, and a token too for a client without the standard authorization;
 // publishing a task pack is a check of the upload and then its 发布 step (manage.ts). Connecting a business system may be
 // tried first (尝试连接, trial.ts): a read-only trial that records its outcomes without saving the typed configuration.
 import { publication, publishingKind, packHome, packPurpose } from './pack-display.ts';
@@ -31,13 +31,13 @@ function memberPage(ctx: PageContext): Html {
   const form = actionForm('member-add', ctx.csrf ?? '', html`<div data-fields>
 ${field('用户名', html`<input name="name" required autocomplete="off" maxlength="200">`, { hint: '在控制台、记录与客户端中显示' })}
 ${field('角色', selectControl('role', PERMISSION_ROLE.map((value) => ({ value, label: uiLabelOf('permission_role', value) }))), { hint: '管理员可管理团队、接入和发布，并查看其有权访问的管理与审计记录。私人内容仍按分享权限控制。' })}
-${field('连接方式', selectControl('connect', [{ value: 'invitation', label: '邀请码（MCP 标准连接确认）', selected: true }, { value: 'token', label: '访问令牌' }]), { hint: '客户端不支持 MCP 标准连接确认时选访问令牌' })}
+${field('连接方式', selectControl('connect', [{ value: 'password', label: '用户名和密码（MCP 标准连接确认）', selected: true }, { value: 'token', label: '访问令牌' }]), { hint: '客户端不支持 MCP 标准连接确认时选访问令牌' })}
 ${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一成员的多个客户端，可留空' })}
 </div>`, '添加成员', { primary: true });
   return html`${steps(['填写成员', '生成初始密码', '成员确认连接', '等待连接中'], 0)}
 <section class="ch-section" data-columns="2">
-${card({ title: '成员信息',hint:'创建成员后签发邀请码或访问令牌，初始密码、邀请码与令牌只在结果页显示一次，首次密码登录必须修改。' }, html`${form}`)}
-${card({ title: '成员如何连接', meta: 'MCP 标准连接确认', hint:'把结果页的配置写入成员的客户端；首次连接时在浏览器连接确认页输入邀请码并确认。邀请码过期后在团队页重新签发。' }, html`<p class="ch-meta">邀请码 24 小时内有效，仅可使用一次。</p>`)}
+${card({ title: '成员信息',hint:'创建成员时生成初始密码，选访问令牌时同时签发令牌；初始密码与令牌只在结果页显示一次，首次登录必须修改密码。' }, html`${form}`)}
+${card({ title: '成员如何连接', meta: 'MCP 标准连接确认', hint:'把结果页的配置写入成员的客户端，成员在客户端发起连接后按下面的步骤完成。' }, html`<ol class="ch-meta"><li>在浏览器打开的登录页用用户名和初始密码登录，按提示修改密码。</li><li>用新密码重新登录。</li><li>输入客户端显示的设备码（客户端没有显示设备码时没有这一步），核对后确认连接。</li></ol><p class="ch-meta">忘记密码时在团队页重置。</p>`)}
 </section>`;
 }
 

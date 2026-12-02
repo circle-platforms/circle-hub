@@ -1,4 +1,5 @@
-// Dedicated HTTP transport. Model tools and console cookies cannot call this API.
+// Dedicated HTTP transport. Model tools and console cookies cannot call this API, and neither can the token a start_run answer hands the
+// model (R01 R[16]: it is for the tools of a run and their local tools): that token gets the refusal a console session's token gets.
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
@@ -9,6 +10,7 @@ import {RecordsError,parseStrictJson,sha256Hex,type Principal} from '../records/
 import {KnowledgeError} from '../knowledge/api.ts';
 import {step,syncStep,updateTrace,tracing} from '../telemetry/api.ts';
 import {identifyRequest} from './request-entry.ts';
+import {authenticateAccessOnly,MODEL_TOKEN_REFUSED} from './access-auth.ts';
 import type {ServerDeps} from './api.ts';
 import type {DeclaredClients} from './declared-clients.ts';
 import {readBody,mediaTypeOf,setCommonHeaders,originAllowed,type BodyBudget} from './http.ts';
@@ -63,9 +65,9 @@ export async function handlePersonalSync(request:IncomingMessage,response:Server
  const error=async(status:number,code:ProtocolCode,headers:Record<string,string>={},state?:unknown,extra:{confirmation?:{url:string;expires_at:string}}={})=>{await send(status,PersonalSyncError.parse({code,...(state?{state}:{}),...(status===429?{retry_after_seconds:60}:{}),detail:personalSyncErrorDetail(code),...extra}),headers,code);};
  try{
   if(!originAllowed(request,options.origins)){request.resume();await send(403,{code:'SOURCE_UNAVAILABLE'});return;}
-  const authenticate=deps.records.principals.authenticateAccessToken;
-  identity=authenticate?await step('authenticate',()=>authenticate.call(deps.records.principals,request.headers.authorization),{type:'guardrail'}):null;
-  if(!identity){request.resume();await send(401,{code:'SOURCE_UNAVAILABLE'},{'www-authenticate':'Bearer'});return;}principal=identity.principal;
+  const access=await step('authenticate',()=>authenticateAccessOnly(deps.records.principals,request.headers.authorization),{type:'guardrail'});
+  if(!access.ok||access.token_id===null){request.resume();await send(401,!access.ok&&access.reason==='model_token'?{code:'SOURCE_UNAVAILABLE',detail:MODEL_TOKEN_REFUSED}:{code:'SOURCE_UNAVAILABLE'},{'www-authenticate':'Bearer'});return;}
+  identity={principal:access.principal,token_id:access.token_id,client_id:access.client_id};principal=identity.principal;
   updateTrace({userId:principal.id});
   identifyRequest(request,{userId:principal.id});
   if(tracing()){const client=await options.clients?.of(principal.id,identity.token_id,null)??null;if(client!==null)updateTrace({clientName:client.name,clientVersion:client.version,clientPlatform:client.platform});}
@@ -88,7 +90,7 @@ export async function handlePersonalSync(request:IncomingMessage,response:Server
    const read=await readBody(request,deps.config.limits.maxRequestBytes,hold);if(!read.ok){if(read.reason==='aborted'){await audit('finished',499,'SOURCE_RETRYABLE');return;}await error(read.reason==='busy'?503:413,read.reason==='busy'?'SOURCE_RETRYABLE':'SYNC_BATCH_LIMIT',{'connection':'close',...(read.reason==='busy'?{'retry-after':'1'}:{})});return;}bytes=read.bytes.length;
    try{const value=parseStrictJson(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(read.bytes));if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();body=value as Record<string,unknown>;}catch{await error(422,'SYNC_OBJECT_INVALID');return;}
   }
-  const renewed=await authenticate!.call(deps.records.principals,request.headers.authorization);if(!renewed||renewed.token_id!==identity.token_id){await error(401,'SOURCE_UNAVAILABLE',{'www-authenticate':'Bearer'});return;}
+  const renewed=await authenticateAccessOnly(deps.records.principals,request.headers.authorization);if(!renewed.ok||renewed.token_id!==identity.token_id){await error(401,'SOURCE_UNAVAILABLE',{'www-authenticate':'Bearer'});return;}
   const query=(allowed:readonly string[])=>{const out:Record<string,string>={};for(const [key,value]of url.searchParams){if(!allowed.includes(key)||key in out)throw new RecordsError(PROTOCOL_CODES.SYNC_OBJECT_INVALID.when,{code:'SYNC_OBJECT_INVALID'});out[key]=value;}return out;};
   let result:unknown,modeReceipt=false;
   if(request.method==='POST'&&url.search)throw new RecordsError(PROTOCOL_CODES.SYNC_OBJECT_INVALID.when,{code:'SYNC_OBJECT_INVALID'});
@@ -119,7 +121,7 @@ export async function handlePersonalSync(request:IncomingMessage,response:Server
   after??=state.state?.state_version??state.state_version??null;
   if(route==='download')counts.bytes=(result as {objects:Array<{bytes_base64:string}>}).objects.reduce((n,o)=>n+Buffer.from(o.bytes_base64,'base64').length,0);
   // Refuse delivery of private batches after purge or token revocation, even when the work completed meanwhile.
-  const finalIdentity=await authenticate!.call(deps.records.principals,request.headers.authorization);if(!finalIdentity||finalIdentity.token_id!==identity.token_id){await error(401,'SOURCE_UNAVAILABLE',{'www-authenticate':'Bearer'});return;}
+  const finalIdentity=await authenticateAccessOnly(deps.records.principals,request.headers.authorization);if(!finalIdentity.ok||finalIdentity.token_id!==identity.token_id){await error(401,'SOURCE_UNAVAILABLE',{'www-authenticate':'Bearer'});return;}
   if(epoch&&route!=='mode'&&!modeReceipt){const latest=await api.state(principal);if(latest.epoch!==epoch)throw new RecordsError(PROTOCOL_CODES.SYNC_EPOCH_CHANGED.when,{code:'SYNC_EPOCH_CHANGED'});if(route!=='share'&&latest.mode!==SyncModeSchema.enum.hub)throw new RecordsError(PROTOCOL_CODES.SYNC_MODE_LOCAL.when,{code:'SYNC_MODE_LOCAL'});}
   await send(200,result,{},null);
  }catch(cause){

@@ -57,7 +57,10 @@ export interface SyncOptions {
   /** List sources read at the same time per production (default the limit, 4). */
   readConcurrency?: number;
   signal?: AbortSignal;
-  /** Optional build-name filter used by on-demand fetch (`08-3`). */
+  /**
+   * Optional build-name filter used by on-demand fetch (`08-3`). Each name is also required of the plan from the first round
+   * (`options.required_builds`): which spellings name a build is the pack's declaration, the Hub compares nothing.
+   */
   targetBuilds?: readonly string[];
   /** Optional line filter used by on-demand fetch (`08-3`). */
   targetLines?: readonly string[];
@@ -214,6 +217,11 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
   const saved=await loadSyncCheckpoint(context,checkpointKey,loader);
   const read: Record<string, SyncRead> = {};
   const requiredBases=new Set<string>(saved?.required_builds??[]);
+  // A build asked for on demand is required of the plan from the first round, as the bases that listed aliases rest on are from the round
+  // after they were found. The target only filters what the plan lists, so a build the plan would not choose by its own rules (neither
+  // newest, released nor pinned) would never be listed. The names go to the plan as they were asked: no separator or case handling here,
+  // the pack declares which spellings name a build.
+  for(const name of options.targetBuilds??[])requiredBases.add(name);
   if(saved){for(const page of saved.captured)read[page.id]=await readPage(loader,page.id,context.limits.maxBuildBytes);pending=[...new Set([...saved.pending,...pending.filter(id=>!Object.hasOwn(read,id))])];}
   if(requiredBases.size)planOptions.required_builds=[...requiredBases].sort();
   let reads = 0;

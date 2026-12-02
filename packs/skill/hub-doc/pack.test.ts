@@ -90,7 +90,8 @@ test('every authenticated caller discovers hub-doc and reads references via get_
     (await memberClient.call('get_nodes', { pack: `hub-doc@${manifest.version}`, file: 'references/setup-members-and-platforms.md' })).structuredContent,
   ).skill_file?.text ?? '';
   assert.match(setupText, /circle-hub user create/);
-  assert.match(setupText, /circle-hub user invite/);
+  assert.doesNotMatch(setupText, /user invite|邀请码/, 'invitation codes are retired (decision 212)');
+  assert.match(setupText, /用新密码重新登录，再确认连接/);
   assert.match(setupText, /circle-hub token issue/);
   assert.match(setupText, /circle-hub resource add plm/);
   assert.match(setupText, /plm-oauth/);
@@ -243,7 +244,7 @@ test('the guide says where the automation environment component is and what it o
   assert.match(skill, /重新连接 Hub，不要编地址/);
   // The tools it has: every one of them, the count, and no other bed/ tool.
   const tools: string[] = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name);
-  assert.equal(tools.length, 13);
+  assert.equal(tools.length, 14);
   assert.match(section, new RegExp('现有 ' + tools.length + ' 个工具'), 'the number of tools is the number the code has');
   for (const name of tools) assert.ok(section.includes('`' + name + '`'), name + ' is described in the section');
   const named = new Set([...(guide + setup + skill).matchAll(/\bbed\/[a-z_]+/g)].map((found) => found[0]));

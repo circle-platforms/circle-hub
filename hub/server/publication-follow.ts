@@ -108,7 +108,12 @@ export async function followDependencies(registry: Pick<PackRegistry, 'installed
   return lines;
 }
 
-/** The enabled executors of a workflow follow the version just published, each one that can; the others are told why not. */
+/**
+ * The enabled executors of a workflow follow the version just published, each one that can; the others are told why not. A
+ * verification program follows as well: it is switched off by what it is (no resources of its own; the executors of the
+ * environments bound to it are made from it), and left behind it would hand every environment bound to it afterwards a
+ * version that is no longer in use. Any other executor that is switched off is left alone.
+ */
 export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources' | 'update' | 'get'>, opened: OpenedPack, by: Principal): Promise<string[]> {
   if (opened.declarations.kind !== 'workflow') return [];
   const { id, version } = opened.info, ref = `${id} ${version}`;
@@ -117,12 +122,14 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
   const lines: string[] = [];
   for (const entry of await executors.sources(by)) {
     const source = entry.source as unknown as Record<string, unknown>;
-    if (source.enabled !== true) continue;
+    const program = source.enabled === false && Array.isArray(source.resources) && source.resources.length === 0;
+    if (source.enabled !== true && !program) continue;
     const follow = warrantFollow(source.proof, source.input_documents, id, version, checks, documentSlots);
     if (follow === null) continue;
     let target: unknown = source.target;
     try { target = (await executors.get(entry.id))?.definition.target ?? target; } catch { /* a variable without a value: the line goes without the test environment */ }
-    const head = `${typeof target === 'string' && target !== '' && !target.includes('${') ? `测试环境 ${target} 的` : ''}执行器 ${entry.id}`;
+    const named = typeof target === 'string' && target !== '' && !target.includes('${') ? target : '';
+    const head = program ? `验证程序 ${entry.id}${named === '' ? '' : `（${named}）`}` : `${named === '' ? '' : `测试环境 ${named} 的`}执行器 ${entry.id}`;
     const blocked = `${version} 核验的结果在这个执行器上不放行上机验证`;
     if (follow.kind === 'left') {
       lines.push(follow.why === 'check_gone'

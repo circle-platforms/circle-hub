@@ -1295,6 +1295,8 @@ export class AutomationPlatformStore {
   async registerAsync(
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['register']>[1],
+    /** What the host knows of the request: the address of the Hub the caller's client used, for an installation command. */
+    context: { origin?: string } = {},
   ): Promise<PlatformToolResult> {
     const existingBefore = this.#beds.get(input.inventory.bed_id);
     const mark = this.#audit.length;
@@ -1309,7 +1311,7 @@ export class AutomationPlatformStore {
     const saved = this.#beds.get(input.inventory.bed_id)!;
     try {
       if (this.#backing?.onRegister) {
-        const reg = await this.#backing.onRegister({ bed: saved, owner: caller });
+        const reg = await this.#backing.onRegister({ bed: saved, owner: caller, ...(context.origin === undefined ? {} : { origin: context.origin }) });
         if (!reg.ok) {
           undo();
           return reg.code === undefined
@@ -1319,7 +1321,7 @@ export class AutomationPlatformStore {
         // The registration stands either way; the member is told whether on-device verification is bound for it, and what is missing if not.
         if (reg.verification !== undefined && out.ok) {
           out.text += `\n${reg.verification.said}`;
-          out.data = { ...out.data, on_device_verification: { bound: reg.verification.bound, said: reg.verification.said } };
+          out.data = { ...out.data, on_device_verification: { bound: reg.verification.bound, said: reg.verification.said, ...(reg.verification.install === undefined ? {} : { install: reg.verification.install }) } };
         }
       }
       await this.#backing?.syncBed?.(saved);
@@ -1329,6 +1331,27 @@ export class AutomationPlatformStore {
     }
     await this.#keepAudit(made);
     return out;
+  }
+
+  /**
+   * Hands in the receipt of an installation of the verification program on the jump host of an environment: the Hub checks the
+   * program at that address, registers it and binds the environment to it with the inventory it is registered with.
+   */
+  async programAsync(caller: CallerIdentity, input: { bed_id: string; endpoint: string; certificate_sha256: string }): Promise<PlatformToolResult> {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `未找到：自动化平台里没有环境 ${input.bed_id.slice(0, 40)}。请先用 bed/register 登记这套环境。` };
+    if (bed.owner.user_id !== caller.user_id && !caller.is_admin) return { ok: false, code: 'permission_denied', text: `无权限：环境 ${input.bed_id} 的验证程序只有登记这套环境的主人或管理员能登记。请联系主人。` };
+    if (bed.known !== undefined) return { ok: false, code: 'invalid_parameters', text: `参数无效：环境 ${input.bed_id} 是管理员登记的，它的验证程序由管理员登记。请联系管理员。` };
+    if (this.#backing?.onProgram === undefined) return { ok: false, code: 'temporarily_unavailable', text: '暂时不可用：这里没有接到 Hub，登记不了验证程序。请管理员核对组件是否由 Hub 托管。' };
+    const out = await this.#backing.onProgram({ bed, owner: caller, endpoint: input.endpoint, certificateSha256: input.certificate_sha256 });
+    if (!out.ok) return { ok: false, code: out.code ?? 'permission_denied', text: out.message };
+    // The address of the program is kept with the environment once the program is registered: it is what the environment's list
+    // shows. (Registering the environment again with another address still binds this program: the Hub finds it by the environment.)
+    if (out.endpoint !== undefined && out.endpoint !== bed.inventory.gateway_endpoint) {
+      bed.inventory.gateway_endpoint = out.endpoint;
+      await this.#backing.syncBed?.(bed);
+    }
+    return { ok: true, text: out.said, data: { bed_id: input.bed_id, on_device_verification: { bound: out.bound, said: out.said } } };
   }
 
   async shareAsync(

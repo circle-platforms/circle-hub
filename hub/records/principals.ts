@@ -2,16 +2,15 @@ import { isAdmin } from './permissions.ts';
 import {retireReadScope} from './read-scope.ts';
 // Users and long-lived revocable tokens (R01; adapted from the earlier hashed-token auth). A token is 32 random bytes shown
 // once; only its SHA-256 is stored. Every change to a user is recorded as an append-only snapshot in user_history.
-// The MCP standard authorization (decision 125) adds the clients that registered themselves and the invitation codes an
-// administrator issues: a code is twelve characters shown once, kept as its SHA-256, valid INVITATION_TTL_MS and used once,
-// by the client it authorized; a token issued through the authorization names its client.
-// Model 38 (R01 R[12], decision 136 ⑫): every issuance, use and revocation also appends a token_issuance record in the
+// The MCP standard authorization (decision 125) adds the clients that registered themselves; a token issued through the
+// authorization names its client.
+// Model 38 (R01 R[12], decision 136 ⑫): every issuance and revocation also appends a token_issuance record in the
 // same transaction as the row change (token-issuance.ts); the rows remain the working state and the earlier history.
 import { createHmac, randomBytes } from 'node:crypto';
 import { MemberExternalIdentityAudit } from '../../contracts/src/resources.ts';
 import { TokenActionSchema, isPermissionRole, isTokenScope, labelOf } from '../../contracts/generated/vocabulary.ts';
 import type { PermissionRole, TokenScope } from '../../contracts/generated/vocabulary.ts';
-import type { InvitationCheck, InvitationInfo, IssuedInvitation, IssuedToken, OAuthClient, PasswordCheck, PasswordVerifyResult, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
+import type { IssuedToken, OAuthClient, PasswordCheck, PasswordVerifyResult, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
 import { iso, isoOrNull } from './db.ts';
 import type { Database, PgTransaction, Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
@@ -36,33 +35,24 @@ const NAME = /^[^\s\p{Cc}](?:[^\p{Cc}]{0,98}[^\s\p{Cc}])?$/u;
 const LAST_USED_STEP_MS = 60_000;
 /** A console session token lives twelve hours. */
 const CONSOLE_SESSION_MS = 12 * 60 * 60 * 1000;
+/** The token a start_run answer hands the model (R01 R[16]): the member's own rights, for twelve hours. */
+export const MODEL_TOKEN_LABEL = '发给模型的短期令牌';
+export const MODEL_TOKEN_MS = 12 * 60 * 60 * 1000;
+/**
+ * Which row of tokens is one handed to the model: the one token that ends by itself besides a console session, with this label
+ * (issueModelToken makes it; no other path gives a token a label and an end together). The label is a constant, never input.
+ */
+const IS_MODEL_TOKEN = `(label = '${MODEL_TOKEN_LABEL}' AND expires_at IS NOT NULL AND NOT console_session)`;
 /** Bound of the private record store used when no shared store is given; a token_issuance body is a few hundred bytes. */
 const TOKEN_RECORD_BYTES = 64 * 1024;
 const ISSUE = TokenActionSchema.enum.issue;
-const USE = TokenActionSchema.enum.use;
 const REVOKE = TokenActionSchema.enum.revoke;
-export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
-const INVITATION_ID = /^inv_[0-9a-z]{26}$/;
 const CLIENT_ID = /^cli_[0-9a-z]{26}$/;
-/** Crockford base32 without I, L, O and U: easy to read out and type. */
-const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const CODE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 /** Registrations are open to anyone who reaches the Hub, so their rate is bounded: at most CLIENT_BURST per window. */
 const CLIENT_BURST = 100;
 const CLIENT_WINDOW_MS = 10 * 60 * 1000;
-/** A client that obtained no token and used no invitation within this time is removed at a later registration. */
+/** A client that obtained no token within this time is removed at a later registration. */
 const UNUSED_CLIENT_MS = 24 * 60 * 60 * 1000;
-
-/** Upper case without the dashes and spaces typed between the groups; O, I and L read as the digits they look like. */
-export function normalizeInvitation(text: string): string {
-  return text.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-}
-
-/** Twelve characters in three groups (60 bits): 32 divides 256, so every character is uniform. */
-function invitationCode(): string {
-  const plain = [...randomBytes(12)].map((byte) => CODE_ALPHABET[byte % 32]).join('');
-  return `${plain.slice(0, 4)}-${plain.slice(4, 8)}-${plain.slice(8)}`;
-}
 
 type ExternalIdentityAuditBody = ReturnType<typeof MemberExternalIdentityAudit.parse>;
 
@@ -149,18 +139,6 @@ function tokenOf(row: Row): TokenInfo {
     created_by: row.created_by === null ? null : String(row.created_by),
     last_used_at: isoOrNull(row.last_used_at),
     revoked_at: isoOrNull(row.revoked_at),
-  };
-}
-
-function invitationOf(row: Row): InvitationInfo {
-  return {
-    id: String(row.id),
-    user: String(row.user_id),
-    created_at: iso(row.created_at),
-    created_by: String(row.created_by),
-    expires_at: iso(row.expires_at),
-    used_at: isoOrNull(row.used_at),
-    used_by_client: row.used_by_client === null ? null : String(row.used_by_client),
   };
 }
 
@@ -298,9 +276,26 @@ export class PgPrincipals implements Principals {
     });
   }
 
-  async #revokeConsoleSessions(tx: PgTransaction, by: string, userId: string, at: string): Promise<void> {
+  /**
+   * Ends the tokens that live and die with a login: console sessions, plugin logins and the tokens handed to the model (R01 R[16],
+   * which a password change, a reset or the disabling of the account must not leave behind), one revocation record each.
+   */
+  async #revokeSessionTokens(tx: PgTransaction, by: string, userId: string, at: string): Promise<void> {
+    await this.#revokeWhere(tx, by, userId, at, `(console_session OR plugin_login OR ${IS_MODEL_TOKEN})`);
+  }
+
+  /**
+   * Ends every live token handed to the model for an account, one revocation record each. The tokens table does not say for which
+   * token of the account each was minted (a link would need a migration), so a revoked token ends them all: the next start_run of
+   * a client that still has a token of its own hands it a new one.
+   */
+  async #revokeModelTokens(tx: PgTransaction, by: string, userId: string, at: string): Promise<void> {
+    await this.#revokeWhere(tx, by, userId, at, IS_MODEL_TOKEN);
+  }
+
+  async #revokeWhere(tx: PgTransaction, by: string, userId: string, at: string, which: string): Promise<void> {
     const revoked = await this.#db.query(
-      'UPDATE tokens SET revoked_at=$2, revoked_by=$1 WHERE user_id=$3 AND (console_session OR plugin_login) AND revoked_at IS NULL RETURNING id',
+      `UPDATE tokens SET revoked_at=$2, revoked_by=$1 WHERE user_id=$3 AND ${which} AND revoked_at IS NULL RETURNING id`,
       [by, at, userId],
       tx,
     );
@@ -312,7 +307,7 @@ export class PgPrincipals implements Principals {
   async #replacePassword(tx: PgTransaction, by: Principal, userId: string, hash: string, mustChange: boolean): Promise<void> {
     const at=this.#now().toISOString();
     const row=(await this.#db.query('UPDATE users SET password_hash=$2, password_must_change=$3, password_revision=password_revision+1, updated_at=$4 WHERE id=$1 RETURNING *',[userId,hash,mustChange,at],tx)).rows[0];
-    await this.#revokeConsoleSessions(tx, by.id, userId, at);
+    await this.#revokeSessionTokens(tx, by.id, userId, at);
     await this.#db.query('INSERT INTO user_history (user_id,name,role,disabled,changed_by,changed_at,password_changed) VALUES ($1,$2,$3,$4,$5,$6,true)',[userId,row.name,row.role,row.disabled,by.id,at],tx);
   }
 
@@ -345,7 +340,7 @@ export class PgPrincipals implements Principals {
       const updated = await this.#update(tx, current, { role: current.role, disabled }, by.id);
       if (disabled) {
         const at = this.#now().toISOString();
-        await this.#revokeConsoleSessions(tx, by.id, userId, at);
+        await this.#revokeSessionTokens(tx, by.id, userId, at);
         const removed = await this.#db.query<{ issuer: string; subject: string }>(
           'DELETE FROM external_member_identities WHERE owner = $1 RETURNING issuer, subject',
           [userId],
@@ -564,11 +559,33 @@ export class PgPrincipals implements Principals {
     });
   }
 
+  async issueModelToken(by: Principal, client: string | null, calledWith?: string): Promise<IssuedToken> {
+    if (client !== null && (typeof client !== 'string' || !CLIENT_ID.test(client))) throw new TypeError('client ids are cli_<ULID>');
+    if (calledWith !== undefined && (typeof calledWith !== 'string' || !TOKEN_ID.test(calledWith))) throw new TypeError('token ids are tok_<ULID>');
+    return this.#db.transaction(async (tx) => {
+      const decider = await this.#decider(tx, by, false);
+      const target = await this.#locked(tx, decider.id);
+      if (target.disabled) throw new ConflictError(`用户${labelOf('account_status','disabled')}，不能签发令牌`);
+      if (client !== null && (await this.#db.query('SELECT 1 FROM oauth_clients WHERE id = $1', [client], tx)).rowCount === 0) throw new ConflictError('没有这个客户端');
+      if (calledWith !== undefined) {
+        // The token the call came with must still be live where the new one is written: revoking it takes this row FOR UPDATE and then
+        // ends every token handed to the model, so a revocation either comes first (and this is refused) or finds the new one.
+        const live = await this.#db.query(
+          'SELECT 1 FROM tokens WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3) FOR SHARE',
+          [calledWith, target.id, this.#now().toISOString()],
+          tx,
+        );
+        if (live.rowCount === 0) throw new ConflictError('发出这次调用的令牌已经吊销或到期，不再签发给模型的令牌');
+      }
+      return this.#issue(tx, target.id, MODEL_TOKEN_LABEL, decider.id, client, false, [], false, MODEL_TOKEN_MS);
+    });
+  }
+
   async revokeToken(by: Principal, tokenId: string): Promise<boolean> {
     if (typeof tokenId !== 'string' || !TOKEN_ID.test(tokenId)) return false;
     return this.#db.transaction(async (tx) => {
       const decider = await this.#decider(tx, by, false);
-      const row = (await this.#db.query('SELECT user_id FROM tokens WHERE id = $1 FOR UPDATE', [tokenId], tx)).rows[0];
+      const row = (await this.#db.query(`SELECT user_id, console_session, ${IS_MODEL_TOKEN} AS model FROM tokens WHERE id = $1 FOR UPDATE`, [tokenId], tx)).rows[0];
       // Someone else's token looks exactly like an absent one.
       if (row === undefined || (!isAdmin(decider) && row.user_id !== decider.id)) return false;
       const at = this.#now().toISOString();
@@ -579,6 +596,9 @@ export class PgPrincipals implements Principals {
       );
       if (result.rowCount !== 1) return false;
       await appendTokenIssuance(this.#store, { action: REVOKE, token: tokenId, user: String(row.user_id), by: decider.id, at }, tx);
+      // What was handed to the model for calls made with this token ends with it (R01 R[16]); a console session was never called with
+      // and a token handed to the model has none of its own.
+      if (row.model !== true && row.console_session !== true) await this.#revokeModelTokens(tx, decider.id, String(row.user_id), at);
       return true;
     });
   }
@@ -588,13 +608,14 @@ export class PgPrincipals implements Principals {
     return this.#db.transaction(async (tx) => {
       const at = this.#now().toISOString();
       const row = (await this.#db.query(
-        'UPDATE tokens SET revoked_at = $2, revoked_by = user_id WHERE sha256 = $1 AND revoked_at IS NULL RETURNING id, user_id',
+        `UPDATE tokens SET revoked_at = $2, revoked_by = user_id WHERE sha256 = $1 AND revoked_at IS NULL RETURNING id, user_id, console_session, ${IS_MODEL_TOKEN} AS model`,
         [sha256Hex(token), at],
         tx,
       )).rows[0];
       if (row === undefined) return false;
       // The holder revoked it by its value (RFC 7009): the account it acts as is the one that acted.
       await appendTokenIssuance(this.#store, { action: REVOKE, token: String(row.id), user: String(row.user_id), by: String(row.user_id), at }, tx);
+      if (row.model !== true && row.console_session !== true) await this.#revokeModelTokens(tx, String(row.user_id), String(row.user_id), at);
       return true;
     });
   }
@@ -605,68 +626,10 @@ export class PgPrincipals implements Principals {
   async tokensMany(userIds:readonly string[]):Promise<Map<string,TokenInfo[]>>{
     const ids=[...new Set(userIds.filter(id=>typeof id==='string'&&USER_ID.test(id)))],out=new Map<string,TokenInfo[]>(ids.map(id=>[id,[]]));
     if(!ids.length)return out;
-    const rows=(await this.#db.query('SELECT id,user_id,label,client_id,scope,created_at,created_by,last_used_at,revoked_at FROM tokens WHERE user_id=ANY($1::text[]) AND NOT console_session ORDER BY created_at DESC,id DESC',[ids])).rows;
+    // A token past its end is dead whether or not anyone revoked it (the one handed to the model is not revoked when it runs out), so
+    // it is not a client any more and not listed: its issuance record keeps the history.
+    const rows=(await this.#db.query('SELECT id,user_id,label,client_id,scope,created_at,created_by,last_used_at,revoked_at FROM tokens WHERE user_id=ANY($1::text[]) AND NOT console_session AND (expires_at IS NULL OR expires_at > $2) ORDER BY created_at DESC,id DESC',[ids,this.#now().toISOString()])).rows;
     for(const row of rows)out.get(String(row.user_id))!.push(tokenOf(row));return out;
-  }
-
-  async invite(by: Principal, userId: string): Promise<IssuedInvitation> {
-    return this.#db.transaction(async (tx) => {
-      const decider = await this.#decider(tx, by, true);
-      const target = await this.#locked(tx, userId);
-      if (target.disabled) throw new ConflictError(`用户${labelOf('account_status','disabled')}，不能邀请`);
-      const code = invitationCode();
-      const at = this.#now();
-      const row = (
-        await this.#db.query(
-          'INSERT INTO invitations (id, user_id, sha256, created_at, created_by, expires_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-          [newId('inv'), target.id, sha256Hex(normalizeInvitation(code)), at.toISOString(), decider.id, new Date(at.getTime() + INVITATION_TTL_MS).toISOString()],
-          tx,
-        )
-      ).rows[0];
-      const issued = invitationOf(row);
-      await appendTokenIssuance(this.#store, { action: ISSUE, invitation: issued.id, user: issued.user, by: issued.created_by, at: issued.created_at, expires_at: issued.expires_at }, tx);
-      return { ...issued, code };
-    });
-  }
-
-  async checkInvitation(code: string): Promise<InvitationCheck> {
-    const plain = typeof code === 'string' && code.length <= 64 ? normalizeInvitation(code) : '';
-    if (!CODE.test(plain)) return { ok: false, reason: 'absent' };
-    const row = (await this.#db.query('SELECT id, user_id, expires_at, used_at FROM invitations WHERE sha256 = $1', [sha256Hex(plain)])).rows[0];
-    if (row === undefined) return { ok: false, reason: 'absent' };
-    if (row.used_at !== null) return { ok: false, reason: 'used' };
-    if (new Date(row.expires_at as string).getTime() <= this.#now().getTime()) return { ok: false, reason: 'expired' };
-    const user = await this.get(String(row.user_id));
-    if (user === null || user.disabled) return { ok: false, reason: 'disabled' };
-    return { ok: true, invitation: String(row.id), user, expires_at: iso(row.expires_at) };
-  }
-
-  async takeInvitation(invitationId: string, clientId: string): Promise<User | null> {
-    if (typeof invitationId !== 'string' || !INVITATION_ID.test(invitationId) || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return null;
-    return this.#db.transaction(async (tx) => {
-      const at = this.#now().toISOString();
-      const taken = (
-        await this.#db.query(
-          'UPDATE invitations SET used_at = $3, used_by_client = $2 WHERE id = $1 AND used_at IS NULL AND expires_at > $3 RETURNING user_id',
-          [invitationId, clientId, at],
-          tx,
-        )
-      ).rows[0];
-      if (taken === undefined) return null;
-      const user = await this.#locked(tx, String(taken.user_id));
-      // A disabled account leaves the invitation unused: the update is rolled back with the transaction.
-      if (user.disabled) throw new ConflictError(`用户${labelOf('account_status','disabled')}`);
-      await appendTokenIssuance(this.#store, { action: USE, invitation: invitationId, user: user.id, client: clientId, at }, tx);
-      return user;
-    }).catch((error: unknown) => {
-      if (error instanceof ConflictError) return null;
-      throw error;
-    });
-  }
-
-  async invitations(userId: string): Promise<InvitationInfo[]> {
-    if (typeof userId !== 'string' || !USER_ID.test(userId)) return [];
-    return (await this.#db.query('SELECT * FROM invitations WHERE user_id = $1 ORDER BY created_at DESC, id DESC', [userId])).rows.map(invitationOf);
   }
 
   async registerClient(name: string, redirectUris: readonly string[]): Promise<OAuthClient> {
@@ -683,7 +646,6 @@ export class PgPrincipals implements Principals {
            SELECT c.id FROM oauth_clients c
             WHERE c.created_at < $1
               AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.client_id = c.id)
-              AND NOT EXISTS (SELECT 1 FROM invitations i WHERE i.used_by_client = c.id)
             ORDER BY c.created_at LIMIT 100)`,
         [new Date(at.getTime() - UNUSED_CLIENT_MS).toISOString()],
         tx,
@@ -709,19 +671,26 @@ export class PgPrincipals implements Principals {
   authenticateAccessToken(authorization:string|null|undefined){return this.#authenticate(authorization,'access');}
   async authenticateConsoleSession(authorization:string|null|undefined):Promise<Principal|null>{return (await this.#authenticate(authorization,'console'))?.principal??null;}
   identify(authorization:string|null|undefined){return this.#authenticate(authorization,'any');}
-  async #authenticate(authorization:string|null|undefined,kind:'any'|'access'|'console'):Promise<{principal:Principal;token_id:string;client_id:string|null;scope:readonly TokenScope[]}|null>{
+  /** Whether an access token is live now, read without recording a use: the Hub's own check of a token it handed out is not its holder's use. */
+  async tokenIsLive(authorization:string|null|undefined):Promise<boolean>{return (await this.#lookup(authorization,'access'))!==null;}
+  /** The live token and its enabled account behind a Bearer value, or null. It only reads; #authenticate is what counts as a use. */
+  async #lookup(authorization:string|null|undefined,kind:'any'|'access'|'console'):Promise<Row|null>{
     if (typeof authorization !== 'string' || authorization.length > 200) return null;
     const match = BEARER.exec(authorization);
     if (match === null) return null;
     const row = (
       await this.#db.query(
-        `SELECT t.id AS token_id, t.client_id, t.scope, u.id, u.name, u.role FROM tokens t JOIN users u ON u.id = t.user_id
+        `SELECT t.id AS token_id, t.client_id, t.scope, ${IS_MODEL_TOKEN} AS model, u.id, u.name, u.role FROM tokens t JOIN users u ON u.id = t.user_id
           WHERE t.sha256 = $1 AND t.revoked_at IS NULL AND NOT u.disabled AND (t.expires_at IS NULL OR t.expires_at > $2)
             AND ($3 = 'any' OR ($3 = 'access' AND NOT t.console_session) OR ($3 = 'console' AND t.console_session))`,
         [sha256Hex(match[1]),this.#now().toISOString(),kind],
       )
     ).rows[0];
-    if (row === undefined || !isPermissionRole(row.role)) return null;
+    return row === undefined || !isPermissionRole(row.role) ? null : row;
+  }
+  async #authenticate(authorization:string|null|undefined,kind:'any'|'access'|'console'):Promise<{principal:Principal;token_id:string;client_id:string|null;scope:readonly TokenScope[];model:boolean}|null>{
+    const row = await this.#lookup(authorization, kind);
+    if (row === null) return null;
     const scope = tokenScopeOf(row.scope);
     const now = this.#now();
     await this.#db.query('UPDATE tokens SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $3)', [
@@ -729,7 +698,7 @@ export class PgPrincipals implements Principals {
       now.toISOString(),
       new Date(now.getTime() - LAST_USED_STEP_MS).toISOString(),
     ]);
-    return {principal:{id:String(row.id),name:String(row.name),role:row.role},token_id:String(row.token_id),client_id:row.client_id===null?null:String(row.client_id),scope};
+    return {principal:{id:String(row.id),name:String(row.name),role:row.role as PermissionRole},token_id:String(row.token_id),client_id:row.client_id===null?null:String(row.client_id),scope,model:row.model===true};
   }
 
   /** The acting account as stored now: it must exist and be enabled, and be an admin when `adminOnly`. */
@@ -784,18 +753,18 @@ export class PgPrincipals implements Principals {
     );
   }
 
-  async #issue(tx: PgTransaction, userId: string, label: string, by: string | null, client: string | null = null, consoleSession = false, scope: readonly TokenScope[] = [], pluginLogin = false): Promise<IssuedToken> {
+  async #issue(tx: PgTransaction, userId: string, label: string, by: string | null, client: string | null = null, consoleSession = false, scope: readonly TokenScope[] = [], pluginLogin = false, lifetimeMs: number | null = null): Promise<IssuedToken> {
     const token = randomBytes(32).toString('base64url');
     const id = newId('tok');
     const now = this.#now();
     const at = now.toISOString();
-    const expires = consoleSession ? new Date(now.getTime() + CONSOLE_SESSION_MS).toISOString() : null;
+    const expires = consoleSession ? new Date(now.getTime() + CONSOLE_SESSION_MS).toISOString() : lifetimeMs === null ? null : new Date(now.getTime() + lifetimeMs).toISOString();
     await this.#db.query(
       'INSERT INTO tokens (id, user_id, sha256, label, created_at, created_by, client_id, console_session, plugin_login, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
       [id, userId, sha256Hex(token), label, at, by, client, consoleSession, pluginLogin, expires, [...scope]],
       tx,
     );
     await appendTokenIssuance(this.#store, { action: ISSUE, token: id, user: userId, by, at, label, client, console_session: consoleSession, expires_at: expires, ...(scope.length > 0 ? { scope: [...scope] } : {}) }, tx);
-    return { id, user: userId, token, label, created_at: at };
+    return { id, user: userId, token, label, created_at: at, ...(expires === null ? {} : { expires_at: expires }) };
   }
 }

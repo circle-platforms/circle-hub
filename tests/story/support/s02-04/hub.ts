@@ -153,6 +153,8 @@ export async function openStoryHub(): Promise<StoryHub> {
         if (signedIn.status !== 303) throw new Error(`${member.name} could not sign in with the initial password: ${signedIn.status}`);
         const changed = await person.submit('/console/password', '/console/password', { current: member.initialPassword, password, confirm: password });
         if (changed.status !== 200) throw new Error(`${member.name} could not change the initial password: ${changed.status} ${visibleText(changed.body).slice(0, 200)}`);
+        const again = await person.signIn(member.name, password);
+        if (again.status !== 303) throw new Error(`${member.name} could not sign in with the new password: ${again.status}`);
         return person;
       },
       async publishWorkflow(id) {

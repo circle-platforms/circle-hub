@@ -256,6 +256,15 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   }
   const requestedLine=input.version??structuralLines[0];
   const ensuredVersion = await knowledge.ensureVersionReady?.(pid, { build: input.build ?? null, line: requestedLine ?? null }, user) ?? null;
+  if (ensuredVersion?.pending !== undefined) {
+    // The version is still being read from the source systems and this call has waited its bounded time (K01). No run is opened on a
+    // version whose knowledge is not settled: the caller is told the missing fact and when to ask again, and the reading goes on.
+    const what = input.build !== undefined ? `构建 ${input.build}` : requestedLine !== undefined ? `版本线 ${requestedLine}` : `产品线 ${pid}`;
+    throw new Refusal([protocolError('SOURCE_RETRYABLE', `缺少${what} 的资料（手册、命令树）：Hub 自 ${ensuredVersion.pending.since} 起在从来源系统读取，还没有读完；下一次重读时间 ${ensuredVersion.pending.retry_at}`, {
+      path: input.build !== undefined ? '/build' : input.version !== undefined ? '/version' : '/product',
+      fix: '读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run',
+    })]);
+  }
   let knownBuilds: Promise<KnownBuild[]> | undefined;
   const allKnown = (): Promise<KnownBuild[]> => knownBuilds ??= knowledge.builds(pid);
   const seeds = new Map<string, Promise<Awaited<ReturnType<NonNullable<typeof knowledge.feeding>['seedFor']>>>>();

@@ -361,8 +361,11 @@ catalogs, grounds and provenance.
 12. **Sync** (W09, brief section 7). Start pages from the declaration (`{product}`, and `{line}` when one line is given),
     each page read once, checked like a source and parsed with the core parser for its media type; the plan function
     gets `{round, options, read, known}` with every page read so far; `options.lines` is set from the caller over the
-    declaration's options. Its answer may take the sandbox's largest output (64 MiB, memory 1 GiB). The answer is checked
-    as an envelope first (`fetch`, `done`, `note`, `builds` an array; anything else fails the sync with the reason), then
+    declaration's options; `options.required_builds` (sorted) is set by the Hub: the builds an on-demand sync was asked
+    for (`targetBuilds`), from the first round, and the bases that listed aliases rest on and the plan did not list, from
+    the round after they were found. The names go to the plan as they were given and the Hub compares none of them, so
+    which spellings name one build is the plan's. Its answer may take the sandbox's largest output (64 MiB, memory 1 GiB).
+    The answer is checked as an envelope first (`fetch`, `done`, `note`, `builds` an array; anything else fails the sync with the reason), then
     build by build: a build that is not build-info@1 (one bad list id, a list over MAX_LIST_SOURCES) is a failed build of
     the report and the others go on. It stops when the plan is done, at `max_rounds` (6) or `max_reads` (300); a limit is
     a report warning and the last answer's builds are still the plan. Per build: a build the store cannot record (decision
@@ -1122,7 +1125,14 @@ fields 或 only 的具体办法。运行输入经 completeKnowledgeView 续读�
 
 缺基础构建的别名把 required_builds 放回计划 options，再跑一轮计划；仍缺时登记具名核对请求，不声称
 使用一个不存在的根。计划受轮数/读数限制时把已读原件引用、待取页和所需基础构建保存为检查点；
-下次同包与同选项接着取，不从首页反复耗尽预算。检查点不把旧观察说成新读取。
+下次同包与同选项接着取，不从首页反复耗尽预算。检查点不把旧观察说成新读取。检查点这份原件的来源要列出它由哪些已读页生成，而一份原件的来源至多列 200 个输入（records 的 `MAX_GENERATED_INPUTS`）：已读页不超过这个数时直接列页；超过时先按每 200 页一份写出页清单（`knowledge-sync-pages.json`，来源是这 200 页），检查点的来源列这些清单，检查点正文照旧列出全部已读页，恢复时读的仍是正文（2026-12-02 修：此前读过 200 页以上的同步在保存检查点时抛出 `origin.generated.inputs must be references`，十几分钟的读取整次作废，按需同步一个没有根的构建时 `start_run` 以内部错误结束，重试也一样）。
+
+按需同步（`targetBuilds`：`start_run` 遇到 Hub 还不认识的构建时）要的构建名，从第一轮起就放进计划 options 的 `required_builds`，和上面缺基础构建的别名
+所需的基础构建是同一个集合，一并存进检查点（只在同步没做完、下次接着取时带着；做完的同步不再带）。目标原来只用来筛选计划列出的构建，所以计划按自己的规则不选的构建
+（不是所在页最新的、未发布、又没被点名）永远列不出来：设备按设备写法报上来这样一个构建，`start_run` 读遍所有页后仍答没有这个构建，要管理员先点名才行（2026-12-03 修）。
+名字按要的写法原样交给计划，Hub 不改写、不折叠大小写、不换分隔符；哪些写法指同一个构建由包声明（FAMX 包：构建站写法，或把每个 `_` 换成 `.` 的设备写法，见包的 README）。
+
+按需读取一个版本要多久取决于来源系统（真实构建站上读完一条产品线的列表约 22 分钟），所以 `ensureVersionReady` 只让一次调用等有界的时间（默认 45 秒，`versionWaitMs`）：到时还没读完就答 `pending`（读取自何时开始、何时再问），由运行引擎以 `SOURCE_RETRYABLE` 拒绝这次 `start_run`；读取照常进行，同一版本的后续调用并入这一次读取，不在它后面再排一次。有调用者被告知等待的读取，结束时没有得到根或出了错，结果保留两分钟，回来问的调用直接得到它；不保留更久，因为管理员这期间做的修正（恢复来源、发布产品包）只有新的读取才看得见。没有人等到超时的读取（所有很快结束的读取）不保留任何东西，行为与此前相同。
 
 Knowledge.scheduleSync 是显式启用的进程内周期接口：同产品同步仍串行，周期结束再排下一次，stop
 取消以后不再启动；意外失败登记管理员修复请求。这里只实现和验证接口，没有配置真实部署或定时器。

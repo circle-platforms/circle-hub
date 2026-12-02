@@ -17,7 +17,7 @@ const text = (node: Node): string => 'value' in node ? node.value : 'childNodes'
 const member = { name: '合成成员', role: '成员', admin: false };
 const bodyOf = (source: string) => elements(parse(source), 'body')[0];
 
-test('all nine member areas use one three-column shell, the ordered navigation and a footer theme selector', () => {
+test('all nine member areas use one three-column shell and the navigation in four named groups, each place with its icon', () => {
   const areas: NavKey[] = ['overview', 'tasks', 'knowledge', 'workflows', 'skills', 'connections', 'team', 'records', 'settings'];
   for (const active of areas) {
     const source = page({ title: '合成页面', active, user: member, csrf: 'synthetic-csrf', actions: html`${button('/secondary', '查看')}${button('/primary', '新建', { primary: true })}` }, pageLayout(html`<p>合成内容</p>`, { inspector: html`<h2 class="ch-panel-title">合成概况</h2><p>知识 3 条</p>` })).text;
@@ -28,11 +28,14 @@ test('all nine member areas use one three-column shell, the ordered navigation a
     assert.equal(elements(shell).filter((el) => has(el, 'ch-inspector')).length, 1);
     const nav = all.filter((el) => has(el, 'ch-nav-item'));
     assert.deepEqual(nav.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
-    // Decision 151: four groups, a line before the first place of each later group.
-    assert.deepEqual(all.filter((el) => has(el, 'ch-nav-sep')).length, 3);
-    assert.match(source, /<hr class="ch-nav-sep"><a class="ch-nav-item[^"]*" href="\/console\/runs"/);
-    assert.match(source, /<hr class="ch-nav-sep"><a class="ch-nav-item[^"]*" href="\/console\/connections"/);
-    assert.match(source, /<hr class="ch-nav-sep"><a class="ch-nav-item[^"]*" href="\/console\/settings"/);
+    // Four groups, each under its name; no line between them and no dot before a place.
+    assert.deepEqual(all.filter((el) => has(el, 'ch-nav-label')).map(text), ['工作', '内容', '接入', '系统']);
+    assert.match(source, /<div class="ch-nav-label">工作<\/div><a class="ch-nav-item[^"]*" href="\/console\/overview"/);
+    assert.match(source, /<div class="ch-nav-label">内容<\/div><a class="ch-nav-item[^"]*" href="\/console\/knowledge"/);
+    assert.match(source, /<div class="ch-nav-label">接入<\/div><a class="ch-nav-item[^"]*" href="\/console\/connections"/);
+    assert.match(source, /<div class="ch-nav-label">系统<\/div><a class="ch-nav-item[^"]*" href="\/console\/records"/);
+    assert.equal(all.filter((el) => has(el, 'ch-nav-sep') || has(el, 'ch-dot')).length, 0);
+    for (const place of nav) assert.equal(elements(place, 'svg').length, 1, 'every place has one icon');
     assert.equal(nav.filter((el) => attr(el, 'aria-current') === 'page').length, 1);
     assert.equal(nav[areas.indexOf(active)].attrs.some((a) => a.name === 'aria-current'), true);
     assert.equal((attr(shell, 'class') ?? '').includes('area-knowledge'), active === 'knowledge');
@@ -40,10 +43,8 @@ test('all nine member areas use one three-column shell, the ordered navigation a
     assert.equal((attr(shell, 'class') ?? '').includes('area-task'), active === 'tasks');
     const foot = all.find((el) => has(el, 'ch-nav-foot'))!;
     assert.match(text(foot), /合成成员.*成员/s);
-    const control = elements(foot).find((el) => attr(el, 'data-theme-switch') !== undefined)!;
-    assert.ok(has(control, 'ch-seg'));
-    assert.equal(attr(control, 'role'), 'radiogroup');
-    assert.equal(elements(foot, 'button').filter((el) => attr(el, 'role') === 'radio').length, 3);
+    // The theme is chosen on the appearance tab of the settings, not in the navigation of every page.
+    assert.ok(!all.some((el) => attr(el, 'data-theme-switch') !== undefined));
     const header = all.find((el) => has(el, 'ch-page-head'))!;
     assert.ok(!elements(header).some((el) => attr(el, 'data-theme-switch') !== undefined));
     const actions = elements(header).filter((el) => has(el, 'ch-btn'));
@@ -53,20 +54,19 @@ test('all nine member areas use one three-column shell, the ordered navigation a
   }
 });
 
-test('运行状况, Bot 管理 and 组件 are listed for administrators only', () => {
+test('运行状况 and Bot 管理 are listed for administrators only, and 组件 is no place of the navigation', () => {
   const admin = { name: '合成管理员', role: '管理员', admin: true };
   const nav = (user: typeof admin, active: NavKey) => elements(bodyOf(page({ title: '合成页面', active, user, csrf: 'synthetic-csrf' }, html`<p>合成内容</p>`).text)).filter((el) => has(el, 'ch-nav-item'));
   const places = nav(admin, 'health');
-  assert.deepEqual(places.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置', '运行状况', 'Bot 管理', '组件']);
-  assert.equal(attr(places[9], 'href'), '/console/health');
-  assert.equal(attr(places[9], 'aria-current'), 'page');
-  assert.equal(attr(places[10], 'href'), '/console/bot');
-  assert.equal(attr(places[11], 'href'), '/console/components');
-  assert.equal(attr(places[11], 'aria-current'), undefined);
-  assert.equal(attr(nav(admin, 'components')[11], 'aria-current'), 'page');
+  assert.deepEqual(places.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '运行状况', 'Bot 管理', '设置']);
+  assert.equal(attr(places[8], 'href'), '/console/health');
+  assert.equal(attr(places[8], 'aria-current'), 'page');
+  assert.equal(attr(places[9], 'href'), '/console/bot');
+  assert.equal(attr(places[9], 'aria-current'), undefined);
+  assert.equal(attr(nav(admin, 'bot')[9], 'aria-current'), 'page');
+  assert.ok(!places.some((el) => attr(el, 'href') === '/console/components'));
   assert.ok(!nav(member, 'settings').map(text).includes('运行状况'));
   assert.ok(!nav(member, 'settings').map(text).includes('Bot 管理'));
-  assert.ok(!nav(member, 'settings').map(text).includes('组件'));
 });
 
 test('pre-sign-in pages are single panels without navigation, account content or layout slots', () => {

@@ -24,7 +24,22 @@ import {
   refreshHost,
   setBotProfile,
 } from './personal-bot.ts';
-import { createTestServer } from './testing.ts';
+import { createTestServer, testConsoleCredentials } from './testing.ts';
+
+/** Signs the account of `token` in to the console at `url`; the session cookie. */
+async function consoleSession(url: string, token: string): Promise<string> {
+  const page = await fetch(url + '/console/login');
+  const nonce = (page.headers.getSetCookie?.() ?? []).join('; ').split(';')[0];
+  const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1];
+  const reply = await fetch(url + '/console/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: nonce, origin: url },
+    body: new URLSearchParams({ ...testConsoleCredentials(token), csrf }),
+  });
+  assert.equal(reply.status, 303);
+  return reply.headers.getSetCookie().find((row) => row.startsWith('circle_hub_session='))!.split(';')[0];
+}
 
 test('chat authenticates every request, fixes the owner, confines model credentials and checks revocation', async () => {
   const hub = await createTestServer();
@@ -683,25 +698,17 @@ test('personal-bot takes an OAuth token whether or not the client asked for the 
     assert.equal(reg.status, 201);
     const clientId = ((await reg.json()) as { client_id: string }).client_id;
 
+    const signedIn = await consoleSession(hub.url, user.token);
     async function approveRequest(authPath: string, bound: string, checkBot: boolean): Promise<Response> {
-      const inv = await hub.records.principals.invite(hub.admin.principal, user.user.id);
-      const page1 = await fetch(hub.url + authPath, { headers: { cookie: bound } });
-      const csrf1 = /name="csrf" value="([^"]+)"/.exec(await page1.text())![1];
-      const ident = await fetch(hub.url + authPath, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: bound, origin: hub.url },
-        body: new URLSearchParams({ csrf: csrf1, step: 'identity', code: inv.code }),
-      });
-      assert.equal(ident.status, 303);
-      const page2 = await fetch(hub.url + authPath, { headers: { cookie: bound } });
+      const cookie = `${signedIn}; ${bound}`;
+      const page2 = await fetch(hub.url + authPath, { headers: { cookie } });
       const html2 = await page2.text();
       const csrf2 = /name="csrf" value="([^"]+)"/.exec(html2)![1];
       const account = /name="account" value="([^"]+)"/.exec(html2)![1];
       const decision = await fetch(hub.url + authPath, {
         method: 'POST',
         redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: bound, origin: hub.url },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, origin: hub.url },
         body: new URLSearchParams({
           csrf: csrf2,
           step: 'decide',
@@ -764,10 +771,10 @@ test('personal-bot takes an OAuth token whether or not the client asked for the 
       });
       assert.equal(devRes.status, 200);
       const dev = (await devRes.json()) as { device_code: string; user_code: string };
-      const devPage = await fetch(hub.url + `/console/device?user_code=${encodeURIComponent(dev.user_code)}`);
+      const devPage = await fetch(hub.url + `/console/device?user_code=${encodeURIComponent(dev.user_code)}`, { headers: { cookie: signedIn } });
       assert.equal(devPage.status, 200);
       const devNonce = /name="csrf" value="([^"]+)"/.exec(await devPage.text())![1];
-      const devCookie = (devPage.headers.getSetCookie?.() ?? [devPage.headers.get('set-cookie') ?? '']).join('; ').split(';')[0];
+      const devCookie = `${signedIn}; ${(devPage.headers.getSetCookie?.() ?? [devPage.headers.get('set-cookie') ?? '']).join('; ').split(';')[0]}`;
       const submitted = await fetch(hub.url + '/console/device', {
         method: 'POST',
         redirect: 'manual',
@@ -935,17 +942,8 @@ test('Bot 管理 enablement gating end-to-end: disabled/unlisted member gets BOT
       assert.equal(authRes.status, 303);
       const authPath = authRes.headers.get('location')!;
       const bound = (authRes.headers.getSetCookie?.() ?? [authRes.headers.get('set-cookie') ?? '']).join('; ').split(';')[0];
-      const inv = await hub.records.principals.invite(hub.admin.principal, user.user.id);
-      const p1 = await fetch(hub.url + authPath, { headers: { cookie: bound } });
-      const csrf1 = /name="csrf" value="([^"]+)"/.exec(await p1.text())![1];
-      const idRes = await fetch(hub.url + authPath, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: bound, origin: hub.url },
-        body: new URLSearchParams({ csrf: csrf1, step: 'identity', code: inv.code }),
-      });
-      assert.equal(idRes.status, 303);
-      const p2 = await fetch(hub.url + authPath, { headers: { cookie: bound } });
+      const cookie = `${await consoleSession(hub.url, user.token)}; ${bound}`;
+      const p2 = await fetch(hub.url + authPath, { headers: { cookie } });
       const html2 = await p2.text();
       if (expectCheckbox) assert.doesNotMatch(html2, /name="scope_bot"/);
       else assert.doesNotMatch(html2, /name="scope_bot"/);
@@ -954,7 +952,7 @@ test('Bot 管理 enablement gating end-to-end: disabled/unlisted member gets BOT
       const decision = await fetch(hub.url + authPath, {
         method: 'POST',
         redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: bound, origin: hub.url },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, origin: hub.url },
         body: new URLSearchParams({ csrf: csrf2, step: 'decide', decision: 'approve', account, scope_bot: '1' }),
       });
       assert.equal(decision.status, 303);

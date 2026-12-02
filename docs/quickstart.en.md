@@ -78,7 +78,7 @@ Full file (must match `docs/examples/quickstart-deployment.json` byte-for-byte):
 }
 ```
 
-To move an existing Hub: `circle-hub export` on the source (no secrets or tokens; packs usually lack `directory`), `init-admin` on the new machine, add `directory` for packs to publish, then `apply`. After a wipe: `reset --scope all` → `init-admin` → `apply` (see [reset](reset.md); Chinese page is authoritative where they differ).
+To move an existing Hub: `circle-hub export` on the source (no secrets or tokens; packs usually lack `directory`), `init-admin` on the new machine, add `directory` for packs to publish, then `apply`; the accounts `apply` creates have no password, so it prints a line for each, and an administrator sets an initial password with `circle-hub user password-reset <user>` or issues a token with `circle-hub token issue <user>`. After a wipe: `reset --scope all` → `init-admin` → `apply` (see [reset](reset.md); Chinese page is authoritative where they differ).
 
 ---
 
@@ -90,7 +90,7 @@ unset CIRCLE_HUB_TOKEN
 curl -sS http://127.0.0.1:7420/healthz
 ```
 
-Console: `http://127.0.0.1:7420/console/`. Prefer ordinary MCP authorization (no hand-issued Bearer token): desktop Hub extension with account/password, or a `settings.json` MCP entry **without** an `Authorization` header, then `/mcp` / `/mcp reload` and sign in. Optional: `user invite` for members; `token issue … --raw` only for scripts.
+Console: `http://127.0.0.1:7420/console/`. Prefer ordinary MCP authorization (no hand-issued Bearer token): desktop Hub extension with account/password, or a `settings.json` MCP entry **without** an `Authorization` header, then `/mcp` / `/mcp reload` and sign in. Optional: `user create` for members, who sign in on the web page to confirm their client; `token issue … --raw` only for scripts.
 
 ---
 

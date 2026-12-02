@@ -44,7 +44,7 @@ export const meta = {
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
-const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8
 const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
@@ -75,6 +75,9 @@ const safe = (w, n = 1500) => clip(String(w).replace(/[\r\n\0]+/g, ' ').replace(
 const within = (dir, name) => (dir === '.' ? name : dir + '/' + name)
 const firstLine = (out) => out.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? ''
 const lastJson = (out) => { const l = out.split('\n').map((r) => r.trim()).findLast((r) => r.startsWith('{')); if (l === undefined) return null; try { return JSON.parse(l) } catch { return null } }
+// A tool that waits says so on stderr, one `等待：` line each time it asks again, and Circle puts stderr and stdout into one output, so those lines come before what the tool concluded. The flow reads the conclusion (its first line, its last JSON line).
+const WAIT_NOTE = /^等待：/u
+const withoutNotes = (out) => out.split('\n').filter((l) => !WAIT_NOTE.test(l.trim())).join('\n')
 const exitWord = (c) => (c === EX.USAGE || c === EX.DATAERR ? WORD.invalid : c === EX.TEMPFAIL ? WORD.occupied : c === EX.NOPERM || c === EX.CONFIG ? WORD.denied : WORD.unavailable)
 const idemKey = (scope, node, step) => scope + ':' + node + ':' + step
 
@@ -142,7 +145,7 @@ async function sh(command, label) {
   let ran, rejected = false
   try { ran = await execute(line, { timeout: LIMIT, label }) }
   catch (error) { rejected = true; ran = { code: EX.UNAVAILABLE, output: String(error?.message ?? error) } }
-  const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = String(ran?.output ?? '')
+  const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = withoutNotes(String(ran?.output ?? ''))
   return { code, output, timedOut: code !== EX.OK && /Command ended: timeout/i.test(output), rejected }
 }
 async function runTransient(command, label, maxAttempts = 2) {
@@ -162,7 +165,7 @@ async function readPosition() {
   return value
 }
 
-const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {}, batch_merges: {} })
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, relaunch_resubmits: {}, stopped_unsent: {}, batch_merges: {} })
 function normalizeCheckpoint(raw) {
   if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
   const cp = emptyCheckpoint()
@@ -170,7 +173,7 @@ function normalizeCheckpoint(raw) {
   if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
   if (typeof raw.verified === 'number') cp.verified = raw.verified
   if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
-  for (const k of ['idempotency', 'resubmitted_merges', 'stopped_unsent', 'batch_merges']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  for (const k of ['idempotency', 'resubmitted_merges', 'relaunch_resubmits', 'stopped_unsent', 'batch_merges']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
   return cp
 }
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
@@ -242,7 +245,14 @@ async function openCompile() {
     ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
-  const ran = await sh(nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE(), '开运行')
+  const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
+  let ran = await sh(command, '开运行')
+  // The Hub reads the manuals and the command tree of a build it has not read yet, which takes minutes. The tool waits for it within a budget of its own (below what one command may take) and, when that is not enough, opens nothing,
+  // writes nothing and says so: the reading goes on at the Hub, so the same command asked again joins it. That is no refusal, so what this launch took for itself (the booking) stays where it is until the waits are used up.
+  for (let waits = 1; waits < OPEN_WAITS && ran.code === EX.TEMPFAIL && lastJson(ran.output)?.schema === 'open-compile-wait@1'; waits++) {
+    log('Hub 还在读取这个构建的资料（手册、命令树），这次等了 ' + lastJson(ran.output).waited_seconds + ' 秒还没有读完；读取在 Hub 上继续，再开一次运行（第 ' + (waits + 1) + '/' + OPEN_WAITS + ' 次）')
+    ran = await sh(command, '开运行：等 Hub 读完资料')
+  }
   const line = firstLine(ran.output), dec = lastJson(ran.output)
   if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
@@ -306,6 +316,13 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     log('上机验证还没有结束，接着等（第 ' + slice + ' 段）')
   }
   throw failure(WORD.unavailable, '上机验证等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束，设备输出尚未保存', again + '，接着等这一轮')
+}
+
+// The plans of the merge go to the Hub once more as they are; the merge tool does not run again. The Hub sends a submission it accepts to the devices once, and one it did not send it tries again.
+const resubmittable = (s) => typeof s.plans.latest === 'string' && s.plans.latest !== ''
+async function resubmitPlans(s, label) {
+  const ran = await runTransient(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + MERGE_SUBMIT_WAIT + ' ' + ONE(), label)
+  if (ran.code !== EX.OK) throw toolStop(ran, 'submit-plans.ts', again)
 }
 
 const ANALYSIS = {
@@ -451,8 +468,8 @@ const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round' },
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { write_cases: 'write_cases', resolve_conflict: 'resolve_conflict', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, resolve_conflict: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+  route_round: { write_cases: 'write_cases', resolve_conflict: 'resolve_conflict', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
+  write_cases: NEXT_SELF, resolve_conflict: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
 }
 
 async function compile() {
@@ -467,7 +484,7 @@ async function compile() {
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
-      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.conflicts ?? [], g.cp.resubmitted_merges, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.conflicts ?? [], g.cp.resubmitted_merges, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
     },
@@ -501,7 +518,12 @@ async function compile() {
       if (s.counts.ready === 0) return { event: 'deliver' }
       if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
-      if (!s.returns.done) return { event: s.returns.unsent && g.cp.resubmitted_merges[s.merge.run] !== s.returns.dir && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir ? 'handle_unsent' : 'wait_returns' }
+      if (!s.returns.done) {
+        // A stop ends its launch, so a launch that finds the stop of an unsent dispatch recorded is a start again, and starting again is how the member says the reason was handled: the plans go to the Hub once more,
+        // as they are, before the stored refusal is read again. Once for each returns directory: a launch that finds this directory already resubmitted only waits for what came of it.
+        if (s.returns.unsent && g.cp.stopped_unsent[s.merge.run] === s.returns.dir && g.cp.relaunch_resubmits[s.merge.run] !== s.returns.dir && resubmittable(s)) return { event: 'relaunch_resubmit' }
+        return { event: s.returns.unsent && g.cp.resubmitted_merges[s.merge.run] !== s.returns.dir && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir ? 'handle_unsent' : 'wait_returns' }
+      }
       return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
     },
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
@@ -581,17 +603,29 @@ async function compile() {
     async handle_unsent(g) {
       phase('上机')
       const s = g.pos.state, raw = s.returns.unsent_facts ?? g.lastUnsent?.missing_facts ?? []
-      const facts = raw.map((r) => (typeof r === 'string' ? { fact: r, next_action: '' } : { fact: String(r?.fact ?? ''), next_action: String(r?.next_action ?? '') })).filter((r) => r.fact !== '')
+      // The Hub lists a refused job for every submission of the plans and each lists its facts, so a fact it said again for another submission is told once.
+      const facts = raw.map((r) => (typeof r === 'string' ? { fact: r, next_action: '' } : { fact: String(r?.fact ?? ''), next_action: String(r?.next_action ?? '') })).filter((r, n, all) => r.fact !== '' && all.findIndex((o) => o.fact === r.fact && o.next_action === r.next_action) === n)
       const already = g.cp.resubmitted_merges[s.merge.run], blocked = facts.some((r) => NON_DET_UNSENT.test(r.fact + ' ' + r.next_action))
-      if (!already && !blocked && typeof s.plans.latest === 'string' && s.plans.latest !== '') {
+      if (!already && !blocked && resubmittable(s)) {
         g.cp.resubmitted_merges[s.merge.run] = s.returns.dir; g.cp.idempotency[idemKey(s.merge.run, 'resubmit_plans', '1')] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
-        const ran = await runTransient(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + MERGE_SUBMIT_WAIT + ' ' + ONE(), '原样重交计划 ' + s.merge.run)
-        if (ran.code !== EX.OK) throw toolStop(ran, 'submit-plans.ts', again)
+        await resubmitPlans(s, '原样重交计划 ' + s.merge.run)
         log('上机验证未发到设备，已自动原样重交（' + s.merge.run + '），继续等待回传'); return { event: 'next' }
       }
       const factText = facts.map((f) => f.fact).join('；'), nextHint = facts.map((f) => f.next_action).filter(Boolean).join('；')
+      // A start again resubmits the plans once (relaunch_resubmit): a stop after that says so, so that starting again is not taken for something not tried yet.
+      const relaunched = g.cp.relaunch_resubmits[s.merge.run] !== undefined, tried = relaunched ? '重新启动后已原样重交 1 次仍未发到设备' : already ? '已自动原样重交 1 次仍未发到设备' : ''
       g.cp.stopped_unsent[s.merge.run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
-      throw failure(WORD.unavailable, '这次上机验证没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + residueSummary(g, s), (nextHint ? '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : already ? '已自动原样重交 1 次仍未发到设备，请核对原因后' : '按这些原因处理后') + again + '；这次不算一轮上机，也不返工')
+      throw failure(WORD.unavailable, '这次上机验证没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + residueSummary(g, s), (nextHint ? (relaunched ? tried + '；' : '') + '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : tried ? tried + '，请核对原因后' : '按这些原因处理后') + again + '；这次不算一轮上机，也不返工')
+    },
+    async relaunch_resubmit(g) {
+      phase('上机')
+      const s = g.pos.state, run = s.merge.run
+      // Recorded and saved before the plans go out, as for the automatic resubmit: this launch sends the plans of this returns directory at most once. A submission that failed is no resubmission, so it is not kept and the next launch
+      // sends the plans (if that cannot be saved either, the failure of the submission is still the one reported).
+      g.cp.relaunch_resubmits[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
+      try { await resubmitPlans(s, '重新启动后原样重交计划 ' + run) }
+      catch (error) { delete g.cp.relaunch_resubmits[run]; await saveCheckpoint(g.cp).catch(() => {}); throw error }
+      log('上次停在没有发到设备的上机验证上，这次重新启动：已原样重交 1 次（' + run + '），再读回传'); return { event: 'next' }
     },
     async analyze_and_rework(g) {
       const s = g.pos.state, todo = s.returns.rows.filter((r) => r.output && !s.notes.have.includes(r.index)), written = todo.length ? await analyze(g, s, todo) : 0

@@ -15,6 +15,7 @@ import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { requestHttp } from '../../tests/acceptance/support/console.ts';
 import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
 import { createApp } from './app.ts';
+import { clientTokenFor } from './model-token.ts';
 import { hostedComponents } from './components.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD, createTestServer, type TestServer } from './testing.ts';
 
@@ -264,6 +265,29 @@ describe('the request is refused before any component sees it', () => {
     assert.equal(lines.length, 8, 'the six refused posts (the batch has a line for each of its two requests) and the PUT; the GET probe has none');
     assert.ok(lines.every((line) => line.call_result === 'transport_failure' && line.user === member.user.id));
     assert.equal(JSON.stringify(lines).includes(member.token), false, 'the token is in no line');
+  });
+
+  test('a token the Hub handed the caller for the model is as much his own as the token of the request: a body that quotes it is refused before any component sees it (R01 R[16])', async (t) => {
+    const fake = fakeComponent();
+    const server = await open([fake]);
+    t.after(() => server.close());
+    const member = await server.createUser('合成成员癸');
+    const calling = (await server.records.principals.identify!('Bearer ' + member.token))!.token_id;
+    const handed = (await clientTokenFor(server.deps, { principal: member.principal, context: { token: { id: calling, client: null, model: false }, adminNote: () => undefined } }))!;
+    assert.ok(handed);
+    const refused = await post(server, endpoint(), member.token, call(3, 'whoami', { leaked: handed.token }));
+    assert.equal(refused.status, 400);
+    assert.equal(JSON.parse(refused.body).error.code, -32602);
+    assert.equal(refused.body.includes(handed.token), false);
+    assert.equal(fake.built.length, 0, 'no component was asked to build a server for it');
+    const lines = await linesOf(server, member.user.id);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0]!.call_result, 'transport_failure');
+    assert.equal(JSON.stringify(lines).includes(handed.token), false, 'the token is in no line');
+    // The token handed to the model reaches the component as the member, and nothing else of the body is refused.
+    const fine = await post(server, endpoint(), handed.token, call(4, 'whoami', {}));
+    assert.equal(fine.status, 200);
+    assert.equal(fake.built.length, 1);
   });
 
   test('the Host and Origin checks are the Hub\'s own: a name or an origin this Hub does not answer to is refused with a JSON-RPC error', async (t) => {

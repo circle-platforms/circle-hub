@@ -33,7 +33,7 @@ import {
 } from './mcp.ts';
 import { clipNote, describeInternalError } from './notes.ts';
 import { identifyRequest } from './request-entry.ts';
-import { bearerToken } from './token-echo.ts';
+import { quotedToken } from './token-echo.ts';
 import { newTraceId, sessionIdOf, traceIdFrom } from './trace.ts';
 import type { CallState } from './tools.ts';
 
@@ -157,9 +157,10 @@ export async function handleComponent(request: IncomingMessage, response: Server
     } catch {
       return await refuse(400, -32700, 'Parse error: 请求体不是 UTF-8 编码的 JSON', 'request body is not UTF-8');
     }
-    // The caller's own token in the body refuses all of it, before anything in it is handled or stored.
-    const token = bearerToken(authorization);
-    if (token !== null && text.includes(token)) return await refuse(400, -32602, TOKEN_IN_REQUEST, "the request body held the caller's own Hub token; nothing in it was handled or stored");
+    // The caller's own token in the body refuses all of it, before anything in it is handled or stored; so does a token the Hub
+    // handed him for the model (R01 R[16]).
+    const quoted = await quotedToken(deps, principal, authorization, text);
+    if (quoted !== null) return await refuse(400, -32602, TOKEN_IN_REQUEST, quoted);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -194,7 +195,7 @@ async function answer(request: IncomingMessage, response: ServerResponse, exchan
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   try {
     try {
-      server = await component.serverFor(principal);
+      server = await component.serverFor(principal, exchange.options.origin === undefined ? undefined : { origin: exchange.options.origin(request) });
       await server.connect(transport);
     } catch (error) {
       // The component could not build its server: an internal error, whose cause is the admin's, never the caller's.

@@ -69,6 +69,30 @@ test('nonempty targets and incompatible receipts fail before committing protecte
 });
 
 
+test('a snapshot exported before migration 7 is refused by its migration list, before any part of it is read, and says what to do',{timeout:120000},async t=>{
+  const w=await world(t);await w.source.principals.bootstrapAdmin('synthetic-source');
+  const current=await exportConfigurationSnapshot(w.sourceConfig);
+  assert.deepEqual(current.migrations.map(row=>row.version),[1,2,3,4,5,6,7]);
+  // What the version before decision 212 exported: six migrations, and the `invitations` table in its authentication part.
+  const earlier=structuredClone(current) as unknown as {migrations:unknown[];authentication:Record<string,unknown>};
+  earlier.migrations=earlier.migrations.slice(0,6);earlier.authentication.invitations=[];
+  const refusal=(input:unknown):string=>{
+    try{validateConfigurationSnapshot(input);}catch(error){assert.ok(error instanceof RecordsError);return error.message;}
+    return assert.fail('the snapshot was accepted');
+  };
+  const LIST='受保护配置快照的迁移登记与当前版本不一致，不能恢复；请用当前版本重新导出，或用部署定义文件恢复';
+  assert.equal(refusal(earlier),LIST);
+  // The authentication part is not what refuses it: without `invitations` the sentence is the same.
+  delete earlier.authentication.invitations;
+  assert.equal(refusal(earlier),LIST);
+  // That part is read only when the migration list is this version's; then an `invitations` member is the refusal of that part.
+  const stray=structuredClone(current) as unknown as {authentication:Record<string,unknown>};stray.authentication.invitations=[];
+  assert.equal(refusal(stray),'受保护快照的账户或认证字段不符合当前结构；请用当前版本重新导出，不能恢复这份快照');
+  // The restore refuses the earlier snapshot with the same sentence and writes nothing.
+  await assert.rejects(restoreConfigurationSnapshot(w.targetConfig,earlier as unknown as typeof current),(error:unknown)=>error instanceof RecordsError&&error.message===LIST);
+  assert.equal((await w.targetDb.query('SELECT count(*)::int AS n FROM users')).rows[0].n,0);
+});
+
 test('published package manifests and files replay with activation, installation and team resource grants',{timeout:120000},async t=>{
   const w=await world(t),temp=await temporaryDirectory('synthetic-config-pack-');t.after(()=>temp.remove());
   const {user:admin}=await w.source.principals.bootstrapAdmin('synthetic-pack-owner');

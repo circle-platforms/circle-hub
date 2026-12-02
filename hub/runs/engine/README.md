@@ -729,6 +729,24 @@ from refusal, including submissions left with no action. Startup/minute maintena
 using the session actually recorded by the interrupted call, never the run's start session. Three failed attempts
 lead to a finite named administrator repair request; missing historical session facts likewise go to a named request.
 
+A string of a submission that the contract takes for a ground (`Ground`: src, tree or rec) and the reference parser
+refuses, an escape where none is needed for instance, is an error of the submission (2026-12-02; `malformedReferences`
+in submit.ts): `REFERENCE_UNRESOLVED` at its JSON Pointer with the parser's reason and, when the target is plain, the
+canonical spelling `normalizeReference` gives; at most 32 are named and the rest are counted. The checks run first and
+what they found stays in the answer (W08 R[1]). A result the checks accepted is refused only for a string it would carry
+as a ground, so a submission accepted before reads the same when it is validated again; a submission refused anyway is
+told of every such string, except where the exact checks already reported it at the same place. Before, a pack check
+could pass such a string (a prefix comparison is enough), the audience check of the accepted result parsed it strictly,
+and the submission was reported as interrupted on the call and on every recovery attempt, with a note that nothing in it
+needed changing. In the audience and withdrawal checks (grounds.ts, `groundParses`) a ground the parser refuses is not
+evidence: a new result lists it in `unavailable_references` and the administrator's log says once how many there were,
+without repeating them; that is for a ground a pack function wrote, which no refusal of the submission reaches. Whether
+a reader may read a value that holds such a string is decided by what its canonical spelling points at, and a string
+with no canonical spelling stands in nobody's way. A string added to a submission that is refused anyway is told only:
+that refusal keeps its own count of repair rounds. The contract's pattern still admits more than the parser does (any upper-case escape); a string the
+pattern itself refuses, a lower-case escape for instance, is not a ground to the engine and is left to the pack's own
+check. Tests: malformed-references, grounds.
+
 Publication rejects a static fact requirement without checks through the generated publishable shape (`requirements.shape`, at its `checks` field) and a dynamic fact requirement
 without an observation contract. Start rejects invalid layer/schema/contribution declarations and records a repair
 request addressed to the recorded pack owner. These pre-run requests bind the published pack digest, without making up

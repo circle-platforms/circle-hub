@@ -6,8 +6,13 @@ import { PrecheckFactError } from './precheck-failure.ts';
 import { judgeBedSurface } from '../../packs/workflow/test-bed/api.ts';
 import { againstBaseline, againstStored, bedLimits, bedName, cleanupSteps, missingProbeFact, parseReply, residueFact, unknownSteps, unrestoredFact, captureText, lineDiff, unregisteredBaselineFact, unregisteredBaselineNext, residueCaptureFact, residueCaptureNext, compareHeldProbes, disjointHoldFact, holdClearNext, unrestoredHoldNext, holdMissingBaselineFact, ignoredHoldProbes, type BedRead, type BedReport, type Canonical, type Difference } from './bed-state.ts';
 import type { DispatchService } from './service.ts';
+import { adoptBaseline } from './baselines.ts';
+import { BOUND_PROGRAM } from './environment-binding.ts';
 
-interface BedContext extends Pick<DispatchService, 'options' | 'journal' | 'registry' | 'getBaseline'> {
+/** The reason a baseline adopted at the first dispatch to a member's environment is recorded with. */
+export const FIRST_STATE_BASELINE = '成员登记的环境第一次上机验证：没有登记过基线，以派发前读到的设备状态为基线';
+
+interface BedContext extends Pick<DispatchService, 'options' | 'journal' | 'registry' | 'getBaseline' | 'now'> {
   latestExecutorHold(executor: string): Promise<{ job: string; bed: string; state: string } | null>;
   frozenValue(binding: JobBinding, d: ExecutorDefinition, pointer: string): Promise<unknown>;
   readBed(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string, unknown>, when: 'pre' | 'post'): Promise<BedRead[]>;
@@ -225,6 +230,21 @@ export async function gateBed(this: BedContext, binding: JobBinding, d: Executor
     const anyWithoutParser = spec.items.some(item => !item.parser);
 
     if (anyRegistered || anyWithoutParser) {
+      // An environment a member registered (its executor was made from a verification program) has no administrator who says when it
+      // is clean. The state its devices are in the first time something is dispatched to it is its baseline: no probe has one yet, every
+      // probe was read, and what was read is kept in the name of the member whose job this is. Every later dispatch is compared with it
+      // like with any baseline. An executor an administrator registered himself is left to him (circle-hub bed baseline record).
+      const bound = typeof (d.precheck_context as Record<string, unknown> | undefined)?.[BOUND_PROGRAM] === 'string';
+      if (bound && !anyRegistered && itemBaselines.every(ib => ib.read?.ok === true && 'text' in ib.read && typeof ib.read.text === 'string')) {
+        const member = await this.options.records.principals.get(binding.user);
+        if (member !== null && !member.disabled) {
+          for (const ib of itemBaselines) {
+            const read = ib.read as unknown as { text: string; reference?: unknown };
+            await adoptBaseline.call(this, { id: member.id, name: member.name, role: member.role }, binding.executor, ib.item.id, read.text, FIRST_STATE_BASELINE, typeof read.reference === 'string' ? [read.reference] : []);
+            ib.baseline = await this.getBaseline(binding.executor, ib.item.id);
+          }
+        }
+      }
       const unregistered = itemBaselines.filter(ib => !ib.baseline).map(ib => ib.item.id);
       if (unregistered.length) {
         await this.noteBed(binding, 'pre', bedNameOrExecutor, reads, []);

@@ -33,7 +33,7 @@ test('bounded summary loading keeps unavailable and unknown outcomes honest and 
   return index===3?{...summary(input[index]),latest:{record:'a'.repeat(64),result:partial}}:summary(input[index]);
  },getRun:async()=>{legacyReads++;throw Error('must not fall back past a summary result');}}}} as unknown as PageContext;
  const rows=await loadTasks(ctx,input);assert.equal(rows.length,12);assert.equal(legacyReads,0);
- for(const index of [1,2]){assert.equal(rows[index].pending,0);assert.equal(rows[index].phase,null);assert.match(String(resultCell(rows[index])),/未知/);}
+ for(const index of [1,2]){assert.equal(rows[index].pending,0);assert.equal(rows[index].phase,null);assert.match(String(resultCell(rows[index])),/结果暂不可用/);}
  assert.equal(rows[0].phase,'awaiting');assert.equal(rows[3].phase,'completed');assert.equal(rows[3].statistics?.disposition,'accepted');assert.equal(rows[3].pending,1);
  assert.match(String(resultCell({...rows[0],lastActivityAt:'2026-11-14T05:00:00.000Z'})),/还没有提交结果（最近一次活动/);
  assert.match(String(resultCell({...rows[0],lastActivityAt:'2026-11-14T05:00:00.000Z'})),/data-local-minute/);

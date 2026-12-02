@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestHub } from '../testing-real.ts';
 import { openConsole } from '../../../tests/acceptance/support/console.ts';
+import { chooseTheme } from './testing-theme.ts';
 
 const browser = process.env.CHROME_BIN;
 assert.ok(browser, 'CHROME_BIN must name the isolated test browser executable');
@@ -45,7 +46,7 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url });
     for (let i = 0; i < 100 && !(await evaluate("document.readyState==='complete'&&location.pathname==='/console/knowledge/space'&&!!document.querySelector('main')")); i++) await new Promise((r) => setTimeout(r, 100));
-    await evaluate(`document.querySelector('[data-theme-choice=${theme}]').click()`); await new Promise((r) => setTimeout(r, 150));
+    await evaluate(chooseTheme(theme)); await new Promise((r) => setTimeout(r, 150));
     const m = await evaluate(probe);
     const size = await evaluate('({width:innerWidth,height:innerHeight})');
     const shot = await cdp('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, ...size, scale: 1 } });

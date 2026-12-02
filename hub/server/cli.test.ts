@@ -293,18 +293,46 @@ describe('users, tokens and logs', () => {
       const decided = await kit.principals.tokens((await kit.principals.findByName('甲'))!.id);
       const rootId = (await kit.principals.findByName('根管理员'))!.id;
       assert.ok(decided.every((t) => t.created_by === rootId), 'every token was issued by the operator token\'s admin');
-      // An invitation for the standard authorization: its code is printed once and kept only as its SHA-256.
+      // Invitation codes are retired (decision 212): the command is no subcommand any more.
       const invited = await run(['user', 'invite', '甲'], env, operator);
-      assert.equal(invited.code, 0, invited.text);
-      const invitation = invited.out.find((line) => /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test(line));
-      assert.ok(invitation, 'the invitation code is printed on a line of its own');
-      const checked = await kit.principals.checkInvitation(invitation);
-      assert.ok(checked.ok && checked.user.name === '甲');
-      assert.equal((await run(['user', 'invite', '甲', '--as', '丙'], env, operator)).code, 2);
-      assert.equal((await run(['user', 'invite', '没有这个人'], env, operator)).code, 1);
+      assert.equal(invited.code, 2, invited.text);
+      assert.match(invited.text, /user 的子命令是 create、list、disable、enable、rename、set-role、delete 或 password-reset/);
       const named = await run(['token', 'issue', '甲', '--as', '丙'], env, operator);
       assert.equal(named.code, 2, '--as is a usage error for a state-changing command');
       assert.match(named.text, /改变状态的命令不用 --as：它以操作令牌的管理员身份执行/);
+    } finally {
+      await kit.close();
+    }
+  });
+
+  test('token list does not print a token past its end as valid: the token handed to the model is never revoked when it runs out (R01 R[16])', async () => {
+    const env = await migrated();
+    const root = await run(['user', 'create', '根管理员', '--role', 'admin'], env);
+    const operator = tokensIn(memoryOperatorTokens(root.out.find((line) => /^[A-Za-z0-9_-]{43}$/.test(line))!, '测试令牌存储'));
+    assert.equal((await run(['user', 'create', '甲'], env, operator)).code, 0);
+    const kit = await openRecords(loadServerConfig(env), { migrate: false });
+    try {
+      const alice = (await kit.principals.findByName('甲'))!;
+      const ofAlice = { id: alice.id, name: alice.name, role: alice.role };
+      const own = await kit.principals.issueToken(ofAlice, alice.id, '笔记本');
+      const handed = await kit.principals.issueModelToken!(ofAlice, null, own.id);
+      const listed = async () => (await run(['token', 'list', '甲'], env)).out;
+      const status = (lines: string[], id: string) => lines.find((line) => line.startsWith(id + '\t'))?.split('\t').at(-1);
+      const before = await listed();
+      assert.equal(status(before, handed.id), '有效');
+      assert.equal(status(before, own.id), '有效');
+      // Time passes for the token that ends by itself: the database's owner role moves its end into the past.
+      const client = new pg.Client({ host: postgres.socketDir, port: postgres.config.port, user: postgres.config.user, database: String(env.CIRCLE_HUB_DATABASE_NAME) });
+      await client.connect();
+      try {
+        await client.query("UPDATE tokens SET expires_at = now() - interval '1 minute' WHERE id = $1", [handed.id]);
+      } finally {
+        await client.end();
+      }
+      const after = await listed();
+      assert.equal(status(after, handed.id), undefined, 'an expired token is not listed, let alone as valid');
+      assert.equal(status(after, own.id), '有效');
+      assert.equal(after.some((line) => line.includes('发给模型的短期令牌')), false);
     } finally {
       await kit.close();
     }

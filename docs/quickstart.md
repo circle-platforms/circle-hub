@@ -92,7 +92,7 @@ mkdir -p "$CIRCLE_HUB_DATA_DIR"
 | `documents` | 命名文档：`bytesBase64` / `size` / `sha256` 必须一致；引用为 `doc:doc:<name>` |
 | `knowledgeSync` | 可选；无目标时写 `[]` |
 
-从已有实例迁到新机：在源实例 `circle-hub export` 得到定义（**不含**密钥与令牌、packs 通常**无** `directory`）；在新机 `init-admin` 后为每个要发布的包装上 `directory`，再 `apply`；成员密码仍须另办。
+从已有实例迁到新机：在源实例 `circle-hub export` 得到定义（**不含**密钥与令牌、packs 通常**无** `directory`）；在新机 `init-admin` 后为每个要发布的包装上 `directory`，再 `apply`；成员密码仍须另办：`apply` 建出的账户没有密码，它为每个这样的账户打印一行，写明用 `circle-hub user password-reset <用户>` 设初始密码，或用 `circle-hub token issue <用户>` 签发令牌。
 
 清零或重建后的正式三步：`reset --scope all` → `init-admin` → `apply`（清空账户且未 `--keep-config` 时不得在 `reset` 上同时带 `--definition`）。详见[重置和重建](reset.md)。
 
@@ -123,7 +123,7 @@ curl -sS http://127.0.0.1:7420/healthz
    ```
 
 2. 在终端执行 `/mcp reload` 后按 MCP 登录提示打开浏览器。在桌面版从 MCP 服务器页面登录。登录完成后可调用 `mcp__Hub__list_task_packs`。
-3. **邀请成员（可选）**：`./bin/circle-hub user invite <账户名>` 生成 24 小时邀请码，成员在授权页输入。
+3. **添加成员（可选）**：`./bin/circle-hub user create <账户名>` 打印初始密码（只显示一次）。成员的客户端发起连接后，成员在浏览器中登录，修改密码后用新密码重新登录，再确认连接。
 4. **脚本排查或手动令牌（可选）**：`./bin/circle-hub token issue <账户名> --label "circle-local" --raw`，请求头 `Authorization: Bearer <令牌>`；在 Circle `settings.json` 中推荐用 `Bearer ${secret:CIRCLE_HUB_TOKEN}` 从 `secrets.json` 读取（`headers` 中直接 `${NAME}` 亦可从环境变量或 `secrets.json` 读取，但仍建议将静态令牌存进 `secrets.json`）。
 
 ---

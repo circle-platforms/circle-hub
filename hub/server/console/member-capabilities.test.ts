@@ -72,7 +72,10 @@ test('assigned member sees team-a content without internal ids', async () => {
   assert.match(text, /未知/);
   assert.match(text, /测试环境使用权限尚未接线/);
   assert.match(text, /连接新的客户端/);
-  assert.match(text, /确认码/);
+  assert.match(text, /先用用户名和密码登录控制台，再输入客户端显示的设备码并确认连接/);
+  assert.match(text, /用设备码连接的客户端还会显示一串设备码，用授权码连接的客户端不显示/, 'a client that connects with an authorization code shows no device code');
+  assert.match(text, /客户端没有显示设备码时，登录后直接在确认页确认/);
+  assert.doesNotMatch(text, /邀请码/);
   assert.match(text, /&quot;mcpServers&quot;:/);
   assert.match(text, /&quot;Hub&quot;:/);
   assert.doesNotMatch(text.replace(/href="[^"]*"/g, ''), INTERNAL_ID);

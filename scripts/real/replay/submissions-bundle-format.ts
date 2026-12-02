@@ -22,7 +22,6 @@ export const TABLE_POLICY: Readonly<Record<string, TablePolicy>> = {
 
 export const WITHHELD_TABLES: Readonly<Record<string, string>> = {
   tokens: '令牌的摘要（凭据）',
-  invitations: '邀请码',
   oauth_clients: '客户端登记',
   held_objects: '被扣留的原件字节（可能含凭据）',
   run_originals: '运行持有的原件字节',

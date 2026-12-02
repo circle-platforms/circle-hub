@@ -68,20 +68,16 @@ export function statisticsFill(stat: StatView): string {
   return isCleanPass(stat) ? 'fill-pass' : 'fill-incomplete';
 }
 
-export type ConfirmationStatus = '未确认' | '已确认' | '未知';
-
-export function confirmationStatus(stat: StatView | null): ConfirmationStatus {
-  if (stat === null || stat.phase === 'awaiting' || stat.disposition === 'pending') return '未知';
-  if (stat.phase === 'abandoned' || stat.disposition === 'rejected') return '已确认';
-  if (stat.phase === 'held' || stat.disposition === 'quarantined' || stat.pending > 0 || !stat.summary.confirmed || stat.summary.verdict === 'inconc' || stat.summary.verdict === 'error') return '未确认';
-  return '已确认';
+/**
+ * What a task's result is now, one label for each case, in the words of the run phase and of the delivery disposition:
+ * 等待提交中, 派发结果未确认, 已放弃, and for a completed run 已交付, 已拒收 or 未完成. Requirements still undecided in a
+ * delivered result are counted beside it (resultCell), never folded into the label.
+ */
+export function resultLabel(stat: StatView | null): { text: string; tone: Tone } {
+  if (stat === null) return { text: '结果暂不可用', tone: 'unknown' };
+  if (stat.phase !== 'completed' || stat.disposition === undefined) return { text: uiLabelOf('run_phase', stat.phase), tone: statisticsTone(stat) };
+  return { text: uiLabelOf('delivery_disposition', stat.disposition), tone: statisticsTone(stat) };
 }
-
-const CONFIRMATION_TONE: Readonly<Record<ConfirmationStatus, Tone>> = {
-  已确认: 'pass',
-  未确认: 'judgment',
-  未知: 'unknown',
-};
 
 function statTitle(stat: StatView): string {
   const phase = uiLabelOf('run_phase', stat.phase);
@@ -89,13 +85,7 @@ function statTitle(stat: StatView): string {
   return `${phase} · ${uiLabelOf('delivery_disposition', stat.disposition)}`;
 }
 
-export function taskChip(stat: StatView): Html {
-  const status = confirmationStatus(stat);
-  return html`<span title="${statTitle(stat)}">${chip(status, CONFIRMATION_TONE[status])}</span>`;
-}
-
-export function confirmationChip(stat: StatView | null): Html {
-  const status = confirmationStatus(stat);
-  const title = stat === null ? '结果暂不可用' : statTitle(stat);
-  return html`<span title="${title}">${chip(status, CONFIRMATION_TONE[status])}</span>`;
+export function taskChip(stat: StatView | null): Html {
+  const label = resultLabel(stat);
+  return html`<span title="${stat === null ? label.text : statTitle(stat)}">${chip(label.text, label.tone)}</span>`;
 }

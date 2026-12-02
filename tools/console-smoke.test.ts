@@ -28,6 +28,7 @@ const NON_STANDALONE_GET_ROUTES: Readonly<Record<string, string>> = {
   logoutPath: 'POST-only logout action, checked explicitly',
   faviconPath: 'checked in unauthenticated probes',
   runPath: 'requires runId parameter',
+  taskRunsPath: 'requires runId parameter; a view of the runs page, which is covered',
   resultPath: 'requires runId parameter',
   workflowPath: 'requires pack id parameter',
   skillPath: 'requires pack id parameter',

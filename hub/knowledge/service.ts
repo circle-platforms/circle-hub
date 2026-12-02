@@ -62,6 +62,8 @@ export interface KnowledgeOptions {
   dataDir?: string | null;
   /** Listener called when cached source manifests refresh on demand. */
   onCacheUpdated?: (uris: readonly string[]) => void;
+  /** How long one call waits for a version that is being read before it is told to ask again; the default is 45 s. */
+  versionWaitMs?: number;
   /** Reads the feeding layer beside seedlings (kb-feeding); absent when nothing was fed yet. */
   feeding?:import('./feeding-types.ts').FeedingReader;
 }
@@ -159,6 +161,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     admin: options.admin ?? null,
     dataDir: options.dataDir ?? null,
     onCacheUpdated: emitCacheUpdated,
+    ...(options.versionWaitMs === undefined ? {} : { versionWaitMs: options.versionWaitMs }),
     feedingReader: options.feeding,
     writes: new WriteQueue(),
   };
@@ -318,6 +321,38 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     return out;
   };
 
+  // Reading a version the Hub does not hold yet takes as long as the source systems take (every page of a build's manuals): minutes.
+  // A caller waits for it a bounded time and is then told that it is still being read. The reading goes on, a later call for the same
+  // version joins it instead of queueing another one behind it, and what a reading that somebody was told to wait for ended with
+  // (no root, or an error) is kept two minutes for the call that comes back to ask, so that the caller who was told to ask again
+  // gets the answer of the reading he waited for. No longer than that: what an administrator changes meanwhile (a source restored,
+  // a build pinned, a pack published) must reach the member who asks again, which only a new reading does.
+  // A version the Hub already holds is never told to wait: reading it again is the Hub checking its sources against the source systems,
+  // and a caller whose wait runs out while that goes on proceeds with the root there is. The check ends by itself, and a later run
+  // sees what it found.
+  const versionWaitMs = context.versionWaitMs ?? 45_000;
+  const VERSION_RETRY_MS = 30_000, VERSION_KEPT_MS = 120_000;
+  interface VersionReading {
+    since: Date;
+    run: Promise<EnsureVersionResult>;
+    /** A caller's wait ran out while it was going on. */
+    told: boolean;
+    ended: { until: number; outcome: { result: EnsureVersionResult } | { error: unknown } } | null;
+  }
+  const versionReadings = new Map<string, VersionReading>();
+
+  /** The root a run of this version would lock now, or null when the Hub holds none for it. */
+  const heldRoot = async (productId: string, target: { build?: string | null; line?: string | null }): Promise<ReadRoot | null> => {
+    if (target.build) {
+      const b = await builds.resolve(productId, target.build);
+      return b ? rootForRead(productId, { build: target.build, line: b.line }) : null;
+    }
+    if (target.line) return rootForRead(productId, { line: target.line });
+    const all = await builds.known(productId);
+    const withRoot = all.find((b) => b.root !== null);
+    return withRoot ? rootForRead(productId, { build: withRoot.name, line: withRoot.line }) : null;
+  };
+
   const ensureVersionReady = async (
     productId: string,
     target: { build?: string | null; line?: string | null },
@@ -327,6 +362,49 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     const product = (await context.packs.products()).find((p) => p.product.id === productId || p.id === productId) ?? null;
     if (product === null) return { ok: false, root: null, searched: [], query, reason: `没有已安装的产品包 ${productId}` };
 
+    const key = [product.product.id, target.build ?? '', target.line ?? ''].join('\n');
+    const clock = (): number => context.now().getTime();
+    let reading = versionReadings.get(key);
+    if (reading !== undefined && reading.ended !== null) {
+      const kept = reading.ended;
+      if (clock() < kept.until) {
+        if ('error' in kept.outcome) throw kept.outcome.error;
+        return kept.outcome.result;
+      }
+      versionReadings.delete(key);
+      reading = undefined;
+    }
+    if (reading === undefined) {
+      const started: VersionReading = { since: context.now(), run: readVersion(product, productId, target, by, query), told: false, ended: null };
+      versionReadings.set(key, started);
+      const forget = (): void => { if (versionReadings.get(key) === started) versionReadings.delete(key); };
+      const keptUntil = (): number => clock() + VERSION_KEPT_MS;
+      started.run.then(
+        (result) => { if (started.told && result.root === null) started.ended = { until: keptUntil(), outcome: { result } }; else forget(); },
+        (error: unknown) => { if (started.told) started.ended = { until: keptUntil(), outcome: { error } }; else forget(); },
+      );
+      reading = started;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = await Promise.race([
+      reading.run.then((result) => ({ result })),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), versionWaitMs); timer.unref(); }),
+    ]).finally(() => clearTimeout(timer));
+    if (waited !== null) return waited.result;
+    // What the Hub holds is not held up by its own checking: the run goes on with the root there is.
+    const held = await heldRoot(productId, target);
+    if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query };
+    reading.told = true;
+    return { ok: false, root: null, searched: [], query, pending: { since: reading.since.toISOString(), retry_at: new Date(clock() + VERSION_RETRY_MS).toISOString() } };
+  };
+
+  const readVersion = (
+    product: ProductHandle,
+    productId: string,
+    target: { build?: string | null; line?: string | null },
+    by: Principal,
+    query: string[],
+  ): Promise<EnsureVersionResult> => {
     return serializedForProduct(productId, async () => {
       const admin = await activeAdmin(by);
       if (context.dataDir && admin !== null && !(await builds.hasRoot(productId))) {
@@ -334,16 +412,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
         if (manifests.length > 0) await hydrateOfflineProduct(context, builds, product, admin);
       }
 
-      const resolveExisting = async (): Promise<ReadRoot | null> => {
-        if (target.build) {
-          const b = await builds.resolve(productId, target.build);
-          return b ? rootForRead(productId, { build: target.build, line: b.line }) : null;
-        }
-        if (target.line) return rootForRead(productId, { line: target.line });
-        const all = await builds.known(productId);
-        const withRoot = all.find((b) => b.root !== null);
-        return withRoot ? rootForRead(productId, { build: withRoot.name, line: withRoot.line }) : null;
-      };
+      const resolveExisting = (): Promise<ReadRoot | null> => heldRoot(productId, target);
 
       const existing = await resolveExisting();
       if (existing !== null) {

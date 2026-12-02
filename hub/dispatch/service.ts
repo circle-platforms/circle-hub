@@ -1397,6 +1397,7 @@ export class DispatchService {
       noteBed: this.noteBed.bind(this),
       openBedHold: this.openBedHold.bind(this),
       getBaseline: this.getBaseline.bind(this),
+      now: this.now,
       effectivelyComplete: this.effectivelyComplete.bind(this),
       restoredReport: this.restoredReport.bind(this),
     };

@@ -2,7 +2,7 @@
 // RFC 8707, RFC 9728, RFC 7009, RFC 9207). This Hub is both the protected resource /mcp and its authorization server. An
 // unauthenticated /mcp answer names the resource metadata; a client discovers the authorization server from it, registers
 // itself, and opens the authorization endpoint in a browser, which hands the request to the console's authorization page
-// (console/authorize.ts: the account is that of the browser's console session, or the one an invitation code names). An
+// (console/authorize.ts: the account is that of the browser's console session; without one the browser signs in first). An
 // approved request gives a one-time code bound to the client, its redirect URI, the resource and the PKCE challenge; the
 // token endpoint exchanges it for an ordinary Hub token labelled with the client's name. Access tokens are the Hub's
 // long-lived revocable tokens, checked against the records on every request, so there is no refresh token: disconnecting a
@@ -21,7 +21,7 @@
 // ordinary Hub token; a refusal answers it with access_denied. Device requests live in memory for DEVICE_REQUEST_TTL_MS.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { TOKEN_SCOPE, isTokenScope, type PermissionRole, type TokenScope } from '../../contracts/generated/vocabulary.ts';
+import { TOKEN_SCOPE, isTokenScope, type TokenScope } from '../../contracts/generated/vocabulary.ts';
 import { LimitError, RecordsError, type IssuedToken, type OAuthClient, type Principals } from '../records/api.ts';
 import { cookie } from './console/session.ts';
 import { mediaTypeOf, readBody, sendJson, setCommonHeaders } from './http.ts';
@@ -201,10 +201,6 @@ export interface AuthorizationRequest {
   csrf: string;
   /** The value of the cookie that ties the request to the browser that opened it. */
   browser: string;
-  /** The invitation the identity step accepted, and its account. */
-  invitation: { id: string; user: string; name: string; role: PermissionRole } | null;
-  /** Wrong invitation codes typed for this request. */
-  failures: number;
   /**
    * The device request a typed user code opened this page for, or null for a request of the authorization endpoint. A
    * device request has no redirect URI, state or PKCE challenge: deciding it answers the client's next poll instead.
@@ -285,7 +281,7 @@ export class AuthorizationStore {
     const sender = [...this.#requests.values()].filter((request) => request.peer === fields.peer);
     if (sender.length >= REQUESTS_PER_PEER) this.#requests.delete(sender[0].id);
     if (this.#requests.size >= MAX_REQUESTS) return null;
-    const request: AuthorizationRequest = { ...fields, requestedScopes: fields.requestedScopes ?? [], id: secret(), created: this.#now(), csrf: secret(), browser: secret(), invitation: null, failures: 0, ended: null, decision: null };
+    const request: AuthorizationRequest = { ...fields, requestedScopes: fields.requestedScopes ?? [], id: secret(), created: this.#now(), csrf: secret(), browser: secret(), ended: null, decision: null };
     this.#requests.set(request.id, request);
     return request;
   }
@@ -299,10 +295,6 @@ export class AuthorizationStore {
       return null;
     }
     return request;
-  }
-
-  end(id: string): void {
-    this.#requests.delete(id);
   }
 
   /** Approves an open request for `user`: the one-time code for the redirect; null for a request already decided. */

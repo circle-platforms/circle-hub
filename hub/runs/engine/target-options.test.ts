@@ -159,3 +159,17 @@ test('issue 131: builds that exist but none with a root, and the default choice 
     assert.doesNotMatch(refusal.fix ?? '', /换一个版本线/);
   }
 });
+
+test('a version that is still being read is refused as retryable, with since when and when to ask again, before any build is looked up', async () => {
+  const ctx = context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true)], new Set());
+  const knowledge = (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge;
+  let lookedUp = 0;
+  knowledge.resolveBuild = async () => { lookedUp++; return null; };
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], pending: { since: '2026-11-01T00:00:00.000Z', retry_at: '2026-11-01T00:01:15.000Z' } });
+  const error = await refusalOf(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(error.code, 'SOURCE_RETRYABLE');
+  assert.equal(error.path, '/build');
+  assert.equal(error.message, '缺少构建 Beta_MERIDIAN_10_9_0_585 的资料（手册、命令树）：Hub 自 2026-11-01T00:00:00.000Z 起在从来源系统读取，还没有读完；下一次重读时间 2026-11-01T00:01:15.000Z');
+  assert.equal(error.fix, '读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run');
+  assert.equal(lookedUp, 0);
+});

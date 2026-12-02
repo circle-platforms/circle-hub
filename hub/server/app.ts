@@ -20,6 +20,7 @@ import { PackStaging } from './console/staging.ts';
 import { BodyBudget, allowedHosts, cookiesOf, hostAllowed, originAllowed, ownOrigins, sendJson, sendRpcError, sendText } from './http.ts';
 import { createRebuildHandler } from './rebuild-http.ts';
 import { handleLocalTools, localToolsTarget } from './local-tools.ts';
+import { handleProgramKit, programKitLabel, programKitTarget } from './assemble/program-kits.ts';
 import {handlePersonalSync,personalSyncTarget,SyncAdmission} from './personal-sync.ts';
 import { handleRunExport, runExportTarget } from './run-export.ts';
 import { IdentityChallenges } from './console/member-identity.ts';
@@ -188,7 +189,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     },
     log,
   });
-  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
+  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), origin: (request: IncomingMessage) => issuerOf(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
   const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, log };
   const jobs = new JobStore(clock);
@@ -289,6 +290,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       return sendJson(response, 404, botError('BOT_NOT_FOUND', '没有这个机器人接口地址', '请核对请求路径后重试'));
     }
     if (localToolsTarget(request.url)) return handleLocalTools(request, response, deps, log);
+    // The files of an installable verification program, fetched by the jump host of one environment with the code the Hub made for it.
+    if (programKitTarget(url.pathname)) return handleProgramKit(request, response, url.pathname, deps.programDownloads, log);
     if (runExportTarget(request.url)) return handleRunExport(request, response, deps, log);
     if (url.pathname === '/healthz') {
       request.resume();
@@ -337,7 +340,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
 
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
     const target = parseTarget(request.url);
-    const label = target&&personalSyncTarget(target.url.pathname)?'/api/sync':target === null ? printable(request.url) : printable(target.url.pathname);
+    // What a log line may hold of the address: the code of a download grant is a credential and is left out.
+    const label = target&&personalSyncTarget(target.url.pathname)?'/api/sync':target&&programKitTarget(target.url.pathname)?programKitLabel(target.url.pathname):target === null ? printable(request.url) : printable(target.url.pathname);
     const finished = beginRequest(options.health?.requests, request, target?.url.pathname ?? null);
     const pathname = target?.url.pathname ?? '';
     const isBot = isBotPath(pathname);
