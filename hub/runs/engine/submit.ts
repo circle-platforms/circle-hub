@@ -159,6 +159,17 @@ async function storeReceived(
   return { record: await putSubmission(store, { run, digest: received.digest, body, parses: false, createdAt: at }), why: received.canonical ? 'too_large' : 'canonical' };
 }
 
+/**
+ * The next step after a check of a submission that the Hub could not finish. The answer used to say every time that the Hub validates again
+ * by itself and that the submission needs no change, so a model whose submission was the cause resubmitted for ever (a member's real use of
+ * 2026-12-02). The sentence now carries its own stop: once more, then stop.
+ */
+export function interruptedNext(kept: boolean): string {
+  return kept
+    ? '提交已保存，这次核对没有做完。约一分钟后原样重交一次读取结果；再得到这个答复就停下，请使用者联系管理员'
+    : '提交没有保存，也没有核对。原样重交一次；再得到这个答复就停下，请使用者联系管理员';
+}
+
 export async function submitResult(ctx: EngineContext, user: Principal, args: Record<string, unknown>, call: CallContext, refresh = false): Promise<SubmitAnswer> {
   const store = ctx.deps.records.store;
   const runId = isObject(args) && typeof args.run === 'string' ? args.run : null;
@@ -184,8 +195,9 @@ export async function submitResult(ctx: EngineContext, user: Principal, args: Re
         if(record!==null)await putAction(ctx.deps.records.store,{action:'validate',run:stored.body.run,inputs:[recReference(record.digest)],submissionRecord:record.digest,startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:[error.reason],result:'error',errorCode:error.reason,detail:{hub_error:true,source:error.reference,reason:error.reason,retry_attempts:error.attempts,submission:received.digest,session:sessionOf(call),model:declaredModel,repair:[],result:null,fix:error.fix}});
         return {call_result:'error',acceptance:'not_accepted',errors:[protocolError('SOURCE_UNAVAILABLE',error.message,{fix:error.fix})]};
       }
-      if(record!==null)await putAction(ctx.deps.records.store,{action:'validate',run:stored.body.run,inputs:[recReference(record.digest)],submissionRecord:record.digest,startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:['check_error'],result:'error',errorCode:'check_error',detail:{hub_error:true,submission:received.digest,session:sessionOf(call),model:declaredModel,repair:[],result:null,fix:'Hub 将在启动和每分钟自动重验，最多三次；也可带同一会话原样重交，不需要修改提交'}});
-      return {call_result:'error',acceptance:'not_accepted',errors:[{code:'check_error',message:'未校验（中断）',fix:'Hub 将自动重验；也可带同一会话原样重交，不需要修改提交'}]};
+      const fix=interruptedNext(record!==null);
+      if(record!==null)await putAction(ctx.deps.records.store,{action:'validate',run:stored.body.run,inputs:[recReference(record.digest)],submissionRecord:record.digest,startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:['check_error'],result:'error',errorCode:'check_error',detail:{hub_error:true,submission:received.digest,session:sessionOf(call),model:declaredModel,repair:[],result:null,fix}});
+      return {call_result:'error',acceptance:'not_accepted',errors:[{code:'check_error',message:'未校验（中断）',fix}]};
     }
   });
 }

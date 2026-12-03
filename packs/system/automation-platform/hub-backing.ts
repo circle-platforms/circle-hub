@@ -490,6 +490,12 @@ export function createHubAutomationBacking(deps: {
       return { ok: true, bookingId: started.run.run };
     },
 
+    async heldBookingNote({ bed }): Promise<string> {
+      // An environment no enabled executor covers is held by lease rows by design: there is nothing to say until it is bound.
+      if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) return '';
+      return bookedBeforeBinding(bed.inventory.bed_id);
+    },
+
     async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
       const active = await activeBedEntries(bed.inventory.bed_id);
       const keys = [...new Set([...deviceKeysOf(bed), ...active.map((e) => e.key)])];

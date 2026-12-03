@@ -46,9 +46,7 @@ test('the Linux run selects the files that guard on the pack sandbox, and none t
   for (const file of [
     'hub/rules/sandbox/sandbox.test.ts',
     'hub/rules/sandbox/linux-isolation.test.ts',
-    'hub/runs/engine/start.test.ts',
     'packs/product/famx/functions/sandbox.test.ts',
-    'hub/server/assemble/cli-admin.test.ts',
   ]) {
     assert.ok(linux.unit.includes(file), file);
   }

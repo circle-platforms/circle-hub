@@ -686,7 +686,7 @@ const listTaskPacks: Handler = async (deps, call, args) => {
     const detail = await deps.runs.getRun(call.principal, run);
     if (!detail) {
       const stored = await deps.records.store.find({key:'runs.id',value:run,kind:'run',limit:1});
-      if (!stored.items.length) return { answer: errorAnswer('list_task_packs', [{...missingObject(false,`预订运行 ${run}`,'请核对预订编号或重新预订测试环境'),path:'/booking/run'}]) };
+      if (!stored.items.length) return { answer: errorAnswer('list_task_packs', [{...missingObject(false,`预订运行 ${run}`,'请核对预订编号；编号没有写错时重新预订一次，按那次返回结果里的说明处理'),path:'/booking/run'}]) };
     }
     if (!detail || detail.run.runner !== call.principal.id) {
       call.context.adminNote(`预订 ${run} 存在，当前账户 ${call.principal.id} 未取得本人持有的运行记录`);

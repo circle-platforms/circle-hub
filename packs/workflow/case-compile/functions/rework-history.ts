@@ -1,7 +1,7 @@
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
-import { expandValue } from './length-literals.ts';
+import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
 
@@ -32,6 +32,8 @@ export interface PriorDeviceRejection {
   source: 'syntax_rejected' | 'execution_refused';
   device_reply: string;
   author_step_refs: string[];
+  /** The device cut its echo of the command short: `command` holds the beginning it echoed, and `normalized_command` the whole command when the plan that ran had exactly one that begins so. */
+  echo_cut?: true;
 }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
 export interface PriorAttributionItem {
@@ -1645,12 +1647,15 @@ function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup
   const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> = [];
   const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[]) => {
     const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
-    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: part.trim(), cleanup, author_step_refs: refs });
+    // A long name stands in a plan as its length placeholder and reaches the device written out: the command is compared as it was sent.
+    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs });
   };
   const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
   for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
     const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
     pushLines(b.commands ?? b.command ?? b.args, cleanup, refs);
+    // A block of a written plan holds its one call as `call` (object, method, args, keywords): this is the shape the writer produces.
+    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs);
     for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
   }
   for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
@@ -1680,11 +1685,18 @@ export function extractPriorDeviceRejections(params: {
     return [...refs];
   };
   const out: PriorDeviceRejection[] = [], seen = new Set<string>();
+  // An echo the device cut names the command by its beginning only. When exactly one command of the plan that ran begins with it, that is the
+  // command that was refused, and it is kept whole: a later plan is compared with it as it was sent, so a name of another length is another command.
+  const sentWhole = (cut: string): string | null => {
+    if (cut.length < 16) return null;
+    const whole = new Set(planCmds.map((entry) => normWs(entry.command)).filter((entry) => entry.startsWith(cut)));
+    return whole.size === 1 ? [...whole][0]! : null;
+  };
   const add = (source: PriorDeviceRejection['source'], command: string, reply: string, allowPrefix: boolean) => {
-    const norm = normWs(command), key = `${params.round}:${source}:${norm}`;
+    const echoed = normWs(command), cut = allowPrefix && source === 'execution_refused', norm = cut ? sentWhole(echoed) ?? echoed : echoed, key = `${params.round}:${source}:${norm}`;
     if (!norm || seen.has(key)) return;
     seen.add(key);
-    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix) });
+    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}) });
   };
   for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `语法标记：${sr.token}` : ''].filter(Boolean).join(' '), false);
   for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);

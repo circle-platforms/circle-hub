@@ -41,10 +41,17 @@ export interface PlumbJudge { url: string; key: string; status: PlumbStatus }
 export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string } }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
 export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; estimatedMinutes: number }
-export function envelopeOf(text: string): Record<string, unknown> | null {
-  const marker = text.lastIndexOf('供模型引用'), start = text.indexOf('{', marker < 0 ? 0 : marker);
-  if (start < 0) return null;
-  try { const value = JSON.parse(text.slice(start)); return isRecord(value) ? value : null; } catch { return null; }
+/**
+ * The machine-readable part of an answer of the Hub that was kept as text (a saved answer file, the output of a tool that printed the answer):
+ * the JSON after the last heading of the block the Hub writes for the model. `marked` refuses a text without that heading, for a file that
+ * may not be an answer at all. A live call does not come here: it reads the result's structuredContent (hubTools).
+ */
+export function envelopeOf(text: string, need: { marked?: boolean } = {}): Record<string, unknown> | null {
+  const marker = text.lastIndexOf('供模型引用');
+  if (marker < 0 && need.marked === true) return null;
+  const start = text.indexOf('{', marker < 0 ? 0 : marker), end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return null;
+  try { const value = JSON.parse(text.slice(start, end + 1)); return isRecord(value) ? value : null; } catch { return null; }
 }
 export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOUT_MS): CallTool {
   return async (name, args) => {
@@ -56,7 +63,9 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
     if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR);
     const result = isRecord(answer) && isRecord(answer.result) ? answer.result : null, text = (Array.isArray(result?.content) ? result.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n');
     if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE);
-    return { failed: result.isError === true, text, envelope: envelopeOf(text) };
+    // The machine-readable answer is the result's structuredContent, which the Hub's tools declare (outputSchema): the text is written for a
+    // reader and is not parsed here, so its wording can change without the compile losing the answer.
+    return { failed: result.isError === true, text, envelope: isRecord(result.structuredContent) ? result.structuredContent : null };
   };
 }
 export function hubRunReader(origin: string, bearer: string): ReadRun {

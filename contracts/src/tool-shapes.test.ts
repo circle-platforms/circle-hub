@@ -2,7 +2,6 @@
 // with the published schema in tools.json the way an MCP client checks it (the SDK's Ajv validator). A case marked
 // `refinement` is one the published schema cannot express: zod refuses it, the client's validator lets it through.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
@@ -12,7 +11,7 @@ import { ValidationResult } from './validation.ts';
 import { ProtocolError } from './common.ts';
 import { DELIVERY_DISPOSITION } from '../generated/vocabulary.ts';
 import { accepted, acceptedCounts, copy, H, H2, H3, notAccepted, packSummary, partitions, RUN, submission, summary, TRACE, TRACE2, unavailable } from './fixtures.ts';
-import { MAX_UPLOAD_BASE64_LENGTH, SERVER_INSTRUCTIONS, TOOLS } from './tools.ts';
+import { MAX_UPLOAD_BASE64_LENGTH, TOOLS } from './tools.ts';
 
 type Case = { why: string; value: unknown; refinement?: true };
 type Sides = { valid: Case[]; invalid: Case[] };
@@ -319,13 +318,10 @@ describe('tool shapes: zod and the published schema agree', () => {
     const input = { ...submission, items: [{ ...submission.items[0], future_item: true }] };
     assert.equal(TOOLS.find(t => t.name === 'submit_result')!.input.safeParse(input).success, false);
   });
-  test('the C7 baseline includes the booking query alongside the authorized tool shapes and dispatch presentation', () => {
-    const hash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
-    assert.equal(hash(JSON.stringify(published.map(({ name, inputSchema }) => ({ name, inputSchema })))), '982adcccc73f8cf44510c3049a311c3e0efde68a6258cd42126fe6df866f681e');
+  // The stored digests of the tool descriptions, the server instructions and the whole of hub/server/text.ts that stood here were removed
+  // with decision 217: they pinned wording, so every changed sentence turned them red. What the published schemas must be is this.
+  test('the published input schemas are what the declarations generate', () => {
     assert.deepEqual(TOOLS.map(({ name, input }) => ({ name, inputSchema: z.toJSONSchema(input, { target: 'draft-2020-12', io: 'input', unrepresentable: 'throw' }) })), published.map(({ name, inputSchema }) => ({ name, inputSchema })));
-    assert.equal(hash(JSON.stringify(TOOLS.map(({ name, title, description }) => ({ name, title, description })))), '1cb501e66426544276347082f42c4003cadd4264c5ce3fe291cf7b2fd127b83b');
-    assert.equal(hash(SERVER_INSTRUCTIONS), '6dc0a5188b9084c83ec4f6e9968ce5299817304c9df76205ebb21591d1979cf3');
-    assert.equal(hash(readFileSync(new URL('../../hub/server/text.ts', import.meta.url))), 'caaa4b7722b80b3789efc036ab642e3d26580d3fa9188e1680927803396a1280');
   });
   test('a protocol error never needs invented run, lock or digest values (D05 R[3], T03 R[3])', () => {
     const submit = TOOLS.find((t) => t.name === 'submit_result');

@@ -20,7 +20,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import {
-  COMPILE_SKIP, GOOD_STEP, OUT_OF_RANGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -518,16 +518,81 @@ test('S12-19 一条都没跑通：交付里另外指出共同的原因（两条�
 
 // ================================================================ S12-8: the device refuses what the original case demands
 
-// What is missing is a way to drive the one step that asks him from outside. The compile's start tool takes the booking now (open-compile.ts is
-// accepted: the tests of S09-7 start compiles with it), so that is no longer what is missing. The question is asked inside the compile workflow
-// only: after a device round, pipeline.ts opens the next round and hands the case to a writer; when the second plan the writer wrote changes a step the
-// original case demands, a blind audit (a model's judgment) says so, and the device refused a command of the first round for that step, pipeline.ts stops
-// the case and answers with the conflict (modify_condition or report_device_issue); compile-flow.js, which Circle's workflow runner executes, turns that
-// into needs_decision with the two choices. To reach it from outside a test needs a stand-in of the workflow runner (its contract is in Circle's repository,
-// not here; the synthetic world of the pack's own tests, testing/flow-bench.ts, is the pack author's reading of it, so it is not a stand-in to use) and two
-// scripted outputs of models: the writer's second plan and the auditor's judgment. The Hub itself asks nothing: tried with the compile of this file's world,
-// a first round on which the device refuses the command the case demands, and then the same plan handed in again, is dispatched to the device a second time.
-test.todo('S12-8 设备拒绝了某条命令，而原始用例偏偏要求这样做：第二轮之前停下来问使用者，改条件还是报设备的问题（缺入口：开运行工具现在照常受理，缺的不是它；缺的是问他的那一步，它在 compile-flow.js 里，由 Circle 的工作流运行器执行：pipeline.ts 在第二版计划被保真审计判为改了作者步骤、而上一轮设备拒收过这一步的命令时，把这一条停下，compile-flow.js 再答 needs_decision 给出两个选项。从外面走到这一步，要有工作流运行器的替身，加上模型写的第二版计划和独立盲审的判断这两份脚本化的输出；运行器的合约不在这个仓库里。Hub 自己不问：上一轮被设备拒收的命令，同一份计划再提上来，它照样派发到设备上）');
+// Decision 218 (the owner, 2026-12-03) replaces what this case said before ("stop before the second round and ask the user"): nobody is asked.
+// The compile sends the case to the device again, which is the confirmation, and after the third round it reports what the device said. The flow's
+// own part (a plan may repeat a refused command when the kept analysis names the device, and a plan that changes the original case goes back to its
+// writer) is tested with the pack. This test holds what every client meets at the Hub: the same content is dispatched in each round, and the delivery
+// reports the device's words with the cause.
+test('S12-8 设备拒绝了原始用例要求的命令：不问使用者，同样的内容再上机确认，三轮都被拒后如实报告，原因写设备的问题', T, async () => {
+  const [x] = autoids(1);
+  const cases = standardCases([x]);
+  const refusal = 'ERROR: this build does not take an interval above 30';
+  bed.gateway.behaviour.verdict.set(x, 'bad');
+  bed.gateway.behaviour.log.set(x, refusal);
+  const booked = await bed.book();
+  try {
+    const compiles: Compile[] = [];
+    const runs: string[] = [];
+    const sendsBefore = bed.gateway.submissions.length;
+    for (let round = 1; round <= 3; round++) {
+      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
+      await bed.handIn(compile, { [x]: { step: GOOD_STEP } });
+      const verification = await bed.verify(compile);
+      assert.equal((await bed.settle(verification)).rows?.[0]?.verdict, 'fail', '第 ' + round + ' 轮：同样的内容照样发到设备，设备照样拒绝');
+      compiles.push(compile);
+      runs.push(verification.run);
+    }
+    assert.equal(bed.gateway.submissions.length - sendsBefore, 3, '三轮都发到了设备，没有哪一轮停下来等人');
+    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：设备拒绝了原始用例要求的间隔', cause: '设备拒绝了这条命令', remedy: '如实报告；是否报设备的问题由使用者定', evidence: refusal, attribution: 'target_side', defect_candidate: { repro: GOOD_STEP, expected: GOOD_EXPECTED, actual: refusal } } });
+    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
+    assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机：' + JSON.stringify(one?.dispatches?.length));
+    assert.equal(one?.closing, 'device_defect', '这一条标成设备的问题：' + JSON.stringify(one?.closing));
+    const part = caseSection(delivery.report ?? '', x);
+    assert.ok(part.includes(refusal), '报告里有设备原话：\n' + part);
+    assert.ok(part.includes(ATTRIBUTION_UI.target_side), '原因写设备的问题：\n' + part);
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+// The real compile of 2026-12-03 on the second instance: three rounds failed, the analysis of the third named the original case and added a
+// conflict with the manual whose two quotations were not word for word (nodes of the mind map joined by " > ", a manual row with the model's own
+// remark after it). The delivery then stopped as incomplete and kept the environment booked until somebody corrected the quotations. Under
+// decision 218 nobody is asked: the delivery is finished, the case is not closed by the claim, and the report shows the claim as the model's.
+test('S12-8 续 三轮都没过，失败分析提出原始用例与手册冲突而引文不是逐字的：照样交付，报告里列出模型提出的两段话，不停下来等人改引文', T, async () => {
+  const [x] = autoids(1);
+  const cases = standardCases([x]);
+  const refusal = 'ERROR: this build does not take an interval above 30';
+  bed.gateway.behaviour.verdict.set(x, 'bad');
+  bed.gateway.behaviour.log.set(x, refusal);
+  const booked = await bed.book();
+  try {
+    const compiles: Compile[] = [];
+    const runs: string[] = [];
+    for (let round = 1; round <= 3; round++) {
+      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
+      await bed.handIn(compile, { [x]: { step: GOOD_STEP } });
+      const verification = await bed.verify(compile);
+      await bed.settle(verification);
+      compiles.push(compile);
+      runs.push(verification.run);
+    }
+    const knowledge = await requestHttp(bed.world.hub.port, '/run-export/' + compiles[0].planRun + '/knowledge', { headers: { authorization: 'Bearer ' + bed.member.token } });
+    const node = knowledge.body.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { path?: string; entries?: Array<{ reference: string; statement: string }> }).find((one) => one.path === '/commands/widget/health/interval');
+    const claimed = { author: GOOD_STEP + ' > ' + GOOD_EXPECTED, manual: node!.entries![0].statement + '（模型自己加的一句说明）', reference: node!.entries![0].reference };
+    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：原始用例要的取值手册里没有', cause: '设备拒绝了这条命令', remedy: '由作者或使用者裁定原始用例', evidence: refusal, attribution: 'author_input', author_conflict: claimed } });
+    assert.equal(delivery.code, 0, '交付做完了，没有因为引文停下：' + delivery.stderr + JSON.stringify(delivery.out.hints));
+    assert.deepEqual(delivery.out.hints, [], '没有留给人去补的缺项');
+    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
+    assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机');
+    assert.notEqual(one?.closing, 'author_conflict', '没有核对上的冲突不算定论：' + JSON.stringify(one?.closing));
+    const part = caseSection(delivery.report ?? '', x);
+    assert.ok(part.includes(claimed.author) && part.includes(claimed.manual), '报告里照样列出模型提出的两段话：\n' + part);
+    assert.ok(part.includes(refusal), '报告里有设备原话：\n' + part);
+  } finally {
+    await bed.release(booked.run);
+  }
+});
 
 // ================================================================ S12-9: a device dies while the workbook runs
 

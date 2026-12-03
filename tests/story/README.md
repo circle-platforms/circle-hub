@@ -29,6 +29,5 @@ Each file starts its own temporary PostgreSQL and Hub:
 TZ=UTC node --test --test-concurrency=1 tests/story/step-04-login.test.ts
 ```
 
-The files are listed in `.github/checks/test-suites.ts` (`NOT_RUN`) because most of them are red until their step is
-built. A file moves into `ACCEPTANCE_PATTERNS` of `tools/run-acceptance-tests.ts` in the change that makes all of its
-tests pass.
+The files run with the acceptance suite (`ACCEPTANCE_PATTERNS` of `tools/run-acceptance-tests.ts`, decision 217). A
+case whose step is not built yet is written as `test.todo`, so that the suite stays green and the gap stays visible.

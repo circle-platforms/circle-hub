@@ -1405,8 +1405,12 @@ export class AutomationPlatformStore {
     const out = this.acquire(caller, input);
     const made = this.#audit.slice(mark);
     if (!out.ok) return out;
-    // His own booking handed back: nothing was taken, so the Hub is asked for no run and no lease and nothing is recorded as done.
-    if (out.data.already_held === true) return out;
+    // His own booking handed back: nothing was taken, so the Hub is asked for no run and no lease and nothing is recorded as done. A booking
+    // taken before the environment was bound comes back with the note that a compile cannot use it: booking again returns this same number.
+    if (out.data.already_held === true) {
+      const held = this.#beds.get(input.bed_id), note = held === undefined ? '' : await this.#backing?.heldBookingNote?.({ bed: held }) ?? '';
+      return note === '' ? out : { ...out, text: out.text + note };
+    }
     const bed = this.#beds.get(input.bed_id)!;
     const bookingId = String((out.data as { booking_id: string }).booking_id);
     if (this.#backing?.onAcquire) {

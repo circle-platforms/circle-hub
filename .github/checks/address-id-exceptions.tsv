@@ -4,7 +4,6 @@
 contracts/src/shared-interfaces.test.ts	255.255.255.0	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
 hub/config/config.test.ts	0.0.0.0	私网定义表、掩码与测试字面量	未指定监听地址或黑名单/解析边界测试字面量
 hub/config/config.test.ts	128.0.0.1	私网定义表、掩码与测试字面量	非回环监听地址拒绝测试字面量
-hub/dispatch/bed-state.test.ts	255.255.255.0	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
 hub/health/fixtures/report.synthetic.json	13.6.233.17	协议节号、OID与版本串	合成诊断样本中的 Node/V8 版本号
 hub/health/fixtures/report.synthetic.json	255.255.255.0	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
 hub/listen.ts	0.0.0.0	私网定义表、掩码与测试字面量	未指定监听地址或黑名单/解析边界测试字面量
@@ -42,21 +41,14 @@ hub/server/units.test.ts	0.0.0.0	私网定义表、掩码与测试字面量	未�
 install.sh	0.0.0.0	私网定义表、掩码与测试字面量	未指定监听地址或黑名单/解析边界测试字面量
 packs/product/famx/functions/adapters.test.ts	10.6.4.17	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/product/famx/functions/adapters.test.ts	255.255.255.0	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
-packs/product/famx/functions/cases-integration.test.ts	10.6.1.12	合成产品版本号	合成软件版本号或版本线规则测试夹具
-packs/product/famx/functions/cases-integration.test.ts	10.6.4.20	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/product/famx/functions/command-tree.test.ts	255.255.0.255	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
-packs/product/famx/functions/feeding-directory.test.ts	10.8.1.7	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/product/famx/functions/ids.test.ts	10.6.1.32	合成产品版本号	合成软件版本号或版本线规则测试夹具
-packs/product/famx/functions/manual-links.test.ts	255.255.255.0	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
 packs/product/famx/functions/naming.test.ts	10.6.1.3	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/product/famx/testing/fixtures/manual.md	255.255.255.0	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
 packs/product/famx/testing/fixtures/release-note.md	10.6.1.41	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/skill/adoc-format/functions/migration.test.ts	1.2.3.4	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/skill/adoc-format/functions/migration.test.ts	10.5.0.0	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/bed-install/functions/install.test.ts	9.2.1.8	合成产品版本号	合成软件版本号或版本线规则测试夹具
-packs/workflow/case-compile/functions/closure2.test.ts	224.0.0.0	私网定义表、掩码与测试字面量	组播或掩码形非法主机地址负面测试样例
-packs/workflow/case-compile/functions/closure2.test.ts	3.255.255.255	私网定义表、掩码与测试字面量	组播或掩码形非法主机地址负面测试样例
-packs/workflow/case-compile/functions/closure2.test.ts	63.255.255.255	私网定义表、掩码与测试字面量	组播或掩码形非法主机地址负面测试样例
 packs/workflow/case-compile/functions/runtime-review.test.ts	255.255.255.192	私网定义表、掩码与测试字面量	子网掩码或通配掩码格式/边界测试字面量
 packs/workflow/case-compile/testing/legacy-samples/negative/mask-as-host.json	63.255.255.255	私网定义表、掩码与测试字面量	组播或掩码形非法主机地址负面测试样例
 packs/workflow/case-compile/testing/legacy-samples/negative/prefix-shaped-host.json	224.0.0.0	私网定义表、掩码与测试字面量	组播或掩码形非法主机地址负面测试样例
@@ -76,7 +68,6 @@ packs/workflow/case-location/functions/locate.test.ts	10.8.8.3	合成产品版�
 packs/workflow/case-location/functions/locate.test.ts	10.9.1.37	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-location/functions/project.test.ts	10.6.1.57	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-location/functions/project.test.ts	10.6.2.31	合成产品版本号	合成软件版本号或版本线规则测试夹具
-packs/workflow/case-location/production.test.ts	10.6.2.31	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-location/README.md	10.6.1.57	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-location/samples/negative/declared-line-conflict.json	10.6.2.31	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-location/samples/negative/trees-that-are-no-facts.json	10.9.1.37	合成产品版本号	合成软件版本号或版本线规则测试夹具

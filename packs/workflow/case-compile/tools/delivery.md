@@ -15,7 +15,7 @@ EOF
 
 手工长等待时**必须用 `background` 启动、不给 `timeout`**（前台限 600 秒，到点未完写 AIP-151 长运行摘要并以 `sysexits` 重试码退出、不落盘，同一命令重试继续等）。结束后按答复推进：全过组交付（第 5 节），未过或报告不完整在分析后跑 `pipeline.ts rework`（第 2、4 节）。
 
-- `outcome=not_dispatched` 不算一轮上机；读 `missing_facts` 与 `next_action`（确定性排队未发由工作流用 `submit-plans.ts` 自动原样重交至多 1 次，不重跑合并工具；过期/缺预订/残留/无权限等直接带事实与清理核对停下；处理好原因后同样的参数再启动工作流，它先用 `submit-plans.ts` 原样重交 1 次再读回传，不必手工重交）。
+- `outcome=not_dispatched` 不算一轮上机；读 `missing_facts` 与 `next_action`（工作流不自己重交，带着这些事实停下；处理好原因后同样的参数再启动工作流，它先用 `submit-plans.ts` 原样重交 1 次再读回传，不必手工重交，也不重跑合并工具）。
 - 某步异常中止整本工作簿时，工具把未开跑的后续条目记为 `verdict: "none"`、`not_executed`（含 `aborted_by` 与步骤号），作业记 `aborted`（`by`、步骤号与 `next_action`）；未声明规则时保留“未知”，不凭字样自判。
 - 设备输出命中执行器失败原话而期望未核对到这一行时，交付复核保持“未知”并按摘要合并去重；机器字段不逐字转述给使用者。
 
@@ -53,6 +53,6 @@ node '<技能目录>/tools/assemble-delivery.ts' --hub %HUB_URL% --runs '<脚本
 EOF
 ```
 
-`--open` 必填，工具从中读取判断方式（缺省为 Plumb）与范围并严格核对各轮一致；工作流传入 `--state` 直接汇总最终说明，自动发现同重组下的全部运行（未派发运行单列、不计轮次）。对应的自动化用例 Excel 存在时才写出 `case.xlsx`、`unsuccessful_cases.xlsx`、`delivery_report.md`、`unsuccessful_cases.md`、`delivery.json`；模型检查点在报告单列“需要复核的检查点”，回复仅报条数。
+`--open` 必填，工具从中读取判断方式（缺省为 Plumb）与范围并严格核对各轮一致；工作流传入 `--state` 直接汇总最终说明，自动发现同重组下的全部运行（未派发运行单列、不计轮次）。对应的自动化用例 Excel 存在时才写出 `case.xlsx`、`unsuccessful_cases.xlsx`、`delivery_report.md`、`unsuccessful_cases.md`、`delivery.json`；模型检查点在报告单列“需要复核的检查点”，回复仅报条数；用例重组时登记的改参数（`adapted.action=parameter_change`）在报告单列“需要复核的改写”（原句、改写后的步骤、模型的理由），回复仅报条数，`delivery.json` 记 `model_rewrites`。
 
 退出码 0 且 `hints` 为空时直接采用 `reply`，并按 `open-compile.json` 的 `booking_acquired` 释放本次取得的预订（保留传 `--keep-booking yes`，释放沿用传 `--release-booking yes`；释放结果入 `booking` 与末行，有 hints 不释放）。这次启动给的预订不是 `open-compile.json` 里的那份时，工作流多传 `--booking`（这次自己预订的再传 `--booking-acquired yes`），保留或释放的就是这份，开运行记录里的不碰。交付带的上机验证与同目录里较早一份完整交付的相同时，`reply` 和 `delivery_report.md` 开头有「这次没有再上机验证」一句（沿用哪一份、最近一次上机验证何时开始），`delivery.json` 记 `repeats`。`author_conflict` 会读取 `scope.md` 中具名使用者决定写“等作者裁定原始用例”并留机器 `user_rulings`。

@@ -9,6 +9,8 @@ import {
   decodeHorizontalScrollRedraw,
   diffPlanSnapshots,
   extractCaseDeviceEvidence,
+  extractPriorDeviceRejections,
+  findRepeatedDeviceRejection,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
   MISSING_STEP_TRUNCATION_MSG,
@@ -817,4 +819,32 @@ test('a prior plan that holds length placeholders is matched to the device by th
   assert.ok(diff.lines.some((line) => line.includes('{{domain:204|pfx|sfx}}')) && diff.lines.every((line) => !line.includes(longer)), diff.lines.join('\n'));
   const md = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 3, rounds: [{ round: 1, planSource: 'p1.json', plan, deviceEvidence: null, gateRefusals: [], errorSignatures: [], attribution: null }, { round: 2, planSource: 'p2.json', plan: second, deviceEvidence: null, gateRefusals: [], errorSignatures: [], attribution: null }], streak: analyzeRoundHistory({ currentRound: 3, rounds: [{ round: 1, plan, gateRefusals: [], errorSignatures: [], attribution: null }, { round: 2, plan: second, gateRefusals: [], errorSignatures: [], attribution: null }] }) });
   assert.ok(md.includes('widget host {{domain:204|pfx|sfx}}') && !md.includes(sent) && !md.includes(longer), 'the brief reads the names by what they stand for');
+});
+
+test('a refused command whose echo the device cut is known by its beginning when the next plan sends it again', () => {
+  // The shapes of the real compile of 2026-12-03: the plan holds the long name as its length placeholder in a block's `call`, the device was sent
+  // the name written out (more than 260 characters) and echoed the first 67 of the command.
+  const written = 'widget host name {{domain:253|www|com}}', sent = expandText(written).text;
+  assert.ok(sent.length > 260 && !sent.includes('{{'));
+  const planOf = (command: string) => ({ item: 'doc:00', slots: { plan: [{ data: { blocks: [{ id: 'b_add', kind: 'STEP', call: { object: 'dut0', method: 'cmd_config', args: [command], keywords: {} }, author_step_refs: ['1'] }], steps: [], expects: [] } }] } });
+  const row = (refused: unknown) => ({ schema: 'device-returns@1', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: CASE_ID, verdict: 'fail', syntax_rejected: [], execution_refused: [refused] }] }] });
+  const prior = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent.slice(0, 67), reply: ['Exceeded the maximum length (128) of domain name.', 'Failed to execute the command'], echo_cut: true }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(written), round: 1 });
+  assert.equal(prior.length, 1);
+  assert.equal(prior[0]!.echo_cut, true);
+  assert.deepEqual(prior[0]!.author_step_refs, ['1'], 'the cut echo is tied to the step that sent the command');
+  assert.equal(prior[0]!.normalized_command, sent, 'the cut echo is resolved to the one command of the plan that begins with it');
+  assert.equal(findRepeatedDeviceRejection(planOf(written), prior)?.round, 1, 'the same command written again is recognised');
+  assert.equal(findRepeatedDeviceRejection(planOf('widget host name "' + sent.slice('widget host name '.length) + '"'), prior)?.round, 1, 'and so is the same name written out in quotes');
+  assert.equal(findRepeatedDeviceRejection(planOf('widget host alias {{domain:253|www|com}}'), prior), null, 'another command is not');
+  // The device said the name is too long: a shorter name is the change it points to, and begins with the same 67 characters.
+  assert.equal(findRepeatedDeviceRejection(planOf('widget host name {{domain:128|www|com}}'), prior), null, 'a name of another length is another command');
+  // Two commands of the plan begin with the echo: which one was refused is not known, so nothing is taken for a repetition.
+  const twoSteps = { item: 'doc:00', slots: { plan: [{ data: { blocks: [planOf(written).slots.plan[0]!.data.blocks[0]!, { ...planOf('widget host name {{domain:200|www|com}}').slots.plan[0]!.data.blocks[0]!, id: 'b_other' }], steps: [], expects: [] } }] } };
+  const unsure = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent.slice(0, 67), reply: ['Failed to execute the command'], echo_cut: true }), caseIds: new Set([CASE_ID]), priorPlanRaw: twoSteps, round: 1 });
+  assert.equal(unsure[0]!.normalized_command, sent.slice(0, 67));
+  assert.equal(findRepeatedDeviceRejection(planOf(written), unsure), null);
+  // An echo that was not cut is compared whole, as before: a longer command that only begins like it is another command.
+  const whole = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: 'widget host name www.short.example', reply: ['Failed to execute the command'] }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf('widget host name www.short.example'), round: 1 });
+  assert.equal(whole[0]!.echo_cut, undefined);
+  assert.equal(findRepeatedDeviceRejection(planOf('widget host name www.short.example.org'), whole), null);
 });
