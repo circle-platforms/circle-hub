@@ -91,6 +91,8 @@ Never open the owner's environment file or the owner's own credential stores you
 
 ## Evidence and changes
 
+For every feature, check whether it changes what a model, member, or operator reads, including through a change to data, scope, permissions, or state. When it does, use [the agent and user message writing skill](tools/skills/write-agent-messages/SKILL.md) to write and review the affected interface against its actual consumers.
+
 Use scripts for conclusions established by explicit inputs and rules; use model judgments for other content and label them as judgments. Facts come only from versioned rules and integrity-checked observations re-run at the Hub boundary; every exact value resolves to a reference; unknown stays unknown and is never shown as a failure or a success. Disclose actual inputs, outputs, transformations and missing evidence to authorized users. Tool returns, model conclusions, produced artifacts, observed effects and verified outcomes remain distinct.
 
 A failed read follows D05 R[3] in `contracts/model.json`: for public-space (internal id `team`), product and business-system content, absent is `SOURCE_ABSENT` and present but unreadable is `SOURCE_NOT_PERMITTED`; another member's personal-space content and credential or login failures stay neutral (`SOURCE_UNAVAILABLE`), with the real cause only in the admin call log.
