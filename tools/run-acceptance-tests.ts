@@ -16,7 +16,7 @@ import type { Shard } from './test-shards.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-export const ACCEPTANCE_PATTERNS = ['tests/acceptance/*.test.ts', 'tests/acceptance/oracle/*.test.ts'];
+export const ACCEPTANCE_PATTERNS = ['tests/acceptance/*.test.ts', 'tests/acceptance/oracle/*.test.ts', 'tests/story/*.test.ts'];
 
 /** What a file not listed below is expected to take: most acceptance files start their own PostgreSQL and Hub. */
 export const DEFAULT_SECONDS = 50;
