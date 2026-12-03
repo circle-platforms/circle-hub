@@ -8,7 +8,8 @@ import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '..
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
-import { applyFidelityBriefs, type FidelityApplyRow } from '../functions/fidelity-apply.ts';
+import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
+import { isAttribution, type Attribution } from '../functions/generated/vocabulary.ts';
 import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
 import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
@@ -31,12 +32,6 @@ import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
-export interface FidelityDeviceConflict {
-  step_n: string;
-  fidelity_verdict: 'changed' | 'unrealized';
-  fidelity_rationale: string;
-  prior_rejection: PriorDeviceRejection;
-}
 export interface CaseState {
   k: string; autoid: string; title: string;
   recompose: { index: string; item: string }; plan: { index: string; item: string };
@@ -49,10 +44,9 @@ export interface CaseState {
   run_index?: string;
   carry?: string;
   device_rounds?: number;
-  prior?: Array<{ plans: string; returns: string; notes?: string }>;
+  /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
+  prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution }>;
   prior_rejections?: PriorDeviceRejection[];
-  conflict?: FidelityDeviceConflict;
-  user_ruling?: { kind: 'modify_condition' | 'report_device_issue'; note: string; steps: string[] };
   gave_up?: string;
   excluded?: string;
   action?: Action;
@@ -79,7 +73,6 @@ export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string; retried?: true }>; queued: number; all_done: boolean; message: string;
   waiting?: Array<{ label: string; reason: string }>;
   excluded?: Array<{ label: string; reason: string }>;
-  conflicts?: Array<{ k: string; autoid: string; reason: string } & FidelityDeviceConflict>;
 }
 export interface ToolRun { code: number; stdout: string; stderr: string }
 export type RunTool = (skill: string, tool: string, args: string[], stdin?: string) => Promise<ToolRun>;
@@ -519,7 +512,9 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
   if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`);
-  if (c.prior_rejections?.length) {
+  // Decision 218: a failure the kept analysis attributes to the device is confirmed on the device, so the command it refused may be sent again;
+  // any other cause leaves the refused command for the writer to change.
+  if (c.prior_rejections?.length && c.prior?.at(-1)?.attribution !== 'target_side') {
     const rawPlan = await readJson(plan).catch(() => null);
     const lowered = rawPlan && isPlanIr(rawPlan) ? await resolvePlanWithRunDir(rawPlan, state.plan_dir).catch(() => null) : null;
     const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, c.prior_rejections);
@@ -648,33 +643,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       (c.review ??= []).push(reviewNote(state, c, kept(unsure[0]!)));
       return dispatchAudit(c, g);
     }
-    let parsedRows: FidelityApplyRow[] = [], parsedAttention: Array<{ state?: string }> = [];
-    try {
-      const v = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1));
-      if (isRecord(v)) {
-        if (Array.isArray(v.rows)) parsedRows = v.rows.filter(isRecord) as unknown as FidelityApplyRow[];
-        if (Array.isArray(v.attention)) parsedAttention = v.attention.filter(isRecord) as Array<{ state?: string }>;
-      }
-    } catch { }
-    const badRows = parsedRows.filter((r) => r.verdict === 'changed' || r.verdict === 'unrealized');
-    const conflictPair = !c.user_ruling && c.prior_rejections?.length
-      ? badRows.map((row) => [row, c.prior_rejections!.find((pr) => pr.author_step_refs.includes(row.n)) ?? (!c.prior_rejections!.some((pr) => pr.author_step_refs.length > 0) ? c.prior_rejections![0] : undefined)] as const).find((p) => p[1] !== undefined)
-      : undefined;
-    if (conflictPair) {
-      const [row, prior] = conflictPair;
-      c.conflict = { step_n: row.n, fidelity_verdict: row.verdict as 'changed' | 'unrealized', fidelity_rationale: row.rationale, prior_rejection: prior! };
-      stop(c, `保真审计与设备拒收冲突（作者步骤 ${row.n} 判为 ${row.verdict}，而第 ${prior!.round} 轮设备拒收了“${prior!.command}”）：等待使用者裁决（modify_condition / report_device_issue）`);
-      return null;
-    }
-    const resolvedByRuling = c.user_ruling?.kind === 'modify_condition'
-      && badRows.length > 0
-      && badRows.every((r) => c.user_ruling!.steps.includes(r.n))
-      && !parsedAttention.some((a) => String(a.state ?? '') === '未知');
-    if (resolvedByRuling) {
-      (c.review ??= []).push(`使用者裁决（按修改条件继续）：已批准作者步骤 ${badRows.map((r) => r.n).join('、')} 因设备约束调整实现条件（${c.user_ruling!.note}）`);
-    } else {
-      return again(`场景保真审计没有通过：${refused}。落实作者前置状态句的每条前置命令都要带 precondition_source（手册逐字引文）并挂在那条作者步骤上，保真核对才按有来源的前置豁免`);
-    }
+    // Decision 218: a plan that changed what the original case demands goes back to its writer; the flow does not stop to ask a person.
+    return again(`场景保真审计没有通过：${refused}。落实作者前置状态句的每条前置命令都要带 precondition_source（手册逐字引文）并挂在那条作者步骤上，保真核对才按有来源的前置豁免`);
   }
   const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
   await mkdir(join('cases', c.k, 'ready'), { recursive: true });
@@ -729,8 +699,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     excluded.length ? `${excluded.length} 条不放进自动化用例 Excel` : '',
     waiting.length ? `等待 ${waiting.length} 条` : '',
   ].filter(Boolean).join('，');
-  const conflicts = state.cases.filter((c) => c.stage === 'stopped' && c.conflict).map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...c.conflict! }));
-  return { actions, running, ready, stopped, queued, all_done: allDone, message, ...(waiting.length ? { waiting } : {}), ...(excluded.length ? { excluded } : {}), ...(conflicts.length ? { conflicts } : {}) };
+  return { actions, running, ready, stopped, queued, all_done: allDone, message, ...(waiting.length ? { waiting } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
 async function saveState(path: string, state: PipelineState) {
@@ -773,32 +742,17 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   return summary(state, running.map((c) => c.action!));
 }
 
-export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>, ruling?: 'modify_condition' | 'report_device_issue'): Promise<Step> {
+export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Step> {
   const key = which.trim(), c = state.cases.find((row) => row.k === key || row.autoid === key || row.plan.item === key);
   if (!c) throw new ExitFailure('invalid_parameters', `--case 写状态文件里的序号、autoid 或 Hub 答复里的 item（看到 ${which.slice(0, 40)}）`, '传入状态文件里的条目编号后重试', { exitCode: SYSEXITS.EX_USAGE });
   if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付用的自动化用例 Excel 里（${c.excluded ?? '没有通过上机'}），不再重写；它照实进报告`, '继续后续步骤');
   if (c.stage !== 'stopped' && c.stage !== 'ready') throw new CallFailure('invalid_parameters', `${c.k} 现在是 ${c.stage}，子代理还在做；只有停下的和已就绪的条目能 retry`, '等待当前步骤结束后再试');
   if (c.stage === 'stopped' && c.retried === state.plan_run) throw new CallFailure('invalid_parameters', `${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry`, '等待其余条目结束后由 reopen 排除这一条');
   if (!decision.trim()) throw new ExitFailure('invalid_parameters', '--note 写对这一条的决定或 Hub 退回它的原话', '补充 --note 内容后重试', { exitCode: SYSEXITS.EX_USAGE });
-  if (c.conflict) {
-    if (ruling !== 'modify_condition' && ruling !== 'report_device_issue') throw new ExitFailure('invalid_parameters', `${c.k} 正在等待冲突裁决，必须写 --ruling modify_condition 或 report_device_issue`, '补充 --ruling 后重试', { exitCode: SYSEXITS.EX_USAGE });
-    const cf = c.conflict, note = decision.trim().slice(0, NOTE_CHARS);
-    delete c.conflict; delete c.stopped; delete c.pending; c.retried = state.plan_run; jevAnswered(c);
-    c.user_ruling = { kind: ruling, note, steps: [cf.step_n] };
-    if (ruling === 'report_device_issue') {
-      c.stage = 'excluded';
-      c.excluded = `使用者的决定（上报设备问题）：作者步骤 ${cf.step_n} 保真判定 ${cf.fidelity_verdict}，第 ${cf.prior_rejection.round} 轮设备拒收“${cf.prior_rejection.command}”（${cf.prior_rejection.device_reply}）；${note}`.slice(0, NOTE_CHARS);
-      const actions: Action[] = [];
-      await fill(state, g, actions);
-      return summary(state, actions);
-    }
-    c.decision = `使用者决定：允许按设备约束调整作者步骤 ${cf.step_n} 的实现条件（${note}）；前序设备拒收：${cf.prior_rejection.command}`.slice(0, NOTE_CHARS);
-    c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256;
-    const actions: Action[] = [];
-    await fill(state, g, actions);
-    return summary(state, actions);
-  }
-  if (ruling !== undefined) throw new ExitFailure('invalid_parameters', `${c.k} 没有等待裁决的冲突，不能带 --ruling`, '去掉 --ruling 后重试', { exitCode: SYSEXITS.EX_USAGE });
+  // A state written before decision 218 may hold a case that waited for a person's ruling. Nobody rules any more: it is retried as any stopped
+  // case, and its writer is told what the audit found instead of being promised a ruling.
+  const legacy = c as CaseState & { conflict?: unknown; user_ruling?: unknown }, waitedForRuling = legacy.conflict !== undefined;
+  delete legacy.conflict; delete legacy.user_ruling;
   if (c.stage === 'ready') {
     c.decision = decision.trim().slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const again: Action[] = [];
@@ -810,7 +764,7 @@ export async function retry(state: PipelineState, which: string, decision: strin
   // runs again (with the new key, or when Jev answers), and its count of unanswered asks starts over.
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
   const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept;
-  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
+  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? '上一版计划改了原始用例要求的做法，场景保真审计没有通过；照原始用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
   if (atKey || atSilence || atLog) { delete c.carry; c.stage = 'writing'; c.pending = atKey ? 'Jev 的密钥已换过：命令核验和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令核验和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令核验和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
@@ -1048,7 +1002,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of failed) {
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
-    (c.prior ??= []).push({ plans: priorPlans, returns: returnsDir, ...(notes ? { notes } : {}) });
+    const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
+    const cause = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? (kept.cases[c.autoid] as Record<string, unknown>).attribution : undefined;
+    (c.prior ??= []).push({ plans: priorPlans, returns: returnsDir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const facts = noticed.get(c) ?? [];
     c.carry = `上机第 ${c.device_rounds} 轮没有通过（判定 ${String(rows.get(c.autoid)!.verdict)}）；这一轮跑的计划、设备回传和失败分析见任务文件${facts.length ? `。这份计划自检时看到的事实：${facts.join('；')}` : ''}`.slice(0, NOTE_CHARS);
@@ -1141,7 +1097,6 @@ const STOP_STEP_NAMES: Record<string, string> = {
   download_and_init: '下载运行与初始化',
   load_position: '检查编译位置',
   write_cases: '用例重组与脚本编写',
-  resolve_conflict: '等待冲突裁决',
   retry_stopped: '重试停下条目',
   reopen_stopped: '重开脚本编写运行',
   reopen_refused: '合并被拒后重开运行',
@@ -1412,10 +1367,9 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return SYSEXITS.EX_OK;
     }
     if (command === 'retry') {
-      const a = parseCliOptions(rest, { state: true, case: true, note: true, ruling: false }, "pipeline.ts retry --state <文件> --case <序号> --note '<决定或退回的原话>' [--ruling modify_condition|report_device_issue]") as Record<string, string>;
-      if (a.ruling !== undefined && a.ruling !== 'modify_condition' && a.ruling !== 'report_device_issue') throw new ExitFailure('invalid_parameters', `--ruling 只能写 modify_condition 或 report_device_issue（收到 ${a.ruling.slice(0, 40)}）`, '改写 --ruling 后重试', { exitCode: SYSEXITS.EX_USAGE });
+      const a = parseCliOptions(rest, { state: true, case: true, note: true }, "pipeline.ts retry --state <文件> --case <序号> --note '<决定或退回的原话>'") as Record<string, string>;
       const state = (await readJson(a.state)) as PipelineState;
-      return reply(a.state, state, await retry(state, a.case, a.note, { run: tools }, a.ruling as 'modify_condition' | 'report_device_issue' | undefined));
+      return reply(a.state, state, await retry(state, a.case, a.note, { run: tools }));
     }
     if (command === 'rework') {
       const a = parseCliOptions(rest, { state: true, open: true, returns: true, notes: false, hub: true, plumb: false }, "pipeline.ts rework --state <文件> --open <这一轮的 open-compile 文件> --returns <上机回传目录> [--notes <失败分析目录>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;

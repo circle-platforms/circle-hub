@@ -224,7 +224,8 @@ test('args validation rejects malformed inputs and conflicting autoid/scope befo
     [{ subject: undefined }, /^参数无效：args\.subject 没有写。/],
     [{ build: "it's" }, /^参数无效：args\.build 要写成不含单引号、反斜杠和换行的文字。/],
     [{ judge: 'someone' }, /^参数无效：args\.judge 只能写 plumb、jev 或 model。/],
-    [{ answer: 'maybe' }, /^参数无效：args\.answer 不是 needs_decision 给的选项/],
+    [{ answer: 'maybe' }, /^参数无效：args\.answer 收到 maybe，可用的只有 wait、jev、model/],
+    [{ answer: 'modify_condition' }, /^参数无效：args\.answer 收到 modify_condition，可用的只有 wait、jev、model/],
     [{ autoid: '100', scope: 'scope.json' }, /^参数无效：args\.autoid 只编译单条用例/],
     [{ autoid: '100', exclude: '200' }, /^参数无效：args\.autoid 只编译单条用例/],
   ] as const) {
@@ -452,41 +453,6 @@ test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipe
   const hint = { autoid: autoidOf(0), missing: '缺失事实', next_action: '补齐', legal_form: '{}' };
   const wHints = await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: JSON.stringify({ out: 'delivery-1', hints: [hint] }) }) }), rHints = await wHints.run(startArgs());
   assert.equal(rHints.status, 'stopped'); assert.match(String(rHints.reason), CATEGORY_RE); assert.deepEqual([rHints.hints, rHints.delivery], [[hint], 'delivery-1']);
-});
-
-test('T8.2 compile-flow pauses with needs_decision on fidelity-vs-device conflict and resumes via modify_condition or report_device_issue', async () => {
-  for (const choice of ['modify_condition', 'report_device_issue'] as const) {
-    let conflictSet = false;
-    const w = await makeWorld({
-      cases: choice === 'report_device_issue' ? 1 : 3,
-      slices: 0,
-      verdict: (r) => (r === 1 ? 'fail' : 'pass'),
-      intercept: (tool, argv) => {
-        if (!conflictSet && tool === 'pipeline.ts' && argv[0] === 'position') {
-          const stPath = argv[argv.indexOf('--state') + 1]!;
-          if (existsSync(stPath)) {
-            const st = readJson(stPath);
-            const r = st.cases?.[0];
-            if (r && (r.device_rounds ?? 0) >= 1 && r.stage === 'writing') {
-              conflictSet = true;
-              r.stage = 'stopped';
-              r.stopped = '保真审计与设备拒收冲突（作者步骤 1 判为 changed）';
-              r.conflict = { step_n: '1', fidelity_verdict: 'changed', fidelity_rationale: '条件改变', prior_rejection: { round: 1, command: 'widget bad', normalized_command: 'widget bad', source: 'syntax_rejected', device_reply: 'syntax_rejected', author_step_refs: ['1'] } };
-              writeFileSync(stPath, JSON.stringify(st, null, 2));
-            }
-          }
-        }
-        return undefined;
-      },
-    });
-    const paused = await w.run(startArgs());
-    assert.equal(paused.status, 'needs_decision');
-    assert.deepEqual((paused.options as Array<{ answer: string }>).map((o) => o.answer), ['modify_condition', 'report_device_issue']);
-    const resumed = await w.run(startArgs({ answer: choice, decision_note: '合成裁决说明' }));
-    assertMatchesWorkflowCommands(w.commands);
-    assert.equal(resumed.status, 'done');
-    if (choice === 'report_device_issue') assert.deepEqual([resumed.delivery, (resumed.excluded as Array<{ reason: string }>).length, (resumed.excluded as Array<{ reason: string }>)[0]!.reason.includes('上报设备问题')], ['delivery-1', 1, true]);
-  }
 });
 
 test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwarding, and explicit stop auto-release work cleanly', async (t) => {

@@ -51,7 +51,7 @@ const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时�
 const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
 const NON_DET_UNSENT = /过期|重新预订|先预订|联系管理员|未登记基线|缺少登记基线|缺少.*预订|残留|没有.*权限|无权限/u
 const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
-const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填。'
+const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填；attribution 只写交回格式里列出的原因代码，拿不准就不写。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // What the delivery tool says when the generator that checked the compile's plans is not the one installed now: it names the step that can succeed.
 const VERSION_MISMATCH = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/
@@ -94,7 +94,7 @@ function parameters() {
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
   const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb', answer = text('answer')
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
-  if (answer !== undefined && !['wait', 'jev', 'model', 'modify_condition', 'report_device_issue'].includes(answer)) throw failure(WORD.invalid, 'args.answer 不是 needs_decision 给的选项', '照上一次返回的 options 写 answer 后再启动 compile-flow')
+  if (answer !== undefined && !['wait', 'jev', 'model'].includes(answer)) throw failure(WORD.invalid, 'args.answer 收到 ' + clip(String(answer), 40) + '，可用的只有 wait、jev、model', '改成其中一个，或去掉 args.answer 后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
@@ -103,7 +103,7 @@ function parameters() {
     version: text('version'), autoid, scope, exclude, contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
-    judge: answer === 'jev' || answer === 'model' ? answer : judge, answer, decision_note: text('decision_note'),
+    judge: answer === 'jev' || answer === 'model' ? answer : judge, answer,
   }
 }
 let ctx
@@ -332,12 +332,17 @@ const ANALYSIS = {
     cause: { type: 'string', description: 'One line, at most 200 characters, without line breaks: how the device answered and where that differs from the expectation.' },
     remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
     evidence: { type: 'string', description: 'One contiguous passage copied verbatim from ONE device output file of this round for this case (its log.txt or one session file). Do not paraphrase, join, shorten or take it from two files.' },
-    attribution: { type: 'string', description: 'Optional. The code of the cause, from the list the task file gives. Leave it out when unsure.' },
+    attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
     defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string' }, expected: { type: 'string', description: 'Copied verbatim from the original case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
     author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the original case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the original case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
   },
   required: ['judged', 'cause', 'remedy', 'evidence'],
 }
+// The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
+// a cause written in other words is refused where the model writes it and not after the analysis is done.
+const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
+  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause: ' + codes.map((c) => c.code + ' (' + c.label + ')').join(', ') + '. Leave it out when unsure.' } } }
+  : ANALYSIS)
 
 async function analyze(g, s, rows) {
   phase('失败分析')
@@ -357,7 +362,7 @@ async function analyze(g, s, rows) {
     let unmade
     const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: ANALYSIS }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
+      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
     }))
     if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
     for (const [n, { row: r }] of tasks.entries()) {
@@ -468,8 +473,8 @@ const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round' },
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { write_cases: 'write_cases', resolve_conflict: 'resolve_conflict', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, resolve_conflict: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+  route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
+  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
 }
 
 async function compile() {
@@ -484,7 +489,7 @@ async function compile() {
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
-      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.conflicts ?? [], g.cp.resubmitted_merges, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.resubmitted_merges, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
     },
@@ -500,19 +505,6 @@ async function compile() {
     async route_round(g) {
       const s = g.pos.state
       if (s.counts.unfinished > 0) return { event: 'write_cases' }
-      if (Array.isArray(s.conflicts) && s.conflicts.length > 0) {
-        const cf = s.conflicts[0]
-        if ((ctx.answer === 'modify_condition' || ctx.answer === 'report_device_issue') && !g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)]) return { event: 'resolve_conflict' }
-        throw new Stop({
-          status: 'needs_decision',
-          question: '第 ' + cf.prior_rejection.round + ' 轮设备拒收与保真审计冲突（' + cf.autoid + ' 作者步骤 ' + cf.step_n + '：' + (cf.reason || cf.fidelity_rationale) + '）。怎么裁决？',
-          options: [
-            { answer: 'modify_condition', label: '按修改条件继续：允许编写器按设备约束修改条件并说明理由后重走核对' },
-            { answer: 'report_device_issue', label: '上报设备问题：将本条标为不放进自动化用例 Excel，在交付报告里按设备拒收与保真冲突披露' },
-          ],
-          pass_back: { conflict: cf },
-        })
-      }
       if (s.stopped.some((r) => !r.retried)) return { event: 'retry_stopped' }
       if (s.stopped.length) return { event: 'reopen_stopped' }
       if (s.counts.ready === 0) return { event: 'deliver' }
@@ -527,11 +519,6 @@ async function compile() {
       return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
     },
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
-    async resolve_conflict(g) {
-      const s = g.pos.state, cf = s.conflicts[0], note = ctx.decision_note || (ctx.answer === 'modify_condition' ? '按设备限制调整作者步骤条件' : '上报设备不支持，按不放进自动化用例 Excel 披露')
-      await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(cf.k) + ' --ruling ' + ctx.answer + ' --note ' + q(note), '裁决冲突 ' + cf.k)
-      g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)] = ctx.answer; g.dirty = true; return { event: 'next' }
-    },
     async retry_stopped(g) { for (const r of g.pos.state.stopped.filter((x) => !x.retried)) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(r.k) + ' --note ' + q(RETRY_NOTE), '重做 ' + r.k); return { event: 'next' } },
     async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新开运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },

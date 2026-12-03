@@ -65,3 +65,12 @@ test('readNotes, evidenceProblems, authorConflictProblems, and lockedStatements 
     assert.equal(anomalyCodeForAttribution(k), entry.anomalyCode);
   }
 });
+
+test('a cause written as its label is refused with the value received and every code allowed', () => {
+  // The shape of the real compile of 2026-12-03: the analysis wrote the label 设备的问题 where the code target_side belongs, was told
+  // only that the value must be a declared code, and lost its analysis after two tries.
+  const NOTE = { judged: '未通过（模型的判断）', remedy: '如实报告设备的答复' };
+  assert.throws(() => readNotes({ cases: { c1: { ...NOTE, attribution: '设备的问题' } } }, ['c1']), (e: unknown) => e instanceof AttributionCallError && e.category === 'invalid_parameters'
+    && e.fact.includes('收到“设备的问题”') && ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side（设备的问题）', 'unattributed'].every((word) => e.fact.includes(word)));
+  assert.equal(readNotes({ cases: { c1: { ...NOTE, attribution: 'target_side' } } }, ['c1']).cases.c1!.attribution, 'target_side');
+});

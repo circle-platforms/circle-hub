@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
+import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
 import { latestReturns, position, roundDirectories, roundDirectory } from './round-position.ts';
@@ -50,6 +51,9 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
   const first = (await ask()).state!;
   assert.deepEqual([first.judge, first.plan_run, first.plan_dir, first.open, first.round_dir, first.limits, first.volume, first.counts, first.device_rounds], ['plumb', PLAN, 'plan-run', 'open-compile.json', '.', { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES }, null, { cases: 5, in_play: 4, ready: 2, stopped: 1, excluded: 1, unfinished: 1 }, 1]);
   assert.deepEqual([first.stopped, first.excluded], [[{ k: '02', autoid: autoid(2), reason: '合成：三次没写出', retried: true }], [{ autoid: autoid(3), title: '合成用例 03', reason: '合成：不进卷' }]]);
+  // The registered causes with their labels go with the position: the flow puts them into the schema of a failure analysis's hand-back.
+  assert.deepEqual(first.attribution_codes.map((one) => one.code), [...ATTRIBUTION]);
+  assert.equal(first.attribution_codes.find((one) => one.code === 'target_side')!.label, labelOf('attribution', 'target_side'));
   assert.deepEqual([first.plans, first.merge, first.returns, first.notes, first.delivery], [{ dir: 'plans-1' }, { dir: 'merge-1', run: null, refused: null }, { dir: 'returns-1', done: null, passed: 0, all_passed: false, rows: [] }, { dir: 'notes', have: [] }, { dir: 'delivery-1' }]);
 
   mkdirSync('plans-1'); mkdirSync('plans-2'); mkdirSync(join('merge-1'));

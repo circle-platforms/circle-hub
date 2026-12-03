@@ -1790,7 +1790,7 @@ test('rework forwards --autoid for single-case compiles and rejects conflicting 
   assert.equal(opened.includes('--exclude'), false);
 });
 
-test('T8.1 & T8.2: rework short-circuits repeated device-rejected commands before judges and pauses fidelity-vs-device conflicts for user ruling', async () => {
+test('T8.1 and decision 218: a plan that repeats a command the device refused goes back to its writer before the judges, a plan the audit calls changed goes back too, and a failure the kept analysis attributes to the device may send the command again', async () => {
   await world(1);
   let gateCalls = 0, fidelityVerdict: 'changed' | 'preserved' = 'changed', returnsRound = 0;
   const autoid = `990000000000001000`, sources = Object.entries(OTHER_BED_DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] }));
@@ -1844,7 +1844,11 @@ test('T8.1 & T8.2: rework short-circuits repeated device-rejected commands befor
     }));
   };
   await writeReturns('returns-r1');
-  await rework(state, OPENED, 'returns-r1', undefined, gates(t.run));
+  // The analysis kept for this round names the writer as the cause: the refused command is the writer's to change.
+  await mkdir('notes-r1', { recursive: true });
+  await writeFile(join('notes-r1', '00.json'), JSON.stringify({ round: 1, cases: { [autoid]: { judged: '未通过', remedy: '改写命令', attribution: 'producer_error' } } }));
+  await rework(state, OPENED, 'returns-r1', 'notes-r1', gates(t.run));
+  assert.equal(state.cases[0]!.prior!.at(-1)!.attribution, 'producer_error', 'the cause the kept analysis registered stays with the round');
   assert.equal(state.cases[0]!.prior_rejections?.length, 1);
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
 
@@ -1857,23 +1861,22 @@ test('T8.1 & T8.2: rework short-circuits repeated device-rejected commands befor
   const noteCall = t.calls.findLast((c) => c.tool === 'case-compile/task-brief.ts')!.args;
   assert.match(noteCall[noteCall.indexOf('--note') + 1] ?? '', /widget bad cmd/);
 
-  // Rewriting the command triggers T8.2 conflict pause when fidelity flags step 1 as changed
+  // Decision 218: a rewritten plan that the audit calls changed goes back to its writer; nothing stops to wait for a person.
   fidelityVerdict = 'changed';
   await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget safe alt'], keywords: {}, author_step_refs: ['1'] }], blocks: [], expects: [] } }] } }));
-  const stoppedStep = await next(state, '编写 00', gates(t.run));
-  assert.equal(state.cases[0]!.stage, 'stopped');
-  assert.equal(stoppedStep.conflicts?.length, 1);
-  assert.equal(stoppedStep.conflicts![0]!.step_n, '1');
-
-  // Ruling: modify_condition unblocks and resolves on re-audit; report_device_issue excludes cleanly
-  const reportCopy = structuredClone(state);
-  const exclStep = await retry(reportCopy, '00', '设备不支持旧语法', gates(t.run), 'report_device_issue');
-  assert.equal(reportCopy.cases[0]!.stage, 'excluded');
-  assert.match(exclStep.excluded![0]!.reason, /上报设备问题/);
-
-  await retry(state, '00', '改按新条件实现', gates(t.run), 'modify_condition');
+  const sentBack = await next(state, '编写 00', gates(t.run));
   assert.equal(state.cases[0]!.stage, 'writing');
+  assert.equal('conflicts' in sentBack, false);
+  const backNote = t.calls.findLast((c) => c.tool === 'case-compile/task-brief.ts')!.args;
+  assert.match(backNote[backNote.indexOf('--note') + 1] ?? '', /场景保真审计没有通过/);
+
+  // Decision 218: when the kept analysis attributes the failure to the device, the refused command may be sent again, which is the confirmation on the device.
+  state.cases[0]!.prior!.at(-1)!.attribution = 'target_side';
+  fidelityVerdict = 'preserved';
+  const gatesBeforeConfirm = gateCalls;
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
   const fin = await next(state, '编写 00', gates(t.run));
+  assert.ok(gateCalls > gatesBeforeConfirm, 'the plan reaches the judges instead of being sent back for repeating the command');
   assert.equal(state.cases[0]!.stage, 'ready');
   assert.equal(fin.ready.length, 1);
 });
