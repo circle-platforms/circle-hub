@@ -108,7 +108,7 @@ export async function produceFixture(postgres:TemporaryPostgres,fixture:Producti
   const build:BuildInfo={name:fixture.build,base:fixture.build,family:'FAMX',line:fixture.line,platform:'zx-u',built_at:null,released_at:'2026-01-01T00:00:00.000Z',sources:{tree:'site:tree:demo'}};
   const read:Record<string,unknown>=Object.fromEntries([...docs].map(([id,model])=>[id,{ok:true,parser:'json@1',model}]));
   // The sync options as the pack declares them, with the variables this fixture sets.
-  const options={adoc:Object.fromEntries(['FAMX','FAMY'].map(family=>[family,{...declaredAdoc[family],root:fixture.template,main:fixture.main,app_main:fixture.app_main}]))};
+  const options={adoc:Object.fromEntries(['FAMX','FAMY'].map(family=>[family,{...declaredAdoc[family],root:fixture.template,main:fixture.main,app_main:fixture.app_main,line_roots:{}}]))};
   const wanted:string[]=[];const notes:string[]=[];
   addAdocSources(build,options,read,id=>wanted.push(id),notes);
   if(wanted.length||notes.length)throw new Error(`the sync step did not bind the whole fixture: ${JSON.stringify({wanted,notes})}`);

@@ -53,13 +53,15 @@ export type DirectoryBind =
 /**
  * When `root` is a directory template, bind the meta role to that listing and the list role to each main file's
  * directory. A null root binds nothing. A missing page fails closed and names that page. `layout` is the producer's
- * declared directory layout (its `layout` parameter), which spells `{line_dir}`; without it only `{line}` expands.
+ * declared directory layout (its `layout` parameter), which spells `{line_dir}`; without it only `{line}` expands. `lineRoots`
+ * is the producer's `line_roots` parameter: the directories deployment data states for single version lines over the template.
  */
 export async function bindDirectorySources(input: {
   producer: Producer;
   line: string;
   root: unknown;
   layout?: unknown;
+  lineRoots?: unknown;
   mains?: { cli: unknown; app: unknown };
   loader: SourceLoader;
   maxBytes: number;
@@ -71,7 +73,7 @@ export async function bindDirectorySources(input: {
   const role = declared.many?.role ?? declared.meta?.role ?? 'meta';
   let path: string | null;
   try {
-    path = directoryOf(input.root === undefined ? null : input.root, input.line, input.layout);
+    path = directoryOf(input.root === undefined ? null : input.root, input.line, input.layout, input.lineRoots);
   } catch (error) {
     if (error instanceof DirectorySourceError) return { ok: false, slot, detail: error.message, next: error.next_action };
     throw error;
