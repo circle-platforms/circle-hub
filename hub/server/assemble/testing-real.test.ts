@@ -8,10 +8,13 @@ import {repositorySkillVersion} from '../../testing/skills.ts';
 // sync through the helper that produces nothing the second time; and the pack discovery and staging helpers. Synthetic
 // packs written to a temporary directory; every external system is a loopback stub.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { PackManifest } from '../../../contracts/src/pack.ts';
+import { GetNodesOutput, ListTaskPacksOutput } from '../../../contracts/src/tools.ts';
+import { canonicalBytes, sha256Hex, type MemberCapabilities } from '../../records/api.ts';
 import { writePack } from '../../runs/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { AGILE_DOCUMENT, createTestHub, findPackDirectories, stagePack } from '../testing-real.ts';
@@ -45,6 +48,57 @@ interface StartedRun {
 }
 
 describe('createTestHub', () => {
+  test('a new member can discover and read the bundled writing skill without any installed or assigned packs', async (t) => {
+    const hub = await createTestHub({
+      postgres, repositoryPacks: false, stubs: false,
+      mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false,
+    });
+    t.after(() => hub.close());
+    const member = await hub.createUser('合成新成员');
+    const client = await hub.client(member.token);
+    const id = 'write-agent-messages';
+    const directory = new URL('../../../packs/skill/write-agent-messages/', import.meta.url);
+    const manifest = PackManifest.parse(JSON.parse(await readFile(new URL('pack.json', directory), 'utf8')));
+    const ref = `${id}@${manifest.version}`;
+
+    assert.deepEqual(hub.published, []);
+    assert.equal((await client.listTools()).tools.length, 6);
+    assert.ok(client.client.getInstructions()?.includes(id));
+    const found = await client.call('list_task_packs', { kind: 'skill', pack_id: id });
+    assert.equal(found.isError, false);
+    assert.match(found.content[0].text ?? '', /^本次查询找到 1 个可用技能。\n模型与用户消息编写规范\n/);
+    const { member_capabilities, ...catalogue } = found.structuredContent;
+    const capabilities = member_capabilities as MemberCapabilities;
+    assert.deepEqual(capabilities.skills, []);
+    assert.deepEqual(capabilities.workflows, []);
+    const { packs } = ListTaskPacksOutput.parse(catalogue);
+    assert.deepEqual(packs.map(p => [p.id, p.kind, p.pack, p.digest]), [
+      [id, 'skill', ref, sha256Hex(canonicalBytes(manifest))],
+    ]);
+
+    const entry = await client.call('get_nodes', { pack: id });
+    assert.equal(entry.isError, false);
+    const main = GetNodesOutput.parse(entry.structuredContent).skill_file;
+    assert.ok(main);
+    assert.equal(main.pack, ref);
+    assert.equal(main.path, 'SKILL.md');
+    const linked = [...main.text.matchAll(/\]\((references\/[^\s)]+)\)/gu)].map(match => match[1]);
+    assert.deepEqual(new Set(linked), new Set(['references/examples.md', 'references/hub.md']));
+    assert.deepEqual(new Set(manifest.files.map(file => file.path)), new Set(['SKILL.md', 'skill.json', ...linked]));
+    for (const { path, sha256, size } of manifest.files) {
+      const bytes = await readFile(new URL(path, directory));
+      const read = await client.call('get_nodes', { pack: ref, file: path });
+      assert.equal(read.isError, false, path);
+      assert.equal(bytes.length, size, path);
+      assert.equal(sha256Hex(bytes), sha256, path);
+      assert.deepEqual(GetNodesOutput.parse(read.structuredContent).skill_file, { pack: ref, path, sha256, text: bytes.toString('utf8') });
+      assert.equal(read.content[0].text, bytes.toString('utf8'), path);
+    }
+    assert.equal((await client.call('get_nodes', { pack: ref, file: 'notes.md' })).isError, true);
+    assert.equal((await client.call('get_nodes', { pack: id + '@0.0.0', file: 'SKILL.md' })).isError, true);
+    assert.equal((await client.call('start_run', { pack: ref, inputs: {} })).isError, true);
+  });
+
   test('smoke: list packs, start a run on a synthetic mind map read through the agile stub, submit, and the call log', async (t) => {
     const hub = await createTestHub({ postgres, repositoryPacks: false, packs: [packs.agile, packs.review] });
     t.after(() => hub.close());
@@ -69,7 +123,7 @@ describe('createTestHub', () => {
     const client = await hub.client(alice.token, { sessionId: 'smoke-session-1' });
     const listed = await client.call('list_task_packs');
     assert.equal(listed.isError, false);
-    assert.deepEqual((listed.structuredContent.packs as { pack: string }[]).map((p) => p.pack).sort(), [`${REVIEW_PACK}@1.0.0`,...await Promise.all(['html-format','hub-doc','hub-observability','mindmap-format','workbook-format','xml-format'].map(async id=>id+'@'+await repositorySkillVersion(id)))].sort());
+    assert.deepEqual((listed.structuredContent.packs as { pack: string }[]).map((p) => p.pack).sort(), [`${REVIEW_PACK}@1.0.0`,...await Promise.all(['html-format','hub-doc','hub-observability','mindmap-format','workbook-format','write-agent-messages','xml-format'].map(async id=>id+'@'+await repositorySkillVersion(id)))].sort());
     assert.equal(listed.content.length, 2, 'reader text followed by model references');
     assert.ok(listed.content.every(block => block.type === 'text'));
     assert.match(listed.content[0].text ?? '', /合成用例检查/);

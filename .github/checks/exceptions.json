@@ -190,6 +190,13 @@
   },
   {
     "check": "core-names-no-pack",
+    "path": "contracts/src/tools.ts",
+    "what": "write-agent-messages",
+    "reason": "The owner requested the writing skill as a Hub default on 2026-12-03. The server instructions name this T01 bundled method so clients can discover it for relevant tasks.",
+    "removeWhen": "when clients can discover the skill for this task without naming it in the server instructions"
+  },
+  {
+    "check": "core-names-no-pack",
     "path": "hub/dispatch/bed-lifecycle.ts",
     "what": "import packs/workflow/test-bed/api.ts",
     "reason": "Core dispatch bed-lifecycle imports judgeBedSurface from workflow pack test-bed (line 6; tracked in C6)",
@@ -292,6 +299,13 @@
     "what": "packs/skill/hub-observability",
     "reason": "Permitted by T01 (model 84, decision 180): the server reads the files of its bundled call observability skill from its own release and checks them against the pack manifest",
     "removeWhen": "never (unless the bundled skill moves out of packs/)"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/bundled-skills.ts",
+    "what": "packs/skill/write-agent-messages",
+    "reason": "The owner requested the writing skill as a Hub default on 2026-12-03. The server reads and verifies this bundled method from its release under T01.",
+    "removeWhen": "when this skill is no longer bundled from packs/"
   },
   {
     "check": "doc-set",

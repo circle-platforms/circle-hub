@@ -502,10 +502,16 @@ function listText(v: ListOut, context: TextContext): string {
   }).member_capabilities;
   const unassigned = capabilities?.unassigned_workflows_count;
   const role = callerRole(context);
-  const assigned = capabilities?.workflows?.length === 0 && capabilities.skills?.length === 0 ? 0 : index.length;
-  const head = typeof unassigned === 'number' && unassigned > 0
-    ? proseByRole(role, 'unassigned_packs', { usable: index.length, unassigned, assigned })
-    : packListHead(index.length, undefined, assigned);
+  const skillLookup = context.packList?.kind === 'skill' || context.packList?.packId !== undefined;
+  let head: string;
+  if (skillLookup && index.length > 0 && index.every(pack => pack.kind === 'skill')) {
+    head = `本次查询找到 ${index.length} 个可用技能。`;
+  } else {
+    const assigned = capabilities?.workflows?.length === 0 && capabilities.skills?.length === 0 ? 0 : index.length;
+    head = typeof unassigned === 'number' && unassigned > 0
+      ? proseByRole(role, 'unassigned_packs', { usable: index.length, unassigned, assigned })
+      : packListHead(index.length, undefined, assigned);
+  }
   const lines = [head, ...index.map(pack => pack.title)];
   for (const observation of v.context?.observations ?? []) {
     lines.push(`测试环境 ${observation.label}，${observation.build === null ? '构建未知' : `构建 ${observation.build}`}；读取时间 ${toolLocalMinute(observation.observed_at)}`);
