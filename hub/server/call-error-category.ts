@@ -4,7 +4,7 @@ import { callErrorCategoryOf, type CallErrorCategory } from './error-reasons.ts'
 import { circleHubFromMetadata, circleHubFromParameters, fillCallerAccountName } from './fix-by-role.ts';
 
 export { fillCallerAccountName } from './fix-by-role.ts';
-import { connectionsPath, knowledgePath, settingsPath, teamPath } from './console/routes.ts';
+import { connectionsPath } from './console/routes.ts';
 import { unassignedPackNext } from './pack-words.ts';
 
 export { callErrorCategoryOf as callErrorCategory } from './error-reasons.ts';
@@ -64,6 +64,8 @@ const KNOWLEDGE_ROOT_NEXT: NextRow = {
     `用 ${circleHubFromParameters('pack.assign')} 为该账户分配绑定这条产品线的工作流；或改读这次运行锁定的构建的手册和命令树`,
 };
 
+// Only the codes of D3_FACT_REWRITE (hub/server/text.ts) are answered through a row. The rows that stood here for other codes were never
+// shown to anyone and were removed on 2026-12-03 (decision 220); a code without a row keeps the next step its issuing site or the model gives.
 const NEXT_BY_CODE: Record<string, NextRow> = {
   SOURCE_NOT_PERMITTED: PACK_NEXT,
   LEASE_UNAVAILABLE: {
@@ -119,62 +121,6 @@ const NEXT_BY_CODE: Record<string, NextRow> = {
   SYNC_PURGE_CONFIRMATION_REQUIRED: {
     member: '请在 10 分钟内于 Hub 控制台的同步方式中确认这次清除，再用同一请求重试',
     admin: () => '请在 10 分钟内于 Hub 控制台的同步方式中确认这次清除，再用同一请求重试',
-  },
-  SOURCE_ABSENT: {
-    member: '请从这次返回的 options 中选择可读名称；列表不完整时先核对 options_coverage',
-    admin: () => '请从这次返回的 options 中选择可读名称；列表不完整时先核对 options_coverage',
-  },
-  IDENTITY_UNMAPPED: {
-    member: '请联系管理员在控制台核对账户与外部身份对应后补齐映射',
-    admin: () => `在控制台 ${teamPath()} 核对账户与外部身份对应后补齐映射`,
-  },
-  SOURCE_RETRYABLE: {
-    member: '请按给出的下次时刻重读同一来源；仍失败时请联系管理员核对资源并恢复读取',
-    admin: () => `按给出的下次时刻重读同一来源；仍失败时在控制台 ${connectionsPath()} 核对资源并恢复读取`,
-  },
-  SOURCE_READ_FAILED: {
-    member: '请联系管理员按所报确定故障修复应答或修订后重读',
-    admin: () =>
-      `按所报确定故障，在控制台 ${connectionsPath()} 修复应答或修订，或用 ${circleHubFromMetadata('resource', { brief: true })} 调整接入后重读`,
-  },
-  SOURCE_READ_LIMIT: {
-    member: '请联系管理员调整资源声明或缩小读取范围后重新完整读取',
-    admin: () => `在控制台 ${connectionsPath()} 调整资源声明或缩小读取范围后重新完整读取`,
-  },
-  SOURCE_REDIRECT_REFUSED: {
-    member: '请联系管理员核对来源给出的 Location 与路由声明，修复配置后按原对象重读',
-    admin: () => `在控制台 ${connectionsPath()} 核对来源给出的 Location 与路由声明，修复配置后按原对象重读`,
-  },
-  AUDIENCE_VISIBILITY_EXCEEDED: {
-    member: '请收窄受众，或请联系管理员补身份映射并用分享覆盖确切内容的许可',
-    admin: () =>
-      `收窄受众，或在控制台 ${teamPath()} 补身份映射，并用 ${circleHubFromMetadata('share', { brief: true })} 覆盖确切内容的分享许可`,
-  },
-  SPACE_CAPACITY_EXCEEDED: {
-    member: '请联系管理员调整容量后重试；撤回或停用内容不会释放版本记录占用',
-    admin: () => `在控制台 ${teamPath()} 调整容量后重试；撤回或停用内容不会释放版本记录占用`,
-  },
-  SPACE_INDEX_LIMIT: {
-    member: '请缩短或拆分单条内容；或请联系管理员调整索引限额',
-    admin: () =>
-      `缩短或拆分单条内容；当前版本超限时撤回或替换条目，或在控制台 ${settingsPath()} 调整索引限额；历史引用仍保留`,
-  },
-  PACK_PERSONAL_CAPABILITY_DENIED: {
-    member: '个人空间只使用上传、个人或团队知识及 Hub 生成的文件；需要其他能力时请联系管理员先发布到团队再分配',
-    admin: () =>
-      `个人空间只使用上传、个人或团队知识及 Hub 生成的文件；需要其他能力时先发布到团队，再用 ${circleHubFromParameters('pack.assign')} 分配`,
-  },
-  MEMORY_DOCUMENT_LIMIT: {
-    member: '请缩短正文，或请联系管理员调整单篇限额',
-    admin: () => `缩短正文，或在控制台 ${settingsPath()} 调整单篇限额`,
-  },
-  MEMORY_SPACE_LIMIT: {
-    member: '请停用旧记忆、缩短标题目录正文，或请联系管理员调整空间字节与篇数限额',
-    admin: () => `停用旧记忆、缩短标题目录正文，或在控制台 ${settingsPath()} 调整空间字节与篇数限额`,
-  },
-  MEMORY_TEAM_DISABLED: {
-    member: '请联系管理员核对并重新启用原团队记忆后，再提交共享',
-    admin: () => `在控制台 ${knowledgePath()} 核对并重新启用原团队记忆后，再提交共享`,
   },
 };
 

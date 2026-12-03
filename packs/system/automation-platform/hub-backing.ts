@@ -490,12 +490,9 @@ export function createHubAutomationBacking(deps: {
       return { ok: true, bookingId: started.run.run };
     },
 
-    async heldBookingNote({ bed, bookingId }): Promise<string> {
+    async heldBookingNote({ bed }): Promise<string> {
       // An environment no enabled executor covers is held by lease rows by design: there is nothing to say until it is bound.
       if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) return '';
-      // Only the booking the caller was handed back is spoken of: when the leases show another one, nothing is said about his.
-      const held = (await activeBedEntries(bed.inventory.bed_id))[0];
-      if (held === undefined || held.run !== bookingId) return '';
       return bookedBeforeBinding(bed.inventory.bed_id);
     },
 

@@ -19,7 +19,7 @@ test('an internal failure leaves an interrupted action and startup maintenance r
   let response;
   try{response=await h.service.submitResult(h.alice,body,h.call('judge-observed'));}finally{h.workflows.byDigest=original;}
   assert.equal(response.acceptance,'not_accepted');
-  assert.ok(response.errors.some(e=>e.code==='check_error'&&e.fix?.includes('自动重验')));
+  assert.equal(response.errors.find(e=>e.code==='check_error')?.fix,interruptedNext(true),'the submission is kept, and the next step carries its own stop');
   assert.ok(!JSON.stringify(response).includes('synthetic internal interruption detail'));
   // The real shape of 2026-12-02: the cause lay in the submission, so the same submission was interrupted again. The second answer no longer
   // sends it in unchanged; it says to stop and where the cause is found.
@@ -27,9 +27,7 @@ test('an internal failure leaves an interrupted action and startup maintenance r
   let again;
   try{again=await h.service.submitResult(h.alice,body,h.call('judge-observed'));}finally{h.workflows.byDigest=original;}
   const second=again.errors.find(e=>e.code==='check_error')!;
-  assert.equal(response.errors.find(e=>e.code==='check_error')!.fix,interruptedNext({kept:true,unfinished:1,revalidates:true,session:'given'}),'the first unfinished check of a kept submission');
-  assert.equal(second.fix,interruptedNext({kept:true,unfinished:2,revalidates:true,session:'given'}),'the second unfinished check of the same submission is counted, and its next step is another one');
-  assert.notEqual(second.fix,response.errors.find(e=>e.code==='check_error')!.fix);
+  assert.equal(second.fix,interruptedNext(true),'the same answer again: its own words tell the model to stop here');
   const detail=(await h.service.getRun(h.alice,run.run))!;
   assert.equal(detail.submissions[0].acceptance,null);
   assert.equal(detail.submissions[0].errors[0].message,'未校验（中断）');
@@ -39,7 +37,7 @@ test('an internal failure leaves an interrupted action and startup maintenance r
   assert.ok(shared.submissions[0].errors.length>0);
   for(const error of shared.submissions[0].errors)assert.deepEqual(Object.keys(error).sort(),['code','message']);
   assert.ok(!JSON.stringify(shared.submissions[0]).includes('synthetic internal interruption detail'));
-  assert.ok(!JSON.stringify(shared.submissions[0].errors).includes('自动重验'),'the runner-only repair hint is not a shared diagnostic');
+  assert.ok(!JSON.stringify(shared.submissions[0].errors).includes(interruptedNext(true)),'the runner-only repair hint is not a shared diagnostic');
   await h.kit.authorizations.unshare(h.admin,run.run,h.bob.id);
   let reservedBeforeWork=false;
   h.workflows.byDigest=async digest=>{reservedBeforeWork ||= (await actionsOf(h.kit.store,run.run)).some(action=>typeof action.body.detail.recovery_submission==='string');return original(digest);};

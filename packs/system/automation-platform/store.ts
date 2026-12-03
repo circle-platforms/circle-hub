@@ -1408,16 +1408,8 @@ export class AutomationPlatformStore {
     // His own booking handed back: nothing was taken, so the Hub is asked for no run and no lease and nothing is recorded as done. A booking
     // taken before the environment was bound comes back with the note that a compile cannot use it: booking again returns this same number.
     if (out.data.already_held === true) {
-      const held = this.#beds.get(input.bed_id);
-      if (held === undefined || this.#backing?.heldBookingNote === undefined) return out;
-      // The booking is his whether or not the note can be read: a failed reading is said, never taken for "nothing to add".
-      try {
-        const note = await this.#backing.heldBookingNote({ bed: held, bookingId: String((out.data as { booking_id: string }).booking_id) });
-        return note === '' ? out : { ...out, text: out.text + note };
-      } catch (error) {
-        this.#log?.(`自动化平台组件没有读到已持有的预订能否用于编译（环境 ${input.bed_id}）：${error instanceof Error ? error.name : 'Error'}`);
-        return { ...out, text: out.text + ' 注意：这份预订能否用于编译，这次没有读到；再调用一次 bed/acquire 读取，仍读不到时请联系管理员。' };
-      }
+      const held = this.#beds.get(input.bed_id), note = held === undefined ? '' : await this.#backing?.heldBookingNote?.({ bed: held }) ?? '';
+      return note === '' ? out : { ...out, text: out.text + note };
     }
     const bed = this.#beds.get(input.bed_id)!;
     const bookingId = String((out.data as { booking_id: string }).booking_id);
