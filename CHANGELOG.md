@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Run the acceptance tests of `Hub checks` as six slices instead of four, balanced by durations measured with the story tests in them. The story tests joined the acceptance suite in 0.5.2 without measured durations, each counted as 50 seconds, and one of the four slices ran into its 30-minute limit on the first run of main after the merge.
+
 ## 0.5.2 - 2026-12-04
 
 What a member's real compiles of 2026-12-02 and 2026-12-03 and the owner's review of the same days changed in a compile. A compile no longer asks its user when a device refuses a command: the same content goes to the device again, the three rounds are used and the result is reported; a delivery is finished when a claim of the failure analysis does not check out; and the report lists the steps a model rewrote (`case-compile` 3.30.14, `failure-attribution` 1.0.2). A verification that was not sent is no longer sent again by the flow itself, and two answers that sent a member in a loop say what is known. Guidance is added only where real use reaches the state and reaching it cannot be made good, and the unit tests that build a stand-in world are retired while the story tests run with the acceptance suite. No database migration, no new protocol code, record kind or vocabulary axis; the generic model stays at version 99. Upgrading from 0.5.1 applies no migration and rebuilds nothing.

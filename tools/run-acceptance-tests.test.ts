@@ -21,9 +21,9 @@ test('every slice count runs every acceptance file exactly once', () => {
   assert.deepEqual(shardFiles(all, undefined, expectedSeconds), all, 'without a shard the whole suite runs');
 });
 
-test('the four CI slices each run tests and stay within a fifth of each other', () => {
+test('the six CI slices each run tests and stay within a fifth of each other', () => {
   const all = acceptanceFiles();
-  const loads = slices(all, 4, expectedSeconds).map((slice) => {
+  const loads = slices(all, 6, expectedSeconds).map((slice) => {
     assert.ok(slice.some((file) => expectedSeconds(file) > 0), 'each slice has a file that runs on Ubuntu, so its summary counts tests');
     return slice.reduce((sum, file) => sum + expectedSeconds(file), 0);
   });

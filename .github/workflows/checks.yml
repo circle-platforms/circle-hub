@@ -127,7 +127,7 @@ jobs:
       - name: Require every unit partition to pass
         run: test '${{ needs.unit_parts.result }}' = 'success'
 
-  # Four slices balanced by measured file durations (tools/run-acceptance-tests.ts); each file runs in exactly one.
+  # Six slices balanced by measured file durations (tools/run-acceptance-tests.ts); each file runs in exactly one.
   acceptance_parts:
     name: Acceptance on a temporary PostgreSQL / ${{ matrix.shard }}
     # The merge queue and main only: a pull request runs the fast jobs.
@@ -137,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     env:
       ACCEPTANCE_SHARD: ${{ matrix.shard }}
     steps:
