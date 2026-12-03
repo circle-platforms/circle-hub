@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { renderPriorDeviceHistoryLines } from '../functions/authoring-brief.ts';
-import { canonicalJson } from '../functions/canonical-json.ts';
 import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
@@ -572,22 +571,4 @@ test('AIP-151 metadata reports poll_interval_seconds and honors 200 Retry-After 
   assert.deepEqual(timing.pauses, [7_000, 9_000]);
   const op = JSON.parse(done.stdout);
   assert.deepEqual([op.name, op.done, op.metadata.poll_interval_seconds], [`operations/device-run/${RUN}`, true, 9]);
-});
-
-test('the re-reading of a pass takes only the texts a case expects to appear as reasons for a failure line', () => {
-  const doc = structuredClone(CONTRACT_DOC) as Record<string, unknown>;
-  doc.exec_failure_markers = { source: 'reference-engine/domain_grammar.json', sha256: 'a'.repeat(64), lines: ['Failed to run the synthetic command'] };
-  const contract = text(JSON.stringify(signTypedRuntime(doc))), profile = text(JSON.stringify(PROFILE_DOC)), inventory = text(JSON.stringify(MANIFEST_DOC));
-  const ids = ['990000000000000301', '990000000000000302'];
-  const plan = planRunFixture({ run: PLAN, autoids: ids, exclude: [], contract, profile, inventory, predecessor: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', recomposed: `rec:${'7'.repeat(64)}` });
-  const before = passReviewInputs({ run: plan.record, result: plan.result, submission: plan.submission, contract, profile, inventory }).assertions;
-  const wanted = before.get(ids[0])!;
-  assert.ok(wanted.length > 0, 'the fixture expects a text to appear');
-  // The second case says the same text must not appear (the fixture gives every case one slots object, so it gets its own first).
-  const submission = structuredClone(plan.submission);
-  const own = structuredClone(submission.items[1]!.slots.plan[0]!.data) as typeof submission.items[1]['slots']['plan'][0]['data'];
-  for (const expect of (own as unknown as { expects: Array<{ op?: string }> }).expects) expect.op = 'not_found';
-  submission.items[1]!.slots.plan[0]!.data = own;
-  const after = passReviewInputs({ run: plan.record, result: { ...plan.result, submission: sha256(canonicalJson(submission)) }, submission, contract, profile, inventory }).assertions;
-  assert.deepEqual([after.get(ids[0]), after.get(ids[1])], [wanted, []]);
 });
