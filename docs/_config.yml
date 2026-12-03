@@ -36,6 +36,9 @@ exclude:
   - .bundle
   # The GitHub index of this folder; the site starts at index.md instead.
   - README.md
+  # Internal milestone/QA task pages excluded from the public developer site.
+  - hub-r4-guide.md
+  - hub-r4-tasks
 
 aux_links:
   GitHub:

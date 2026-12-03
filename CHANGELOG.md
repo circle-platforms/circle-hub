@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Publish a nine-unit platform component developer guide (`docs/components/`) covering the MCP gateway, task packs, run engine, rules sandbox, content-addressed references, versioned knowledge tree, read-only connectors and vault, leases and dispatch, and hosted components and records, with an end-to-end infrastructure runbook compilation walkthrough, and remove internal milestone task notes (`docs/hub-r4-guide.md`, `docs/hub-r4-tasks/`) from the public documentation site.
+
 ## 0.5.0 - 2026-12-03
 
 The work of 2026-12-01 to 2026-12-03 on top of 0.4.0. A client's connection takes the account that is signed in to the console, and invitation codes are retired (generic model 99, incremental migration 7). The console counts tasks instead of runs, names its navigation groups and says whether a skill is installed. A `start_run` answer hands a general MCP client a short-lived token of the caller. A member adds a test environment and compiles on its devices with no administrator: the Hub keeps an installation kit of the verification program and registers what the member installed on his jump host, reads the manuals and the command tree of the build the devices run when a run first names it, and keeps the state of the devices at the first dispatch as the environment's baseline. Member-side tools are hardened on Windows. The rest are corrections found on members' real compiles and in the reviews before this release. Upgrading from 0.4.0 applies migration 7 and rebuilds nothing.

@@ -219,7 +219,7 @@ printf '%s\n' '<合成口令>' | ./bin/circle-hub secret set --name SYNTH_PLM_PA
 
 ## 下一步阅读
 
+- 按平台组件开发工作流、检查规则、知识树与托管组件：[组件开发指南](components/README.md)
 - 需要重置数据、保留配置重建或处理「需要重建」：[重置和重建](reset.md)
 - 需要修改工作流或通用技能并重新上线：[改一个工作流或技能怎么做](edit-pack.md)
-- 七项用例能力参数与报告：[Hub r4 使用指南：七项用例能力](hub-r4-guide.md)
 - 跨机部署到 Linux 系统级服务：[Linux 单机迁移与运行](hub-linux-deploy.md)
