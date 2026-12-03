@@ -351,8 +351,10 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.ok(earlySummary.cases[1].pending.some((fact:string)=>fact.includes('已记录 1 份不同内容')));
   assert.equal(earlySummary.cases[1].dispatches[0].verdict,'fail');
   const unquoted = await run(once, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], defect_candidate: { ...CANDIDATE, expected: '作者没写过的期望', actual: '设备说一切正常' } } }), join(dir, 'b'));
-  assert.equal(unquoted.code, 65,unquoted.stderr);
-  assert.equal(JSON.parse(unquoted.stdout).hints[0].autoid, CASES[1]);
+  // Decision 218: a candidate whose quotations are not word for word no longer holds the delivery back; the case is not closed by it, and what
+  // was wrong with the quotations is kept with the case.
+  assert.equal(unquoted.code, 0,unquoted.stderr);
+  assert.deepEqual(JSON.parse(unquoted.stdout).hints, []);
   const unquotedSummary=JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
   assert.equal(unquotedSummary.cases[1].closing,undefined);
   assert.ok(unquotedSummary.cases[1].pending.some((fact:string)=>fact.includes('期望不是原始用例的原句；设备输出不是最近一次上机验证的原话')));
@@ -555,9 +557,11 @@ test('invalid conflict quotes or unavailable citations remain case-local while w
     ['root', { ...CONFLICT, reference: `tree:${'d'.repeat(64)}/manual/guide/names@${'1'.repeat(64)}` }, /所选手册不属于脚本编写时使用的手册和命令树/],
   ];
   for (const [name, conflict, expected] of refusals) {
+    // Decision 218: a conflict the model claimed with quotations that are not word for word, or with a manual that is not the one of the
+    // compile, no longer holds the delivery back: the case is not closed by it and the report shows the claim as not verified.
     const out = join(dir, name), refused = await run(served, await note(conflict), out);
-    assert.equal(refused.code, 65, refused.stderr);
-    assert.equal(JSON.parse(refused.stdout).hints[0].autoid, CASES[1]);
+    assert.equal(refused.code, 0, refused.stderr);
+    assert.deepEqual(JSON.parse(refused.stdout).hints, []);
     const caseRow = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1];
     assert.equal(caseRow.closing, undefined, name); assert.match(caseRow.pending.join('；'), expected, name);
     assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /模型提出的手册原话.*未取得完整的逐字核对依据/);
@@ -571,8 +575,8 @@ test('invalid conflict quotes or unavailable citations remain case-local while w
     const h = await hub(undefined, undefined, {}, {}, undefined, false, [], 'recorded', mode); t.after(h.close);
     const out = join(dir, mode), refused = await run(h, await note(CONFLICT), out);
     if (mode === 'absent') {
-      assert.equal(refused.code, 65, refused.stderr);
-    assert.equal(JSON.parse(refused.stdout).hints[0].autoid, CASES[1]); const row = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1]; assert.equal(row.closing, undefined); assert.match(row.pending.join('；'), expected);
+      assert.equal(refused.code, 0, refused.stderr);
+    assert.deepEqual(JSON.parse(refused.stdout).hints, []); const row = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1]; assert.equal(row.closing, undefined); assert.match(row.pending.join('；'), expected);
     } else {
       assert.equal(refused.code, 69, mode); assert.match(refused.stderr, expected, mode); await assert.rejects(readdir(out), `${mode}: nothing was written`);
     }

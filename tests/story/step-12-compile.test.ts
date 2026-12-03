@@ -555,6 +555,45 @@ test('S12-8 设备拒绝了原始用例要求的命令：不问使用者，同�
   }
 });
 
+// The real compile of 2026-12-03 on the second instance: three rounds failed, the analysis of the third named the original case and added a
+// conflict with the manual whose two quotations were not word for word (nodes of the mind map joined by " > ", a manual row with the model's own
+// remark after it). The delivery then stopped as incomplete and kept the environment booked until somebody corrected the quotations. Under
+// decision 218 nobody is asked: the delivery is finished, the case is not closed by the claim, and the report shows the claim as the model's.
+test('S12-8 续 三轮都没过，失败分析提出原始用例与手册冲突而引文不是逐字的：照样交付，报告里列出模型提出的两段话，不停下来等人改引文', T, async () => {
+  const [x] = autoids(1);
+  const cases = standardCases([x]);
+  const refusal = 'ERROR: this build does not take an interval above 30';
+  bed.gateway.behaviour.verdict.set(x, 'bad');
+  bed.gateway.behaviour.log.set(x, refusal);
+  const booked = await bed.book();
+  try {
+    const compiles: Compile[] = [];
+    const runs: string[] = [];
+    for (let round = 1; round <= 3; round++) {
+      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
+      await bed.handIn(compile, { [x]: { step: GOOD_STEP } });
+      const verification = await bed.verify(compile);
+      await bed.settle(verification);
+      compiles.push(compile);
+      runs.push(verification.run);
+    }
+    const knowledge = await requestHttp(bed.world.hub.port, '/run-export/' + compiles[0].planRun + '/knowledge', { headers: { authorization: 'Bearer ' + bed.member.token } });
+    const node = knowledge.body.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { path?: string; entries?: Array<{ reference: string; statement: string }> }).find((one) => one.path === '/commands/widget/health/interval');
+    const claimed = { author: GOOD_STEP + ' > ' + GOOD_EXPECTED, manual: node!.entries![0].statement + '（模型自己加的一句说明）', reference: node!.entries![0].reference };
+    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：原始用例要的取值手册里没有', cause: '设备拒绝了这条命令', remedy: '由作者或使用者裁定原始用例', evidence: refusal, attribution: 'author_input', author_conflict: claimed } });
+    assert.equal(delivery.code, 0, '交付做完了，没有因为引文停下：' + delivery.stderr + JSON.stringify(delivery.out.hints));
+    assert.deepEqual(delivery.out.hints, [], '没有留给人去补的缺项');
+    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
+    assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机');
+    assert.notEqual(one?.closing, 'author_conflict', '没有核对上的冲突不算定论：' + JSON.stringify(one?.closing));
+    const part = caseSection(delivery.report ?? '', x);
+    assert.ok(part.includes(claimed.author) && part.includes(claimed.manual), '报告里照样列出模型提出的两段话：\n' + part);
+    assert.ok(part.includes(refusal), '报告里有设备原话：\n' + part);
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
 // ================================================================ S12-9: a device dies while the workbook runs
 
 interface Died {
