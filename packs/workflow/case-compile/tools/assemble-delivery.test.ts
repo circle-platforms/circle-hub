@@ -106,13 +106,13 @@ async function hub(finalVerdicts = ['pass', 'pass'], finalWorkbook = plan2.workb
         if (sent.params.name === 'list_task_packs' && mcp.view !== undefined) {
           const held = mcp.view === 'held' ? [{ key: 'bed/bed-a/dev0', since: '2026-11-27T00:00:00.000Z', until: null, run: BOOKING, jobs: [], mine: false }] : [];
           const envelope = mcp.view === 'refused' ? { call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '暂时不可用' }] } : { call_result: 'ok', packs: [], context: { leases: mcp.view === 'unlisted' ? [] : [{ prefix: 'bed/', packs: ['test-bed'], registrations: [], held }], observations: [] } };
-          response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: `合成：租约视图\n供模型引用\n${JSON.stringify(envelope)}` }], isError: mcp.view === 'refused' } }));
+          response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '合成：租约视图' }], structuredContent: envelope, isError: mcp.view === 'refused' } }));
           return;
         }
         if (answer.kind === 'drop') { request.socket.destroy(); return; }
         if (answer.kind === 'http') { response.statusCode = answer.status; response.end(answer.body); return; }
-        const text = answer.kind === 'refused' ? `合成：运行没有开出来\n供模型引用\n${JSON.stringify({ call_result: 'error', errors: answer.errors })}` : `合成：已释放\n供模型引用\n${JSON.stringify({ call_result: 'ok', run: { run: 'run_01releasedreleasedreleased' } })}`;
-        response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }], isError: answer.kind === 'refused' } }));
+        const structuredContent = answer.kind === 'refused' ? { call_result: 'error', errors: answer.errors } : { call_result: 'ok', run: { run: 'run_01releasedreleasedreleased' } };
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: answer.kind === 'refused' ? '合成：运行没有开出来' : '合成：已释放' }], structuredContent, isError: answer.kind === 'refused' } }));
       });
       return;
     }

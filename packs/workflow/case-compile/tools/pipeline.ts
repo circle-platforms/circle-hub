@@ -18,7 +18,7 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
@@ -153,15 +153,6 @@ function defaultRunner(skillsRoot: string): RunTool {
       return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: formatClientCallError(error) + '\n' };
     }
   };
-}
-
-export function envelopeIn(text: string): Record<string, unknown> | null {
-  const marker = text.lastIndexOf('供模型引用');
-  if (marker < 0) return null;
-  const start = text.indexOf('{', marker);
-  if (start < 0) return null;
-  const end = text.lastIndexOf('}');
-  try { const value = JSON.parse(text.slice(start, end + 1)); return isRecord(value) ? value : null; } catch { return null; }
 }
 
 export function recordStatus(envelope: Record<string, unknown> | null, item: string): { satisfied: boolean; seen: string } {
@@ -409,8 +400,8 @@ async function plumbGate(g: Gates, tool: string, args: string[]): Promise<ToolRu
 // submit-records prints only the start of the Hub's answer and names the file that holds all of it.
 export async function hubAnswer(sent: ToolRun): Promise<Record<string, unknown> | null> {
   const named = /全文在 (.+?\.txt)/.exec(sent.stdout);
-  if (named && existsSync(named[1]!)) { const whole = envelopeIn(await readFile(named[1]!, 'utf8')); if (whole) return whole; }
-  return envelopeIn(sent.stdout);
+  if (named && existsSync(named[1]!)) { const whole = envelopeOf(await readFile(named[1]!, 'utf8'), { marked: true }); if (whole) return whole; }
+  return envelopeOf(sent.stdout, { marked: true });
 }
 
 export function onlyUnknown(run: ToolRun): boolean {
@@ -431,7 +422,7 @@ async function latestAnswer(state: PipelineState): Promise<Record<string, unknow
   for (const dir of [state.records_dir, submitDir(state)])
     for (const n of (await readdir(dir).catch(() => [] as string[])).filter((n) => /^answer-\d+-\d+\.txt$/.test(n))) files.push({ path: join(dir, n), at: Number(n.split('-')[1]) });
   files.sort((a, b) => b.at - a.at);
-  for (const f of files) { const value = envelopeIn(await readFile(f.path, 'utf8')); if (value) return value; }
+  for (const f of files) { const value = envelopeOf(await readFile(f.path, 'utf8'), { marked: true }); if (value) return value; }
   return null;
 }
 

@@ -4,6 +4,9 @@ import { parseRuntimeContract } from './runtime-contract.ts';
 import { auditKey, auditPasses, failureLine, type Dispatch } from './delivery.ts';
 import { CONTRACT_DOC } from './test-support.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
+import { textsExpectedToAppear } from './generate-workbook.ts';
+import { readSlots } from './slots.ts';
+import { assertion, call, plan, EXPECTED } from '../testing/blocks.ts';
 
 const SHA = 'a'.repeat(64);
 const MARKERS = { source: 'reference-engine/domain_grammar.json', sha256: SHA, lines: ['Failed to run the synthetic command', 'synthetic transfer failed'] };
@@ -44,4 +47,16 @@ test('an audited pass becomes no verdict carrying its line; other rows stay as r
   const [audited] = auditPasses([d], new Map([[auditKey(d.run, '990000000000000201'), hit], [auditKey(d.run, '990000000000000203'), hit]]));
   assert.deepEqual(audited.rows.map((r) => [r.verdict, r.audit ?? null]), [['inconc', hit], ['pass', null], ['fail', null]]);
   assert.equal(d.rows[0].verdict, 'pass', 'the input is not changed');
+});
+
+test('a text a case says must not appear is not a reason for a failure line: neither written as op in a plan of steps nor lowered from the assertion of a block', () => {
+  // The form real plans have: assertions in blocks, lowered by the pack's own reader.
+  const lowered = readSlots(plan([{ kind: 'OBSERVE_ASSERT', id: 'observe', call: call(), assertions: [assertion('wanted', 'observe', 'found'), assertion('forbidden', 'observe', 'not_found')] }]));
+  assert.ok(lowered.ok, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  assert.deepEqual(lowered.slots.expects.map((expect) => expect.id), ['wanted', 'forbidden']);
+  assert.deepEqual(textsExpectedToAppear(lowered.slots.expects), [EXPECTED], 'only the text that is to appear');
+  assert.deepEqual(textsExpectedToAppear(lowered.slots.expects.filter((expect) => expect.id === 'forbidden')), []);
+  // The form of a plan of steps.
+  assert.deepEqual(textsExpectedToAppear([{ text: 'ready' }, { op: 'not_found', text: 'Failed to run the synthetic command' }, { text: '' }]), ['ready']);
 });

@@ -158,7 +158,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   ]);
   const cp = readJson('compile-checkpoint.json');
   assert.deepEqual([cp.schema, cp.node, cp.verified, Boolean(cp.idempotency['compile:open_compile:1']), Boolean(cp.idempotency['compile:deliver:delivery-1'])], ['compile-checkpoint@1', 'deliver', 3, true, true]);
-  assert.deepEqual([cp.relaunch_resubmits, cp.resubmitted_merges, cp.stopped_unsent, world.resubmits], [{}, {}, {}, []], 'a compile that never stopped at an unsent dispatch resubmits nothing and records nothing of it');
+  assert.deepEqual([cp.relaunch_resubmits, cp.stopped_unsent, world.resubmits], [{}, {}, []], 'a compile that never stopped at an unsent dispatch resubmits nothing and records nothing of it');
   const at = (t: string, n = 0) => world.commands.filter((c) => toolOf(c) === t)[n]!;
   const ONE = process.platform === 'win32' ? '(echo %HUB_TOKEN%) | ' : "<<'EOF'\n%HUB_TOKEN%\nEOF", THREE = process.platform === 'win32' ? '(echo %HUB_TOKEN% & echo %PLUMB_API_KEY% & echo %JEV_API_KEY%) | ' : "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
   const withStdin = (command: string, stdin: string) => process.platform === 'win32' ? `${stdin}${command}` : `${command} ${stdin}`;
@@ -271,25 +271,20 @@ test('segmented open-merge crash before and after start_merge_run resumes idempo
   assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan01:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge01']);
 });
 
-test('not_dispatched auto-resubmits unchanged up to cap=1 per merge.run, and stops on non-deterministic blocker or second miss', async () => {
-  let asks = 0;
-  const auto = await makeWorld({ unsent: () => (++asks === 1 ? { fact: '合成：作业尚未派发', next_action: '原样重交' } : undefined) }), done = await auto.run(startArgs());
-  assertMatchesWorkflowCommands(auto.commands);
-  assert.deepEqual([done.status, auto.resubmits.length, auto.resubmits[0]!.run, auto.resubmits[0]!.plans, auto.merges.size], ['done', 1, 'run_01mergemergemergemerge01', 'plans-1', 1]);
-
-  const capped = await makeWorld({ unsent: () => ({ fact: '合成：派发排队仍未下发', next_action: '原样重交' }) }), stopCapped = await capped.run(startArgs());
-  assert.equal(stopCapped.status, 'stopped'); assert.match(String(stopCapped.reason), CATEGORY_RE);
-  assert.deepEqual([capped.resubmits.length, readJson('compile-checkpoint.json').resubmitted_merges['run_01mergemergemergemerge01']], [1, 'returns-2']);
-  // The member starts the flow again after that stop, which resubmits the plans once (the automatic resubmit, one for each merge run, is used up and still holds), and the Hub still does not send them.
-  const mark = capped.commands.length, stopAgain = await capped.run(startArgs());
-  assert.deepEqual([stopAgain.status, capped.commands.slice(mark).filter((c) => toolOf(c) === 'submit-plans.ts').length], ['stopped', 1]);
-  const resubmitted = capped.commands.filter((c) => toolOf(c) === 'submit-plans.ts'), saved = readJson('compile-checkpoint.json');
-  assert.deepEqual([resubmitted.length, resubmitted[1] === resubmitted[0], saved.resubmitted_merges['run_01mergemergemergemerge01'], saved.relaunch_resubmits['run_01mergemergemergemerge01']], [2, true, 'returns-2', 'returns-3'], 'the start again sends the command the automatic resubmit sent, and records the directory it was made for apart from the automatic one');
-
-  const expired = await makeWorld({ unsent: (n) => (n === 1 ? '合成：测试环境的预订已经过期' : undefined) }), stopExp = await expired.run(startArgs());
-  assert.equal(stopExp.status, 'stopped'); assert.match(String(stopExp.reason), /^暂时不可用：这次上机验证没有发到设备（合成：测试环境的预订已经过期）。/);
-  assert.deepEqual([expired.resubmits.length, (await expired.run(startArgs())).status], [0, 'done']);
-  assert.equal(expired.resubmits.length, 1, 'the start again after the stop sent the plans once');
+test('decision 219: a dispatch the Hub did not send stops the flow with the reasons it gave, whatever their wording, and nothing is sent again until the flow is started again', async () => {
+  // Two wordings of one reason, as the Hub itself writes both: the flow does the same for each (it once chose by a list of words whether to resubmit at once).
+  for (const fact of ['合成：测试环境的预订已经过期', '合成：测试环境的预订已经到期']) {
+    const w = await makeWorld({ unsent: (n) => (n === 1 ? fact : undefined) }), stopped = await w.run(startArgs());
+    assert.equal(stopped.status, 'stopped');
+    assert.ok(String(stopped.reason).startsWith('暂时不可用：这次上机验证没有发到设备（' + fact + '）。'), String(stopped.reason));
+    assert.equal(w.resubmits.length, 0, 'nothing is resubmitted by itself');
+    assert.equal((await w.run(startArgs())).status, 'done');
+    assert.equal(w.resubmits.length, 1, 'the start again after the stop sent the plans once');
+  }
+  // A reason that reads like "send it again" stops the same way: the member decides by starting the flow again.
+  const queued = await makeWorld({ unsent: (n) => (n === 1 ? { fact: '合成：作业尚未派发', next_action: '原样重交' } : undefined) }), stopQueued = await queued.run(startArgs());
+  assertMatchesWorkflowCommands(queued.commands);
+  assert.deepEqual([stopQueued.status, queued.resubmits.length, 'resubmitted_merges' in readJson('compile-checkpoint.json')], ['stopped', 0, false]);
 });
 
 // The Hub keeps the refusal of a dispatch it did not send: reading the returns again says it again until the plans are submitted again, and a submission made after the cause was handled is sent to the
@@ -509,7 +504,7 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
       if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
         releasedBooking = String((body.params.arguments.parameters as Record<string, unknown>)?.booking ?? '');
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放' }], structuredContent: { call_result: 'ok', acceptance: 'accepted' }, isError: false } }));
         return;
       }
     }
@@ -616,7 +611,7 @@ async function bookingHub(t: TestContext) {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
       if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
         released.push(String((body.params.arguments.parameters as Record<string, unknown>)?.booking ?? ''));
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放' }], structuredContent: { call_result: 'ok', acceptance: 'accepted' }, isError: false } }));
         return;
       }
     }

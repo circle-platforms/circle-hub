@@ -954,7 +954,7 @@ function splitCallErrorProse(message: string): { category: string; fact: string;
   return { category: matched[1], fact: body.replace(/[。！？]$/u, '').trim(), next: '' };
 }
 
-function dispatchNoteLine(note: DispatchNote): string {
+export function dispatchNoteLine(note: DispatchNote): string {
   const message = note.text;
   if (note.ended === null) return message;
   const callError = CATEGORY_HEAD.test(message.trim());
@@ -982,27 +982,19 @@ function dispatchNoteLine(note: DispatchNote): string {
     return callErrorLine(parts.category, parts.fact, parts.next.length > 0 ? parts.next : noteNext(note));
   }
 
-  if (message.includes('上机验证结果未知') || /不要重交，也不要另开/.test(message)) {
+  // Which ending a note gets is decided by its fields (how the job ended, whether it is held for an answer, its outcome), not by the words
+  // the dispatch package wrote for a reader: those words change, and two wordings of one outcome once got two different endings.
+  if (note.ended === 'unknown' || note.frozen === true || note.outcome === 'unknown') {
     return `${message}；状态未知；原因还没查清；决定者程序`;
   }
-  if (
-    message.includes('上机验证没有发出') ||
-    message.includes('什么都没有发到目标') ||
-    message.includes('目标没有接收') ||
-    /目标在“.+”阶段拒绝/.test(message) ||
-    message.includes('已证明目标没有执行')
-  ) {
-    const diagnosed = message.includes('放行条件里有 ') || message.includes('还没有核对');
-    const next = noteNext(note);
-    const body = next !== undefined && !/下一步|现在可以做：/.test(message) ? `${message.replace(/[。；]?$/u, '')}；下一步：${next}` : message;
-    return diagnosed
-      ? `${body}；状态已确认；判断错误；决定者程序`
-      : `${body}；状态已确认；判断错误；原因还没查清；决定者程序`;
-  }
   if (notRun) {
-    const fact = note.missing_facts?.length ? [...new Set(note.missing_facts.map((row) => row.fact))].join('；') : '未取得可读取的未派发原因';
-    const next = noteNext(note) ?? '由使用者联系测试环境管理员核对未派发记录并补齐原因';
-    return `上机验证${labelOf('effect_outcome', note.outcome!)}：${fact}。下一步：${next}；未取得用例在设备上的判断，状态未知；决定者程序仅披露派发记录`;
+    // A dispatch that never ran on the devices: the facts the dispatch package recorded and their next step are written out, and the cases
+    // stay unknown, because no device judged them (it is never shown as an error of the cases). Where no fact was recorded the package's
+    // own sentence is kept, which names its next step.
+    const unjudged = '未取得用例在设备上的判断，状态未知；决定者程序仅披露派发记录';
+    if (!note.missing_facts?.length) return `${message.replace(/[。；]?$/u, '')}；${unjudged}`;
+    const fact = [...new Set(note.missing_facts.map((row) => row.fact))].join('；');
+    return `上机验证${labelOf('effect_outcome', note.outcome!)}：${fact}。下一步：${noteNext(note)}；${unjudged}`;
   }
   return `${message}；状态未知；原因还没查清；下一步由使用者继续读取设备输出；决定者程序`;
 }

@@ -98,6 +98,9 @@ test('the machine part of a tool answer is the JSON after the marker', () => {
   assert.deepEqual(envelopeOf('文字\n供模型引用\n{"call_result":"ok"}'), { call_result: 'ok' });
   assert.deepEqual(envelopeOf('{"call_result":"error"}'), { call_result: 'error' });
   assert.equal(envelopeOf('没有机器部分'), null);
+  // A kept file that may not be an answer at all is read only under the heading, and what follows the object is not part of it.
+  assert.equal(envelopeOf('{"call_result":"error"}', { marked: true }), null);
+  assert.deepEqual(envelopeOf('文字\n供模型引用\n{"a":{"b":1}}\n合成尾部', { marked: true }), { a: { b: 1 } });
 });
 
 test('not ready: a Plumb judge that is not ready, or no Plumb key on stdin, stops before any run is opened, and models loading/failing are named', async () => {

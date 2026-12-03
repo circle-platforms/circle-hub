@@ -89,11 +89,21 @@ export function contractFailureMarkers(contract: Uint8Array): string[] {
   try { const parsed = parseRuntimeContract(parseSubmittedJson('contract', '来源槽 contract', contract, '重新核对后生成工作簿')); if (parsed.ok && parsed.contract.failureMarkers) return parsed.contract.failureMarkers.lines; } catch { }
   return [];
 }
-/** Re-reading a pass needs the recipes of the run, so it throws when they cannot be computed (another tool version, a plan not verified). */
+/**
+ * The texts a case expects to appear in the device output. An expectation that a text must not appear is not among them: it is written as
+ * `op` in a plan of steps and comes as `operator` from the assertion of a block, which is the form real plans have.
+ */
+export function textsExpectedToAppear(expects: ReadonlyArray<{ op?: string; operator?: string; text?: unknown }>): string[] {
+  return expects.filter((expect) => expect.op !== 'not_found' && expect.operator !== 'not_found').map((expect) => expect.text).filter((text): text is string => typeof text === 'string' && text.length > 0);
+}
+/**
+ * Re-reading a pass needs the recipes of the run, so it throws when they cannot be computed (another tool version, a plan not verified).
+ * Only a text the case expects to appear excuses a failure line that holds it: a text that must not appear is no reason for the line to be there.
+ */
 export function passReviewInputs(input: Parameters<typeof satisfiedRecipes>[0]): { markers: string[]; assertions: Map<string, string[]> } {
   const markers = contractFailureMarkers(input.contract);
   if (!markers.length) return { markers, assertions: new Map() };
-  return { markers, assertions: new Map(satisfiedRecipes(input).map((recipe) => [String(recipe.fields.autoid), recipe.slots.expects.map((expect) => expect.text).filter((text): text is string => typeof text === 'string' && text.length > 0)])) };
+  return { markers, assertions: new Map(satisfiedRecipes(input).map((recipe) => [String(recipe.fields.autoid), textsExpectedToAppear(recipe.slots.expects)])) };
 }
 export interface GeneratedWorkbookResult {
   sha256: string;

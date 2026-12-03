@@ -1906,7 +1906,7 @@ test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking whi
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
       if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
         releasedBooking = String((body.params.arguments.parameters as Record<string, unknown>)?.booking ?? '');
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放' }], structuredContent: { call_result: 'ok', acceptance: 'accepted' }, isError: false } }));
         return;
       }
     }
@@ -1958,7 +1958,7 @@ test('a stop that names a booking its caller does not hold never says the enviro
     if (url === '/mcp') {
       const name = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string } }).params?.name ?? '';
       asked.push(name);
-      const reply = (isError: boolean, envelope: unknown) => res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: `合成\n供模型引用\n${JSON.stringify(envelope)}` }], isError } }));
+      const reply = (isError: boolean, envelope: unknown) => res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '合成' }], structuredContent: envelope, isError } }));
       if (name === 'start_run') { reply(true, notHolder); return; }
       if (name === 'list_task_packs') {
         if (view === 'refused') { reply(true, { call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '暂时不可用' }] }); return; }
@@ -2016,7 +2016,7 @@ test('a stop settles the booking the compile ran on and the one its launch was g
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: { pack?: string; inputs?: { inventory?: { external?: string } }; parameters?: { booking?: string } } } };
       if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
         asked.push({ booking: String(body.params.arguments.parameters?.booking), inventory: String(body.params.arguments.inputs?.inventory?.external) });
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放' }], structuredContent: { call_result: 'ok', acceptance: 'accepted' }, isError: false } }));
         return;
       }
     }
@@ -2106,7 +2106,7 @@ async function bookingServer(t: { after: (fn: () => Promise<void>) => void }, pl
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: { pack?: string; inputs?: { inventory?: { external?: string } }; parameters?: { booking?: string } } } };
       if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
         asked.push({ booking: String(body.params.arguments.parameters?.booking), inventory: String(body.params.arguments.inputs?.inventory?.external) });
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放' }], structuredContent: { call_result: 'ok', acceptance: 'accepted' }, isError: false } }));
         return;
       }
     }
