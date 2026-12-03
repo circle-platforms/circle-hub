@@ -353,6 +353,20 @@ export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint
   }
   return [...found.values()];
 }
+/**
+ * The steps of an original case that its recomposition record registers as changed in a value or in the way they are written (an action
+ * whose adaptation is "parameter_change"): the author's sentence word for word, the step as the model rewrote it, and the model's reason.
+ * The automation case implements the rewritten step, so a verification on the devices says nothing about the sentence as the author wrote it.
+ */
+export interface AuthorRewrite { original: string; rewritten: string; reason: string }
+export function authorRewritesOf(record: unknown): AuthorRewrite[] {
+  const actions = isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
+  return actions.flatMap((action): AuthorRewrite[] => {
+    const adaptation = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
+    if (!isRecord(action) || !adaptation || adaptation.action !== 'parameter_change' || typeof action.text !== 'string') return [];
+    return [{ original: action.text, rewritten: typeof adaptation.adapted_text === 'string' ? adaptation.adapted_text : '', reason: typeof adaptation.equivalence_reason === 'string' ? adaptation.equivalence_reason : '' }];
+  });
+}
 /** Who judged the command checks and the scenario audits of the compile: what its open record says (no field means Plumb). */
 export type JudgeMode = 'plumb' | 'jev' | 'model';
 export const JUDGE_LINES: Record<JudgeMode, string> = {
@@ -395,6 +409,7 @@ export interface ReportInput {
   userRulings?:Record<string,Array<{source:string;target:string;ruling:string}>>;
   unsent?: Unsent[];
   checkpoints?: Record<string, ModelCheckpoint[]>;
+  rewrites?: Record<string, AuthorRewrite[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
 }
@@ -430,6 +445,18 @@ export function caseConclusion(input: ReportInput, outcome: CaseOutcome, detail:
 const shown = (checkpoint: ModelCheckpoint): string => checkpoint.literal === undefined ? '两次捕获的设备输出相互比较' : `「${publicWords(checkpoint.literal)}」${checkpoint.count === undefined ? '' : `出现 ${checkpoint.count} 次`}`;
 const CHECKPOINT_HEAD = '模型拟定的检查点：原始用例的这些期望没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；上机验证的结果只说明这些检查点是否命中，不说明期望已被确认。';
 const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.checkpoints?.[outcome.autoid] ?? []).map((checkpoint) => `- 期望「${publicWords(checkpoint.expectation)}」：检查点${shown(checkpoint)}。模型的理由：${publicWords(checkpoint.rationale)}`);
+const REWRITE_HEAD = '模型改写的步骤：原始用例的这些步骤，自动化用例没有照原句写，用例重组时由模型改了取值或写法，是模型的决定，未经作者确认；上机验证的结果只说明改写后的步骤，不说明原句的要求已被验证。';
+const bareSentence = (sentence: string): string => publicWords(sentence).replace(/[。.]+$/u, '');
+const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句「${bareSentence(rewrite.original)}」${rewrite.rewritten ? `改写为「${bareSentence(rewrite.rewritten)}」` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`);
+function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {
+  const items = rewriteItems(input, outcome);
+  return items.length ? ['', REWRITE_HEAD, ...items] : [];
+}
+/** How many cases carry a step the model rewrote, and how many such steps there are in all. */
+export function rewriteCounts(input: ReportInput): { cases: number; steps: number } {
+  const counts = input.assembly.cases.map((outcome) => input.rewrites?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
+  return { cases: counts.length, steps: counts.reduce((sum, count) => sum + count, 0) };
+}
 function checkpointLines(input: ReportInput, outcome: CaseOutcome): string[] {
   const items = checkpointItems(input, outcome);
   return items.length ? ['', CHECKPOINT_HEAD, ...items] : [];
@@ -524,6 +551,7 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
     `${level} 原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`,
     caseConclusion(input, outcome),
     ...checkpointLines(input, outcome),
+    ...rewriteLines(input, outcome),
     '', `**发生了什么**：${timeline(outcome, input.excluded.includes(outcome.autoid))}`,
     ...rulings.flatMap(row=>['','**使用者已记录的决定（卡片原文）**',...(reportableProse(row.ruling)?fence(row.ruling):['决定原文含内部引用，完整内容见机器资料'])]),
     ...(input.assembly.unsuccessful?.sources[outcome.autoid] ? ['', executed ? `这份 Excel 里这条的写法已在第 ${executed.ordinal} 次上机验证中执行。` : unexecuted ? `这份 Excel 采用的这份写法在第 ${unexecuted.ordinal} 次上机验证中没有在设备上执行${outcome.history.length ? '；上面的记录来自较早一次实际到设备的上机验证' : '，还没有设备输出'}。` : '这份 Excel 采用最后一次写好的自动化用例；这份写法尚未发到设备，上面的记录来自较早一次实际到设备的上机验证。'] : []),
@@ -568,13 +596,19 @@ export function deliveryReport(input: ReportInput): string {
   if (succeeded.length) {
     lines.push('', `## 生成成功的用例（${succeeded.length} 条）`, '');
     for (const outcome of succeeded) {
-      const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0;
-      lines.push(`- 原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}${drafted ? `（含 ${drafted} 处模型拟定的检查点）` : ''}`);
+      const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0, rewritten = input.rewrites?.[outcome.autoid]?.length ?? 0;
+      const marks = [...(drafted ? [`${drafted} 处模型拟定的检查点`] : []), ...(rewritten ? [`${rewritten} 处模型改写的步骤`] : [])];
+      lines.push(`- 原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}${marks.length ? `（含 ${marks.join('、')}）` : ''}`);
     }
     const drafted = succeeded.filter((outcome) => input.checkpoints?.[outcome.autoid]?.length);
     if (drafted.length) {
       lines.push('', '## 需要复核的检查点', '', CHECKPOINT_HEAD);
       for (const outcome of drafted) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...checkpointItems(input, outcome));
+    }
+    const rewritten = succeeded.filter((outcome) => input.rewrites?.[outcome.autoid]?.length);
+    if (rewritten.length) {
+      lines.push('', '## 需要复核的改写', '', REWRITE_HEAD);
+      for (const outcome of rewritten) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...rewriteItems(input, outcome));
     }
   }
   if (input.clarificationBatch && input.clarificationBatch.questions.length > 0) {

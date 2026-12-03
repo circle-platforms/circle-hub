@@ -284,8 +284,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "262191375a913aab30b74e6cedc9054beb1747b0bc39c6b699d1543c3dbf9f3a",
-      "size": 70513
+      "sha256": "387daa5c6424766177548cc9a5c63dfc9bb5073498da9ac79bb39c4136111273",
+      "size": 73700
     },
     {
       "path": "functions/device-history.ts",
@@ -1124,8 +1124,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "13cbc9fe5c5878dea69206273c07ad09243a04c5d0c8df5adf56c8e4cdb1c692",
-      "size": 70399
+      "sha256": "f5ff752cc97557e91b1c2095c5148d8ff05200d08afb038c4426034ffa3b32b1",
+      "size": 71383
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1164,8 +1164,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "07b7bd148081bc823f99bde3f7c8f78cda58f7648d6e7e9801459234ceb60361",
-      "size": 9506
+      "sha256": "f94b5597488de500700b995ba737e882113232b80639fd6f6cc0d062a9e20ac3",
+      "size": 9734
     },
     {
       "path": "tools/device-read.cli.json",
