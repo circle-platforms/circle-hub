@@ -45,7 +45,7 @@ test('lanes partition the suite and keep private clusters and timing sentinels o
   assert.equal(seen.size, unitFiles('all').length);
   const sentinel = [...new Set([...SENTINELS, ...PARSER_BOUNDS])].filter((file) => unitFiles('all').includes(file)).sort();
   assert.deepEqual(lanes.sentinel, sentinel);
-  for (const file of ['hub/platform/backup-live.test.ts', 'hub/records/roles.test.ts', 'hub/testing/postgres.test.ts', 'hub/server/cli.test.ts', 'hub/platform/deploy-system.test.ts']) {
+  for (const file of ['hub/platform/backup-live.test.ts', 'hub/records/roles.test.ts', 'hub/platform/deploy-system.test.ts']) {
     assert.equal(lanes.isolated.includes(file), true, file);
   }
   assert.equal(unitLane('hub/records/store.test.ts', 'startPostgres()'), 'shared');

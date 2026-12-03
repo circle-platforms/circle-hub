@@ -1,23 +1,7 @@
 export const LOCAL_UNIT_SECONDS: Readonly<Record<string, number>> = {
-  'hub/server/console-knowledge-bounds.test.ts': 214.040610,
-  'packs/workflow/case-review-verify/end-to-end.test.ts': 203.097830,
   'hub/connectors/read.test.ts': 172.118949,
   'hub/dispatch/effect-integration.test.ts': 142.368367,
-  'hub/knowledge/views.test.ts': 136.731511,
   'hub/knowledge/feeding-visibility-batch.test.ts': 122.875080,
-  'hub/dispatch/release-diagnostics.test.ts': 117.493227,
-  'hub/dispatch/bed-state.test.ts': 115.180760,
-  'hub/runs/engine/contributions.test.ts': 104.568313,
-  'hub/dispatch/probes.test.ts': 95.434116,
-  'hub/dispatch/review-first.test.ts': 95.231357,
-  'packs/workflow/case-compile/production.test.ts': 93.777885,
-  'hub/dispatch/results.test.ts': 87.619787,
-  'packs/workflow/case-review-verify/predecessor-view.test.ts': 87.083142,
-  'hub/server/console-health.test.ts': 86.029187,
-  'hub/knowledge/review.test.ts': 79.974501,
-  'packs/workflow/template-gap/engine.test.ts': 79.174392,
-  'hub/knowledge/views-fields.test.ts': 77.917545,
-  'hub/knowledge/feeding-root-views.test.ts': 72.430248,
 };
 
 export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
