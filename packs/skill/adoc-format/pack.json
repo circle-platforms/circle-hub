@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "adoc-format",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "skill",
   "title": "AsciiDoc 格式",
   "description": "按固定修订号遍历 AsciiDoc 书籍目录并列出整组来源，版本线目录写法由产品包声明，不承担工作角色判断",
@@ -13,8 +13,8 @@
     },
     {
       "path": "functions/directory.ts",
-      "sha256": "bb8be45f55b4362b009f49cc62737e2924fd3c9066b2a89b2225b24cf41716d7",
-      "size": 12279
+      "sha256": "ada19bff8b5b339ba44309c5620a388824923689f291d89a11d237d1a290452b",
+      "size": 13756
     },
     {
       "path": "skill.json",

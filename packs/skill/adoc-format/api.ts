@@ -9,7 +9,7 @@ export const PACK_ID='adoc-format';
 /** Absolute path of the pack's source directory, with a trailing separator. */
 export const PACK_DIR=fileURLToPath(new URL('./',import.meta.url));
 
-export {DIRECTORY_LIMITS,DirectorySourceError,ERROR_PREFIX,booksOf,directoryOf,layoutOf,listedSources,mainsOf,rootId,safePath,treeOf} from './functions/directory.ts';
+export {DIRECTORY_LIMITS,DirectorySourceError,ERROR_PREFIX,booksOf,directoryOf,layoutOf,lineRootsOf,listedSources,mainsOf,rootId,safePath,treeOf} from './functions/directory.ts';
 export type {BookGroup,BookMain,BookWalk,Directory,DirectoryLayout,DirectoryTree,Member} from './functions/directory.ts';
 
 // The packaging tool is loaded only when this file runs as a command, so importing the surface pulls in no other pack.

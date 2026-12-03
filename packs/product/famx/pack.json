@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "famx",
-  "version": "1.7.51",
+  "version": "1.7.52",
   "kind": "product",
   "title": "FAMX / FAMY（产品包）",
   "description": "FAMX 与 FAMY 是同一个产品的两个名字：构建站同步（两族名字、每个版本线）、敏捷平台用例文档的清单、选构建规则、命令目录与命令树、手册的知识生产器（用例、缺陷、规格按 10-24 修订由 Circle 喂入，不再整批生产）",
@@ -13,8 +13,8 @@
     },
     {
       "path": "functions/adoc/deployment.ts",
-      "sha256": "718a2c368bbfa96e8be771f417d123e8437a8ec4e848e88ebdece63eb790b34f",
-      "size": 8699
+      "sha256": "681543225e925a0a2d9e81264edc1078ed81909ad0dbc6c0b46fbc4b2fdb339b",
+      "size": 8817
     },
     {
       "path": "functions/adoc/engine.ts",
@@ -153,8 +153,8 @@
     },
     {
       "path": "functions/generated/adoc-directory.ts",
-      "sha256": "339de193b2fc9be1fa778b16e61e98a1d263740e7404021425e2214b9cc1a47a",
-      "size": 12383
+      "sha256": "1963fc31ecfe62bc55bfa9b08882db36522df6973fe8678b0d8b1322d90915bb",
+      "size": 13860
     },
     {
       "path": "functions/generated/command-grammar.ts",
@@ -243,8 +243,8 @@
     },
     {
       "path": "product.json",
-      "sha256": "9835cb3476d0c34617ec5663b8f3fb9ec95dc3371f1e7f8638a4d10187c016fa",
-      "size": 14079
+      "sha256": "a46672a43dff270b219a355b5308d6d9a41c4d42f800384a8d4c57de5550a580",
+      "size": 15161
     },
     {
       "path": "tables/bed-surface.json",
