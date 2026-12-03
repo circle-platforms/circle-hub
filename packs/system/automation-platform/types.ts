@@ -215,6 +215,11 @@ export interface AutomationPlatformBacking {
    * through a run answers with the run's number. Nothing in the store has changed when this is asked, and nothing changes if it refuses.
    */
   onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true; bookingId?: string } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * What is added when a member asks for an environment he already holds and gets his own booking back: said when the environment is bound
+   * now and that booking was taken before, so that it names no run. Without it he would book again, get the same number and be refused again.
+   */
+  heldBookingNote?(input: { bed: StoredBedRecord; bookingId: string }): Promise<string>;
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onAudit?(entry: BedAuditEntry): Promise<void>;

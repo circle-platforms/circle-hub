@@ -34,6 +34,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { BED, COMPILE_SKIP, MANIFEST_DOC, autoids, closeCompileBed, openCompileBed, standardCases, type CompileBed, type TestUser } from '../story/support/compile.ts';
 import { compileLikeCircle, plainPerson } from '../story/support/environment-compile.ts';
 import { INDEX } from '../../hub/runs/engine/store.ts';
+import { ownBookingText } from '../../packs/system/automation-platform/occupancy-text.ts';
 import { createAuthority } from '../../hub/platform/tls.ts';
 import type { ProgramReach } from '../../hub/dispatch/api.ts';
 import type { HostedEnvironments } from '../../hub/ports.ts';
@@ -463,6 +464,10 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(registered.isError, false, registered.text);
     assert.equal(registered.data.on_device_verification.bound, false);
     assert.equal((await executorsOf(KIT_ENVIRONMENT)).length, 0, 'nothing is registered before the program answers');
+    // He takes it before any program is bound, as a member did on 2026-12-02: the booking is lease rows under a number of its own, which no run has.
+    const early = await mine.call('bed/acquire', { bed_id: KIT_ENVIRONMENT });
+    assert.equal(early.isError, false, early.text);
+    assert.equal((await hub().records.store.find({ key: INDEX.runId, value: String(early.data.booking_id), kind: 'run', limit: 1 })).items.length, 0);
 
     // The command and the receipt: the Hub's own functions over this Hub's records, vault, documents, leases and executor registry. The Hub is reached
     // at an address of the documentation range, the program answers behind a certificate of its own, and the jump host is the machine the script was
@@ -531,6 +536,15 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const record = (await hub().records.authorizations.resourceConfig('executor.' + executor!.id))!;
     assert.equal(record.body.decided_by, hub().admin.user.id, 'the Hub\'s own act: an enabled administrator decided it');
     assert.match(String(record.body.note), new RegExp(maker.user.name));
+
+    // Told by the Hub that the early booking names no run, a model books again. It gets its own booking back, the same number, and with it what
+    // the binding answer said of that booking (a compile cannot use it, and how to book again) instead of being sent round in a circle.
+    const sameAgain = await mine.call('bed/acquire', { bed_id: KIT_ENVIRONMENT });
+    assert.equal(sameAgain.isError, false, sameAgain.text);
+    assert.deepEqual([sameAgain.data.already_held, sameAgain.data.booking_id], [true, early.data.booking_id]);
+    const said = sameAgain.text.slice(ownBookingText(KIT_ENVIRONMENT, String(early.data.booking_id), String(sameAgain.data.since)).length);
+    assert.ok(said.length > 0 && bound.text.includes(said), sameAgain.text);
+    assert.equal((await mine.call('bed/release', { bed_id: KIT_ENVIRONMENT })).isError, false);
 
     // Taking it is what it is for an environment with a program an administrator registered: a booking run of the member.
     const taken = await mine.call('bed/acquire', { bed_id: KIT_ENVIRONMENT });

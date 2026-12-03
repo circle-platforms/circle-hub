@@ -1007,10 +1007,12 @@ function dispatchNoteLine(note: DispatchNote): string {
   return `${message}；状态未知；原因还没查清；下一步由使用者继续读取设备输出；决定者程序`;
 }
 
-function submitLead(v: Pick<SubmitOut, 'acceptance' | 'step_name'>): string {
+function submitLead(v: Pick<SubmitOut, 'acceptance' | 'step_name' | 'errors'>): string {
   const name = typeof v.step_name === 'string' ? v.step_name.trim() : '';
   const labeled = name.length > 0 ? name : null;
   if (v.acceptance === 'accepted') return labeled ? `${labeled}已核对。` : '核对已完成。';
+  // A check the Hub could not finish found nothing wrong: the reader is not sent to change a submission nobody has judged.
+  if ((v.errors?.length ?? 0) > 0 && v.errors!.every((error) => error.code === 'check_error')) return labeled ? `${labeled}没有核对完。` : '核对没有做完。';
   return labeled ? `${labeled}有错误。` : '核对有错误。';
 }
 

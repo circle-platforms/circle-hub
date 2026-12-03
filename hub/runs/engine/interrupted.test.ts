@@ -6,6 +6,7 @@ import { sandboxSkip, type Harness } from './testing/harness.ts';
 import { openRetryHarness as openHarness } from './testing/retry-harness.ts';
 import { standardDocument, toyMap } from './testing/mindmap.ts';
 import { actionsOf, putRun, putAction, submissionsOf } from './store.ts';
+import { interruptedNext } from './submit.ts';
 let pg:TemporaryPostgres;let h:Harness;const skip=await sandboxSkip();
 before(async()=>{pg=await startPostgres();if(!skip)h=await openHarness(pg);});
 after(async()=>{await h?.close();await pg?.stop();});
@@ -20,6 +21,15 @@ test('an internal failure leaves an interrupted action and startup maintenance r
   assert.equal(response.acceptance,'not_accepted');
   assert.ok(response.errors.some(e=>e.code==='check_error'&&e.fix?.includes('自动重验')));
   assert.ok(!JSON.stringify(response).includes('synthetic internal interruption detail'));
+  // The real shape of 2026-12-02: the cause lay in the submission, so the same submission was interrupted again. The second answer no longer
+  // sends it in unchanged; it says to stop and where the cause is found.
+  h.workflows.byDigest=async()=>{throw new Error('synthetic internal interruption detail');};
+  let again;
+  try{again=await h.service.submitResult(h.alice,body,h.call('judge-observed'));}finally{h.workflows.byDigest=original;}
+  const second=again.errors.find(e=>e.code==='check_error')!;
+  assert.equal(response.errors.find(e=>e.code==='check_error')!.fix,interruptedNext({kept:true,unfinished:1,revalidates:true,session:'given'}),'the first unfinished check of a kept submission');
+  assert.equal(second.fix,interruptedNext({kept:true,unfinished:2,revalidates:true,session:'given'}),'the second unfinished check of the same submission is counted, and its next step is another one');
+  assert.notEqual(second.fix,response.errors.find(e=>e.code==='check_error')!.fix);
   const detail=(await h.service.getRun(h.alice,run.run))!;
   assert.equal(detail.submissions[0].acceptance,null);
   assert.equal(detail.submissions[0].errors[0].message,'未校验（中断）');

@@ -5,7 +5,7 @@ import { canSeeRun } from './readers.ts';
 import { recheckProduction } from './start.ts';
 import { applyDispatchResults } from './dispatch-results.ts';
 import { parseReference } from '../../refs/api.ts';
-import { submitResult, roundsUsedOf } from './submit.ts';
+import { submitResult, roundsUsedOf, unfinishedChecks, UNFINISHED_CHECKS_LIMIT } from './submit.ts';
 import { isObject, receivedDigest } from './util.ts';
 import { randomBytes } from 'node:crypto';
 // Startup and periodic deterministic maintenance. It writes new records; no historical run/result is changed.
@@ -235,8 +235,8 @@ async function recoverRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Prom
     const independent=run.requirements.some(r=>r.accepted_producer==='independent_judgment');
     const historicalSession=detail&&typeof detail.session==='string'?detail.session:null;
     const history=await actionsOf(ctx.deps.records.store,run.run);
-    const failures=Math.max(history.filter(a=>a.body.detail.hub_error===true&&a.body.detail.submission===(isObject(submission.body)?receivedDigest(submission.body).digest:null)).length,history.filter(a=>a.body.detail.recovery_submission===submission.digest).length);
-    if (isVerbatimObject(submission) || !isObject(submission.body) || (independent && historicalSession === null) || failures >= 3) {
+    const counted=unfinishedChecks(history,isObject(submission.body)?receivedDigest(submission.body).digest:null,submission.digest),failures=Math.max(counted.interrupted,counted.reserved);
+    if (isVerbatimObject(submission) || !isObject(submission.body) || (independent && historicalSession === null) || failures >= UNFINISHED_CHECKS_LIMIT) {
       const admin = await activeAdmin(ctx, '中断重验缺少具名管理员');
       const missing = independent && historicalSession === null ? `提交记录 ${submission.digest} 当时没有记录会话 id` : `提交记录 ${submission.digest} 的核验仍未完成（自动恢复至多三次，包含进程终止前已预约的尝试）`;
       await putRequest(ctx, { run: run.run, kind: 'repair', audience: admin.id, due: nextDue(ctx), missing, source: submission.digest, code: 'check_error', next_action: independent && historicalSession === null ? '请原提交者带 Circle-Session-Id 原样 submit_result；不能补造历史会话' : '管理员修复核验故障后，请原提交者带原会话原样 submit_result' });

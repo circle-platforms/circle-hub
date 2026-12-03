@@ -159,6 +159,37 @@ async function storeReceived(
   return { record: await putSubmission(store, { run, digest: received.digest, body, parses: false, createdAt: at }), why: received.canonical ? 'too_large' : 'canonical' };
 }
 
+/** After this many unfinished checks of one kept submission, maintenance stops validating it again by itself and asks an administrator. */
+export const UNFINISHED_CHECKS_LIMIT = 3;
+/**
+ * How often the check of one kept submission did not finish, as the run's actions show it: the validations the Hub could not finish (whoever
+ * asked for them, whatever the cause) and the recovery attempts reserved for it, a reservation standing for an attempt that left no other
+ * trace. The answer to the member and maintenance count with this one function, so that what the answer promises is what maintenance does.
+ */
+export function unfinishedChecks(history: ReadonlyArray<{ body: { detail: Record<string, unknown> } }>, received: string | null, record: string): { interrupted: number; reserved: number } {
+  return {
+    interrupted: history.filter((action) => action.body.detail.hub_error === true && action.body.detail.submission === received).length,
+    reserved: history.filter((action) => action.body.detail.recovery_submission === record).length,
+  };
+}
+
+/**
+ * The next step after a check of a submission that the Hub could not finish, by what is known: whether the submission is kept; how many
+ * checks of it have not finished, this one included (null when that could not be read); whether maintenance validates it again by itself
+ * (it does not for a submission kept verbatim, for an independent judgment whose call carried no session, nor from the third unfinished
+ * check on: those go to an administrator); and whether the call carried a session. Whether the cause passes by itself or lies in what was
+ * submitted is not known here, so no branch says either.
+ */
+export function interruptedNext(known: { kept: boolean; unfinished: number | null; revalidates: boolean; session: 'given' | 'absent' | 'required' }): string {
+  const again = known.session === 'required' ? '在请求头 Circle-Session-Id 里带上本会话的 id，把同一份提交原样再交一次' : known.session === 'given' ? '带原会话原样重交一次' : '原样重交一次';
+  const stop = '再得到这个答复就停下，请使用者联系管理员查这次运行的调用记录';
+  if (!known.kept) return `提交没有保存，也没有核对，Hub 不会自动重验。${again}；${stop}`;
+  if (known.unfinished === null) return `提交已保存，这次核对没有做完，此前有没有中断过没有读到。${again}；${stop}`;
+  if (known.unfinished > 1) return `提交已保存，核对已经 ${known.unfinished} 次没有做完。管理员处理之前不要再原样重交：请使用者联系管理员查这次运行的调用记录；管理员修复后${again}，原因若在提交的内容，按管理员指出的位置修改后重交`;
+  if (!known.revalidates) return `提交已保存，这次核对没有做完。这份提交 Hub 不会自动重验，会向管理员发修复请求；${again}，${stop}`;
+  return `提交已保存，这次核对没有做完。Hub 每分钟自动重验一次，核对累计三次没有做完时向管理员发修复请求；约一分钟后可${again}读取结果，${stop}`;
+}
+
 export async function submitResult(ctx: EngineContext, user: Principal, args: Record<string, unknown>, call: CallContext, refresh = false): Promise<SubmitAnswer> {
   const store = ctx.deps.records.store;
   const runId = isObject(args) && typeof args.run === 'string' ? args.run : null;
@@ -184,8 +215,19 @@ export async function submitResult(ctx: EngineContext, user: Principal, args: Re
         if(record!==null)await putAction(ctx.deps.records.store,{action:'validate',run:stored.body.run,inputs:[recReference(record.digest)],submissionRecord:record.digest,startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:[error.reason],result:'error',errorCode:error.reason,detail:{hub_error:true,source:error.reference,reason:error.reason,retry_attempts:error.attempts,submission:received.digest,session:sessionOf(call),model:declaredModel,repair:[],result:null,fix:error.fix}});
         return {call_result:'error',acceptance:'not_accepted',errors:[protocolError('SOURCE_UNAVAILABLE',error.message,{fix:error.fix})]};
       }
-      if(record!==null)await putAction(ctx.deps.records.store,{action:'validate',run:stored.body.run,inputs:[recReference(record.digest)],submissionRecord:record.digest,startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:['check_error'],result:'error',errorCode:'check_error',detail:{hub_error:true,submission:received.digest,session:sessionOf(call),model:declaredModel,repair:[],result:null,fix:'Hub 将在启动和每分钟自动重验，最多三次；也可带同一会话原样重交，不需要修改提交'}});
-      return {call_result:'error',acceptance:'not_accepted',errors:[{code:'check_error',message:'未校验（中断）',fix:'Hub 将自动重验；也可带同一会话原样重交，不需要修改提交'}]};
+      // What is known here is that the check did not finish. The count is read where the first fault may lie: when it cannot be read the
+      // answer says so and is still given, and the interruption is still recorded.
+      let unfinished:number|null=1;
+      if(record!==null){
+        try{const counted=unfinishedChecks(await actionsOf(ctx.deps.records.store,stored.body.run),received.digest,record.digest);unfinished=Math.max(counted.interrupted+1,counted.reserved);}
+        catch(inner){unfinished=null;ctx.log({traceId:call.traceId,run:stored.body.run,what:'submit_result interrupted',detail:`the earlier unfinished checks of this submission could not be read: ${describe(inner)}`});}
+      }
+      // Maintenance's own conditions (maintainRuns): what it does not validate again goes to an administrator.
+      const needsSession=stored.body.requirements.some(r=>r.accepted_producer==='independent_judgment')&&sessionOf(call)===null;
+      const revalidates=record!==null&&unfinished!==null&&unfinished<UNFINISHED_CHECKS_LIMIT&&!isVerbatimObject(record)&&isObject(record.body)&&!needsSession;
+      const fix=interruptedNext({kept:record!==null,unfinished,revalidates,session:needsSession?'required':sessionOf(call)===null?'absent':'given'});
+      if(record!==null)await putAction(ctx.deps.records.store,{action:'validate',run:stored.body.run,inputs:[recReference(record.digest)],submissionRecord:record.digest,startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:['check_error'],result:'error',errorCode:'check_error',detail:{hub_error:true,submission:received.digest,session:sessionOf(call),model:declaredModel,repair:[],result:null,fix}});
+      return {call_result:'error',acceptance:'not_accepted',errors:[{code:'check_error',message:'未校验（中断）',fix}]};
     }
   });
 }
