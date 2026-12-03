@@ -298,10 +298,14 @@ for (const status of [404, 403]) test(`a build whose source the systems answer H
     assert.deepEqual(await k.ensureVersionReady!(product, target, w.user), ended);
     minutes(0.2);
   }
-  // The answer after the kept time is of another reading: not the kept one, whether that reading has ended or still goes on.
+  // The reading after the kept time is another reading: while it goes on, its answer names when the one before it ended and
+  // carries that one's reason and code.
+  hold = new Promise<void>((resolve) => { open = resolve; });
   const later = await k.ensureVersionReady!(product, target, w.user);
-  assert.equal(later.root, null);
-  assert.notDeepEqual(later.read, ended.read);
+  assert.ok(later.pending, 'the reading after the kept time is going on');
+  assert.deepEqual(later.pending.previous, { ended: '2026-11-01T00:20:00.000Z', reason: ended.reason, ...(status === 404 ? { reason_code: 'SOURCE_ABSENT' } : {}) });
+  open();
+  hold = null;
 });
 
 test('a product pack published since a reading ended is read at once: the answer kept from the pack before it is not given', { timeout: 120_000 }, async (t) => {
@@ -442,6 +446,136 @@ test('the time a reading waits behind another reading of the product is not part
   for (let asked = 0; ended.pending !== undefined && asked < 2000; asked++) ended = await k.ensureVersionReady!(product, behind, w.user);
   assert.equal(ended.root, null);
   assert.deepEqual(ended.read, { since: '2026-11-01T00:10:00.000Z', ended: '2026-11-01T00:10:00.000Z', again_at: '2026-11-01T00:12:00.000Z' });
+});
+
+const EMPTY_COMPLETE_PLAN = 'export default input=>({fetch:[],builds:[],done:true});';
+const minutesBetween = (from: string, to: string): number => (Date.parse(to) - Date.parse(from)) / 60_000;
+
+/** A reading that takes `took` minutes of the test's clock and ends without a root, as the call that comes back is answered. */
+async function readingOf(t: { after: (fn: () => Promise<void> | void) => void }, plan: string | null, target: { build?: string; line?: string }, took: number): Promise<{ ended: Awaited<ReturnType<NonNullable<ReturnType<typeof createKnowledge>['ensureVersionReady']>>> }> {
+  const w = await makeWorld(postgres, plan === null ? {} : { pack: { functions: { 'plan.ts': plan } } });
+  t.after(w.close);
+  // The standard site has a listing page that answers 404; a plan of its own reads the start page alone.
+  if (plan === null) standardSite(w.external); else w.external.set('site:page:index', { bytes: '<p>synthetic index</p>', mediaType: 'text/html' });
+  let now = Date.parse('2026-11-01T00:00:00.000Z');
+  let hold: Promise<void> | null = null;
+  const external: ExternalReaderPort = {
+    accepts: (id) => w.external.accepts(id),
+    read: async (id: string, ctx: ExternalReadContext): Promise<ExternalRead> => { if (hold !== null) await hold; return w.external.read(id, ctx); },
+  };
+  const k = createKnowledge({ clock: () => new Date(now), ...TEST_KNOWLEDGE_READ_PORTS, records: w.kit, parsers: createTestParserRegistry(), packs: w.packs, external, sandbox: { requireOsIsolation: await sandboxIsolation() }, admin: w.admin, dataDir: w.kit.dataDir, versionWaitMs: 40 });
+  const product = w.product.product.id;
+  let open!: () => void;
+  hold = new Promise<void>((resolve) => { open = resolve; });
+  assert.ok((await k.ensureVersionReady!(product, target, w.user)).pending);
+  now += took * 60_000;
+  open();
+  hold = null;
+  let ended = await k.ensureVersionReady!(product, target, w.user);
+  for (let asked = 0; ended.pending !== undefined && asked < 2000; asked++) ended = await k.ensureVersionReady!(product, target, w.user);
+  return { ended };
+}
+
+for (const [took, kept] of [[0.5, 2], [20, 20], [45, 30]] as const) {
+  test(`a plan that read every page and does not list the build: the answer is what the build source says, and a reading of ${took} minutes is kept ${kept}`, { timeout: 120_000 }, async (t) => {
+    const { ended } = await readingOf(t, EMPTY_COMPLETE_PLAN, { build: 'Rel_ACME_9_9_99' }, took);
+    assert.equal(ended.root, null);
+    assert.equal(ended.definite, true);
+    assert.equal(minutesBetween(ended.read!.ended, ended.read!.again_at), kept);
+  });
+}
+
+test('a plan that did not run to its end leaves open what the build source has: the answer is kept two minutes', { timeout: 120_000 }, async (t) => {
+  // It asks for another page each round until the rounds run out, then it says it is not done without a page to read.
+  for (const plan of ["export default input=>({fetch:['site:page:more-'+Object.keys(input.read).length],builds:[],done:false});", 'export default input=>({fetch:[],builds:[],done:false});']) {
+    const { ended } = await readingOf(t, plan, { build: 'Rel_ACME_9_9_99' }, 20);
+    assert.equal(ended.root, null);
+    assert.equal(ended.definite, undefined, plan);
+    assert.equal(minutesBetween(ended.read!.ended, ended.read!.again_at), 2, plan);
+  }
+});
+
+test('a version line asked for without a build: not what the source says while a listing page could not be read, and what it says over a plan that read every page', { timeout: 120_000 }, async (t) => {
+  const partial = await readingOf(t, null, { line: '9.9' }, 20);
+  assert.equal(partial.ended.root, null);
+  assert.equal(partial.ended.definite, undefined, 'one listing page could not be read');
+  const whole = await readingOf(t, EMPTY_COMPLETE_PLAN, { line: '9.9' }, 20);
+  assert.equal(whole.ended.root, null);
+  assert.equal(whole.ended.definite, true);
+});
+
+test('a reading that ended with an error: the error is answered for two minutes without reading again, and the reading after it says when that one ended', { timeout: 120_000 }, async (t) => {
+  const w = await makeWorld(postgres);
+  t.after(w.close);
+  standardSite(w.external);
+  let now = Date.parse('2026-11-01T00:00:00.000Z');
+  let hold: Promise<void> | null = null;
+  let lookups = 0;
+  // The reading asks who the administrator is before anything else; that lookup waits, then fails.
+  const principals = new Proxy(w.kit.principals, { get: (inner, property) => property === 'get' ? async () => { lookups++; if (hold !== null) await hold; throw new Error('synthetic database failure'); } : Reflect.get(inner, property, inner) as unknown });
+  const records = new Proxy(w.kit, { get: (inner, property) => property === 'principals' ? principals : Reflect.get(inner, property, inner) as unknown });
+  const k = createKnowledge({ clock: () => new Date(now), ...TEST_KNOWLEDGE_READ_PORTS, records, parsers: createTestParserRegistry(), packs: w.packs, external: w.external, sandbox: { requireOsIsolation: await sandboxIsolation() }, admin: w.admin, dataDir: w.kit.dataDir, versionWaitMs: 40 });
+  const product = w.product.product.id, target = { build: 'Rel_ACME_9_9_99' };
+  let open!: () => void;
+  hold = new Promise<void>((resolve) => { open = resolve; });
+  assert.ok((await k.ensureVersionReady!(product, target, w.user)).pending, 'told to wait');
+  now += 5 * 60_000;
+  open();
+  hold = null;
+  let thrown: unknown = null;
+  for (let asked = 0; thrown === null && asked < 2000; asked++) {
+    try { assert.ok((await k.ensureVersionReady!(product, target, w.user)).pending, 'either still pending or the error'); } catch (error) { thrown = error; }
+  }
+  assert.match(String((thrown as Error).message), /synthetic database failure/);
+  const lookupsOfOne = lookups;
+  now += 60_000;
+  await assert.rejects(k.ensureVersionReady!(product, target, w.user), /synthetic database failure/);
+  assert.equal(lookups, lookupsOfOne, 'the kept error is answered without another reading');
+  // Past the two minutes the Hub reads again; an error has no reason to pass on, only when it ended.
+  now += 70_000;
+  hold = new Promise<void>((resolve) => { open = resolve; });
+  const again = await k.ensureVersionReady!(product, target, w.user);
+  assert.ok(again.pending);
+  assert.deepEqual(again.pending.previous, { ended: '2026-11-01T00:05:00.000Z' });
+  open();
+  hold = null;
+});
+
+test('a reading that waited behind another is kept as long as its own run took, not as long as it waited', { timeout: 120_000 }, async (t) => {
+  const w = await makeWorld(postgres, { pack: { functions: { 'plan.ts': EMPTY_COMPLETE_PLAN } } });
+  t.after(w.close);
+  w.external.set('site:page:index', { bytes: '<p>synthetic index</p>', mediaType: 'text/html' });
+  let now = Date.parse('2026-11-01T00:00:00.000Z');
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  // Only the first read of the source systems waits: the first reading holds the product's turn for ten minutes.
+  let first = true;
+  const external: ExternalReaderPort = { accepts: (id) => w.external.accepts(id), read: async (id, ctx) => { if (first) { first = false; await gate; } return w.external.read(id, ctx); } };
+  const k = createKnowledge({ clock: () => new Date(now), ...TEST_KNOWLEDGE_READ_PORTS, records: w.kit, parsers: createTestParserRegistry(), packs: w.packs, external, sandbox: { requireOsIsolation: await sandboxIsolation() }, admin: w.admin, dataDir: w.kit.dataDir, versionWaitMs: 40 });
+  const product = w.product.product.id, behind = { build: 'Rel_ACME_8_8_88' };
+  assert.ok((await k.ensureVersionReady!(product, { build: 'Rel_ACME_9_9_99' }, w.user)).pending);
+  assert.ok((await k.ensureVersionReady!(product, behind, w.user)).pending);
+  now += 10 * 60_000;
+  open();
+  let ended = await k.ensureVersionReady!(product, behind, w.user);
+  for (let asked = 0; ended.pending !== undefined && asked < 2000; asked++) ended = await k.ensureVersionReady!(product, behind, w.user);
+  assert.equal(ended.definite, true);
+  assert.equal(ended.read!.since, '2026-11-01T00:10:00.000Z');
+  assert.equal(minutesBetween(ended.read!.ended, ended.read!.again_at), 2, 'ten minutes of waiting are not ten minutes of reading');
+});
+
+test('a sync the Hub refuses before it reads anything (a variable that is not set) gives its reason, and is not what the source systems say', { timeout: 120_000 }, async (t) => {
+  const declaration = { variables: [{ name: 'DEMO_SYNC_NOTE', description: 'Synthetic note', schema: { type: 'string' }, default: 'synthetic default' }], sync: { start: ['site:page:index'], plan: { module: 'functions/plan.ts' }, max_rounds: 6, max_reads: 50, options: { note: '${var:DEMO_SYNC_NOTE}' } } };
+  const w = await makeWorld(postgres, { pack: { declaration } });
+  t.after(w.close);
+  standardSite(w.external);
+  const k = createKnowledge({ ...TEST_KNOWLEDGE_READ_PORTS, records: w.kit, parsers: createTestParserRegistry(), packs: w.packs, external: w.external, sandbox: { requireOsIsolation: await sandboxIsolation() }, admin: w.admin, dataDir: w.kit.dataDir, versionWaitMs: 5000 });
+  const result = await k.ensureVersionReady!(w.product.product.id, { build: 'Rel_ACME_9_9_99' }, w.user);
+  assert.equal(result.root, null);
+  assert.match(result.reason ?? '', /DEMO_SYNC_NOTE.*circle-hub var set/);
+  assert.equal(result.reason_code, undefined);
+  assert.equal(result.definite, undefined);
+  assert.equal(result.read, undefined, 'nobody was told to wait, so nothing is kept');
 });
 
 test('a reading that ends within the time a call waits is answered as before, and the next call reads again', { timeout: 120_000 }, async (t) => {

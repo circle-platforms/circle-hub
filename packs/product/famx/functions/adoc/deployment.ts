@@ -25,7 +25,7 @@ export function addAdocSources(build:BuildInfo,options:Record<string,unknown>,re
    build.sources[adocRole(family,'meta')]=rootId(root);build.sources[adocRole(family,'files')]=[];
    const walk=booksOf(root,mainsOf(config.main,config.app_main),id=>{
     const page=read[id];if(page===undefined)return undefined;
-    if(!page.ok||page.parser!=='json@1')return stop('directory_unreadable',`名称族 ${family} 的目录清单读不出`,`请管理员核对 SVN 资源和 ${family}_ADOC_ROOT，保留旧根，重跑同步`);
+    if(!page.ok||page.parser!=='json@1')return stop('directory_unreadable',`名称族 ${family} 的目录清单读不出`,`请管理员核对 SVN 资源和 ${family}_ADOC_ROOT（这条版本线在 ${family}_ADOC_LINE_ROOTS 里写明了目录时核对那一条），保留旧根，重跑同步`);
     return page.model;
    });
    walk.pending.forEach(want);
@@ -44,7 +44,7 @@ export async function familyManual(input:ProducerInput):Promise<ProducerOutput>{
  if(input.params.root===null)return manual(input);
  const root=directoryOf(input.params.root,input.build.line,input.params.layout,input.params.line_roots)!;
  const meta=input.slots.meta;
- if(!meta||meta.parser!=='json@1')return stop('directory_unreadable',`名称族 ${family} 缺少固定修订号的目录清单`,`请管理员核对 SVN 资源和 ${family}_ADOC_ROOT 后重跑同步，旧根不动`);
+ if(!meta||meta.parser!=='json@1')return stop('directory_unreadable',`名称族 ${family} 缺少固定修订号的目录清单`,`请管理员核对 SVN 资源和 ${family}_ADOC_ROOT（这条版本线在 ${family}_ADOC_LINE_ROOTS 里写明了目录时核对那一条）后重跑同步，旧根不动`);
  const given=input.lists?.files??[];
  const byId=new Map(given.map(slot=>[slot.external,slot]));
  if(byId.size!==given.length)return stop('duplicate_file','文件组重复绑定同一个来源');

@@ -431,6 +431,7 @@ test('a directory stated for the version line is the one seeded, and a statement
   const refused = await knowledgeSeed(other.w.knowledge, other.w.packs, other.w.admin, parseKnowledgeSeedArgs(args), other.resources);
   assert.equal(refused.ok, false, formatSeedReport(refused));
   assert.equal(refused.root, null);
+  assert.match(formatSeedReport(refused), /elsewhere%2F10\.8|elsewhere\/10\.8/, 'the refusal names the directory the template gives');
 });
 
 test('a server labelling the adoc files octet-stream still seeds when the producer declares text@1', { timeout: 120000 }, async (t) => {

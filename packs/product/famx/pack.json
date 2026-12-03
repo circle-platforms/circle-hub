@@ -13,8 +13,8 @@
     },
     {
       "path": "functions/adoc/deployment.ts",
-      "sha256": "681543225e925a0a2d9e81264edc1078ed81909ad0dbc6c0b46fbc4b2fdb339b",
-      "size": 8817
+      "sha256": "b7d0aa17137e6ac51546ba1d4efd239b1e358dac79cdb279891482392540febc",
+      "size": 8990
     },
     {
       "path": "functions/adoc/engine.ts",

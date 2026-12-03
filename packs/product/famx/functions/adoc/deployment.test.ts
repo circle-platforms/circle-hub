@@ -143,6 +143,7 @@ test('a directory that deployment data states for one version line is used for t
  const malformed=structuredClone(build);const said:string[]=[];
  addAdocSources(malformed,{adoc:{FAMX:{root:'elsewhere/{line}',main:'book.adoc',line_roots:{'10.8.1':'/abs'}},FAMY:{root:null,main:'book.adoc'}}},{},()=>assert.fail('a malformed statement sends no read request'),said);
  assert.equal(said.length,1);assert.ok(said[0].startsWith('FAMX_ADOC_LINE_ROOTS：'),said[0]);
+ assert.deepEqual(malformed.sources,build.sources);
  // The plan asks for the stated directory of the build's line, and the producer walks the same one.
  const options={adoc:{FAMX:{root:'elsewhere/{line}',main:'book.adoc',line_roots:{'10.8.1':root}},FAMY:{root:null,main:'book.adoc'}}};
  const planned=structuredClone(build);const wanted:string[]=[];const notes:string[]=[];

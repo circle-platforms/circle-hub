@@ -3,6 +3,7 @@
 // select_build rule chooses (projected), or, when the product has none, the newest released build of the line with a root
 // (the documented default), with alternatives the caller may name instead. The run locks the root of the chosen build.
 import type { ProvenanceType } from '../../../contracts/generated/vocabulary.ts';
+import type { ProtocolCode } from '../../../contracts/generated/protocol.ts';
 import { Claim, type Warrant } from '../../../contracts/src/claim.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import { SelectBuildInput, SelectBuildOutput, type KnownBuild } from '../../../contracts/src/product.ts';
@@ -77,7 +78,7 @@ function searchedSummary(ensured: EnsureVersionResult | null | undefined): strin
  * source of the build was absent, so the words may be of another failure. Null when the code does not say absent.
  */
 const ABSENT_SAID = '来源系统里确定没有这个版本要用的一项来源（SOURCE_ABSENT），是哪一项记在管理员的调用日志里';
-const absentSaid = (given: { reason?: string; reason_code?: string } | null | undefined): string | null => given?.reason !== undefined && given.reason_code === 'SOURCE_ABSENT' ? ABSENT_SAID : null;
+const absentSaid = (given: { reason?: string; reason_code?: ProtocolCode } | null | undefined): string | null => given?.reason !== undefined && given.reason_code === 'SOURCE_ABSENT' ? ABSENT_SAID : null;
 
 /**
  * What the Hub's own reading for the version asked for ended with when it produced no knowledge (K01): the reason, and when the

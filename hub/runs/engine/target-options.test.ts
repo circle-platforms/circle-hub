@@ -242,6 +242,80 @@ test('a build whose reading ended without a root is refused with what that readi
   assert.equal(bare.adminNote, null);
 });
 
+test('a reason whose code is anything but SOURCE_ABSENT is never said to be an absence: the member is told only where the reason is', async () => {
+  const ctx = context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true), build('Beta_MERIDIAN_10_9_0_585', '10.9', false)], new Set());
+  const knowledge = (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge;
+  knowledge.rootOfBuild = async () => null;
+  const read = { since: '2026-11-01T00:00:00.000Z', ended: '2026-11-01T00:22:00.000Z', again_at: '2026-11-01T00:24:00.000Z' };
+  for (const code of ['SOURCE_UNPARSEABLE', 'SOURCE_UNAVAILABLE', 'SOURCE_NOT_PERMITTED']) {
+    knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: [], reason: '构建时间格式无法识别', reason_code: code, read });
+    const kept = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+    assert.equal(kept.error.message, '构建 Beta_MERIDIAN_10_9_0_585 还没有知识根；Hub 在 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z 读取资料，没有产出这个版本的资料：原因记在管理员的调用日志里；2026-11-01T00:24:00.000Z 之前 Hub 不重读来源系统', code);
+    assert.doesNotMatch(kept.error.message + (kept.error.fix ?? ''), /SOURCE_|确定没有|构建时间格式/, code);
+    assert.equal(kept.adminNote, `按需读取没有产出知识根（${code}）：构建时间格式无法识别；读取自 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z`);
+    knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: [], pending: { since: AT, retry_at: AT, previous: { ended: '2026-11-01T00:22:00.000Z', reason: '构建时间格式无法识别', reason_code: code } } });
+    const pending = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+    assert.doesNotMatch(pending.error.message + (pending.error.fix ?? ''), /SOURCE_|确定没有|构建时间格式/, code);
+    assert.match(pending.error.message, /Hub 上一次读取在 2026-11-01T00:22:00\.000Z 结束，没有产出这份资料；/);
+    assert.equal(pending.adminNote, `上一次按需读取（2026-11-01T00:22:00.000Z 结束）没有产出知识根（${code}）：构建时间格式无法识别`);
+  }
+});
+
+test('every refusal of a version without a root carries what the reading ended with and hands the reason to the administrator: an unknown build name, a version line alone, and a build with nothing to list', async () => {
+  const read = { since: '2026-11-01T00:00:00.000Z', ended: '2026-11-01T00:22:00.000Z', again_at: '2026-11-01T00:44:00.000Z' };
+  const ensured = { ok: false, root: null, searched: [], query: [], reason: '生产器 manual 运行失败：缺少目录清单', reason_code: 'SOURCE_ABSENT', definite: true, read };
+  const said = `；Hub 在 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z 读取资料，没有产出这个版本的资料：${ABSENT_SAID}；2026-11-01T00:44:00.000Z 之前 Hub 不重读来源系统`;
+  const note = '按需读取没有产出知识根（SOURCE_ABSENT）：生产器 manual 运行失败：缺少目录清单；读取自 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z';
+  const refused = async (ctx: EngineContext, input: Record<string, unknown>): Promise<{ error: ProtocolError; adminNote: string | null }> => {
+    (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge.ensureVersionReady = async () => ensured;
+    try {
+      await resolveTarget(ctx, user, workflow, StartRunInput.parse({ pack: 'synthetic', product: 'Meridian', inputs: {}, ...input }), AT, 'synthetic');
+    } catch (error) {
+      assert.ok(error instanceof Refusal, String(error));
+      return { error: error.errors[0]!, adminNote: error.adminNote };
+    }
+    assert.fail('refused');
+  };
+  // A name no build has, with builds to list and with none.
+  const unknown = await refused(withProduct(context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true)], new Set()), syncing), { build: 'no-such-build' });
+  assert.equal(unknown.error.path, '/build');
+  assert.equal(unknown.error.message, `产品线 meridian 里没有名字或别名是“no-such-build”的构建${said}`);
+  assert.equal(unknown.adminNote, note);
+  const unknownAlone = await refused(withProduct(context([], new Set()), syncing), { build: 'no-such-build' });
+  assert.equal(unknownAlone.error.message, `产品线 meridian 里没有名字或别名是“no-such-build”的构建${said}`);
+  assert.equal(unknownAlone.adminNote, note);
+  // A version line alone, with builds of the line that have no root and with no build at all: the step is the administrator's,
+  // and the line, which is the caller's own words, is quoted in the command.
+  const repair = (line: string): string => `这个版本的资料 Hub 没有产出：请管理员按调用日志里这次调用记下的原因修复，再同步这条版本线（circle-hub knowledge sync --product Meridian --line ${line}），同步出根后用同样的参数重试`;
+  const lineOnly = await refused(withProduct(context([build('Beta_MERIDIAN_10_9_0_585', '10.9', false)], new Set()), syncing), { version: '10.9' });
+  assert.equal(lineOnly.error.path, '/version');
+  assert.equal(lineOnly.error.message, `产品线 meridian 版本线 10.9 下没有已产出知识根的构建${said}`);
+  assert.equal(lineOnly.error.fix, repair('10.9'));
+  assert.equal(lineOnly.adminNote, note);
+  const lineAlone = await refused(withProduct(context([], new Set()), syncing), { version: '$(touch x)' });
+  assert.equal(lineAlone.error.fix, repair(`'$(touch x)'`));
+  assert.equal(lineAlone.adminNote, note);
+  // A build the Hub knows, with no other build to offer.
+  const ctx = withProduct(context([build('Beta_MERIDIAN_10_9_0_585', '10.9', false)], new Set()), syncing);
+  (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge.rootOfBuild = async () => null;
+  const alone = await refused(ctx, { build: 'Beta_MERIDIAN_10_9_0_585' });
+  assert.equal(alone.error.message, `构建 Beta_MERIDIAN_10_9_0_585 还没有知识根${said}`);
+  assert.equal(alone.error.fix, repair('10.9'));
+  assert.equal(alone.error.options, undefined);
+  assert.equal(alone.adminNote, note);
+  for (const answer of [unknown, unknownAlone, lineOnly, lineAlone, alone]) assert.doesNotMatch(JSON.stringify(answer.error), /目录清单/);
+});
+
+test('the sync command of a refusal with nothing to list quotes the caller\'s own version line too', async () => {
+  try {
+    await resolveTarget(withProduct(context([], new Set()), syncing), user, workflow, StartRunInput.parse({ pack: 'synthetic', product: 'Meridian', version: '10.9; echo', inputs: {} }), AT, 'synthetic');
+    assert.fail('no build to lock is refused');
+  } catch (error) {
+    assert.ok(error instanceof Refusal, String(error));
+    assert.match(error.errors[0]!.fix ?? '', /circle-hub knowledge sync --product Meridian --line '10\.9; echo'）/);
+  }
+});
+
 test('the sync command an answer hands the administrator puts a version line that is not plain in single quotes, where a shell expands nothing', async () => {
   const ctx = context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true)], new Set());
   const knowledge = (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge;

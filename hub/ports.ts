@@ -186,8 +186,12 @@ export interface EnsureVersionResult {
   query: string[];
   changed_uris?: string[];
   reason?: string;
-  /** The protocol code of that reason, when the reading that ended without a root gave one for the version asked for. */
-  reason_code?: string;
+  /**
+   * The code the sync's report gives for the version asked for, when the reading that ended without a root gave one. It is the
+   * report row's code, set when any source of the build was absent; `reason` is the text of the step that ended the production,
+   * which may be another failure. A member is therefore told the code's meaning, never the reason's words.
+   */
+  reason_code?: ProtocolCode;
   /**
    * The version has no root and the sync's report gives that as what the source systems say, not as what a failed read left
    * open: the plan read every page it asked for, ran to its end, and the build source does not list the version or lists it
@@ -203,9 +207,9 @@ export interface EnsureVersionResult {
   /**
    * The version is still being read from the source systems after the bounded time this call waited: since when, and when to ask
    * again. The reading goes on by itself and a later call for the same version joins it. Nothing else of the result is settled yet.
-   * previous: the reading before this one ended without a root, when, and with which reason.
+   * previous: the reading before this one ended without a root or with an error; when it ended, and its reason when it gave one.
    */
-  pending?: { since: string; retry_at: string; previous?: { ended: string; reason?: string; reason_code?: string } };
+  pending?: { since: string; retry_at: string; previous?: { ended: string; reason?: string; reason_code?: ProtocolCode } };
 }
 
 /**

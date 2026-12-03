@@ -14,6 +14,7 @@ import { findManifest, hydrateOfflineProduct, isOfflineRestoredRoot, listProduct
 import type { KnownBuild } from '../../contracts/src/product.ts';
 import type { RootSource } from '../../contracts/src/knowledge.ts';
 import type { EntryKind } from '../../contracts/generated/vocabulary.ts';
+import type { ProtocolCode } from '../../contracts/generated/protocol.ts';
 import type { Principal, SourceArtifact } from '../records/api.ts';
 import { pathSegments, pathOf, type ParserRegistry, type TreeReader } from '../refs/api.ts';
 import type { CatalogView, SandboxLimits } from '../rules/api.ts';
@@ -325,7 +326,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   // A caller waits for it a bounded time and is then told that it is still being read. The reading goes on, a later call for the same
   // version joins it instead of queueing another one behind it, and what a reading that somebody was told to wait for ended with
   // is kept for the call that comes back to ask, so that the caller who was told to ask again gets the answer of the reading he
-  // waited for at whatever pace he asks. No root, and that is what the source systems say (the result is `definite`): kept as
+  // waited for. No root, and that is what the source systems say (the result is `definite`): kept as
   // long as that reading took, at least two minutes and at most thirty, so that the source systems are not read for the same
   // answer more often than a reading takes; the answer says when it was read and when the Hub reads again. No root because a
   // read failed, or an error: two minutes, it may be passing. What an administrator changes meanwhile reaches the member who
@@ -340,8 +341,8 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   type VersionPrevious = NonNullable<NonNullable<EnsureVersionResult['pending']>['previous']>;
   interface VersionReading {
     since: Date;
-    /** When the reading itself began: readings of one product go one at a time, and one may wait behind another before that. */
-    began: Date | null;
+    /** When the reading itself began: readings of one product go one at a time, and one may wait behind another before that. Until then, when it was asked for. */
+    began: Date;
     run: Promise<EnsureVersionResult>;
     /** A caller's wait ran out while it was going on. */
     told: boolean;
@@ -364,8 +365,8 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   };
 
   /** A kept answer with the reading it comes from: when that ran, and until when the Hub answers with it. */
-  const keptAnswer = (reading: VersionReading, result: EnsureVersionResult): EnsureVersionResult => reading.ended === null ? result
-    : { ...result, read: { since: (reading.began ?? reading.since).toISOString(), ended: reading.ended.at.toISOString(), again_at: new Date(reading.ended.until).toISOString() } };
+  const keptAnswer = (reading: VersionReading, kept: NonNullable<VersionReading['ended']>, result: EnsureVersionResult): EnsureVersionResult =>
+    ({ ...result, read: { since: reading.began.toISOString(), ended: kept.at.toISOString(), again_at: new Date(kept.until).toISOString() } });
 
   const ensureVersionReady = async (
     productId: string,
@@ -395,7 +396,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
         if (versionReadings.get(key) !== ended) continue;
         if (held === null) {
           if ('error' in kept.outcome) throw kept.outcome.error;
-          return keptAnswer(ended, kept.outcome.result);
+          return keptAnswer(ended, kept, kept.outcome.result);
         }
       } else if ('result' in kept.outcome) {
         const { reason, reason_code } = kept.outcome.result;
@@ -407,12 +408,13 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     }
     if (reading === undefined) {
       // The reading begins when its turn among the product's readings comes, which is after this statement: it is queued, never run in place.
-      const started: VersionReading = { since: context.now(), began: null, run: readVersion(product, productId, target, by, query, () => { started.began = context.now(); }), told: false, ended: null, previous };
+      const asked = context.now();
+      const started: VersionReading = { since: asked, began: asked, run: readVersion(product, productId, target, by, query, () => { started.began = context.now(); }), told: false, ended: null, previous };
       versionReadings.set(key, started);
       const forget = (): void => { if (versionReadings.get(key) === started) versionReadings.delete(key); };
       // What the source systems say stands as long as the reading took, within the two bounds; what a failed read left open,
       // and an error, the lower bound.
-      const keptMs = (definite: boolean): number => definite ? Math.min(Math.max(clock() - (started.began ?? started.since).getTime(), VERSION_KEPT_MS), VERSION_KEPT_MAX_MS) : VERSION_KEPT_MS;
+      const keptMs = (definite: boolean): number => definite ? Math.min(Math.max(clock() - started.began.getTime(), VERSION_KEPT_MS), VERSION_KEPT_MAX_MS) : VERSION_KEPT_MS;
       started.run.then(
         (result) => { if (started.told && result.root === null) started.ended = { at: context.now(), until: clock() + keptMs(result.definite === true), outcome: { result } }; else forget(); },
         (error: unknown) => { if (started.told) started.ended = { at: context.now(), until: clock() + keptMs(false), outcome: { error } }; else forget(); },
@@ -425,8 +427,8 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), versionWaitMs); timer.unref(); }),
     ]).finally(() => clearTimeout(timer));
     // The reading ended while this call waited: when its answer is one that is kept, the call is told so like those after it.
-    if (waited !== null) return reading.ended !== null && 'result' in reading.ended.outcome ? keptAnswer(reading, waited.result) : waited.result;
-    // From here on somebody is told to wait: what the reading ends with is kept, also when it ends while this call looks below.
+    if (waited !== null) return reading.ended !== null && 'result' in reading.ended.outcome ? keptAnswer(reading, reading.ended, waited.result) : waited.result;
+    // A caller's wait ran out: from here on what the reading ends with is kept, also when it ends while this call looks below.
     reading.told = true;
     // What the Hub holds is not held up by its own checking: the run goes on with the root there is.
     const held = await heldRoot(productId, target);
@@ -434,7 +436,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     if (reading.ended !== null) {
       // It ended while this call looked for a root: the answer is there, nobody is told to wait for it.
       if ('error' in reading.ended.outcome) throw reading.ended.outcome.error;
-      return keptAnswer(reading, reading.ended.outcome.result);
+      return keptAnswer(reading, reading.ended, reading.ended.outcome.result);
     }
     return { ok: false, root: null, searched: [], query, pending: { since: reading.since.toISOString(), retry_at: new Date(clock() + VERSION_RETRY_MS).toISOString(), ...(reading.previous === null ? {} : { previous: reading.previous }) } };
   };
@@ -654,7 +656,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       // Why the version asked for has no root: the sync's own failure; else what the report says of the build asked for (of the
       // build its tree would come from first, then of the name itself), or of the builds of the line asked for; else the plan's
       // own note. A row counts when the sync processed the build and made no root: failed, or registered by name only.
-      let why: { reason: string; reason_code?: string } | null = report.error ? { reason: report.error } : null;
+      let why: { reason: string; reason_code?: ProtocolCode } | null = report.error ? { reason: report.error } : null;
       let definite = false;
       if (after === null && why === null) {
         const rootless = report.builds.filter((row) => row.root === null && (row.outcome === 'failed' || row.outcome === 'registered'));
