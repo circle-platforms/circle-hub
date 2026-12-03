@@ -42,11 +42,11 @@ const MAX_OPTIONS = 400;
 /** The claim fields an unresolved target adds besides its options (D05 R[8]). */
 type Extra = Pick<ProtocolError, 'options_coverage' | 'coverage' | 'warrant' | 'provenance' | 'collected_at' | 'missing'>;
 
-function unresolved(path: string, message: string, options: string[], fix?: string, extra: Extra = {}): Refusal {
+function unresolved(path: string, message: string, options: string[], fix?: string, extra: Extra = {}, adminNote: string | null = null): Refusal {
   const { options_coverage, ...claim } = extra;
   const listed = options.slice(0, MAX_OPTIONS);
   const list = options.length === 0 ? {} : { options: listed, options_coverage: options_coverage ?? { complete: listed.length === options.length, examined: listed.length, total: options.length } };
-  return new Refusal([protocolError('REFERENCE_UNRESOLVED', message, { path, ...list, ...(fix ? { fix } : {}), ...claim })]);
+  return new Refusal([protocolError('REFERENCE_UNRESOLVED', message, { path, ...list, ...(fix ? { fix } : {}), ...claim })], adminNote);
 }
 
 /** A build list as unresolved() takes it: the options and, in the extra fields, their coverage and the lookup's claim. */
@@ -71,6 +71,51 @@ function searchedSummary(ensured: EnsureVersionResult | null | undefined): strin
   return `；已检索来源：${shown}${suffix}${q}`;
 }
 
+/**
+ * What a member is told of the reason a reading gave (D05 R[3]): that the source systems definitely lack a source the version
+ * needs, when the reason's code says so, and nothing else. The reason's own words are the administrator's: its code is set when any
+ * source of the build was absent, so the words may be of another failure. Null when the code does not say absent.
+ */
+const ABSENT_SAID = '来源系统里确定没有这个版本要用的一项来源（SOURCE_ABSENT），是哪一项记在管理员的调用日志里';
+const absentSaid = (given: { reason?: string; reason_code?: string } | null | undefined): string | null => given?.reason !== undefined && given.reason_code === 'SOURCE_ABSENT' ? ABSENT_SAID : null;
+
+/**
+ * What the Hub's own reading for the version asked for ended with when it produced no knowledge (K01): the reason, and when the
+ * answer is one kept from a reading, when that reading ran and until when the Hub answers with it instead of reading again.
+ * The reason's own words go to the administrator's call log (readingAdminNote), never to the member.
+ */
+function readingNote(ensured: EnsureVersionResult | null | undefined): string {
+  if (!ensured || ensured.root !== null || ensured.pending !== undefined) return '';
+  const { read } = ensured;
+  if (ensured.reason === undefined) return read === undefined ? '' : `；这是 Hub 在 ${read.since} 至 ${read.ended} 那次读取的结果，${read.again_at} 之前 Hub 不重读来源系统`;
+  const why = absentSaid(ensured) ?? '原因记在管理员的调用日志里';
+  // A kept answer is of a reading made for an earlier call; nothing was read for this one.
+  return read === undefined
+    ? `；Hub 为这次调用读取资料，没有产出这个版本的资料：${why}`
+    : `；Hub 在 ${read.since} 至 ${read.ended} 读取资料，没有产出这个版本的资料：${why}；${read.again_at} 之前 Hub 不重读来源系统`;
+}
+
+/** The reason of the reading, whole, for the administrator's call log; null when the reading gave none. */
+function readingAdminNote(ensured: EnsureVersionResult | null | undefined): string | null {
+  if (!ensured || ensured.reason === undefined) return null;
+  return `按需读取没有产出知识根${ensured.reason_code === undefined ? '' : `（${ensured.reason_code}）`}：${ensured.reason}${ensured.read === undefined ? '' : `；读取自 ${ensured.read.since} 至 ${ensured.read.ended}`}`;
+}
+
+/** The administrator's step after a reading that gave a reason: repair it, then sync the line, which is what makes the root. */
+function readingRepair(product: ProductHandle, line: string | undefined, ensured: EnsureVersionResult | null | undefined): string | null {
+  if (!ensured || ensured.reason === undefined) return null;
+  return `这个版本的资料 Hub 没有产出：请管理员按调用日志里这次调用记下的原因修复，再同步这条版本线（${syncCommand(product, line)}），同步出根后用同样的参数重试`;
+}
+
+/**
+ * The administrator's command that syncs a product line, or one version line of it. A value that is not plain is put in single
+ * quotes, where a shell expands nothing: the line may be the caller's own words, and the command is one an administrator pastes.
+ */
+function syncCommand(product: ProductHandle, line: string | undefined): string {
+  const plain = (value: string): string => /^[\w.-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+  return `circle-hub knowledge sync --product ${plain(product.product.names[0] ?? product.product.id)}${line === undefined ? '' : ` --line ${plain(line)}`}`;
+}
+
 function noBuildToList(product: ProductHandle, known: readonly KnownBuild[], line: string | undefined, ensured?: EnsureVersionResult | null): { fix?: string; missing: string } {
   const pid = product.product.id;
   const scope = line === undefined ? `产品线 ${pid}` : `产品线 ${pid} 版本线 ${line}`;
@@ -92,8 +137,7 @@ function noBuildToList(product: ProductHandle, known: readonly KnownBuild[], lin
       fix: `没有该版本的资料（手册、命令树）${searchedNote}；请核对产品或版本号，或选择等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续`,
     };
   }
-  const name = product.product.names[0] ?? pid;
-  const command = `circle-hub knowledge sync --product ${/[\s'"]/.test(name) ? JSON.stringify(name) : name}${line === undefined ? '' : ` --line ${line}`}`;
+  const command = syncCommand(product, line);
   return { missing: lacking, fix: `由管理员同步这条产品线（${command}）：它从产品包声明的构建来源读出构建并产出知识根，同步报告逐个写明没产出根的构建和原因；同步后用报告里的构建名重试` };
 }
 
@@ -260,10 +304,18 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     // The version is still being read from the source systems and this call has waited its bounded time (K01). No run is opened on a
     // version whose knowledge is not settled: the caller is told the missing fact and when to ask again, and the reading goes on.
     const what = input.build !== undefined ? `构建 ${input.build}` : requestedLine !== undefined ? `版本线 ${requestedLine}` : `产品线 ${pid}`;
-    throw new Refusal([protocolError('SOURCE_RETRYABLE', `缺少${what} 的资料（手册、命令树）：Hub 自 ${ensuredVersion.pending.since} 起在从来源系统读取，还没有读完；下一次重读时间 ${ensuredVersion.pending.retry_at}`, {
+    // A reading that follows one which made no knowledge says so: the caller is not told a bare "still being read" about a version
+    // whose last reading ended, and the reason of that reading is what an administrator repairs meanwhile.
+    const before = ensuredVersion.pending.previous;
+    const earlier = before === undefined ? '' : `Hub 上一次读取在 ${before.ended} 结束，没有产出这份资料${absentSaid(before) === null ? '' : `（${ABSENT_SAID}）`}；`;
+    throw new Refusal([protocolError('SOURCE_RETRYABLE', `缺少${what} 的资料（手册、命令树）：${earlier}Hub 自 ${ensuredVersion.pending.since} 起在${before === undefined ? '' : '重新'}从来源系统读取，还没有读完；下一次重读时间 ${ensuredVersion.pending.retry_at}`, {
       path: input.build !== undefined ? '/build' : input.version !== undefined ? '/version' : '/product',
-      fix: '读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run',
-    })]);
+      fix: before === undefined
+        ? '读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run'
+        : before.reason === undefined
+          ? '重读在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run'
+          : `重读在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run。上一次没有产出的原因记在管理员的调用日志里，原因不变时这一次的结果相同：请管理员先按它修复，再同步这条版本线（${syncCommand(product, requestedLine)}）`,
+    })], before?.reason === undefined ? null : `上一次按需读取（${before.ended} 结束）没有产出知识根${before.reason_code === undefined ? '' : `（${before.reason_code}）`}：${before.reason}`);
   }
   let knownBuilds: Promise<KnownBuild[]> | undefined;
   const allKnown = (): Promise<KnownBuild[]> => knownBuilds ??= knowledge.builds(pid);
@@ -304,14 +356,14 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
         coverage: { complete: true, examined: all.length, total: all.length, note: '名字或别名不分大小写逐字相等才算，不按部分文字或版本号猜' },
       });
       const searched = searchedSummary(ensuredVersion);
-      const message = searched
+      const message = (searched
         ? `没有该版本的资料（手册、命令树）：产品线 ${pid} 里没有名字或别名是“${input.build}”的构建${searched}`
-        : `产品线 ${pid} 里没有名字或别名是“${input.build}”的构建`;
+        : `产品线 ${pid} 里没有名字或别名是“${input.build}”的构建`) + readingNote(ensuredVersion);
       if (options.length === 0) {
         const empty = noBuildToList(product, all, requestedLine, ensuredVersion);
-        throw unresolved('/build', message, options, empty.fix, { ...extra, missing: empty.missing });
+        throw unresolved('/build', message, options, empty.fix, { ...extra, missing: empty.missing }, readingAdminNote(ensuredVersion));
       }
-      throw unresolved('/build', message, options, searched ? '这个版本没有资料（手册、命令树）；请核对 build 名称或改用下面列出的一个构建，若尚未发布官方手册也可指定研发 Spec 或 SVN 路径继续' : '把 build 改成下面列出的一个名字，照原样抄写', extra);
+      throw unresolved('/build', message, options, searched ? '这个版本没有资料（手册、命令树）；请核对 build 名称或改用下面列出的一个构建，若尚未发布官方手册也可指定研发 Spec 或 SVN 路径继续' : '把 build 改成下面列出的一个名字，照原样抄写', extra, readingAdminNote(ensuredVersion));
     }
     if (input.version !== undefined && found.line !== input.version) {
       const [options, extra] = withBuilds(await withRoot(), `版本线 ${input.version} 里可以锁定知识根的构建`, { warrant: NAME_RULE, provenance: 'projected', collected_at: at });
@@ -331,14 +383,14 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
       const [all, extra] = withBuilds(known.filter(b => input.version === undefined || b.line === input.version), `${line}已知的构建（都还没有知识根）`, { provenance: 'projected', collected_at: at });
       const where = input.version !== undefined ? '/version' : '/build';
       const searched = searchedSummary(ensuredVersion);
-      const message = searched
+      const message = (searched
         ? `没有该版本的资料（手册、命令树）：产品线 ${pid} ${line}下没有已产出知识根的构建${searched}`
-        : `产品线 ${pid} ${line}下没有已产出知识根的构建`;
+        : `产品线 ${pid} ${line}下没有已产出知识根的构建`) + readingNote(ensuredVersion);
       if (all.length === 0) {
         const empty = noBuildToList(product, known, input.version, ensuredVersion);
-        throw unresolved(where, message, all, empty.fix, { ...extra, missing: empty.missing });
+        throw unresolved(where, message, all, readingRepair(product, input.version, ensuredVersion) ?? empty.fix, { ...extra, missing: empty.missing }, readingAdminNote(ensuredVersion));
       }
-      throw unresolved(where, message, all, searched ? `没有该版本的资料（手册、命令树）；请换一个版本线，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续` : '换一个版本线；要这条版本线的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra);
+      throw unresolved(where, message, all, readingRepair(product, input.version, ensuredVersion) ?? (searched ? `没有该版本的资料（手册、命令树）；请换一个版本线，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续` : '换一个版本线；要这条版本线的知识，请管理员同步这条产品线（circle-hub knowledge sync）'), extra, readingAdminNote(ensuredVersion));
     }
     const select = product.product.select_build;
     if (select !== undefined) {
@@ -392,14 +444,16 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   if (root === null) {
     const [options, extra] = withBuilds(await withRoot(), '可以锁定知识根的构建', { provenance: 'projected', collected_at: at });
     const searched = searchedSummary(ensuredVersion);
-    const message = searched
+    const message = (searched
       ? `没有该版本的资料（手册、命令树）：构建 ${buildName} 还没有知识根${searched}`
-      : `构建 ${buildName} 还没有知识根`;
+      : `构建 ${buildName} 还没有知识根`) + readingNote(ensuredVersion);
+    // The reading gave a reason: repairing it is the administrator's step, and the sync of the line is what makes the root.
+    const repair = readingRepair(product, build.line, ensuredVersion);
     if (options.length === 0) {
       const empty = noBuildToList(product, await allKnown(), build.line, ensuredVersion);
-      throw unresolved('/build', message, options, empty.fix, { ...extra, missing: empty.missing });
+      throw unresolved('/build', message, options, repair ?? empty.fix, { ...extra, missing: empty.missing }, readingAdminNote(ensuredVersion));
     }
-    throw unresolved('/build', message, options, searched ? '没有该版本的资料（手册、命令树）；可改选下面列出的一个构建，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续' : '换下面列出的一个构建；要这个构建的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra);
+    throw unresolved('/build', message, options, repair !== null ? `${repair}；也可改用下面列出的一个构建` : searched ? '没有该版本的资料（手册、命令树）；可改选下面列出的一个构建，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续' : '换下面列出的一个构建；要这个构建的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra, readingAdminNote(ensuredVersion));
   }
   const ground = treeReference(root.root, '/');
   basis.push(

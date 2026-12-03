@@ -173,3 +173,90 @@ test('a version that is still being read is refused as retryable, with since whe
   assert.equal(error.fix, '读取在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run');
   assert.equal(lookedUp, 0);
 });
+
+const ABSENT_SAID = '来源系统里确定没有这个版本要用的一项来源（SOURCE_ABSENT），是哪一项记在管理员的调用日志里';
+async function refusedWithNote(ctx: EngineContext, name: string): Promise<{ error: ProtocolError; adminNote: string | null }> {
+  try {
+    await resolveTarget(ctx, user, workflow, StartRunInput.parse({ pack: 'synthetic', product: 'Meridian', build: name, inputs: {} }), AT, 'synthetic');
+  } catch (error) {
+    assert.ok(error instanceof Refusal, String(error));
+    return { error: error.errors[0]!, adminNote: error.adminNote };
+  }
+  assert.fail('the build is refused');
+}
+
+test('a reading that follows one which produced no knowledge says when that one ended and that a source is absent when the code says so; the reason\'s own words go to the administrator', async () => {
+  const ctx = context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true)], new Set());
+  const knowledge = (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge;
+  const pending = { since: '2026-11-01T00:30:00.000Z', retry_at: '2026-11-01T00:31:15.000Z' };
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], pending: { ...pending, previous: { ended: '2026-11-01T00:22:00.000Z', reason: '生产器 manual 运行失败：缺少目录清单', reason_code: 'SOURCE_ABSENT' } } });
+  const absent = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(absent.error.code, 'SOURCE_RETRYABLE');
+  assert.equal(absent.error.message, `缺少构建 Beta_MERIDIAN_10_9_0_585 的资料（手册、命令树）：Hub 上一次读取在 2026-11-01T00:22:00.000Z 结束，没有产出这份资料（${ABSENT_SAID}）；Hub 自 2026-11-01T00:30:00.000Z 起在重新从来源系统读取，还没有读完；下一次重读时间 2026-11-01T00:31:15.000Z`);
+  assert.equal(absent.error.fix, '重读在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run。上一次没有产出的原因记在管理员的调用日志里，原因不变时这一次的结果相同：请管理员先按它修复，再同步这条版本线（circle-hub knowledge sync --product Meridian）');
+  assert.equal(absent.adminNote, '上一次按需读取（2026-11-01T00:22:00.000Z 结束）没有产出知识根（SOURCE_ABSENT）：生产器 manual 运行失败：缺少目录清单');
+  // A reason of any other kind is not said at all (D05 R[3]); the earlier ending is, and the administrator gets the words.
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], pending: { ...pending, previous: { ended: '2026-11-01T00:22:00.000Z', reason: '处理时出错：连接被拒绝' } } });
+  const other = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(other.error.message, '缺少构建 Beta_MERIDIAN_10_9_0_585 的资料（手册、命令树）：Hub 上一次读取在 2026-11-01T00:22:00.000Z 结束，没有产出这份资料；Hub 自 2026-11-01T00:30:00.000Z 起在重新从来源系统读取，还没有读完；下一次重读时间 2026-11-01T00:31:15.000Z');
+  assert.equal(other.adminNote, '上一次按需读取（2026-11-01T00:22:00.000Z 结束）没有产出知识根：处理时出错：连接被拒绝');
+  // A reading that ended with an error has no reason to pass on, and nothing is known that an administrator could repair.
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], pending: { ...pending, previous: { ended: '2026-11-01T00:22:00.000Z' } } });
+  const errored = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(errored.adminNote, null);
+  assert.equal(errored.error.fix, '重读在 Hub 上继续进行，不需要重新发起；到这个时刻后用同样的参数再调用 start_run');
+});
+
+test('a build whose reading ended without a root is refused with what that reading ended with: that a source is absent or that the reason is with the administrator, when it was read, until when the Hub answers with it, and the administrator\'s step', async () => {
+  const ctx = context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true), build('Beta_MERIDIAN_10_9_0_585', '10.9', false)], new Set());
+  const knowledge = (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge;
+  knowledge.rootOfBuild = async (_product: string, name: string) => name === 'Rel_MERIDIAN_10_8_1_66' ? { root, composition, product: 'meridian', build: build(name, '10.8.1', true), produced_at: AT } : null;
+  const read = { since: '2026-11-01T00:00:00.000Z', ended: '2026-11-01T00:22:00.000Z', again_at: '2026-11-01T00:44:00.000Z' };
+  // A kept answer is of a reading made for an earlier call: it is said with that reading's times, not as read for this call.
+  const kept = (why: string): string => `；Hub 在 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z 读取资料，没有产出这个版本的资料：${why}；2026-11-01T00:44:00.000Z 之前 Hub 不重读来源系统`;
+  const repair = '这个版本的资料 Hub 没有产出：请管理员按调用日志里这次调用记下的原因修复，再同步这条版本线（circle-hub knowledge sync --product Meridian --line 10.9），同步出根后用同样的参数重试；也可改用下面列出的一个构建';
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], reason: '生产器 manual 运行失败：缺少目录清单', reason_code: 'SOURCE_ABSENT', definite: true, read });
+  const absent = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(absent.error.code, 'REFERENCE_UNRESOLVED');
+  assert.equal(absent.error.path, '/build');
+  assert.equal(absent.error.message, `构建 Beta_MERIDIAN_10_9_0_585 还没有知识根${kept(ABSENT_SAID)}`);
+  assert.equal(absent.error.fix, repair);
+  assert.deepEqual(absent.error.options, ['Rel_MERIDIAN_10_8_1_66']);
+  // The member never reads the reason's own words; the administrator's call log has them, with the code and the reading.
+  assert.doesNotMatch(absent.error.message + absent.error.fix, /目录清单/);
+  assert.equal(absent.adminNote, '按需读取没有产出知识根（SOURCE_ABSENT）：生产器 manual 运行失败：缺少目录清单；读取自 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z');
+  // A reason of any other kind: nothing of it is said, only where it is.
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], reason: '变量 SYNTHETIC_ROOT 没设置', read });
+  const other = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(other.error.message, `构建 Beta_MERIDIAN_10_9_0_585 还没有知识根${kept('原因记在管理员的调用日志里')}`);
+  assert.equal(other.error.fix, repair);
+  assert.equal(other.adminNote, '按需读取没有产出知识根：变量 SYNTHETIC_ROOT 没设置；读取自 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z');
+  // A reading that ended in the call's own wait has no kept window to name.
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], reason: '生产器 manual 运行失败：缺少目录清单', reason_code: 'SOURCE_ABSENT' });
+  const direct = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(direct.error.message, `构建 Beta_MERIDIAN_10_9_0_585 还没有知识根；Hub 为这次调用读取资料，没有产出这个版本的资料：${ABSENT_SAID}`);
+  // No reason at all (the version is simply not there): the answer is as it was, with the window when it is a kept one.
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: ['Beta_MERIDIAN_10_9_0_585'], read });
+  const bare = await refusedWithNote(ctx, 'Beta_MERIDIAN_10_9_0_585');
+  assert.equal(bare.error.message, '构建 Beta_MERIDIAN_10_9_0_585 还没有知识根；这是 Hub 在 2026-11-01T00:00:00.000Z 至 2026-11-01T00:22:00.000Z 那次读取的结果，2026-11-01T00:44:00.000Z 之前 Hub 不重读来源系统');
+  assert.equal(bare.adminNote, null);
+});
+
+test('the sync command an answer hands the administrator puts a version line that is not plain in single quotes, where a shell expands nothing', async () => {
+  const ctx = context([build('Rel_MERIDIAN_10_8_1_66', '10.8.1', true)], new Set());
+  const knowledge = (ctx.deps as unknown as { knowledge: Record<string, unknown> }).knowledge;
+  knowledge.ensureVersionReady = async () => ({ ok: false, root: null, searched: [], query: [], pending: { since: AT, retry_at: AT, previous: { ended: AT, reason: '合成原因' } } });
+  const fixOf = async (version: string): Promise<string> => {
+    try {
+      await resolveTarget(ctx, user, workflow, StartRunInput.parse({ pack: 'synthetic', product: 'Meridian', version, inputs: {} }), AT, 'synthetic');
+    } catch (error) {
+      assert.ok(error instanceof Refusal, String(error));
+      return error.errors[0]!.fix ?? '';
+    }
+    assert.fail('a version still being read is refused');
+  };
+  assert.ok((await fixOf('10.9')).endsWith('（circle-hub knowledge sync --product Meridian --line 10.9）'));
+  assert.ok((await fixOf('10.9; echo')).endsWith(`（circle-hub knowledge sync --product Meridian --line '10.9; echo'）`));
+  assert.ok((await fixOf('$(touch x)')).endsWith(`（circle-hub knowledge sync --product Meridian --line '$(touch x)'）`));
+  assert.ok((await fixOf(`a'b`)).endsWith(`（circle-hub knowledge sync --product Meridian --line 'a'\\''b'）`));
+});

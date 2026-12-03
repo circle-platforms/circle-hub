@@ -186,11 +186,26 @@ export interface EnsureVersionResult {
   query: string[];
   changed_uris?: string[];
   reason?: string;
+  /** The protocol code of that reason, when the reading that ended without a root gave one for the version asked for. */
+  reason_code?: string;
+  /**
+   * The version has no root and the sync's report gives that as what the source systems say, not as what a failed read left
+   * open: the plan read every page it asked for, ran to its end, and the build source does not list the version or lists it
+   * with no readable source; or the report's code for the build is SOURCE_ABSENT. Only such an answer is kept longer than one
+   * that may be passing. The code is the report's: it is set when any source of the build was absent.
+   */
+  definite?: true;
+  /**
+   * The answer is the one a reading ended with that this caller, or one before him, was told to wait for: when that reading ran, and
+   * until when the Hub answers with it instead of reading the source systems again.
+   */
+  read?: { since: string; ended: string; again_at: string };
   /**
    * The version is still being read from the source systems after the bounded time this call waited: since when, and when to ask
    * again. The reading goes on by itself and a later call for the same version joins it. Nothing else of the result is settled yet.
+   * previous: the reading before this one ended without a root, when, and with which reason.
    */
-  pending?: { since: string; retry_at: string };
+  pending?: { since: string; retry_at: string; previous?: { ended: string; reason?: string; reason_code?: string } };
 }
 
 /**

@@ -324,20 +324,30 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   // Reading a version the Hub does not hold yet takes as long as the source systems take (every page of a build's manuals): minutes.
   // A caller waits for it a bounded time and is then told that it is still being read. The reading goes on, a later call for the same
   // version joins it instead of queueing another one behind it, and what a reading that somebody was told to wait for ended with
-  // (no root, or an error) is kept two minutes for the call that comes back to ask, so that the caller who was told to ask again
-  // gets the answer of the reading he waited for. No longer than that: what an administrator changes meanwhile (a source restored,
-  // a build pinned, a pack published) must reach the member who asks again, which only a new reading does.
+  // is kept for the call that comes back to ask, so that the caller who was told to ask again gets the answer of the reading he
+  // waited for at whatever pace he asks. No root, and that is what the source systems say (the result is `definite`): kept as
+  // long as that reading took, at least two minutes and at most thirty, so that the source systems are not read for the same
+  // answer more often than a reading takes; the answer says when it was read and when the Hub reads again. No root because a
+  // read failed, or an error: two minutes, it may be passing. What an administrator changes meanwhile reaches the member who
+  // asks again: a root that has appeared (a sync) is looked for before any kept answer is given, a product pack published since
+  // is another reading, and anything else (a source restored, a variable set) is found by the next reading, whose answer while
+  // it goes on names when the reading before it ended and, when it has one, its reason.
   // A version the Hub already holds is never told to wait: reading it again is the Hub checking its sources against the source systems,
   // and a caller whose wait runs out while that goes on proceeds with the root there is. The check ends by itself, and a later run
   // sees what it found.
   const versionWaitMs = context.versionWaitMs ?? 45_000;
-  const VERSION_RETRY_MS = 30_000, VERSION_KEPT_MS = 120_000;
+  const VERSION_RETRY_MS = 30_000, VERSION_KEPT_MS = 120_000, VERSION_KEPT_MAX_MS = 1_800_000;
+  type VersionPrevious = NonNullable<NonNullable<EnsureVersionResult['pending']>['previous']>;
   interface VersionReading {
     since: Date;
+    /** When the reading itself began: readings of one product go one at a time, and one may wait behind another before that. */
+    began: Date | null;
     run: Promise<EnsureVersionResult>;
     /** A caller's wait ran out while it was going on. */
     told: boolean;
-    ended: { until: number; outcome: { result: EnsureVersionResult } | { error: unknown } } | null;
+    ended: { at: Date; until: number; outcome: { result: EnsureVersionResult } | { error: unknown } } | null;
+    /** What the reading before this one ended with, when it ended without a root or with an error. */
+    previous: VersionPrevious | null;
   }
   const versionReadings = new Map<string, VersionReading>();
 
@@ -353,6 +363,10 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     return withRoot ? rootForRead(productId, { build: withRoot.name, line: withRoot.line }) : null;
   };
 
+  /** A kept answer with the reading it comes from: when that ran, and until when the Hub answers with it. */
+  const keptAnswer = (reading: VersionReading, result: EnsureVersionResult): EnsureVersionResult => reading.ended === null ? result
+    : { ...result, read: { since: (reading.began ?? reading.since).toISOString(), ended: reading.ended.at.toISOString(), again_at: new Date(reading.ended.until).toISOString() } };
+
   const ensureVersionReady = async (
     productId: string,
     target: { build?: string | null; line?: string | null },
@@ -362,26 +376,46 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     const product = (await context.packs.products()).find((p) => p.product.id === productId || p.id === productId) ?? null;
     if (product === null) return { ok: false, root: null, searched: [], query, reason: `没有已安装的产品包 ${productId}` };
 
-    const key = [product.product.id, target.build ?? '', target.line ?? ''].join('\n');
+    // The product pack as published is part of what is read: a pack published since is another reading.
+    const key = [product.product.id, product.digest, target.build ?? '', target.line ?? ''].join('\n');
     const clock = (): number => context.now().getTime();
-    let reading = versionReadings.get(key);
-    if (reading !== undefined && reading.ended !== null) {
-      const kept = reading.ended;
+    let reading: VersionReading | undefined;
+    let previous: VersionPrevious | null = null;
+    for (;;) {
+      reading = versionReadings.get(key);
+      // None, or one that is going on: the call starts one, or joins it.
+      if (reading === undefined || reading.ended === null) break;
+      const ended = reading, kept = reading.ended;
       if (clock() < kept.until) {
-        if ('error' in kept.outcome) throw kept.outcome.error;
-        return kept.outcome.result;
-      }
+        // A root that has appeared since (an administrator's sync) is what the caller gets, not an answer kept from before it,
+        // whichever way the reading ended.
+        const held = await heldRoot(productId, target);
+        // Another call acted on this reading while this one looked for the root: look again, so that two calls never each
+        // start a reading of their own.
+        if (versionReadings.get(key) !== ended) continue;
+        if (held === null) {
+          if ('error' in kept.outcome) throw kept.outcome.error;
+          return keptAnswer(ended, kept.outcome.result);
+        }
+      } else if ('result' in kept.outcome) {
+        const { reason, reason_code } = kept.outcome.result;
+        previous = { ended: kept.at.toISOString(), ...(reason === undefined ? {} : { reason }), ...(reason_code === undefined ? {} : { reason_code }) };
+      } else previous = { ended: kept.at.toISOString() };
       versionReadings.delete(key);
       reading = undefined;
+      break;
     }
     if (reading === undefined) {
-      const started: VersionReading = { since: context.now(), run: readVersion(product, productId, target, by, query), told: false, ended: null };
+      // The reading begins when its turn among the product's readings comes, which is after this statement: it is queued, never run in place.
+      const started: VersionReading = { since: context.now(), began: null, run: readVersion(product, productId, target, by, query, () => { started.began = context.now(); }), told: false, ended: null, previous };
       versionReadings.set(key, started);
       const forget = (): void => { if (versionReadings.get(key) === started) versionReadings.delete(key); };
-      const keptUntil = (): number => clock() + VERSION_KEPT_MS;
+      // What the source systems say stands as long as the reading took, within the two bounds; what a failed read left open,
+      // and an error, the lower bound.
+      const keptMs = (definite: boolean): number => definite ? Math.min(Math.max(clock() - (started.began ?? started.since).getTime(), VERSION_KEPT_MS), VERSION_KEPT_MAX_MS) : VERSION_KEPT_MS;
       started.run.then(
-        (result) => { if (started.told && result.root === null) started.ended = { until: keptUntil(), outcome: { result } }; else forget(); },
-        (error: unknown) => { if (started.told) started.ended = { until: keptUntil(), outcome: { error } }; else forget(); },
+        (result) => { if (started.told && result.root === null) started.ended = { at: context.now(), until: clock() + keptMs(result.definite === true), outcome: { result } }; else forget(); },
+        (error: unknown) => { if (started.told) started.ended = { at: context.now(), until: clock() + keptMs(false), outcome: { error } }; else forget(); },
       );
       reading = started;
     }
@@ -390,12 +424,19 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       reading.run.then((result) => ({ result })),
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), versionWaitMs); timer.unref(); }),
     ]).finally(() => clearTimeout(timer));
-    if (waited !== null) return waited.result;
+    // The reading ended while this call waited: when its answer is one that is kept, the call is told so like those after it.
+    if (waited !== null) return reading.ended !== null && 'result' in reading.ended.outcome ? keptAnswer(reading, waited.result) : waited.result;
+    // From here on somebody is told to wait: what the reading ends with is kept, also when it ends while this call looks below.
+    reading.told = true;
     // What the Hub holds is not held up by its own checking: the run goes on with the root there is.
     const held = await heldRoot(productId, target);
     if (held !== null) return { ok: true, root: held.info, updated: false, searched: [], query };
-    reading.told = true;
-    return { ok: false, root: null, searched: [], query, pending: { since: reading.since.toISOString(), retry_at: new Date(clock() + VERSION_RETRY_MS).toISOString() } };
+    if (reading.ended !== null) {
+      // It ended while this call looked for a root: the answer is there, nobody is told to wait for it.
+      if ('error' in reading.ended.outcome) throw reading.ended.outcome.error;
+      return keptAnswer(reading, reading.ended.outcome.result);
+    }
+    return { ok: false, root: null, searched: [], query, pending: { since: reading.since.toISOString(), retry_at: new Date(clock() + VERSION_RETRY_MS).toISOString(), ...(reading.previous === null ? {} : { previous: reading.previous }) } };
   };
 
   const readVersion = (
@@ -404,8 +445,10 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     target: { build?: string | null; line?: string | null },
     by: Principal,
     query: string[],
+    onBegin?: () => void,
   ): Promise<EnsureVersionResult> => {
     return serializedForProduct(productId, async () => {
+      onBegin?.();
       const admin = await activeAdmin(by);
       if (context.dataDir && admin !== null && !(await builds.hasRoot(productId))) {
         const manifests = await listProductManifests(context.dataDir, productId);
@@ -608,13 +651,38 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
           context.onCacheUpdated?.(manifest.originals.filter((o) => o.system !== 'cache').map((o) => o.uri));
         }
       }
+      // Why the version asked for has no root: the sync's own failure; else what the report says of the build asked for (of the
+      // build its tree would come from first, then of the name itself), or of the builds of the line asked for; else the plan's
+      // own note. A row counts when the sync processed the build and made no root: failed, or registered by name only.
+      let why: { reason: string; reason_code?: string } | null = report.error ? { reason: report.error } : null;
+      let definite = false;
+      if (after === null && why === null) {
+        const rootless = report.builds.filter((row) => row.root === null && (row.outcome === 'failed' || row.outcome === 'registered'));
+        // The plan read every page it asked for and ran to its end: what it lists is what the build source has.
+        const complete = report.plan.done && report.plan.failed_reads.length === 0 && !report.plan.limits.rounds && !report.plan.limits.reads;
+        if (target.build) {
+          const asked = await builds.resolve(productId, target.build);
+          const of = (name: string | undefined): SyncReport['builds'][number] | undefined => name === undefined ? undefined : rootless.find((row) => row.name === name);
+          const row = of(asked?.base) ?? of(asked?.name) ?? of(target.build);
+          if (row !== undefined) why = { reason: row.reason, ...(row.reason_code === undefined ? {} : { reason_code: row.reason_code }) };
+          definite = row?.reason_code === 'SOURCE_ABSENT' || (complete && (row === undefined || row.outcome === 'registered'));
+        } else {
+          const rows = target.line ? rootless.filter((row) => row.line === target.line) : rootless;
+          const absent = rows.length > 0 && rows.every((row) => row.reason_code === 'SOURCE_ABSENT');
+          if (rows.length > 0) why = { reason: rows.length === 1 ? `构建 ${rows[0].name}：${rows[0].reason}` : `${rows.length} 个构建没有产出知识根，其中构建 ${rows[0].name}：${rows[0].reason}`, ...(absent ? { reason_code: 'SOURCE_ABSENT' } : {}) };
+          definite = absent || (complete && rows.every((row) => row.outcome === 'registered'));
+        }
+        // No row speaks of the version: a page the plan could not read, else the plan's own note, is what the administrator can go by.
+        if (why === null && report.plan.failed_reads.length > 0) why = { reason: `同步计划有 ${report.plan.failed_reads.length} 个页面没有读到，其中 ${report.plan.failed_reads[0].id}：${cutText(report.plan.failed_reads[0].reason, 300)}` };
+        if (why === null && report.plan.note) why = { reason: `同步计划的说明：${cutText(report.plan.note, 600)}` };      }
       return {
         ok: after !== null,
         root: after?.info ?? null,
         updated: after !== null,
         searched,
         query,
-        ...(after === null && report.error ? { reason: report.error } : {}),
+        ...(after === null && why !== null ? why : {}),
+        ...(after === null && definite ? { definite: true as const } : {}),
       };
     });
   };
