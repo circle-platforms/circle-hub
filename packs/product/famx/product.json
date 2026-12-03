@@ -23,6 +23,7 @@
       "adoc": {
         "FAMX": {
           "root": "${var:FAMX_ADOC_ROOT}",
+          "line_roots": "${var:FAMX_ADOC_LINE_ROOTS}",
           "main": "${var:FAMX_ADOC_MAIN}",
           "app_main": "${var:FAMX_ADOC_APP_MAIN}",
           "layout": {
@@ -34,6 +35,7 @@
         },
         "FAMY": {
           "root": "${var:FAMY_ADOC_ROOT}",
+          "line_roots": "${var:FAMY_ADOC_LINE_ROOTS}",
           "main": "${var:FAMY_ADOC_MAIN}",
           "app_main": "${var:FAMY_ADOC_APP_MAIN}",
           "layout": {
@@ -170,6 +172,7 @@
       "params": {
         "family": "FAMY",
         "root": "${var:FAMY_ADOC_ROOT}",
+        "line_roots": "${var:FAMY_ADOC_LINE_ROOTS}",
         "main": "${var:FAMY_ADOC_MAIN}",
         "attributes": {
           "FAMY": "${var:FAMX_ADOC_ATTRIBUTES_FAMY}"
@@ -235,6 +238,7 @@
       "params": {
         "family": "FAMX",
         "root": "${var:FAMX_ADOC_ROOT}",
+        "line_roots": "${var:FAMX_ADOC_LINE_ROOTS}",
         "main": "${var:FAMX_ADOC_MAIN}",
         "attributes": {
           "FAMX": "${var:FAMX_ADOC_ATTRIBUTES_FAMX}"
@@ -367,6 +371,18 @@
       "default": null
     },
     {
+      "name": "FAMX_ADOC_LINE_ROOTS",
+      "description": "SVN directories stated for single version lines over the root template (version line to relative directory), for a line whose books are not where the template puts them; empty states none",
+      "schema": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "default": {}
+    },
+    {
       "name": "FAMX_ADOC_MAIN",
       "description": "CLI main adoc file relative to the configured family directory",
       "schema": {
@@ -399,6 +415,18 @@
         ]
       },
       "default": null
+    },
+    {
+      "name": "FAMY_ADOC_LINE_ROOTS",
+      "description": "SVN directories stated for single version lines over the root template (version line to relative directory), for a line whose books are not where the template puts them; empty states none",
+      "schema": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "default": {}
     },
     {
       "name": "FAMY_ADOC_MAIN",

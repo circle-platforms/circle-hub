@@ -320,17 +320,20 @@ async function statementsOf(w: World, composition: string): Promise<string[]> {
   return [...entries.values()].map((entry) => entry.statement);
 }
 
-async function directoryWorld(t: { after: (fn: () => Promise<void> | void) => void }, options: { root: string | null; missing?: string; declaredParser?: string; octet?: boolean; markdownMissing?: boolean }): Promise<Loop & { resources: ResourceCatalogPort }> {
+async function directoryWorld(t: { after: (fn: () => Promise<void> | void) => void }, options: { root: string | null; lineRoots?: Record<string, string>; missing?: string; declaredParser?: string; octet?: boolean; markdownMissing?: boolean }): Promise<Loop & { resources: ResourceCatalogPort }> {
   const pg = await startPostgres();
   t.after(() => pg.stop());
   const build = { name: BUILD, base: BUILD, family: 'FAMX', line: LINE, platform: 'zx-u', built_at: '2026-10-01T00:00:00.000Z', released_at: '2026-10-02T00:00:00.000Z', sources: { tree: 'site:tree:10_8' } };
   const w = await makeWorld(pg, { pack: { id: 'famx', names: ['FAMX'], functions: { 'manuals.ts': DIRECTORY_MANUAL, 'plan.ts': STATIC_PLAN_SOURCE }, declaration: {
     names: ['FAMX'], catalogs: [{ id: 'commands@1', entry_kind: 'definition', producer: 'command-tree', complete: true, case_sensitive: false }],
     sync: { ...DEFAULT_SYNC, options: { builds: [build] } },
-    variables: [{ name: 'FAMX_ADOC_ROOT', description: 'Synthetic directory template', schema: { type: ['string', 'null'] }, default: null }],
+    variables: [
+      { name: 'FAMX_ADOC_ROOT', description: 'Synthetic directory template', schema: { type: ['string', 'null'] }, default: null },
+      ...(options.lineRoots === undefined ? [] : [{ name: 'FAMX_ADOC_LINE_ROOTS', description: 'Synthetic directories of single lines', schema: { type: 'object', additionalProperties: { type: 'string' } }, default: {} }]),
+    ],
     producers: [
       { id: 'command-tree', title: '命令树', function: { module: 'functions/commands.ts' }, inputs: { tree: { source: 'tree' } } },
-      { id: 'manual-famx', title: 'FAMX 手册', function: { module: 'functions/manuals.ts' }, params: { family: 'FAMX', root: '${var:FAMX_ADOC_ROOT}' }, inputs: {
+      { id: 'manual-famx', title: 'FAMX 手册', function: { module: 'functions/manuals.ts' }, params: { family: 'FAMX', root: '${var:FAMX_ADOC_ROOT}', ...(options.lineRoots === undefined ? {} : { line_roots: '${var:FAMX_ADOC_LINE_ROOTS}' }) }, inputs: {
         tree: { source: 'tree' },
         cli: { external: 'manual:cli:{line}', optional: true },
         app: { external: 'manual:app:{line}', optional: true },
@@ -346,6 +349,7 @@ async function directoryWorld(t: { after: (fn: () => Promise<void> | void) => vo
     w.external.set('manual:app:10.8', { bytes: `${MARKDOWN_APP}\n`, mediaType: 'text/markdown' });
   }
   await w.kit.variables.setVariable(w.admin, 'FAMX_ADOC_ROOT', options.root, '合成目录');
+  if (options.lineRoots !== undefined) await w.kit.variables.setVariable(w.admin, 'FAMX_ADOC_LINE_ROOTS', options.lineRoots, '合成的单条版本线目录');
   const authorization = `Basic ${randomBytes(24).toString('base64')}`;
   const prefix = '/repository';
   const base = `${prefix}/!svn/rvr/17/${DIR}/`;
@@ -411,6 +415,23 @@ test('an adoc root seeds one revision of the whole directory and a second run is
   const productions = await loop.w.kit.store.findMany<{ detail: unknown }>({ kind: 'action', key: INDEX.produceRoot, values: [first.root!] });
   assert.ok(productions.length > 0);
   for (const production of productions) assert.deepEqual(ProduceDetail.parse(production.body.detail).directory_skill, skill, 'every production of the root names the skill');
+});
+
+test('a directory stated for the version line is the one seeded, and a statement for another line leaves the template', { timeout: 120000 }, async (t) => {
+  // The template points where the repository has nothing; deployment data states this line's directory.
+  const args = ['--product', 'FAMX', '--line', LINE, '--build', BUILD, '--basis', '育合成目录'];
+  const stated = await directoryWorld(t, { root: 'elsewhere/{line}', lineRoots: { [LINE]: DIR } });
+  const seeded = await knowledgeSeed(stated.w.knowledge, stated.w.packs, stated.w.admin, parseKnowledgeSeedArgs(args), stated.resources);
+  assert.equal(seeded.ok, true, formatSeedReport(seeded));
+  assert.deepEqual(seeded.composition_revisions.map((source) => source.external).sort(), [APP_ID_ADOC, BOOK_ID, META_ID].sort());
+  const texts = await statementsOf(stated.w, seeded.composition!);
+  assert.deepEqual(texts.filter((statement) => statement === BOOK || statement === APP_PAGE).sort(), [BOOK, APP_PAGE].sort());
+  // A statement for another line moves nothing: the template's directory is read, and it is not there.
+  const other = await directoryWorld(t, { root: 'elsewhere/{line}', lineRoots: { '10.7': DIR } });
+  const refused = await knowledgeSeed(other.w.knowledge, other.w.packs, other.w.admin, parseKnowledgeSeedArgs(args), other.resources);
+  assert.equal(refused.ok, false, formatSeedReport(refused));
+  assert.equal(refused.root, null);
+  assert.match(formatSeedReport(refused), /elsewhere%2F10\.8|elsewhere\/10\.8/, 'the refusal names the directory the template gives');
 });
 
 test('a server labelling the adoc files octet-stream still seeds when the producer declares text@1', { timeout: 120000 }, async (t) => {

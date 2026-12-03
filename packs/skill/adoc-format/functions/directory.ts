@@ -42,14 +42,37 @@ export function layoutOf(value:unknown):DirectoryLayout|null{
  return {line_dir:{components:dir.components,separator:dir.separator}};
 }
 
+const lineParts=(line:string):string[]|null=>{const parts=line.split('.');return parts.length<1||parts.length>LINE_COMPONENTS||parts.some(part=>!part.length||part.length>9||![...part].every(ch=>ch>='0'&&ch<='9'))?null:parts;};
+
+/**
+ * Directories that deployment data states for single version lines, over the root template: a line whose books are not where
+ * the template puts them, such as a line developed on the trunk before its branch exists. Keys are version lines as the
+ * builds spell them, values relative SVN directories. Null or absent states none. A line without an entry follows the
+ * template; nothing is guessed from another line. A malformed statement is refused.
+ */
+export function lineRootsOf(value:unknown):Map<string,string>|null{
+ if(value===undefined||value===null)return null;
+ const bad=():never=>stop('invalid_line_roots','LINE_ROOTS 需要是“版本线 → 相对 SVN 目录”的对象：版本线是点分十进制，目录不含花括号，不允许绝对路径或跳出目录','管理员改正这个部署变量后重跑同步');
+ if(!isRecord(value))return bad();
+ const stated=new Map<string,string>();
+ for(const [line,path] of Object.entries(value)){
+  if(lineParts(line)===null||typeof path!=='string'||/[{}]/.test(path)||!safePath(path))return bad();
+  stated.set(line,path);
+ }
+ return stated;
+}
+
 /**
  * The relative SVN directory of a root template for a version line, or null for an explicit null root. `{line}` is the
- * line as given; `{line_dir}` is the declared layout's spelling of it.
+ * line as given; `{line_dir}` is the declared layout's spelling of it. A directory that `lineRoots` states for exactly this
+ * line is used instead of the template's; an explicit null root stays null, whatever is stated.
  */
-export function directoryOf(root:unknown,line:string,layout?:unknown):string|null{
+export function directoryOf(root:unknown,line:string,layout?:unknown,lineRoots?:unknown):string|null{
  if(root===null)return null;
  if(typeof root!=='string'||!root.includes('{line}')&&!root.includes('{line_dir}'))return stop('invalid_root','ROOT 需要包含 {line} 或 {line_dir} 的相对 SVN 目录模板，或显式 null');
- const parts=line.split('.');if(parts.length<1||parts.length>LINE_COMPONENTS||parts.some(part=>!part.length||part.length>9||![...part].every(ch=>ch>='0'&&ch<='9')))return stop('invalid_line','版本线不符合点分十进制语法，不能猜目录名');
+ const parts=lineParts(line);if(parts===null)return stop('invalid_line','版本线不符合点分十进制语法，不能猜目录名');
+ const stated=lineRootsOf(lineRoots)?.get(line);
+ if(stated!==undefined)return stated;
  const declared=layoutOf(layout);
  let path=root;
  if(root.includes('{line_dir}')){

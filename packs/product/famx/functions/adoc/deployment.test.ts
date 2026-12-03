@@ -121,6 +121,41 @@ test('line directory spelling follows declared decimal components while line pre
  assert.equal(directoryOf('manual/{line}','10.8'),'manual/10.8');
  assert.throws(()=>directoryOf('manual/{line_dir}','10.8'),(e:unknown)=>e instanceof ManualSourceError&&e.code==='adoc-format.invalid_layout');
 });
+test('a directory that deployment data states for one version line is used for that line only, by the plan and by the producer alike',async()=>{
+ // Each family reads its own variable, next to the sync root and next to the producer root; the default states none.
+ const declaration=JSON.parse(await readFile(new URL('../../product.json',import.meta.url),'utf8'));
+ for(const family of ['FAMX','FAMY']){
+  const stated='${var:'+family+'_ADOC_LINE_ROOTS}';
+  assert.equal(declaration.sync.options.adoc[family].line_roots,stated);
+  assert.equal(declaration.producers.find((p:{id:string})=>p.id==='manual-'+family.toLowerCase()).params.line_roots,stated);
+  assert.deepEqual(declaration.variables.find((v:{name:string})=>v.name===family+'_ADOC_LINE_ROOTS').default,{});
+ }
+ const layout={line_dir:{components:3,separator:'_'}},template='branches/rel_{line_dir}/manual',roots={'10.9':'trunk/manual'};
+ assert.equal(directoryOf(template,'10.9',layout,roots),'trunk/manual');
+ assert.equal(directoryOf(template,'10.8',layout,roots),'branches/rel_10_8_0/manual','a line without a statement follows the template');
+ assert.equal(directoryOf(template,'10.9.0',layout,roots),'branches/rel_10_9_0/manual','the statement is for the line as the builds spell it');
+ assert.equal(directoryOf(template,'10.9',layout,{}),'branches/rel_10_9_0/manual');
+ assert.equal(directoryOf(template,'10.9',layout,null),'branches/rel_10_9_0/manual');
+ assert.equal(directoryOf(null,'10.9',layout,roots),null,'an explicit null root stays Markdown');
+ for(const bad of [[],'trunk/manual',{'10.9':'/abs'},{'10.9':'a/../b'},{'10.9':'trunk/{line}'},{'10.9':7},{'ten':'trunk/manual'}])
+  assert.throws(()=>directoryOf(template,'10.8',layout,bad),(e:unknown)=>e instanceof ManualSourceError&&e.code==='adoc-format.invalid_line_roots',JSON.stringify(bad));
+ // A malformed statement is reported under the variable that holds it, and the build gets no adoc sources.
+ const malformed=structuredClone(build);const said:string[]=[];
+ addAdocSources(malformed,{adoc:{FAMX:{root:'elsewhere/{line}',main:'book.adoc',line_roots:{'10.8.1':'/abs'}},FAMY:{root:null,main:'book.adoc'}}},{},()=>assert.fail('a malformed statement sends no read request'),said);
+ assert.equal(said.length,1);assert.ok(said[0].startsWith('FAMX_ADOC_LINE_ROOTS：'),said[0]);
+ assert.deepEqual(malformed.sources,build.sources);
+ // The plan asks for the stated directory of the build's line, and the producer walks the same one.
+ const options={adoc:{FAMX:{root:'elsewhere/{line}',main:'book.adoc',line_roots:{'10.8.1':root}},FAMY:{root:null,main:'book.adoc'}}};
+ const planned=structuredClone(build);const wanted:string[]=[];const notes:string[]=[];
+ const read:any={[rootId]:{ok:true,parser:'json@1',model:metadata},[childId]:{ok:true,parser:'json@1',model:child}};
+ addAdocSources(planned,options,read,id=>wanted.push(id),notes);
+ assert.deepEqual(wanted,[]);assert.deepEqual(notes,[]);
+ assert.equal((planned.sources as any)[adocRole('FAMX','meta')],rootId);
+ const value=input();value.params.root='elsewhere/{line}';value.params.line_roots={'10.8.1':root};
+ assert.ok((await familyManual(value)).entries.some(e=>e.statement.includes('Alpha')));
+ const other=input();other.params.root='elsewhere/{line}';other.params.line_roots={'10.7':root};
+ await assert.rejects(familyManual(other),ManualSourceError,'a statement for another line does not move this one');
+});
 test('CLI and APP use the same single family flag, webfonts policy and optional overseas flag with byte-identical repeated output',async()=>{
  const value=input();value.params.attributes={FAMX:{famA:true,overseas:true,webfonts:false}};
  const xml='<commands><scope type="global"><menu name="demo"><menu name="pool"><item name="add"><arguments><arg name="pool_name" type="STRING" optional="NO"/><arg name="weight" type="U16" optional="YES"/></arguments></item></menu></menu></scope></commands>';
