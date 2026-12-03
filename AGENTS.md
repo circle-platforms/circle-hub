@@ -91,7 +91,7 @@ Never open the owner's environment file or the owner's own credential stores you
 
 ## Evidence and changes
 
-For every feature, check whether it changes what a model, member, or operator reads, including through a change to data, scope, permissions, or state. When it does, use [the agent and user message writing skill](tools/skills/write-agent-messages/SKILL.md) to write and review the affected interface against its actual consumers.
+For every feature, check whether it changes what a model, member, or operator reads, including through a change to data, scope, permissions, or state. When it does, follow [the agent and user message writing skill](.agents/skills/write-agent-messages/SKILL.md) and its [Hub conventions](.agents/skills/write-agent-messages/references/hub.md). A harness can also read these Markdown files directly as task instructions.
 
 Use scripts for conclusions established by explicit inputs and rules; use model judgments for other content and label them as judgments. Facts come only from versioned rules and integrity-checked observations re-run at the Hub boundary; every exact value resolves to a reference; unknown stays unknown and is never shown as a failure or a success. Disclose actual inputs, outputs, transformations and missing evidence to authorized users. Tool returns, model conclusions, produced artifacts, observed effects and verified outcomes remain distinct.
 

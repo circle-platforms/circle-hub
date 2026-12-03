@@ -1,3 +1,0 @@
-interface:
-  display_name: "智能体工具与用户消息编写规范"
-  short_description: "编写和评审模型说明、工具回执与用户消息，核对事实、权限和实际读到的内容"
