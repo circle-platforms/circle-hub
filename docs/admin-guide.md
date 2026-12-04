@@ -242,6 +242,8 @@ nav_order: 3
 
 ## 三、升级和降级
 
+维护前需要放弃尚无受理结果、也没有后继的运行时，管理员先执行 `circle-hub run request-abandon <运行> --reason <申请理由>`。Hub 记录发起人和理由，返回请求摘要，此时运行仍可提交。确认要放弃时，按回执执行 `circle-hub run abandon <运行> --answer-request <请求摘要> --reason <确认理由>`。已有同运行的处置请求可直接作答。用 `circle-hub run show <运行>` 核对放弃决定。若涉及设备作业或租约，仍须分别核对作业回执和租约。
+
 Hub 当前明确区分「**同一数据库结构基线内的部署切换 / 回退**」与「**跨不兼容基线（`needsRebuild`）的重建**」两条路线。操作前务必先确认新旧版本的[兼容矩阵](compatibility.md)与变更日志是否涉及结构变更。
 
 > **重要现状诚实说明（`wp/codex/integration` 收口基线）**：

@@ -1,5 +1,5 @@
 import {isReason} from '../../../contracts/generated/vocabulary.ts';
-import { isAbandonedResult } from './management.ts';
+import { abandonRequestKey, isAbandonedResult } from './abandoned.ts';
 // Run-specific B07 routing. Shared storage is owned by hub/requests.
 import { ReferenceUri } from '../../../contracts/src/reference.ts';
 import { bindRecovery, routeOf, EXIT_BY_REASON } from './terminals.ts';
@@ -127,6 +127,14 @@ export async function answerRepairedRequests(ctx:EngineContext,run:RunRecord,res
   }
 }
 
+/** A real accepted result or a superseding revision settles an unanswered application to abandon unfinished work. */
+async function pendingAbandonApplication(ctx: EngineContext, run: string, requests: readonly RequestView[]): Promise<string[]> {
+  const open = requests.filter(request => request.kind === 'disposition' && request.answered_by === null);
+  if (!open.length) return [];
+  const source = await ctx.deps.records.store.getByKey('action', abandonRequestKey(run));
+  return open.filter(request => request.source === source?.digest).map(request => request.record);
+}
+
 /**
  * B07 R[10]: an accepted submission's result lists everything still missing, so the requests earlier submissions of the run
  * issued and nobody answered are void, and so are the escalations of those. Requests another step closes stay: a criterion
@@ -145,7 +153,7 @@ export async function supersedeEarlierRequests(ctx:EngineContext,run:Pick<RunRec
   // A request of a submission names the digest of what was submitted (ValidationResult.submission), not a record.
   const submitted=new Set<string>();
   for(const source of new Set(open.map(request=>request.source)))if(await submissionByDigest(ctx.deps.records.store,run.run,source))submitted.add(source);
-  const voided=new Set(open.filter(request=>submitted.has(request.source)).map(request=>request.record));
+  const voided=new Set([...await pendingAbandonApplication(ctx,run.run,open), ...open.filter(request=>submitted.has(request.source)).map(request=>request.record)]);
   // An escalation names the request it escalates as its source.
   for(let grown=true;grown;){grown=false;for(const request of open)if(!voided.has(request.record)&&voided.has(request.source)){voided.add(request.record);grown=true;}}
   await service(ctx).supersede([...voided],record);
@@ -164,7 +172,9 @@ export async function answerSuccessorRequests(ctx:EngineContext,previous:RunReco
   if(!owner||keyOwner(next.body)!==keyOwner(previous)||previous.pack.split('@')[0]!==next.body.pack.split('@')[0])return;
   const before=await runById(ctx.deps.records.store,previous.run);
   if(!before)return;
-  for(const request of await requestRecords(ctx,previous.run)){
+  const requests = await requestRecords(ctx, previous.run);
+  await service(ctx).supersede(await pendingAbandonApplication(ctx, previous.run, requests), next.digest);
+  for(const request of requests){
     if(request.answered_by!==null||request.answer_action!=='rerun'||(request.kind!=='disposition'&&request.kind!=='clarification')||request.audience!==owner||request.item||request.requirement||request.job||request.sources?.length||request.pack_digest)continue;
     if(request.source!==before.digest){const source=await ctx.deps.records.store.get<{pack:string;digest:string}>(request.source);if(source?.kind!=='pack_version'||source.body.pack!==previous.pack.split('@')[0]||source.body.digest!==next.body.pack_digest)continue;}
     try{await answerRequest(ctx,request.record,next.digest);}catch(error){if(!(error instanceof ConflictError))throw error;}

@@ -3,7 +3,7 @@ import { background } from '../../telemetry/api.ts';
 import {withQueryReads} from './query-scope.ts';
 import {requestReadable} from './grounds.ts';
 import { withRequestPermissions } from '../../records/api.ts';
-import { abandonRun } from './management.ts';
+import { abandonRun, requestRunAbandon } from './management.ts';
 import { maintainRuns } from './maintenance.ts';
 import { newMaintenanceMemory } from './maintenance-memory.ts';
 import { requestsOf } from './requests.ts';
@@ -125,6 +125,7 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     .catch((error:unknown)=>{if(!stopIndexing.signal.aborted)ctx.log({traceId:null,run:null,what:'result summaries',detail:String(error)});})
     .finally(()=>{summarizing=null;}));
   return {
+    requestRunAbandon(user, run, reason) { return requestRunAbandon(ctx, user, run, reason); },
     abandonRun(user,run,request,reason){return abandonRun(ctx,user,run,request,reason);},
     maintain,
     async startMaintenance(){
