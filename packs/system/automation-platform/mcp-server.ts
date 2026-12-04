@@ -75,7 +75,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/register',
     description:
-      'Register an environment (a jump host and the devices behind it) in the caller\'s name, after the foreign activity scan and the user\'s confirmation (11-2/11-4). `inventory` is written by the caller from what was read of the environment, in the shape its schema gives: every field of it is named there. An environment that already has an owner is not registered again under the same name; a new environment takes a name of its own. The answer says whether on-device verification is possible for the environment (on_device_verification). When it is not and the Hub holds an installation kit, the answer carries one command (on_device_verification.install.command, also in the text): run it on the jump host and hand the last line of its output to bed/program; no administrator and no package from elsewhere is needed. Devices under test are written with every interface address they have, since the Hub compares them with what the device shows before a verification.',
+      'Register an environment (a jump host and the devices behind it) in the caller\'s name, after the foreign activity scan and the user\'s confirmation (11-2/11-4). `inventory` is written by the caller from what was read of the environment, in the shape its schema gives: every field of it is named there. An environment somebody else registered is not registered again under its name: a new environment takes a name of its own. Its owner registers it again under the same name to update its inventory; it stays his, and one set of devices keeps one name. The answer says whether on-device verification is possible for the environment (on_device_verification). When it is not and the Hub holds an installation kit, the answer carries one command (on_device_verification.install.command, also in the text): run it on the jump host and hand the last line of its output to bed/program; no administrator and no package from elsewhere is needed. Devices under test are written with every interface address they have, since the Hub compares them with what the device shows before a verification.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -173,6 +173,21 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
     },
     annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
     _meta: { [CONFIRMATION_ARGS_META]: ['confirmed'] },
+  },
+  {
+    name: 'bed/unregister',
+    description:
+      "Unregister an environment the caller registered with bed/register (an administrator may, for any member's): it leaves the list and its name is no longer registered. For an environment registered by mistake, under a name that is no longer used, or that the member no longer has. Refused while the environment is booked: release it first. When the Hub had made a verification executor for the environment, that executor is disabled and taken back from everybody it was shared with, and the name stays reserved for the member who registered it: he may register it again, another member takes another name. Nothing on the devices or on the jump host is touched; a verification program installed there stays installed. To change the inventory of an environment that stays, do not unregister: register it again under the same name.",
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'reason'],
+      properties: {
+        bed_id: { type: 'string', description: 'the environment, by the name it is registered under' },
+        reason: { type: 'string', minLength: 1, maxLength: 500, description: "why it is unregistered, in the user's words; kept in the record of it" },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   },
   {
     name: 'bed/recheck',
@@ -462,6 +477,12 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
             ...(Array.isArray(args.devices) ? { devices: args.devices.filter((x): x is string => typeof x === 'string') } : {}),
           }),
         );
+      }
+
+      if (name === 'bed/unregister') {
+        const parsed = z.strictObject({ bed_id: z.string().min(1), reason: z.string().trim().min(1).max(500) }).safeParse({ bed_id: args.bed_id, reason: args.reason });
+        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/unregister 需要 bed_id（环境登记的名字）和 reason（注销的理由，照使用者的话写，不能为空，至多 500 个字符）。请改正后重试。' });
+        return mcpReply(await deps.store.unregisterAsync(caller, parsed.data));
       }
 
       if (name === 'bed/recheck') {

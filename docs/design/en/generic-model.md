@@ -4,7 +4,7 @@ nav_order: 7
 
 # Generic model
 
-The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 99, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
+The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 100, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
 
 ```sh
 node tools/show-element.ts B01 W06          # definition, fields and rules of elements

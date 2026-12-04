@@ -9,6 +9,9 @@
 //     progress and what was done are still there;
 //   - no token is a 401 with the challenge, a console session's token is refused, and so is a caller named in an argument who is
 //     not the token's member;
+//   - a client that was given only the component's address signs in there by the MCP standard authorization (decision 221): the
+//     challenge names the metadata of that endpoint, the official SDK client asks to be authorized for it, the member approves in
+//     the console, and the token it gets calls the component (and /mcp, since it is the member's Hub token);
 //   - an administrator finds the member's calls in the call log;
 //   - the credential the Hub hands the member's bot host works at the component as that member, who sees only what is shared with him,
 //     books as himself and leaves his own line in the trail, and a changed credential is a 401;
@@ -18,8 +21,10 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { KnowledgeSyncDiscovery } from '../../contracts/src/sync.ts';
 import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts';
 import { definition as bookingExecutorDefinition } from '../../hub/dispatch/testing/definition.ts';
@@ -31,7 +36,7 @@ import { createTestHub, type TestHub, type TestUser } from '../../hub/server/tes
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from '../../packs/system/automation-platform/api.ts';
 import type { HubApp } from '../../hub/server/api.ts';
-import { requestHttp } from './support/console.ts';
+import { openConsole, requestHttp } from './support/console.ts';
 
 const SIX = ['get_nodes', 'list_task_packs', 'resolve_reference', 'start_run', 'submit_result', 'upload_file'];
 const COMPONENT = '/components/automation-platform/mcp';
@@ -85,6 +90,23 @@ class Door {
   }
   async tools(): Promise<string[]> { return (await this.client.listTools()).tools.map((tool) => tool.name).sort(); }
   close(): Promise<void> { return this.client.close(); }
+}
+
+/** What a standard MCP client keeps of its sign-in (the SDK's provider): nothing is given to it but what the Hub answers. */
+class StandardSignIn implements OAuthClientProvider {
+  readonly redirectUrl = 'http://127.0.0.1:43123/callback';
+  readonly clientMetadata: OAuthClientMetadata = { client_name: 'synthetic standard client', redirect_uris: [this.redirectUrl], grant_types: ['authorization_code'], response_types: ['code'], token_endpoint_auth_method: 'none' };
+  information: OAuthClientInformationMixed | undefined;
+  saved: OAuthTokens | undefined;
+  verifier = '';
+  authorization: URL | null = null;
+  clientInformation(): OAuthClientInformationMixed | undefined { return this.information; }
+  saveClientInformation(information: OAuthClientInformationMixed): void { this.information = information; }
+  tokens(): OAuthTokens | undefined { return this.saved; }
+  saveTokens(tokens: OAuthTokens): void { this.saved = tokens; }
+  redirectToAuthorization(url: URL): void { this.authorization = url; }
+  saveCodeVerifier(verifier: string): void { this.verifier = verifier; }
+  codeVerifier(): string { return this.verifier; }
 }
 
 describe('scenario 64: the Hub brings up the automation environment component by itself', () => {
@@ -142,7 +164,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
   test('a member\'s Bearer client gets the component\'s tools at its endpoint; /mcp lists exactly its six and none of them', async () => {
     const component = await door(COMPONENT, owner);
     assert.deepEqual(await component.tools(), TOOLS);
-    assert.equal(TOOLS.length, 14);
+    assert.equal(TOOLS.length, 15);
     const hub = await door('/mcp', owner);
     assert.deepEqual(await hub.tools(), SIX);
     await assert.rejects(hub.call('bed/list'), /没有这个工具/);
@@ -216,12 +238,12 @@ describe('scenario 64: the Hub brings up the automation environment component by
     const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'synthetic', version: '0' } } });
     const none = await requestHttp(current.port, COMPONENT, { method: 'POST', headers: headers(), body: initialize });
     assert.equal(none.status, 401);
-    assert.match(String(none.headers['www-authenticate']), /^Bearer realm="circle-hub", resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource\/mcp"$/);
+    assert.match(String(none.headers['www-authenticate']), /^Bearer realm="circle-hub", resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource\/components\/automation-platform\/mcp"$/);
     const wrong = await requestHttp(current.port, COMPONENT, { method: 'POST', headers: headers('not-a-token-of-this-hub'), body: initialize });
     assert.equal(wrong.status, 401);
     assert.match(String(wrong.headers['www-authenticate']), /error="invalid_token"/);
-    // The same challenge as /mcp gives.
-    assert.equal((await requestHttp(current.port, '/mcp', { method: 'POST', headers: headers(), body: initialize })).headers['www-authenticate'], none.headers['www-authenticate']);
+    // The challenge /mcp gives, with the metadata of this endpoint where /mcp names its own (decision 221).
+    assert.equal((await requestHttp(current.port, '/mcp', { method: 'POST', headers: headers(), body: initialize })).headers['www-authenticate'], String(none.headers['www-authenticate']).replace(COMPONENT + '"', '/mcp"'));
     // The token of a console session, for a member who signed in to the console with his password.
     const verified = await first.records.principals.verifyPassword(owner.user.name, SYNTHETIC_CONSOLE_PASSWORD);
     assert.ok(verified);
@@ -346,5 +368,64 @@ describe('scenario 64: the Hub brings up the automation environment component by
     assert.deepEqual(await leaseRows(), []);
     assert.equal((await bedsOf(owner)).find((bed) => bed.bed_id === 'bed-env')?.occupancy, null);
     assert.equal((await (await door(COMPONENT, owner)).call('bed/acquire', { bed_id: 'bed-env' })).isError, false);
+  });
+
+  test('a client that was given only the component\'s address signs in there by the standard authorization, and the token it gets calls the component', async () => {
+    const endpoint = current.url + COMPONENT;
+    // RFC 9728: the challenge names the metadata of this endpoint, which says the resource is this endpoint and the Hub its authorization server.
+    const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'synthetic', version: '0' } } });
+    const none = await requestHttp(current.port, COMPONENT, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: initialize });
+    const named = /resource_metadata="([^"]+)"/.exec(String(none.headers['www-authenticate']))?.[1];
+    assert.equal(named, current.url + '/.well-known/oauth-protected-resource' + COMPONENT);
+    const metadata = await requestHttp(current.port, new URL(named).pathname);
+    assert.equal(metadata.status, 200, metadata.body);
+    assert.deepEqual(JSON.parse(metadata.body), { resource: endpoint, authorization_servers: [current.url], bearer_methods_supported: ['header'], resource_name: '自动化环境管理' });
+    assert.equal((await requestHttp(current.port, '/.well-known/oauth-protected-resource/components/not-hosted/mcp')).status, 404, 'a component this Hub does not host has no metadata');
+
+    // The official SDK client with no token and nothing but the address: it reads the metadata, registers and is sent to authorize for this endpoint.
+    const signIn = new StandardSignIn();
+    await assert.rejects(new Client({ name: 'synthetic-standard-client', version: '0.0.0' }).connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn })), UnauthorizedError);
+    const authorization = signIn.authorization;
+    assert.ok(authorization, 'the client was sent to the authorization endpoint');
+    assert.equal(authorization.origin, current.url);
+    assert.equal(authorization.searchParams.get('resource'), endpoint);
+
+    // The member, signed in to the console, approves on the page the authorization endpoint leads to; the page names the address asked for.
+    const browser = await openConsole({ port: current.port }, outsider.token);
+    const opened = await browser.send(authorization.pathname + authorization.search);
+    assert.equal(opened.status, 303, opened.body);
+    const page = String(opened.headers.location);
+    const bound = ([] as string[]).concat(opened.headers['set-cookie'] ?? []).find((value) => value.startsWith('circle_hub_authorize='))?.split(';')[0];
+    assert.ok(bound, 'the request belongs to this browser');
+    const cookie = `circle_hub_session=${browser.sessionCookie}; ${bound}`;
+    const confirm = await requestHttp(current.port, page, { headers: { cookie } });
+    assert.equal(confirm.status, 200, confirm.body);
+    assert.ok(confirm.body.includes(endpoint), 'the confirm page shows the address the client asked for');
+    const field = (name: string): string => new RegExp(`name="${name}" value="([^"]+)"`).exec(confirm.body)?.[1] ?? '';
+    const approved = await requestHttp(current.port, page, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: current.url, cookie }, body: new URLSearchParams({ csrf: field('csrf'), step: 'decide', decision: 'approve', account: field('account') }).toString() });
+    assert.equal(approved.status, 303, approved.body);
+    const code = new URL(String(approved.headers.location)).searchParams.get('code');
+    assert.ok(code, 'the approval leads back to the client with a code');
+
+    // The client exchanges the code and calls the component: its tools, as the member who approved (the outsider sees no environment).
+    await new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn }).finishAuth(code);
+    const client = new Client({ name: 'synthetic-standard-client', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: signIn }));
+    assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name).sort(), TOOLS);
+    const listed = (await client.callTool({ name: 'bed/list', arguments: {} })) as { isError?: boolean; structuredContent?: { beds?: unknown[] } };
+    assert.equal(listed.isError === true, false);
+    assert.deepEqual(listed.structuredContent?.beds, [], 'what the member who approved may see, no more');
+    await client.close();
+    const lines = (await first.records.callLog.query(first.admin.principal, { userId: outsider.user.id, tool: 'bed/list', limit: 20 })).items;
+    assert.ok(lines.some((line) => line.call_result === 'ok'), 'the call is in the call log as a call of that member');
+    // The token is the member's Hub token: /mcp takes it as well (D06 R[8], the same check at every MCP endpoint of the Hub).
+    const hub = await Door.open(current.url + '/mcp', signIn.saved!.access_token);
+    doors.push(hub);
+    assert.deepEqual(await hub.tools(), SIX);
+
+    // An address that is no MCP endpoint of this Hub is refused with a page, before anybody is asked.
+    const elsewhere = new URL(authorization.href);
+    elsewhere.searchParams.set('resource', current.url + '/components/not-hosted/mcp');
+    assert.equal((await browser.send(elsewhere.pathname + elsewhere.search)).status, 400);
   });
 });

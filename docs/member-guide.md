@@ -49,6 +49,7 @@ nav_order: 4
 Hub 遵循通用 Streamable HTTP MCP 规范，任何标准 MCP 客户端都可接入：
 
 - **HTTPS 与自签根证书**：若客户端强制要求 HTTPS OAuth（如 Claude Code），先向管理员索取根证书 `ca.crt` 并配置 `NODE_EXTRA_CA_CERTS`，然后运行客户端登录命令（如 `/mcp`）在浏览器完成授权。
+- **Hub 提供的组件**：自动化环境管理的 `bed/*` 工具不在 `/mcp` 上，而在组件自己的入口 `<Hub 地址>/components/automation-platform/mcp`。Circle 连接 Hub 后自动带上；其他客户端把这个地址再加成一个 MCP 条目，登录方式与 Hub 的条目相同（控制台「连接新的客户端」卡片下方列着地址）。
 - **本地工具分发**：当所运行的工作流声明了 `local_tools` 时，`start_run` 返回的回执中会附带给代理使用的短期令牌（`client_token`，默认 12 小时有效，可在控制台 `/console/settings` 自助吊销）以及二进制清单；客户端从 Hub `/local-tools/*` 拉取并逐一校验 SHA-256 摘要，无需额外手动传静态密码。
 
 ---

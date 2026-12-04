@@ -62,8 +62,11 @@ export interface McpOptions {
   /** What connections declared at initialize, for their traces. */
   clients?: DeclaredClients;
   traces?: ToolCall['context']['traces'];
-  /** The resource metadata URL an unauthenticated answer names (RFC 9728 5.1), for the MCP standard authorization. */
-  resourceMetadata?: (request: IncomingMessage) => string;
+  /**
+   * The resource metadata URL an unauthenticated answer names (RFC 9728 5.1), for the MCP standard authorization: that of /mcp, or of
+   * the endpoint at `path` when a hosted component answers.
+   */
+  resourceMetadata?: (request: IncomingMessage, path?: string) => string;
   /** The address of the Hub as a request reached it (the issuer OAuth uses): a hosted component is told it with the caller. */
   origin?: (request: IncomingMessage) => string;
   /**
@@ -252,11 +255,12 @@ export async function logCall(options: Pick<McpOptions, 'deps' | 'log'>, princip
 
 /**
  * The answer to a request whose credentials did not authenticate: 401 with the challenge of RFC 6750 3.1 (a request without
- * credentials gets no error code; one with a token that does not work gets invalid_token). The hosted components answer the same.
+ * credentials gets no error code; one with a token that does not work gets invalid_token). The hosted components answer the same,
+ * each naming the metadata of its own endpoint (`path`).
  */
-export function sendUnauthenticated(request: IncomingMessage, response: ServerResponse, authorization: string | undefined, resourceMetadata: McpOptions['resourceMetadata']): void {
+export function sendUnauthenticated(request: IncomingMessage, response: ServerResponse, authorization: string | undefined, resourceMetadata: McpOptions['resourceMetadata'], path?: string): void {
   const challenge = ['Bearer realm="circle-hub"'];
-  if (resourceMetadata !== undefined) challenge.push(`resource_metadata="${resourceMetadata(request)}"`);
+  if (resourceMetadata !== undefined) challenge.push(`resource_metadata="${resourceMetadata(request, path)}"`);
   if (typeof authorization === 'string') challenge.push('error="invalid_token"');
   sendRpcError(response, 401, -32001, UNAUTHENTICATED, { 'www-authenticate': challenge.join(', '), connection: 'close' });
 }

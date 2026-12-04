@@ -1,6 +1,9 @@
 // The MCP standard authorization (decision 125; the MCP authorization specification: OAuth 2.1 with PKCE, RFC 8414, RFC 7591,
-// RFC 8707, RFC 9728, RFC 7009, RFC 9207). This Hub is both the protected resource /mcp and its authorization server. An
-// unauthenticated /mcp answer names the resource metadata; a client discovers the authorization server from it, registers
+// RFC 8707, RFC 9728, RFC 7009, RFC 9207). This Hub is both the protected resource /mcp and its authorization server. The
+// endpoint of each component it hosts (/components/<id>/mcp, D06 R[8]) is a protected resource with metadata of its own, so
+// that a client that was given only that address signs in there in the same way; the token it gets is the member's Hub token
+// either way, which every MCP endpoint of the Hub takes. An
+// unauthenticated answer names the resource metadata; a client discovers the authorization server from it, registers
 // itself, and opens the authorization endpoint in a browser, which hands the request to the console's authorization page
 // (console/authorize.ts: the account is that of the browser's console session; without one the browser signs in first). An
 // approved request gives a one-time code bound to the client, its redirect URI, the resource and the PKCE challenge; the
@@ -23,8 +26,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { TOKEN_SCOPE, isTokenScope, type TokenScope } from '../../contracts/generated/vocabulary.ts';
 import { LimitError, RecordsError, type IssuedToken, type OAuthClient, type Principals } from '../records/api.ts';
+import { componentEndpointPath, componentIdOf } from './component-path.ts';
 import { cookie } from './console/session.ts';
-import { mediaTypeOf, readBody, sendJson, setCommonHeaders } from './http.ts';
+import { mediaTypeOf, readBody, sendJson, sendText, setCommonHeaders } from './http.ts';
 
 export const AUTHORIZATION_REQUEST_TTL_MS = 10 * 60 * 1000;
 export const AUTHORIZATION_CODE_TTL_MS = 2 * 60 * 1000;
@@ -63,9 +67,13 @@ const REFUSED_SCHEMES = new Set(['javascript:', 'data:', 'file:', 'blob:', 'abou
 /** The name the Hub records for a client that registered without a client_name; the console shows it as 客户端. */
 export const UNNAMED_CLIENT = '未命名的客户端';
 
+/** RFC 9728 3.1: the metadata of a resource is at this path followed by the resource's own path. */
+const PROTECTED_RESOURCE = '/.well-known/oauth-protected-resource';
+const MCP_PATH = '/mcp';
+
 const PATHS = new Set([
-  '/.well-known/oauth-protected-resource',
-  '/.well-known/oauth-protected-resource/mcp',
+  PROTECTED_RESOURCE,
+  PROTECTED_RESOURCE + MCP_PATH,
   '/.well-known/oauth-authorization-server',
   '/oauth/register',
   '/oauth/authorize',
@@ -74,8 +82,13 @@ const PATHS = new Set([
   '/oauth/revoke',
 ]);
 
+/** The component whose endpoint `pathname` is the metadata path of, by the form of its id alone; null for any other path. */
+function metadataComponent(pathname: string): string | null {
+  return pathname.startsWith(`${PROTECTED_RESOURCE}/`) ? componentIdOf(pathname.slice(PROTECTED_RESOURCE.length)) : null;
+}
+
 export function oauthTarget(pathname: string): boolean {
-  return PATHS.has(pathname);
+  return PATHS.has(pathname) || metadataComponent(pathname) !== null;
 }
 
 /** The origin a request reached this Hub on, which is the issuer and the resource's origin for that request. */
@@ -83,8 +96,9 @@ export function issuerOf(request: IncomingMessage, secure: boolean): string {
   return `${secure ? 'https' : 'http'}://${(request.headers.host ?? '127.0.0.1').toLowerCase()}`;
 }
 
-export function resourceMetadataUrl(request: IncomingMessage, secure: boolean): string {
-  return `${issuerOf(request, secure)}/.well-known/oauth-protected-resource/mcp`;
+/** The metadata URL of the MCP endpoint at `path` of this Hub: /mcp, or the endpoint of a hosted component. */
+export function resourceMetadataUrl(request: IncomingMessage, secure: boolean, path: string = MCP_PATH): string {
+  return `${issuerOf(request, secure)}${PROTECTED_RESOURCE}${path}`;
 }
 
 /**
@@ -426,6 +440,11 @@ export interface OAuthOptions {
   registrations?: RegistrationWindow;
   /** True for a request over the built-in TLS listener or the configured HTTPS proxy. */
   secureRequest: (request: IncomingMessage) => boolean;
+  /**
+   * The components this Hub hosts (D06 R[8]), by id, each with the name people know it by. The endpoint of each is a protected
+   * resource like /mcp: it has its metadata and a client may ask for it by name. Not given, or none hosted: /mcp is the only one.
+   */
+  components?: () => ReadonlyMap<string, { readonly title: string }>;
   log: (line: string) => void;
 }
 
@@ -497,14 +516,26 @@ async function formBody(request: IncomingMessage, response: ServerResponse): Pro
   return form;
 }
 
-/** RFC 9728: the resource is /mcp, its authorization server this Hub on the same origin. */
-function protectedResource(issuer: string, _botEnabled: boolean): Record<string, unknown> {
+/** RFC 9728: the resource is one MCP endpoint of this Hub (/mcp, or a hosted component's), its authorization server this Hub on the same origin. */
+function protectedResource(issuer: string, path: string, name: string): Record<string, unknown> {
   return {
-    resource: `${issuer}/mcp`,
+    resource: `${issuer}${path}`,
     authorization_servers: [issuer],
     bearer_methods_supported: ['header'],
-    resource_name: 'circle-hub',
+    resource_name: name,
   };
+}
+
+/**
+ * The resource a request is for (RFC 8707): this Hub's /mcp when it names none; the one it names when that is /mcp or the
+ * endpoint of a component this Hub hosts, on the origin the request came on; null for anything else.
+ */
+function resourceAsked(asked: string | null, issuer: string, options: OAuthOptions): string | null {
+  const mcp = `${issuer}${MCP_PATH}`;
+  if (asked === null || asked === mcp) return mcp;
+  if (!asked.startsWith(`${issuer}/`)) return null;
+  const component = componentIdOf(asked.slice(issuer.length));
+  return component !== null && options.components?.().has(component) === true ? asked : null;
 }
 
 /** RFC 8414: public clients only, the authorization code with PKCE S256 or the device code (RFC 8628 4), no refresh token. */
@@ -539,8 +570,13 @@ export async function handleOAuth(request: IncomingMessage, response: ServerResp
     if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed(request, response, 'GET, HEAD');
     request.resume();
     const botEnabled = (await options.botEnabled?.()) === true;
-    const body = path === '/.well-known/oauth-authorization-server' ? authorizationServer(issuer, botEnabled) : protectedResource(issuer, botEnabled);
-    return sendJson(response, 200, body, { 'cache-control': 'max-age=60' });
+    if (path === '/.well-known/oauth-authorization-server') return sendJson(response, 200, authorizationServer(issuer, botEnabled), { 'cache-control': 'max-age=60' });
+    const component = metadataComponent(path);
+    if (component === null) return sendJson(response, 200, protectedResource(issuer, MCP_PATH, 'circle-hub'), { 'cache-control': 'max-age=60' });
+    const hosted = options.components?.().get(component);
+    // The path has the form of a component's metadata, and this Hub hosts no component of that id.
+    if (hosted === undefined) return sendText(response, 404, '没有这个地址');
+    return sendJson(response, 200, protectedResource(issuer, componentEndpointPath(component), hosted.title), { 'cache-control': 'max-age=60' });
   }
   if (path === '/oauth/authorize') {
     if (request.method !== 'GET') return methodNotAllowed(request, response, 'GET');
@@ -626,9 +662,8 @@ async function authorize(request: IncomingMessage, response: ServerResponse, url
   const challenge = query.get('code_challenge');
   if (challenge === null || !CHALLENGE.test(challenge) || query.get('code_challenge_method') !== 'S256') return refuse(response, 400, '授权请求无效：需要 PKCE（code_challenge_method=S256）。请在客户端中重新连接。');
   if (state !== null && state.length > 2000) return refuse(response, 400, '授权请求无效：state 超过 2000 个字符。');
-  const resource = `${issuer}/mcp`;
-  const asked = query.get('resource');
-  if (asked !== null && asked !== resource) return refuse(response, 400, '授权请求无效：访问范围不是本 Hub 的 MCP 服务。请在客户端中重新连接。');
+  const resource = resourceAsked(query.get('resource'), issuer, options);
+  if (resource === null) return refuse(response, 400, '授权请求无效：访问范围不是本 Hub 的 MCP 服务，也不是它托管的组件。请在客户端中重新连接。');
   const requestedScopes = parseRequestedScopes(query.get('scope'));
   const opened = options.store.open({ client: { id: client.id, name: client.name }, redirectUri, redirectSent: sent !== null, state, challenge, requestedScopes, peer: peerOf(request), resource, issuer, secure, device: null });
   if (opened === null) return refuse(response, 503, '当前待处理的授权请求过多，请稍后在客户端中重新连接。');
@@ -652,9 +687,8 @@ async function deviceAuthorization(request: IncomingMessage, response: ServerRes
   if (form === null) return;
   const client = await options.principals.client(form.get('client_id') ?? '');
   if (client === null) return oauthError(response, 401, 'invalid_client', 'unknown client_id', { 'www-authenticate': 'Bearer realm="circle-hub"' });
-  const resource = `${issuer}/mcp`;
-  const asked = form.get('resource');
-  if (asked !== null && asked !== resource) return oauthError(response, 400, 'invalid_target', "the resource is not this Hub's MCP service");
+  const resource = resourceAsked(form.get('resource'), issuer, options);
+  if (resource === null) return oauthError(response, 400, 'invalid_target', "the resource is neither this Hub's MCP service nor a component it hosts");
   const requestedScopes = parseRequestedScopes(form.get('scope'));
   const opened = options.store.openDevice({ client: { id: client.id, name: client.name }, resource, issuer, requestedScopes, secure, peer: peerOf(request) });
   if (opened === null) return oauthError(response, 503, 'temporarily_unavailable', 'too many open device requests; retry later', { 'retry-after': '60' });

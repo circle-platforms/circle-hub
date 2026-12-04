@@ -112,3 +112,16 @@ test('an environment covered by two executors made from programs is read by whoe
   assert.equal(await check('member-contract-env-one', COLLEAGUE), null);
   assert.match(String(await check('member-contract-env-one', STRANGER)), /env-one/);
 });
+
+test('the inventory of an environment nobody has registered any more and no executor covers is read by nobody here (decision 222): a name that is called like one and holds something else stays readable', async () => {
+  const sources = {
+    documents: { 'member-bed-env-gone': INVENTORY_SHA, 'member-bed-env-else': OTHER_SHA },
+    bytes: async (sha256: string) => (sha256 === INVENTORY_SHA ? inventoryOf('env-gone') : inventoryOf('another')),
+    registrations: async () => [{ prefix: 'bed/env-three/', owner: COLLEAGUE.id }],
+  };
+  const { check } = rule(sources);
+  for (const reader of [OWNER, COLLEAGUE, STRANGER]) {
+    assert.equal(await check('member-bed-env-gone', reader), '这份文档是测试环境 env-gone 的清单，这套环境现在没有登记在任何人名下，只有管理员可以读');
+  }
+  assert.equal(await check('member-bed-env-else', STRANGER), null);
+});

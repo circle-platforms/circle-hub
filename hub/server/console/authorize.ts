@@ -60,7 +60,9 @@ function facts(request: AuthorizationRequest): Html {
   const values = [
     ['客户端', clientName(request)],
     request.device ? ['设备码', code(formatUserCode(request.device.userCode))] : ['回调地址', code(request.redirectUri)],
-    ['访问范围', '本 Hub 的 MCP 服务（' + request.resource + '）'],
+    // The token an approval gives is the member's Hub token, which every MCP endpoint of the Hub takes: the six tools and the hosted components alike,
+    // whichever of them the client asked for (D06 R[8]). The row says both, so that nobody approves less than he gives.
+    ['访问范围', '本 Hub 的 MCP 服务和本 Hub 提供的组件（请求的地址：' + request.resource + '）'],
     ['有效期', `连接请求 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效`],
   ];
   return html`<dl class="ch-kv">${values.map(([label,value])=>html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>${technical(definitions([['名称来源', named(request) ? 'OAuth client_name' : '未报告'], ['已登记的客户端', code(request.client.id)]]))}`;

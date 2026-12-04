@@ -110,7 +110,7 @@ export function createHubTokenCallerResolver(
  */
 export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
-  leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
+  leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch?: Pick<DispatchService, 'activeLeaseJobs'>;
   /**
    * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
@@ -246,6 +246,14 @@ export function createHubAutomationBacking(deps: {
     }
   };
 
+  /**
+   * The newest saved state of an environment that is not registered any more: one that holds no environment, so that a start reads
+   * nothing back for the name until it is registered through the component again.
+   */
+  const forgetBed = async (bedId: string): Promise<void> => {
+    await deps.records.store.put(recordOf('automation-bed-state@1', [{ key: BED_STATE_KEY, value: bedId }], [bedId], { bed_id: bedId, unregistered: true }));
+  };
+
   const leaseStates = async (beds: ReadonlyArray<{ bed_id: string; owner_id?: string }>): Promise<BedLeaseState[]> => {
     // Neither read is allowed to fail quietly: an environment whose holder was not read is not shown as free.
     const [registrations, view, known] = await Promise.all([deps.leases.registrations('bed/'), deps.leases.view('bed/', true), knownNow()]);
@@ -262,6 +270,8 @@ export function createHubAutomationBacking(deps: {
         // Where an enabled executor covers it, who it is shared with is whom the executor is given to.
         ...(isBound(covering) ? { assigned: { users: covering!.assigned.users.filter((id) => id !== ownerId), teams: [...covering!.assigned.teams], everyone: covering!.assigned.everyone } } : {}),
         owner: registered === undefined || registered.owner === knownOwner ? null : { user_id: registered.owner, display_name: await nameOf(registered.owner, registered.owner, names) },
+        // The name of an environment a Hub account registered is in the leases for as long as it is registered: no registration, not registered.
+        ...(registered === undefined && knownOwner !== undefined && isId('usr', knownOwner) ? { unregistered: true as const } : {}),
         occupancy: first === undefined ? null : {
           holder_id: first.user ?? 'usr_unknown',
           holder_display: await nameOf(first.user, '占用成员', names),
@@ -288,13 +298,18 @@ export function createHubAutomationBacking(deps: {
         const bed = newest.items[0]?.body?.detail?.bed;
         if (bed !== undefined && bed.inventory?.bed_id === id) beds.push(structuredClone(bed));
       }
-      // Who holds an environment and whose it is are the leases', whatever the last saved state says.
+      // Who holds an environment, whose it is and whether it is still registered are the leases', whatever the last saved state says.
+      const unregistered = new Set<string>();
       for (const state of await leaseStates(beds.map((bed) => ({ bed_id: bed.inventory.bed_id, owner_id: bed.owner.user_id })))) {
         const bed = beds.find((one) => one.inventory.bed_id === state.bed_id)!;
+        if (state.unregistered === true) unregistered.add(state.bed_id);
         bed.occupancy = state.occupancy;
         if (state.owner !== null) bed.owner = state.owner;
       }
-      return beds;
+      // Unregistered while this Hub was not looking (an administrator's command, then a restart): written down now, so that a later
+      // registration of the bare name does not bring the old inventory back.
+      for (const bedId of unregistered) await forgetBed(bedId);
+      return beds.filter((bed) => !unregistered.has(bed.inventory.bed_id));
     },
 
     async knownBeds(): Promise<StoredBedRecord[]> {
@@ -566,6 +581,58 @@ export function createHubAutomationBacking(deps: {
       });
       return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '强制释放');
     },
+
+    async onUnregister({ bed, caller, reason }) {
+      // An identity that is no account of the Hub registered nothing in it.
+      if (!isId('usr', bed.owner.user_id) || !isId('usr', caller.user_id)) return { ok: true };
+      const environment = bed.inventory.bed_id;
+      const prefix = `bed/${environment}/`;
+      const registered = async (): Promise<boolean> => (await deps.leases.registrations(prefix)).some((row) => row.prefix === prefix);
+      // The leases are asked now, before anything is changed: what the store read at the start of the call may be a moment old.
+      const held = (await activeBedEntries(environment))[0];
+      if (held !== undefined) {
+        return { ok: false, code: 'occupied', message: `已被占用：环境 ${environment} 现在由 ${await nameOf(held.user, '另一位成员')} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。` };
+      }
+      // What the Hub made to verify on its devices goes first. Were the name let go first and this then failed, an enabled executor
+      // would be left for a name nobody owns, and only an administrator could end that; this way round, a failure below leaves an
+      // environment that is still its owner's, and he unregisters it once more.
+      let note = '';
+      let dissolved = false;
+      if (deps.environments?.unbind !== undefined) {
+        const unbound = await deps.environments.unbind({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment });
+        if (!unbound.ok) return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${environment} 没有注销：${unbound.said}` };
+        if (unbound.executors.length > 0) {
+          dissolved = true;
+          note = `Hub 为它派生的执行器已停用${unbound.revoked > 0 ? `，分享出去的 ${unbound.revoked} 份使用权已收回` : ''}。`;
+        }
+      }
+      /** A stop after the binding was dissolved says what was done, and the store is told (it keeps no share of the environment either). */
+      const stopped = (code: CallErrorCategory, message: string) => ({ ok: false as const, code, message, ...(dissolved ? { dissolved: true as const } : {}) });
+      try {
+        if (await registered()) {
+          // The leases look once more, at the moment the name is let go, whether somebody took the environment in between.
+          const withdrawn = await deps.leases.unregister({ prefix, by: caller.user_id, admin: caller.is_admin, reason });
+          // A refusal with the registration gone is no refusal: somebody else withdrew it a moment before, and it is withdrawn.
+          if (!withdrawn.ok && (await registered())) {
+            const taken = (await activeBedEntries(environment))[0];
+            return taken !== undefined
+              ? stopped('occupied', `已被占用：环境 ${environment} 刚被 ${await nameOf(taken.user, '另一位成员')} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`)
+              : stopped('permission_denied', `无权限：环境 ${environment} 的登记没有撤掉（${withdrawn.message}）。${note}请用 bed/list 核对它现在登记在谁名下。`);
+          }
+        }
+      } catch (error) {
+        if (!dissolved) throw error;
+        return stopped('temporarily_unavailable', `暂时不可用：环境 ${environment} 的注销没有做完（${error instanceof Error ? error.name : 'Error'}）。${note}环境名的登记可能还在，请再注销一次。`);
+      }
+      try {
+        await forgetBed(environment);
+      } catch {
+        // The name is withdrawn, which is what unregistered it: a start filters the environment by the leases and writes this down then.
+      }
+      return note === '' ? { ok: true } : { ok: true, note };
+    },
+
+    forgetBed,
 
     async onAudit(entry: BedAuditEntry): Promise<void> {
       await deps.records.store.put(recordOf('automation-audit@1', [{ key: AUDIT_KEY, value: entry.bed_id }], [entry.bed_id], { audit: entry }));

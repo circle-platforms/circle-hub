@@ -7,13 +7,15 @@
 //   - a document that an executor made from a program (hub/dispatch/environment-binding.ts) names for a slot, or whose content is that
 //     executor's inventory, is read by whoever may use that executor: it was assigned to him, to a team of his, or to everyone (the owner
 //     is assigned it when the environment is bound, and sharing is the assignment);
-//   - the inventory the Hub published for a registered environment that no such executor covers is read by the owner of the registration.
+//   - the inventory the Hub published for a registered environment that no such executor covers is read by the owner of the registration;
+//   - the inventory the Hub published for an environment that nobody has registered any more (it was unregistered) and that no such
+//     executor covers is nobody's to use, so nobody reads the names and addresses of its devices (decision 222).
 // Every other named document is as it was. Administrators are not asked: the reader lets them through before it asks.
 // The refusal says whose the environment is and who holds it now, as every refusal about somebody else's environment does (the page's
 // step 11: 不在他名下，或者有人正占着，都先停下来，说明是谁的、谁占着), so that he knows whom to turn to; it says nothing of what the document holds.
 import type { ExecutorBinding } from '../../dispatch/api.ts';
 import type { Principal } from '../../records/api.ts';
-import { inventoryDocumentName, isInventoryOf } from './environments.ts';
+import { inventoriedEnvironment, inventoryDocumentName, isInventoryOf } from './environments.ts';
 
 export interface EnvironmentDocumentSources {
   executors: { bindings(): Promise<ExecutorBinding[]> };
@@ -62,6 +64,12 @@ export function createEnvironmentDocumentRule(sources: EnvironmentDocumentSource
       const bytes = await sources.bytes(info.sha256);
       if (bytes === null || !isInventoryOf(bytes, environment)) continue;
       return registration.owner === reader.id ? null : `这份文档是测试环境 ${environment} 的清单，只有能用这套环境的账户可以读${await whose(registration)}`;
+    }
+    // The inventory of an environment that is registered to nobody: it was unregistered, and what the Hub made for it stays published.
+    const unregistered = inventoriedEnvironment(name);
+    if (unregistered !== null) {
+      const bytes = await sources.bytes(info.sha256);
+      if (bytes !== null && isInventoryOf(bytes, unregistered)) return `这份文档是测试环境 ${unregistered} 的清单，这套环境现在没有登记在任何人名下，只有管理员可以读`;
     }
     return null;
   };

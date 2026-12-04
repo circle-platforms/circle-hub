@@ -656,7 +656,8 @@ export interface HostedEnvironments {
    * The environments the Hub knows through the executors that cover them (an executor's resources are lease keys <prefix><environment>/<device>):
    * whoever registered them, whatever they are made of, and whom they are given to. This is one model of an environment: what a member
    * may use through an assignment is one of these, whoever registered it, and what he shares through the component is an assignment of
-   * these executors.
+   * these executors. An executor the Hub made for a member's environment (`bind`) that has been disabled since is a binding that was
+   * dissolved (`unbind`, or an administrator's command): it makes no environment known.
    */
   known(prefix: string): Promise<KnownEnvironment[]>;
   /**
@@ -701,6 +702,15 @@ export interface HostedEnvironments {
     /** The environment's own copy of each document the program reads, by slot. */
     documents: Readonly<Record<string, Uint8Array>>;
   }): Promise<{ ok: true; executor: string; check: string | null } | { ok: false; said: string }>;
+  /**
+   * Dissolves what `bind` made for a member's environment that is being unregistered: the executor the Hub made for it is disabled, so
+   * that nothing is verified on its devices and the program it was made from can be bound again, and it is taken back from everybody
+   * it was shared with. Its owner keeps it: the name stays his to register again, and nobody else's (a name an executor covers is
+   * claimed only by somebody who may use that executor). The Hub's own act with the owner named, like `bind`; an environment that
+   * was never bound has nothing to dissolve. `executors` are the ones it made for the environment, `revoked` how many assignments
+   * were taken back.
+   */
+  unbind?(input: { owner: { id: string; name: string }; environment: string }): Promise<{ ok: true; executors: string[]; revoked: number } | { ok: false; said: string }>;
 }
 
 /** An environment as the Hub knows it from the executors that cover it. */
@@ -730,7 +740,7 @@ export interface HostedRuns {
  */
 export interface HostedComponentDeps {
   records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
-  leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
+  leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch: Pick<DispatchService, 'activeLeaseJobs'>;
   /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
   runs: HostedRuns;

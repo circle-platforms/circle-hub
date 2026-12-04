@@ -109,7 +109,8 @@ export async function handleComponent(request: IncomingMessage, response: Server
   if (!access.ok) {
     request.resume();
     if (access.reason === 'console_session') sendRpcError(response, 403, -32001, CONSOLE_SESSION_REFUSED, { connection: 'close' });
-    else sendUnauthenticated(request, response, authorization, options.resourceMetadata);
+    // The challenge names the metadata of this endpoint, not of /mcp: a client that knows only this address signs in for it (RFC 9728).
+    else sendUnauthenticated(request, response, authorization, options.resourceMetadata, componentEndpointPath(id));
     return;
   }
   const principal = access.principal;
