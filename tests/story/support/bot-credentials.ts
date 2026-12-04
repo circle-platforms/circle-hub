@@ -149,8 +149,9 @@ export async function afterRounds(host: WorkHost, rounds: number): Promise<void>
   await until(() => askedWho(host) >= seen + rounds, rounds + ' 轮 Hub 问宿主谁有活在做');
 }
 
-/** Waits until the Hub has given the host one more credential of his (the clock has moved before this is asked, so it is one of the later time). */
+/** Waits for a renewal issued after this call. A frame already in transit may have been signed before the test advanced the clock. */
 export async function nextRenewal(host: WorkHost, owner: string): Promise<Credential> {
+  await afterRounds(host, 1);
   const before = renewalsFor(host, owner);
   await until(() => renewalsFor(host, owner) > before, 'Hub 又给宿主一份他的凭据');
   return heldFor(host, owner)!;
