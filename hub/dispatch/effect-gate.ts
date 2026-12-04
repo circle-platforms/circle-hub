@@ -12,7 +12,9 @@ import {inspectInput,type VerificationPort,type VerifiedInput} from './proof.ts'
 import {boundaryPolicy,policyAllows} from './policy.ts';
 import {checkEffectBoundary,deny,durationBudget,EffectBoundaryError,unconcluded,type BoundaryContext} from './boundary.ts';
 const equal=(a:unknown,b:unknown)=>a!==undefined&&b!==undefined&&canonicalize(a)===canonicalize(b);
-export function effectParameters(input:VerifiedInput):Record<string,unknown>{return {target:input.target,manifest_sha256:input.manifest_sha256,build:input.build,sha256:input.sha256,items:input.items,generator:input.generator};}
+/** The parameters a dispatch is bound by. A run locked to no build names none, and its dispatch has five (decision 223). */
+export function effectParameters(input:VerifiedInput):Record<string,unknown>{return {target:input.target,manifest_sha256:input.manifest_sha256,...(input.build===undefined?{}:{build:input.build}),sha256:input.sha256,items:input.items,generator:input.generator};}
+const REQUIRED_PARAMETERS=['target','manifest_sha256','sha256','items','generator'];
 const CONCLUSION={2:{check:'参数政策检查',verdict:'参数范围结论'},7:{check:'政策检查',verdict:'政策结论'}} as const;
 const refutes=(outcomes:readonly CheckOutcome[]|undefined)=>Array.isArray(outcomes)&&outcomes.some(outcome=>outcome.verdict==='fail');
 function noConclusion(clause:2|7,id:string,outcomes:readonly CheckOutcome[]|undefined,row:AllowedEffect):EffectBoundaryError{
@@ -34,7 +36,9 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
  const claims=detail.latest?[...detail.latest.result.cross_item,...Object.values(detail.latest.result.partitions).flatMap(items=>items.flatMap(item=>item.requirements.flatMap(requirement=>requirement.claims)))]:[];
  const data=claims.find(claim=>claim.requirement===d.proof.requirement&&claim.warrant.id===d.proof.warrant_id&&claim.warrant.producer==='function'&&claim.statement.verdict==='pass')?.statement.data;
  const parameters:Record<string,unknown>={};
- for(const [name,pointer] of Object.entries({target:d.proof.target,manifest_sha256:d.proof.manifest_sha256,build:d.proof.build,sha256:d.proof.sha256,items:d.proof.items,generator:d.proof.generator})){const value=at(data,pointer);if(value!==undefined)parameters[name]=value;}
+ for(const [name,pointer] of Object.entries({target:d.proof.target,manifest_sha256:d.proof.manifest_sha256,build:d.proof.build,sha256:d.proof.sha256,items:d.proof.items,generator:d.proof.generator})){const value=at(data,pointer);if(value!==undefined&&value!==null)parameters[name]=value;}
+ // Every parameter but the build is always there; the build is there when the run is locked to one, and only a run locked to none may leave it out.
+ const complete=REQUIRED_PARAMETERS.every(name=>Object.hasOwn(parameters,name))&&(detail.run.build===undefined||Object.hasOwn(parameters,'build'));
  const replay=async(checks:readonly string[])=>{
    if(!o.recheck||!detail.latest)throw new Error('缺少冻结提交的检查重核接口；请恢复接口后重核');
    return o.recheck({run:o.run,submission:detail.latest.result.submission,result:detail.latest.record,checks});
@@ -57,7 +61,8 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
    const blockedBy=derived?undefined:proof.checks.find(check=>check.satisfied!==true)?.condition;
    const blocked=blockedBy?{blocked_by:blockedBy}:undefined;
    trace.check('release.parameters.keys','派发参数字段集合与核验事实一致',derived?equal(Object.keys(parameters).sort(),Object.keys(derived).sort()):null,[releaseField('parameters.keys',derived?Object.keys(derived).sort():undefined,Object.keys(parameters).sort(),derived?equal(Object.keys(parameters).sort(),Object.keys(derived).sort()):null)],blocked);
-   for(const name of ['target','manifest_sha256','build','sha256','items','generator'])trace.check('release.parameters.'+name,'派发参数与重新读取的核验事实一致',derived?equal(parameters[name],derived[name]):null,[releaseField('parameters.'+name,derived?.[name],parameters[name],derived?equal(parameters[name],derived[name]):null)],blocked);
+   // The field sets are compared above; a build neither side names (a run locked to none) has no value to compare.
+   for(const name of ['target','manifest_sha256','build','sha256','items','generator']){if(name==='build'&&derived&&!Object.hasOwn(derived,'build')&&!Object.hasOwn(parameters,'build'))continue;trace.check('release.parameters.'+name,'派发参数与重新读取的核验事实一致',derived?equal(parameters[name],derived[name]):null,[releaseField('parameters.'+name,derived?.[name],parameters[name],derived?equal(parameters[name],derived[name]):null)],blocked);}
    trace.check('release.artifact','效果行产物要求项等于执行器指定要求项',row.release.artifact===d.proof.requirement,[releaseField('row.release.artifact',d.proof.requirement,row.release.artifact,row.release.artifact===d.proof.requirement)]);
    const latest=await trace.read('release.latest.read','当前受理结果读取完成',()=>o.runs.getRun(o.by,o.run));
    trace.check('release.latest.available','当前受理结果存在',!!latest?.latest,[releaseField('latest','present',!!latest?.latest,!!latest?.latest)]);
@@ -76,7 +81,7 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
  };
  const context:Omit<BoundaryContext,'lease'|'content'|'audience'>={effects,parameters,write:d.calls.submit.write??{effect_class:'job',retry_safety:'unsafe',signing:'service_on_behalf'},trigger:'hub_template',started_at:detail.run.started_at,now:o.now,duration_ms:d.max_run_ms,
    parameterPrerequisite:async row=>{
-     if(!detail.latest||detail.latest.result.acceptance!=='accepted'||Object.keys(parameters).length!==6){const checks=row?(await inspectRelease(row)).checks:[];throw new EffectBoundaryError({...deny(3,'EFFECT_RELEASE_UNMET','缺少已受理核验事实及其完整派发参数；先完成该运行的产物核验，再派发同一份已核验字节',row),admin_checks:checks});}
+     if(!detail.latest||detail.latest.result.acceptance!=='accepted'||!complete){const checks=row?(await inspectRelease(row)).checks:[];throw new EffectBoundaryError({...deny(3,'EFFECT_RELEASE_UNMET','缺少已受理核验事实及其完整派发参数；先完成该运行的产物核验，再派发同一份已核验字节',row),admin_checks:checks});}
    },
    parameterPolicy:async row=>{
      if(!('policy'in row.parameters))return false;

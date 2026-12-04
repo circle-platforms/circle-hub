@@ -255,8 +255,10 @@ export class TraceReader {
     const conditions = ['trace_id = $1'];
     if (!viewer.admin) conditions.push(`user_id = $${values.push(viewer.id)}`);
     if (query.origin !== undefined) conditions.push(`origin = $${values.push(query.origin)}`);
+    // Times are kept to the millisecond, and an event ends when it starts: a call and the steps inside it can share both. The call
+    // itself then comes first and a step before the events, so that the limit cuts off what hangs under a step and never the step.
     const rows = (await this.#db.query(`SELECT ${COLUMNS} FROM trace_spans WHERE ${conditions.join(' AND ')}
-      ORDER BY started_at, ended_at DESC, span_id LIMIT $2`, values)).rows;
+      ORDER BY started_at, is_root DESC, (type = 'event'), ended_at DESC, span_id LIMIT $2`, values)).rows;
     if (rows.length === 0) return null;
     return { trace_id: traceId, roots: treeOf(rows.slice(0, limit).map(stepOf)), truncated: rows.length > limit };
   }

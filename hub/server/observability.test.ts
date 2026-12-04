@@ -10,6 +10,7 @@ import { createTestServer, type TestMcpClient, type TestServer } from './testing
 
 const SHARED_TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
 const LARGE_TRACE = 'a99970d70c924089bb7bfcf6a5bb1547';
+const TIED_TRACE = 'c0ffee70c924089bb7bfcf6a5bb15470';
 const SESSION = 'synthetic-shared-session';
 const PRIVATE = 'synthetic-private-text';
 
@@ -149,4 +150,24 @@ test('large trace detail is capped and never replayed by long-call recovery', as
   assert.equal(recovered.structuredContent.observability, undefined);
   assert.equal((await client.call('get_nodes', { ...args, pack: 'hub-observability' })).isError, true);
   assert.equal((await client.call('get_nodes', { observability: { calls: { cursor: 'invalid' } } })).isError, true);
+});
+
+test('a call whose steps all fell in one millisecond is listed with the call itself first, whatever the ids of its steps', async () => {
+  const user = await server.createUser('同毫秒用户');
+  const client = await server.client(user.token);
+  // What a fast call stores: the call and its 220 events with one start and one end, to the millisecond. The call has the id that
+  // sorts after every event's, so an order that falls back on the ids alone lists it last and the limit cuts it off.
+  const at = '2026-11-04T08:00:00.000Z';
+  const call = 'f'.repeat(16);
+  await db.query(
+    `INSERT INTO trace_spans (trace_id, span_id, parent_span_id, is_root, name, type, started_at, ended_at, level, origin, user_id, usage)
+       SELECT $1, lpad(to_hex(n), 16, '0'), $2, false, 'slow-query', 'event', $3::timestamptz, $3::timestamptz, 'warning', 'mcp', $4, '{}'::jsonb FROM generate_series(1, 220) AS n
+       UNION ALL SELECT $1, $2, NULL, true, 'get_nodes', 'span', $3::timestamptz, $3::timestamptz, 'default', 'mcp', $4, '{}'::jsonb`,
+    [TIED_TRACE, call, at, user.user.id],
+  );
+  const reply = await client.call('get_nodes', { observability: { trace: TIED_TRACE } });
+  const detail = GetNodesOutput.parse(reply.structuredContent).observability;
+  assert.ok(detail && 'trace' in detail && detail.trace?.truncated);
+  assert.deepEqual(detail.trace.roots.map((root) => [root.name, root.children.length]), [['get_nodes', 199]]);
+  assert.match(reply.content[0].text ?? '', /^这次调用的步骤 200 个，超过读取上限，只列出一部分。\nget_nodes，耗时 0 毫秒[^\n]*\n  slow-query，耗时 0 毫秒，警告\n/);
 });

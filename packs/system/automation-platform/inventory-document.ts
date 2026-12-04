@@ -50,7 +50,8 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
       devices: inventory.devices.map((device) => ({
         name: device.name,
         type: typeOf(device),
-        ...(device.installed_build === undefined || device.installed_build === '' ? {} : { installed: { build: device.installed_build } }),
+        // No build is written (decision 223): the booking workflow takes the build a device runs from what the Hub read on it (decision
+        // 112), and a build written here would change the document, and strand every run bound to it, whenever a device is upgraded.
         ipv4: device.interfaces.filter((entry) => !entry.includes(':')),
         ipv6: device.interfaces.filter((entry) => entry.includes(':')),
         // The addresses again, as the programs that read a device's interfaces from the inventory name them.

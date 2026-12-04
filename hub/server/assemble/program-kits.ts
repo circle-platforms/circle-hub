@@ -21,6 +21,12 @@ const KIT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const MAX_FILE_BYTES = 1024 ** 3;
 
+/** What a definition proves, as it names it (its workflow and that workflow's requirement), or '' when it names none: one address holds one program for each. */
+export const proofKey = (definition: { proof?: unknown }): string => {
+  const proof = definition.proof as { package?: unknown; requirement?: unknown } | null | undefined;
+  return proof !== null && typeof proof === 'object' && typeof proof.package === 'string' && typeof proof.requirement === 'string' ? proof.package + '\u0000' + proof.requirement : '';
+};
+
 export const ProgramKitManifest = z.strictObject({
   schema: z.literal('program-kit@1'),
   /** The name of its directory. */
@@ -32,7 +38,15 @@ export const ProgramKitManifest = z.strictObject({
   files: z.array(z.strictObject({ name: z.string().regex(FILE_NAME), sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().positive().max(MAX_FILE_BYTES) })).min(1).max(32),
   /** The definition a program installed from this kit is registered with, without what each program has of its own (its address, certificate, key, environment and devices). */
   executor: z.record(z.string(), z.unknown()),
+  /**
+   * Further definitions the same installed program is registered with, each a verification program of its own at the same address
+   * (decision 223): what the program does for another workflow, installing a build for one. An environment is bound to all of them.
+   * A definition says what it proves in proof.package and proof.requirement, and no two of a kit prove the same thing.
+   */
+  also: z.array(z.record(z.string(), z.unknown())).max(8).optional(),
 }).superRefine((kit, context) => {
+  const proved = [kit.executor, ...(kit.also ?? [])].map(proofKey);
+  if (kit.also !== undefined && (proved.includes('') || new Set(proved).size !== proved.length)) context.addIssue({ code: 'custom', path: ['also'], message: 'two definitions prove the same thing, or one names no proof.package and proof.requirement' });
   const names = kit.files.map((file) => file.name);
   if (new Set(names).size !== names.length) context.addIssue({ code: 'custom', path: ['files'], message: 'a file name is written twice' });
   if (!names.includes(kit.script)) context.addIssue({ code: 'custom', path: ['script'], message: 'the script is not among the files' });

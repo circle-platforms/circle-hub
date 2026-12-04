@@ -3,8 +3,10 @@ import {test} from 'node:test';
 import type {AllowedEffect} from '../../contracts/src/pack.ts';
 import type {CheckOutcome} from '../../contracts/src/tables.ts';
 import type {EffectCheckReplay} from '../ports.ts';
-import {prepareEffectGate,EffectBoundaryError} from './effect-gate.ts';
+import {prepareEffectGate,effectParameters,EffectBoundaryError} from './effect-gate.ts';
+import {inspectInput} from './proof.ts';
 import {refusalText} from './boundary.ts';
+import {ReleaseDiagnosticError} from './release-diagnostics.ts';
 import {definition} from './testing/definition.ts';
 import {effectsDocument} from './testing/effects.ts';
 const document=effectsDocument({target:'synthetic-bed',manifest_sha256:'a'.repeat(64),build:'synthetic-build',sha256:'b'.repeat(64),items:['synthetic-case'],generator:'synthetic-workflow@1.0.0'});
@@ -93,4 +95,39 @@ test('without the replay port the gate still says the interface is missing, not 
  const g=await gate(undefined);
  const failure=await refusal(g.context.parameterPolicy(parameterRow));
  assert.equal(failure.clause,2);assert.match(failure.message,/缺少冻结提交重核接口/);assert.equal(failure.no_conclusion,undefined);
+});
+// The build of a dispatch (decision 223). The verified fact is read twice: by the gate, which selects the effect row from candidate
+// parameters, and by the release check, which derives the parameters again from the fact. A dispatch needs both.
+const hex=(c:string)=>c.repeat(64);
+const bound={...definition('http://192.0.2.1'),target:'synthetic-bed',manifest_sha256:hex('a')};
+async function dispatchOf(locked:string|undefined,named:unknown){
+ const data={plan_run:'run_plan',sha256:hex('b'),autoids:['synthetic-case'],bed:{id:'synthetic-bed',manifest_sha256:hex('a')},generator:'synthetic-workflow@1.0.0',...(named===undefined?{}:{build:named})};
+ const claim={requirement:bound.proof.requirement,qualifier:{epistemic:'verified'},warrant:{producer:'function',id:bound.proof.warrant_id},statement:{verdict:'pass',data},validity:{status:'valid',bound:[hex('d')]}};
+ const result={run:'run_synthetic',submission:hex('d'),acceptance:'accepted',errors:[],cross_item:[],partitions:{accepted:[{item:'synthetic-case',requirements:[{requirement:bound.proof.requirement,status:'satisfied',claims:[claim]}]}]}};
+ const run={run:'run_synthetic',pack:bound.proof.package+'@1.0.0',pack_digest:hex('c'),runner:'usr_synthetic',predecessor:'run_plan',items:[{id:'synthetic-case'}],started_at:'2026-10-23T00:00:00.000Z',sources:[{slot:bound.proof.slot,role:'artifact_under_verification',reference:'src:'+hex('b')},{slot:'inventory',role:'subject',reference:'src:'+hex('a')}],...(locked===undefined?{}:{build:locked})};
+ const plan={run:{run:'run_plan',runner:'usr_synthetic',predecessor:null,items:[],sources:[],pack:'synthetic-plan@1.0.0',pack_digest:hex('9')},latest:null};
+ const workflow={pack:{id:bound.proof.package,version:'1.0.0',digest:hex('c')},requirements:[{key:bound.proof.requirement,required:true,target:'item',accepted_producer:'fact'}],workflow:{inputs:[]},readJson:async()=>document};
+ const records={principals:{get:async()=>({id:'usr_synthetic',disabled:false})},pointers:{}} as never,workflows={byDigest:async()=>workflow} as never;
+ const runs={getRun:async(_by:unknown,id:string)=>id==='run_synthetic'?{run,latest:{result,record:hex('e')}}:id==='run_plan'?plan:null} as never;
+ const by={id:'usr_synthetic'} as never,now=new Date('2026-10-23T00:00:01.000Z');
+ const proof=await inspectInput(by,'run_synthetic',bound as never,records,runs,workflows,now);
+ const g=await prepareEffectGate({records,runs,workflows,by,run:'run_synthetic',executor:'synthetic-executor',definition:bound as never,resolved_digest:hex('f'),now:()=>now});
+ const selected=await g.context.parameterPrerequisite!().then(()=>true,error=>{assert.ok(error instanceof EffectBoundaryError,String(error));assert.equal(error.failure.code,'EFFECT_RELEASE_UNMET');return false;});
+ // The release itself: the parameters the row was selected with are compared with the ones derived again, and it hands the fact on or refuses.
+ const released=await g.context.release!(document.effects[0]).then(input=>Object.keys(effectParameters(input)).sort(),error=>{assert.ok(error instanceof ReleaseDiagnosticError,String(error));return null;});
+ return {parameters:proof.input?Object.keys(effectParameters(proof.input)).sort():null,unmet:proof.checks.filter(check=>check.satisfied!==true).map(check=>check.condition),selected,released};
+}
+test('a run locked to a build is dispatched only with that build, and only a run locked to none is dispatched without one (decision 223)',async()=>{
+ const SIX=['build','generator','items','manifest_sha256','sha256','target'],FIVE=SIX.slice(1);
+ // Locked: the fact names the build of the run, or nothing is derived to dispatch with; a fact that names none does not even select a row.
+ assert.deepEqual(await dispatchOf('synthetic-build','synthetic-build'),{parameters:SIX,unmet:[],selected:true,released:SIX});
+ for(const named of [undefined,null])assert.deepEqual(await dispatchOf('synthetic-build',named),{parameters:null,unmet:['proof.fields.build','proof.build'],selected:false,released:null},String(named));
+ for(const named of ['','another-build',7]){
+  const out=await dispatchOf('synthetic-build',named);
+  assert.deepEqual([out.parameters,out.released],[null,null],String(named));assert.ok(out.unmet.includes('proof.build'),String(named)+': '+out.unmet.join());
+ }
+ // Locked to none: the fact names no build and the dispatch has five parameters; a build it does name is still a non-empty string.
+ for(const named of [undefined,null])assert.deepEqual(await dispatchOf(undefined,named),{parameters:FIVE,unmet:[],selected:true,released:FIVE},String(named));
+ assert.deepEqual(await dispatchOf(undefined,'synthetic-build'),{parameters:SIX,unmet:[],selected:true,released:SIX});
+ for(const named of ['',7])assert.deepEqual(await dispatchOf(undefined,named),{parameters:null,unmet:['proof.fields.build'],selected:true,released:null},String(named));
 });

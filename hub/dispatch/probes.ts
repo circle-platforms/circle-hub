@@ -10,7 +10,8 @@ import {PrecheckFactError} from './precheck-failure.ts';
 import { judgeResidue, residueFact, residueNext, type ResidueReading } from './residue.ts';
 import { replayBookingVersions, type ReplayIdentity } from './probe-replay.ts';
 export type BuildKnowledge = Pick<KnowledgePort,'builds'|'resolveBuild'> & Partial<Pick<KnowledgePort,'rootInfo'>>;
-function addresses(values: unknown[]): string[] {
+/** The addresses an interface probe extracted, as they are compared: without a prefix length, IPv6 in its short form, each once, sorted. Throws on a value that is not an address. */
+export function addresses(values: unknown[]): string[] {
   return [...new Set(values.map(value=>{
     if(typeof value!=='string') throw new Error('接口地址不是文字');
     const [ip,prefix,...rest]=value.trim().split('/'); const family=isIP(ip);

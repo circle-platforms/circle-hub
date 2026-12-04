@@ -4,10 +4,13 @@
 //   it, with an extension the install profile frozen with the run lists (common.ts imageVersion; the same reading of the build
 //   name is what the case compares the device's version with);
 // - the submission's reason names the same build;
-// - the run's predecessor holds every device of the bed (the frozen lease rows of bed/ at the start of the run);
-// - the run is locked to a build: the build the devices run now, which the dispatch probes on every device before sending.
-// Support carries the dispatch fact the executor binds: request digest, the upgrade cases, bed, manifest, locked build,
-// predecessor. Nothing here proves the image exists in the build repository or installs on the devices.
+// - the run's predecessor holds every device of the bed (the frozen lease rows of bed/ at the start of the run).
+// A run locked to a build names it in the dispatch, which then compares it with what every device shows before sending. A run
+// locked to none names none (1.0.7, decision 223): nothing is compared before the install, because the upgrade case reads the
+// version of its own device and skips one that already runs the target, and a bed whose devices run a build the Hub has no
+// knowledge of, or several builds, can be installed all the same.
+// Support carries the dispatch fact the executor binds: request digest, the upgrade cases, bed, manifest, predecessor and the
+// locked build when there is one. Nothing here proves the image exists in the build repository or installs on the devices.
 import type { Reason, Verdict } from '../../../../contracts/generated/vocabulary.ts';
 import { GENERATOR, imageVersion, isRecord, readRequest, readTable, versionOfBuild } from './common.ts';
 import { groupFrom, type InstallSubject } from './subject.ts';
@@ -71,12 +74,11 @@ export function installOutcome(subjectInput: unknown, tableInput: unknown): Outc
   if (missing.length > 0) {
     return fail('bed-install.booking_missing', `前驱 ${subject.predecessor} 在开运行时没有持有整台 ${group.bed}：缺 ${missing.map((name) => `bed/${group.bed}/${name}`).join('、')}；装构建要整台独占，先用 test-bed 预订整台，再以那次预订为 predecessor 开运行`);
   }
-  if (subject.build === null) return fail('bed-install.build_unlocked', `运行没有锁定构建：开运行时 product 和 build 写设备现在装的构建（test-bed 预订时 Hub 在设备上看到的那个），派发前 Hub 在每台设备上核对`);
   const cases = group.upgrade_cases.slice(0, group.targets.length);
   if (!cases.includes(item)) return inconc('check_error', `条目 ${item} 不是 ${group.bed} 的升级用例（${cases.join('、')}）；用本包重新开运行`);
   return {
     verdict: 'pass',
-    statement: `装构建请求核对通过：在 ${group.bed} 的 ${group.targets.join('、')} 上${attempt !== undefined ? `第 ${attempt} 次` : ''}装 ${build}（镜像 ${image}，按升级用例的读法是 ${version}）；前驱 ${subject.predecessor} 持有整台；运行锁定 ${subject.build}，派发前在每台设备上核对。不证明构建库里有这个镜像，也不证明设备装得上`,
+    statement: `装构建请求核对通过：在 ${group.bed} 的 ${group.targets.join('、')} 上${attempt !== undefined ? `第 ${attempt} 次` : ''}装 ${build}（镜像 ${image}，按升级用例的读法是 ${version}）；前驱 ${subject.predecessor} 持有整台${subject.build === null ? '' : `；运行锁定 ${subject.build}，派发前在每台设备上核对`}。不证明构建库里有这个镜像，也不证明设备装得上`,
     grounds,
     tier: TIER,
     ...(item ? { item } : {}),
@@ -84,7 +86,7 @@ export function installOutcome(subjectInput: unknown, tableInput: unknown): Outc
       sha256: group.request_sha256,
       autoids: cases,
       bed: { id: group.bed, manifest_sha256: group.manifest_sha256 },
-      build: subject.build,
+      ...(subject.build === null ? {} : { build: subject.build }),
       generator: GENERATOR,
       plan_run: subject.predecessor,
       install: { build, image, version, targets: group.targets, ...(attempt !== undefined ? { attempt } : {}) },

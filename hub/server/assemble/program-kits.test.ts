@@ -62,6 +62,18 @@ test('a kit is its manifest and its files; what cannot be used is named to the o
   assert.ok(!problems.join('\n').includes('rm -rf'), 'a problem names where the manifest is wrong, never what it holds');
 });
 
+test('a kit may carry further definitions of the same program, each proving something else; two that prove the same thing, or one that names no proof, make the kit unusable (decision 223)', async (t) => {
+  const root = await scratch(t);
+  const proving = (workflow: string, requirement: string) => ({ schema: 'executor@1', environment: 'test', proof: { package: workflow, requirement } });
+  await kitIn(root, 'two-workflows', (manifest) => { manifest.executor = proving('synthetic-compile', 'verified'); manifest.also = [proving('synthetic-install', 'installed')]; });
+  await kitIn(root, 'same-twice', (manifest) => { manifest.executor = proving('synthetic-compile', 'verified'); manifest.also = [proving('synthetic-compile', 'verified')]; });
+  await kitIn(root, 'first-unnamed', (manifest) => { manifest.also = [proving('synthetic-install', 'installed')]; });
+  await kitIn(root, 'further-unnamed', (manifest) => { manifest.executor = proving('synthetic-compile', 'verified'); manifest.also = [{ schema: 'executor@1', environment: 'test' }]; });
+  const { kits, problems } = await loadProgramKits(root);
+  assert.deepEqual(kits.map((kit) => [kit.id, kit.also?.length]), [['two-workflows', 1]]);
+  assert.deepEqual(problems, ['first-unnamed', 'further-unnamed', 'same-twice'].map((name) => name + ': kit.json does not fit program-kit@1 at /also'));
+});
+
 test('no directory of kits is no kit, not an error', async (t) => {
   const root = await scratch(t);
   assert.deepEqual(await loadProgramKits(join(root, 'absent')), { kits: [], problems: [] });

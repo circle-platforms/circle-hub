@@ -4,7 +4,7 @@ import { at, type ExecutorDefinition } from './definition.ts';
 import { type RegisteredExecutor } from './executors.ts';
 import { digestOfValue, newJob, type JobBinding } from './journal.ts';
 import { RpcClient, ToolReplyError, type Exchange } from './transport.ts';
-import { probeValues, type SeatEcho } from './probes.ts';
+import { addresses, probeValues, type SeatEcho } from './probes.ts';
 import { BOOKING_PROBE_KEY, bookingProbeKey, leaseGeneration } from './probe-replay.ts';
 import { DeviceObservation, type DeviceHelpPosition, type DeviceHelpResult, type DeviceHelpTarget, type DeviceReadAnswer, type DeviceReadResult, type DeviceReadTarget } from '../../contracts/src/pack.ts';
 import { capText, checkLine, readAnswer, type AskedLine } from './help.ts';
@@ -28,7 +28,17 @@ export interface LeaseSessionContext {
   release(binding: JobBinding, client: RpcClient, lease: RemoteLease): Promise<void>;
 }
 
+/**
+ * What a reading of an environment's devices just showed of each seat's version, by executor (decision 223), or null when the gateway
+ * did not answer. A booking that follows within RECENT_READING_MS observes the devices from it when it holds every seat the booking
+ * looks at: the environment is then read once when it is taken, not twice, and a gateway that does not answer is waited for once.
+ * Where a seat is missing from it, the booking reads the devices itself.
+ */
+export type RecentReadings = Map<string, { at: number; seats: Map<string, { values: string[]; reference: string; at: string }> | null }>;
+const RECENT_READING_MS = 120_000;
+
 interface DeviceContext extends Pick<DispatchService, 'now' | 'options' | 'registry' | 'recordObservation' | 'activeLeaseJobs' | 'journal' | 'sleep'>, LeaseSessionContext {
+  readings: RecentReadings | undefined;
   observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }>;
   askDevice(by: Principal, run: string, target: DeviceHelpTarget): Promise<DeviceHelpResult>;
   queued<T>(executor: string, work: () => Promise<T>): Promise<T>;
@@ -140,6 +150,8 @@ async function keepText(ctx: DeviceContext, binding: JobBinding, run: string, so
 export interface ObservationInput extends SeatEcho {
   inventory: string; run: string | null; job: string | null; executor: string; product: unknown;
   booking?: { executorDigest: string; version: string; leases: string };
+  /** When the echo was read, where that was earlier than the recording of it (a reading made just before a booking). */
+  observedAt?: string;
 }
 
 export async function recordObservation(this: DeviceContext, input: ObservationInput): Promise<DeviceObservation> {
@@ -147,7 +159,7 @@ export async function recordObservation(this: DeviceContext, input: ObservationI
     const build = input.values.length === 1 ? input.values[0]! : null;
     const known = build !== null && typeof input.product === 'string' && this.options.knowledge ? await this.options.knowledge.resolveBuild(input.product, build).catch(() => null) : null;
     const observation = DeviceObservation.parse({
-      inventory: input.inventory, device: input.device, label: input.label, build, base: known?.base ?? null, values: input.values.slice(0, 20), observed_at: now, run: input.run, job: input.job, reference: input.reference,
+      inventory: input.inventory, device: input.device, label: input.label, build, base: known?.base ?? null, values: input.values.slice(0, 20), observed_at: input.observedAt ?? now, run: input.run, job: input.job, reference: input.reference,
       ...(build === null ? { note: input.values.length > 1 ? `版本探针抽到 ${input.values.length} 个值，不是唯一的一个` : '版本探针的回显里没有抽到构建' } : {}),
     });
     await this.options.records.store.put<ActionBody>({
@@ -218,13 +230,34 @@ export async function observeDevices(this: DeviceContext, by: Principal, run: st
 
 export async function observeSeats(this: DeviceContext, by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> {
     const d = registered.definition;
+    const labelOf = (seat: Seat): string => targets.get(`${d.manifest_sha256}#${seat.manifest.device}`)?.label ?? seat.seat;
+    // The devices were read a moment ago, for the booking that asks now (readTarget): what was seen then is the observation, and a
+    // gateway that did not answer then is not waited for a second time.
+    const recent = this.readings?.get(registered.id);
+    if (recent !== undefined && this.now().getTime() - recent.at <= RECENT_READING_MS) {
+      this.readings?.delete(registered.id);
+      if (recent.seats === null) {
+        this.options.adminLog?.({ traceId: null, run, what: 'device_observation', detail: `executor ${registered.id}: the gateway did not answer the reading made at ${new Date(recent.at).toISOString()}, and is not asked again for this booking` } as AdminLogEntry);
+        return { observed: [], failed: seats.map(labelOf) };
+      }
+      const seen = recent.seats;
+      if (seats.every((seat) => seen.has(seat.seat))) {
+        const leases = await this.options.leases.holderSnapshot(d.resources).then(leaseGeneration, () => null);
+        const observed: DeviceObservation[] = [];
+        for (const seat of seats) {
+          const read = seen.get(seat.seat)!;
+          observed.push(await this.recordObservation({ inventory: d.manifest_sha256!, device: seat.manifest.device, label: labelOf(seat), values: read.values, reference: read.reference, observedAt: read.at, run, job: null, executor: registered.id, product: d.precheck_context?.product, ...(leases === null ? {} : { booking: { executorDigest: registered.resolved_digest, version: read.reference, leases } }) }));
+        }
+        return { observed, failed: [] };
+      }
+    }
     return withLease(this, probeBinding(by, registered), d, async (client, leased) => {
       const context = await leased();
       const observed: DeviceObservation[] = [];
       const failed: string[] = [];
       const leases = await this.options.leases.holderSnapshot(d.resources).then(leaseGeneration, () => null);
       for (const seat of seats) {
-        const label = targets.get(`${d.manifest_sha256}#${seat.manifest.device}`)?.label ?? seat.seat;
+        const label = labelOf(seat);
         try {
           const response = await client.declaredRead(d.probes!.call, { ...context, command: seat.version.command, seat_index: seat.index }, `observe.${seat.index}.version`);
           observed.push(await this.recordObservation({ inventory: d.manifest_sha256!, device: seat.manifest.device, label, values: probeValues(at(response.value, d.probes!.output), seat.version.pattern), reference: response.source, run, job: null, executor: registered.id, product: d.precheck_context?.product, ...(leases === null ? {} : { booking: { executorDigest: registered.resolved_digest, version: response.source, leases } }) }));
@@ -235,6 +268,54 @@ export async function observeSeats(this: DeviceContext, by: Principal, run: stri
       }
       return { observed, failed };
     });
+  }
+
+/** What one probe seat showed: the one build its version probe extracted and the addresses its interface probe extracted, each null when it was not read, and the kept echoes they come from. */
+export interface SeatReading { seat: string; build: string | null; addresses: string[] | null; references: string[] }
+
+/**
+ * What the devices under test of one environment show now (decision 223): the probe seats of the enabled executor whose target is the
+ * environment are read inside one short gateway lease, the version line and the interface line of each. Nothing is judged, compared
+ * with the inventory or dispatched: what a reading changes is the caller's. Null when no enabled executor with probes has the
+ * environment as its target (nothing to read through, and nothing is logged for it), and null with the reason in the
+ * administrator's log when a job still runs on its devices or the gateway did not answer. A line the pattern extracts nothing from
+ * leaves its field null: it was not read.
+ */
+export async function readTarget(this: DeviceContext, by: Principal, target: string): Promise<SeatReading[] | null> {
+    const registered = (await this.registry.probed()).find((entry) => entry.definition.target === target);
+    if (registered === undefined) return null;
+    const d = registered.definition; const probes = d.probes!;
+    const unread = (detail: string): null => { this.options.adminLog?.({ traceId: null, run: null, what: 'device_reading', detail: `executor ${registered.id}: ${detail}`.slice(0, 1000) } as AdminLogEntry); return null; };
+    let busy: Array<{ key: string; job: string }>;
+    try { busy = await this.activeLeaseJobs(d.resources); } catch (error) { return unread(`the jobs on its leases could not be read: ${describe(error)}`); }
+    if (busy.length) return unread(`not read while jobs run: ${[...new Set(busy.map((row) => row.job))].join(', ')}`);
+    try {
+      const seen = new Map<string, { values: string[]; reference: string; at: string }>();
+      const read = await this.queued(registered.id, () => withLease(this, probeBinding(by, registered), d, async (client, leased) => {
+        const context = await leased();
+        const out: SeatReading[] = [];
+        for (const seat of probes.seats) {
+          const reading: SeatReading = { seat: seat.seat, build: null, addresses: null, references: [] };
+          for (const key of ['version', 'interfaces'] as const) {
+            try {
+              const response = await client.declaredRead(probes.call, { ...context, command: seat[key].command, seat_index: seat.index }, `reading.${seat.index}.${key}`);
+              const values = probeValues(at(response.value, probes.output), seat[key].pattern);
+              reading.references.push(response.source);
+              // An echo the pattern extracts nothing from was not read: a device that is restarting or shows a prompt has not said it has no address.
+              if (key === 'version') { reading.build = values.length === 1 ? values[0]! : null; seen.set(seat.seat, { values, reference: response.source, at: response.received_at }); }
+              else reading.addresses = values.length === 0 ? null : addresses(values);
+            } catch (error) { unread(`seat ${seat.seat} ${key}: ${describe(error)}`); }
+          }
+          out.push(reading);
+        }
+        return out;
+      }));
+      this.readings?.set(registered.id, { at: this.now().getTime(), seats: seen });
+      return read;
+    } catch (error) {
+      this.readings?.set(registered.id, { at: this.now().getTime(), seats: null });
+      return unread(describe(error));
+    }
   }
 
 export async function askDevices(this: DeviceContext, by: Principal, run: string, targets: ReadonlyArray<DeviceHelpTarget>): Promise<DeviceHelpResult[]> {
