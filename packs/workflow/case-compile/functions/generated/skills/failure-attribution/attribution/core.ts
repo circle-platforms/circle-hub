@@ -67,8 +67,14 @@ function failCall(category: CallErrorCategory, fact: string, next: string): neve
   throw new AttributionCallError(category, fact, next);
 }
 
+// A normal CRLF has the LF display spelling. Keep a run of CRs before LF intact: reading and later
+// checking the note must not turn a second CR into part of another CRLF and discard it.
+const quoteText = (text: string): string => text.replace(/(?<!\r)\r\n/g, '\n');
+
 export const quoteMatches = (fragment: string, quote: string): boolean =>
   typeof fragment === 'string' && typeof quote === 'string' && quote.isWellFormed() && /[^\p{White_Space}]/u.test(quote) && fragment.includes(quote);
+
+export const deviceQuoteMatches = (fragment: string, quote: string): boolean => quoteMatches(quoteText(fragment), quoteText(quote));
 
 export const tokensOf = (text: string): Array<{ token: string; index: number }> =>
   [...text.matchAll(TOKEN)].map((m) => ({ token: m[0], index: m.index! }));
@@ -207,8 +213,10 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return failCall('invalid_parameters', `${where} 的轮次（round）须是大于等于 1 的整数`, '没有到过设备的条目不写 round，有上机记录时填写对应的正整数轮次');
     return v;
   };
-  const readText = (v: unknown, where: string): string => {
-    const given = typeof v === 'string' ? v : '', said = given.replace(/\r/g, '');
+  const readText = (v: unknown, where: string, deviceOutput = false): string => {
+    const given = typeof v === 'string' ? v : '';
+    // Edge whitespace is trimmed from notes. Keep the existing length allowance for a trailing CR.
+    const said = deviceOutput ? quoteText(given).replace(/^\r+|\r+$/g, '') : given.replace(/\r/g, '');
     if (!said.trim()) return failCall('invalid_parameters', `${where}没有写`, nextHint);
     if (said.length > NOTE_MAX) return failCall('invalid_parameters', `${where}有 ${said.length} 字，上限 ${NOTE_MAX} 字`, '只引用说明问题的那一段，逐字复制，不改写');
     const control = given.search(NOTE_CONTROL);
@@ -238,8 +246,8 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
       ...(note.cause === undefined ? {} : { cause: sentence(note.cause, `用例 ${autoid} 的一句话原因`) }),
       ...(note.round === undefined ? {} : { round: parseRound(note.round, `用例 ${autoid}`) }),
-      ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, `用例 ${autoid} 的设备输出`) }),
-      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, `用例 ${autoid} 的期望原句`), actual: readText(candidate.actual, `用例 ${autoid} 的设备输出`) } } : {}),
+      ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, `用例 ${autoid} 的设备输出`, true) }),
+      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, `用例 ${autoid} 的期望原句`), actual: readText(candidate.actual, `用例 ${autoid} 的设备输出`, true) } } : {}),
       ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, `用例 ${autoid} 的原始用例原句`), manual: readText(conflict.manual, `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, `用例 ${autoid} 对应的手册`) } } : {}),
     };
   }
@@ -247,12 +255,12 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
 }
 
 export function evidenceProblems(notes: Notes, deviceTexts: Record<string, string[]>): string[] {
-  const problems: string[] = [], plain = (t: string) => t.replace(/\r/g, '');
+  const problems: string[] = [];
   for (const [autoid, texts] of Object.entries(deviceTexts)) {
     if (!texts.length) continue;
     const ev = notes.cases[autoid]?.evidence;
     if (ev === undefined) problems.push(`用例 ${autoid} 已做上机验证，但说明缺少设备输出；请逐字复制最近一次上机验证说明错误的那段设备输出`);
-    else if (!texts.some((t) => plain(t).includes(plain(ev)))) problems.push(`用例 ${autoid} 的设备输出不是最近一次上机验证的原话；逐字复制，不改写、不拼接`);
+    else if (!texts.some((text) => deviceQuoteMatches(text, ev))) problems.push(`用例 ${autoid} 的设备输出不是最近一次上机验证的原话；逐字复制，不改写、不拼接`);
   }
   return problems;
 }

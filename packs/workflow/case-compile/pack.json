@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.14",
+  "version": "3.30.15",
   "kind": "workflow",
   "dependencies": [
     {
@@ -60,7 +60,7 @@
     },
     {
       "pack": "failure-attribution",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "module": "attribution"
     }
   ],
@@ -284,8 +284,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "387daa5c6424766177548cc9a5c63dfc9bb5073498da9ac79bb39c4136111273",
-      "size": 73700
+      "sha256": "860a3dae9e11458a84272f3cb9032aae752e2beb13cfddd9160485c54933d8b4",
+      "size": 73717
     },
     {
       "path": "functions/device-history.ts",
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
-      "sha256": "87d086757179dc8dc10d485350732ef640b4ae68f202976ba52429a1792be3d0",
-      "size": 22266
+      "sha256": "cba8fd75ccec3114e12cc5bc2dc35055521aedff826fedae68ba26be2e58a471",
+      "size": 22832
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/index.ts",
@@ -834,7 +834,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "7b4b8b8938133fd0a1abd270b3140db31fbfdefa0090b86c36c2369610f0e437",
+      "sha256": "4e504976e275d680507eca055ec27cb1954f83d05fb6ebb12bdd0adbb430a2f2",
       "size": 196522
     },
     {
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "2d05cb44141bb262d0960964ada29dc4e6b14d53436dd5cac03ad0573a5a3a32",
+      "sha256": "f62d8c5ad442162248cb399d12c99d2a79aef1ed9e72de38d7abace2fca46cfe",
       "size": 196526
     },
     {
@@ -969,7 +969,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "b4886561a0f2fb23bb04708eb126d852e7260b191d8937d609329508c77cd9fc",
+      "sha256": "c8ca2942a18f71b853db7de968b411c98c980dcdc6962c0b6b3dccfb28108a7d",
       "size": 196475
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "b3dc64d9197d526b1a572821366014791c3d516cab0c602323b2958307e1fa60",
+      "sha256": "0716a156d8da5353197743e3e09a74d9a2a7271073c6680a3de1831db076c44f",
       "size": 196479
     },
     {
@@ -1114,7 +1114,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "89860122975cba1301539f8822ff6a11cb64a97ba9b0098c9618c2870252bde7",
+      "sha256": "8d575d6fa68f8a16932fc34d73fc783714fdf37467d904cdbc9cfd156ccf4be4",
       "size": 407
     },
     {
@@ -1124,8 +1124,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "f5ff752cc97557e91b1c2095c5148d8ff05200d08afb038c4426034ffa3b32b1",
-      "size": 71383
+      "sha256": "3d6c970b72644cc1034bd504a25607f645080a387eba30006c2a471cb0df2a9e",
+      "size": 71400
     },
     {
       "path": "tools/authoring-brief.ts",

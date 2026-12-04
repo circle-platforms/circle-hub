@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- In the standalone failure analysis skill 1.0.3 and case-compile 3.30.15, a device quote must keep any carriage return separating two pieces of output. For example, a terminal recording of `progress 10%` followed by a carriage return and `progress 100%` no longer matches the two messages glued together. A normal CRLF still matches the LF spelling. The original evidence bytes and their digests are preserved.
+
 ## 0.5.4 - 2026-12-04
 
 - An administrator can request abandonment of a visible run before its submission deadline with `circle-hub run request-abandon <run> --reason <reason>`. The command records the application and returns its request digest. The administrator confirms it with the existing `run abandon` command. This also works when the run has no pending disposition request.

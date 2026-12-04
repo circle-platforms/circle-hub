@@ -8,7 +8,7 @@ import {
   authorConflictProblems as authorConflictProblemsBase, deviceOutputs as deviceOutputsBase,
   evidenceProblems, executionRefusals, failureLine, LEADING_PROMPT,
   lockedStatements as lockedStatementsBase, LOG_STAMP, longNames, MAX_ROUNDS, ranJob, ranRows,
-  readNotes as readNotesBase, runnerAbort, syntaxRejectionBlockMessage, syntaxRejections,
+  deviceQuoteMatches, readNotes as readNotesBase, runnerAbort, syntaxRejectionBlockMessage, syntaxRejections,
   type AuthorConflict, type CaseNote, type ConflictGround, type DefectCandidate, type ExecutionRefusal,
   type Ieee1044AnomalyCode, type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
 } from './generated/skills/failure-attribution/attribution/index.ts';
@@ -251,7 +251,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
         if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('期望不是原始用例的原句');
-        if (!(deviceTexts[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.actual)))) wrong.push('设备输出不是最近一次上机验证的原话');
+        if (!(deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, candidate.actual))) wrong.push('设备输出不是最近一次上机验证的原话');
         if (!wrong.length) return { ...outcome, rounds: used, closing: 'device_defect' as const };
         problems.push(`用例 ${outcome.autoid} 判断设备的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`);
         return outcome;

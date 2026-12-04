@@ -1771,6 +1771,13 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.deepEqual([okNote.code, JSON.parse(okNote.out), okNote.err], [0, { written: join('notes-cli', '00.json'), autoid, round: 1 }, '']);
   assert.equal((await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', '%%%%'], [])).code, 64);
   assert.equal((await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], [])).code, 64);
+  await writeFile(join(returnsDir, 'j', 'cases', autoid, 's.txt'), 'progress 10%\rprogress 100%\r\nready');
+  for (const [evidence, code] of [['progress 10%progress 100%', 65], ['progress 10%\rprogress 100%', 0], ['progress 100%\nready', 0]] as const) {
+    const input = Buffer.from(JSON.stringify({ ...result, evidence })).toString('base64');
+    const parsed = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', input], []);
+    assert.equal(parsed.code, code, JSON.stringify(evidence));
+  }
+
 });
 
 function stateAutoid(n: number) { return '99000000000000' + String(1000 + n); }
