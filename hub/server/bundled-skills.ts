@@ -1,4 +1,4 @@
-// Bundled documentation & observability skill packages shipped directly in server memory from packs/skill/.
+// Built-in skills are available to authenticated callers from the files shipped with the Hub.
 import { readFileSync } from 'node:fs';
 import { PackManifest } from '../../contracts/src/pack.ts';
 import type { PackSummary } from '../../contracts/src/run.ts';
@@ -55,8 +55,9 @@ function loadBundledSkill(skillDirectory: URL): BundledSkill {
 // Keep explicit package literals so core-names-no-pack verifies every bundled pack against .github/checks/exceptions.json.
 const docBundle = loadBundledSkill(new URL('../../packs/skill/hub-doc/', import.meta.url));
 export const observabilityBundle = loadBundledSkill(new URL('../../packs/skill/hub-observability/', import.meta.url));
+const messageWritingBundle = loadBundledSkill(new URL('../../packs/skill/write-agent-messages/', import.meta.url));
 
-export const BUNDLED_SKILLS: readonly BundledSkill[] = [docBundle, observabilityBundle];
+export const BUNDLED_SKILLS: readonly BundledSkill[] = [docBundle, observabilityBundle, messageWritingBundle];
 export const BUNDLED_SKILL_SUMMARIES: readonly PackSummary[] = BUNDLED_SKILLS.map((bundle) => bundle.summary);
 
 export function findBundledSkill(packRef: string): BundledSkill | null {

@@ -276,7 +276,7 @@ describe('list_task_packs', () => {
     assert.deepEqual(view.teams, ['投影团队']);
     assert.equal(view.unassigned_workflows_count, 0);
     assert.deepEqual(view.workflows.map(item => item.ref).sort(), ['local-review@1.0.0', 'review@1.0.0']);
-    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(item => item.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
+    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(item => item.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review', 'write-agent-messages']);
     assert.equal(JSON.stringify(result).includes('hidden-pack'), false);
     assert.equal(JSON.stringify(result).includes('不应泄露的候选'), false);
     assert.equal(JSON.stringify(view).includes(team.id), false);
@@ -366,8 +366,8 @@ describe('list_task_packs', () => {
     const client = await connect(user);
     const all = await client.call('list_task_packs', {});
     assert.equal(all.isError, false);
-    assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
-    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 4 个。/);
+    assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review', 'write-agent-messages']);
+    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 5 个。/);
     // The version of the bundled documentation skill is its manifest's: it moves when the skill's text does.
     const hubDocVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-doc/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
     assert.match(all.content[1].text ?? '', new RegExp('hub-doc@' + hubDocVersion.replaceAll('.', '\\.')));
@@ -387,11 +387,11 @@ describe('list_task_packs', () => {
     await client.close();
   });
 
-  test('a user without assignments gets the bundled skill only', async () => {
+  test('a user without assignments gets only the bundled skills', async () => {
     const client = await connect(await person([]));
     const result = await client.call('list_task_packs', {});
     assert.equal(result.isError, false);
-    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(pack => pack.id), ['hub-doc', 'hub-observability']);
+    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(pack => pack.id), ['hub-doc', 'hub-observability', 'write-agent-messages']);
     assert.equal((result.structuredContent.member_capabilities as import('../records/api.ts').MemberCapabilities).unassigned_workflows_count,
       server.fakes.workflows.packs.filter(pack => pack.kind === 'workflow' && pack.summary !== null).length);
     await client.close();
