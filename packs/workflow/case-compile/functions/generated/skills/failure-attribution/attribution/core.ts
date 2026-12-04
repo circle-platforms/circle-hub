@@ -215,8 +215,9 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
   };
   const readText = (v: unknown, where: string, deviceOutput = false): string => {
     const given = typeof v === 'string' ? v : '';
-    // Edge whitespace is trimmed from notes. Keep the existing length allowance for a trailing CR.
-    const said = deviceOutput ? quoteText(given).replace(/^\r+|\r+$/g, '') : given.replace(/\r/g, '');
+    // Edge CRs do not count toward the length limit. Try a trailing run only at its first CR so an
+    // interior run is not searched again from each character.
+    const said = deviceOutput ? quoteText(given).replace(/^\r+|(?<!\r)\r+$/g, '') : given.replace(/\r/g, '');
     if (!said.trim()) return failCall('invalid_parameters', `${where}没有写`, nextHint);
     if (said.length > NOTE_MAX) return failCall('invalid_parameters', `${where}有 ${said.length} 字，上限 ${NOTE_MAX} 字`, '只引用说明问题的那一段，逐字复制，不改写');
     const control = given.search(NOTE_CONTROL);

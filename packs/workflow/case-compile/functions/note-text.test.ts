@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { assertLinearGrowth, describeGrowth } from '../../../../hub/testing/growth.ts';
 import { evidenceProblems, readNotes } from './delivery.ts';
 import { CallFailure } from './text.ts';
 
@@ -92,4 +93,11 @@ test('the one-line cause keeps its own rule: one line of at most 200 characters'
   for (const cause of ['第一行\n第二行', '第一行\r\n第二行', '字'.repeat(201)]) assert.equal(refusal({ cause }).fact, '用例 c1 的一句话原因要是一句话：不换行，不超过 200 字', JSON.stringify(cause).slice(0, 20));
   assert.equal(refusal({ cause: ' ' }).fact, '用例 c1 的一句话原因没有写', 'a cause with nothing in it is not there');
   assert.equal(refusal({ cause: 'a\u0001' }).fact, '用例 c1 的一句话原因的第 2 个字符是控制字符 U+0001，这里只能有换行和制表符');
+});
+
+test('checking a device quote with an interior run of carriage returns grows linearly', t => {
+  const growth = assertLinearGrowth('interior carriage returns', n => 'a' + '\r'.repeat(n) + 'b', evidence => {
+    for (let repeat = 0; repeat < 12; repeat++) read({ evidence });
+  }, { small: 490 });
+  t.diagnostic(describeGrowth('interior carriage returns', growth));
 });
