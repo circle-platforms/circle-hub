@@ -4,6 +4,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- List the steps of one call with the call itself first when it and its steps fell in the same millisecond (Hub telemetry). Times are kept to the millisecond and an event ends when it starts, so a fast call and its events could share both times; their order then fell to the random step ids, and of such calls with more steps than the reading limit about one in ten was cut off, its events listed without it. The unit test of that reading failed in the same way from time to time. A step now comes before the events of its millisecond and the call before both.
 - Run the acceptance tests of `Hub checks` as six slices instead of four, balanced by durations measured with the story tests in them. The story tests joined the acceptance suite in 0.5.2 without measured durations, each counted as 50 seconds, and one of the four slices ran into its 30-minute limit on the first run of main after the merge.
 
 ## 0.5.2 - 2026-12-04
