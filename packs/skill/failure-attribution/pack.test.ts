@@ -61,3 +61,19 @@ test('failure-attribution manifest, schemas, role spec, and caller-agnostic CLI 
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('the check command cannot join two device quotes across a terminal carriage return', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'failure-quote-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, 'session.txt'), 'progress 10%\rprogress 100%\r\nready\r\n');
+  for (const [evidence, expected] of [
+    ['progress 10%progress 100%', false], ['progress 10%\nprogress 100%', false],
+    ['progress 10%\rprogress 100%', true], ['progress 100%\nready', true],
+  ] as const) {
+    await writeFile(join(cwd, 'notes.json'), JSON.stringify({ cases: { c1: { judged: '合成判断', remedy: '复核', evidence } } }));
+    let result = '';
+    const code = await runFailureAttributionCli(['check', '--device-text', 'session.txt', '--item', 'c1', '--notes', 'notes.json'], { cwd, out: line => { result += line; } });
+    assert.equal(code, expected ? 0 : 1, JSON.stringify(evidence));
+    assert.equal(JSON.parse(result).ok, expected);
+  }
+});

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { assertLinearGrowth, describeGrowth } from '../../../../hub/testing/growth.ts';
 import { evidenceProblems, readNotes } from './delivery.ts';
 import { CallFailure } from './text.ts';
 
@@ -31,12 +32,15 @@ test('the same quote with the tabs written as spaces is not what the device prin
   assert.equal(evidenceProblems(four, { c1: [DEVICE] }).length, 1, 'a tab is not folded into any number of spaces');
 });
 
-test('a text with carriage returns reads as the same text with line feeds only, in every field that takes a text', () => {
+test('CRLF notes retain their LF display spelling and a single CR inside evidence keeps its boundary', () => {
   const lf = read({ judged: '甲\n乙', remedy: '丙\n丁', evidence: '第一行\n第二行\t第三列' });
   const crlf = read({ judged: '甲\r\n乙', remedy: '丙\r\n丁', evidence: '第一行\r\n第二行\t第三列' });
   assert.deepEqual(crlf, lf);
   assert.equal(crlf.evidence, '第一行\n第二行\t第三列');
-  assert.equal(read({ evidence: 'a\rb' }).evidence, 'ab', 'a lone one goes too');
+  assert.equal(read({ evidence: 'a\rb' }).evidence, 'a\rb');
+  const doubled = readNotes({ cases: { c1: { ...NOTE, evidence: 'a\r\r\nb' } } }, ['c1']);
+  assert.deepEqual(evidenceProblems(doubled, { c1: ['a\r\r\nb'] }), []);
+  assert.equal(evidenceProblems(doubled, { c1: ['a\r\nb'] }).length, 1, 'the extra CR must survive both reading and checking');
   const candidate = readNotes({ cases: { c1: { ...NOTE, defect_candidate: { repro: '步骤一\r\n步骤二', expected: '期望\r\n原句', actual: '输出\r\n原句' } } } }, ['c1']).cases.c1!.defect_candidate;
   assert.deepEqual(candidate, { repro: '步骤一\n步骤二', expected: '期望\n原句', actual: '输出\n原句' });
   assert.deepEqual(evidenceProblems(readNotes({ cases: { c1: { ...NOTE, evidence: 'a\r\nb\tc' } } }, ['c1']), { c1: ['x\r\na\r\nb\tc\r\ny'] }), [], 'the device text with CRLF still holds the quote');
@@ -54,12 +58,12 @@ test('a text that is not there says that it is not there: not a text at all, or 
   assert.throws(() => readNotes({ cases: {}, batch: ' ' }, []), (error: unknown) => error instanceof CallFailure && error.fact === '补充说明没有写' && error.next_action === NEXT_MISSING);
 });
 
-test('a text that is too long says how long it is and what the limit is, counted without the carriage returns', () => {
+test('a text that is too long says how long it is and what the limit is, counting a CRLF as one character', () => {
   const failure = refusal({ evidence: 'x'.repeat(4001) });
   assert.deepEqual([failure.category, failure.fact, failure.next_action], ['invalid_parameters', '用例 c1 的设备输出有 4001 字，上限 4000 字', NEXT_LONG]);
   assert.equal(refusal({ judged: '字'.repeat(5000) }).fact, '用例 c1 的结论有 5000 字，上限 4000 字');
   assert.equal(read({ evidence: 'x'.repeat(4000) }).evidence!.length, 4000, 'the limit itself is allowed');
-  assert.equal(read({ evidence: `${'x'.repeat(4000)}\r` }).evidence!.length, 4000, 'a carriage return is not counted');
+  assert.equal(read({ evidence: `${'x'.repeat(4000)}\r` }).evidence!.length, 4000, 'a trailing carriage return is trimmed');
   assert.equal(read({ evidence: `${'x'.repeat(2000)}\r\n${'y'.repeat(1999)}` }).evidence!.length, 4000, 'the line feed of a CRLF counts once');
   assert.equal(refusal({ evidence: `${'x'.repeat(2000)}\r\n${'y'.repeat(2000)}` }).fact, '用例 c1 的设备输出有 4001 字，上限 4000 字');
 });
@@ -89,4 +93,11 @@ test('the one-line cause keeps its own rule: one line of at most 200 characters'
   for (const cause of ['第一行\n第二行', '第一行\r\n第二行', '字'.repeat(201)]) assert.equal(refusal({ cause }).fact, '用例 c1 的一句话原因要是一句话：不换行，不超过 200 字', JSON.stringify(cause).slice(0, 20));
   assert.equal(refusal({ cause: ' ' }).fact, '用例 c1 的一句话原因没有写', 'a cause with nothing in it is not there');
   assert.equal(refusal({ cause: 'a\u0001' }).fact, '用例 c1 的一句话原因的第 2 个字符是控制字符 U+0001，这里只能有换行和制表符');
+});
+
+test('checking a device quote with an interior run of carriage returns grows linearly', t => {
+  const growth = assertLinearGrowth('interior carriage returns', n => 'a' + '\r'.repeat(n) + 'b', evidence => {
+    for (let repeat = 0; repeat < 12; repeat++) read({ evidence });
+  }, { small: 490 });
+  t.diagnostic(describeGrowth('interior carriage returns', growth));
 });

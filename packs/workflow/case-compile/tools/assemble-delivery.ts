@@ -55,7 +55,7 @@ const plainWords = (text: string): string => text.replace(REFERENCE_RE, '（对�
 const readJsonOrNull = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
 const lastOwnLine = (texts: readonly string[]): string | undefined => {
   for (const text of texts) {
-    const line = text.replace(/\r/g, '').split('\n').map((row) => row.trim()).filter((row) => row !== '' && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(row) && row.length <= EVIDENCE_CHARS).at(-1);
+    const line = text.split(/\r?\n/).map((row) => row.slice(row.lastIndexOf('\r') + 1).trim()).filter((row) => row !== '' && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(row) && row.length <= EVIDENCE_CHARS).at(-1);
     if (line !== undefined) return line;
   }
   return undefined;

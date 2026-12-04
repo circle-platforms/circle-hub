@@ -1601,7 +1601,7 @@ test('the sentence of a delivery that repeats an earlier one says what it does n
 });
 
 test('a tab inside a quote of the device output goes through the delivery as it is: the verbatim check, the report, the log tail and delivery.json; the same quote with spaces is refused', async (t) => {
-  const TAB_LOG = Buffer.from('合成日志：\t第 3 步断言\t没有命中\n');
+  const TAB_LOG = Buffer.from('progress 10%\rprogress 100%\r\n合成日志：\t第 3 步断言\t没有命中\n');
   const verdicts = ['pass', 'fail', 'pass'];
   const jobs = { [WHOLE]: [{ ...job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts), rows: CASES.slice(0, 3).map((item, k) => ({ item, verdict: verdicts[k], ...(verdicts[k] === 'fail' ? { evidence: { log: `src:${sha256(TAB_LOG)}` } } : {}) })) }] };
   const h = await hub(undefined, undefined, jobs, {}, undefined, false, [TAB_LOG]); t.after(h.close);
@@ -1620,6 +1620,15 @@ test('a tab inside a quote of the device output goes through the delivery as it 
   const refused = await run(h, await notes(spaced), join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'));
   assert.equal(refused.code, 65, refused.stderr);
   assert.ok(JSON.parse(refused.stdout).hints.some((hint: { missing: string }) => hint.missing === '设备引文未通过逐字核对'), 'the quote with spaces is not what the device printed');
+  const glued = 'progress 10%progress 100%';
+  const forged = { ...withTab, [CASES[1]]: { ...withTab[CASES[1]], evidence: glued, defect_candidate: { ...CANDIDATE, actual: glued } } };
+  const forgedDir = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
+  const rejected = await run(h, await notes(forged), forgedDir);
+  assert.equal(rejected.code, 65, rejected.stderr);
+  const unverified = JSON.parse(await readFile(join(forgedDir, 'delivery.json'), 'utf8')).cases[1];
+  assert.equal(unverified.closing, undefined);
+  assert.ok(unverified.pending.some((fact: string) => fact.includes('设备输出不是最近一次上机验证的原话')));
+
 });
 
 test('finalNotes omits delivered volume cases, picks latest analysis, falls back to pipeline and returns facts without references', async () => {
@@ -1651,6 +1660,9 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
     assert.equal(made.notes.cases[CASES[2]]!.judged, '无结论：第二轮');
     assert.equal(made.notes.cases[CASES[3]]!.judged, '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。');
     assert.ok(made.notes.cases[CASES[1]]!.judged.includes('（对应记录见机器资料）') && !made.notes.cases[CASES[1]]!.cause!.includes('\n'));
+    await ret(join('rework-2', 'returns-1'), { [CASES[0]]: 'pass', [CASES[1]]: 'fail' }, 'progress 10%\rprogress 100%\r\n');
+    const fallback = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') });
+    assert.equal(fallback.notes.cases[CASES[1]]!.evidence, 'progress 100%');
     const dropped = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[1], CASES[2], CASES[3]] });
     assert.deepEqual([dropped.notes.cases, dropped.undelivered], [{}, []]);
     await assert.rejects(finalNotes({ state: 'open-compile.json' }), /不是流水线的状态文件/);
