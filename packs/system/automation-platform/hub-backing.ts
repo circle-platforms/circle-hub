@@ -111,7 +111,7 @@ export function createHubTokenCallerResolver(
 export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  dispatch?: Pick<DispatchService, 'activeLeaseJobs'>;
+  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget'>>;
   /**
    * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
    * component the Hub hosts is always handed it; an instance of its own, with no Hub to run anything, is not, and takes what it takes by lease rows.
@@ -166,7 +166,7 @@ export function createHubAutomationBacking(deps: {
   const isBound = (known: KnownEnvironment | null): boolean => known !== null && known.executors.some((executor) => executor.enabled);
 
   /** The inventory document of an environment, published (the same document again changes nothing), and what a booking of all of it asks for. */
-  const inventoryOf = async (bed: StoredBedRecord): Promise<{ ok: true; document: string; need: Array<{ type: string; count: number }> } | { ok: false; code: CallErrorCategory; message: string }> => {
+  const inventoryOf = async (bed: StoredBedRecord): Promise<{ ok: true; document: string; sha256?: string; need: Array<{ type: string; count: number }> } | { ok: false; code: CallErrorCategory; message: string }> => {
     const built = inventoryDocumentOf(bed.inventory);
     if (!built.ok) return { ok: false, code: 'invalid_parameters', message: built.message };
     if (bed.known !== undefined) {
@@ -177,7 +177,7 @@ export function createHubAutomationBacking(deps: {
     }
     if (deps.environments === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的文档服务，做不出这套环境的清单文档。' };
     const published = await deps.environments.publishInventory({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment: bed.inventory.bed_id, manifest: built.manifest });
-    return published.ok ? { ok: true, document: published.document, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
+    return published.ok ? { ok: true, document: published.document, sha256: published.sha256, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
   };
 
   /**
@@ -213,6 +213,24 @@ export function createHubAutomationBacking(deps: {
     const bound = await deps.environments.bind({ owner, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
     if (!bound.ok) return { bound: false, said: `环境 ${environment} 已登记。${bound.said}` };
     return { bound: true, said: `环境 ${environment} 已登记，并绑定了管理员登记的验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}` };
+  };
+
+  /**
+   * Binds again the executors the Hub derived for a member's environment, to the inventory it is booked from now: what stopped that, in
+   * words, or null.
+   */
+  const followInventory = async (bed: StoredBedRecord, inventorySha256: string): Promise<string | null> => {
+    if (deps.environments === undefined) return null;
+    const environment = bed.inventory.bed_id;
+    const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
+    // No program registered for it: the executors that cover it are not the Hub's to bind again. A program that is there and cannot be
+    // bound (two that cannot be told apart, a document that is gone, bound elsewhere) is said as it is.
+    if (!registered.ok) return registered.unregistered === true ? null : registered.said;
+    const devices = bed.inventory.devices.map((device) => device.name);
+    const adapted = adaptDocuments(registered.program.documents, { name: environment, devices });
+    if (!adapted.ok) return adapted.said;
+    const bound = await deps.environments.bind({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
+    return bound.ok ? null : bound.said;
   };
 
   /**
@@ -494,6 +512,13 @@ export function createHubAutomationBacking(deps: {
       if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了预订运行。' };
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
+      // The executors of a member's environment follow its inventory: a document that changed since they were bound (its devices were
+      // read again, decision 223) is bound before the booking reads it, so that the booking, the executors and every run opened from
+      // the booking name the same inventory.
+      if (bed.known === undefined && inventory.sha256 !== undefined && coveredBy(await knownNow(), bed.inventory.bed_id)?.document !== inventory.document) {
+        const stopped = await followInventory(bed, inventory.sha256);
+        if (stopped !== null) return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 这次没有预订。${stopped}` };
+      }
       // The booking is a run of the booking workflow with the member as its runner: its number is the booking number, and the lease rows
       // are held under it, so it is the same after a restart and the compile finds it (list_task_packs with the booking).
       const started = await deps.runs.startRun(member, {
@@ -503,6 +528,15 @@ export function createHubAutomationBacking(deps: {
       });
       if (started.call_result !== 'ok' || started.run === undefined) return refusedByRun(bed.inventory.bed_id, started.errors, '预订');
       return { ok: true, bookingId: started.run.run };
+    },
+
+    async readDevices({ bed, caller }) {
+      // An environment an administrator registered is booked from his document, which is not the Hub's to write: its devices are not read here.
+      if (bed.known !== undefined || deps.dispatch?.readTarget === undefined) return null;
+      const member = await principalOf(caller.user_id);
+      if (member === null) return null;
+      const seats = await deps.dispatch.readTarget(member, bed.inventory.bed_id);
+      return seats === null ? null : seats.map((seat) => ({ name: seat.seat, build: seat.build, addresses: seat.addresses, references: seat.references }));
     },
 
     async heldBookingNote({ bed }): Promise<string> {

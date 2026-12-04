@@ -1,8 +1,8 @@
 {
-  "id": "install_build_unlocked",
+  "id": "install_support_unlocked",
   "source": "author",
   "check": "install",
-  "note": "合成反例：运行没有锁定构建",
+  "note": "合成正例：运行没有锁定构建，派发前不比设备现在装的构建，照样核对通过",
   "subject": {
     "item": {
       "id": "syn-upgrade-0",
@@ -63,8 +63,7 @@
   },
   "expect": [
     {
-      "verdict": "fail",
-      "code": "bed-install.build_unlocked",
+      "verdict": "pass",
       "item": "syn-upgrade-0"
     }
   ]

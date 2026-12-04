@@ -101,3 +101,33 @@ test('an unregistration that stops after the binding was dissolved leaves the en
   assert.deepEqual(saved.at(-1), { shared_users: [], visibility: 'owner_only' });
   assert.equal(store.auditLog.some((entry) => entry.action === 'unregister'), false, 'what did not happen is not in what was done');
 });
+
+for (const operation of ['recheckAsync', 'acquireAsync'] as const) {
+  test(`a device reading during ${operation} cannot overwrite a replacement registration of the same environment`, async () => {
+    const started = deferred();
+    const mayFinish = deferred();
+    const bedId = 'bed-replaced';
+    const store = new AutomationPlatformStore({ backing: {
+      readDevices: async () => {
+        started.resolve();
+        await mayFinish.promise;
+        return [{ name: 'dut', build: 'observed-old', addresses: null }];
+      },
+    } });
+    const withDevice = (ip: string, build: string): AutomationBedInventory => ({
+      ...inventory(bedId),
+      devices: [{ name: 'dut', role: 'load-balancer', management_ip: ip, interfaces: [ip + '/24'], dispatch_target: true, health: 'healthy', installed_build: build }],
+    });
+    assert.equal((await store.registerAsync(caller, { inventory: withDevice('192.0.2.10', 'old') })).ok, true);
+    const reading = store[operation](caller, { bed_id: bedId });
+    await started.promise;
+    const replacement = store.registerAsync(caller, { inventory: withDevice('192.0.2.11', 'replacement') });
+    await new Promise<void>((done) => setImmediate(done));
+    mayFinish.resolve();
+    const [read, registered] = await Promise.all([reading, replacement]);
+    assert.equal(read.ok, true, read.text);
+    assert.equal(registered.ok, true, registered.text);
+    const device = store.getRaw(bedId)!.inventory.devices[0]!;
+    assert.deepEqual([device.management_ip, device.installed_build], ['192.0.2.11', 'replacement']);
+  });
+}

@@ -85,6 +85,8 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/63-run-history.test.ts': 68,
   'tests/acceptance/64-hosted-components.test.ts': 12,
   'tests/acceptance/65-member-environment.test.ts': 0,
+  // Not measured on the runner yet: 39 s on macOS, and the story file on the same support takes 1.8 times its local time there.
+  'tests/acceptance/66-environment-install.test.ts': 70,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,

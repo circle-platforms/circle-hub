@@ -150,12 +150,18 @@ describe('the install check', () => {
     assert.match(outcome.missing ?? '', /用本包重新开运行/);
   });
 
-  it('refutes a booking that misses a device of the bed, a different claimed build and a run without a locked build', () => {
+  it('refutes a booking that misses a device of the bed and a different claimed build; a run locked to no build is supported and names none (decision 223)', () => {
     assert.equal(install({ subject: subjectFor('syn-upgrade-0', { leases: booked(['lb0', 'lb1']) }), table: TABLE })[0].code, 'bed-install.booking_missing');
     assert.equal(install({ subject: subjectFor('syn-upgrade-0', { leases: booked(['client1', 'lb0', 'lb1'], 'run_other') }), table: TABLE })[0].code, 'bed-install.booking_missing');
     assert.equal(install({ subject: subjectFor('syn-upgrade-0', { predecessor: null }), table: TABLE })[0].code, 'bed-install.booking_missing');
     assert.equal(install({ subject: subjectFor('syn-upgrade-0', { claimed: 'Rel_FAMX_9_2_1_7' }), table: TABLE })[0].code, 'bed-install.claim_mismatch');
-    assert.equal(install({ subject: subjectFor('syn-upgrade-0', { build: null }), table: TABLE })[0].code, 'bed-install.build_unlocked');
+    const [unlocked] = install({ subject: subjectFor('syn-upgrade-0', { build: null }), table: TABLE });
+    assert.equal(unlocked.verdict, 'pass', unlocked.statement);
+    assert.equal(Object.hasOwn(unlocked.data ?? {}, 'build'), false, 'the fact of a run locked to no build carries no build');
+    assert.doesNotMatch(unlocked.statement, /运行锁定/);
+    const [policy] = dispatchPolicy({ subject: subjectFor('syn-upgrade-0', { build: null }), table: TABLE });
+    assert.equal(policy.verdict, 'pass');
+    assert.deepEqual(policy.data?.parameters, { target: 'bed-a', manifest_sha256: MANIFEST, sha256: REQUEST, items: ['syn-upgrade-0', 'syn-upgrade-1'], generator: 'bed-install.request@1' }, 'five dispatch parameters, no build');
   });
 
   it('takes an attempt so a retry is a new request, and refuses one that is not a whole number from 1 to 1000', () => {

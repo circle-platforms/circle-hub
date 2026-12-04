@@ -51,7 +51,7 @@ export default function project(input: unknown): Out | Failure {
   const profileSlot = inputs.find((slot) => slot.slot === 'profile');
   const request = inputs.find((slot) => slot.slot === 'request');
   if (inventory === undefined || !isRecord(inventory.model) || typeof inventory.sha256 !== 'string') {
-    return failure('bed-install.no_inventory', '没有自动化测试环境清单', '在 inputs.inventory 里写命名文档 {"external": "doc:doc:<名字>"}（管理员发布的清单，缺省 doc:doc:bed-topology）', { pointer: '/inputs/inventory' });
+    return failure('bed-install.no_inventory', '没有自动化测试环境清单', '在 inputs.inventory 里写预订这套环境用的清单 {"external": "doc:doc:<名字>"}：用 list_task_packs 带 booking（预订运行号和本包名）读 booking_documents 里的 manifest', { pointer: '/inputs/inventory' });
   }
   const name = docName(profileSlot, 'bed-install-profile');
   if (profileSlot === undefined || typeof profileSlot.sha256 !== 'string' || profileSlot.model === undefined) {
@@ -71,7 +71,7 @@ export default function project(input: unknown): Out | Failure {
   const at = beds.findIndex((entry) => isRecord(entry) && entry.name === bed);
   if (bed === '' || at < 0) {
     const names = beds.flatMap((entry) => (isRecord(entry) && typeof entry.name === 'string' ? [entry.name] : []));
-    return failure('bed-install.bed_unknown', bed === '' ? '没有写要装构建的自动化测试环境' : `清单里没有自动化测试环境 ${bed}`, `parameters.bed 写清单里的环境名${names.length ? `（有 ${names.join('、')}）` : ''}`, { pointer: '/parameters/bed', provenance: 'declared', grounds: [`src:${inventory.sha256}/json@1/p/beds`] });
+    return failure('bed-install.bed_unknown', bed === '' ? '没有写要装构建的自动化测试环境' : `清单里没有自动化测试环境 ${bed}`, `inputs.inventory 写预订这套环境用的清单（list_task_packs 带 booking 读 booking_documents 里的 manifest），parameters.bed 写那份清单里的环境名${names.length ? `；这份清单里有 ${names.join('、')}` : ''}`, { pointer: '/parameters/bed', provenance: 'declared', grounds: [`src:${inventory.sha256}/json@1/p/beds`] });
   }
   const entry = beds[at] as Record<string, unknown>;
   const devices = (Array.isArray(entry.devices) ? entry.devices : []).map((device, index) => ({

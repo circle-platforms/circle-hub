@@ -9,7 +9,7 @@
       "subject": { "module": "functions/subject.ts" },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "照测试框架的升级用例：镜像名按升级用例的读法正是要装的构建，扩展名是装构建档案里升级用例认的；前驱运行持有整台自动化测试环境；运行锁定设备现在装的构建，派发前在设备上核对",
+      "basis": "照测试框架的升级用例：镜像名按升级用例的读法正是要装的构建，扩展名是装构建档案里升级用例认的；前驱运行持有整台自动化测试环境",
       "table": "policies/install.json"
     },
     {

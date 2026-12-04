@@ -17,6 +17,8 @@ import {
   type PrecheckLayer,
   type WorkbookLayer2Probe,
 } from './precheck.ts';
+import { interfacesAfter } from './device-readings.ts';
+import { inventoryDocumentOf } from './inventory-document.ts';
 import { listText, localMinute, ownBookingText, ownBookingsText, type OccupancyView, type OwnBooking } from './occupancy-text.ts';
 import type { CallErrorCategory, KnowledgeGrantAction } from '../../../contracts/generated/vocabulary.ts';
 import type {
@@ -65,6 +67,14 @@ export interface RecheckProbeSnapshot {
   }>;
   replace_devices?: boolean;
   apply_topology_updates?: boolean;
+  /** The kept device echoes the observations rest on, when the Hub read the devices itself (decision 223). */
+  sources?: string[];
+  /** The devices of which the Hub's own reading lacks a line (nothing was extracted from it): what was not read was not compared. */
+  unread?: string[];
+  /** The devices that show addresses the Hub read and did not write into the registration. */
+  unwritten?: string[];
+  /** What was not read and what was not written, in words, device by device: the answer says it instead of saying that the devices agree. */
+  notes?: string[];
   self_heal?: boolean;
   case_requirements?: CaseRequirementSpec[];
 }
@@ -137,7 +147,7 @@ export class AutomationPlatformStore {
    */
   #registrationsInFlight = 0;
   #registrationEpoch = 0;
-  /** What changes the registration of one environment (register, program, share, unregister), one after the other: each ends before the next for the same name begins. */
+  /** Operations that change or read back a registration run one at a time for its name: a device reading belongs to the registration it was made for. */
   readonly #turns = new Map<string, Promise<unknown>>();
 
   constructor(options: { now?: () => Date; initial?: StoredBedRecord[]; backing?: AutomationPlatformBacking; log?: (line: string) => void } = {}) {
@@ -1035,7 +1045,14 @@ export class AutomationPlatformStore {
     }
 
     const recomputedMatch = probe.case_requirements ? this.#evaluateNeed(bed, { case_requirements: probe.case_requirements }) : undefined;
-    this.#recordAudit('recheck', input.bed_id, caller.user_id, { rules_changed: rulesChanged, diffs, updates_applied: updatesApplied });
+    this.#recordAudit('recheck', input.bed_id, caller.user_id, { rules_changed: rulesChanged, diffs, updates_applied: updatesApplied, ...(probe.sources === undefined || probe.sources.length === 0 ? {} : { sources: probe.sources }) });
+    const devicesCompared = (probe.devices ?? []).length;
+    // With no device observed and no rules identity handed in, nothing was compared: that is not a recheck that passed. Nor does the
+    // answer say that the devices agree where a line of one was not read, or where one shows an address that was not written.
+    const compared = devicesCompared > 0 || probe.rules_identity_sha256 !== undefined;
+    const unread = probe.unread ?? [];
+    const unwritten = probe.unwritten ?? [];
+    const noted = (probe.notes ?? []).map((note) => `；${note}`).join('');
     const diffSummary = diffs
       .map((d) => {
         if (d.field === 'rules_identity_sha256') {
@@ -1046,15 +1063,27 @@ export class AutomationPlatformStore {
         return `${targetLabel}的${label}从 ${d.before} 变成 ${d.after}`;
       })
       .join('；');
+    let text: string;
+    if (diffs.length > 0) {
+      text = `环境 ${input.bed_id} 重核完成，检测到 ${diffs.length} 处变化（${diffSummary}）${updatesApplied ? '，已免管理员直接更新平台登记' : ''}${noted}`;
+    } else if (!compared) {
+      text = `环境 ${input.bed_id} 这次没有读到设备，没有核对`;
+    } else if (unwritten.length > 0) {
+      text = `环境 ${input.bed_id} 重核完成，登记没有改${noted}`;
+    } else if (noted === '') {
+      text = `环境 ${input.bed_id} 重核通过，设备与规则均一致`;
+    } else {
+      text = `环境 ${input.bed_id} 读到的 ${devicesCompared} 台设备与登记一致${noted}`;
+    }
     return {
       ok: true,
-      text:
-        diffs.length > 0
-          ? `环境 ${input.bed_id} 重核完成，检测到 ${diffs.length} 处变化（${diffSummary}）${updatesApplied ? '，已免管理员直接更新平台登记' : ''}`
-          : `环境 ${input.bed_id} 重核通过，设备与规则均一致`,
+      text,
       data: {
         bed_id: input.bed_id,
         owner: bed.owner.display_name,
+        devices_compared: devicesCompared,
+        ...(unread.length === 0 ? {} : { devices_unread: unread }),
+        ...(unwritten.length === 0 ? {} : { interfaces_unwritten: unwritten }),
         rules_changed: rulesChanged,
         rules_identity_sha256: bed.rules_identity_sha256,
         diffs,
@@ -1492,14 +1521,112 @@ export class AutomationPlatformStore {
     };
   }
 
-  async acquireAsync(
+  /**
+   * What the devices under test of a member's environment show now, as a recheck takes it (decision 223): the build each reports and the
+   * interfaces its registration holds after the reading, with the kept echoes they rest on. Null when the Hub could not read them. An
+   * address read that lies in no registered network is not written, nor are addresses that would leave the environment without an
+   * inventory document: the operator's log says which and why, and so do the notes a recheck answers with, as it does of a line
+   * that was not read.
+   */
+  async #readDevices(bed: StoredBedRecord, caller: CallerIdentity): Promise<Required<Pick<RecheckProbeSnapshot, 'devices' | 'sources' | 'unread' | 'unwritten' | 'notes'>> | null> {
+    const read = await this.#backing?.readDevices?.({ bed, caller }) ?? null;
+    if (read === null) return null;
+    const devices: NonNullable<RecheckProbeSnapshot['devices']> = [];
+    const sources: string[] = [];
+    const unread: string[] = [];
+    const unwritten: string[] = [];
+    const notes: string[] = [];
+    for (const reading of read) {
+      const device = bed.inventory.devices.find((one) => one.name === reading.name);
+      if (device === undefined) continue;
+      // A line nothing was extracted from was not read: the device is named, and nothing is said of that line but that.
+      const noBuild = reading.build === null && device.dispatch_target;
+      if (noBuild || reading.addresses === null) {
+        unread.push(device.name);
+        notes.push(`${device.name}${noBuild && reading.addresses === null ? ' ' : noBuild ? ' 的版本' : ' 的接口地址'}这次没有读到，没有核对`);
+      }
+      if (reading.build === null && reading.addresses === null) continue;
+      const after = reading.addresses === null ? null : interfacesAfter(device, reading.addresses, bed.inventory);
+      if (after !== null && 'unplaced' in after) {
+        const said = `${device.name} 上读到的地址 ${after.unplaced.join('、')} 不在登记的任何网段里，没有写进登记`;
+        unwritten.push(device.name);
+        notes.push(said);
+        this.#log?.(`环境 ${bed.inventory.bed_id} 的设备 ${said}`);
+      }
+      devices.push({
+        name: device.name,
+        management_ip: device.management_ip,
+        reachable: true,
+        // The build a device runs is kept for a device under test only: what another device prints for the version line is not one.
+        ...(reading.build === null || !device.dispatch_target ? {} : { installed_build: reading.build }),
+        ...(after !== null && 'interfaces' in after ? { interfaces: after.interfaces } : {}),
+      });
+      sources.push(...(reading.references ?? []));
+    }
+    // The addresses read must still make the document a booking reads (an address on two devices, too many on one): where they would
+    // not, none of them is written and the operator's log says why. The builds are no part of that document.
+    if (devices.some((one) => one.interfaces !== undefined)) {
+      const built = inventoryDocumentOf({ ...bed.inventory, devices: bed.inventory.devices.map((device) => ({ ...device, interfaces: devices.find((one) => one.name === device.name)?.interfaces ?? device.interfaces })) });
+      if (!built.ok) {
+        const said = `设备上读到的接口地址写进登记以后做不成清单，没有写进登记：${built.message}`;
+        for (const one of devices) {
+          if (one.interfaces === undefined) continue;
+          unwritten.push(one.name);
+          delete one.interfaces;
+        }
+        notes.push(said);
+        this.#log?.(`环境 ${bed.inventory.bed_id} 的${said}`);
+      }
+    }
+    return { devices, sources, unread, unwritten, notes };
+  }
+
+  /**
+   * Before a member's environment is taken, what its devices under test show now is written into its registration (decision 223): the
+   * booking, and the compile that follows it, read the inventory as the devices are and not as somebody once typed it. A reading that
+   * could not be made changes nothing and stops nothing: the booking looks at the build itself, unless the program did not answer a
+   * moment ago, and the check before a dispatch compares the addresses. A reading that shows what is registered is not recorded as
+   * something done.
+   */
+  async #followDevices(bed: StoredBedRecord, caller: CallerIdentity): Promise<void> {
+    const read = await this.#readDevices(bed, caller);
+    if (read === null || read.devices.length === 0) return;
+    const before = structuredClone(bed.inventory);
+    const mark = this.#audit.length;
+    const out = this.recheck(caller, { bed_id: bed.inventory.bed_id, probe: { devices: read.devices, sources: read.sources } });
+    const made = this.#audit.slice(mark);
+    if (!out.ok || out.data.updates_applied !== true) {
+      this.#dropAudit(made);
+      // The devices differ from the registration and it was not rewritten (somebody else's activity on the environment, for one): the
+      // booking goes on with the registration as it is, and the operator's log says why.
+      if (!out.ok) this.#log?.(`环境 ${bed.inventory.bed_id} 预订前读到的设备与登记不一样，登记没有改：${out.text}`);
+      return;
+    }
+    try {
+      await this.#backing?.syncBed?.(bed);
+    } catch (error) {
+      bed.inventory = before;
+      this.#dropAudit(made);
+      throw error;
+    }
+    await this.#keepAudit(made);
+  }
+
+  acquireAsync(
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['acquire']>[1],
   ): Promise<PlatformToolResult> {
+    return this.#inTurn(input.bed_id, () => this.#acquireInTurn(caller, input));
+  }
+
+  async #acquireInTurn(caller: CallerIdentity, input: Parameters<AutomationPlatformStore['acquire']>[1]): Promise<PlatformToolResult> {
     if (input.booking_id !== undefined) {
       const problem = this.#backing?.bookingIdProblem?.(input.booking_id);
       if (problem !== undefined && problem !== null) return { ok: false, code: 'invalid_parameters', text: problem };
     }
+    // Only an environment that is free is read: under somebody's booking a reading could take the gateway from his job.
+    const free = this.#beds.get(input.bed_id);
+    if (free !== undefined && free.occupancy === null && this.isAuthorized(free, caller)) await this.#followDevices(free, caller);
     const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
     const mark = this.#audit.length;
     const out = this.acquire(caller, input);
@@ -1659,10 +1786,28 @@ export class AutomationPlatformStore {
     return out;
   }
 
-  async recheckAsync(
+  recheckAsync(
     caller: CallerIdentity,
-    input: Parameters<AutomationPlatformStore['recheck']>[1],
+    given: Parameters<AutomationPlatformStore['recheck']>[1],
   ): Promise<PlatformToolResult> {
+    return this.#inTurn(given.bed_id, () => this.#recheckInTurn(caller, given));
+  }
+
+  async #recheckInTurn(caller: CallerIdentity, given: Parameters<AutomationPlatformStore['recheck']>[1]): Promise<PlatformToolResult> {
+    // With no observation of the devices handed in, the Hub reads the devices under test itself where it can (decision 223): on an
+    // environment that is free or that the caller holds, never under somebody else's booking.
+    // What says where a reading comes from and what was left unread is the Hub's to write, never a caller's; and the Hub's reading is of
+    // the devices under test only, so it is never the whole list a caller's replace_devices would make of it.
+    const { sources: _sources, unread: _unread, unwritten: _unwritten, notes: _notes, ...handed } = given.probe ?? {};
+    let input: Parameters<AutomationPlatformStore['recheck']>[1] = { bed_id: given.bed_id, probe: handed };
+    const bed = this.#beds.get(given.bed_id);
+    if (handed.devices === undefined && bed !== undefined && this.isAuthorized(bed, caller) && (bed.occupancy === null || bed.occupancy.holder_id === caller.user_id)) {
+      const read = await this.#readDevices(bed, caller);
+      if (read !== null) {
+        const { replace_devices: _replace, ...kept } = handed;
+        input = { bed_id: given.bed_id, probe: { ...kept, ...read } };
+      }
+    }
     const mark = this.#audit.length;
     const out = this.recheck(caller, input);
     const made = this.#audit.slice(mark);

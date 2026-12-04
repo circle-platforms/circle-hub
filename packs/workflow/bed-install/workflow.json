@@ -4,7 +4,7 @@
     {
       "slot": "inventory",
       "role": "subject",
-      "description": "自动化测试环境清单：管理员用 circle-hub doc put 发布的命名文档（doc:doc:<名字>，json@1 解析，形状 test-bed-manifest@1），缺省写 doc:doc:bed-topology",
+      "description": "自动化测试环境清单：预订这套环境用的那份命名文档（doc:doc:<名字>，json@1 解析，形状 test-bed-manifest@1）。用 list_task_packs 带 booking（预订运行号和本包名）读 booking_documents，照其中的 manifest 原样写",
       "accepts": [
         "doc:doc"
       ],
