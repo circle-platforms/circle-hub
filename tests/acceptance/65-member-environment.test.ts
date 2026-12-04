@@ -391,7 +391,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
   const KIT = 'synthetic-kit';
   const kitsDirectory = (): string => join(hub().records.dataDir, 'program-kits');
   /** What an administrator does once: places a kit under the data root of the Hub, with the definition every program installed from it is registered with. */
-  async function placeKit(t: TestContext): Promise<string> {
+  async function placeKit(t: TestContext, also?: Array<Record<string, unknown>>): Promise<string> {
     const registry = hub().hub.dispatch!.registry;
     const script = '#!/bin/bash\n# Synthetic: nothing here is run.\nexit 0\n';
     const payload = 'synthetic program files';
@@ -406,6 +406,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
       script: 'install.sh',
       files: [{ name: 'install.sh', sha256: sha256(script), size: Buffer.byteLength(script) }, { name: 'program.bin', sha256: sha256(payload), size: Buffer.byteLength(payload) }],
       executor: definition,
+      ...(also === undefined ? {} : { also }),
     }));
     // The kit is this scenario's: the Hub of the other scenarios holds none.
     t.after(() => rm(kitsDirectory(), { recursive: true, force: true }));
@@ -562,6 +563,80 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.deepEqual((await executorsOf(KIT_ENVIRONMENT)).map((entry) => entry.id), [executor!.id]);
     assert.equal((await registry.sources(hub().admin.principal)).filter((entry) => entry.source.target === 'program-' + KIT_ENVIRONMENT).length, 1);
     assert.equal(asked.ping.length, 1, 'binding does not call the program');
+  });
+
+  test('a kit that carries a further definition registers a program for each and the environment is bound to both; an environment whose program was installed before the kit carried it gets the further one when it is registered again (decision 221)', async (t) => {
+    const registry = hub().hub.dispatch!.registry;
+    const mine = await door(maker);
+    // What the same program does for another workflow: the first definition without what belongs to the compile, proved by another function.
+    const { id: _id, credential: _credential, endpoint: _endpoint, ca: _ca, input_documents: _documents, bed_state: _state, ...shared } = (await registry.readSource(program))!.source as Record<string, unknown>;
+    const further = { ...shared, proof: { ...(shared.proof as Record<string, unknown>), package: 'bed-install', requirement: 'install', slot: 'request', warrant_id: 'bed-install.install@1.0.7' } };
+    const certificate = new X509Certificate(createAuthority().cert);
+    let pings = 0;
+    /** The member registers an environment on a jump host of the documentation range and installs the program of the kit there: what the Hub's own functions do with the receipt. */
+    const installOn = async (directory: string, environment: string, host: string): Promise<{ written: ReturnType<typeof inventory>; endpoint: string }> => {
+      const written = { ...inventory(environment, 'https://' + host + ':9/mcp'), jump_host: host };
+      const registered = await mine.call('bed/register', { inventory: written });
+      assert.equal(registered.isError, false, registered.text);
+      assert.equal(registered.data.on_device_verification.bound, false);
+      const downloads = new ProgramDownloads();
+      const reach: ProgramReach = {
+        async certificate() { return certificate.raw; },
+        async ping(_endpoint, _pem, key) { pings += 1; return sha256(key) === downloads.of(environment)?.facts.PROGRAM_KEY_SHA256 ? 200 : 401; },
+      };
+      const installer = createHostedEnvironments({
+        records: hub().records,
+        docs: hub().hub.docs,
+        leases: hub().leases,
+        executors: registry,
+        programs: { directory, downloads, secrets: hub().records.variables, hasSecret: async (name) => (await hub().records.vault.secretMetadata(name)) !== null, reach },
+      }) as HostedEnvironments & Required<Pick<HostedEnvironments, 'prepareProgram' | 'attachProgram'>>;
+      const owner = { id: maker.user.id, name: maker.user.name };
+      const offered = await installer.prepareProgram({ owner, environment, host, devices: written.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: ('installed_build' in device ? device.installed_build : null) ?? null })), origin: 'http://192.0.2.1:7420' });
+      assert.ok(offered.ok, JSON.stringify(offered));
+      downloads.of(environment)!.fetchedFrom = [host];
+      const endpoint = 'https://' + host + ':8443/mcp';
+      assert.deepEqual(await installer.attachProgram({ owner, environment, host, endpoint, certificateSha256: sha256(certificate.raw) }), { ok: true, endpoint });
+      return { written, endpoint };
+    };
+    const programsOf = async (environment: string) => (await registry.sources(hub().admin.principal)).filter((entry) => entry.source.target === 'program-' + environment);
+    const proved = (entries: Array<{ source: { proof: { package: string } } }>): string[] => entries.map((entry) => entry.source.proof.package).sort();
+
+    // Installed from the kit as it was: one definition, one program, one executor.
+    const LATER = 'bed-kit-later';
+    const earlier = await installOn(await placeKit(t), LATER, '192.0.2.251');
+    assert.deepEqual(proved(await programsOf(LATER)), ['case-compile']);
+    const bound = await mine.call('bed/register', { inventory: earlier.written });
+    assert.equal(bound.data.on_device_verification.bound, true, bound.text);
+    assert.deepEqual(proved(await executorsOf(LATER)), ['case-compile']);
+    const called = pings;
+
+    // The administrator's kit now carries the further definition (the same program files). Registered again, the environment has a program
+    // and an executor for it too: at the same address, behind the same certificate, under the same key, and the program was not called.
+    await placeKit(t, [further]);
+    const again = await mine.call('bed/register', { inventory: earlier.written });
+    assert.equal(again.data.on_device_verification.bound, true, again.text);
+    const programs = await programsOf(LATER);
+    assert.deepEqual(proved(programs), ['bed-install', 'case-compile']);
+    const [first, second] = [programs.find((entry) => entry.source.proof.package === 'case-compile')!, programs.find((entry) => entry.source.proof.package === 'bed-install')!];
+    assert.deepEqual([second.source.enabled, second.source.resources, second.source.endpoint, second.source.ca, second.source.credential, second.source.precheck_context.installed_kit], [false, [], first.source.endpoint, first.source.ca, '${secret:' + keyNameOf(LATER) + '}', KIT]);
+    assert.equal(second.source.input_documents, undefined, 'the further program reads no document of the compile');
+    const executors = await executorsOf(LATER);
+    assert.deepEqual(proved(executors), ['bed-install', 'case-compile']);
+    assert.equal(new Set(executors.map((entry) => entry.source.manifest_sha256)).size, 1, 'both read the environment\'s inventory');
+    for (const entry of executors) assert.equal(await hub().records.authorizations.isActive('resource_assign', maker.user.id, entry.id), true, 'each is the owner\'s');
+    assert.equal(pings, called, 'nothing new was trusted: the program was not called again');
+    // And once more: nothing is made twice.
+    assert.equal((await mine.call('bed/register', { inventory: earlier.written })).isError, false);
+    assert.equal((await programsOf(LATER)).length, 2);
+    assert.deepEqual((await executorsOf(LATER)).map((entry) => entry.id).sort(), executors.map((entry) => entry.id).sort());
+
+    // Installed from the kit that carries both: a program for each from the receipt on, and the environment is bound to both.
+    const BOTH = 'bed-kit-both';
+    const both = await installOn(kitsDirectory(), BOTH, '192.0.2.252');
+    assert.deepEqual(proved(await programsOf(BOTH)), ['bed-install', 'case-compile']);
+    assert.equal((await mine.call('bed/register', { inventory: both.written })).data.on_device_verification.bound, true);
+    assert.deepEqual(proved(await executorsOf(BOTH)), ['bed-install', 'case-compile']);
   });
 
 });

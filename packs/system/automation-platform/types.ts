@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { CallErrorCategory, KnowledgeGrantAction, LeaseOp } from '../../../contracts/generated/vocabulary.ts';
 import { DEVICE_TYPES } from '../../workflow/test-bed/functions/manifest.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME } from './inventory-document.ts';
+import type { DeviceReading } from './device-readings.ts';
 
 // The descriptions are what tools/list shows a model: the schema a call is parsed with is the schema it is told.
 export const BedDeviceSchema = z.strictObject({
@@ -210,6 +211,11 @@ export interface AutomationPlatformBacking {
    * with. `endpoint` is the address to keep for the environment when the program was registered, bound or not.
    */
   onProgram?(input: { bed: StoredBedRecord; owner: CallerIdentity; endpoint: string; certificateSha256: string }): Promise<{ ok: true; bound: boolean; said: string; endpoint?: string } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * What the devices under test of the environment show now, read by the Hub through the environment's own verification program
+   * (decision 221): the build each reports and its interface addresses. Null when they could not be read; nothing is changed by asking.
+   */
+  readDevices?(input: { bed: StoredBedRecord; caller: CallerIdentity }): Promise<DeviceReading[] | null>;
   /**
    * Takes the environment for the caller. The number it answers with, when it has one, is the booking number: a backing that books
    * through a run answers with the run's number. Nothing in the store has changed when this is asked, and nothing changes if it refuses.

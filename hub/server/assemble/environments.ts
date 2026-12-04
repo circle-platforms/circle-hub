@@ -15,7 +15,7 @@ import type { LeaseService } from '../../leases/api.ts';
 import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
 import type { HostedEnvironments, KnownEnvironment } from '../../ports.ts';
 import { DOC_NAME, DocsError, type Docs } from '../docs.ts';
-import { alteredFile, loadProgramKits, programCommand, type ProgramDownloads, type ProgramKit } from './program-kits.ts';
+import { alteredFile, loadProgramKits, programCommand, proofKey, type ProgramDownloads, type ProgramKit } from './program-kits.ts';
 
 /** A content digest as an executor's definition writes it. */
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -117,6 +117,58 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     const kept = turn.catch(() => undefined).finally(() => { if (turns.get(environment) === kept) turns.delete(environment); });
     turns.set(environment, kept);
     return turn;
+  };
+
+  type Sources = Awaited<ReturnType<HostedEnvironmentsDeps['executors']['sources']>>;
+  /**
+   * The registered verification programs an environment means by an address: those an administrator registered there and those a
+   * member installed for this very environment, never one installed for another. When none is at the address, the ones installed for
+   * this environment wherever they are: a mistyped address must not take its verification away.
+   */
+  const programsAt = (sources: Sources, endpoint: string, environment: string): Sources => {
+    const installedFor = (entry: Sources[number]): string | null => (typeof entry.source.precheck_context[INSTALLED_KIT] === 'string' ? entry.source.target : null);
+    const named = sources.filter((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, endpoint) && (installedFor(entry) === null || installedFor(entry) === installedProgramTarget(environment)));
+    return named.length > 0 ? named : sources.filter((entry) => isProgram(entry.source) && installedFor(entry) === installedProgramTarget(environment));
+  };
+
+  /** One definition of a kit as the program installed from it is registered: at its address, with its certificate and the reference of its key. */
+  const installedSource = async (kit: Pick<ProgramKit, 'id'>, definition: Record<string, unknown>, at: { target: string; endpoint: string; ca: unknown; credential: unknown }): Promise<Record<string, unknown>> => ({
+    ...definition,
+    // At the version of the workflow in use now, whichever the kit was made with.
+    ...(definition.proof === undefined ? {} : { proof: await proofInUse(definition.proof, deps.programs?.workflowVersion) }),
+    enabled: false,
+    resources: [],
+    manifest_sha256: null,
+    target: at.target,
+    endpoint: at.endpoint,
+    ca: at.ca,
+    credential: at.credential,
+    precheck_context: { ...((definition.precheck_context ?? {}) as Record<string, unknown>), [INSTALLED_KIT]: kit.id },
+  });
+
+  /**
+   * The further definitions of the kit a program was installed from, registered for an environment whose program was installed before
+   * the kit carried them (decision 221): each at the address, with the certificate and the key of the program that is there. Nothing new
+   * is trusted by this: it is the same program, reached the same way. What cannot be registered is the operator's to see, and the
+   * environment is bound to what is registered.
+   */
+  const registerFurther = async (admin: Principal, environment: string, installed: { source: Sources[number]['source'] }, note: string): Promise<void> => {
+    const programs = deps.programs;
+    const kitId = installed.source.precheck_context[INSTALLED_KIT];
+    if (programs === undefined || typeof kitId !== 'string') return;
+    try {
+      const { kits, problems } = await loadProgramKits(programs.directory);
+      for (const problem of problems) programs.log?.('验证程序安装包不可用：' + problem);
+      const kit = kits.find((one) => one.id === kitId);
+      if (kit === undefined || kit.also === undefined || kit.also.length === 0) return;
+      const have = new Set((await deps.executors.sources(admin)).filter((entry) => isProgram(entry.source) && entry.source.target === installed.source.target && entry.source.precheck_context[INSTALLED_KIT] === kitId).map((entry) => proofKey(entry.source)));
+      for (const definition of kit.also) {
+        if (have.has(proofKey(definition))) continue;
+        await deps.executors.add(admin, await installedSource(kit, definition, { target: installed.source.target, endpoint: installed.source.endpoint, ca: installed.source.ca, credential: installed.source.credential }), undefined, note);
+      }
+    } catch (error) {
+      programs.log?.('为环境 ' + environment + ' 补登记安装包 ' + kitId + ' 的其余定义时出错：' + (error instanceof Error ? error.name + '：' + error.message.slice(0, 300) : 'Error'));
+    }
   };
 
   return {
@@ -247,24 +299,28 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const admin = await administrator();
       if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
       const sources = await deps.executors.sources(admin);
-      const installedFor = (entry: (typeof sources)[number]): string | null => (typeof entry.source.precheck_context[INSTALLED_KIT] === 'string' ? entry.source.target : null);
-      // A program a member installed is the program of the one environment it was installed for: another environment that writes
-      // its address does not get it.
-      let named = sources.filter((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, endpoint) && (installedFor(entry) === null || installedFor(entry) === installedProgramTarget(environment)));
-      // The program the member installed for this very environment is the one meant, whatever address the registration writes: an
-      // environment has one, and a mistyped address must not take its verification away.
-      if (named.length === 0) named = sources.filter((entry) => isProgram(entry.source) && installedFor(entry) === installedProgramTarget(environment));
+      const named = programsAt(sources, endpoint, environment);
       if (named.length === 0) {
         return { ok: false, unregistered: true, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做（登记成停用、不带设备的执行器）。登记好以后重新登记这套环境，Hub 会把它绑上。` };
       }
-      if (named.length > 1) return { ok: false, said: `现在还不能上机验证：Hub 里有 ${named.length} 个验证程序登记在地址 ${endpoint}，不能确定绑哪一个。缺的是管理员只留一个。` };
+      // One address may hold several programs when each proves something else (decision 221): the environment is bound to all of them,
+      // and the first stands for them. Two that prove the same thing, or that name different documents for one slot, cannot be told apart.
+      const slots = new Map<string, string>();
+      let apart = new Set(named.map((entry) => proofKey(entry.source))).size === named.length;
+      for (const entry of named) {
+        for (const [slot, name] of Object.entries(entry.source.input_documents ?? {})) {
+          if (slots.has(slot) && slots.get(slot) !== name) apart = false;
+          slots.set(slot, name);
+        }
+      }
+      if (!apart) return { ok: false, said: `现在还不能上机验证：Hub 里有 ${named.length} 个验证程序登记在地址 ${endpoint}，不能确定绑哪一个。缺的是管理员只留一个。` };
       const program = named[0]!;
-      const taken = sources.find((entry) => entry.source.enabled && entry.source.resources.length > 0 && programOf(entry.source) === program.id && entry.source.target !== environment);
+      const taken = sources.find((entry) => entry.source.enabled && entry.source.resources.length > 0 && named.some((one) => programOf(entry.source) === one.id) && entry.source.target !== environment);
       if (taken !== undefined) {
         return { ok: false, said: '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
       }
       const documents: Record<string, Uint8Array> = {};
-      for (const [slot, name] of Object.entries(program.source.input_documents ?? {})) {
+      for (const [slot, name] of slots) {
         const info = await deps.docs.show(name);
         const bytes = info === null ? null : await deps.records.objects.get(info.sha256);
         if (bytes === null) return { ok: false, said: `现在还不能上机验证：验证程序登记的文档 ${name}（${slot}）在 Hub 里读不到。缺的是管理员把它发布出来。` };
@@ -374,23 +430,22 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
           if (status === 401 || status === 403) return { ok: false, kind: 'receipt', said: '跳板机上的验证程序拒绝了 Hub 为它生成的密钥（答 ' + status + '）：它多半是用一条旧的安装命令装的。请重新登记这套环境取得现在的安装命令，在跳板机上再执行一次。' };
           if (status < 200 || status >= 300) return { ok: false, kind: 'unreachable', said: '跳板机上的验证程序答了 ' + status + '，不是正常应答。请查看安装命令的输出和程序的日志，修正后再把 RECEIPT 填进 receipt。' };
           const note = '成员 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序，由成员在跳板机上安装、Hub 核对后代为登记';
-          const source = {
-            ...kit.executor,
-            // At the version of the workflow in use now, whichever the kit was made with.
-            ...(kit.executor.proof === undefined ? {} : { proof: await proofInUse(kit.executor.proof, programs.workflowVersion) }),
-            enabled: false,
-            resources: [],
-            manifest_sha256: null,
-            target,
-            endpoint: url.href,
-            ca: pem,
-            credential: `${'$'}{secret:${name}}`,
-            precheck_context: { ...((kit.executor.precheck_context ?? {}) as Record<string, unknown>), [INSTALLED_KIT]: kit.id },
+          // The kit's first definition and its further ones (decision 221), each a program of its own at this address. The program
+          // installed for this environment before, if any, is the one that changes: one environment has one for each thing proved.
+          const register = async (definition: Record<string, unknown>): Promise<void> => {
+            const source = await installedSource(kit, definition, { target, endpoint: url.href, ca: pem, credential: `${'$'}{secret:${name}}` });
+            const earlier = sources.find((entry) => isProgram(entry.source) && entry.source.target === target && typeof entry.source.precheck_context[INSTALLED_KIT] === 'string' && proofKey(entry.source) === proofKey(source));
+            if (earlier === undefined) await deps.executors.add(admin, source, undefined, note);
+            else await deps.executors.update(admin, earlier.id, source, note);
           };
-          // The program installed for this environment before, if any, is the one that changes: one environment has one.
-          const earlier = sources.find((entry) => isProgram(entry.source) && entry.source.target === target && typeof entry.source.precheck_context[INSTALLED_KIT] === 'string');
-          if (earlier === undefined) await deps.executors.add(admin, source, undefined, note);
-          else await deps.executors.update(admin, earlier.id, source, note);
+          await register(kit.executor);
+          // A further definition that cannot be registered leaves the program registered by its first: the installation stands, the
+          // ones after it wait for the next registration of the environment (registerFurther), and the operator's log says why.
+          try {
+            for (const definition of kit.also ?? []) await register(definition);
+          } catch (error) {
+            programs.log?.('登记环境 ' + environment + ' 的验证程序时，安装包 ' + kit.id + ' 的一份其余定义没有登记上：' + (error instanceof Error ? error.name + '：' + error.message.slice(0, 300) : 'Error'));
+          }
           return { ok: true, endpoint: url.href };
         } catch (error) {
           // The definition a kit carries is checked when it is registered, and so are the vault and the registry: what fails here is
@@ -413,6 +468,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const lacking = resolved === null ? ['credential'] : registrationMissing({ ...resolved.definition, manifest_sha256: inventory.sha256, resources: [...resources] });
       if (lacking.length > 0) return { ok: false, said: `现在还不能上机验证：验证程序的登记还缺 ${lacking.join('、')}，绑上也派发不了。缺的是管理员补齐这个验证程序的登记。` };
       const note = `成员 ${owner.name} 的环境 ${environment}，由 Hub 代为绑定验证程序`;
+      await registerFurther(admin, environment, current, note);
       const names: Record<string, string> = {};
       for (const [slot, bytes] of Object.entries(documents)) {
         const name = documentCopyName(slot, environment);
@@ -425,18 +481,43 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         }
         names[slot] = name;
       }
-      const derived = deriveExecutor(current.source, program, { name: environment, devices, resources, manifestSha256: inventory.sha256, documents: names });
+      /** The environment's copies of the documents one program names: a program is handed its own slots and no other's. */
+      const copiesFor = (source: { input_documents?: Record<string, string> }): Record<string, string> => Object.fromEntries(Object.entries(names).filter(([slot]) => Object.hasOwn(source.input_documents ?? {}, slot)));
+      const derived = deriveExecutor(current.source, program, { name: environment, devices, resources, manifestSha256: inventory.sha256, documents: copiesFor(current.source) });
       if (!derived.ok) {
         return { ok: false, said: `现在还不能上机验证：验证程序要核的设备里，环境 ${environment} 没有：${derived.missing.join('、')}。缺的是这些设备登记在环境里，或管理员核对验证程序的配置。` };
       }
-      const existing = (await deps.executors.sources(admin)).find((entry) => entry.source.resources.length > 0 && programOf(entry.source) === program && entry.source.target === environment);
-      const executor = existing === undefined
-        ? await deps.executors.add(admin, derived.source, undefined, note)
-        : await deps.executors.update(admin, existing.id, derived.source, note);
-      // The environment is the owner's: he is given its executor as anybody he shares it with will be, by an assignment.
-      if (!(await deps.records.authorizations.isActive('resource_assign', owner.id, executor.id))) {
-        const user = await deps.records.principals.get(owner.id);
-        if (user !== null && !user.disabled) await deps.records.authorizations.assignResource({ id: user.id, name: user.name, role: user.role }, executor.id, owner.id);
+      const sources = await deps.executors.sources(admin);
+      /** Registers the executor derived from one program for this environment, or changes the one that is there, and gives it to the owner. */
+      const keep = async (programId: string, source: Record<string, unknown>) => {
+        const existing = sources.find((entry) => entry.source.resources.length > 0 && programOf(entry.source) === programId && entry.source.target === environment);
+        const executor = existing === undefined
+          ? await deps.executors.add(admin, source, undefined, note)
+          : await deps.executors.update(admin, existing.id, source, note);
+        // The environment is the owner's: he is given its executor as anybody he shares it with will be, by an assignment.
+        if (!(await deps.records.authorizations.isActive('resource_assign', owner.id, executor.id))) {
+          const user = await deps.records.principals.get(owner.id);
+          if (user !== null && !user.disabled) await deps.records.authorizations.assignResource({ id: user.id, name: user.name, role: user.role }, executor.id, owner.id);
+        }
+        return executor;
+      };
+      const executor = await keep(program, derived.source);
+      // Every other program at the address is bound too (decision 221): what the same program does for another workflow. One that cannot
+      // be bound leaves the environment verified by the first; why is the operator's to see.
+      for (const further of programsAt(sources, current.source.endpoint, environment)) {
+        if (further.id === program) continue;
+        try {
+          const definition = await deps.executors.get(further.id);
+          const missing = definition === null ? ['credential'] : registrationMissing({ ...definition.definition, manifest_sha256: inventory.sha256, resources: [...resources] });
+          const made = missing.length > 0 ? null : deriveExecutor(further.source, further.id, { name: environment, devices, resources, manifestSha256: inventory.sha256, documents: copiesFor(further.source) });
+          if (made === null || !made.ok) {
+            deps.programs?.log?.('环境 ' + environment + ' 没有绑上验证程序 ' + further.id + '：' + (made === null ? '登记还缺 ' + missing.join('、') : '环境里没有它要核的设备 ' + made.missing.join('、')));
+            continue;
+          }
+          await keep(further.id, made.source);
+        } catch (error) {
+          deps.programs?.log?.('环境 ' + environment + ' 绑定验证程序 ' + further.id + ' 时出错：' + (error instanceof Error ? error.name + '：' + error.message.slice(0, 300) : 'Error'));
+        }
       }
       return { ok: true, executor: executor.id, check: null };
       });

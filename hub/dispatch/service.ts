@@ -165,6 +165,8 @@ export class DispatchService {
   readonly sleep: (ms: number) => Promise<void>;
   #leaseClocks = new WeakMap<RemoteLease,LeaseClock>();
   #asking = new Map<string, Promise<void>>();
+  /** The reading just made of an executor's seats (readTarget), kept for the booking that follows it at once: see deviceOperations.RecentReadings. */
+  #readings: deviceOperations.RecentReadings = new Map();
   #closing: Promise<void> | null = null;
   constructor(options: DispatchOptions) {
     this.redactor=options.redactor??new Redactor();
@@ -1350,6 +1352,7 @@ export class DispatchService {
       journal: this.journal,
       sleep: this.sleep,
       saveText: this.saveText.bind(this),
+      readings: this.#readings,
     };
   }
   async recordObservation(input: deviceOperations.ObservationInput): Promise<DeviceObservation> { return deviceOperations.recordObservation.call(this.deviceContext(), input); }
@@ -1363,6 +1366,9 @@ export class DispatchService {
    * lease; nothing is dispatched. Each observation is recorded and returned; what could not be looked at is said in `missing`.
    */
   async observeDevices(by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> { return deviceOperations.observeDevices.call(this.deviceContext(), by, run, targets); }
+
+  /** What the devices under test of one environment show now, read through the enabled executor that covers it (decision 221); null when they could not be read. */
+  async readTarget(by: Principal, target: string): Promise<deviceOperations.SeatReading[] | null> { return deviceOperations.readTarget.call(this.deviceContext(), by, target); }
 
   private async observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: NonNullable<ExecutorDefinition['probes']>['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> { return deviceOperations.observeSeats.call(this.deviceContext(), by, run, registered, seats, targets); }
   async askDevices(by: Principal, run: string, targets: ReadonlyArray<DeviceHelpTarget>): Promise<DeviceHelpResult[]> { return deviceOperations.askDevices.call(this.deviceContext(), by, run, targets); }

@@ -1,14 +1,12 @@
 {
   "pack": "bed-install",
   "predecessor": "<test-bed 整台预订的运行号>",
-  "product": "<产品>",
-  "build": "<设备现在装的构建>",
   "parameters": {
     "bed": "bed-a"
   },
   "inputs": {
     "inventory": {
-      "external": "doc:doc:bed-topology"
+      "external": "<list_task_packs 带 booking 读到的 booking_documents 里的 manifest>"
     },
     "profile": {
       "external": "doc:doc:bed-install-profile"
