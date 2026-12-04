@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "hub-doc",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "kind": "skill",
   "title": "Hub 通用文档",
   "description": "Hub 成员与权限配置、业务系统接入与测试、自动化测试平台使用及环境搭建通用参考指南",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "7161b4f3ce51da88b754c922e08ed5c05837ba9be160d9dc509c267a5fabb41a",
-      "size": 6087
+      "sha256": "4fe40692984dfa30aac908003d83b6a11599a37bf5caa6ae6cb65d8f8cf77ab9",
+      "size": 6221
     },
     {
       "path": "references/authoring-packs.md",
@@ -23,8 +23,8 @@
     },
     {
       "path": "references/automation-platform-guide.md",
-      "sha256": "5d5adca6302f46f3a8896ea48cfba1c4467e03f8e164b4a2e207b720100a2a03",
-      "size": 25503
+      "sha256": "4d0dadd6cc81d6af4d55b97008a9c44e77bb6fdc17acbcc654e90e1e41f14516",
+      "size": 27591
     },
     {
       "path": "references/env-build-guide.md",
@@ -33,8 +33,8 @@
     },
     {
       "path": "references/setup-members-and-platforms.md",
-      "sha256": "35c6174a976bea4830eda9f8710e35c58d1c650811215401158cf973ea982531",
-      "size": 12450
+      "sha256": "005ce22c23474a1b11ac518ed49e16a1c8376419d3d7c4488cf6e787ddaecfa3",
+      "size": 12514
     },
     {
       "path": "skill.json",

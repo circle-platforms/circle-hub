@@ -16,6 +16,9 @@
 //   - a member cannot make an administrator's environment his by registering its name (its executor given to others, given to nobody, or
 //     taken back from everybody), nor another member's; the member who registered his own environment registers it again (an updated
 //     inventory) and it stays his, bound once;
+//   - the owner unregisters an environment he no longer uses (decision 222): not while it is booked; afterwards it is on no list, its name is
+//     nobody's, the executor the Hub made for it is disabled and taken back from whom it was shared with, and a Hub that starts again does
+//     not bring it back; an administrator's withdrawal of the registration from the command line takes it off the component's list too;
 //   - where no administrator registered a program but the Hub holds an installation kit (decision 214), a member who reached the Hub at an
 //     address only this machine answers at, or whose jump host is one, is offered no command and is told so in words (every address of this
 //     harness is such an address, so the whole Hub shows what it refuses); the installation itself is driven through the Hub's own functions
@@ -35,6 +38,7 @@ import { BED, COMPILE_SKIP, MANIFEST_DOC, autoids, closeCompileBed, openCompileB
 import { compileLikeCircle, plainPerson } from '../story/support/environment-compile.ts';
 import { INDEX } from '../../hub/runs/engine/store.ts';
 import { ownBookingText } from '../../packs/system/automation-platform/occupancy-text.ts';
+import { createHubAutomationBacking } from '../../packs/system/automation-platform/hub-backing.ts';
 import { createAuthority } from '../../hub/platform/tls.ts';
 import type { ProgramReach } from '../../hub/dispatch/api.ts';
 import type { HostedEnvironments } from '../../hub/ports.ts';
@@ -377,6 +381,114 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(back.isError, false, back.text);
     assert.deepEqual((await hub().leases.registrations('bed/' + REBOUND_ENVIRONMENT + '/')).map((row) => row.owner), [maker.user.id], 'the name is his again');
     assert.equal((await bound()).length, 1, 'and still one executor');
+  });
+
+  // ---------------------------------------------------------------- unregistering (decision 222)
+
+  const madeFor = async (environment: string) => (await executorsOf(environment)).filter((entry) => entry.source.precheck_context.bound_program !== undefined);
+  const listedTo = async (who: TestUser): Promise<string[]> => ((await (await door(who)).call('bed/list')).data.beds as Array<{ bed_id: string }>).map((one) => one.bed_id);
+  /** The environments the Hub's own listing of a member's capabilities names (what his console page shows). */
+  const capabilityEnvironmentsOf = async (who: TestUser): Promise<string[]> =>
+    ((await (await bed.connect(who)).call('list_task_packs', { pack_id: 'hub-doc' })).out as unknown as { member_capabilities: { environments: Array<{ name: string }> } }).member_capabilities.environments.map((one) => one.name);
+
+  test('the owner unregisters an environment he no longer uses: not while it is booked, and a colleague it is shared with cannot; then it is on no list, its name is nobody\'s, and the executor the Hub made for it is disabled and taken back from the colleague; a Hub that starts again does not bring it back; he registers the name again and it is bound to that same executor, shared with nobody', async () => {
+    const mine = await door(maker);
+    const prefix = 'bed/' + REBOUND_ENVIRONMENT + '/';
+    const [executor] = await madeFor(REBOUND_ENVIRONMENT);
+    assert.ok(executor !== undefined && executor.source.enabled, 'bound by the test before');
+    const shared = await mine.call('bed/share', { bed_id: REBOUND_ENVIRONMENT, target_id: colleague.user.name, target_kind: 'user', op: 'grant' });
+    assert.equal(shared.isError, false, shared.text);
+    assert.ok((await listedTo(colleague)).includes(REBOUND_ENVIRONMENT), 'shared: the colleague sees it');
+    assert.ok((await capabilityEnvironmentsOf(maker)).includes(REBOUND_ENVIRONMENT), 'before: his capabilities name it');
+    // A third member it was shared with has left since: his account is deleted, and the records take no further decision about him.
+    const leaver = await plainPerson(bed, 'leaver');
+    assert.equal((await mine.call('bed/share', { bed_id: REBOUND_ENVIRONMENT, target_id: leaver.user.name, target_kind: 'user', op: 'grant' })).isError, false);
+    const asked = await bed.world.cli(bed.admin, ['user', 'delete', leaver.user.id, '--json']);
+    assert.equal(asked.code, 0, asked.text);
+    const deletion = JSON.parse(asked.out[0]!) as { operation_id: string; preview: { state: string; epoch: string } };
+    const deleted = await bed.world.cli(bed.admin, ['user', 'delete', leaver.user.id, '--confirm', '--operation-id=' + deletion.operation_id, '--expected-state=' + deletion.preview.state, '--epoch=' + deletion.preview.epoch]);
+    assert.equal(deleted.code, 0, deleted.text);
+    // Booked: nothing is unregistered, and he is told what to do first.
+    assert.equal((await mine.call('bed/acquire', { bed_id: REBOUND_ENVIRONMENT })).isError, false);
+    const held = await mine.call('bed/unregister', { bed_id: REBOUND_ENVIRONMENT, reason: '合成：这个环境名不用了' });
+    assert.equal(held.isError, true, held.text);
+    assert.equal(held.data.code, 'occupied');
+    assert.match(held.text, /bed\/release/);
+    assert.equal((await mine.call('bed/release', { bed_id: REBOUND_ENVIRONMENT })).isError, false);
+    // Shared with him is not his: the colleague cannot unregister it.
+    const notHis = await (await door(colleague)).call('bed/unregister', { bed_id: REBOUND_ENVIRONMENT, reason: '合成：不是我的环境' });
+    assert.equal(notHis.data.code, 'permission_denied', notHis.text);
+    assert.deepEqual((await hub().leases.registrations(prefix)).map((row) => row.owner), [maker.user.id], 'nothing changed so far');
+    assert.equal((await madeFor(REBOUND_ENVIRONMENT))[0]!.source.enabled, true);
+
+    const gone = await mine.call('bed/unregister', { bed_id: REBOUND_ENVIRONMENT, reason: '合成：这个环境名不用了' });
+    assert.equal(gone.isError, false, gone.text + ' (a share with a member who was deleted since does not stop it)');
+    assert.equal(gone.data.unregistered, true);
+    assert.match(gone.text, /执行器已停用，分享出去的 1 份使用权已收回/, 'the colleague\'s; the deleted member\'s cannot be taken back and gives nobody anything');
+    assert.deepEqual(await hub().leases.registrations(prefix), [], 'the name is nobody\'s');
+    const [after, ...more] = await madeFor(REBOUND_ENVIRONMENT);
+    assert.deepEqual([after!.id, after!.source.enabled, more.length], [executor.id, false, 0], 'its executor is disabled, not removed');
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', colleague.user.id, executor.id), false, 'taken back from whom it was shared with');
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', maker.user.id, executor.id), true, 'its owner keeps it: the name stays his to register again');
+    assert.ok(!(await listedTo(maker)).includes(REBOUND_ENVIRONMENT) && !(await listedTo(colleague)).includes(REBOUND_ENVIRONMENT), 'on nobody\'s list');
+    assert.equal((await mine.call('bed/acquire', { bed_id: REBOUND_ENVIRONMENT })).data.code, 'not_found');
+    assert.ok(!(await capabilityEnvironmentsOf(maker)).includes(REBOUND_ENVIRONMENT), 'nor among the environments his capabilities name');
+    // A Hub that starts again reads its environments from its records: the unregistered one is not among them, a registered one is.
+    const loaded = (await createHubAutomationBacking({ records: hub().records, leases: hub().leases }).loadBeds!()).map((one) => one.inventory.bed_id);
+    assert.ok(loaded.includes(ENVIRONMENT) && !loaded.includes(REBOUND_ENVIRONMENT), JSON.stringify(loaded));
+
+    // The name stays reserved for him: the colleague, who is not given the executor that still covers it, cannot take it.
+    const taken = await (await door(colleague)).call('bed/register', { inventory: inventory(REBOUND_ENVIRONMENT, after!.source.endpoint) });
+    assert.equal(taken.isError, true, taken.text);
+    assert.match(taken.text, /没有分配给你/);
+    assert.deepEqual(await hub().leases.registrations(prefix), [], 'and nothing was registered');
+
+    // The name is his to register again: the same executor follows it, enabled, and the colleague is not given it again.
+    const back = await mine.call('bed/register', { inventory: inventory(REBOUND_ENVIRONMENT, after!.source.endpoint) });
+    assert.equal(back.isError, false, back.text);
+    assert.equal(back.data.on_device_verification.bound, true, back.text);
+    const [again, ...extra] = await madeFor(REBOUND_ENVIRONMENT);
+    assert.deepEqual([again!.id, again!.source.enabled, extra.length], [executor.id, true, 0]);
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', colleague.user.id, executor.id), false);
+    assert.ok((await listedTo(maker)).includes(REBOUND_ENVIRONMENT) && !(await listedTo(colleague)).includes(REBOUND_ENVIRONMENT));
+  });
+
+  test('an environment nothing was bound to is unregistered as well: its inventory is nobody\'s to read, and its name is free; a name an administrator hands on from the command line does not bring the old inventory back; and a registration an administrator withdraws there leaves the component\'s list too', async () => {
+    const mine = await door(maker);
+    const name = 'bed-short-lived';
+    const prefix = 'bed/' + name + '/';
+    const written = inventory(name, 'http://127.0.0.1:9/mcp');
+    /** What a Hub that starts now reads back from its records. */
+    const readAtStart = async (): Promise<string[]> => (await createHubAutomationBacking({ records: hub().records, leases: hub().leases }).loadBeds!()).map((one) => one.inventory.bed_id);
+    assert.equal((await mine.call('bed/register', { inventory: written })).isError, false);
+    assert.ok((await listedTo(maker)).includes(name));
+    const gone = await mine.call('bed/unregister', { bed_id: name, reason: '合成：登记错了' });
+    assert.equal(gone.isError, false, gone.text);
+    assert.deepEqual(await hub().leases.registrations(prefix), []);
+    assert.ok(!(await listedTo(maker)).includes(name));
+    // The inventory the Hub published for it stays published and is nobody's now: a colleague who has the booking workflow cannot read the
+    // names and addresses of its devices by naming the document.
+    const direct = await (await bed.connect(colleague)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:member-bed-' + name } }, parameters: { action: 'acquire', bed: name, need: { devices: [{ type: 'client', count: 1 }] } } });
+    assert.equal(direct.isError, true, JSON.stringify(direct.out.errors));
+    assert.equal(direct.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
+    // No executor covers the name, so it is free; here an administrator hands the bare name to the colleague from the command line. The
+    // unregistration was written down: the old inventory comes back neither now nor when the Hub starts again.
+    const handed = await bed.world.cli(bed.admin, ['lease', 'register', prefix, '--owner', colleague.user.name, '--reason', '合成：管理员把这个环境名交给同事']);
+    assert.equal(handed.code, 0, handed.text);
+    assert.ok(!(await listedTo(colleague)).includes(name));
+    assert.ok(!(await readAtStart()).includes(name), 'a name that was registered again by itself brings no inventory back');
+    // He registers his environment under it through the component: listed, and read back at a start.
+    const theirs = await (await door(colleague)).call('bed/register', { inventory: written });
+    assert.equal(theirs.isError, false, theirs.text);
+    assert.deepEqual((await hub().leases.registrations(prefix)).map((row) => row.owner), [colleague.user.id]);
+    assert.ok((await listedTo(colleague)).includes(name) && (await readAtStart()).includes(name));
+    // The administrator's command withdraws the registration: the component reads whether a name is registered from the leases and lists it
+    // no more, and neither does a Hub that starts after it.
+    const withdrawn = await bed.world.cli(bed.admin, ['lease', 'unregister', prefix, '--reason', '合成：管理员注销这套环境']);
+    assert.equal(withdrawn.code, 0, withdrawn.text);
+    assert.ok(!(await readAtStart()).includes(name));
+    assert.ok(!(await listedTo(colleague)).includes(name));
+    assert.equal((await (await door(colleague)).call('bed/acquire', { bed_id: name })).data.code, 'not_found');
   });
 
   // ---------------------------------------------------------------- the member installs the program himself

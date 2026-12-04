@@ -4,7 +4,7 @@ nav_order: 5
 
 # 通用模型
 
-设计的权威是 [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json)：第 99 版，11 组 74 个元素，词表轴的实数以生成物为准，另有分类规则、展示规则、格式提案和已定的待定项。本页是摘要。元素的定义、字段和规则以模型为准，用 `tools/show-element.ts` 读：
+设计的权威是 [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json)：第 100 版，11 组 74 个元素，词表轴的实数以生成物为准，另有分类规则、展示规则、格式提案和已定的待定项。本页是摘要。元素的定义、字段和规则以模型为准，用 `tools/show-element.ts` 读：
 
 ```sh
 node tools/show-element.ts B01 W06          # 元素的定义、字段与规则

@@ -366,11 +366,11 @@ test('a hosted component takes exactly what /mcp takes of the host\'s credential
     return lastFor(frames, alice).mcpDelegation!;
   };
   const endpoint = info.url + '/components/fake-one/mcp';
-  /** What /mcp and the component each answer to this Authorization header: the two must be the same. */
+  /** What /mcp and the component each answer to this Authorization header: the two must be the same, but for the metadata a challenge names, which is that of the endpoint that answered (decision 221). */
   const same = async (label: string, authorization: string | undefined): Promise<number> => {
     const [atMcp, atComponent] = [await rpcPost(info.url + '/mcp', authorization), await rpcPost(endpoint, authorization)];
     assert.equal(atComponent.status, atMcp.status, label);
-    assert.equal(atComponent.headers.get('www-authenticate'), atMcp.headers.get('www-authenticate'), label);
+    assert.equal(atComponent.headers.get('www-authenticate'), atMcp.headers.get('www-authenticate')?.replace('/oauth-protected-resource/mcp"', '/oauth-protected-resource/components/fake-one/mcp"') ?? null, label);
     // Two servers answer an accepted request each in its own words; a refusal is the Hub's, and the same
     if (atMcp.status !== 200) assert.deepEqual(await atComponent.json(), await atMcp.json(), label);
     return atMcp.status;

@@ -12,7 +12,7 @@ import { commands } from './commands.ts';
 import { connectedClients, clientLabel, disconnectRef } from './circles.ts';
 import { CLIENT_COLUMNS, clientRow } from './connections.ts';
 import { code, href, html, link, liveModule, page, pageLayout, pre, table, themeSwitch, type Html } from './html.ts';
-import { circleEntry, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
+import { circleEntry, componentEntriesNote, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { registeredActionForm } from './command-form.ts';
 import { actionForm } from './manage.ts';
 import { errorLine, segments } from './components.ts';
@@ -507,7 +507,7 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
     : '';
   const content = hub ? await hubState(ctx) : html`<section class="ch-section" data-columns="2" id="mine">
 ${liveModule('my-circles', ['member.connected'], card({ title: ctx.principal.name, lead: html`<span class="ch-avatar" aria-hidden="true">${[...ctx.principal.name][0] ?? ''}</span>`, tail: chip(uiLabelOf('permission_role', ctx.principal.role), 'plain') }, html`${sectionHead('我的客户端', undefined, undefined, undefined, '每台设备上的客户端独立连接；名称和版本照客户端报的写；不再使用的设备可在下方断开')}${table([...CLIENT_COLUMNS,'操作'], rows, { title: '尚无已连接的客户端', text: '按“连接新的客户端”的配置连接后，客户端列在这里。' })}${disconnectControls}`))}
-${card({ title: '连接新的客户端', meta: 'MCP 标准连接确认',hint:'下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。客户端发起连接后，在浏览器中登录控制台并确认连接。' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>`)}
+${card({ title: '连接新的客户端', meta: 'MCP 标准连接确认',hint:'下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。客户端发起连接后，在浏览器中登录控制台并确认连接。' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}`)}
 </section>`;
   const body = html`<div class="ch-stack" data-settings>${settingsTabs('我的客户端', hub ? TAB_HUB : null, tokens.filter(token => token.revoked_at === null).length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'mine'}">${binding}${content}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '我的客户端与 Hub 状态',  }),pageLayout(body,{inspector:null})) };

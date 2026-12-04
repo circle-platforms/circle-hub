@@ -130,7 +130,7 @@ export interface StoredBedRecord {
   known?: { document: string | null };
 }
 
-export type BedAuditAction = Extract<LeaseOp, 'register' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade' | 'clean' | 'repair' | 'onboarding_progress';
+export type BedAuditAction = Extract<LeaseOp, 'register' | 'unregister' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade' | 'clean' | 'repair' | 'onboarding_progress';
 
 export interface BedAuditEntry {
   at: string;
@@ -164,6 +164,12 @@ export interface BedLeaseState {
   occupancy: StoredBedRecord['occupancy'];
   /** The owner the lease registration of the environment's prefix names when it is not the one the store knows (a hand-over of a deleted member's environments does that); null otherwise. */
   owner: { user_id: string; display_name: string } | null;
+  /**
+   * Set when the owner the store knows is an account of the Hub and the Hub's leases hold no registration of the environment's prefix:
+   * the environment was unregistered, through the component or by an administrator's command. Whether an environment is registered is
+   * the leases' to say, like who holds it and whose it is: the store lists such an environment no more.
+   */
+  unregistered?: true;
 }
 
 /**
@@ -222,6 +228,28 @@ export interface AutomationPlatformBacking {
   heldBookingNote?(input: { bed: StoredBedRecord }): Promise<string>;
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * Takes the environment out of the Hub: what was made to verify on its devices is dissolved and the registration of its name is
+   * withdrawn. Asked once the store has settled who may and that nobody holds it; the leases are asked again before anything is
+   * changed, and refuse at the moment the name is let go when somebody took it in between. `note` is told to the member. A backing
+   * that keeps the environments answers `leaseStates` with `unregistered` for it from then on and writes the unregistration down (`forgetBed`).
+   */
+  onUnregister?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<
+    | { ok: true; note?: string }
+    | {
+        ok: false;
+        code?: CallErrorCategory;
+        message: string;
+        /** Set when it stopped after what the Hub had made for the environment was dissolved: nobody but its owner uses it any more, and the store keeps no share of it either. */
+        dissolved?: true;
+      }
+  >;
+  /**
+   * Writes down that an environment is not registered any more, so that a start does not read its last saved state back, whoever
+   * registers the name afterwards and by whatever door (an administrator who hands a name over from the command line registers the
+   * prefix and says nothing of an inventory). Registering the environment through the component again saves a new state after it.
+   */
+  forgetBed?(bedId: string): Promise<void>;
   onAudit?(entry: BedAuditEntry): Promise<void>;
   /** The progress one member keeps for one environment name: a record belongs to the member, never to the name alone. */
   loadOnboarding?(ownerId: string, bedId: string): Promise<OnboardingProgressRecord | null>;

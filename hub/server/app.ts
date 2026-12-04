@@ -189,9 +189,9 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     },
     log,
   });
-  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), origin: (request: IncomingMessage) => issuerOf(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
+  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage, path?: string) => resourceMetadataUrl(request, secureRequest(request), path), origin: (request: IncomingMessage) => issuerOf(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
-  const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, log };
+  const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, components: () => hostedComponents(deps), log };
   const jobs = new JobStore(clock);
   const live = new LiveEvents({ records: deps.records, sessions, log }, options.live);
   jobs.watch((job) => live.publish({ name: 'import.progress', data: { job: job.id } }));

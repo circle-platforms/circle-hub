@@ -1,6 +1,7 @@
 import type { Principal } from '../../records/api.ts';
 import type { ServerDeps } from '../api.ts';
-import { html, link, page, type Html, type PageChrome } from './html.ts';
+import { componentEndpointPath } from '../component-path.ts';
+import { code, html, link, page, type Html, type PageChrome } from './html.ts';
 import type { RebuildNeeded } from './reset.ts';
 import { overviewPath } from './routes.ts';
 
@@ -59,6 +60,17 @@ export function circleEntry(origin: string, token = true): string {
     null,
     2,
   );
+}
+
+/**
+ * What a card that shows the Hub's entry adds about the components this Hub hosts (D06 R[8]): each is an MCP server of its own, whose
+ * tools are not in the Hub's entry. Circle brings them in from the discovery document; any other client needs each address as one more
+ * entry, which signs in as the Hub's entry does. Nothing when no component is hosted.
+ */
+export function componentEntriesNote(deps: Pick<ServerDeps, 'components'>, origin: string): Html | '' {
+  const components = deps.components ?? [];
+  if (components.length === 0) return '';
+  return html`<p class="ch-meta" data-component-entries>本 Hub 提供的组件各有自己的 MCP 地址，工具不在上面的条目里：${components.map((component, index) => html`${index > 0 ? '；' : ''}${component.title} ${code(`${origin}${componentEndpointPath(component.id)}`)}`)}。Circle 连接本 Hub 后自动带上这些组件；其他客户端把每个地址再加成一个 MCP 条目，登录方式与上面的条目相同。</p>`;
 }
 
 export function originOf(ctx: PageContext): string {

@@ -130,12 +130,30 @@ export class AutomationPlatformStore {
   readonly #log?: (line: string) => void;
   #loaded = false;
   #seq = 0;
+  /**
+   * How many registrations are being carried out right now, and a count that moves when one starts and when one ends. The name of an
+   * environment is in the leases only once its registration is done: a look at the leases that overlapped a registration says nothing
+   * of whether a name is registered.
+   */
+  #registrationsInFlight = 0;
+  #registrationEpoch = 0;
+  /** What changes the registration of one environment (register, program, share, unregister), one after the other: each ends before the next for the same name begins. */
+  readonly #turns = new Map<string, Promise<unknown>>();
 
   constructor(options: { now?: () => Date; initial?: StoredBedRecord[]; backing?: AutomationPlatformBacking; log?: (line: string) => void } = {}) {
     this.#now = options.now ?? (() => new Date());
     this.#backing = options.backing;
     this.#log = options.log;
     for (const rec of options.initial ?? []) this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
+  }
+
+  #inTurn<T>(bedId: string, work: () => Promise<T>): Promise<T> {
+    const turn = (this.#turns.get(bedId) ?? Promise.resolve()).then(work, work);
+    const kept = turn.catch(() => undefined).finally(() => {
+      if (this.#turns.get(bedId) === kept) this.#turns.delete(bedId);
+    });
+    this.#turns.set(bedId, kept);
+    return turn;
   }
 
   /** Loads the environments the Hub's records hold. Without a backing there is nothing to load. */
@@ -158,29 +176,51 @@ export class AutomationPlatformStore {
     const backing = this.#backing;
     if (backing === undefined) return;
     if (!this.#loaded) await this.init();
-    // The environments the Hub knows through executors that were not registered here: what is known now, and none that is not known any more.
-    if (backing.knownBeds !== undefined) {
-      const known = await backing.knownBeds();
-      for (const [id, bed] of this.#beds) if (bed.known !== undefined && !known.some((one) => one.inventory.bed_id === id)) this.#beds.delete(id);
-      for (const one of known) {
-        const mine = this.#beds.get(one.inventory.bed_id);
-        if (mine === undefined || mine.known !== undefined) this.#beds.set(one.inventory.bed_id, one);
+    // An environment registered here whose name the leases no longer hold was unregistered by another door (an administrator's command):
+    // it is dropped, and what the Hub still knows of that name through an executor is read once more.
+    for (let pass = 0; pass < 2; pass++) {
+      // The environments the Hub knows through executors that were not registered here: what is known now, and none that is not known any more.
+      if (backing.knownBeds !== undefined) {
+        const known = await backing.knownBeds();
+        for (const [id, bed] of this.#beds) if (bed.known !== undefined && !known.some((one) => one.inventory.bed_id === id)) this.#beds.delete(id);
+        for (const one of known) {
+          const mine = this.#beds.get(one.inventory.bed_id);
+          if (mine === undefined || mine.known !== undefined) this.#beds.set(one.inventory.bed_id, one);
+        }
       }
-    }
-    if (backing.leaseStates === undefined || this.#beds.size === 0) return;
-    const states = await backing.leaseStates([...this.#beds.values()].map((bed) => ({ bed_id: bed.inventory.bed_id, owner_id: bed.owner.user_id })));
-    for (const state of states) {
-      const bed = this.#beds.get(state.bed_id);
-      if (bed === undefined) continue;
-      bed.occupancy = state.occupancy === null ? null : { ...state.occupancy };
-      if (backing.activeJobs !== undefined) bed.active_remote_jobs = [];
-      if (state.owner !== null) bed.owner = { ...state.owner };
-      // Where an executor covers it, whom it is given to is who it is shared with; the owner uses it as its owner.
-      if (state.assigned !== undefined && bed.known === undefined) {
-        bed.shared_users = [...state.assigned.users, ...(state.assigned.everyone ? ['*'] : [])];
-        bed.shared_teams = [...state.assigned.teams];
-        bed.visibility = bed.shared_users.length > 0 || bed.shared_teams.length > 0 ? 'shared' : 'owner_only';
+      if (backing.leaseStates === undefined || this.#beds.size === 0) return;
+      const epoch = this.#registrationEpoch;
+      const states = await backing.leaseStates([...this.#beds.values()].map((bed) => ({ bed_id: bed.inventory.bed_id, owner_id: bed.owner.user_id })));
+      // A registration that was under way while the leases were read, or that ended since, may not be in what was read: nothing is
+      // dropped on such a reading, and the next question reads again.
+      const settled = this.#registrationsInFlight === 0 && epoch === this.#registrationEpoch;
+      let dropped = false;
+      for (const state of states) {
+        const bed = this.#beds.get(state.bed_id);
+        if (bed === undefined) continue;
+        if (state.unregistered === true && bed.known === undefined && settled) {
+          this.#beds.delete(state.bed_id);
+          dropped = true;
+          this.#log?.(`自动化平台组件：环境 ${state.bed_id} 的名字登记已不在租约里（已被注销），不再列出`);
+          try {
+            await backing.forgetBed?.(state.bed_id);
+          } catch (error) {
+            // The leases already say it: a start filters it and writes this down again.
+            this.#log?.(`自动化平台组件：环境 ${state.bed_id} 的注销没有记下，下次启动时再记：${error instanceof Error ? error.name : 'Error'}`);
+          }
+          continue;
+        }
+        bed.occupancy = state.occupancy === null ? null : { ...state.occupancy };
+        if (backing.activeJobs !== undefined) bed.active_remote_jobs = [];
+        if (state.owner !== null) bed.owner = { ...state.owner };
+        // Where an executor covers it, whom it is given to is who it is shared with; the owner uses it as its owner.
+        if (state.assigned !== undefined && bed.known === undefined) {
+          bed.shared_users = [...state.assigned.users, ...(state.assigned.everyone ? ['*'] : [])];
+          bed.shared_teams = [...state.assigned.teams];
+          bed.visibility = bed.shared_users.length > 0 || bed.shared_teams.length > 0 ? 'shared' : 'owner_only';
+        }
       }
+      if (!dropped) return;
     }
   }
 
@@ -714,6 +754,48 @@ export class AutomationPlatformStore {
     bed.occupancy = null;
     this.#recordAudit('release', input.bed_id, caller.user_id, { booking_id: released.booking_id });
     return { ok: true, text: `已释放环境 ${input.bed_id} 的预订 ${released.booking_id}`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
+  }
+
+  /**
+   * Takes an environment that was registered here off the list: its owner's doing, or an administrator's. Not while anybody holds it,
+   * and not for an environment the Hub knows only through an executor (that one is ended by disabling the executor, which is an
+   * administrator's). What the Hub made for the environment is the backing's to dissolve (`unregisterAsync`).
+   */
+  unregister(caller: CallerIdentity, input: { bed_id: string; reason: string }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `未找到：自动化平台里没有环境 ${input.bed_id.slice(0, 40)}。请用 bed/list 核对环境名。` };
+    if (bed.owner.user_id !== caller.user_id && !caller.is_admin) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：环境 ${input.bed_id} 登记在 ${bed.owner.display_name} 名下，只有登记它的主人或 Hub 管理员能注销。请联系主人或管理员。`,
+      };
+    }
+    if (bed.known !== undefined) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: `参数无效：环境 ${input.bed_id} 不是经 bed/register 登记的，Hub 是从覆盖它的执行器知道它的，这里没有它的登记可以注销。停用这套环境要由管理员停用覆盖它的执行器。`,
+      };
+    }
+    if (bed.occupancy !== null) {
+      const occ = this.#occupancyView(bed, caller)!;
+      return {
+        ok: false,
+        code: 'occupied',
+        text: occ.held_by_caller === true
+          ? `已被占用：环境 ${input.bed_id} 还被当前账户预订着（预订号 ${bed.occupancy.booking_id}，自 ${localMinute(occ.since)} 起），没有注销。请先用 bed/release 释放这份预订，再注销。`
+          : `已被占用：环境 ${input.bed_id} 现在由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用，没有注销。请等这份预订释放后再注销。`,
+        data: { bed_id: input.bed_id, occupancy: occ },
+      };
+    }
+    this.#beds.delete(input.bed_id);
+    this.#recordAudit('unregister', input.bed_id, caller.user_id, { owner: bed.owner.display_name, reason: input.reason });
+    return {
+      ok: true,
+      text: `已注销自动化测试环境 ${input.bed_id}（原登记在 ${bed.owner.display_name} 名下；理由：${input.reason}）。设备和跳板机上的东西没有动。`,
+      data: { bed_id: input.bed_id, unregistered: true, owner: bed.owner.display_name, reason: input.reason },
+    };
   }
 
   /**
@@ -1292,12 +1374,16 @@ export class AutomationPlatformStore {
     if (bed) await this.#backing?.syncBed?.(bed);
   }
 
-  async registerAsync(
+  registerAsync(
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['register']>[1],
     /** What the host knows of the request: the address of the Hub the caller's client used, for an installation command. */
     context: { origin?: string } = {},
   ): Promise<PlatformToolResult> {
+    return this.#inTurn(input.inventory.bed_id, () => this.#registerInTurn(caller, input, context));
+  }
+
+  async #registerInTurn(caller: CallerIdentity, input: Parameters<AutomationPlatformStore['register']>[1], context: { origin?: string }): Promise<PlatformToolResult> {
     const existingBefore = this.#beds.get(input.inventory.bed_id);
     const mark = this.#audit.length;
     const out = this.register(caller, input);
@@ -1309,6 +1395,9 @@ export class AutomationPlatformStore {
       this.#dropAudit(made);
     };
     const saved = this.#beds.get(input.inventory.bed_id)!;
+    // Until the backing has registered the name, another call's look at the leases finds none for it: that is not an unregistration.
+    this.#registrationsInFlight += 1;
+    this.#registrationEpoch += 1;
     try {
       if (this.#backing?.onRegister) {
         const reg = await this.#backing.onRegister({ bed: saved, owner: caller, ...(context.origin === undefined ? {} : { origin: context.origin }) });
@@ -1328,6 +1417,9 @@ export class AutomationPlatformStore {
     } catch (error) {
       undo();
       throw error;
+    } finally {
+      this.#registrationsInFlight -= 1;
+      this.#registrationEpoch += 1;
     }
     await this.#keepAudit(made);
     return out;
@@ -1337,7 +1429,11 @@ export class AutomationPlatformStore {
    * Hands in the receipt of an installation of the verification program on the jump host of an environment: the Hub checks the
    * program at that address, registers it and binds the environment to it with the inventory it is registered with.
    */
-  async programAsync(caller: CallerIdentity, input: { bed_id: string; endpoint: string; certificate_sha256: string }): Promise<PlatformToolResult> {
+  programAsync(caller: CallerIdentity, input: { bed_id: string; endpoint: string; certificate_sha256: string }): Promise<PlatformToolResult> {
+    return this.#inTurn(input.bed_id, () => this.#programInTurn(caller, input));
+  }
+
+  async #programInTurn(caller: CallerIdentity, input: { bed_id: string; endpoint: string; certificate_sha256: string }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) return { ok: false, code: 'not_found', text: `未找到：自动化平台里没有环境 ${input.bed_id.slice(0, 40)}。请先用 bed/register 登记这套环境。` };
     if (bed.owner.user_id !== caller.user_id && !caller.is_admin) return { ok: false, code: 'permission_denied', text: `无权限：环境 ${input.bed_id} 的验证程序只有登记这套环境的主人或管理员能登记。请联系主人。` };
@@ -1354,10 +1450,14 @@ export class AutomationPlatformStore {
     return { ok: true, text: out.said, data: { bed_id: input.bed_id, on_device_verification: { bound: out.bound, said: out.said } } };
   }
 
-  async shareAsync(
+  shareAsync(
     caller: CallerIdentity,
     input: { bed_id: string; target_kind?: 'user' | 'team'; target_id: string; op: KnowledgeGrantAction },
   ): Promise<PlatformToolResult> {
+    return this.#inTurn(input.bed_id, () => this.#shareInTurn(caller, input));
+  }
+
+  async #shareInTurn(caller: CallerIdentity, input: { bed_id: string; target_kind?: 'user' | 'team'; target_id: string; op: KnowledgeGrantAction }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境编号后重试。` };
     // Who may change the shares is settled before anybody's account is looked up.
@@ -1503,6 +1603,58 @@ export class AutomationPlatformStore {
       }
     }
     await this.#saveHolder(bed);
+    await this.#keepAudit(made);
+    return out;
+  }
+
+  /**
+   * Unregisters an environment and has the backing take it out of the Hub, in the turn of its name. When the backing refuses or
+   * fails, the environment is on the list again and nothing is recorded as done; if what the Hub had made for it was dissolved by
+   * then, it is listed as nobody's but its owner's, which is what is true of it.
+   */
+  unregisterAsync(caller: CallerIdentity, input: Parameters<AutomationPlatformStore['unregister']>[1]): Promise<PlatformToolResult> {
+    return this.#inTurn(input.bed_id, () => this.#unregisterInTurn(caller, input));
+  }
+
+  async #unregisterInTurn(caller: CallerIdentity, input: Parameters<AutomationPlatformStore['unregister']>[1]): Promise<PlatformToolResult> {
+    const before = this.#beds.get(input.bed_id);
+    const mark = this.#audit.length;
+    const out = this.unregister(caller, input);
+    const made = this.#audit.slice(mark);
+    if (!out.ok || before === undefined) return out;
+    const restore = (): void => {
+      this.#beds.set(input.bed_id, before);
+      this.#dropAudit(made);
+    };
+    if (this.#backing?.onUnregister) {
+      let carried: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onUnregister']>>>;
+      try {
+        carried = await this.#backing.onUnregister({ bed: before, caller, reason: input.reason });
+      } catch (error) {
+        restore();
+        this.#log?.(`自动化平台组件：环境 ${input.bed_id} 的注销中途出错，列表按原样恢复：${error instanceof Error ? error.name : 'Error'}`);
+        throw error;
+      }
+      if (!carried.ok) {
+        restore();
+        if (carried.dissolved === true) {
+          // Its executor is disabled and taken back from everybody but its owner: the shares the store keeps for an environment no
+          // executor covers would hand it to them again.
+          before.shared_users = [];
+          before.shared_teams = [];
+          before.visibility = 'owner_only';
+          await this.#backing.syncBed?.(before);
+        }
+        return { ok: false, code: carried.code ?? 'occupied', text: carried.message };
+      }
+      if (carried.note !== undefined) out.text += carried.note;
+    }
+    // What members were told about this environment was told of the registration that is gone.
+    for (const told of [this.#told, this.#disclosed]) {
+      for (const key of [...told.keys()]) {
+        if ((JSON.parse(key) as unknown[])[1] === input.bed_id) told.delete(key);
+      }
+    }
     await this.#keepAudit(made);
     return out;
   }

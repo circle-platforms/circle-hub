@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { ExecutorRegistry, deriveExecutor, isProgram, packWarrant, programOf, programReach, registrationMissing, sameAddress, type ProgramReach } from '../../dispatch/api.ts';
 import type { LeaseService } from '../../leases/api.ts';
-import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
+import { ConflictError, canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
 import type { HostedEnvironments, KnownEnvironment } from '../../ports.ts';
 import { DOC_NAME, DocsError, type Docs } from '../docs.ts';
 import { alteredFile, loadProgramKits, programCommand, type ProgramDownloads, type ProgramKit } from './program-kits.ts';
@@ -22,6 +22,8 @@ const DIGEST = /^[0-9a-f]{64}$/;
 
 /** The name of the inventory document of an environment: the Hub's own prefix, so that no administrator's document is overwritten by accident. */
 export const inventoryDocumentName = (environment: string): string => `member-bed-${environment}`;
+/** The environment a document name is the inventory name of; null for any other name. */
+export const inventoriedEnvironment = (name: string): string | null => (name.startsWith('member-bed-') && name.length > 'member-bed-'.length ? name.slice('member-bed-'.length) : null);
 /** The name of an environment's copy of one of its program's documents. */
 export const documentCopyName = (slot: string, environment: string): string => `member-${slot.replaceAll('_', '-').slice(0, 12)}-${environment}`;
 
@@ -31,7 +33,7 @@ export interface HostedEnvironmentsDeps {
   /** Who registered each environment's lease prefix. */
   leases: Pick<LeaseService, 'registrations'>;
   /** The executors: what the registry holds, and the one place that registers them. */
-  executors: Pick<ExecutorRegistry, 'sources' | 'readSource' | 'get' | 'add' | 'update'>;
+  executors: Pick<ExecutorRegistry, 'sources' | 'readSource' | 'get' | 'add' | 'update' | 'disable'>;
   /**
    * Installable verification programs (D06 R[9]): where an administrator placed the kits, the download grants of this process, the
    * named secrets of the vault, and how a program is reached before it is registered (replaced in tests). Without it no member is
@@ -119,6 +121,27 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     return turn;
   };
 
+  /** Whom an executor is given to now: the newest decision for each subject, when it is a grant that has not expired. */
+  const assignmentsNow = async (executor: string): Promise<{ users: Set<string>; teams: Set<string>; everyone: boolean }> => {
+    const seen = new Set<string>();
+    const given = { users: new Set<string>(), teams: new Set<string>(), everyone: false };
+    let cursor: string | null = null;
+    do {
+      const page = await deps.records.authorizations.history({ permission: 'resource_assign', object: executor, limit: 200, cursor });
+      for (const record of page.items) {
+        // Newest first: the first record of a subject is the decision that stands.
+        if (seen.has(record.body.subject)) continue;
+        seen.add(record.body.subject);
+        if (record.body.revoked || (record.body.expires_at !== null && Date.parse(record.body.expires_at) <= Date.now())) continue;
+        if (record.body.subject === '*') given.everyone = true;
+        else if (record.body.subject.startsWith('tm_')) given.teams.add(record.body.subject);
+        else given.users.add(record.body.subject);
+      }
+      cursor = page.next;
+    } while (cursor !== null);
+    return given;
+  };
+
   return {
     async publishInventory({ owner, environment, manifest }) {
       const document = inventoryDocumentName(environment);
@@ -149,6 +172,8 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const sources = await deps.executors.sources(admin);
       const named = new Map<string, typeof sources>();
       for (const entry of sources) {
+        // A binding that was dissolved: the executor the Hub made for a member's environment, disabled since.
+        if (!entry.source.enabled && programOf(entry.source) !== null) continue;
         for (const resource of entry.source.resources) {
           if (!resource.startsWith(prefix)) continue;
           const environment = resource.slice(prefix.length).split('/')[0] ?? '';
@@ -165,22 +190,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const assignmentsOf = async (executor: string) => {
         const found = givenTo.get(executor);
         if (found !== undefined) return found;
-        const seen = new Set<string>();
-        const given = { users: new Set<string>(), teams: new Set<string>(), everyone: false };
-        let cursor: string | null = null;
-        do {
-          const page = await deps.records.authorizations.history({ permission: 'resource_assign', object: executor, limit: 200, cursor });
-          for (const record of page.items) {
-            // Newest first: the first record of a subject is the decision that stands.
-            if (seen.has(record.body.subject)) continue;
-            seen.add(record.body.subject);
-            if (record.body.revoked || (record.body.expires_at !== null && Date.parse(record.body.expires_at) <= Date.now())) continue;
-            if (record.body.subject === '*') given.everyone = true;
-            else if (record.body.subject.startsWith('tm_')) given.teams.add(record.body.subject);
-            else given.users.add(record.body.subject);
-          }
-          cursor = page.next;
-        } while (cursor !== null);
+        const given = await assignmentsNow(executor);
         givenTo.set(executor, given);
         return given;
       };
@@ -439,6 +449,34 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         if (user !== null && !user.disabled) await deps.records.authorizations.assignResource({ id: user.id, name: user.name, role: user.role }, executor.id, owner.id);
       }
       return { ok: true, executor: executor.id, check: null };
+      });
+    },
+
+    async unbind({ owner, environment }) {
+      // In the turn of the environment, like a binding: an unregistration and a registration of one name do not cross.
+      return serialized(environment, async () => {
+        const admin = await administrator();
+        if (admin === null) return { ok: false, said: `${NO_ADMIN}。` };
+        const made = (await deps.executors.sources(admin)).filter((entry) => programOf(entry.source) !== null && entry.source.target === environment && entry.source.resources.length > 0);
+        const note = `成员 ${owner.name} 的环境 ${environment} 已注销，由 Hub 代为解除验证程序的绑定`;
+        let revoked = 0;
+        for (const entry of made) {
+          // Disabled first: should a revocation below fail, what is left is a disabled executor with some of its shares, not an
+          // enabled one without them.
+          if (entry.source.enabled) await deps.executors.disable(admin, entry.id);
+          const given = await assignmentsNow(entry.id);
+          // Whoever it was shared with loses it. Its owner keeps it: the name stays his to register again, and nobody else's.
+          for (const subject of [...[...given.users].filter((id) => id !== owner.id), ...given.teams, ...(given.everyone ? ['*'] : [])]) {
+            try {
+              await deps.records.authorizations.unassignResource(admin, entry.id, subject, note);
+              revoked += 1;
+            } catch (error) {
+              // An account or a team that is gone is taken nothing from (the records refuse a decision about it) and uses nothing.
+              if (!(error instanceof ConflictError)) throw error;
+            }
+          }
+        }
+        return { ok: true, executors: made.map((entry) => entry.id), revoked };
       });
     },
   };

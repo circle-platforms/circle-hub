@@ -328,7 +328,7 @@ export function hostedComponentsCard(ctx: PageContext): Html {
         row.title ?? `第 ${row.place} 个托管组件`,
         row.component === null ? chip('没有启动', 'fail') : chip('由本 Hub 提供', 'judgment'),
         row.id === null ? html`<span class="t-unknown">未知</span>` : code(componentEndpointPath(row.id)),
-        row.component === null ? '没有启动，原因记在管理员日志里。' : '成员的客户端用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目出现；条目缺了，重新连接 Hub。',
+        row.component === null ? '没有启动，原因记在管理员日志里。' : 'Circle 用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目自动出现；其他客户端把入口地址加成一个 MCP 条目，登录方式与 Hub 的条目相同。',
       ]),
     ),
   );
