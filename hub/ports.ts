@@ -389,6 +389,7 @@ export interface ExportedJob {
 }
 
 export interface RunsService {
+  requestRunAbandon?(user: Principal, run: string, reason: string): Promise<RunRequestView>;
   abandonRun?(user:Principal,run:string,request:string,reason:string):Promise<{record:string;result:ValidationResult;decision:string;created:boolean;current:boolean}>;
   /** The requests the user may see, of one run or of all; `waiting` leaves out, and does not read, the answered and the voided ones. */
   listRequests?(user: Principal, run?: string, options?: { waiting?: boolean }): Promise<RunRequestView[]>;

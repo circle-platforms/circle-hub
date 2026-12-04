@@ -6,6 +6,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## 0.5.4 - 2026-12-04
 
+- An administrator can request abandonment of a visible run before its submission deadline with `circle-hub run request-abandon <run> --reason <reason>`. The command records the application and returns its request digest. The administrator confirms it with the existing `run abandon` command. This also works when the run has no pending disposition request.
 - Ship the `write-agent-messages` skill with the Hub. A signed-in member can find it with `list_task_packs` and read its source files with `get_nodes`, including a member with no assigned workflows. The repository can export the same files as a ZIP or a single Markdown file for other clients.
 - Update the root npm lockfile to use `cross-spawn` 7.1.2 for the MCP SDK.
 - List the steps of one call with the call itself first when it and its steps fell in the same millisecond (Hub telemetry). Times are kept to the millisecond and an event ends when it starts, so a fast call and its events could share both times; their order then fell to the random step ids, and of such calls with more steps than the reading limit about one in ten was cut off, its events listed without it. The unit test of that reading failed in the same way from time to time. A step now comes before the events of its millisecond and the call before both.

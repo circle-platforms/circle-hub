@@ -6,12 +6,13 @@ import {RunId,UserId,Sha256,IsoTime,TraceId} from '../../../contracts/src/common
 import {Claim} from '../../../contracts/src/claim.ts';
 import type {RunRecord} from '../../../contracts/src/run.ts';
 import {ValidationResult,deliveryCountsOf,ieee1044ForAttribution,isUnknownVerdict,type DeliveryDispositions,type ItemResult} from '../../../contracts/src/validation.ts';
-import {canonicalBytes,digestOf,RecordsError,IntegrityError,scanForCredentials,type Principal,type ActionBody,type StoredRecord} from '../../records/api.ts';
-import {createRequestService} from '../../requests/api.ts';
+import {canonicalBytes,digestOf,AccessError,ConflictError,RecordsError,IntegrityError,scanForCredentials,type Principal,type ActionBody,type StoredRecord} from '../../records/api.ts';
+import {createRequestService, type RequestView} from '../../requests/api.ts';
 import {recReference} from '../../refs/api.ts';
 import {ENGINE_COMPONENT,type EngineContext} from './deps.ts';
 import {canSeeRun} from './readers.ts';
-import {INDEX,SCHEMAS,actionsOf,latestAccepted,runById} from './store.ts';
+import {abandonRequestKey} from './abandoned.ts';
+import {INDEX,SCHEMAS,actionsOf,keyOwner,latestAccepted,putAction,runById,successorsOf} from './store.ts';
 import {saveResult} from './result-summary.ts';
 import {attributionByReason,summarizeLayerVerdicts,summarizePartitionsVerdicts,summarizeRequirementVerdicts} from './terminals.ts';
 
@@ -22,20 +23,74 @@ export async function abandonDecision(ctx:EngineContext,run:string):Promise<Stor
   return [...await actionsOf(ctx.deps.records.store,run)].reverse().find(a=>a.body.component===ENGINE_COMPONENT&&a.body.detail.run_disposition==='abandon')??null;
 }
 const unavailable=()=>new RecordsError('运行或管理请求对操作者不可用',{fix:'用运行者本人或管理员的有效令牌，核对本运行的待回答管理处置请求'});
+function checkReason(reason: string): void {
+  if(typeof reason!=='string'||!reason.isWellFormed()||!reason.trim()||reason.length>2000)throw new RecordsError('放弃理由必须是 1 到 2000 字符的完整文本',{fix:'给出不含凭据的管理理由后重试'});
+  if(!scanForCredentials(canonicalBytes({reason})).clean)throw new RecordsError('放弃理由包含疑似凭据',{fix:'从理由中去掉凭据后重试，不在命令参数里填写秘密'});
+}
+
+async function requireUnfinished(ctx: EngineContext, run: RunRecord): Promise<void> {
+  const store = ctx.deps.records.store;
+  if (await abandonDecision(ctx, run.run)) throw new ConflictError('该运行已有放弃决定', { code: 'RUN_ABANDONED' });
+  if (await latestAccepted(store, run.run)) throw new ConflictError('该运行已有受理结果，不能再主动放弃');
+  const successors = await successorsOf(store, run.run);
+  if (successors.some(next => keyOwner(next.body) === keyOwner(run) && next.body.pack.split('@')[0] === run.pack.split('@')[0])) throw new ConflictError('该运行已有后继运行，不能再主动放弃', { code: 'RUN_SUPERSEDED' });
+}
+
+/** The authenticated administrator asks for a decision now. Only a separate answer abandons the run. */
+export async function requestRunAbandon(ctx: EngineContext, by: Principal, run: string, reason: string): Promise<RequestView> {
+  const records = ctx.deps.records;
+  const account = await records.principals?.get(by.id);
+  const stored = await runById(records.store, run);
+  if (!account || account.disabled || account.role !== 'admin' || !stored || !canSeeRun(account, stored.body)) {
+    throw new AccessError('管理员身份或运行不可用', { code: 'SOURCE_UNAVAILABLE' });
+  }
+  checkReason(reason);
+  return ctx.lock('submit:' + run, async () => {
+    const key = abandonRequestKey(run);
+    let source = await records.store.getByKey<ActionBody>('action', key);
+    if (!source) {
+      await requireUnfinished(ctx, stored.body);
+      const at = ctx.now().toISOString();
+      source = await putAction(records.store, {
+        action: 'validate', run, inputs: [recReference(stored.digest)], startedAt: at, endedAt: at,
+        acceptance: null, codes: [], uniqueKey: key, detail: { abandon_requested_by: account.id, reason },
+      });
+    }
+    if (source.body.detail.abandon_requested_by !== account.id || source.body.detail.reason !== reason) {
+      throw new RecordsError('该运行已有不同的放弃申请', { code: 'IDEMPOTENCY_MISMATCH', fix: '用 circle-hub run show 查看原申请和理由' });
+    }
+    // Reuse the observed instant so concurrent commands and recovery produce the same request bytes.
+    const at = new Date(source.created_at);
+    const requests = createRequestService(records, () => at);
+    const request = await requests.write({
+      kind: 'disposition', run, audience: account.id, source: source.digest, code: 'awaiting_step',
+      due: new Date(at.getTime() + 86_400_000).toISOString(),
+      missing: '管理员申请放弃本次运行，理由是' + reason + '。等待管理员确认。',
+      next_action: '确认放弃时，使用 circle-hub run abandon ' + run + ' --answer-request <本请求摘要> --reason <确认理由>。',
+    });
+    // The append above validated this record. A retry may find it already answered or superseded.
+    return (await requests.inspect(request.digest))!;
+  });
+}
 export async function abandonRun(ctx:EngineContext,by:Principal,runId:string,requestId:string,reason:string):Promise<ManagementReceipt>{
   const account=await ctx.deps.records.principals?.get(by.id);
   const stored=await runById(ctx.deps.records.store,runId);
   if(!account||account.disabled||!stored||!canSeeRun(account,stored.body))throw unavailable();
-  if(typeof reason!=='string'||!reason.isWellFormed()||!reason.trim()||reason.length>2000)throw new RecordsError('放弃理由必须是 1 到 2000 字符的完整文本',{fix:'给出不含凭据的管理理由后重试'});
-  if(!scanForCredentials(canonicalBytes({reason})).clean)throw new RecordsError('放弃理由包含疑似凭据',{fix:'从理由中去掉凭据后重试，不在命令参数里填写秘密'});
+  checkReason(reason);
   return ctx.lock('submit:'+runId,async()=>{
     const requests=createRequestService(ctx.deps.records,ctx.now);
     const question=await requests.inspect(requestId);
     if(!question||question.run!==runId||question.kind!=='disposition'||question.job||question.pack_digest||question.sources?.length||account.role!=='admin'&&question.audience!==account.id)throw unavailable();
+    if (question.superseded) throw new ConflictError('该处置请求已作废，请查看运行的最新记录');
     if(question.answered_by!==null){const source=await ctx.deps.records.store.get<ActionBody>(question.answered_by);if(source?.kind!=='action'||source.body.detail.run_disposition!=='abandon')throw new RecordsError('这个请求已有其他作答，不改写原回答',{fix:'查看原作答；继续工作需以原运行为前驱开新修订'});}
     const old=await ctx.deps.records.store.find<ActionBody>({kind:'action',key:'runs.disposition.request',value:requestId,limit:1});
     let decision=old.items[0];
     if(!decision){
+      const source = await ctx.deps.records.store.getByKey<ActionBody>('action', abandonRequestKey(runId));
+      if (source?.digest === question.source) {
+        if (account.role !== 'admin') throw unavailable();
+        await requireUnfinished(ctx, stored.body);
+      }
       const prior=await latestAccepted(ctx.deps.records.store,runId);
       const input=Input.parse({run:runId,run_record:stored.digest,request:requestId,disposition:'abandon',decided_by:account.id,decided_at:ctx.now().toISOString(),reason,prior_result:prior?.digest??null,trace:randomBytes(16).toString('hex')});
       decision=await ctx.deps.records.store.put<ActionBody>({kind:'action',schema:SCHEMAS.action,provenance:'observed',created_at:input.decided_at,unique_key:'runs.disposition:'+runId+':'+requestId,body:{action:'validate',run:runId,item:null,inputs:[recReference(stored.digest),recReference(requestId),...(prior?[recReference(prior.digest)]:[])],component:ENGINE_COMPONENT,lease:null,started_at:input.decided_at,ended_at:ctx.now().toISOString(),result:'completed',error_code:null,acceptance:null,codes:[],detail:{input,run_disposition:'abandon',decided_by:account.id,administrative:true}},index:[{key:INDEX.actionRun,value:runId},{key:'action.run',value:runId},{key:'action.kind',value:'validate'},{key:'runs.disposition.request',value:requestId}]});

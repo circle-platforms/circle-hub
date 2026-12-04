@@ -601,6 +601,18 @@ export async function runCommand(args: readonly string[], ctx: CliContext, optio
   const [sub, ...rest] = args;
   if (sub === 'list') return runListCommand(rest, ctx, options);
   if (sub === 'batch') return runBatchCommand(rest, ctx, options);
+  if (sub === 'request-abandon') {
+    const { values, positionals } = parse(rest, { reason: { type: 'string' } }, 1);
+    if (!values.reason) throw new UsageError('请用 --reason 说明申请放弃该运行的原因');
+    const by = await operatorOf(ctx, options);
+    const { runs } = await ctx.deps();
+    if (!runs.requestRunAbandon) throw new CliError('该运行服务没有提供管理员放弃申请命令');
+    const request = await runs.requestRunAbandon(by, positionals[0], values.reason);
+    out(ctx.io, '运行 ' + positionals[0] + ' 的放弃申请记录为 rec:' + request.record + '。');
+    if (request.answered_by === null) out(ctx.io, '确认放弃时执行 circle-hub run abandon ' + positionals[0] + ' --answer-request ' + request.record + ' --reason <确认理由>');
+    else out(ctx.io, (request.superseded ? '申请已作废，依据为 ' : '申请已作答，回执为 ') + 'rec:' + request.answered_by + '。');
+    return 0;
+  }
   if(sub==='abandon'){
     const {values,positionals}=parse(rest,{'answer-request':{type:'string'},reason:{type:'string'}},1);
     if(!values['answer-request']||!values.reason)throw new UsageError('需要 --answer-request 和 --reason；此命令管理放弃整个运行，不停止远端执行或解除冻结');
@@ -612,7 +624,7 @@ export async function runCommand(args: readonly string[], ctx: CliContext, optio
     out(ctx.io,'技术层只保留来源判定，未重新核验；要求项未满足（已放弃）；原效果和冻结记录不改写。');
     return 0;
   }
-  if (sub !== 'show') throw new UsageError('run 的子命令是 list、show、abandon 或 batch');
+  if (sub !== 'show') throw new UsageError('run 的子命令是 list、show、request-abandon、abandon 或 batch');
   const { values, positionals } = parse(rest, { json: { type: 'boolean' }, as: { type: 'string' } }, 1);
   const by = await (await tokenRules(options)).viewer(ctx, values.as);
   let deps: ServerDeps;
