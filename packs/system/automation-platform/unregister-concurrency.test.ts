@@ -131,3 +131,27 @@ for (const operation of ['recheckAsync', 'acquireAsync'] as const) {
     assert.deepEqual([device.management_ip, device.installed_build], ['192.0.2.11', 'replacement']);
   });
 }
+
+test('a booking returns the lease number when a concurrent list reads the still-free environment before the lease commits', async () => {
+  const started = deferred();
+  const mayCommit = deferred();
+  const bedId = 'bed-booking';
+  const bookingId = 'run_' + 'a'.repeat(26);
+  const store = new AutomationPlatformStore({ backing: {
+    leaseStates: async () => [{ bed_id: bedId, owner: null, occupancy: null }],
+    onAcquire: async () => {
+      started.resolve();
+      await mayCommit.promise;
+      return { ok: true, bookingId };
+    },
+  } });
+  assert.equal((await store.registerAsync(caller, { inventory: inventory(bedId) })).ok, true);
+  const booking = store.acquireAsync(caller, { bed_id: bedId });
+  await started.promise;
+  await store.refresh();
+  mayCommit.resolve();
+  const result = await booking;
+  assert.equal(result.ok, true, result.text);
+  assert.equal(result.data?.booking_id, bookingId);
+  assert.equal(store.getRaw(bedId)!.occupancy?.booking_id, bookingId);
+});

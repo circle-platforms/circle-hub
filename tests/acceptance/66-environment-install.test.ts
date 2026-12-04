@@ -282,6 +282,23 @@ describe('scenario 66: a build is installed on any environment, and an environme
     assert.doesNotMatch(unread.text, /重核通过/);
   });
 
+  test('a direct booking reads the device after an earlier independent recheck', async () => {
+    const rig = await declareProgramBed(dw, 'fresh');
+    assert.equal((await register(dw, member, rig)).isError, false);
+    rig.gateway.behavior.version = { 'story-dut0': 'Rel_BEFORE', 'story-dut1': 'Rel_BEFORE' };
+    const checked = await desk.call('bed/recheck', { bed_id: rig.bed });
+    assert.equal(checked.isError, false, checked.said);
+    rig.gateway.behavior.version = { 'story-dut0': 'Rel_AFTER', 'story-dut1': 'Rel_AFTER' };
+    const direct = await acquire(client, rig.inventory, rig.bed, [...WHOLE_BED]);
+    assert.equal(direct.isError, false, direct.said);
+    const observations = await hub().records.store.find<{ run: string; detail: { observation: { build: string } } }>({
+      kind: 'action', key: 'dispatch.phase', value: 'device_observation', limit: 200,
+    });
+    const builds = observations.items.filter((row) => row.body.run === direct.run).map((row) => row.body.detail.observation.build);
+    assert.ok(builds.includes('Rel_AFTER') && !builds.includes('Rel_BEFORE'), JSON.stringify(builds));
+    assert.equal((await desk.release(rig.bed)).isError, false);
+  });
+
   test('a program that no longer answers is asked once when its environment is taken: the reading that got no answer is the booking\'s look at the devices too', { timeout: 120_000 }, async () => {
     const rig = await declareProgramBed(dw, 'silent');
     assert.equal((await register(dw, member, rig)).isError, false);

@@ -1616,7 +1616,8 @@ export class AutomationPlatformStore {
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['acquire']>[1],
   ): Promise<PlatformToolResult> {
-    return this.#inTurn(input.bed_id, () => this.#acquireInTurn(caller, input));
+    const book = () => this.#acquireInTurn(caller, input);
+    return this.#inTurn(input.bed_id, () => this.#backing?.withBookingReadings?.(book) ?? book());
   }
 
   async #acquireInTurn(caller: CallerIdentity, input: Parameters<AutomationPlatformStore['acquire']>[1]): Promise<PlatformToolResult> {
@@ -1641,6 +1642,7 @@ export class AutomationPlatformStore {
     const bed = this.#beds.get(input.bed_id)!;
     const bookingId = String((out.data as { booking_id: string }).booking_id);
     if (this.#backing?.onAcquire) {
+      const holder = bed.occupancy!;
       let leased: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onAcquire']>>>;
       try {
         leased = await this.#backing.onAcquire({ bed, caller, bookingId });
@@ -1654,9 +1656,9 @@ export class AutomationPlatformStore {
         this.#dropAudit(made);
         return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
       }
-      // A backing that books through a run answers with the run's number: that is the booking number, wherever the store wrote its own.
+      // A concurrent list can read the still-free leases while the booking commits. The backing's receipt establishes the holder.
+      bed.occupancy = { ...holder, booking_id: leased.bookingId ?? bookingId };
       if (leased.bookingId !== undefined && leased.bookingId !== bookingId) {
-        bed.occupancy!.booking_id = leased.bookingId;
         for (const entry of made) if (entry.detail.booking_id === bookingId) entry.detail = { ...entry.detail, booking_id: leased.bookingId };
         await this.#saveHolder(bed);
         await this.#keepAudit(made);

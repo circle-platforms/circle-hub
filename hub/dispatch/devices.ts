@@ -38,7 +38,7 @@ export type RecentReadings = Map<string, { at: number; seats: Map<string, { valu
 const RECENT_READING_MS = 120_000;
 
 interface DeviceContext extends Pick<DispatchService, 'now' | 'options' | 'registry' | 'recordObservation' | 'activeLeaseJobs' | 'journal' | 'sleep'>, LeaseSessionContext {
-  readings: RecentReadings;
+  readings: RecentReadings | undefined;
   observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }>;
   askDevice(by: Principal, run: string, target: DeviceHelpTarget): Promise<DeviceHelpResult>;
   queued<T>(executor: string, work: () => Promise<T>): Promise<T>;
@@ -233,9 +233,9 @@ export async function observeSeats(this: DeviceContext, by: Principal, run: stri
     const labelOf = (seat: Seat): string => targets.get(`${d.manifest_sha256}#${seat.manifest.device}`)?.label ?? seat.seat;
     // The devices were read a moment ago, for the booking that asks now (readTarget): what was seen then is the observation, and a
     // gateway that did not answer then is not waited for a second time.
-    const recent = this.readings.get(registered.id);
+    const recent = this.readings?.get(registered.id);
     if (recent !== undefined && this.now().getTime() - recent.at <= RECENT_READING_MS) {
-      this.readings.delete(registered.id);
+      this.readings?.delete(registered.id);
       if (recent.seats === null) {
         this.options.adminLog?.({ traceId: null, run, what: 'device_observation', detail: `executor ${registered.id}: the gateway did not answer the reading made at ${new Date(recent.at).toISOString()}, and is not asked again for this booking` } as AdminLogEntry);
         return { observed: [], failed: seats.map(labelOf) };
@@ -310,10 +310,10 @@ export async function readTarget(this: DeviceContext, by: Principal, target: str
         }
         return out;
       }));
-      this.readings.set(registered.id, { at: this.now().getTime(), seats: seen });
+      this.readings?.set(registered.id, { at: this.now().getTime(), seats: seen });
       return read;
     } catch (error) {
-      this.readings.set(registered.id, { at: this.now().getTime(), seats: null });
+      this.readings?.set(registered.id, { at: this.now().getTime(), seats: null });
       return unread(describe(error));
     }
   }

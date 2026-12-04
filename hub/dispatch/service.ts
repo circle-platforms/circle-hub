@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { currentExecutorDefinition, currentProjection, isAdmin } from '../records/api.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
 import * as bedOperations from './bed-lifecycle.ts';
@@ -165,8 +166,7 @@ export class DispatchService {
   readonly sleep: (ms: number) => Promise<void>;
   #leaseClocks = new WeakMap<RemoteLease,LeaseClock>();
   #asking = new Map<string, Promise<void>>();
-  /** The reading just made of an executor's seats (readTarget), kept for the booking that follows it at once: see deviceOperations.RecentReadings. */
-  #readings: deviceOperations.RecentReadings = new Map();
+  #bookingReadings = new AsyncLocalStorage<deviceOperations.RecentReadings>();
   #closing: Promise<void> | null = null;
   constructor(options: DispatchOptions) {
     this.redactor=options.redactor??new Redactor();
@@ -1352,7 +1352,7 @@ export class DispatchService {
       journal: this.journal,
       sleep: this.sleep,
       saveText: this.saveText.bind(this),
-      readings: this.#readings,
+      readings: this.#bookingReadings.getStore(),
     };
   }
   async recordObservation(input: deviceOperations.ObservationInput): Promise<DeviceObservation> { return deviceOperations.recordObservation.call(this.deviceContext(), input); }
@@ -1366,6 +1366,11 @@ export class DispatchService {
    * lease; nothing is dispatched. Each observation is recorded and returned; what could not be looked at is said in `missing`.
    */
   async observeDevices(by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> { return deviceOperations.observeDevices.call(this.deviceContext(), by, run, targets); }
+
+  /** The component reads the devices and starts the booking in one call. Only that booking can reuse its readings. */
+  withBookingReadings<T>(book: () => Promise<T>): Promise<T> {
+    return this.#bookingReadings.run(new Map(), book);
+  }
 
   /** What the devices under test of one environment show now, read through the enabled executor that covers it (decision 223); null when they could not be read. */
   async readTarget(by: Principal, target: string): Promise<deviceOperations.SeatReading[] | null> { return deviceOperations.readTarget.call(this.deviceContext(), by, target); }

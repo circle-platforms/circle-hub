@@ -222,6 +222,8 @@ export interface AutomationPlatformBacking {
    * (decision 223): the build each reports and its interface addresses. Null when they could not be read; nothing is changed by asking.
    */
   readDevices?(input: { bed: StoredBedRecord; caller: CallerIdentity }): Promise<DeviceReading[] | null>;
+  /** Keeps device echoes from the member's pre-booking read available to the booking it starts. */
+  withBookingReadings?<T>(book: () => Promise<T>): Promise<T>;
   /**
    * Takes the environment for the caller. The number it answers with, when it has one, is the booking number: a backing that books
    * through a run answers with the run's number. Nothing in the store has changed when this is asked, and nothing changes if it refuses.

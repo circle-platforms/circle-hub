@@ -742,7 +742,7 @@ export interface HostedComponentDeps {
   records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   /** Whether a job still runs on a lease, and what the devices under test of an environment show now (a reading: nothing is dispatched). */
-  dispatch: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget'>>;
+  dispatch: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
   /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
   runs: HostedRuns;
   /** The documents the Hub writes for a member's environment. */

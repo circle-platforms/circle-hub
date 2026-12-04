@@ -369,7 +369,7 @@ describe('what the leases and the Hub cannot hold or say', () => {
     await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
     await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
     const [a, b] = await Promise.all([ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' }), ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-a' })]);
-    assert.deepEqual([a.isError, b.isError].sort(), [false, true]);
+    assert.deepEqual([a.isError, b.isError].sort(), [false, true], JSON.stringify([a.text, b.text]));
     const winner = a.isError ? b : a;
     const loser = a.isError ? a : b;
     assert.equal(loser.code, 'occupied');

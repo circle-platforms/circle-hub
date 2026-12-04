@@ -111,7 +111,7 @@ export function createHubTokenCallerResolver(
 export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget'>>;
+  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
   /**
    * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
    * component the Hub hosts is always handed it; an instance of its own, with no Hub to run anything, is not, and takes what it takes by lease rows.
@@ -302,6 +302,7 @@ export function createHubAutomationBacking(deps: {
   };
 
   return {
+    withBookingReadings: deps.dispatch?.withBookingReadings?.bind(deps.dispatch),
     async loadBeds(): Promise<StoredBedRecord[]> {
       const ids: string[] = [];
       let cursor: string | null = null;
