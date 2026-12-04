@@ -176,7 +176,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/recheck',
-    description: 'Re-verify gateway rules identity, device IP/build changes, credentials, and reachability before compile (13-2/14-3).',
+    description:
+      'Re-verify gateway rules identity, device IP/build changes, credentials, and reachability before compile (13-2/14-3). With no probe.devices, the Hub itself reads the devices under test of a member-registered environment that is bound to a verification program (the build and the interface addresses each shows), while the environment is free or booked by the caller. What differs is written into the registration, and the answer names every line that was not read and every address that was not written. Any other environment is compared only with what the call hands in.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -186,7 +187,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
         probe: { type: 'object' },
       },
     },
-    annotations: { ...READ_ANNOTATIONS },
+    // It rewrites the registration where the devices differ from it: no read-only tool.
+    annotations: { ...MUTATE_ANNOTATIONS, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'bed/precheck',

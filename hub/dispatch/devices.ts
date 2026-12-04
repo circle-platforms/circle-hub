@@ -30,8 +30,9 @@ export interface LeaseSessionContext {
 
 /**
  * What a reading of an environment's devices just showed of each seat's version, by executor (decision 221), or null when the gateway
- * did not answer. A booking that follows within RECENT_READING_MS observes the devices from it: the environment is read once when it
- * is taken, not twice, and a gateway that does not answer is waited for once.
+ * did not answer. A booking that follows within RECENT_READING_MS observes the devices from it when it holds every seat the booking
+ * looks at: the environment is then read once when it is taken, not twice, and a gateway that does not answer is waited for once.
+ * Where a seat is missing from it, the booking reads the devices itself.
  */
 export type RecentReadings = Map<string, { at: number; seats: Map<string, { values: string[]; reference: string; at: string }> | null }>;
 const RECENT_READING_MS = 120_000;

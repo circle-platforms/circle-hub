@@ -6,6 +6,7 @@ import type {EffectCheckReplay} from '../ports.ts';
 import {prepareEffectGate,effectParameters,EffectBoundaryError} from './effect-gate.ts';
 import {inspectInput} from './proof.ts';
 import {refusalText} from './boundary.ts';
+import {ReleaseDiagnosticError} from './release-diagnostics.ts';
 import {definition} from './testing/definition.ts';
 import {effectsDocument} from './testing/effects.ts';
 const document=effectsDocument({target:'synthetic-bed',manifest_sha256:'a'.repeat(64),build:'synthetic-build',sha256:'b'.repeat(64),items:['synthetic-case'],generator:'synthetic-workflow@1.0.0'});
@@ -112,19 +113,21 @@ async function dispatchOf(locked:string|undefined,named:unknown){
  const proof=await inspectInput(by,'run_synthetic',bound as never,records,runs,workflows,now);
  const g=await prepareEffectGate({records,runs,workflows,by,run:'run_synthetic',executor:'synthetic-executor',definition:bound as never,resolved_digest:hex('f'),now:()=>now});
  const selected=await g.context.parameterPrerequisite!().then(()=>true,error=>{assert.ok(error instanceof EffectBoundaryError,String(error));assert.equal(error.failure.code,'EFFECT_RELEASE_UNMET');return false;});
- return {parameters:proof.input?Object.keys(effectParameters(proof.input)).sort():null,unmet:proof.checks.filter(check=>check.satisfied!==true).map(check=>check.condition),selected};
+ // The release itself: the parameters the row was selected with are compared with the ones derived again, and it hands the fact on or refuses.
+ const released=await g.context.release!(document.effects[0]).then(input=>Object.keys(effectParameters(input)).sort(),error=>{assert.ok(error instanceof ReleaseDiagnosticError,String(error));return null;});
+ return {parameters:proof.input?Object.keys(effectParameters(proof.input)).sort():null,unmet:proof.checks.filter(check=>check.satisfied!==true).map(check=>check.condition),selected,released};
 }
 test('a run locked to a build is dispatched only with that build, and only a run locked to none is dispatched without one (decision 221)',async()=>{
  const SIX=['build','generator','items','manifest_sha256','sha256','target'],FIVE=SIX.slice(1);
  // Locked: the fact names the build of the run, or nothing is derived to dispatch with; a fact that names none does not even select a row.
- assert.deepEqual(await dispatchOf('synthetic-build','synthetic-build'),{parameters:SIX,unmet:[],selected:true});
- for(const named of [undefined,null])assert.deepEqual(await dispatchOf('synthetic-build',named),{parameters:null,unmet:['proof.fields.build','proof.build'],selected:false},String(named));
+ assert.deepEqual(await dispatchOf('synthetic-build','synthetic-build'),{parameters:SIX,unmet:[],selected:true,released:SIX});
+ for(const named of [undefined,null])assert.deepEqual(await dispatchOf('synthetic-build',named),{parameters:null,unmet:['proof.fields.build','proof.build'],selected:false,released:null},String(named));
  for(const named of ['','another-build',7]){
   const out=await dispatchOf('synthetic-build',named);
-  assert.equal(out.parameters,null,String(named));assert.ok(out.unmet.includes('proof.build'),String(named)+': '+out.unmet.join());
+  assert.deepEqual([out.parameters,out.released],[null,null],String(named));assert.ok(out.unmet.includes('proof.build'),String(named)+': '+out.unmet.join());
  }
  // Locked to none: the fact names no build and the dispatch has five parameters; a build it does name is still a non-empty string.
- for(const named of [undefined,null])assert.deepEqual(await dispatchOf(undefined,named),{parameters:FIVE,unmet:[],selected:true},String(named));
- assert.deepEqual(await dispatchOf(undefined,'synthetic-build'),{parameters:SIX,unmet:[],selected:true});
- for(const named of ['',7])assert.deepEqual(await dispatchOf(undefined,named),{parameters:null,unmet:['proof.fields.build'],selected:true},String(named));
+ for(const named of [undefined,null])assert.deepEqual(await dispatchOf(undefined,named),{parameters:FIVE,unmet:[],selected:true,released:FIVE},String(named));
+ assert.deepEqual(await dispatchOf(undefined,'synthetic-build'),{parameters:SIX,unmet:[],selected:true,released:SIX});
+ for(const named of ['',7])assert.deepEqual(await dispatchOf(undefined,named),{parameters:null,unmet:['proof.fields.build'],selected:true,released:null},String(named));
 });
