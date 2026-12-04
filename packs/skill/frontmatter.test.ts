@@ -17,6 +17,7 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['skill/run-tools/SKILL.md', 'run-tools'],
   ['skill/runner-workbook/SKILL.md', 'runner-workbook'],
   ['skill/workbook-format/SKILL.md', 'workbook-format'],
+  ['skill/write-agent-messages/SKILL.md', 'write-agent-messages'],
   ['skill/xml-format/SKILL.md', 'xml-format'],
   ['workflow/bed-install/SKILL.md', 'bed-install'],
   ['workflow/case-compile/SKILL.md', 'case-compile'],
