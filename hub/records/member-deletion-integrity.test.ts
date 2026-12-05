@@ -14,7 +14,7 @@ test('every tombstone column is frozen and the runtime cannot alter its password
  for(const [sql,values]of [['UPDATE users SET password_must_change=true WHERE id=$1',[w.member.id]],["UPDATE users SET updated_at=updated_at+interval '1 second' WHERE id=$1",[w.member.id]]]as const)await assert.rejects(w.rt.query(sql,[...values]),(error:any)=>error.code==='HU001');
  // Owner probes cover even columns absent from today's runtime grants; future grants cannot reopen the tombstone.
  for(const column of Object.keys(before)){
-  const changed=column==='disabled'?'false':column==='password_must_change'?'true':column==='password_revision'?'password_revision+1':column.endsWith('_at')?column+"+interval '1 second'":column==='password_hash'?"'synthetic-new-hash'":column==='role'?"'admin'":column+"||'x'";
+  const changed=column==='disabled'?'false':column==='password_must_change'?'true':column==='password_revision'?'password_revision+1':column.endsWith('_at')?column+"+interval '1 second'":column==='password_hash'?"'synthetic-new-hash'":column==='role'?"'admin'":column==='full_name'?"'synthetic-full-name'":column+"||'x'";
   await assert.rejects(w.db.query('UPDATE users SET '+column+'='+changed+' WHERE id=$1',[w.member.id]),(error:any)=>error.code==='HU001',column);
  }
  assert.deepEqual((await w.db.query('SELECT * FROM users WHERE id=$1',[w.member.id])).rows[0],before);await assert.rejects(w.rt.query('UPDATE tokens SET revoked_at=NULL WHERE id=$1',[token.id]),(error:any)=>error.code==='HU001');assert.equal(await w.kit.principals.authenticate('Bearer '+token.token),null);
