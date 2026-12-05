@@ -710,6 +710,10 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   initial password the change signs this browser out too and links to the sign-in with the page to return to (decision 212;
   `console-password.test.ts` covers both); `POST /console/password/reset` is administrator-only
   and returns a random initial password once. Both require the session CSRF token and own origin.
+  `POST /console/settings/full-name` writes or clears the signed-in account's own full name (decision 225; `fullNameOf`
+  decides, and a refused value is answered 400 with the limit and the length, or the reason) and
+  `POST /console/settings/identity-unbind` removes the account's own external identities; like
+  `POST /console/settings/disconnect`, both require the session CSRF token and own origin and take no account from the form.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
   send the real one).

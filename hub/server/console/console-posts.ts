@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { axisUiLabel, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { Sha256 } from '../../../contracts/src/common.ts';
 import { KnowledgeError } from '../../knowledge/api.ts';
-import { LimitError, RecordsError, IntegrityError, sha256Hex, withRequestPermissions, withReadScope, type Principal } from '../../records/api.ts';
+import { FULL_NAME_MAX, LimitError, RecordsError, IntegrityError, fullNameOf, sha256Hex, withRequestPermissions, withReadScope, type Principal } from '../../records/api.ts';
 import { mediaTypeOf, readBody, sendJson, setCommonHeaders } from '../http.ts';
 import { mediaTypeFor } from '../upload.ts';
 import { disconnectRef } from './circles.ts';
@@ -23,6 +23,9 @@ import {
   type ConsoleOptions, ACTION_FORM_LIMIT, sendHtml, redirect, forbidden, sameOrigin, formOf,
 } from './console-http.ts';
 
+/** The forms a signed-in account posts about itself from its settings, under /console/settings/<name>. */
+export const MEMBER_POSTS: ReadonlySet<string> = new Set(['disconnect', 'full-name', 'identity-unbind']);
+
 export async function handleAuthenticatedConsole(
   request: IncomingMessage,
   response: ServerResponse,
@@ -37,13 +40,30 @@ export async function handleAuthenticatedConsole(
 ): Promise<void> {
   let result: PageResult | null;
   try {
-    if (segments.join('/') === 'settings/disconnect') {
+    if (segments[0] === 'settings' && segments.length === 2 && MEMBER_POSTS.has(segments[1])) {
+      // A form the signed-in account posts about itself: from this console, within the size bound, with this session's csrf.
       if (!sameOrigin(request, options.ownOrigins())) { request.resume(); return forbidden(response, '表单只能从本控制台提交'); }
       const parsed = await formOf(request, ACTION_FORM_LIMIT);
       if (parsed === 'aborted') return void response.destroy();
       if (parsed === 'too_large') return sendHtml(response, 413, page(ctx.chrome('表单超出大小上限'), html`<p>表单超出 ${ACTION_FORM_LIMIT} 字节上限</p>`));
       if (typeof parsed === 'string') return forbidden(response, '表单格式不正确');
       if (parsed.get('csrf') !== session.csrf) return forbidden(response, '表单已过期或不是本控制台发出的');
+      if (segments[1] === 'full-name') {
+        const checked = fullNameOf(parsed.get('full_name') ?? '');
+        if (!checked.ok) {
+          const fact = checked.problem === 'too_long' ? `姓名最多 ${FULL_NAME_MAX} 个字符，这次是 ${checked.length} 个` : '姓名不能含控制字符';
+          return sendHtml(response, 400, page(ctx.chrome('请求有误', { active: 'settings' }), errorLine(`参数无效：${fact}。`)));
+        }
+        const stored = await options.deps.records.principals.setFullName!(principal, checked.value);
+        session.notice = stored === null ? '已清除姓名' : '已保存姓名';
+        return redirect(response, '/console/settings');
+      }
+      if (segments[1] === 'identity-unbind') {
+        // The records allow an account to unbind itself; a binding already gone leaves nothing to report.
+        const removed = await options.deps.records.principals.unbindExternalIdentity(principal, principal.id);
+        if (removed > 0) session.notice = '已解除企业微信绑定';
+        return redirect(response, '/console/settings');
+      }
       const tokenId = (parsed.get('token') ?? '').trim();
       const ownTokens = await options.deps.records.principals.tokens(principal.id);
       const targetToken = tokenId.length > 0
@@ -54,7 +74,7 @@ export async function handleAuthenticatedConsole(
         return sendHtml(response, 403, page(ctx.chrome('请求有误', { active: 'settings' }), errorLine('没有找到可断开的本人客户端连接')));
       }
       session.notice = '已断开该客户端';
-      return redirect(response, '/console/settings');
+      return redirect(response, '/console/settings?tab=clients');
     }
     if (segments.join('/') === 'knowledge/download') {
       const sha = url.searchParams.get('sha256') ?? '', artifact = url.searchParams.get('artifact') ?? '';

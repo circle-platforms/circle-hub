@@ -199,8 +199,8 @@ export interface PageChrome {
   /** The heading when it holds recorded names (marked as evidence); the document title stays `title`. */
   heading?: Html;
   notice?: string;
-  /** Signed-in user: name and role label; null on the login page. */
-  user: { name: string; role: string; admin: boolean } | null;
+  /** Signed-in user: user name, role label and the full name he wrote on his personal settings, if any; null on the login page. */
+  user: { name: string; role: string; admin: boolean; fullName?: string } | null;
   /** CSRF token of the session for the logout form. */
   csrf: string | null;
   /** The place of the navigation this page belongs to; none on the neutral page, which never depends on the path. */
@@ -312,7 +312,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
 <div class="ch-brand">${logo()}<span>circle-hub</span><label class="ch-icon-btn" for="console-navigation-toggle" title="展开导航" aria-label="展开导航">${icon('menu')}</label></div>
 <form role="search" method="get" action="${searchPath()}"><label class="ch-input">${icon('search')}<input id="console-search" type="search" name="q" maxlength="100" placeholder="搜索" aria-label="搜索"><span class="ch-kbd" aria-hidden="true">⌘K</span></label></form>
 <div class="ch-nav-list" id="console-navigation-links">${nav}</div>
-<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...user.name][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
+<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...(user.fullName ?? user.name)][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.fullName ?? user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
 </nav>
 <main class="ch-pane" id="console-main" tabindex="-1">${top}<div class="ch-section" data-area-content>${content}</div></main>
 ${inspector ? html`<aside class="ch-inspector" aria-label="${layout.detail ? '详情' : '概况'}">${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav class="ch-crumbs" aria-label="返回列表">${layout.back}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}</aside>` : ''}

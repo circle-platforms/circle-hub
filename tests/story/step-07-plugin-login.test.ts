@@ -107,7 +107,7 @@ async function webAuthorizedToken(story: StoryHub, cookie: string): Promise<stri
 
 /** The rows of the member's page of connected devices (settings, 我的客户端), signed in with `cookie`. */
 async function deviceRows(story: StoryHub, cookie: string): Promise<string[]> {
-  const page = await requestHttp(story.hub.port, '/console/settings', { headers: { cookie } });
+  const page = await requestHttp(story.hub.port, '/console/settings?tab=clients', { headers: { cookie } });
   assert.equal(page.status, 200, '成员自己的已连接设备页面打得开');
   return tableRows(page.body);
 }
@@ -181,7 +181,7 @@ async function submitForm(story: StoryHub, cookie: string, form: string, from: s
  * that row leads to) and presses it. Fails, saying so, when the page has no such control.
  */
 async function pressDisconnect(story: StoryHub, cookie: string, label: string) {
-  const home = '/console/settings';
+  const home = '/console/settings?tab=clients';
   const page = await requestHttp(story.hub.port, home, { headers: { cookie } });
   assert.equal(page.status, 200, '成员自己的已连接设备页面打得开');
   const rows = [...page.body.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((found) => found[0]).filter((row) => pageText(row).includes(label));

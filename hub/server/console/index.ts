@@ -9,7 +9,7 @@ import { sendConsoleAsset } from './assets.ts';
 import { authorizePage, authorizeRefusal, devicePage } from './authorize-page.ts';
 import { api } from './console-api-http.ts';
 import { type ConsoleOptions, ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME, sendHtml, redirect, anonymous, pageContext, principalOfConsoleSession, signInAddress } from './console-http.ts';
-import { handleAuthenticatedConsole } from './console-posts.ts';
+import { MEMBER_POSTS, handleAuthenticatedConsole } from './console-posts.ts';
 import { FAVICON_SVG, html, page } from './html.ts';
 import { login, loginPage, logout, passwordPage, setup, setupPage } from './login-pages.ts';
 import { handleIdentity } from './member-identity.ts';
@@ -91,7 +91,7 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
   if (segments[0] === 'api') return api(request, response, url, options, session, secure, segments.slice(1));
   const isAction = segments.length === 3 && segments[0] === 'admin' && segments[1] === 'do';
   const isKnowledgeAction = segments.length === 3 && (segments[0] === 'knowledge' || segments[0] === 'workflows' || segments[0] === 'skills') && segments[1] === 'do';
-  const isMemberPost = segments.length === 2 && segments[0] === 'settings' && segments[1] === 'disconnect';
+  const isMemberPost = segments.length === 2 && segments[0] === 'settings' && MEMBER_POSTS.has(segments[1]);
   if (isAction || isKnowledgeAction || isMemberPost ? request.method !== 'POST' : request.method !== 'GET') {
     request.resume();
     return isAction || isKnowledgeAction || isMemberPost
@@ -105,6 +105,8 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
     return toLogin(isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : `${url.pathname}${url.search}`);
   }
   if (segments.length === 0) return redirect(response, principal.role === 'admin' ? HOME : '/console/me');
-  const ctx = pageContext(options, request, url, principal, session!, secure);
+  // The full name the account wrote on its personal settings, shown with the account at the foot of the navigation.
+  const fullName = (await options.deps.records.principals.fullNames?.([principal.id]).catch(() => null))?.get(principal.id) ?? null;
+  const ctx = pageContext(options, request, url, principal, session!, secure, fullName);
   return handleAuthenticatedConsole(request, response, url, options, ctx, session!, principal, segments, isAction, isKnowledgeAction);
 }

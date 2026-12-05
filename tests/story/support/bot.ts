@@ -709,7 +709,7 @@ export async function saveModelOnConsole(console: ConsoleClient, model: { name: 
 
 /** The administrator's pages that a secret must not be on, by address: read as the administrator. */
 export const ADMIN_PAGES = [
-  '/console/overview', '/console/settings', '/console/settings?tab=hub', '/console/settings?tab=bot', '/console/team', '/console/team?tab=members',
+  '/console/overview', '/console/settings', '/console/settings?tab=secrets', '/console/settings?tab=hub', '/console/settings?tab=bot', '/console/team', '/console/team?tab=members',
   '/console/team?tab=clients', '/console/connections', '/console/workflows', '/console/runs', '/console/records', '/console/health',
 ] as const;
 
@@ -734,8 +734,15 @@ export function disconnectControl(html: string, computer: string, tokenId?: stri
   return formsOf(html).find((form) => says(form) && (form.html.includes(computer) || (tokenId !== undefined && form.html.includes(tokenId)))) ?? null;
 }
 
-/** The member's own page of clients, as the member reads it (its text, with the rows of the table). */
+/** The member's own page of clients, as the member reads it (its text, with the rows of the table): the 我的客户端 tab of the settings. */
 export async function myClients(web: ConsoleClient): Promise<{ html: string; text: string }> {
+  const page = await web.get('/console/settings?tab=clients');
+  assert.equal(page.status, 200, page.body);
+  return { html: page.body, text: pageText(page.body) };
+}
+
+/** The member's own settings, the first tab of the settings page (decision 225), where he binds his chat account by scanning. */
+export async function mySettings(web: ConsoleClient): Promise<{ html: string; text: string }> {
   const page = await web.get('/console/settings');
   assert.equal(page.status, 200, page.body);
   return { html: page.body, text: pageText(page.body) };
@@ -757,7 +764,7 @@ export async function whereItAppears(story: StoryHub, needle: string, options: {
   for (const [path, body] of Object.entries(await readPages(admin))) places['管理员的页面 ' + path] = body;
   for (const member of options.members ?? []) {
     const web = await story.console(member);
-    for (const path of ['/console/overview', '/console/settings', '/console/settings?tab=bot', '/console/team']) places['成员 ' + member.user.name + ' 的页面 ' + path] = (await web.get(path)).body;
+    for (const path of ['/console/overview', '/console/settings', '/console/settings?tab=clients', '/console/settings?tab=bot', '/console/team']) places['成员 ' + member.user.name + ' 的页面 ' + path] = (await web.get(path)).body;
   }
   for (const argv of [['bot', 'test'], ['secret', 'list'], ['user', 'list'], ['token', 'list'], ['resource', 'list'], ['pack', 'list']]) {
     places['命令 circle-hub ' + argv.join(' ')] = (await story.circleHub(argv)).text;

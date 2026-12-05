@@ -17,7 +17,7 @@ import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {
   bindByScan, boundMember, channelCall, channelMessage, conversationOn, discover, enableBot, formsOf, getFile, history, inboundRecords, issuedComputer, mainText,
-  myClients, openChannel, openWecomHub, send, submit,
+  mySettings, openChannel, openWecomHub, send, submit,
 } from './support/bot.ts';
 import { adapterSends, answerBot, botState, channelCallWith, needCapability, openSessionWecomHub, receiptRecords, setApprovalMode, stageFile, wechatAnswers, workflowsOf } from './support/bot-sessions.ts';
 import { lacks } from './support/story-hub.ts';
@@ -103,7 +103,7 @@ test('S19-1 他在 Hub 网页上扫码绑定以后，同一个企业微信账号
 test('S19-2 管理员还没有开通企业微信这个通道：成员的设置页上没有「扫码绑定本人身份」，页面说明要找管理员开通', SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
-  const mine = await myClients(await story.console(member));
+  const mine = await mySettings(await story.console(member));
   assert.ok(!formsOf(mine.html).some((form) => form.action === '/console/identity/bind') && !/扫码绑定本人身份/.test(mine.text), '没开通的时候，设置页上不能有扫码绑定的按钮');
   const page = mainText(mine.html);
   assert.deepEqual(
@@ -138,7 +138,7 @@ test('S19-2 成员自己开通不了：普通成员用自己的令牌运行 circ
     assert.notEqual(run.code, 0, argv.join(' ') + ' 用成员的令牌要被拒绝：' + run.text);
   }
   assert.equal(adapter.token(), null, '通道没有被成员启动');
-  const mine = await myClients(await story.console(member));
+  const mine = await mySettings(await story.console(member));
   assert.ok(!formsOf(mine.html).some((form) => form.action === '/console/identity/bind'), '设置页上仍然没有扫码绑定的按钮');
 });
 

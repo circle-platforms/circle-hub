@@ -119,7 +119,7 @@ export async function principalOfConsoleSession(principals: Principals, token: s
     : principals.authenticate(`Bearer ${token}`);
 }
 
-export function pageContext(options: ConsoleOptions, request: IncomingMessage, url: URL, principal: Principal, session: ConsoleSession, secure: boolean): PageContext {
+export function pageContext(options: ConsoleOptions, request: IncomingMessage, url: URL, principal: Principal, session: ConsoleSession, secure: boolean, fullName: string | null = null): PageContext {
   const notice = request.method === 'GET' && request.headers['circle-hub-refresh'] !== 'live' ? session.notice : undefined;
   if (notice) session.notice = undefined;
   const labelOf = (user: { name: string; deleted_at?: string | null } | null | undefined, id: string) =>
@@ -177,7 +177,7 @@ export function pageContext(options: ConsoleOptions, request: IncomingMessage, u
     origin: mcpOrigin(request, secure),
     ...(options.hub === undefined ? {} : { hub: options.hub }),
     ...(options.rebuildNeeded === undefined ? {} : { rebuildNeeded: options.rebuildNeeded }),
-    chrome: (title, extra = {}) => ({ title, notice, user: { name: principal.name, role: uiLabelOf('permission_role', principal.role), admin: principal.role === 'admin' }, csrf: session.csrf, ...extra }),
+    chrome: (title, extra = {}) => ({ title, notice, user: { name: principal.name, role: uiLabelOf('permission_role', principal.role), admin: principal.role === 'admin', ...(fullName === null ? {} : { fullName }) }, csrf: session.csrf, ...extra }),
     userName,
     userNames,
   };

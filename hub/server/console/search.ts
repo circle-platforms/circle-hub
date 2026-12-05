@@ -1,4 +1,4 @@
-import {technicalCode} from './presentation.ts';
+import {evidence,technicalCode} from './presentation.ts';
 // Search for the console (the interface doc's GET /search?q): matches among the tasks, task packs, knowledge (product
 // lines, their builds and version lines, a tree path in the current roots), records (call-log lines) and, for
 // administrators, members, each with the visibility of its own page. Bounded: the query is at most SEARCH_MAX_QUERY
@@ -33,7 +33,7 @@ export type KnowledgeHit =
   | { kind: 'build'; product: string; build: string; line: string; root: string | null }
   | { kind: 'path'; product: string; line: string; root: string; path: string; name: string };
 export interface RecordHit { at: string; tool: string; tool_label: string; run: string | null; user: string | null; digest: string }
-export interface MemberHit { id: string; name: string; role: string; role_label: string }
+export interface MemberHit { id: string; name: string; full_name?: string; role: string; role_label: string }
 
 export interface SearchResults {
   q: string;
@@ -144,9 +144,13 @@ export async function searchHub(ctx: PageContext, raw: string, options: { skipKn
 
   // Members: administrators only.
   if (ctx.admin) {
-    for (const user of (await ctx.deps.records.principals.list()).filter(user=>!user.deleted_at)) {
-      if (results.members.length < SEARCH_MAX_HITS && matches(needle, user.name, user.id)) {
-        results.members.push({ id: user.id, name: user.name, role: user.role, role_label: uiLabelOf('permission_role', user.role) });
+    const users = (await ctx.deps.records.principals.list()).filter(user=>!user.deleted_at);
+    // A member is found by the full name he wrote on his personal settings too.
+    const fullNames = await ctx.deps.records.principals.fullNames?.(users.map(user => user.id)).catch(() => null) ?? new Map<string, string>();
+    for (const user of users) {
+      const fullName = fullNames.get(user.id);
+      if (results.members.length < SEARCH_MAX_HITS && matches(needle, user.name, fullName, user.id)) {
+        results.members.push({ id: user.id, name: user.name, ...(fullName === undefined ? {} : { full_name: fullName }), role: user.role, role_label: uiLabelOf('permission_role', user.role) });
       }
     }
   }
@@ -184,6 +188,6 @@ ${ctx.deps.knowledge.spaces ? '' : html`${sectionHead('知识库', `${results.kn
 ${card(null, html`${table(['类型', '名称', '所在'], results.knowledge.map(knowledgeRow), '没有匹配的知识')}${partial(results.partial.knowledge, `仅查找了前 ${MAX_LINES} 条产品线或前 ${MAX_ROOTS} 个当前版本，或匹配多于 ${SEARCH_MAX_HITS} 项；可能还有其他匹配。`)}`)}`}
 ${sectionHead('记录', `${results.records.length} 条`)}
 ${card(null, html`${table(['时间', '工具', '任务', ...(ctx.admin ? ['成员'] : [])], results.records.map((hit) => [when(hit.at), hit.tool_label, hit.run === null ? '无' : link(records, '查看任务记录', { run: hit.run }), ...(ctx.admin ? [hit.user ?? '未记录'] : [])]), '没有匹配的记录')}${partial(results.partial.records, `仅查找了最近的 ${CALLS_SCANNED} 条调用记录，或匹配多于 ${SEARCH_MAX_HITS} 条；可能还有其他匹配。`)}`)}
-${ctx.admin ? html`${sectionHead('成员', `${results.members.length} 人`)}${card(null, table(['姓名', '角色', '编号'], results.members.map((hit) => [link(`/console/team/${hit.id}`, hit.name), hit.role_label, technicalCode(hit.id)]), '没有匹配的成员'))}` : ''}`;
+${ctx.admin ? html`${sectionHead('成员', `${results.members.length} 人`)}${card(null, table(['用户名', '姓名', '角色', '编号'], results.members.map((hit) => [link(`/console/team/${hit.id}`, hit.name), hit.full_name === undefined ? '未填写' : evidence(hit.full_name), hit.role_label, technicalCode(hit.id)]), '没有匹配的成员'))}` : ''}`;
   return { status: 200, body: page(chrome, body) };
 }

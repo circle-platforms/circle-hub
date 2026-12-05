@@ -9,6 +9,8 @@ import { cookie, safeNext, SECURE_SESSION_COOKIE, SESSION_COOKIE, type ConsoleSe
 
 const callback = '/console/identity/callback';
 export const ADMIN_SCAN_LOGIN_OFF = '无权限：这个部署没有开启管理员账号的扫码登录。请使用账号和密码登录。';
+/** A refused binding: the person is already signed in, so the login advice of the general refusal does not apply (decision 225). */
+const BIND_REFUSED = '扫码身份不可用。';
 const STATES_PER_PEER = 20;
 const MAX_PENDING_STATES = 1000;
 const STATE_TTL_MS = 300_000;
@@ -91,14 +93,14 @@ export async function handleIdentity(
     const clear = cookie(cookieName, '', callback, 0, secure, true);
     if (issued.session) {
       const bound = options.sessions.peek(issued.session, secure);
-      if (!bound || (session && session.id !== bound.id)) return unavailable();
+      if (!bound || (session && session.id !== bound.id)) return unavailable(403, BIND_REFUSED);
       const actor = await principalOfConsoleSession(deps.records.principals, bound.token);
-      if (!actor || actor.id !== issued.owner) return unavailable();
+      if (!actor || actor.id !== issued.owner) return unavailable(403, BIND_REFUSED);
       try {
         await deps.records.principals.bindExternalIdentity(actor, issuer, subject);
       } catch (error) {
         if (error instanceof ConflictError || error instanceof AccessError) {
-          return unavailable(403);
+          return unavailable(403, BIND_REFUSED);
         }
         options.log(`扫码身份绑定失败（成员 ${actor.id}）：${error instanceof Error ? error.message : String(error)}`);
         return unavailable(503, '服务暂时不可用，请稍后重试');
