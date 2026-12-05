@@ -181,7 +181,7 @@ nav_order: 3
 
 如果执行器定义 JSON 里使用了 `${secret:<大写密钥名>}` 或 `${var:<变量名>}`，先写入：
 
-- **命名密钥（控制台或主机 CLI）**：可在 `/console/settings`「凭据」页签下方的 **设置凭据** 卡片填写（内容仅进密钥库，不进命令参数与页面），或在主机上经标准输入喂入：
+- **命名密钥（控制台或主机 CLI）**：可在「设置」的「凭据」标签（`/console/settings?tab=secrets`）下方的 **设置凭据** 卡片填写（内容仅进密钥库，不进命令参数与页面），或在主机上经标准输入喂入：
   ```bash
   # 密文通过标准输入喂入，不写进命令行参数
   printf '%s\n' '<合成口令>' | ./bin/circle-hub secret set --name <大写密钥名> --reason "register test environment"

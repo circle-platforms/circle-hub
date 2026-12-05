@@ -162,7 +162,7 @@ export function credentialValues(form: Form): Record<string, string> {
 }
 const PACKS = '/console/workflows';
 const RESOURCES = '/console/connections';
-const SECRETS = '/console/settings';
+const SECRETS = '/console/settings?tab=secrets';
 const KNOWLEDGE = '/console/operations/knowledge';
 
 export const ACTIONS: Record<string, Action> = {
@@ -308,7 +308,7 @@ export const ACTIONS: Record<string, Action> = {
     build: (form) => {
       const role = form.get('role') || 'user';
       if (!(PERMISSION_ROLE as readonly string[]).includes(role)) throw new FormError('角色不对');
-      const name = word(form, 'name', '姓名');
+      const name = word(form, 'name', '用户名');
       const connect = form.get('connect') || 'password';
       if (connect !== 'password' && connect !== 'token') throw new FormError('连接方式不对');
       const create = { argv: ['user', 'create', name, flag('role', role)] };
@@ -960,7 +960,7 @@ export async function completeSetup(
 ): Promise<SetupOutcome> {
   if ((await principals.list()).some((user) => user.role === 'admin')) return { ok: false, status: 409, message: '已经有管理员了：请用管理员的用户名和密码登录' };
   const name = form.get('name');
-  if (name === '' || name.startsWith('-') || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, status: 400, message: '请填写管理员姓名' };
+  if (name === '' || name.startsWith('-') || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, status: 400, message: '请填写管理员用户名' };
   const check = await checkSetupCode(dataDir, form.get('code'), now);
   if (check === 'none') return { ok: false, status: 403, message: '没有有效的初始化码：在运行 Hub 的服务器上执行 circle-hub setup-code 生成' };
   if (check === 'expired') return { ok: false, status: 403, message: '初始化码已过期：执行 circle-hub setup-code 重新生成' };

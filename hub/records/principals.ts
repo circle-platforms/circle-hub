@@ -19,6 +19,7 @@ import { newId } from './ids.ts';
 import { hashPassword, initialPassword, matchesPassword, passwordPolicyProblem } from './password.ts';
 import { requestPermissions } from './request-permissions.ts';
 import { createRecordStore } from './store.ts';
+import { FULL_NAME_MAX, fullNameOf } from './full-name.ts';
 import { appendTokenIssuance } from './token-issuance.ts';
 
 const ADMIN: PermissionRole = 'admin';
@@ -509,6 +510,39 @@ export class PgPrincipals implements Principals {
   async externalMember(issuer: string, subject: string): Promise<User | null> {
     const result = await this.#db.query('SELECT u.* FROM external_member_identities e JOIN users u ON u.id=e.owner WHERE e.issuer=$1 AND e.subject=$2 AND NOT u.disabled AND u.deleted_at IS NULL', [issuer, subject]);
     return result.rows.length ? userOf(result.rows[0]) : null;
+  }
+
+  async externalIdentityBindings(owner: string): Promise<{ issuer: string; bound_at: string }[]> {
+    if (!USER_ID.test(owner)) return [];
+    const result = await this.#db.query<{ issuer: string; bound_at: unknown }>(
+      'SELECT issuer, bound_at FROM external_member_identities WHERE owner = $1 ORDER BY bound_at, issuer',
+      [owner],
+    );
+    return result.rows.map((row) => ({ issuer: String(row.issuer), bound_at: iso(row.bound_at) }));
+  }
+
+  async fullNames(ids: readonly string[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(ids)].filter((id) => typeof id === 'string' && USER_ID.test(id));
+    if (wanted.length === 0) return new Map();
+    const result = await this.#db.query<{ id: string; full_name: string }>(
+      'SELECT id, full_name FROM users WHERE id = ANY($1::text[]) AND full_name IS NOT NULL AND deleted_at IS NULL',
+      [wanted],
+    );
+    return new Map(result.rows.map((row) => [String(row.id), String(row.full_name)]));
+  }
+
+  async setFullName(by: Principal, fullName: string | null): Promise<string | null> {
+    // The console checks what was typed with fullNameOf and passes the result; anything else is a caller's mistake.
+    const checked = fullNameOf(fullName ?? '');
+    if (!checked.ok || checked.value !== fullName) {
+      throw new TypeError(`full names are null or 1 to ${FULL_NAME_MAX} characters without control characters or surrounding spaces`);
+    }
+    return this.#db.transaction(async (tx) => {
+      // Only the caller's own row, and only while his account is active (a deleted member's row is a frozen tombstone).
+      const actor = await this.lockActive(by, tx);
+      await this.#db.query('UPDATE users SET full_name = $2, updated_at = $3 WHERE id = $1', [actor.id, checked.value, this.#now().toISOString()], tx);
+      return checked.value;
+    }).finally(retireReadScope);
   }
 
   async findByName(name: string): Promise<User | null> {

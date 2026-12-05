@@ -4,6 +4,7 @@ import { uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { emptyBlock, definitions, html, href, link, page, pageLayout, table, type Html } from './html.ts';
 import { circleEntry, componentEntriesNote, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { card, chip, when } from './ui.ts';
+import { evidence } from './presentation.ts';
 import { mePath } from './routes.ts';
 
 const EMPTY_TEAM = '请管理员把当前账户加入团队';
@@ -77,7 +78,7 @@ function environmentSection(view: MemberCapabilities): Html {
 
 export function renderMemberCapabilities(
   view: MemberCapabilities,
-  options: { viewingOther?: boolean; connect?: Html } = {},
+  options: { viewingOther?: boolean; connect?: Html; fullName?: string } = {},
 ): Html {
   const status = view.member.enabled
     ? chip(uiLabelOf('account_status', 'enabled'), 'pass')
@@ -90,7 +91,7 @@ export function renderMemberCapabilities(
     : html``;
   return html`<div class="ch-stack" data-member-capabilities>
 ${heading}
-${card({ title: '账户' }, definitions([['名字', view.member.name], ['状态', status]]))}
+${card({ title: '账户' }, definitions([['用户名', view.member.name], ['姓名', options.fullName === undefined ? '未填写' : evidence(options.fullName)], ['状态', status]]))}
 ${card({ title: '团队' }, teamsBody)}
 ${card({ title: uiLabelOf('pack_kind', 'workflow') }, table(['名称', '引用', '归属'], packRows(view.workflows), '尚无可用的已分配工作流'))}
 ${card({ title: uiLabelOf('pack_kind', 'skill') }, table(['名称', '引用', '归属'], packRows(view.skills), '尚无可用的通用技能'))}
@@ -113,6 +114,8 @@ export async function memberCapabilitiesPage(ctx: PageContext): Promise<PageResu
     throw error;
   }
   const viewingOther = targetId !== undefined;
+  const memberId = targetId ?? ctx.principal.id;
+  const fullName = (await ctx.deps.records?.principals.fullNames?.([memberId]).catch(() => null))?.get(memberId);
   const title = viewingOther ? `${view.member.name} 能做的事` : '我能做的事';
   return {
     status: 200,
@@ -125,6 +128,7 @@ export async function memberCapabilitiesPage(ctx: PageContext): Promise<PageResu
       pageLayout(renderMemberCapabilities(view, {
         viewingOther,
         connect: viewingOther ? undefined : connectClientSection(ctx),
+        ...(fullName === undefined ? {} : { fullName }),
       }), {
         ...(viewingOther ? { back: link(`/console/team/${targetId}`, '返回成员') } : {}),
       }),

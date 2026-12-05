@@ -270,6 +270,14 @@ Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (v
    rename changes only what is shown and the name login and `--as` take. Migration 25 and `RUNTIME_GRANTS` give the
    runtime role `UPDATE (name)` on `users`. The first administrator's default name, `DEFAULT_ADMIN_NAME` (`admin`), is
    exported from `api.ts` for the installer, `init-admin`, `user create` and the console's setup page.
+   Full names (decision 225): migration 8 `member_full_name` adds the nullable `users.full_name` (1 to 100 characters, a
+   column check), and `RUNTIME_GRANTS` lets the runtime role update that column. `setFullName(by, value)` writes only the
+   caller's own row, under `lockActive`, so a disabled or deleted account cannot; `fullNameOf` (pure, `full-name.ts`) trims
+   the value, takes an empty one as clearing it and refuses a control character or more than 100 characters. `fullNames(ids)`
+   reads the full names of live accounts in one query, and `externalIdentityBindings(owner)` the issuers and bind times of
+   an account's external identities. A full name changes no login, permission or record, so no `user_history` snapshot is
+   appended, and `userOf`, `User` and `Principal` do not carry it. A deleted member's tombstone keeps it, frozen like every
+   column (`member-deletion-integrity.test.ts` probes it), and the configuration snapshot's strict `users` shape includes it.
 9. **Tokens** are 32 random bytes in base64url (43 characters), shown once; only the SHA-256 is stored. `authenticate`
    accepts `Bearer <token>` (scheme case-insensitive) and refreshes `last_used_at` at most once a minute. A user may issue and
    revoke their own tokens; revoking someone else's token looks exactly like revoking an absent one (`false`).

@@ -1,6 +1,7 @@
 export { exportConfigurationSnapshot, validateConfigurationSnapshot, restoreConfigurationSnapshot } from './configuration-snapshot.ts';
 export type { ConfigurationSnapshot, ConfigurationClosure, ConfigurationObject, ConfigurationPackage, ConfigurationAuthentication } from './configuration-snapshot-types.ts';
 import type { SecretCipherIdentity } from '../../contracts/src/variables.ts';
+export { FULL_NAME_MAX, fullNameOf, type FullNameCheck } from './full-name.ts';
 export { diagnoseRecordsSchema, currentRecordMigrations, type RecordsSchemaCompatibility, type RecordMigrationReceipt } from './schema-compatibility.ts';
 export { PgTeams, type ShareTeamMatch, type Team, type TeamRow, type TeamMember, type TeamAssignments, type TeamDeletion, type Teams } from './teams.ts';
 export { canUseEnvironment } from './environment-permissions.ts';
@@ -150,6 +151,15 @@ export interface Principals {
   externalIdentities(owner: string): Promise<readonly string[]>;
   externalSubject(owner: string, issuer: string): Promise<string | null>;
   externalMember(issuer: string, subject: string): Promise<User | null>;
+  /** The external identities bound to this account, with when each was bound, oldest first. */
+  externalIdentityBindings?(owner: string): Promise<{ issuer: string; bound_at: string }[]>;
+  /**
+   * The full names (姓名) of these accounts that have one, in one read; a deleted member's is left out. A full name is what the
+   * member wrote on the console's personal settings: shown next to the user name, never used to sign in or to name him in records.
+   */
+  fullNames?(ids: readonly string[]): Promise<Map<string, string>>;
+  /** The caller writes (or clears, with null) his own full name, as fullNameOf returned it; returns what is stored now. */
+  setFullName?(by: Principal, fullName: string | null): Promise<string | null>;
   /** Creates the first admin and its token. Refused (ConflictError) once any admin exists. */
   bootstrapAdmin(name: string, credential?: { password: string; mustChange: boolean }): Promise<{ user: User; token: IssuedToken }>;
   createUser(by: Principal, name: string, role?: PermissionRole, credential?: { password: string; mustChange: boolean }): Promise<User>;

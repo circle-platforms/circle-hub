@@ -21,9 +21,13 @@
 - 字体仅为系统字体与共享组件中 `Circle CJK` 的本地字形，中文调整为 92%，不合成粗体；旧布局中已有字重一并归到 400/500/600。表格数字与时间用等宽字体，统计大数字保留正文字体。轨道标志使用 `ch-hubmark` 和共享品牌设定；favicon 的原始字节未变。
 - 模型词表值仍从生成的 `ui` 标签读取；静态文字留在控制台代码中，遵守共享规范。第六块才修改模型并生成合约，由 Claude 安排与同步分支的合并顺序；不增加静态文案登记表。
 
+## 设置页的标签（决定 225）
+
+- 「设置」的第一个标签是「个人设置」，管理员和成员都有：用户名、姓名（本人填写，`POST /console/settings/full-name`）、角色和所属团队，以及企业微信的绑定状态（已绑定时显示绑定时间并可本人解除，`POST /console/settings/identity-unbind`；没绑定而扫码登录应用已配置时显示「扫码绑定本人身份」）。其后管理员是凭据（`?tab=secrets`）、Hub 状态、机器人、外观，成员是我的客户端（`?tab=clients`）、Hub 状态、外观。`?secret=` 打开凭据详情，`?disconnect=` 打开我的客户端。姓名读不到时不给输入框，免得保存空值把它清掉。
+
 ## 总览与任务页面查询边界
 
-- 总览与任务页优先调用 `getRunStatisticsBatch`、`listWaitingRequestsForRuns`、`hasRoot` 与 `callLog.latestAtByRun`，以 O(1) 批量查询替代逐运行读取和全表请求扫描；`ctx.userName` / `ctx.userNames` 使用 `readScopeValue` 在单次读取作用域内合并并发姓名查表，并在 `spaceLayout` 的全局/`packs`/`memory` 视图跳过未渲染的产品权限读取。
+- 总览与任务页优先调用 `getRunStatisticsBatch`、`listWaitingRequestsForRuns`、`hasRoot` 与 `callLog.latestAtByRun`，以 O(1) 批量查询替代逐运行读取和全表请求扫描；`ctx.userName` / `ctx.userNames` 使用 `readScopeValue` 在单次读取作用域内合并并发用户名查表，并在 `spaceLayout` 的全局/`packs`/`memory` 视图跳过未渲染的产品权限读取。
 - 所有宽度使用相同DOM/键盘顺序，先最近任务与待处理列表，再统计。优先有未回应请求或尚未完成/不可读结果的任务，最多8个，并始终保留完整任务入口；不把列表顺序当当前账号能执行的许可。零/未知/结果暂不可用继续独立，分母为0仍是破折号而非成功率0或100。
 ## 独立编辑前景（#208/#213，所有者选择B5 A）
 

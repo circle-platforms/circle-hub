@@ -93,7 +93,7 @@ describe('a run that reads a business system while a masking rule is in force', 
     const { manifest } = await read(MASKED);
     const original = (await artifactsOf(manifest)).find((row) => row.body.masking !== undefined)!;
     const admin = await openConsole(bed.hub, bed.hub.admin.token);
-    const settings = await admin.get('/console/settings');
+    const settings = await admin.get('/console/settings?tab=secrets');
     assert.equal(settings.status, 200);
     assert.match(settings.body, /<td>device-password<\/td><td>\[密码已遮盖 \*\*\*\*\*\]<\/td>/);
     assert.ok(!settings.body.includes(VALUE));
