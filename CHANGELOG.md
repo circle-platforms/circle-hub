@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+## 0.5.5 - 2026-12-06
+
 - The console's settings open on a personal settings tab for every account (decision 225). The account writes its full name there, shown next to the user name in the navigation, on the team pages, on the member capabilities page and in the administrator's search, and binds or unbinds its WeCom account by scanning. Migration 8 adds `users.full_name`. An administrator's credentials moved to `/console/settings?tab=secrets` and a member's clients to `/console/settings?tab=clients`.
 - In the standalone failure analysis skill 1.0.3 and case-compile 3.30.15, a device quote must keep any carriage return separating two pieces of output. For example, a terminal recording of `progress 10%` followed by a carriage return and `progress 100%` no longer matches the two messages glued together. A normal CRLF still matches the LF spelling. The original evidence bytes and their digests are preserved.
 
