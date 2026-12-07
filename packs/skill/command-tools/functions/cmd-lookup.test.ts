@@ -235,3 +235,24 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   assert.equal(partial.evidence_status, 'partial_search');
   assert.ok(partial.disclosure_rule?.includes('仅检索了部分资料'), partial.disclosure_rule);
 });
+
+test('a command whose declared level is not a configuration level is answered with no inverse to write', () => {
+  const root = fixture.root;
+  const def = (word: string, level: string, id: string) => ({ entry: id.repeat(64), kind: 'definition', statement: word + ' <arg1:string>', reference: `tree:${root}/commands/${word}@${id.repeat(64)}`, data: { words: [word], signatures: [{ id: '1', params: [{ name: 'arg1', type: 'string' }], reference: `src:${SOURCE_CLI}/xml@1/x/${word}/arguments`, access: { name: level, declaration: `src:${SOURCE_CLI}/xml@1/x/${word}`, grammar: 'famx-command-tree@2' } }] } });
+  const tree = lockedTree([
+    { schema: 'run-knowledge@1', run: fixture.run, root, nodes: 4, entries: 2 },
+    { path: '/', reference: `tree:${root}/`, name: '', children: [{ name: 'commands', path: '/commands' }], entries: [] },
+    { path: '/commands', reference: `tree:${root}/commands`, name: 'commands', children: [{ name: 'fetch', path: '/commands/fetch' }, { name: 'pool', path: '/commands/pool' }], entries: [] },
+    { path: '/commands/fetch', reference: `tree:${root}/commands/fetch`, name: 'fetch', children: [], entries: [def('fetch', 'DEMO_LEVEL_ENABLE', '3')] },
+    { path: '/commands/pool', reference: `tree:${root}/commands/pool`, name: 'pool', children: [], entries: [def('pool', 'DEMO_LEVEL_CONFIG', '4')] },
+  ], { run: fixture.run, root });
+  assert.notEqual(typeof tree, 'string');
+  const unlevelled = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
+  const at = (policy: unknown): LookupSource => ({ tree: tree as LookupSource['tree'], run: { run: fixture.run, root, command_policy: policy } });
+  const [fetched, pooled] = verifyCommands(at({ ...unlevelled, configuration_access: ['DEMO_LEVEL_CONFIG'] }), ['fetch "http://192.0.2.10/a.txt"', 'pool "p1"']);
+  assert.equal(fetched!.undo.kind, 'none_needed');
+  assert.equal(fetched!.read_only, false);
+  assert.deepEqual(fetched!.undo.candidates, []);
+  assert.equal(pooled!.undo.kind, 'inverse_rule', 'a configuration level still owes its inverse');
+  assert.equal(verifyCommands(at(unlevelled), ['fetch "x"'])[0]!.undo.kind, 'inverse_rule', 'without configuration_access the level does not matter');
+});

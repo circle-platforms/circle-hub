@@ -53,6 +53,7 @@
 
 ## 历史
 
+- 2026-12-07 产品包 `product@1` 的 `command_policy`（`command-policy@1`）加可选字段 `configuration_access`：写配置的命令级别（锁定命令树签名的 `access.name`），签名声明了别的级别的命令不要求逆操作（决定 226）。不声明这个字段的产品包行为不变。`command-tools` 1.1.6、`case-compile` 3.30.16、`recompose` 1.3.9、`recompose-authority` 与 `recompose-adjudication` 1.1.25、`famx` 1.7.53。命令规则随知识根冻结，发布新的产品包后要重新生成该版本线的根才生效。带这个字段的产品包要装在含这次合约改动的 Hub 上，旧 Hub 拒收；用它生成的知识根要由 `case-compile` 3.30.16 或更新的版本读。不加记录种类、协议码、词表轴、MCP 工具或数据库迁移，通用模型版本不变。
 - 2026-12-06 发布 Hub v0.5.5，包括控制台的个人设置（决定 225，见下一条），以及 `failure-attribution` 1.0.3 和 `case-compile` 3.30.15 对设备引文中单独回车的核对（见 2026-12-05 一条）。六个通用 MCP 工具的名称和通用模型第 100 版沿用 0.5.4。从 0.5.4 升级会应用数据库迁移 8，之后要回到 0.5.4 只能用升级前的备份还原。
 - 2026-12-06 控制台「设置」的第一个标签是「个人设置」（决定 225）：账户自己填写姓名，自己扫码绑定或解除企业微信。数据库迁移 8（`member_full_name`）给 `users` 加可空列 `full_name`，运行角色可以更新这一列。从 0.5.4 升级时，Hub 启动会应用这次迁移；升级以后要回到 0.5.4，只能用升级前的备份还原。成员提交的两个新表单是 `POST /console/settings/full-name` 和 `POST /console/settings/identity-unbind`。管理员的凭据移到 `/console/settings?tab=secrets`，成员的客户端移到 `/console/settings?tab=clients`。没有新的记录种类、协议码、词表轴或 MCP 工具，通用模型版本不变。
 - 2026-12-05 独立技能 `failure-attribution` 1.0.3 与内嵌该模块的 `case-compile` 3.30.15 支持核对网关 0.4.8 原样保留的设备引文。CRLF 仍可按 LF 引用，单独的回车保留在引文中，拼接它两侧的文字会被拒绝。Hub 0.5.4 可独立发布这两个包。

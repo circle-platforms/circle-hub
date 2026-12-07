@@ -4,13 +4,28 @@ export interface Confirmation {command_prefix:string;prompt:string;answer:string
 export interface PolicyCommand {prefix:string;with_parameter?:number}
 export interface PersistenceChannel {id:string;commands:PolicyCommand[];source:string}
 export interface ForbiddenCombination {id:string;side_a:PolicyCommand[];side_b:PolicyCommand[];source:string}
-export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[]}
+export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[]}
 export function pathSegments(path:unknown):string[]|null {
  if(typeof path!=='string'||!path.startsWith('/'))return null;
  const parts=path.slice(1).split('/');if(parts[0]!=='commands'||parts.some(part=>!part||part==='.'||part==='..'||/[\u0000-\u0020]/.test(part)))return null;
  try{parts.forEach(part=>decodeURIComponent(part));}catch{return null;}return parts;
 }
 export function within(path:string,prefix:string):boolean {const a=pathSegments(path),b=pathSegments(prefix);return !!a&&!!b&&a.length>=b.length&&b.every((part,index)=>a[index]===part);}
+/** The access level the locked catalog declares for one signature (its access.name), read across every catalog signature published
+ * under that reference (a union argument type publishes several); null when none states one or they disagree. */
+export function signatureAccess(signatures:readonly unknown[],reference:string):string|null {
+ const names=new Set(signatures.filter(isRecord).filter(signature=>signature.reference===reference).map(signature=>isRecord(signature.access)&&typeof signature.access.name==='string'?signature.access.name:null));
+ if(names.size!==1)return null;
+ const [name]=[...names];return name;
+}
+/** Whether a command writes configuration and so owes a declared inverse or a runner cleanup. A command under a read_only prefix never
+ * does. Where the product declares configuration_access, a command whose signature declares another access level does not either: it
+ * acts on the device without leaving configuration behind. A level the catalog does not state counts as writing. */
+export function writesConfiguration(policy:CommandPolicy,path:string,access:string|null):boolean {
+ if(policy.read_only.some(prefix=>within(path,prefix)))return false;
+ if(!policy.configuration_access||access===null)return true;
+ return policy.configuration_access.includes(access);
+}
 const wordsOf=(prefix:string)=>pathSegments(prefix)!.slice(1).map(decodeURIComponent);
 export function inverseLine(policy:CommandPolicy,line:string):string|null {
  const tokens=commandTokens(line);if(!tokens)return null;
@@ -44,7 +59,7 @@ export function inverseLines(policy:CommandPolicy|null,lines:readonly string[]):
 }
 const declaredCommands=(list:unknown)=>Array.isArray(list)&&list.length>=1&&list.length<=64&&list.every(row=>isRecord(row)&&Object.keys(row).every(name=>name==='prefix'||name==='with_parameter')&&!!pathSegments(row.prefix)&&(row.with_parameter===undefined||Number.isSafeInteger(row.with_parameter)&&Number(row.with_parameter)>=0&&Number(row.with_parameter)<=255));
 export function readCommandPolicy(value:unknown):CommandPolicy|null {
- if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
+ if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
  for(const rule of value.inverse_rules)if(!isRecord(rule)||Object.keys(rule).some(key=>!['source_prefix','inverse_prefix','leading_parameters'].includes(key))||!pathSegments(rule.source_prefix)||!pathSegments(rule.inverse_prefix)||rule.leading_parameters!==undefined&&(!Number.isSafeInteger(rule.leading_parameters)||Number(rule.leading_parameters)<0||Number(rule.leading_parameters)>128))return null;
  if(value.inverse_alternatives!==undefined){
   if(!Array.isArray(value.inverse_alternatives)||value.inverse_alternatives.length>64)return null;
@@ -62,6 +77,10 @@ export function readCommandPolicy(value:unknown):CommandPolicy|null {
    if(typeof row.prompt!=='string'||!/^\S(?:.*\S)?$/.test(row.prompt)||row.prompt.length>64||typeof row.answer!=='string'||!/^\S+$/.test(row.answer)||row.answer.length>16)return null;
    prefixes.add(String(row.command_prefix));
   }
+ }
+ if(value.configuration_access!==undefined){
+  const levels=value.configuration_access;
+  if(!Array.isArray(levels)||levels.length<1||levels.length>16||levels.some(level=>typeof level!=='string'||!/^\S{1,64}$/.test(level))||new Set(levels).size!==levels.length)return null;
  }
  for(const key of ['persistence_channels','forbidden_combinations']as const){
   const rows=value[key];if(rows===undefined)continue;

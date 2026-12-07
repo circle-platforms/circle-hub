@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "famx",
-  "version": "1.7.52",
+  "version": "1.7.53",
   "kind": "product",
   "title": "FAMX / FAMY（产品包）",
   "description": "FAMX 与 FAMY 是同一个产品的两个名字：构建站同步（两族名字、每个版本线）、敏捷平台用例文档的清单、选构建规则、命令目录与命令树、手册的知识生产器（用例、缺陷、规格按 10-24 修订由 Circle 喂入，不再整批生产）",
@@ -243,8 +243,8 @@
     },
     {
       "path": "product.json",
-      "sha256": "a46672a43dff270b219a355b5308d6d9a41c4d42f800384a8d4c57de5550a580",
-      "size": 15161
+      "sha256": "9fb805190c8313c02f6051e8f1ca062150a3146ee5aba30fff2e047bc6a73907",
+      "size": 15208
     },
     {
       "path": "tables/bed-surface.json",

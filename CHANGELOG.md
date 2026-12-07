@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- A command owes an inverse only when it writes configuration (decision 226). A product's `command_policy` may name, in the new optional field `configuration_access`, the access levels of the locked command tree whose commands write configuration. A command whose signature declares another level, such as a debug command that sends a network request, then owes no declared inverse and no runner cleanup; a signature without a level, and every command of a product that does not declare the field, owe one as before (`command-tools` 1.1.6, `case-compile` 3.30.16, `recompose` 1.3.9, `recompose-authority` and `recompose-adjudication` 1.1.25, `famx` 1.7.53). On 2026-12-05 a member's real compile skipped every case of a mind map built on such a command, because the inverse the product rule derives for it is not in the command tree. The policy is frozen with the knowledge root, so a product line takes the rule once its roots are produced again with the new product pack. A product pack with the field needs a Hub with this contract change, which an older Hub refuses; a root produced with it is read by `case-compile` 3.30.16 or later.
+
 ## 0.5.5 - 2026-12-06
 
 - The console's settings open on a personal settings tab for every account (decision 225). The account writes its full name there, shown next to the user name in the navigation, on the team pages, on the member capabilities page and in the administrator's search, and binds or unbinds its WeCom account by scanning. Migration 8 adds `users.full_name`. An administrator's credentials moved to `/console/settings?tab=secrets` and a member's clients to `/console/settings?tab=clients`.

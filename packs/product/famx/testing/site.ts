@@ -18,8 +18,8 @@ const XML = 'application/xml';
 const arg = (help: string, type: string, limit: string, optional = false, extra = ''): string =>
   `<arg name="" type="${type}" help_string="${help}" length="" limit="${limit}" optional="${optional ? 'YES' : 'NO'}" default_value=""${extra}></arg>`;
 
-const item = (name: string, func: string, args: string[]): string =>
-  `<item name="${name}" lock = "DEMO_LOCK_NONE" user_level="DEMO_LEVEL_CONFIG" func="${func}" help_string="${name} (synthetic)"><arguments>\n${args.join('\n')}\n</arguments><results></results></item>`;
+const item = (name: string, func: string, args: string[], level = 'DEMO_LEVEL_CONFIG'): string =>
+  `<item name="${name}" lock = "DEMO_LOCK_NONE" user_level="${level}" func="${func}" help_string="${name} (synthetic)"><arguments>\n${args.join('\n')}\n</arguments><results></results></item>`;
 
 /** The command tree of the released build (ISO-8859-1 XML in the shape of the real command_tree files). */
 export function widgetTree(): string {
@@ -31,6 +31,8 @@ export function widgetTree(): string {
     item('retries', 'demo_health_retries', [arg('Pool name', 'STRING', '[1 - 32]'), arg('Retries before a member is down', 'U32', '[1 - 10]')]),
     item('probe', 'demo_health_probe', [arg('Pool name', 'STRING', '[1 - 32]'), arg('Probe type', 'STRING', '{http|tcp}')]),
     '</menu>',
+    // A request the gateway sends on the operator's behalf: it leaves no configuration, and the product declares it a level of its own.
+    item('fetch', 'demo_fetch', [arg('Request parameters', 'STRING', '[1 - 256]')], 'DEMO_LEVEL_ENABLE'),
     '</menu>',
     '<menu name="relay" help_string="Relay (synthetic)" user_level="DEMO_LEVEL_CONFIG">',
     '<menu name="endpoint" help_string="Endpoints" user_level="DEMO_LEVEL_CONFIG">',

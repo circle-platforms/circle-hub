@@ -5,9 +5,11 @@ import {
   type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringPolicy, type LoweringProfile,
   type PlanLoweringContext, type PlanLoweringProblem, type PlanReviewFlag,
 } from './generated/skills/command-tools/plan-lowering/index.ts';
-import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
+import { commandDefinitions } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { lockedTree, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
+import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
 import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { fetchLate } from './refresh-late.ts';
@@ -58,6 +60,21 @@ function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Rec
   return contract.ok && manifest.ok && profile?.ok ? { group, rawContract, contract: contract.contract, beds: manifest.beds, profile: profile.profile } : null;
 }
 
+/** Whether a device line writes configuration, when the product declares its configuration access levels: the line is parsed against the
+ * locked catalog and its signature's declared level decides. A line the catalog cannot place counts as writing. */
+export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): ((line: string) => boolean) | undefined {
+  if (!policy?.configuration_access || !catalog) return undefined;
+  return (line) => {
+    const selected = selectedCatalog(catalog, { base: '/commands', lines: [line] });
+    if (!('entries' in selected)) return true;
+    const definitions = commandDefinitions({ root: catalog.root, entries: selected.entries });
+    const identity = commandIdentity(compileGrammar(definitions), line);
+    if (!identity) return true;
+    const signatures = definitions.filter((definition) => definition.path === identity.path).flatMap((definition) => definition.signatures);
+    return writesConfiguration(policy, identity.path, signatureAccess(signatures, String(identity.signature)));
+  };
+}
+
 export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; problems: PlanLoweringProblem[] } {
   const { run, item, catalog, late, objects } = params, g = resolveGroupInputs(run, objects);
   if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: '缺少唯一的 case-compile 组或冻结合约/清单/配置，无法下沉计划 IR' }] };
@@ -71,6 +88,7 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
   }));
   const expectedSlots = isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots.filter(isRecord).map((s) => String(s.slot_id ?? '')).filter(Boolean) : undefined;
   const caseId = isRecord(rec) && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' ? rec.test_case_identifier.id : '';
+  const configures = configuringLine(readCommandPolicy(run.command_policy), catalog);
   return {
     problems: [],
     ctx: {
@@ -81,6 +99,7 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
       knowledgeTexts: collectKnowledgeTexts(run, catalog), atoms,
       ...(recomp && typeof recomp.receipt === 'string' ? { recomposition: { receipt: recomp.receipt, ...(recomp.late === true && typeof recomp.record_sha256 === 'string' ? { record_sha256: recomp.record_sha256 } : {}), case_id: caseId, expected_slots: expectedSlots } } : {}),
       policy: readCommandPolicy(run.command_policy) as LoweringPolicy | null, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
+      ...(configures ? { configures } : {}),
     },
   };
 }

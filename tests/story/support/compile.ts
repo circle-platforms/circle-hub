@@ -107,6 +107,8 @@ export const GOOD_EXPECTED = '合成健康检查生效';
 export const UNKNOWN_COMMAND = 'widget health nosuch pool-a 60';
 /** A command whose second parameter is outside the range [1 - 60] its command tree declares. */
 export const OUT_OF_RANGE = 'widget health interval pool-a 61';
+/** A command of a level the product does not declare as configuration: it sends a request and leaves no configuration behind. */
+export const REQUEST_STEP = 'widget fetch "-X GET http://192.0.2.20/a.txt"';
 
 let serial = 0;
 /** Fresh case numbers (autoids), never shared between two calls: 18 digits as the pack's configured shape wants. */
@@ -320,6 +322,8 @@ export interface PlanChoice {
   step?: string;
   /** Skip the case: the plan declares it cannot be compiled, and says what is missing. */
   skip?: { missing: string; reason?: string };
+  /** false: the plan writes no cleanup step (default: it undoes its step with the same command behind a "no"). */
+  cleanup?: false;
 }
 
 export interface HandInOptions {
@@ -695,7 +699,7 @@ async function buildBed(): Promise<CompileBed> {
       const step = choice?.step ?? spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
-      data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
       return { text: '合成计划', quotes: [data.expects[0].quote], data };

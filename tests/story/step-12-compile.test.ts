@@ -20,7 +20,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import {
-  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, REQUEST_STEP, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -245,6 +245,24 @@ test('S12-4 有轮数上限：一直改不对，到了上限这一条被标成�
   assert.equal(other.partition, 'accepted', '其余的照常进行');
   assert.equal(other.requirements.find((one) => one.requirement === 'commands_known')?.status, 'satisfied');
   assert.equal(last.errors.find((one) => one.item === compile.items.get(a))?.rounds_left, 0, '提示里剩下的次数是 0');
+});
+
+// ================================================================ S12-4 续: a command that leaves no configuration (decision 226)
+test('S12-4 续 不留下配置的命令（级别不在产品声明的配置级别里）不写清理也被接受；配置级别的命令不写清理仍是错误', T, async () => {
+  const [a, b] = autoids(2);
+  const booked = await bed.book();
+  try {
+    // The author of the first case wrote the request itself; both plans leave out any cleanup.
+    const cases = standardCases([a, b]).map((spec, index) => (index === 0 ? { ...spec, step: REQUEST_STEP } : spec));
+    const compile = await bed.startCompile({ cases, booking: booked.run });
+    const answer = await bed.handIn(compile, { [a]: { cleanup: false }, [b]: { cleanup: false } });
+    const request = placed(answer, compile.items.get(a)!)!;
+    assert.equal(request.requirements.find((one) => one.requirement === 'commands_known')?.status, 'satisfied', '发请求的命令不要求逆操作：' + JSON.stringify(layersOf(request, 'commands_known')) + said(answer).slice(0, 600));
+    const configured = placed(answer, compile.items.get(b)!)!;
+    assert.equal(configured.requirements.find((one) => one.requirement === 'commands_known')?.status, 'unsatisfied', '配置命令没写清理：' + JSON.stringify(layersOf(configured, 'commands_known')));
+  } finally {
+    await bed.release(booked.run);
+  }
 });
 
 // ================================================================ the compile that only partly passes (S12-5, 6, 7, 16, 18, 20, 21, 22)
