@@ -2,13 +2,12 @@ import { evidence, tooltip, field, facts, technicalCode, technical } from './pre
 import { X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BOT_MODEL_PROTOCOL, BOT_SECRET_SLOT, labelOf, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
+import { BOT_MODEL_PROTOCOL, BOT_SECRET_SLOT, labelOf, uiLabelOf, type ChannelConnectionState } from '../../../contracts/generated/vocabulary.ts';
 import { BotSecretChangeAudit } from '../../../contracts/src/resources.ts';
 import { MANIFEST_FILE, layoutAt, listBackups } from '../../platform/api.ts';
 import { FULL_NAME_MAX, maskPlaceholder, type Team, type Teams } from '../../records/api.ts';
 import type { CommandRun } from '../command-bridge.ts';
-import { bindingState, inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, readIdentity, type BotProfile } from '../personal-bot.ts';
-import { localMinute } from './format.ts';
+import { bindingState, channelStatus, hostProviders, inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, readIdentity, type BotProfile, type ModelProvider } from '../personal-bot.ts';
 import { commands } from './commands.ts';
 import { connectedClients, clientLabel, disconnectRef } from './circles.ts';
 import { CLIENT_COLUMNS, clientRow } from './connections.ts';
@@ -272,9 +271,8 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
   // added or removed no longer reaches him (decision 226). With neither way open, any binding of his is shown.
   const current = bindings === null || ways === null ? null : bindings.filter((binding) => ways.issuer === null || binding.issuer === ways.issuer);
   const latest = current?.at(-1);
-  const pending = ways?.code ? ctx.bindCodes?.pending(ctx.principal.id) ?? null : null;
   const unbound = ways !== null && (ways.code || ways.scan)
-    ? html`<div class="ch-stack">${pending === null ? '' : html`${kv([['绑定码', code(pending.code)], ['有效至', localMinute(pending.expires.toISOString())]])}<p class="ch-meta">在企业微信里把绑定码发给机器人。</p>`}<div class="ch-actions">${ways.code ? html`<form method="post" action="/console/settings/identity-code"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">获取绑定码</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div></div>`
+    ? html`<div class="ch-stack">${ways.code ? html`<p class="ch-meta">在企业微信里给机器人发一句话，它会回你一个绑定码。</p><form method="post" action="/console/settings/identity-code" class="ch-actions" data-bind-code-form><input type="hidden" name="csrf" value="${csrf}"><input name="code" aria-label="绑定码" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required><button class="ch-btn ch-btn--primary" type="submit">绑定</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div>`
     : null;
   const wecomBox = current === null
     ? box({ title: '企业微信' }, errorLine('绑定状态暂不可读'))
@@ -303,33 +301,37 @@ async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Pr
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '控制台在这个浏览器里的显示方式' }), pageLayout(body, { inspector: null })) };
 }
 
+/** The form typed by hand: only when the bot host gives no list of services (decision 227). The name is the model's. */
 function botModelForm(profile: BotProfile | null, csrf: string): Html {
   const id = 'bot';
   const fields = html`<div data-fields>
-    ${field('机器人名称', html`<input id="${id}-name" name="name" required maxlength="256" value="${profile?.name ?? ''}">`)}
     ${field('接口协议', html`<select id="${id}-protocol" name="protocol">${BOT_MODEL_PROTOCOL.map((p) => html`<option value="${p}"${profile?.protocol === p ? html` selected` : ''}>${uiLabelOf('bot_model_protocol', p)}</option>`)}</select>`)}
-    ${field('模型服务地址', html`<input id="${id}-endpoint" name="endpoint" type="url" required spellcheck="false" value="${profile?.endpoint ?? ''}">`, '填写模型服务的 HTTPS 接口地址；仅本机调试时可使用回环 HTTP 地址。')}
-    ${field('模型标识', html`<input id="${id}-model" name="model" required spellcheck="false" value="${profile?.model ?? ''}">`)}
-    ${field('模型系列标识（选填）', html`<input id="${id}-family" name="family" maxlength="256" spellcheck="false" value="${profile?.family ?? ''}">`, '仅当需要按模型系列标识区分能力策略时填写，留空则按默认模型处理。')}
-    ${field('模型密钥', html`<input id="${id}-key" name="value" type="password" autocomplete="new-password" required>`, '从模型服务商控制台获取；保存时加密写入密钥库，页面不回显旧密钥。')}
+    ${field('服务地址', html`<input id="${id}-endpoint" name="endpoint" type="url" required spellcheck="false" value="${profile?.endpoint ?? ''}">`, '服务商文档里的 Base URL，以 https:// 开头。')}
+    ${field('模型', html`<input id="${id}-model" name="model" required spellcheck="false" value="${profile?.model ?? ''}">`)}
+    ${field('密钥', html`<input id="${id}-key" name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
   </div>`;
-  return actionForm('bot-set', csrf, fields, profile ? '保存并轮换密钥' : '保存配置', { primary: true });
+  return actionForm('bot-set', csrf, fields, '保存', { primary: true });
 }
 
-function defaultChannelHubUrl(ctx: PageContext): string {
-  const origin = originOf(ctx);
-  try {
-    const parsed = new URL(origin);
-    if (
-      parsed.protocol === 'https:' ||
-      ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)
-    ) {
-      return origin;
-    }
-  } catch {
-    // Fall back to loopback HTTP URL when origin is unavailable or non-loopback HTTP.
-  }
-  return `http://127.0.0.1:${ctx.deps.config.port}`;
+/** The first step of the model form, as Circle's login asks it (decision 227): a service from the host's list and a key. */
+function botProviderForm(providers: readonly ModelProvider[], csrf: string): Html {
+  const fields = html`<div data-fields>
+    ${field('服务商', html`<select name="provider" required><option value="">请选择</option>${providers.map((p) => html`<option value="${p.id}">${p.id === 'custom' ? '自定义' : p.name}</option>`)}</select>`)}
+    ${field('服务地址（选「自定义」时填写）', html`<input name="base_url" type="url" spellcheck="false">`)}
+    ${field('密钥', html`<input name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
+  </div>`;
+  return actionForm('bot-models', csrf, fields, '列出模型', { primary: true });
+}
+
+/** The host's list of services, read once in a while: it is Circle's own table and does not change while the host runs. */
+const PROVIDERS_KEPT_MS = 10 * 60_000;
+const providerCache = new Map<string, { at: number; list: ModelProvider[] }>();
+async function providersOf(dataDir: string): Promise<ModelProvider[] | null> {
+  const kept = providerCache.get(dataDir);
+  if (kept !== undefined && Date.now() - kept.at < PROVIDERS_KEPT_MS) return kept.list;
+  const list = await hostProviders(dataDir);
+  if (list !== null && list.length > 0) providerCache.set(dataDir, { at: Date.now(), list });
+  return list !== null && list.length > 0 ? list : null;
 }
 
 async function recentBotSecretChanges(ctx: PageContext): Promise<Array<{ slot: typeof BOT_SECRET_SLOT[number]; action: Parameters<typeof labelOf<'bot_secret_action'>>[1]; by: string; at: string }>> {
@@ -374,11 +376,15 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     [html`通道连接 ${code('channel.sock')}`, socketChip(channelConnected)],
   ], { wide: true }));
 
+  const providers = runtimeDir.ok && hostConnected ? await providersOf(ctx.deps.config.dataDir) : null;
+  const currentModel = profile
+    ? html`${kv([['模型', code(profile.model)], ['服务地址', code(profile.endpoint)], ['接口协议', uiLabelOf('bot_model_protocol', profile.protocol)]])}<div class="ch-actions">${actionForm('bot-test', csrf, '', '测试连接', { primary: false })}${actionForm('bot-disable', csrf, '', '停用', { primary: false })}</div>`
+    : '';
   const modelCard = box({
     title: '机器人模型',
-    hint: '配置对话接口地址、协议与密钥，供客户端发起对话与上传附件；密钥只写不回显。',
+    hint: '机器人回答问题用的大模型；密钥只写不回显。',
     tail: chip(profile ? '已配置' : '未配置', profile ? 'pass' : 'unchecked'),
-  }, html`<p class="ch-meta">请从模型服务提供方获取接口协议、服务地址、模型标识和访问密钥。</p>${botModelForm(profile, csrf)}${profile ? html`<div class="ch-actions">${actionForm('bot-test', csrf, '', '测试连接', { primary: false })}${actionForm('bot-disable', csrf, '', '停用', { primary: false })}</div>` : ''}`);
+  }, html`<div class="ch-stack">${currentModel}${providers !== null ? botProviderForm(providers, csrf) : html`<p class="ch-meta">机器人宿主没有回答，只能手填。</p>${botModelForm(profile, csrf)}`}</div>`);
 
   const scope = botSettings?.enabled_scope ?? 'all';
   const limit = botSettings?.concurrency_limit ?? 4;
@@ -429,29 +435,38 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     ${field('登录应用标识', html`<input name="application" id="bot-app" required value="${identity?.application ?? ''}">`, '填写外部扫码登录应用的应用标识。')}
     ${field('登录应用密钥', html`<input name="value" id="bot-app-secret" type="password" autocomplete="new-password" required>`, '从外部应用管理后台获取密钥；保存时加密写入密钥库，不回显旧密钥。')}
     <label class="check" data-wide-field><input type="checkbox" name="adminLogin" value="1"${identity?.adminLogin ? html` checked` : ''}> 允许管理员账号用扫码登录控制台</label>
-    <p class="ch-meta" data-wide-field>默认不允许：管理员账号用账号和密码登录，绑定的外部身份只用于私聊通道。勾选并保存后，绑定了外部身份的管理员也可以用扫码登录。</p>
+    <p class="ch-meta" data-wide-field>默认不允许：管理员账号用账号和密码登录，绑定的外部身份只用于企业微信机器人。勾选并保存后，绑定了外部身份的管理员也可以用扫码登录。</p>
   </div>`, '保存登录应用', { primary: true });
   const identityCard = box({
     title: '扫码登录应用',
-    hint: '配置外部扫码登录应用参数与回调地址；成员绑定后可用于控制台扫码登录与私聊通道身份对应。',
+    hint: '配置外部扫码登录应用参数与回调地址；成员绑定后可用于控制台扫码登录，企业微信机器人也据此认人。',
     tail: chip(identity ? '已配置' : '未配置', identity ? 'pass' : 'unchecked'),
   }, html`<p class="ch-meta">请在外部应用管理后台将回调地址设为 ${code(originOf(ctx) + '/console/identity/callback')}，再填入租户标识、登录应用标识与密钥。</p>${applicationForm}`);
 
   const channelForm = actionForm('bot-channel', csrf, html`<div data-fields>
-    ${field('机器人标识', html`<input name="bot" id="channel-id" required value="${channel?.bot ?? ''}">`, '填写外部消息平台中创建的机器人标识。')}
-    ${field('适配器访问 Hub 的地址', html`<input name="hub" id="channel-hub" type="url" value="${channel?.hub ?? defaultChannelHubUrl(ctx)}" required>`, '填写通道适配器在本地或内网访问当前 Hub 的根地址，须为 HTTPS 或回环 HTTP 地址。')}
-    ${field('通道机器人密钥', html`<input name="value" id="channel-secret" type="password" autocomplete="new-password" required>`, '从外部消息平台机器人详情页获取通道密钥；保存时加密写入密钥库，不回显旧密钥。')}
-  </div>`, '保存私聊通道', { primary: true });
+    ${field('机器人标识（Bot ID）', html`<input name="bot" id="channel-id" required value="${channel?.bot ?? ''}">`, '企业微信智能机器人详情页上的 Bot ID。')}
+    ${field('机器人密钥（Secret）', html`<input name="value" id="channel-secret" type="password" autocomplete="new-password" required>`, '企业微信智能机器人详情页上的 Secret；保存时加密写入密钥库，不回显旧密钥。')}
+  </div>`, '保存', { primary: true });
+  // What the adapter says of its connection, asked while the page is drawn (decision 226): the stored flag alone said nothing
+  // of whether the Bot ID and the Secret were right.
+  const live = channel?.enabled ? await channelStatus(ctx.deps.config.dataDir) : null;
+  const liveTone = (state: ChannelConnectionState) =>
+    state === 'connected' ? 'pass' : state === 'connecting' || state === 'reconnecting' ? 'incomplete' : state === 'unanswered' || state === 'not_configured' ? 'unchecked' : 'fail';
+  const channelChip = channel === null
+    ? chip('未配置', 'unchecked')
+    : live === null
+      ? chip('已停用', 'incomplete')
+      : chip(uiLabelOf('channel_connection_state', live.state), liveTone(live.state));
   const channelCard = box({
-    title: '私聊机器人通道',
-    hint: '配置外部消息适配器接入 Hub 所需的机器人标识、访问地址与密钥，并控制通道启停。',
-    tail: chip(channel ? (channel.enabled ? '已请求启用' : '已配置，已停用') : '未配置', channel ? (channel.enabled ? 'pass' : 'incomplete') : 'unchecked'),
-  }, html`<p class="ch-meta">请从外部消息平台获取机器人标识与密钥；保存通道后，可在此请求启用或停止私聊通道。</p>${channelForm}${channel ? html`<div class="ch-actions">${actionForm(channel.enabled ? 'bot-channel-stop' : 'bot-channel-start', csrf, '', channel.enabled ? '停止私聊通道' : '启动私聊通道', { primary: false })}</div>` : ''}`);
+    title: '企业微信 API 配置',
+    hint: '企业微信智能机器人（API 模式）收发消息用的配置。',
+    tail: channelChip,
+  }, html`<p class="ch-meta">保存后马上连上。同一个机器人同时只能连一处，别处用这个机器人的连接会被断开。</p>${channelForm}${channel ? html`<div class="ch-actions">${actionForm(channel.enabled ? 'bot-channel-stop' : 'bot-channel-start', csrf, '', channel.enabled ? '停用' : '启用', { primary: false })}</div>` : ''}`);
 
   const changes = await recentBotSecretChanges(ctx);
   const changeRows = await Promise.all(changes.map(async (row) => [labelOf('bot_secret_slot', row.slot), labelOf('bot_secret_action', row.action), await ctx.userName(row.by), when(row.at)]));
   const auditBox = box(
-    { title: '最近配置变更', hint: '记录每次机器人模型、扫码登录应用与私聊通道的配置更改，不含密钥原文。' },
+    { title: '最近配置变更', hint: '记录每次机器人模型、扫码登录应用与企业微信 API 配置的更改，不含密钥原文。' },
     table(['配置项', '操作', '操作人', '时间'], changeRows, { title: '尚无配置变更记录', text: '保存、停用或启停机器人配置后，变更记录列在这里。' }),
     { flush: changeRows.length > 0 },
   );
@@ -464,7 +479,7 @@ export async function botPage(ctx: PageContext, _run: ((argv: string[]) => Promi
     return {
       status: 200,
       body: page(
-        ctx.chrome('Bot 管理', { active: 'bot', hint: '配置机器人模型、成员启用权限、并发上限、扫码登录应用与私聊通道' }),
+        ctx.chrome('Bot 管理', { active: 'bot', hint: '配置机器人模型、成员启用权限、并发上限、扫码登录应用与企业微信 API' }),
         pageLayout(html`<div class="ch-stack" data-bot-management>${cards}</div>`, { inspector: null }),
       ),
     };
@@ -475,7 +490,7 @@ async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Prom
   const secrets = await secretsOf(ctx, run);
   const cards = await renderBotManagementCards(ctx);
   const body = html`<div class="ch-stack" data-settings>${settingsTabs(true, TAB_BOT, secrets.rows?.length)}<div class="ch-stack" data-settings-tab="bot">${cards}</div></div>`;
-  return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '配置机器人模型、扫码登录应用、私聊通道与运行状态' }), pageLayout(body, { inspector: null })) };
+  return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '配置机器人模型、扫码登录应用、企业微信 API 与运行状态' }), pageLayout(body, { inspector: null })) };
 }
 
 async function adminSettings(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {

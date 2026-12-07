@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { BotApprovalModeSchema, BotConversationStatusSchema, BotDecisionActionSchema, ChatOperationV2, type BotApprovalMode, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
-import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
+import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, ChannelConnectionStateSchema, EffectOutcomeSchema, ProvenanceTypeSchema, type BotModelProtocol, type ChannelConnectionState } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
-import { AccessError, ConflictError, type Principal, type Vault } from '../records/api.ts';
+import type { Principal, Vault } from '../records/api.ts';
 import {
   authenticateAccessOnly,
   botError,
@@ -18,7 +18,7 @@ import {
   sendBotJson,
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
-import { BIND_CODE, type BindCodes } from './bind-codes.ts';
+import type { BindCodes } from './bind-codes.ts';
 import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
 import { conversationsIn, pendingIn, withKeptAnswers, withKeptModes } from './bot-mode.ts';
 import {
@@ -96,7 +96,8 @@ export const identityProfile = z.strictObject({
 export const channelProfile = z.strictObject({
   bot: word,
   secret: z.string().min(1).max(4096),
-  hub: endpoint.refine((s) => new URL(s).pathname === '/'),
+  /** Where the adapter reaches the Hub. Left out, the Hub picks one of its own declared addresses (adapterHubAddress). */
+  hub: endpoint.refine((s) => new URL(s).pathname === '/').optional(),
 });
 const storedChannel = channelProfile.extend({ token: z.string().length(43), enabled: z.boolean() });
 type StoredChannel = z.infer<typeof storedChannel>;
@@ -994,7 +995,7 @@ const channelInput = z.discriminatedUnion('action', [
     answers: z.record(z.string().min(1), z.union([z.string(), z.array(z.string())])).optional(),
   }),
   z.strictObject({ action: z.literal('next') }),
-  z.strictObject({ action: z.literal('bind'), subject: word, code: z.string().regex(BIND_CODE) }),
+  z.strictObject({ action: z.literal('bind-code'), subject: word }),
   z.strictObject({
     action: z.literal('receipt'),
     receipt: z.uuid(),
@@ -1581,29 +1582,19 @@ async function handleChannelInbound(
 }
 
 /**
- * A bind code sent to the bot (decision 226): the code a signed-in member took on his personal settings binds the sender to his
- * account. A wrong or expired code, and every code of a sender with too many wrong ones, is answered like an unbound sender;
- * the code is used up whether the binding is made or refused as a conflict. The code goes to no log or record.
+ * A bind code for a sender nobody is bound to (decision 226): the adapter asks for it when the channel refused his message as
+ * unbound and tells it to him; he types it on his personal settings, signed in, and the console binds the sender to him. The
+ * code that still waits for the sender is given again. The code goes to no log or record.
  */
-async function handleChannelBind(
+function handleChannelBindCode(
   res: ServerResponse,
-  deps: ServerDeps,
   codes: BindCodes | undefined,
   issuer: string,
-  op: { subject: string; code: string },
-): Promise<void> {
-  const owner = codes?.take(sha256Hex(JSON.stringify([issuer, op.subject])), op.code) ?? null;
-  const unbound = () =>
-    sendBotJson(res, 403, botError('CHANNEL_IDENTITY_UNBOUND', '绑定码不对、已过期，或这个发件人错的次数太多', '请成员在控制台个人设置里重新获取绑定码'));
-  if (owner === null) return unbound();
-  try {
-    await deps.records.principals.bindExternalIdentity(owner, issuer, op.subject);
-  } catch (error) {
-    if (error instanceof ConflictError) return sendBotJson(res, 409, botError('BOT_CONFLICT', '这个外部身份或这个账户已有别的绑定'));
-    if (error instanceof AccessError) return unbound();
-    throw error;
-  }
-  return sendBotJson(res, 200, { bound: true, member: owner.name });
+  op: { subject: string },
+): void {
+  const issued = codes?.issue({ issuer, subject: op.subject }) ?? null;
+  if (issued === null) return sendBotJson(res, 503, botError('BOT_BUSY', '等待使用的绑定码已达上限', '请稍后再发一次消息'));
+  return sendBotJson(res, 200, { code: issued.code, expires_at: issued.expires.toISOString() });
 }
 
 export async function handleBotChannel(
@@ -1662,7 +1653,7 @@ export async function handleBotChannel(
     const credentialFor = delegation ? (memberId: string) => delegation.credentialFor(req, memberId) : undefined;
     if (op.action === 'receipt') return handleChannelReceipt(res, deps, op, channelId);
     if (op.action === 'next') return handleChannelNext(res, deps, issuer, channelId);
-    if (op.action === 'bind') return handleChannelBind(res, deps, bindCodes, issuer, op);
+    if (op.action === 'bind-code') return handleChannelBindCode(res, bindCodes, issuer, op);
     const member = await deps.records.principals.externalMember(issuer, op.subject);
     if (!member) {
       return sendBotJson(
@@ -1737,12 +1728,127 @@ export async function refreshChannel(directory: string, vault: Vault, origins: R
   if (!(await vault.has(channelProfileName))) return;
   const channel = await readChannel(vault);
   if (!channel) return;
-  if (channel.enabled && !origins.has(new URL(channel.hub).origin)) {
+  if (!channel.enabled) return callBot(directory, { action: 'disconnect' }, 'channel');
+  // The address the administrator gave, or one of this deployment's own (decision 226: the form no longer asks for it).
+  const hub = channel.hub ?? adapterHubAddress(origins);
+  if (hub === null || !origins.has(new URL(hub).origin)) {
     throw new CliError('适配器须访问本部署声明的 Hub 地址');
   }
-  if (!channel.enabled) return callBot(directory, { action: 'disconnect' }, 'channel');
   // Without a scan-login application the configuration carries no identity: the adapter names senders by the bot's own ids.
   const stored = await readIdentity(vault);
   const identity = stored ? { tenant: stored.tenant, application: stored.application, secret: stored.secret } : null;
-  return callBot(directory, identity ? { action: 'configure', identity, channel } : { action: 'configure', channel }, 'channel');
+  const sent = { ...channel, hub };
+  return callBot(directory, identity ? { action: 'configure', identity, channel: sent } : { action: 'configure', channel: sent }, 'channel');
+}
+
+/**
+ * The address the adapter reaches the Hub at when the channel names none: the first HTTPS origin this deployment declares
+ * (its built-in HTTPS), else a loopback one; null when it declares neither.
+ */
+export function adapterHubAddress(origins: ReadonlySet<string>): string | null {
+  const list = [...origins];
+  const secure = list.find((origin) => origin.startsWith('https://'));
+  if (secure !== undefined) return secure + '/';
+  const loopback = list.find((origin) => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname));
+  return loopback === undefined ? null : loopback + '/';
+}
+
+const channelStatusBody = z.object({
+  state: ChannelConnectionStateSchema,
+  errcode: z.number().int().optional(),
+  since: z.string().max(64).optional(),
+});
+
+export interface ChannelStatus {
+  state: ChannelConnectionState;
+  errcode?: number;
+  since?: string;
+}
+
+/** What the adapter says of its connection to the chat platform (decision 226); 'unanswered' without a usable answer in time. */
+export async function channelStatus(directory: string, timeoutMs = 1000): Promise<ChannelStatus> {
+  const result = await callBot(directory, { action: 'status' }, 'channel', { timeoutMs });
+  if (result.status !== 200) return { state: 'unanswered' };
+  const parsed = channelStatusBody.safeParse(result.body);
+  if (!parsed.success) return { state: 'unanswered' };
+  return {
+    state: parsed.data.state,
+    ...(parsed.data.errcode === undefined ? {} : { errcode: parsed.data.errcode }),
+    ...(parsed.data.since === undefined ? {} : { since: parsed.data.since }),
+  };
+}
+
+/** Asks the adapter while it is still connecting after a new configuration, at most limitMs; what it says then is the answer. */
+export async function waitForChannel(directory: string, limitMs = 15_000): Promise<ChannelStatus> {
+  const until = Date.now() + limitMs;
+  let last = await channelStatus(directory);
+  while (last.state === 'connecting' && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    last = await channelStatus(directory);
+  }
+  return last;
+}
+
+/** Asks the adapter to tell a sender that his account is bound now (decision 226). Best effort: the binding stands whatever it answers. */
+export async function notifyChannelBound(directory: string, subject: string, member: string): Promise<boolean> {
+  const result = await callBot(directory, { action: 'notify', subject, code: 'bound', member }, 'channel', { timeoutMs: 5000 });
+  return result.status === 200 && (result.body as { sent?: unknown } | null)?.sent === true;
+}
+
+const providerEntry = z.object({
+  id: word,
+  name: z.string().min(1).max(200),
+  protocol: BotModelProtocolSchema.nullable(),
+  base_url: z.string().max(2048),
+  needs_url: z.boolean(),
+});
+
+export interface ModelProvider {
+  id: string;
+  name: string;
+  protocol: BotModelProtocol | null;
+  base_url: string;
+  needs_url: boolean;
+}
+
+/**
+ * The model services the bot host knows (Circle's own presets, decision 227), for the console's model form: the Hub keeps no
+ * list of its own and calls no model. Null when the host gives none in time; entries in a protocol the Hub does not take are left out.
+ */
+export async function hostProviders(directory: string, timeoutMs = 2000): Promise<ModelProvider[] | null> {
+  const result = await callBot(directory, { owner: '_hub', op: { action: 'providers' } }, 'host', { timeoutMs });
+  if (result.status !== 200) return null;
+  const list = (result.body as { providers?: unknown } | null)?.providers;
+  if (!Array.isArray(list)) return null;
+  return list.flatMap((item) => {
+    const parsed = providerEntry.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+const modelsBody = z.object({
+  protocol: BotModelProtocolSchema,
+  base_url: z.string().min(1).max(2048),
+  models: z.array(z.string().min(1).max(256)).max(5000),
+  detail: z.string().max(2000).optional(),
+});
+
+export type ModelListing =
+  | { ok: true; protocol: BotModelProtocol; base_url: string; models: string[]; detail?: string }
+  | { ok: false; status: number; message: string };
+
+/**
+ * The models a service offers to this key, as the bot host finds them (decision 227): it asks the service, which may take
+ * three requests of ten seconds, so the call has 35 seconds. The key is never part of the answer.
+ */
+export async function hostModels(directory: string, input: { provider: string; base_url?: string; key: string }): Promise<ModelListing> {
+  const result = await callBot(directory, { owner: '_hub', op: { action: 'models', ...input } }, 'host', { timeoutMs: 35_000 });
+  const mask = (text: string) => (input.key.length >= 4 ? text.replaceAll(input.key, '***') : text);
+  if (result.status !== 200) {
+    const said = (result.body as { message?: unknown } | null)?.message;
+    return { ok: false, status: result.status, message: mask(typeof said === 'string' ? said : result.adminDetail ?? '机器人宿主没有给出模型列表') };
+  }
+  const parsed = modelsBody.safeParse(result.body);
+  if (!parsed.success) return { ok: false, status: 502, message: '机器人宿主的回答不是模型列表' };
+  return { ok: true, protocol: parsed.data.protocol, base_url: parsed.data.base_url, models: parsed.data.models, ...(parsed.data.detail === undefined ? {} : { detail: mask(parsed.data.detail) }) };
 }

@@ -25,7 +25,7 @@ import {
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
-import { SERVER_INSTRUCTIONS } from '../../contracts/src/tools.ts';
+import { composeInstructions, productLinesFor } from './instructions.ts';
 import type { SessionTracker } from '../health/api.ts';
 import type { CallLogInput, Principal } from '../records/api.ts';
 import { addUsage, currentTrace, mcpStep, setTraceStatus, step, tracing, updateTrace } from '../telemetry/api.ts';
@@ -411,9 +411,11 @@ async function answer(
     return created;
   };
 
+  // The instructions name the product lines this caller reads (decision 227); a failure to read them leaves the plain text.
+  const instructions = composeInstructions(await productLinesFor(options.deps, principal).catch(() => []));
   const server = new Server(
     { name: 'circle-hub', version: options.serverVersion },
-    { capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true } }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true } }, instructions },
   );
   const noteOn = (state: CallState) => (reason: string) => {
     if (typeof reason !== 'string' || reason.length === 0) return;

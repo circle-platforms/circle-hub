@@ -1,25 +1,25 @@
-// Binding a chat-platform account with a bind code (decision 226). A deployment without a scan-login application runs the
-// channel all the same and names a sender by the bot's own id; a member takes a one-time code on his personal settings, the
-// person sends it to the bot, and the adapter hands it to the channel door. With a scan-login application both ways are open
-// and land under the same issuer. Synthetic accounts and data; the sender ids have the shape of the ones the platform sends
-// (wo and thirty letters and digits). The chat platform's adapter is the stand-in of the goal page's step 19.
+// The chat bot after the owner's trial of 2026-12-07 (decisions 226 and 227). The 企业微信 API 配置 card connects on saving and
+// shows what the adapter says of the connection; the Hub picks the address the adapter reaches it at. A person nobody is bound to
+// gets a code from the bot and types it on his personal settings; the bot then tells him he is bound. The model is chosen as
+// Circle's login does: a service and a key, then one of the models the bot host lists. Synthetic accounts and data; the sender
+// ids have the shape of the ones the platform sends (wo and thirty letters and digits). The adapter and the host are the
+// stand-ins of the goal page's steps 17 to 19.
 // Run: TZ=UTC node --test --test-concurrency=1 tests/acceptance/69-wecom-bind-code.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {
-  bindByScan, channelBind, channelCall, channelMessage, enableBot, formsOf, mySettings, openChannel, openWecomHub, submit, takeBindCode,
-  type PageForm,
+  SYNTHETIC_WRONG_KEY, bindByScan, channelCall, channelMessage, enableBot, formsOf, mySettings, openChannel, openWecomHub, submit,
+  type ChannelAdapter, type PageForm,
 } from '../story/support/bot.ts';
-import { pageText } from '../story/support/story-hub.ts';
+import { pageText, type StoryHub } from '../story/support/story-hub.ts';
 import type { ConsoleClient } from './support/console.ts';
 
 const SLOW = { timeout: 120_000 } as const;
 const A = 'synthetic-member-a';
 const B = 'synthetic-member-b';
 const SENDER_A = 'wo' + 'SynthSenderA' + '0'.repeat(18);
-const SENDER_B = 'wo' + 'SynthSenderB' + '0'.repeat(18);
-const STRANGER = 'wo' + 'SynthStrange' + '0'.repeat(18);
+const SENDER_C = 'wo' + 'SynthSenderC' + '0'.repeat(18);
 
 let postgres: TemporaryPostgres;
 before(async () => {
@@ -29,15 +29,21 @@ after(async () => {
   await postgres?.stop();
 });
 
-const codeForm = (html: string): PageForm | undefined => formsOf(html).find((form) => form.action === '/console/settings/identity-code');
-const scanForm = (html: string): PageForm | undefined => formsOf(html).find((form) => form.action === '/console/identity/bind');
-const unbindForm = (html: string): PageForm | undefined => formsOf(html).find((form) => form.action === '/console/settings/identity-unbind');
-const lastConfigure = (frames: Array<Record<string, any>>) => frames.filter((frame) => frame.action === 'configure').at(-1);
-/** A code that is not the one given: the six digits that follow it. */
+const formTo = (html: string, name: string): PageForm | undefined => formsOf(html).find((form) => form.action === name || form.action.endsWith('/' + name));
+const codeForm = (html: string) => formTo(html, '/console/settings/identity-code');
+const scanForm = (html: string) => formTo(html, '/console/identity/bind');
+const unbindForm = (html: string) => formTo(html, '/console/settings/identity-unbind');
+const lastFrame = (frames: Array<Record<string, any>>, action: string) => frames.filter((frame) => frame.action === action).at(-1);
 const otherThan = (code: string): string => String((Number(code) + 1) % 1_000_000).padStart(6, '0');
-/** The rows of a page's tables that mention this text. */
 const rowsWith = (html: string, text: string): string[] =>
   [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((found) => pageText(found[0])).filter((row) => row.includes(text));
+
+/** The code the bot would tell this sender: the adapter asks the channel door for it after an unbound refusal. */
+async function codeFor(story: StoryHub, adapter: ChannelAdapter, subject: string): Promise<{ code: string; expires_at: string }> {
+  const answer = await channelCall(story, adapter, { action: 'bind-code', subject });
+  assert.equal(answer.status, 200, answer.said);
+  return answer.body;
+}
 
 /** The live updates of the console as the member's open page receives them, until the named event arrives. */
 async function liveStream(web: ConsoleClient, events: string): Promise<{ until(name: string): Promise<string>; close(): void }> {
@@ -63,134 +69,161 @@ async function liveStream(web: ConsoleClient, events: string): Promise<{ until(n
   };
 }
 
-test('没有扫码登录应用：私聊通道照样启动，交给适配器的配置不带登录应用；个人设置只有「获取绑定码」，「机器人」标签上有停止通道的按钮', SLOW, async (t) => {
+test('企业微信 API 配置：只填 Bot ID 和 Secret，保存一次就连上，结果页和卡片写「已连上」；适配器拿到的是本部署自己的地址；凭据被拒、被顶掉时写明原因', SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
-  const { identity, started } = await openChannel(story, adapter, { scanApp: false });
-  assert.equal(identity, null);
-  assert.equal(started.code, 0, started.text);
-  const configure = lastConfigure(adapter.frames);
-  assert.ok(configure, '通道启动时 Hub 把配置交给了适配器');
-  assert.equal('identity' in configure, false, '没有登录应用，配置里就没有它');
-  const web = await story.console(await story.member(A));
-  const mine = await mySettings(web);
-  assert.match(mine.text, /未绑定/);
-  assert.ok(codeForm(mine.html), '个人设置上有「获取绑定码」');
-  assert.equal(scanForm(mine.html), undefined, '没有登录应用就没有扫码的按钮');
-  const bot = (await (await story.console()).get('/console/settings?tab=bot')).body;
-  assert.ok(formsOf(bot).some((form) => form.action.endsWith('/bot-channel-stop')), '「机器人」标签上有停止私聊通道的按钮');
-  assert.doesNotMatch(pageText(bot), /保存通道与扫码登录应用后/);
+  const admin = await story.console();
+  const save = async () => {
+    const form = formTo((await admin.get('/console/settings?tab=bot')).body, 'bot-channel');
+    assert.ok(form, '「机器人」标签上有企业微信 API 配置的表单');
+    assert.deepEqual(Object.keys(form.fields).sort(), ['bot', 'csrf', 'value'], '只有 Bot ID 和 Secret，没有 Hub 地址');
+    return submit(admin, form, { bot: 'synthetic-chat-bot', value: 'synthetic-channel-secret' });
+  };
+  const saved = await save();
+  assert.equal(saved.status, 200, pageText(saved.body).slice(0, 400));
+  assert.match(pageText(saved.body), /已连上企业微信/);
+  const configure = lastFrame(adapter.frames, 'configure');
+  assert.match(String(configure?.channel?.hub), /^https?:\/\/[^/]+\/$/, '适配器拿到一个本部署的地址');
+  assert.equal('identity' in (configure ?? {}), false);
+  assert.match(pageText((await admin.get('/console/settings?tab=bot')).body), /已连上/);
+
+  adapter.willConnectAs('refused', 40001);
+  const refused = await save();
+  assert.equal(refused.status, 409, pageText(refused.body).slice(0, 400));
+  assert.match(pageText(refused.body), /企业微信拒绝了这个机器人标识（Bot ID）或密钥（Secret），错误码 40001/);
+  assert.match(pageText((await admin.get('/console/settings?tab=bot')).body), /Bot ID 或 Secret 不对/);
+
+  adapter.willConnectAs('kicked');
+  const kicked = await save();
+  assert.equal(kicked.status, 409);
+  assert.match(pageText(kicked.body), /这个机器人在别处有了新的连接，这里的连接被断开/);
 });
 
-test('用绑定码绑定：个人设置显示绑定码和有效时间；他把码发给机器人，Hub 回答 200 并写明账户；打开着的个人设置收到实时更新，页面变成「已绑定」；随后他的话带着他的账户到了机器人；变更记录的操作人是他本人', SLOW, async (t) => {
+test('码由机器人发：没绑定的发件人拿到 6 位码（10 分钟有效，再要还是这个）；成员在个人设置填码，页面实时变成「已绑定」，机器人收到 notify；随后他的话带着他的账户到了机器人；变更记录的操作人是他本人', SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter, { scanApp: false });
   const member = await story.member(A);
   await enableBot(story, { members: [member] });
   const web = await story.console(member);
-  assert.equal((await channelCall(story, adapter, channelMessage(SENDER_A, '绑定之前说的话'))).status, 403);
-  const code = await takeBindCode(web);
-  const waiting = await mySettings(web);
-  assert.match(waiting.text, new RegExp('绑定码\\s*' + code));
-  assert.match(waiting.text, /有效至/);
-  assert.match(waiting.text, /在企业微信里把绑定码发给机器人/);
+  assert.equal((await channelCall(story, adapter, channelMessage(SENDER_A, '还没绑定时说的话'))).status, 403);
+  const issued = await codeFor(story, adapter, SENDER_A);
+  assert.match(issued.code, /^[0-9]{6}$/);
+  const minutes = (Date.parse(issued.expires_at) - Date.now()) / 60_000;
+  assert.ok(minutes > 9 && minutes <= 10, '10 分钟有效：' + minutes);
+  assert.equal((await codeFor(story, adapter, SENDER_A)).code, issued.code, '码还在有效期内，再要还是这一个');
+  const mine = await mySettings(web);
+  assert.match(mine.text, /在企业微信里给机器人发一句话，它会回你一个绑定码/);
+  const form = codeForm(mine.html);
+  assert.ok(form, '个人设置上有填绑定码的表单');
   const live = await liveStream(web, 'member.identity');
   t.after(() => live.close());
-  const bound = await channelCall(story, adapter, channelBind(SENDER_A, code));
-  assert.equal(bound.status, 200, bound.said);
-  assert.deepEqual(bound.body, { bound: true, member: A });
-  const update = await live.until('member.identity');
-  assert.match(update, new RegExp('"user":"' + member.user.id + '"'), '实时更新只点名他的账户');
-  const mine = await mySettings(web);
-  assert.match(mine.text, /已绑定/);
-  assert.match(mine.text, /绑定时间/);
-  assert.equal(codeForm(mine.html), undefined, '绑定以后不再有「获取绑定码」');
-  assert.doesNotMatch(mine.text, /绑定码\s*[0-9]{6}/, '绑定码用过以后不再显示');
-  const after = await channelCall(story, adapter, channelMessage(SENDER_A, '绑定之后说的话'));
-  assert.equal(after.status, 200, after.said);
+  const bound = await submit(web, form, { code: issued.code });
+  assert.equal(bound.status, 303, pageText(bound.body).slice(0, 300));
+  assert.match(await live.until('member.identity'), new RegExp('"user":"' + member.user.id + '"'));
+  const page = await mySettings(web);
+  assert.match(page.text, /已绑定企业微信/);
+  assert.match(page.text, /绑定时间/);
+  assert.equal(codeForm(page.html), undefined);
+  assert.deepEqual(lastFrame(adapter.frames, 'notify'), { action: 'notify', subject: SENDER_A, code: 'bound', member: A });
+  assert.equal((await channelCall(story, adapter, channelMessage(SENDER_A, '绑定之后说的话'))).status, 200);
   assert.deepEqual(host.calls('inbound').map((frame) => [frame.owner, frame.op.text]), [[member.user.id, '绑定之后说的话']]);
   const changes = rowsWith((await (await story.console()).get('/console/team/' + member.user.id)).body, member.user.name);
-  assert.ok(changes.some((row) => /绑定/.test(row) && !/解除/.test(row)), '外部身份变更记录里有一行绑定，操作人是他本人：' + changes.join(' | '));
+  assert.ok(changes.some((row) => /绑定/.test(row) && !/解除/.test(row)), '外部身份变更记录里有一行绑定：' + changes.join(' | '));
 });
 
-test('码不对、用过或这个发件人错满 5 次：Hub 回答 403，什么都没绑；错满 5 次的发件人连对的码也不再核对，别的发件人不受影响；不是 6 位数字的码是 400', SLOW, async (t) => {
+test('填码被拒：不是 6 位数字（400，写明填的是什么）、码不对或用过（400）、同一账户错满 5 次（429，别的账户不受影响）、已有绑定时再绑（409）', SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter, { scanApp: false });
-  const member = await story.member(A);
-  const web = await story.console(member);
-  const code = await takeBindCode(web);
-  for (let i = 0; i < 5; i += 1) {
-    const wrong = await channelCall(story, adapter, channelBind(STRANGER, otherThan(code)));
-    assert.equal(wrong.status, 403, wrong.said);
-    assert.equal(wrong.body.code, 'CHANNEL_IDENTITY_UNBOUND');
-  }
-  const locked = await channelCall(story, adapter, channelBind(STRANGER, code));
-  assert.equal(locked.status, 403, '错满 5 次以后，对的码也不核对：' + locked.said);
-  assert.equal((await channelCall(story, adapter, { action: 'authorize', subject: STRANGER })).status, 403, '他没有被绑定');
-  const malformed = await channelCall(story, adapter, channelBind(SENDER_A, '12ab56'));
-  assert.equal(malformed.status, 400, malformed.said);
-  const right = await channelCall(story, adapter, channelBind(SENDER_A, code));
-  assert.equal(right.status, 200, '别的发件人拿对的码照样能绑定：' + right.said);
-  const reused = await channelCall(story, adapter, channelBind(SENDER_B, code));
-  assert.equal(reused.status, 403, '用过的码不能再用：' + reused.said);
-  assert.equal((await channelCall(story, adapter, { action: 'authorize', subject: SENDER_B })).status, 403);
-});
-
-test('冲突：发件人已绑定 A，拿 B 的码再绑，Hub 回答 409，A 的绑定不变，B 仍未绑定', SLOW, async (t) => {
-  const { story, host, adapter } = await openWecomHub(t, { postgres });
-  await openChannel(story, adapter, { scanApp: false });
   const memberA = await story.member(A);
   const memberB = await story.member(B);
-  await enableBot(story, { members: [memberA, memberB] });
   const webA = await story.console(memberA);
   const webB = await story.console(memberB);
-  assert.equal((await channelCall(story, adapter, channelBind(SENDER_A, await takeBindCode(webA)))).status, 200);
-  const conflict = await channelCall(story, adapter, channelBind(SENDER_A, await takeBindCode(webB)));
-  assert.equal(conflict.status, 409, conflict.said);
-  assert.equal(conflict.body.code, 'BOT_CONFLICT');
-  assert.equal((await channelCall(story, adapter, channelMessage(SENDER_A, '还是 A 说的话'))).status, 200);
-  assert.deepEqual(host.calls('inbound').map((frame) => frame.owner), [memberA.user.id]);
-  assert.match((await mySettings(webB)).text, /未绑定/);
+  const typeCode = async (web: ConsoleClient, code: string) => submit(web, codeForm((await mySettings(web)).html)!, { code });
+  const malformed = await typeCode(webA, '12ab');
+  assert.equal(malformed.status, 400);
+  assert.match(pageText(malformed.body), /参数无效：绑定码是 6 位数字，这次填的是「12ab」/);
+  const issued = await codeFor(story, adapter, SENDER_A);
+  for (let i = 0; i < 5; i += 1) {
+    const wrong = await typeCode(webA, otherThan(issued.code));
+    assert.equal(wrong.status, 400);
+    assert.match(pageText(wrong.body), /参数无效：绑定码不对或已过期/);
+  }
+  const limited = await typeCode(webA, issued.code);
+  assert.equal(limited.status, 429);
+  assert.match(pageText(limited.body), /请求过多：绑定码已经错了 5 次，请 10 分钟后再试/);
+  assert.equal((await typeCode(webB, issued.code)).status, 303, '别的账户不受影响');
+  const webC = await story.console(await story.member('synthetic-member-c'));
+  assert.equal((await typeCode(webC, issued.code)).status, 400, '用过的码不能再用');
+  // B is bound now and his page offers no code; a form posted all the same is refused as a conflict.
+  const csrf = unbindForm((await mySettings(webB)).html)!.fields.csrf;
+  const other = await codeFor(story, adapter, SENDER_C);
+  const conflict = await webB.post('/console/settings/identity-code', { csrf, code: other.code });
+  assert.equal(conflict.status, 409);
+  assert.match(pageText(conflict.body), /冲突：这个企业微信账号已绑定别的账户，或这个账户已绑定别的企业微信账号/);
 });
 
-test('有扫码登录应用时两种方式都在：个人设置有「获取绑定码」和扫码按钮；A 用码、B 扫码，两人说的话都带着各自的账户到了机器人', SLOW, async (t) => {
-  const { story, host, adapter } = await openWecomHub(t, { postgres });
+test('有扫码登录应用时两种方式都在；本人解除后可以再绑；之后管理员去掉或加上扫码登录应用，原来方式下的绑定不再算数', SLOW, async (t) => {
+  const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter);
-  assert.ok('identity' in (lastConfigure(adapter.frames) ?? {}), '有登录应用时配置带着它');
   const memberA = await story.member(A);
   const memberB = await story.member(B);
-  await enableBot(story, { members: [memberA, memberB] });
   const webA = await story.console(memberA);
   const webB = await story.console(memberB);
   const page = await mySettings(webA);
-  assert.ok(codeForm(page.html) && scanForm(page.html), '两种方式的按钮都在');
-  assert.equal((await channelCall(story, adapter, channelBind('wecom-user-a', await takeBindCode(webA)))).status, 200);
+  assert.ok(codeForm(page.html) && scanForm(page.html), '两种方式都在');
+  assert.equal((await submit(webA, codeForm(page.html)!, { code: (await codeFor(story, adapter, 'wecom-user-a')).code })).status, 303);
   assert.equal((await bindByScan(webB, adapter, 'wecom-user-b')).callback.status, 303);
-  for (const [subject, text] of [['wecom-user-a', 'A 说的话'], ['wecom-user-b', 'B 说的话']] as const) {
-    assert.equal((await channelCall(story, adapter, channelMessage(subject, text))).status, 200);
-  }
-  assert.deepEqual(host.calls('inbound').map((frame) => frame.owner), [memberA.user.id, memberB.user.id]);
   assert.match((await mySettings(webA)).text, /已绑定/);
+  assert.equal((await submit(webA, unbindForm((await mySettings(webA)).html)!, {})).status, 303);
+  assert.equal((await channelCall(story, adapter, { action: 'authorize', subject: 'wecom-user-a' })).status, 403);
+  assert.ok(codeForm((await mySettings(webA)).html), '解除以后可以再绑');
+  const removed = await story.circleHub(['bot', 'identity-remove']);
+  assert.equal(removed.code, 0, removed.text);
+  assert.equal('identity' in (lastFrame(adapter.frames, 'configure') ?? {}), false, '去掉登录应用以后，Hub 随即把不带它的配置交给适配器');
+  const mineB = await mySettings(webB);
+  assert.match(mineB.text, /未绑定/, '按员工账号做的绑定不再算数');
+  assert.ok(codeForm(mineB.html));
 });
 
-test('本人解除用码做的绑定后，发件人又是未绑定（403）；之后管理员配上扫码登录应用，用码绑定在旧方式下的成员要再绑一次', SLOW, async (t) => {
-  const { story, adapter } = await openWecomHub(t, { postgres });
-  await openChannel(story, adapter, { scanApp: false });
-  const memberA = await story.member(A);
-  const memberB = await story.member(B);
-  const webA = await story.console(memberA);
-  const webB = await story.console(memberB);
-  assert.equal((await channelCall(story, adapter, channelBind(SENDER_A, await takeBindCode(webA)))).status, 200);
-  assert.equal((await submit(webA, unbindForm((await mySettings(webA)).html)!, {})).status, 303);
-  assert.equal((await channelCall(story, adapter, { action: 'authorize', subject: SENDER_A })).status, 403);
-  assert.ok(codeForm((await mySettings(webA)).html), '解除以后可以再取绑定码');
+test('机器人模型照 Circle 登录：先选服务商、填密钥，宿主列出模型，再选一个，保存后测试连接；密钥不出现在任何页面上；暂存的这一步只能用一次；列不出模型时可以手填', SLOW, async (t) => {
+  const { story, host } = await openWecomHub(t, { postgres });
+  const admin = await story.console();
+  const settings = (await admin.get('/console/settings?tab=bot')).body;
+  assert.match(pageText(settings), /Synthetic Service/);
+  assert.doesNotMatch(pageText(settings), /Synthetic Sign-in/, 'Hub 不认的协议不列出来');
+  assert.doesNotMatch(pageText(settings), /机器人名称|模型系列标识/);
+  const step1 = formTo(settings, 'bot-models');
+  assert.ok(step1, '第一步：选服务商、填密钥');
+  const key = 'synthetic-model-key-' + Date.now();
+  const listed = await submit(admin, step1, { provider: 'synthetic-service', value: key });
+  assert.equal(listed.status, 200, pageText(listed.body).slice(0, 400));
+  assert.match(pageText(listed.body), /服务商列出了 2 个模型/);
+  assert.doesNotMatch(listed.body, new RegExp(key), '密钥不回到页面上');
+  const step2 = formTo(listed.body, 'bot-model-save');
+  assert.ok(step2);
+  const saved = await submit(admin, step2, { model: 'synthetic-model-b' });
+  assert.equal(saved.status, 200, pageText(saved.body).slice(0, 400));
+  assert.doesNotMatch(saved.body, new RegExp(key));
+  const configured = host.frames.filter((frame) => frame.op?.action === 'configure').at(-1);
+  assert.equal(configured?.config?.model, 'synthetic-model-b');
+  assert.equal(configured?.config?.endpoint, 'https://192.0.2.80/v1');
+  assert.equal(configured?.config?.protocol, 'openai');
+  assert.ok(host.frames.some((frame) => frame.op?.action === 'test'), '保存以后测试了连接');
+  const again = await submit(admin, step2, { model: 'synthetic-model-a' });
+  assert.equal(again.status, 410);
+  assert.match(pageText(again.body), /已失效：这一步已过期或已经用过/);
+  const failed = await submit(admin, formTo((await admin.get('/console/settings?tab=bot')).body, 'bot-models')!, { provider: 'synthetic-service', value: SYNTHETIC_WRONG_KEY });
+  assert.equal(failed.status, 200);
+  assert.match(pageText(failed.body), /服务商没有列出模型（http 401）/);
+  assert.ok(formTo(failed.body, 'bot-model-save'), '列不出模型时可以手填');
+});
 
-  assert.equal((await channelCall(story, adapter, channelBind(SENDER_B, await takeBindCode(webB)))).status, 200);
-  const identitySet = await story.circleHub(['bot', 'identity-set'], {
-    secrets: { 'personal-bot.identity': JSON.stringify({ tenant: 'synthetic-tenant', application: 'synthetic-scan-app', secret: 'synthetic-scan-secret-later' }) },
-  });
-  assert.equal(identitySet.code, 0, identitySet.text);
-  assert.ok('identity' in (lastConfigure(adapter.frames) ?? {}), '配上登录应用以后，Hub 随即把带着它的配置交给开着的适配器');
-  const mineB = await mySettings(webB);
-  assert.match(mineB.text, /未绑定/, '旧方式下的绑定不再算数');
-  assert.ok(codeForm(mineB.html) && scanForm(mineB.html));
+test('机器人宿主没有回答服务商列表时，卡片写明只能手填，手填表单里没有机器人名称和模型系列标识', SLOW, async (t) => {
+  const { story, host } = await openWecomHub(t, { postgres });
+  host.answerWith('providers', { status: 503, body: { code: 'host_unavailable', message: 'synthetic' } });
+  const admin = await story.console();
+  const settings = (await admin.get('/console/settings?tab=bot')).body;
+  assert.match(pageText(settings), /机器人宿主没有回答，只能手填/);
+  const manual = formTo(settings, 'bot-set');
+  assert.ok(manual);
+  assert.deepEqual(Object.keys(manual.fields).sort(), ['csrf', 'endpoint', 'model', 'protocol', 'value']);
 });

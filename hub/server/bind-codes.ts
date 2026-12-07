@@ -1,23 +1,27 @@
-// One-time codes for binding a chat-platform account without a scan-login application (decision 226). A signed-in member
-// takes a code on his personal settings and sends it to the chat bot; the channel door finds whose code it is and binds the
-// sender to that account. The codes live in this process only: a restart voids the unused ones and the member takes another.
-// A code is never written to a record, a log or a call log.
+// Bind codes for a chat-platform sender (decision 226). When a person who is not bound writes to the chat bot, the adapter asks
+// for a code for his sender id and tells it to him; he types it on his personal settings, signed in, and the sender is bound to
+// his account. The codes live in this process only: a restart voids the unused ones and the person writes once more to get
+// another. A code is never written to a record, a log or a call log.
 import { randomInt } from 'node:crypto';
-import type { Principal } from '../records/api.ts';
 
 /** How long a code stays valid. */
-export const BIND_CODE_TTL_MS = 5 * 60_000;
+export const BIND_CODE_TTL_MS = 10 * 60_000;
 /** A code: six ASCII digits. */
 export const BIND_CODE = /^[0-9]{6}$/;
-/** Wrong codes one sender may send within the window; after that no code of his is checked until the window ends. */
+/** Wrong codes one account may type within the window; after that no code of his is checked until the window ends. */
 export const BIND_CODE_MAX_FAILURES = 5;
 export const BIND_CODE_FAILURE_WINDOW_MS = 10 * 60_000;
-/** Codes waiting at most, all members together. */
+/** Codes waiting at most, all senders together. */
 const MAX_PENDING = 1000;
 
-interface Pending {
+/** The sender a code stands for, named under the channel's issuer. */
+export interface BindTarget {
+  issuer: string;
+  subject: string;
+}
+
+interface Pending extends BindTarget {
   code: string;
-  principal: Principal;
   expires: number;
 }
 
@@ -29,7 +33,7 @@ export interface IssuedBindCode {
 export class BindCodes {
   readonly #now: () => Date;
   readonly #byCode = new Map<string, Pending>();
-  readonly #byMember = new Map<string, Pending>();
+  readonly #bySender = new Map<string, Pending>();
   readonly #failures = new Map<string, { count: number; since: number }>();
 
   constructor(options: { now?: () => Date } = {}) {
@@ -40,66 +44,56 @@ export class BindCodes {
     for (const [code, item] of this.#byCode) {
       if (item.expires > now) continue;
       this.#byCode.delete(code);
-      if (this.#byMember.get(item.principal.id) === item) this.#byMember.delete(item.principal.id);
+      const sender = senderKey(item);
+      if (this.#bySender.get(sender) === item) this.#bySender.delete(sender);
     }
-    for (const [sender, failure] of this.#failures) if (now - failure.since >= BIND_CODE_FAILURE_WINDOW_MS) this.#failures.delete(sender);
+    for (const [member, failure] of this.#failures) if (now - failure.since >= BIND_CODE_FAILURE_WINDOW_MS) this.#failures.delete(member);
   }
 
-  /** A new code for the member; his earlier code is void. Null when MAX_PENDING codes are waiting. */
-  issue(principal: Principal): IssuedBindCode | null {
+  /** The code of a sender: the one that still waits for him, or a new one. Null when MAX_PENDING codes are waiting. */
+  issue(target: BindTarget): IssuedBindCode | null {
     const now = this.#now().getTime();
     this.#sweep(now);
-    this.drop(principal.id);
+    const waiting = this.#bySender.get(senderKey(target));
+    if (waiting !== undefined) return { code: waiting.code, expires: new Date(waiting.expires) };
     if (this.#byCode.size >= MAX_PENDING) return null;
     let code: string;
     do code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     while (this.#byCode.has(code));
-    const item: Pending = { code, principal, expires: now + BIND_CODE_TTL_MS };
+    const item: Pending = { issuer: target.issuer, subject: target.subject, code, expires: now + BIND_CODE_TTL_MS };
     this.#byCode.set(code, item);
-    this.#byMember.set(principal.id, item);
+    this.#bySender.set(senderKey(item), item);
     return { code, expires: new Date(item.expires) };
   }
 
-  /** The member's code that still waits, for his page. */
-  pending(memberId: string): IssuedBindCode | null {
-    const item = this.#byMember.get(memberId);
-    return item !== undefined && item.expires > this.#now().getTime() ? { code: item.code, expires: new Date(item.expires) } : null;
-  }
-
   /**
-   * The account whose code a sender sent, the code used up; null for a code that is wrong or expired, and for every code of a
-   * sender with BIND_CODE_MAX_FAILURES wrong ones in the window. `sender` names the sender under the channel's issuer.
+   * The sender whose code a signed-in member typed, the code used up; null for a code that is wrong or expired, and
+   * 'limited' for any code of a member with BIND_CODE_MAX_FAILURES wrong ones in the window.
    */
-  take(sender: string, code: string): Principal | null {
+  take(memberId: string, code: string): BindTarget | 'limited' | null {
     const now = this.#now().getTime();
     this.#sweep(now);
-    const failure = this.#failures.get(sender);
-    if (failure !== undefined && failure.count >= BIND_CODE_MAX_FAILURES) return null;
+    const failure = this.#failures.get(memberId);
+    if (failure !== undefined && failure.count >= BIND_CODE_MAX_FAILURES) return 'limited';
     const item = BIND_CODE.test(code) ? this.#byCode.get(code) : undefined;
     if (item === undefined || item.expires <= now) {
-      this.#failures.set(sender, failure === undefined ? { count: 1, since: now } : { count: failure.count + 1, since: failure.since });
+      this.#failures.set(memberId, failure === undefined ? { count: 1, since: now } : { count: failure.count + 1, since: failure.since });
       return null;
     }
     this.#byCode.delete(code);
-    this.#byMember.delete(item.principal.id);
-    this.#failures.delete(sender);
-    return item.principal;
-  }
-
-  /** Voids the member's waiting code, if any. */
-  drop(memberId: string): void {
-    const item = this.#byMember.get(memberId);
-    if (item === undefined) return;
-    this.#byMember.delete(memberId);
-    this.#byCode.delete(item.code);
+    this.#bySender.delete(senderKey(item));
+    this.#failures.delete(memberId);
+    return { issuer: item.issuer, subject: item.subject };
   }
 }
+
+const senderKey = (target: BindTarget): string => JSON.stringify([target.issuer, target.subject]);
 
 const ASSEMBLIES = new WeakMap<object, BindCodes>();
 
 /**
- * The one store of an assembly. In a deployment the console that issues a code and the channel door that takes it are one app;
- * an assembly that runs two apps over the same dependencies (a test's console beside its Hub) shares the store all the same.
+ * The one store of an assembly. In a deployment the channel door that issues a code and the console that takes it are one
+ * app; an assembly that runs two apps over the same dependencies (a test's console beside its Hub) shares the store all the same.
  */
 export function bindCodesOf(deps: object, now?: () => Date): BindCodes {
   let store = ASSEMBLIES.get(deps);

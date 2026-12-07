@@ -140,6 +140,15 @@ interface Conversation {
   requests: Map<string, unknown>;
 }
 
+/** The model services the stand-in host lists: a custom one, a synthetic one, and one whose protocol the Hub does not take. */
+export const SYNTHETIC_PROVIDERS = [
+  { id: 'custom', name: 'custom', protocol: null, base_url: '', needs_url: true, source: 'endpoint' },
+  { id: 'synthetic-service', name: 'Synthetic Service', protocol: 'openai', base_url: 'https://192.0.2.80/v1', needs_url: false, source: 'endpoint' },
+  { id: 'synthetic-signin', name: 'Synthetic Sign-in', protocol: 'chatgpt', base_url: 'https://192.0.2.81/v1', needs_url: false, source: 'signin' },
+];
+/** A key the stand-in host's service refuses: it lists no model for it. */
+export const SYNTHETIC_WRONG_KEY = 'synthetic-wrong-key';
+
 /** Starts the stand-in bot host on the socket the Hub hands the real one its work over; closed when the test ends. */
 export async function startBotHost(story: StoryHub, t?: { after(fn: () => Promise<void>): void }): Promise<BotHost> {
   const folder = await runtimeFolder(story);
@@ -173,6 +182,15 @@ export async function startBotHost(story: StoryHub, t?: { after(fn: () => Promis
     // The Hub's own questions. "working" is the one it asks before it takes a bot away from a member (hub/server/bot-running.ts) and on
     // its renewal timer (hub/server/bot-renewal.ts): this host answers it the way the real one does, with the members who have a request
     // queued or running, and it works for nobody (every send is answered at once).
+    // The model services and their models (decision 227), which Circle's host answers from its own presets and the service: synthetic here.
+    if (frame.owner === '_hub' && action === 'providers') return { body: { providers: SYNTHETIC_PROVIDERS } };
+    if (frame.owner === '_hub' && action === 'models') {
+      const op = frame.op as { base_url?: string; key?: string };
+      const base = op.base_url ?? 'https://192.0.2.80/v1';
+      return op.key === SYNTHETIC_WRONG_KEY
+        ? { body: { protocol: 'openai', base_url: base, models: [], status: 'failed', inferred: false, detail: 'http 401' } }
+        : { body: { protocol: 'openai', base_url: base, models: ['synthetic-model-a', 'synthetic-model-b'], status: 'discovered', inferred: false } };
+    }
     if (frame.owner === '_hub') return { body: action === 'working' ? { members: [] } : { ok: true } };
     if (frame.owner === 'channel') return action === 'claim' ? { body: { delivery: null } } : { body: { ok: true } };
     // Without a model connection the host has nothing to answer with.
@@ -524,6 +542,8 @@ export interface ChannelAdapter {
   token(): string | null;
   /** Who the next scan turns out to be (the platform's own id of the person who scanned). */
   scanned(subject: string): void;
+  /** How the next configuration ends on the platform (connected unless said otherwise), as the adapter answers `status`. */
+  willConnectAs(state: string, errcode?: number): void;
   stop(): Promise<void>;
 }
 
@@ -533,14 +553,26 @@ export async function startChannelAdapter(story: StoryHub, t?: { after(fn: () =>
   const frames: Array<Record<string, any>> = [];
   let token: string | null = null;
   let subject = 'synthetic-platform-user';
+  let state = 'not_configured';
+  let errcode: number | undefined;
+  let next: { state: string; errcode?: number } = { state: 'connected' };
   const server = createServer(async (request, response) => {
     try {
       const frame = await readJson(request);
       frames.push(frame);
       if (frame.action === 'qr') return reply(response, { body: { location: 'https://192.0.2.60/scan?state=' + encodeURIComponent(frame.state) } });
       if (frame.action === 'identity') return reply(response, { body: { subject } });
-      if (frame.action === 'configure') token = typeof frame.channel?.token === 'string' ? frame.channel.token : null;
-      if (frame.action === 'disconnect') token = null;
+      if (frame.action === 'status') return reply(response, { body: { state, ...(errcode === undefined ? {} : { errcode }) } });
+      if (frame.action === 'notify') return reply(response, { body: { sent: state === 'connected' } });
+      if (frame.action === 'configure') {
+        token = typeof frame.channel?.token === 'string' ? frame.channel.token : null;
+        ({ state, errcode } = next);
+      }
+      if (frame.action === 'disconnect') {
+        token = null;
+        state = 'not_configured';
+        errcode = undefined;
+      }
       reply(response, { body: { ok: true } });
     } catch (error) {
       reply(response, { status: 500, body: { message: String(error) } });
@@ -556,6 +588,9 @@ export async function startChannelAdapter(story: StoryHub, t?: { after(fn: () =>
     token: () => token,
     scanned(next) {
       subject = next;
+    },
+    willConnectAs(wanted, code) {
+      next = { state: wanted, ...(code === undefined ? {} : { errcode: code }) };
     },
     async stop() {
       if (closed) return;
@@ -629,21 +664,6 @@ export async function channelCall(story: StoryHub, adapter: ChannelAdapter, op: 
 /** A message a person sent to the chat bot in a one-to-one chat, as the adapter hands it to the Hub. */
 export const channelMessage = (subject: string, text: string, platformId: string = randomUUID()) => ({ action: 'inbound', subject, platformId, text });
 
-/** A bind code a person sent to the chat bot, as the adapter hands it to the Hub (decision 226). */
-export const channelBind = (subject: string, code: string) => ({ action: 'bind', subject, code });
-
-/** The member presses 「获取绑定码」 on his personal settings (decision 226) and reads the code the page then shows. */
-export async function takeBindCode(web: ConsoleClient): Promise<string> {
-  const settings = await web.get('/console/settings');
-  const form = formsOf(settings.body).find((candidate) => candidate.action === '/console/settings/identity-code');
-  assert.ok(form, '个人设置上应当有「获取绑定码」：\n' + pageText(settings.body).slice(0, 600));
-  const taken = await web.post(form.action, form.fields);
-  assert.equal(taken.status, 303, taken.body);
-  const code = /绑定码\s*([0-9]{6})/.exec(pageText((await web.get('/console/settings')).body))?.[1];
-  assert.ok(code, '个人设置上应当显示 6 位绑定码');
-  return code;
-}
-
 export interface Scan {
   /** What the member's press of "扫码绑定本人身份" got: the redirect to the platform's QR page. */
   begin: ConsoleReply;
@@ -716,12 +736,18 @@ export async function botManagementPage(console: ConsoleClient): Promise<{ path:
   return { path, named: found !== null, page: await console.get(path) };
 }
 
-/** The administrator saves the model connection on the console's form (the one with the service address and the key). */
+/**
+ * The administrator saves the model connection on the console. Since decision 227 that takes two steps, as Circle's login does: the
+ * service (here 自定义 with the address) and the key, then the model out of the host's list or typed in.
+ */
 export async function saveModelOnConsole(console: ConsoleClient, model: { name: string; protocol: string; model: string; endpoint: string; key: string }): Promise<{ page: ConsoleReply; text: string }> {
   const { page } = await botManagementPage(console);
-  const form = formsOf(page.body).find((candidate) => 'endpoint' in candidate.fields && 'value' in candidate.fields);
-  assert.ok(form, '管理员的机器人页上应当有填模型服务地址和密钥的表单');
-  const saved = await submit(console, form, { name: model.name, protocol: model.protocol, model: model.model, endpoint: model.endpoint, value: model.key });
+  const first = formsOf(page.body).find((candidate) => 'provider' in candidate.fields && 'value' in candidate.fields);
+  assert.ok(first, '管理员的机器人页上应当有选模型服务、填密钥的表单');
+  const listed = await submit(console, first, { provider: 'custom', base_url: model.endpoint, value: model.key });
+  const second = formsOf(listed.body).find((candidate) => candidate.action.endsWith('/bot-model-save'));
+  assert.ok(second, '列出模型以后，应当有选模型的表单：\n' + pageText(listed.body).slice(0, 400));
+  const saved = await submit(console, second, { model_manual: model.model });
   return { page: saved, text: pageText(saved.body) };
 }
 

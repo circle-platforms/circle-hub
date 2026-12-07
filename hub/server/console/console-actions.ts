@@ -8,6 +8,7 @@ import './reset-actions.ts';
 import { UPLOAD_REFERENCE_ACTIONS, type RegisteredActionName } from './command-form.ts';
 import { mediaTypeFor } from '../upload.ts';
 import { systemForgetPage, systemTrialPage, systemVerifyFailedPage } from './operations.ts';
+import { BOT_MODEL_STEPS, botModelStep } from './bot-model-steps.ts';
 import { publication } from './pack-display.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { sessionOriginId, type ConsoleSession } from './session.ts';
@@ -27,7 +28,7 @@ export async function action(request: IncomingMessage, response: ServerResponse,
     request.resume();
     return neutralPage(ctx);
   }
-  if (!isPackStep(name) && !Object.hasOwn(ACTIONS, name) && name !== 'system-test' && name !== 'system-test-forget') {
+  if (!isPackStep(name) && !Object.hasOwn(ACTIONS, name) && !BOT_MODEL_STEPS.has(name) && name !== 'system-test' && name !== 'system-test-forget') {
     request.resume();
     return neutralPage(ctx);
   }
@@ -65,6 +66,7 @@ export async function action(request: IncomingMessage, response: ServerResponse,
     forbidden(response, '表单已过期或不是本控制台发出的，请刷新页面后重试');
     return null;
   }
+  if (BOT_MODEL_STEPS.has(name)) return botModelStep(ctx, options, session, name, form);
   if (name === 'system-test') return systemTrialPage(ctx, form, await runTrial(ctx, form));
   if (name === 'system-test-forget') return systemForgetPage(ctx, form, await runForgetTrial(ctx, form));
   if (name === 'system-add' || name === 'resource-add') {
