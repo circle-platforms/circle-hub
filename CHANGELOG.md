@@ -4,6 +4,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Send a browser that opens the Hub's address to the console. The root answered a bare 404 「没有这个地址」, which is what the owner met on 2026-12-07 when given the address without `/console`.
 - Let a deployment without a WeCom scan-login application run the private chat channel, and let a member bind by sending the bot a code (decision 226, model 101). Scanning needs a self-built application that only a WeCom administrator can create, and the channel needed the same application to turn the bot's encrypted sender ids into member ids, so a deployment with nothing but a smart bot could not open the channel at all. Without the application the channel now names a sender by the bot's own id, and `bot channel-start` needs only the channel. A member takes a six-digit code on the personal settings (five minutes, one use, never stored outside the process) and sends it to the bot; the adapter hands it to the channel's new `bind` operation, which binds the sender to the code's owner. Five wrong codes from one sender in ten minutes stop the checking for that sender until the ten minutes end. The personal settings card updates itself when the binding is made. With a scan-login application both ways are offered and land under the same issuer; adding or removing the application voids the bindings made the other way. Needs the WeCom adapter of Circle that knows `bind`.
 
 ## 0.5.5 - 2026-12-06

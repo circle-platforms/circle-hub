@@ -115,6 +115,15 @@ describe('request targets', () => {
   });
 });
 
+describe('/', () => {
+  test('the root sends a browser to the console; another path that is nothing stays 404', async () => {
+    const root = await send('/');
+    assert.equal(root.status, 303);
+    assert.equal(root.headers.location, '/console');
+    assert.equal((await send('/nothing-here')).status, 404);
+  });
+});
+
 describe('/healthz', () => {
   test('answers 200 without a token, with the release id (null in a checkout without release.json) and no secrets', async () => {
     const reply = await send('/healthz');

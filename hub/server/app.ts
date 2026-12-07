@@ -17,7 +17,7 @@ import { LiveEvents } from './console/live.ts';
 import { JobStore } from './console/manage.ts';
 import { SESSION_COOKIE, SECURE_SESSION_COOKIE, SessionStore } from './console/session.ts';
 import { PackStaging } from './console/staging.ts';
-import { BodyBudget, allowedHosts, cookiesOf, hostAllowed, originAllowed, ownOrigins, sendJson, sendRpcError, sendText } from './http.ts';
+import { BodyBudget, allowedHosts, cookiesOf, hostAllowed, originAllowed, ownOrigins, sendJson, sendRpcError, sendText, setCommonHeaders } from './http.ts';
 import { createRebuildHandler } from './rebuild-http.ts';
 import { handleLocalTools, localToolsTarget } from './local-tools.ts';
 import { handleProgramKit, programKitLabel, programKitTarget } from './assemble/program-kits.ts';
@@ -312,6 +312,13 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (url.pathname === '/console/rebuild' || url.pathname.startsWith('/console/rebuild/') || url.pathname.startsWith('/console/reset/status/') || url.pathname === '/console/admin/do/reset') return handleReset(request, response, url);
     if (url.pathname === '/console' || url.pathname.startsWith('/console/')) return handleConsole(request, response, url, consoleOptions);
     request.resume();
+    // The Hub's address opened in a browser: nothing lives at the root, and the console is where a person goes (the owner,
+    // 2026-12-07, met the bare 404 here when given the address alone).
+    if (url.pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
+      setCommonHeaders(response);
+      response.writeHead(303, { location: '/console' });
+      return void response.end();
+    }
     sendText(response, 404, '没有这个地址');
   };
 

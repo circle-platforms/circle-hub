@@ -167,7 +167,7 @@ Routes: `POST /mcp`; `POST /components/<id>/mcp` for each hosted component (belo
 `circle-hub-release@1` record refuses to start); the standard authorization's `/.well-known/oauth-protected-resource`,
 `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource/components/<id>/mcp` for each hosted
 component, `/.well-known/oauth-authorization-server` and `/oauth/{register,authorize,
-token,revoke}`; `/console/**`; anything else 404. Responses carry `nosniff`,
+token,revoke}`; `/console/**`; `GET /` (a browser given the Hub's address) 303 to `/console`; anything else 404. Responses carry `nosniff`,
 `no-store`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`. The referrer policy is `same-origin`, not
 `no-referrer`: under `no-referrer` a browser sends `Origin: null` with every form POST (Fetch, "append a request Origin
 header"), so nobody could sign in to the console; requests to other origins still get no referrer.
