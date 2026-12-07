@@ -1,0 +1,26 @@
+// Decision 229: a specification is bound to the recomposition only when the requirement number stands whole in a verbatim line of the
+// spec and a verbatim passage of the mind map. Synthetic texts only.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseSpecBindings, specBindingProblems, type SpecBinding } from './open-compile.ts';
+
+const SPEC = '| 需求号 | 12345 |\n| 标题 | 合成功能 |\n不支持 telnet 协议。\n';
+const SUBJECT = '{"root":{"data":{"text":"合成需求 12345 合成功能"}}}';
+const binding = (over: Partial<SpecBinding> = {}): SpecBinding => ({ file: 'manual:file:spec/synthetic.md', requirement: '12345', spec_quote: '| 需求号 | 12345 |', subject_quote: '合成需求 12345', ...over });
+
+test('a binding whose quotes stand verbatim in both texts and hold the number whole has no problem', () => {
+  assert.deepEqual(specBindingProblems(binding(), 0, { spec: SPEC, subject: SUBJECT }), []);
+});
+
+test('a quote not in its text, a number that is only part of a longer one, or a text the Hub gave none of is refused at its place', () => {
+  assert.equal(specBindingProblems(binding({ spec_quote: '| 需求号 | 12346 |' }), 0, { spec: SPEC, subject: SUBJECT }).length, 1);
+  assert.equal(specBindingProblems(binding({ requirement: '1234' }), 1, { spec: SPEC, subject: SUBJECT }).length, 2);
+  assert.equal(specBindingProblems(binding(), 2, { spec: null, subject: SUBJECT }).length, 1);
+  assert.equal(specBindingProblems(binding(), 2, { spec: SPEC, subject: null }).length, 1);
+});
+
+test('the --spec file is a list of one to three bindings of a manual or document-library file and a decimal number', () => {
+  assert.deepEqual(parseSpecBindings(JSON.stringify([binding()])), [binding()]);
+  for (const bad of ['{', '[]', JSON.stringify([1, 2, 3, 4].map(() => binding())), JSON.stringify([binding({ file: 'agile:mindmap:1' })]), JSON.stringify([binding({ requirement: '12a' })]), JSON.stringify([{ file: 'manual:file:x' }])])
+    assert.throws(() => parseSpecBindings(bad), bad);
+});

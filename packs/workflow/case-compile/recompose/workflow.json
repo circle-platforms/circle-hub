@@ -80,7 +80,9 @@
       "accepts": [
         "application/json",
         "doc:doc",
-        "agile:mindmap"
+        "agile:mindmap",
+        "manual:file",
+        "openkm:file"
       ],
       "description": "evidence exact bound source"
     }

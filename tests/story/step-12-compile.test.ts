@@ -20,7 +20,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import {
-  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, REQUEST_STEP, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -1061,6 +1061,32 @@ test('S09-7 脑图很大，有上百条原始用例：开始前先给出预计�
     const opened = await bed.openByTool({ cases: standardCases(autoids(100)), booking: booked.run });
     assert.equal(opened.code, 0, '开始编译这一步没有成功，预计时间也就没有给出。开始工具的原话：' + (opened.stdout + opened.stderr).slice(0, 600));
     assert.match(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/, '开始前的答复里要写预计要多久：\n' + opened.stdout.slice(0, 600));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+// Decision 229: a mind map that names its requirement is compiled with the specification of that requirement. The compile binds the
+// file to the recomposition only when a verbatim line of each holds the number whole; otherwise nothing is opened.
+test('S09-7 续 脑图写了需求号：开编时绑定这份需求的规格书，用例重组读得到它；对不上原文的不绑定，也不开运行', { ...T, timeout: 290_000 }, async () => {
+  const [id] = autoids(1);
+  const cases = standardCases([id]).map((spec) => ({ ...spec, title: '合成需求 ' + SPEC_PAGE.requirement + ' 取文件' }));
+  const spec = { file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement };
+  const booked = await bed.book();
+  try {
+    const refused = await bed.openByTool({ cases, booking: booked.run, spec: [{ ...spec, spec_quote: '| 需求号 | 12346 |' }] });
+    assert.equal(refused.code, 65, '规格书原文里没有这一行，不绑定：' + (refused.stdout + refused.stderr).slice(0, 600));
+    assert.equal(refused.record, null, '没有绑定规格书就不开运行');
+    const opened = await bed.openByTool({ cases, booking: booked.run, spec: [spec] });
+    assert.equal(opened.code, 0, '开始编译这一步没有成功：' + (opened.stdout + opened.stderr).slice(0, 600));
+    assert.deepEqual(opened.record?.spec, [SPEC_PAGE.file]);
+    const exported = await requestHttp(bed.world.hub.port, '/run-export/' + String(opened.record?.recompose_run) + '/run', { headers: { authorization: 'Bearer ' + bed.member.token } });
+    assert.equal(exported.status, 200, exported.body.slice(0, 300));
+    const sources = (JSON.parse(exported.body) as { run: { sources: Array<{ slot: string; reference: string }> } }).run.sources;
+    const bound = sources.filter((source) => source.slot === 'evidence');
+    assert.equal(bound.length, 1, '用例重组运行绑定了这份规格书：' + JSON.stringify(sources));
+    const served = await fetch('http://127.0.0.1:' + bed.world.hub.port + '/run-export/' + String(opened.record?.recompose_run) + '/sources/' + bound[0].reference.replace(/^src:/, '').split('/')[0], { headers: { authorization: 'Bearer ' + bed.member.token } });
+    assert.equal(await served.text(), SPEC_PAGE.body, '用例重组下载得到规格书原文');
   } finally {
     await bed.release(booked.run);
   }

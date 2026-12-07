@@ -69,18 +69,18 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "17ff422e16645366f116566706900263946a4400467e0adad7e39ed2c825fe5f",
-      "size": 10368
+      "sha256": "9a904ed24376f326660e03f0ba11bfaa294f7aa40f85e4a0dada2049bf503b6d",
+      "size": 11001
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "5de3e89fac980634c3ff7219f9a9edb63f9ae6fd657177ee2ea944ebd3d1eab8",
-      "size": 7712
+      "sha256": "683c6e3ad69ce5c3288e6ce1965458edba306fbaa931866930a3be6a943631cd",
+      "size": 8036
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "b30fc8c8e1c98689f2dadc6d221ffe39824a1dad284007fc75b36baffb97a431",
-      "size": 15371
+      "sha256": "ba276c33c98a58e6bbe8e0f5688a110b5266f56366a2f007145dc4b2fc36a2b6",
+      "size": 15512
     },
     {
       "path": "checks.json",
@@ -704,8 +704,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "1f9ea4c45d95a5197165b062350cdf5fcbf780483ee0b707f471b188af07274b",
-      "size": 40411
+      "sha256": "9ad6e6212ac2886299b4e36baa33426050a16de74d97b574e7e09d706e0982e2",
+      "size": 40890
     },
     {
       "path": "functions/subject.ts",
@@ -1234,8 +1234,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "447e7f5ce7b99b6481d7406ba341d3bc224abcd90d2235d034a91fe3d95a5a10",
-      "size": 66331
+      "sha256": "ac741ce334d45f05623b4ffecdf37f8998a01153d0477a8a0d5ea6c6e6f74c95",
+      "size": 71989
     },
     {
       "path": "tools/open-merge.cli.json",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "9abe67214c85e8292071b3ca0603c4bee2458d4f96144b87430e9f8219c15802",
-      "size": 54756
+      "sha256": "3912376f95f548be8bf2508a1cc805d75977998f128b6b29f4f97d6d1ffdd5a6",
+      "size": 54796
     }
   ]
 }

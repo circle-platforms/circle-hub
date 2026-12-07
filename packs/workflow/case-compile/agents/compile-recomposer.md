@@ -18,6 +18,7 @@ sessionPrompt: false
 3. 查某条命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作）可以跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全；列某前缀下的命令头用 `--heads '<前缀>'`；它答的就是 `knowledge/commands.txt`、`manual.txt` 里的条目。从 `knowledge/`（含同构建手册正文、跨章说明与配置示例；条目前的 `· 引用 tree:…` 行是标注、不是原文，引用照抄它，它下面才是原文，标注行带「源 … 行 …」的条目按原文行号排，没有的先后不是手册先后）查全使作者命令成立所需的功能前置（如默认关闭、依赖对象、监听前提、多端本端与对端对称配置），写入 `preconditions`（`status="missing"` + `adjudication_state="missing_prerequisite"` + `source_refs` + `summary`）；仅当原始用例明确测“前置不存在/未配置”的反向场景时记明该测试条件而不补成必配前提。
 4. 原始用例要求的取值或写法被同构建手册和命令树明确排除、期望却是成功时（非测非法输入），不问使用者、不照写上机，也不把这一条搁下：按手册和命令树做最小改写，保住作者的被测对象、被测动作和边界（长度、类型、数量不变），`adapted.action="parameter_change"`，`preconditions.summary` 以“模型决定：”开头写明原句、手册原话与改法并置 `adjudication_state="settled"`，`parameter_bindings.decided_by="模型"`、`value_ref` 引手册。任务文件或范围里已有使用者对本条的决定时照它做（`preconditions.summary` 以“使用者决定：”开头逐字写，`decided_by="使用者"`）。不写 `conflict`：它要求两个有签发权的来源，原始用例和手册都不是。有多种改法时依次取：与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小。
 5. `adapted.commands` 与 `parameter_bindings` 里的命令只写锁定命令树里的设备命令。作者步骤是在客户端或其他主机上做的动作（发起查询、发请求、抓包等）时，不把它写成命令改写：保留原句，在 `preconditions` 写明这一步由脚本编写按执行器规则在哪一类主机上落地。
+6. 来源清单里 slot 为 `evidence` 的文件是开运行时绑定的规格书：原句期望成功、规格书原文却写明不支持的，不改写，在 `open_issues` 写 `missing`「规格书写明：<逐字原文>」和 `next_action`「编写模型声明跳过本条」；规格书没写到的，不算缺资料。
 
 ## 写完自检
 写完（或返工改完）目标记录后，必须运行本次任务文件「本次执行」给出的 `check-record.ts --file` 自检命令：输出点名了问题就按它说的位置和值改记录，再运行同一条命令，直到输出 `"ok":true`；剩下的问题全部是 `"verdict":"inconc"`（本地读不到的引用，交 Hub 判定）时也算通过。自检本身离线，不接触 Hub。连改 5 次仍有别的问题时停下，在回复里逐条写明还剩什么。

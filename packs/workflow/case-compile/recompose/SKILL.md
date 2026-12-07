@@ -40,6 +40,8 @@ EOF
 
 读手册（含同构建手册正文、跨章说明与配置示例），把原始用例成立所缺的前置写全并记入 `preconditions`（`status="missing"` + `source_refs` + `summary`，含功能默认关闭、依赖对象没建、监听前提、多端本端与对端对称配置）；若对原始动作作了等价改写或步骤补全，在 `adapted` 写明 `equivalence_reason` 与 `equivalence_refs`。注意原始用例若明确要测“前置不存在/未配置”的反向场景，只记清该前提是测试条件，不写成必补前置。不要假设测试环境已经具备；运行器仅对执行器规则 `contract.cleanup` 声明的清配对象上发出、且命中其前缀规则的配置，在第 2 条及之后用例开始前与整本结束关闭连接时自动清理（收尾命令含存盘，也由该规则声明）；第 1 条用例前、其余设备、未命中规则的命令及跨步前置条件均须显式准备与恢复（运行器收尾覆盖的存盘等命令只写主步骤，不写 `cleanup:true`）。
 
+来源清单里 slot 为 `evidence` 的文件是开运行时绑定的规格书：原句期望成功、规格书原文却写明不支持的，不改写，在 `open_issues` 写 `missing`「规格书写明：<逐字原文>」和 `next_action`「编写模型声明跳过本条」；规格书没写到的，不算缺资料。
+
 每条原始用例写一个文件，**只接受下面这一种精简机器形状**（`submit-records` 会自动封装为 `recompose-record@2`；严禁写完整 `schema`/`test_case_identifier`/`test_objective`/`traceability`/`test_inputs`/`expected_results`/`postconditions` 或 `handling`，否则将被拒收）。除前两项外可省略；没有提出问题的原句保持原样。具体字段取值（如 `method.kind` 允许 `declared`、`recomposed`、`missing`）以 `tables/recompose-format.json` 为准。
 
 ```json
