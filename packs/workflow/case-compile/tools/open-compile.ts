@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -12,7 +12,7 @@ import { CallFailure, failCall, formatCallError, isRecord, localMinute, parseCli
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
 type CompileDocuments = Record<'contract' | 'inventory' | 'profile', string>;
-const USAGE = "open-compile.ts --hub <MCP地址> [--plumb <Plumb地址>] --subject <脑图外部标识或 src: 引用> --out <新文件> [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用>] [--judge plumb|jev|model]";
+const USAGE = "open-compile.ts --hub <MCP地址> [--plumb <Plumb地址>] --subject <脑图外部标识或 src: 引用> --out <新文件> [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用>] [--spec <规格书绑定 JSON 文件>] [--judge plumb|jev|model]";
 const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 export class NotReady extends Error {
@@ -38,7 +38,50 @@ export type CallTool = (name: string, args: Record<string, unknown>) => Promise<
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
 export type PlumbStatus = (url: string, key: string) => Promise<unknown>;
 export interface PlumbJudge { url: string; key: string; status: PlumbStatus }
-export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string } }
+export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[] }
+/**
+ * A specification bound to the recomposition of a compile (decision 229): the manual-store file, the requirement number that ties it to
+ * the mind map, and one verbatim line of each that carries that number. The model proposes it; open-compile checks the quotes against
+ * the texts the Hub reads and binds the file to the recomposition run only when both hold the number as a whole number.
+ */
+export interface SpecBinding { file: string; requirement: string; spec_quote: string; subject_quote: string }
+export const MAX_SPECS = 3;
+const SPEC_FILE = /^(?:manual|openkm):file:\S/u;
+/** The --spec file: a JSON list of one to MAX_SPECS bindings. A refusal names the position, the value received and the values allowed. */
+export function parseSpecBindings(text: string): SpecBinding[] {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new NotReady('--spec 文件不是 JSON；写法：[{"file":"manual:file:<路径>","requirement":"<需求号>","spec_quote":"<规格书里含需求号的一行原文>","subject_quote":"<脑图里含需求号的一段原文>"}]', SYSEXITS.EX_USAGE); }
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_SPECS) throw new NotReady(`--spec 文件要是 1 到 ${MAX_SPECS} 项的列表，收到 ${Array.isArray(value) ? `${value.length} 项` : typeof value}`, SYSEXITS.EX_USAGE);
+  return value.map((row, index) => {
+    const at = `--spec 第 ${index + 1} 项`;
+    if (!isRecord(row)) throw new NotReady(`${at}不是对象`, SYSEXITS.EX_USAGE);
+    for (const key of ['file', 'requirement', 'spec_quote', 'subject_quote'] as const) if (typeof row[key] !== 'string' || !(row[key] as string).trim()) throw new NotReady(`${at}的 ${key} 要写成非空文字（带引号），收到 ${row[key] === undefined ? '没有这一项' : JSON.stringify(row[key]).slice(0, 60)}`, SYSEXITS.EX_USAGE);
+    const binding = { file: (row.file as string).trim(), requirement: (row.requirement as string).trim(), spec_quote: row.spec_quote as string, subject_quote: row.subject_quote as string };
+    if (!SPEC_FILE.test(binding.file)) throw new NotReady(`${at} file「${binding.file.slice(0, 200)}」不是 manual:file:<路径> 或 openkm:file:<路径>`, SYSEXITS.EX_USAGE);
+    if (!/^[0-9]{1,12}$/u.test(binding.requirement)) throw new NotReady(`${at} requirement「${binding.requirement.slice(0, 40)}」不是 1 到 12 位数字`, SYSEXITS.EX_USAGE);
+    return binding;
+  });
+}
+/** What keeps one binding from tying its file to the mind map: each quote must stand verbatim in its text and hold the number whole. */
+export function specBindingProblems(binding: SpecBinding, index: number, texts: { spec: string | null; subject: string | null }): string[] {
+  const at = `--spec 第 ${index + 1} 项`, number = binding.requirement, out: string[] = [];
+  const digit = (text: string, place: number) => place >= 0 && place < text.length && text.charCodeAt(place) >= 48 && text.charCodeAt(place) <= 57;
+  // Whole in the text, not only in the quote: a quote cut inside a longer number does not hold it.
+  const holds = (quote: string, text: string): boolean => {
+    for (let found = text.indexOf(quote); found >= 0; found = text.indexOf(quote, found + 1))
+      for (let inner = quote.indexOf(number); inner >= 0; inner = quote.indexOf(number, inner + 1))
+        if (!digit(text, found + inner - 1) && !digit(text, found + inner + number.length)) return true;
+    return false;
+  };
+  const check = (quote: string, text: string | null, field: string, source: string) => {
+    if (text === null) out.push(`${at}的${source}读不到原文，${field} 无从核对`);
+    else if (!text.includes(quote)) out.push(`${at}的 ${field} 不在${source}原文里，要逐字复制`);
+    else if (!holds(quote, text)) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
+  };
+  check(binding.spec_quote, texts.spec, 'spec_quote', `规格书 ${binding.file} `);
+  check(binding.subject_quote, texts.subject, 'subject_quote', '脑图');
+  return out;
+}
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
 export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; estimatedMinutes: number }
 /**
@@ -398,6 +441,25 @@ export function startRunWaiting(call: CallTool, wait: WaitOptions = {}): StartRu
     }
   };
 }
+/** The text the Hub gives for a source read through source-read (one slot), or null when it gives none. */
+async function sourceText(call: CallTool, slot: 'mindmap' | 'manual_file', external: string): Promise<string | null> {
+  let reference = external;
+  if (!external.startsWith('src:')) {
+    const read = await call('start_run', { pack: 'source-read', inputs: { [slot]: { external } } });
+    const src = Array.isArray(runOf(read)?.sources) ? (runOf(read)!.sources as unknown[]).filter(isRecord).find((s) => s.slot === slot) : undefined;
+    if (read.failed || typeof src?.reference !== 'string') return null;
+    reference = src.reference;
+  }
+  const got = await call('get_nodes', { reference });
+  const content = isRecord(got.envelope?.content) ? got.envelope.content : null;
+  return !got.failed && typeof content?.text === 'string' ? content.text : null;
+}
+/** Decision 229: every --spec binding is checked against the texts the Hub reads before the recomposition run is opened with it. */
+async function checkSpecs(call: CallTool, subject: string, specs: readonly SpecBinding[]): Promise<void> {
+  const subjectText = await sourceText(call, 'mindmap', subject), problems: string[] = [];
+  for (const [index, binding] of specs.entries()) problems.push(...specBindingProblems(binding, index, { spec: await sourceText(call, 'manual_file', binding.file), subject: subjectText }));
+  if (problems.length) throw new NotReady(`规格书没有绑定，用例重组运行没有开：${problems.join('；')}`, SYSEXITS.EX_DATAERR);
+}
 export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
   const context = await resolveCompileContext(call, options, skillsRoot, plumb, jev, readRun);
   const { booking, build, version, documents, undecided } = context;
@@ -408,9 +470,11 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const recomposeParameters = options.autoid !== undefined ? { scope: { words: `单条原始用例 ${options.autoid}`, cases: [options.autoid] } } : (options.scope ? { scope: options.scope } : {});
   const parameters = compact({ autoid: options.autoid, scope: options.scope });
   let recomposeRun: Record<string, unknown>, recomposeRecord: string;
+  if (options.reuse && options.spec?.length) throw new NotReady('--spec 只在开新的用例重组时绑定；沿用已有重组（--recompose-run）时不写 --spec', SYSEXITS.EX_USAGE);
   if (options.reuse) { recomposeRun = { run: options.reuse.run }; recomposeRecord = options.reuse.record; }
   else {
-    const recompose = await startRun({ pack: 'recompose', ...top(), inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
+    if (options.spec?.length) await checkSpecs(call, options.subject, options.spec);
+    const recompose = await startRun({ pack: 'recompose', ...top(), inputs: { subject: subjectInput(options.subject), ...(options.spec?.length ? { evidence: options.spec.map((binding) => ({ external: binding.file })) } : {}) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
     if (product === undefined && lineUnsettled(recompose)) throw productDecision(undecided ?? []);
     const opened = runOf(recompose);
     if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR);
@@ -465,11 +529,11 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
+export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : async () => null);
-  const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse }) as OpenOptions;
+  const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined }) as OpenOptions;
   const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
-  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, judge: judge === 'model' || judge === 'jev' ? judge : undefined });
+  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return { opened, record, judge };
 }
@@ -684,15 +748,16 @@ export async function preflightAutomationEnvironment(
 
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
-  try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'booking-acquired': false, out: true, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false }, USAGE) as Record<string, string>; }
+  try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'booking-acquired': false, out: true, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, spec: false }, USAGE) as Record<string, string>; }
   catch (error) { process.stdout.write(`无法编译：开运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`); return SYSEXITS.EX_USAGE; }
   try {
     if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用使用者已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
     if ((args['recompose-run'] === undefined) !== (args['recompose-record'] === undefined)) throw new NotReady('--recompose-run 和 --recompose-record 要一起写（沿用已有重组时），或都不写', SYSEXITS.EX_USAGE);
     const exclude = args.exclude ? args.exclude.split(',').map((v) => v.trim()).filter(Boolean) : undefined, reuse = args['recompose-run'] ? { run: args['recompose-run'], record: args['recompose-record']! } : undefined;
     validateOpenInput({ hub: args.hub!, plumbUrl: args.plumb, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse });
+    const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
-    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse }, connect, skillsRoot, plumbStatus, readRun, wait);
+    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, plumbStatus, readRun, wait);
     const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;

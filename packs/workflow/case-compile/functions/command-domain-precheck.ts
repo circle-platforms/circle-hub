@@ -7,7 +7,7 @@ import { parseManifest } from './manifest.ts';
 import { parseProfile } from './profile.ts';
 import { readSlots } from './slots.ts';
 import { deviceCommandLines, planCommands } from './plan-commands.ts';
-import { commandDefinitions, runnerRule, type CatalogCommandDefinition } from './command-obligations.ts';
+import { commandDefinitions, runnerRule, writesConfigurationOf, type CatalogCommandDefinition } from './command-obligations.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readCommandPolicy, within } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { identityOf } from './typed-contract.ts';
@@ -69,7 +69,7 @@ export function commandDomainPrecheck(input: PrecheckInputs): CommandDomainRepor
     const row: PrecheckRow = { object: operation.object, operation: { pointer: operation.pointer, line: operation.line, identity }, rule: null, query: null, gaps: [] };
     report.rows.push(row);
     if (!identity) { row.gaps.push(gap(operation.pointer, '没有与冻结根绑定的完整且唯一类型化命令身份', '使用冻结命令树完整解析，不按命令文字猜测域')); continue; }
-    if (policy?.read_only.some(path => within(identity.path, path))) continue;
+    if (policy && !writesConfigurationOf(policy, definitions, identity)) continue;
     const matched = runnerRule(cleanup, operation.object, operation.line);
     if (!cleanup || !matched) { row.gaps.push(gap(operation.pointer, '没有覆盖该命令的已声明清理域', '由执行器规则发布者核对权威生成源并发布域映射')); continue; }
     const rule = cleanup.rules[matched.rule];

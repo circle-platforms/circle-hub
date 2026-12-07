@@ -1149,7 +1149,7 @@ systems have not been read or validated; the integrator supplies the actual bran
 
 ## 冻结命令规则（command-policy@1）
 
-产品声明 `/commands/show` 为只读观察范围。其余命令的逆操作按声明的树路径映射：`/commands/P` 对应 `/commands/no/P`，反向映射由更具体的 `/commands/no` 规则决定。两条命令都须在锁定树完整解析；不会通过去掉 no 认定一条原本不存在的命令。前导身份参数须由逆签名唯一确定，有歧义时产品作者须补显式 leading_parameters。规则随知识组成和运行冻结；没有可核验逆操作的计划不能放行。
+产品声明 `/commands/show` 为只读观察范围。其余命令的逆操作按声明的树路径映射：`/commands/P` 对应 `/commands/no/P`，反向映射由更具体的 `/commands/no` 规则决定。两条命令都须在锁定树完整解析；不会通过去掉 no 认定一条原本不存在的命令。前导身份参数须由逆签名唯一确定，有歧义时产品作者须补显式 leading_parameters。规则随知识组成和运行冻结；没有可核验逆操作的计划不能放行。产品另在 `configuration_access` 声明哪些命令级别写配置（famx 为 `DEMO_LEVEL_CONFIG`）：签名声明了其他级别的命令（例如 `ping`）不留下配置，不需要逆操作；签名没有声明级别的命令仍按写配置处理。
 
 ### Unterminated delimited blocks
 
@@ -1284,7 +1284,9 @@ contracts/src/command-grammar.ts): an omitted optional IPADDR argument no longer
 The command tree marks every item with `user_level`, the level at which the command sits. The parser keeps it by its native
 name on each overload (`CatalogSignature.access`, source evidence like a parameter's `native_type`, not part of syntax
 comparison) and shows it as a line of the entry's statement. It decides nothing about prompts: the runner contract declares
-which level each of its methods' prompts refuses, and the workflow pack checks a plan against that. Re-project the knowledge
+which level each of its methods' prompts refuses, and the workflow pack checks a plan against that. It does decide whether a
+command owes an inverse: `command_policy.configuration_access` names the levels whose commands write configuration, and a
+command whose overload declares another level owes none. Re-project the knowledge
 tree of each build to carry the level; the syntax of every entry is unchanged.
 
 ### Block-style table cells and the parameter a row states

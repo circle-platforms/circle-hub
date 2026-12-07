@@ -31,6 +31,8 @@ export interface PlanLoweringContext {
   knowledgeRoot: string; profileBed: string; profile?: LoweringProfile; bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; knowledgeTexts: ReadonlyMap<string, string>;
   atoms?: ReadonlyArray<{ atom_id: string; text: string; reference: string }>; recomposition?: { receipt: string; record_sha256?: string; case_id: string; expected_slots?: string[] };
   policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string>;
+  /** Whether a device line writes configuration, read from the locked catalog's declared access levels; false makes the line owe no cleanup. Absent: every line outside read_only does. */
+  configures?: (line: string) => boolean;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 export interface PlanReviewFlag { block_id: string; code: string; status: '未确认'; reason: string }
@@ -298,7 +300,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     }
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i]!;
-      if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy)) continue;
+      if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line) === false) continue;
       const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
       if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
       if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs });

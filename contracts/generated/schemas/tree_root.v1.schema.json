@@ -240,6 +240,18 @@
             ],
             "additionalProperties": false
           }
+        },
+        "configuration_access": {
+          "description": "The access levels (access.name of a locked command-tree signature) whose commands write configuration and owe a declared inverse or a runner cleanup; a command whose signature declares another level owes none. Absent: every command outside read_only owes one",
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^\\S+$"
+          }
         }
       },
       "required": [

@@ -135,10 +135,11 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
 
 ## 内容铁律
 1. 原文步骤与期望不重写、不删减、不替换作者的被测对象、被测动作或边界条件，也不凭空增设无来源的新测试目标；等价改写或补全须写明 \`equivalence_reason\` 与 \`equivalence_refs\`。
-2. 命令必须在同一构建 \`knowledge/\` 锁定的命令树中完整解析，不用缩写；写入 \`adapted.commands\` 或 \`slots\` 的每条命令都必须是**具体可执行的完整命令行**（按目录 \`words\` 逐词抄写，所有必填 \`<argN:...>\` 与选用的可选 \`[...]\` 参数一律换成合规具体字面值：字符串用双引号如 \`"web1"\`、整数写十进制数、合法关键字/枚举直接写词、未选用的可选 \`[...]\` 直接省略，严禁保留 \`<argN:...>\`、\`[...]\`、\`...\` 或 \`<中文>\`）。若命令语法含测试环境 IP 字段且原句/规则未定具体值，**禁止注入 RFC 3849（\`2001:db8::/32\`）占位地址**，改为在 \`parameter_bindings\` 写 \`kind: "seat_address"\`、座位与地址族（\`ipv4\`/\`ipv6\`）或写明于 \`open_issues\`，交脚本编写 \`address_bindings\` 下沉。正例：\`widget service ip "web1" 192.0.2.10\`；反例：\`widget listener <arg1:ipv4/ipv6> [<arg2:int ...>]\` 或带 \`<源IP>\` 尖括号写法。
+2. 命令必须在同一构建 \`knowledge/\` 锁定的命令树中完整解析，不用缩写；写入 \`adapted.commands\` 或 \`slots\` 的每条命令都必须是**具体可执行的完整命令行**（按目录 \`words\` 逐词抄写，所有必填 \`<argN:...>\` 与选用的可选 \`[...]\` 参数一律换成合规具体字面值：字符串用双引号如 \`"web1"\`、整数写十进制数、合法关键字/枚举直接写词、未选用的可选 \`[...]\` 直接省略，严禁保留 \`<argN:...>\`、\`[...]\`、\`...\` 或 \`<中文>\`）。若命令语法含测试环境 IP 字段且原句/规则未定具体值，**禁止注入 RFC 3849（\`2001:db8::/32\`）占位地址**，改为在 \`parameter_bindings\` 写 \`kind: "seat_address"\`、座位与地址族（\`ipv4\`/\`ipv6\`）或写明于 \`open_issues\`，交脚本编写 \`address_bindings\` 下沉。正例：\`widget service ip "web1" 192.0.2.10\`；反例：\`widget listener <arg1:ipv4/ipv6> [<arg2:int ...>]\` 或带 \`<源IP>\` 尖括号写法。原句写了具体地址、而它是作者自己环境里的服务器或对端、测试点不是这个地址本身时，命令照原句写，另在 \`parameter_bindings\` 写 \`kind: "seat_address"\`、\`seat\`、\`address_family\` 和 \`original_literal\`（作者原值），由脚本编写换成本测试环境同族的地址，不同的作者地址各写一条；测试点就是这个地址的，照原值保留。
 3. 查某条命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作）可以跑任务文件给出的 \`cmd-lookup.ts --param '<命令词>'\`，一次给全；列某前缀下的命令头用 \`--heads '<前缀>'\`；它答的就是 \`knowledge/commands.txt\`、\`manual.txt\` 里的条目。从 \`knowledge/\`（含同构建手册正文、跨章说明与配置示例；条目前的 \`· 引用 tree:…\` 行是标注、不是原文，引用照抄它，它下面才是原文，标注行带「源 … 行 …」的条目按原文行号排，没有的先后不是手册先后）查全使作者命令成立所需的功能前置（如默认关闭、依赖对象、监听前提、多端本端与对端对称配置），写入 \`preconditions\`（\`status="missing"\` + \`adjudication_state="missing_prerequisite"\` + \`source_refs\` + \`summary\`）；仅当原始用例明确测“前置不存在/未配置”的反向场景时记明该测试条件而不补成必配前提。
 4. 原始用例要求的取值或写法被同构建手册和命令树明确排除、期望却是成功时（非测非法输入），不问使用者、不照写上机，也不把这一条搁下：按手册和命令树做最小改写，保住作者的被测对象、被测动作和边界（长度、类型、数量不变），\`adapted.action="parameter_change"\`，\`preconditions.summary\` 以“模型决定：”开头写明原句、手册原话与改法并置 \`adjudication_state="settled"\`，\`parameter_bindings.decided_by="模型"\`、\`value_ref\` 引手册。任务文件或范围里已有使用者对本条的决定时照它做（\`preconditions.summary\` 以“使用者决定：”开头逐字写，\`decided_by="使用者"\`）。不写 \`conflict\`：它要求两个有签发权的来源，原始用例和手册都不是。有多种改法时依次取：与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小。
 5. \`adapted.commands\` 与 \`parameter_bindings\` 里的命令只写锁定命令树里的设备命令。作者步骤是在客户端或其他主机上做的动作（发起查询、发请求、抓包等）时，不把它写成命令改写：保留原句，在 \`preconditions\` 写明这一步由脚本编写按执行器规则在哪一类主机上落地。
+6. 来源清单里 slot 为 \`evidence\` 的文件是开运行时绑定的规格书：原句期望成功、规格书原文却写明不支持的，不改写，在 \`open_issues\` 写 \`missing\`「规格书写明：<逐字原文>」和 \`next_action\`「编写模型声明跳过本条」；规格书没写到的，不算缺资料。
 
 ## 写完自检
 写完（或返工改完）目标记录后，必须运行本次任务文件「本次执行」给出的 \`check-record.ts --file\` 自检命令：输出点名了问题就按它说的位置和值改记录，再运行同一条命令，直到输出 \`"ok":true\`；剩下的问题全部是 \`"verdict":"inconc"\`（本地读不到的引用，交 Hub 判定）时也算通过。自检本身离线，不接触 Hub。连改 5 次仍有别的问题时停下，在回复里逐条写明还剩什么。
@@ -178,7 +179,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       executeRule:
         '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行命令执行，只有三类：`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。',
     })}
-4. 不碰令牌、不调 Hub、不调 \`test-bed\`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 \`unmet\`/\`missing\`，在最终回复写给主代理的报告。
+4. 不碰令牌、不调 Hub、不调 \`test-bed\`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 \`unmet\`/\`missing\`，在最终回复写给主代理的报告。重组记录 \`open_issues\` 写了「编写模型声明跳过本条」的，\`handling\` 写 \`skipped\`，理由照抄其中的规格书原文。
 
 ## 编写核心守则
 1. 先完整读 \`items/<序号>.json\` 与简报 \`briefs/<序号>.md\`（已通过命令目录预选附带本条命令定义、参数取值范围、手册对各参数的说明、带引用手册摘录与配置恢复方法），查某条命令的完整写法（语法、参数类型与取值范围、\`value_domains\`、带 \`tree:\`/\`src:\` 引用的手册原文与逆操作）先跑任务文件给出的 \`cmd-lookup.ts --param '<命令词>'\`，一次给全；列某前缀下的命令头用 \`--heads '<前缀>'\`；查某个对象.方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限与允许的程序和字面命令、效果预算、取格、座位）跑 \`contract-lookup.ts --method '<对象>.<方法>'\`，列某对象的方法用 \`--methods '<对象>'\`，查块种类的必填、可选字段和示例用 \`--block '<块种类>'\`；不在 \`knowledge/commands.txt\`、\`manual.txt\`、\`contract.json\`、\`profile.json\`、\`slots.schema.json\`、\`tables/blocks-format.json\` 里逐段 grep 或分页读，严禁对原始 \`knowledge/manual.txt\` 或 \`knowledge/commands.txt\` 整文件读取或搜索（确有缺失时在报告写出缺口，不擅自扫库）；不逐条读 Hub。任务文件列出的同一次编译里其他用例的计划只是参考，取值和写法以本条原始用例、同构建手册和命令树为准。引文框里以 \`# /\` 开头的行是节点，每个条目前的 \`· 引用 tree:…\` 行是标注、不是原文，引用照抄它；它下面到下一个标注行或 \`# \` 行之前才是原文，一字不差（含全角标点与 \`**\`）。引文 \`quote.text\` 只从这些原文行连续复制，可只取一段，不带标注，不自加省略号；读工具把长行截断显示（末尾“…”）时，按行号读全再复制。标注行末尾有 \`源 <文件号> 行 <起>-<止>\` 时，同一节点的条目就按这个原文行号排列（行号挨着即原文挨着，示例命令的先后以它为准）；没有 \`源\` 的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后，示例命令的顺序不能从行序推断。
@@ -187,7 +188,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
 3. 执行器规则关掉的动作不能作为排除理由：先按同一构建手册和命令树用已开放设备方法完成原要求并说明对应关系。执行器规则缺类型、用途、效果或允许范围时记入给主代理的缺资料说明；不用确认标记绕过，不从 help 散文推断，不复制默认值、内部内容、认证候选或脱敏凭据。
 
 ### 按测试环境改写、前置与清理
-- 接口和地址来自测试环境清单，不得选用承载监听或触发通路的接口与地址且须同网段或有路由，改后恢复原地址；只在执行器规则标明为地址的位置换地址；保留并说明原始外部地址，不用自改外部地址。
+- 接口和地址来自测试环境清单，不得选用承载监听或触发通路的接口与地址且须同网段或有路由，改后恢复原地址；只在执行器规则标明为地址的位置、和重组记录里带 \`original_literal\` 的作者地址处换地址（后者在 \`address_bindings\` 写 \`author_case_literal\` 记作者原值）；其余原始外部地址照原值保留并说明，不自改外部地址。
 - 编写优先输出模型计划 IR（\`schema: "plan-ir@1"\`，由 \`check-plan.ts\` / \`pipeline.ts\` 自动下沉）：禁止在 IR 写 RFC 3849（\`2001:db8::/32\`）或测试环境清单具体 IP 字面值、禁止写运行期字段（\`bucket\`/\`recomposition\`/\`scope_root\`/\`slots\`/\`replacements\`/\`fidelity\`）或 \`quote.text\`，改声明 \`address_bindings\` 与 \`\${addr:<key>}\`、\`locator\`（\`reference+line_range/span\` 或 \`atom_id+span\`）、\`cleanup_mode\`（\`"auto"|"none"|"manual"\`）和 \`slot_bindings\`；除规则未覆盖的 \`manual\` 情形外禁止手写可推导清理命令。
 - 要查询的记录先在步骤前部创建再配置查询，触发前补齐全部前置（仅当原始用例明确要测“前置不存在/未配置”的反向场景时保留该无配置前提）。设备上的配置和观察都用执行器规则为该设备声明的方法；要跑很久的设备命令，在那一步给足读取时间，秒数不超过测试环境上限，等设备回到提示符再继续。
 - 参数取值：写进命令的每个值都要在手册对该参数的说明之内，包括长度、允许的字符、范围和可选值。只有设备执行时才产生的值，要在同一条自动化用例里先取出再用，取出的单格写进后面命令的 \`{}\`，运行器把它整个替换进去，\`{}\` 可以在引号里；手册允许指定名字时，由生成器指定，本条先创建，再配置、查询和清理，全部使用同一个名字。不写死设备生成的名字，不从上一次上机验证的设备输出抄值，也不沿用设备上已有的东西。
@@ -199,7 +200,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
 
 \`\`\`text
 每条 IR 文件: {schema:"plan-ir@1",item,handling,text,address_bindings?,cleanup_mode,slot_bindings?,steps|blocks,...}（提交 Hub 时由程序下沉为 slots.plan 恰好一条 {text,quotes?,data}，text 必填，并注入 bucket/recomposition/replacements/scope_root/quote.text）
-地址替换: replacements=[{case,bed},...]，一一对应，只用于类型确认的地址位置
+地址替换: replacements=[{case,bed},...]，一一对应，只用于类型确认的地址位置和重组记录许可的作者地址
 顺序步骤: blocks=[]；steps=[{object,method,args,keywords,description,author_step_refs?,precondition_source?},...]；expects 至少一项；手册/示例新增且未列于 preconditions 的前置与逆清理写 precondition_source:{reference,text}；author_step_refs 必须覆盖作者步骤：本条重组记录 atoms 里每条 kind 为 action 的 id（items/<n>.json，如 a2，不是序号）都要写进至少一步的 author_step_refs:["a2"]（blocks 模式写在块上），一步可写多个编号、一个编号可写在多步，也用于保真核对绑定；没有任何一步写它，check-plan 拒绝并点名；实现不了的不要硬凑，在最终回复向主代理报告原因
 设备 method: contract.output_methods 给该设备声明的方法；args 为文字；keywords 为文字或安全非负整数
 期望: {text,quote:{reference,text},after}；after 从 1 开始指产生输出的命令（不指等待）；禁 steps 中 literal_assertion；model_judgment 须写设备原文及 rationale；quote 取本条原始用例期望原句；length placeholder: {{domain:N}}、{{name:N}}；keywords.timeout <= max_wait_seconds
