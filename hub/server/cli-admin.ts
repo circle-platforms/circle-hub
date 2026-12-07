@@ -619,6 +619,16 @@ export async function refuseWhileBotRuns(ctx: CliContext, options: AdminCommandO
   }
 }
 
+/**
+ * A scan-login application set or removed changes how the adapter names senders (channelIssuer, decision 226): a running
+ * channel is told at once rather than at the server's next sync. A failure here is left to that sync, which retries and logs it.
+ */
+async function pushChannel(session: Session, vault: Parameters<typeof refreshChannel>[1]): Promise<void> {
+  const channel = await readChannel(vault).catch(() => null);
+  if (channel?.enabled !== true) return;
+  await refreshChannel(session.config().dataDir, vault, botOrigins(session.config())).catch(() => undefined);
+}
+
 export async function botCommand(session: Session, args: readonly string[]): Promise<number> {
   const [sub, ...rest] = args;
   if (!sub || !BOT_COMMANDS.includes(sub as (typeof BOT_COMMANDS)[number])) {
@@ -696,6 +706,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
       if (!parsed.success) throw new UsageError('通道配置字段无效');
       await vault.put(name, JSON.stringify(parsed.data));
       await recordBotSecretChange(store, 'identity', 'set', admin.id, new Date().toISOString());
+      await pushChannel(session, vault);
       session.out('登录应用配置已保存');
     } else {
       const parsed = channelProfile.safeParse(value);
@@ -712,14 +723,14 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     const slot: BotSecretSlot = identity ? 'identity' : 'channel';
     await vault.remove(vaultKey);
     await recordBotSecretChange(store, slot, 'remove', admin.id, new Date().toISOString());
+    if (identity) await pushChannel(session, vault);
     session.out(identity ? '登录应用配置已移除' : '私聊机器人配置已移除');
     return 0;
   }
   if (sub === 'channel-start' || sub === 'channel-stop') {
     const channel = await readChannel(vault);
-    if (!channel || !(await vault.has(identityProfileName))) {
-      throw new CliError('请先配置登录应用和私聊机器人');
-    }
+    // The scan-login application is not needed: without it the adapter names senders by the bot's own ids (decision 226).
+    if (!channel) throw new CliError('请先配置私聊机器人');
     const enabled = sub === 'channel-start';
     const action: BotSecretAction = enabled ? 'start_channel' : 'stop_channel';
     await vault.put(channelProfileName, JSON.stringify({ ...channel, enabled }));

@@ -16,6 +16,7 @@ import { recoverEditor } from './form-recovery.ts';
 import { performMemoryAction } from './memory.ts';
 import { executorDefinitionDownload } from './executor-definition.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
+import { bindingState } from '../personal-bot.ts';
 import type { ConsoleSession } from './session.ts';
 import { spaceActionFailure, performSpaceAction } from './spaces.ts';
 import { UploadError, boundaryOf, parseMultipart } from './upload.ts';
@@ -24,7 +25,7 @@ import {
 } from './console-http.ts';
 
 /** The forms a signed-in account posts about itself from its settings, under /console/settings/<name>. */
-export const MEMBER_POSTS: ReadonlySet<string> = new Set(['disconnect', 'full-name', 'identity-unbind']);
+export const MEMBER_POSTS: ReadonlySet<string> = new Set(['disconnect', 'full-name', 'identity-unbind', 'identity-code']);
 
 export async function handleAuthenticatedConsole(
   request: IncomingMessage,
@@ -56,6 +57,17 @@ export async function handleAuthenticatedConsole(
         }
         const stored = await options.deps.records.principals.setFullName!(principal, checked.value);
         session.notice = stored === null ? '已清除姓名' : '已保存姓名';
+        return redirect(response, '/console/settings');
+      }
+      if (segments[1] === 'identity-code') {
+        // A bind code for the chat bot (decision 226): while the channel runs and the account has no binding under its issuer.
+        // Otherwise nothing is issued and the page shows how things stand.
+        const vault = options.deps.records.vault;
+        const ways = typeof vault?.has === 'function' ? await bindingState(vault) : null;
+        const bound = ways?.issuer ? (await options.deps.records.principals.externalSubject(principal.id, ways.issuer)) !== null : false;
+        if (ways?.code && !bound && options.bindCodes && options.bindCodes.issue(principal) === null) {
+          return sendHtml(response, 503, page(ctx.chrome('请求未完成', { active: 'settings' }), errorLine('暂时不可用：等待使用的绑定码已达上限。')));
+        }
         return redirect(response, '/console/settings');
       }
       if (segments[1] === 'identity-unbind') {

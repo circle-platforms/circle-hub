@@ -8,7 +8,7 @@ import { BotApprovalModeSchema, BotConversationStatusSchema, BotDecisionActionSc
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
 import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
-import type { Principal, Vault } from '../records/api.ts';
+import { AccessError, ConflictError, type Principal, type Vault } from '../records/api.ts';
 import {
   authenticateAccessOnly,
   botError,
@@ -18,6 +18,7 @@ import {
   sendBotJson,
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
+import { BIND_CODE, type BindCodes } from './bind-codes.ts';
 import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
 import { conversationsIn, pendingIn, withKeptAnswers, withKeptModes } from './bot-mode.ts';
 import {
@@ -102,6 +103,32 @@ type StoredChannel = z.infer<typeof storedChannel>;
 
 export const identityIssuer = (tenant: string): string =>
   sha256Hex(JSON.stringify(['bot-identity-v1', tenant]));
+
+/**
+ * Who a channel's sender is (decision 226). With a scan-login application the adapter turns the bot's sender id into the
+ * platform's member id, named under the tenant; without one nothing can, so the sender id itself is named under an issuer of
+ * the bot. Bindings made under one of the two stop matching when an administrator adds or removes the application.
+ */
+export const botSenderIssuer = (bot: string): string => sha256Hex(JSON.stringify(['bot-sender-v1', bot]));
+export function channelIssuer(identity: { tenant: string } | null, channel: { bot: string }): string {
+  return identity === null ? botSenderIssuer(channel.bot) : identityIssuer(identity.tenant);
+}
+
+/**
+ * How a member binds now (decision 226): the issuer his binding counts under (the channel's, or the tenant's when only the
+ * scan-login application is set; null with neither), whether he can scan, and whether he can send a bind code (the channel runs).
+ */
+export async function bindingState(vault: Vault): Promise<{ issuer: string | null; scan: boolean; code: boolean }> {
+  const [identity, channel] = await Promise.all([
+    vault.has(identityProfileName).then((has) => (has ? readIdentity(vault) : null)),
+    vault.has(channelProfileName).then((has) => (has ? readChannel(vault) : null)),
+  ]);
+  return {
+    issuer: channel !== null ? channelIssuer(identity, channel) : identity !== null ? identityIssuer(identity.tenant) : null,
+    scan: identity !== null,
+    code: channel?.enabled === true,
+  };
+}
 
 export async function readChannel(vault: Vault): Promise<StoredChannel | null> {
   const raw = await vault.getText(channelProfileName);
@@ -791,11 +818,11 @@ export async function handleBot(
       const kept = await botStore.getConversationState(principal.id, op.data.conversation);
       if (kept !== null) hostOp = { ...op.data, mode: kept.mode };
     }
-    const identity =
-      (op.data.action === 'send' || op.data.action === 'decide') && (await deps.records.vault.has(identityProfileName))
-        ? await readIdentity(deps.records.vault)
-        : null;
-    const issuer = identity ? identityIssuer(identity.tenant) : null;
+    // The member's binding under the channel's issuer (channelIssuer), so that the host knows where the channel reaches him.
+    const routed = op.data.action === 'send' || op.data.action === 'decide';
+    const identity = routed && (await deps.records.vault.has(identityProfileName)) ? await readIdentity(deps.records.vault) : null;
+    const channel = routed && identity === null && (await deps.records.vault.has(channelProfileName)) ? await readChannel(deps.records.vault) : null;
+    const issuer = identity !== null ? identityIssuer(identity.tenant) : channel !== null ? botSenderIssuer(channel.bot) : null;
     const route = issuer
       ? { source: 'client', issuer, subject: await deps.records.principals.externalSubject(principal.id, issuer) }
       : undefined;
@@ -967,6 +994,7 @@ const channelInput = z.discriminatedUnion('action', [
     answers: z.record(z.string().min(1), z.union([z.string(), z.array(z.string())])).optional(),
   }),
   z.strictObject({ action: z.literal('next') }),
+  z.strictObject({ action: z.literal('bind'), subject: word, code: z.string().regex(BIND_CODE) }),
   z.strictObject({
     action: z.literal('receipt'),
     receipt: z.uuid(),
@@ -1020,16 +1048,7 @@ async function handleChannelFile(
       botError('BOT_CLIENT_FORBIDDEN', '缺少有效的通道成员身份头', '请在请求头中提供有效的 Bot-Member-Subject 后重试'),
     );
   }
-  const identity = await readIdentity(deps.records.vault);
-  if (!identity) {
-    req.resume();
-    return sendBotJson(
-      res,
-      403,
-      botError('BOT_CLIENT_FORBIDDEN', '外部身份未绑定', '请管理员启用扫码登录应用并由成员绑定外部身份后重试'),
-    );
-  }
-  const issuer = identityIssuer(identity.tenant);
+  const issuer = channelIssuer(await readIdentity(deps.records.vault), channel);
   const subject = Buffer.from(subjectHeader, 'base64url').toString('utf8');
   const lookup = () => deps.records.principals.externalMember(issuer, subject);
   const member = await lookup();
@@ -1038,7 +1057,7 @@ async function handleChannelFile(
     return sendBotJson(
       res,
       403,
-      botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试'),
+      botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台个人设置里绑定外部身份并确认账号启用后重试'),
     );
   }
   const stillActive = async () => {
@@ -1561,6 +1580,32 @@ async function handleChannelInbound(
   return sendBotJson(res, result.status, { accepted: result.status === 200 });
 }
 
+/**
+ * A bind code sent to the bot (decision 226): the code a signed-in member took on his personal settings binds the sender to his
+ * account. A wrong or expired code, and every code of a sender with too many wrong ones, is answered like an unbound sender;
+ * the code is used up whether the binding is made or refused as a conflict. The code goes to no log or record.
+ */
+async function handleChannelBind(
+  res: ServerResponse,
+  deps: ServerDeps,
+  codes: BindCodes | undefined,
+  issuer: string,
+  op: { subject: string; code: string },
+): Promise<void> {
+  const owner = codes?.take(sha256Hex(JSON.stringify([issuer, op.subject])), op.code) ?? null;
+  const unbound = () =>
+    sendBotJson(res, 403, botError('CHANNEL_IDENTITY_UNBOUND', '绑定码不对、已过期，或这个发件人错的次数太多', '请成员在控制台个人设置里重新获取绑定码'));
+  if (owner === null) return unbound();
+  try {
+    await deps.records.principals.bindExternalIdentity(owner, issuer, op.subject);
+  } catch (error) {
+    if (error instanceof ConflictError) return sendBotJson(res, 409, botError('BOT_CONFLICT', '这个外部身份或这个账户已有别的绑定'));
+    if (error instanceof AccessError) return unbound();
+    throw error;
+  }
+  return sendBotJson(res, 200, { bound: true, member: owner.name });
+}
+
 export async function handleBotChannel(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1568,6 +1613,7 @@ export async function handleBotChannel(
   budget: BodyBudget,
   sha?: string,
   delegation?: BotDelegationManager,
+  bindCodes?: BindCodes,
 ): Promise<void> {
   if (sha === undefined && (req.method !== 'POST' || req.headers.origin || mediaTypeOf(req) !== 'application/json')) {
     req.resume();
@@ -1609,27 +1655,20 @@ export async function handleBotChannel(
         botError('BOT_INVALID_REQUEST', '通道请求字段无效', '请核对通道操作类型与必填字段后重试'),
       );
     }
-    const identity = await readIdentity(deps.records.vault);
-    if (!identity) {
-      return sendBotJson(
-        res,
-        503,
-        botError('BOT_DISABLED', '通道身份应用尚未启用', '请管理员在控制台配置扫码登录应用后重试'),
-      );
-    }
-    const issuer = identityIssuer(identity.tenant);
+    const issuer = channelIssuer(await readIdentity(deps.records.vault), channel);
     const channelId = sha256Hex(JSON.stringify([issuer, channel.bot]));
     const op = parsed.data;
     // The host is given the Hub's address (as the adapter's request reached it) together with the credential it acts as the member with.
     const credentialFor = delegation ? (memberId: string) => delegation.credentialFor(req, memberId) : undefined;
     if (op.action === 'receipt') return handleChannelReceipt(res, deps, op, channelId);
     if (op.action === 'next') return handleChannelNext(res, deps, issuer, channelId);
+    if (op.action === 'bind') return handleChannelBind(res, deps, bindCodes, issuer, op);
     const member = await deps.records.principals.externalMember(issuer, op.subject);
     if (!member) {
       return sendBotJson(
         res,
         403,
-        botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试'),
+        botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台个人设置里绑定外部身份并确认账号启用后重试'),
       );
     }
     if (op.action === 'authorize') return sendBotJson(res, 200, { bound: true });
@@ -1701,11 +1740,9 @@ export async function refreshChannel(directory: string, vault: Vault, origins: R
   if (channel.enabled && !origins.has(new URL(channel.hub).origin)) {
     throw new CliError('适配器须访问本部署声明的 Hub 地址');
   }
-  const stored = channel.enabled ? await readIdentity(vault) : null;
+  if (!channel.enabled) return callBot(directory, { action: 'disconnect' }, 'channel');
+  // Without a scan-login application the configuration carries no identity: the adapter names senders by the bot's own ids.
+  const stored = await readIdentity(vault);
   const identity = stored ? { tenant: stored.tenant, application: stored.application, secret: stored.secret } : null;
-  return callBot(
-    directory,
-    channel.enabled && identity ? { action: 'configure', identity, channel } : { action: 'disconnect' },
-    'channel',
-  );
+  return callBot(directory, identity ? { action: 'configure', identity, channel } : { action: 'configure', channel }, 'channel');
 }

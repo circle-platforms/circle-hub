@@ -24,6 +24,7 @@ import { handleProgramKit, programKitLabel, programKitTarget } from './assemble/
 import {handlePersonalSync,personalSyncTarget,SyncAdmission} from './personal-sync.ts';
 import { handleRunExport, runExportTarget } from './run-export.ts';
 import { IdentityChallenges } from './console/member-identity.ts';
+import { bindCodesOf } from './bind-codes.ts';
 import {
   botFilesPath,
   cleanupBotRuntimeTempFiles,
@@ -202,6 +203,9 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   let retentionSweep: Promise<void> | undefined;
   let renewalTimer: ReturnType<typeof setInterval> | undefined;
   let renewalRound: Promise<unknown> | undefined;
+  // The bind codes members take on their personal settings and send to the chat bot (decision 226): one store for the
+  // console that issues them and the channel door that takes them, per assembly.
+  const bindCodes = bindCodesOf(deps, clock);
   const consoleOptions = {
     deps, sessions, ownOrigins: () => origins, log, jobs, live,
     staging,
@@ -211,6 +215,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     ...(options.bridge ? { bridge: options.bridge } : {}),
     authorizations, secureRequest,
     identityChallenges: new IdentityChallenges(),
+    bindCodes,
   };
 
   let resetHandler: Promise<ReturnType<typeof createRebuildHandler>> | undefined;
@@ -282,8 +287,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (url.pathname === botSessionsPath || url.pathname.startsWith(botSessionsPath + '/')) return handleBotSessions(request, response, deps, budget, url);
     if (url.pathname === botMemberSecretsPath || url.pathname.startsWith(botMemberSecretsPath + '/')) return handleBotMemberSecrets(request, response, deps, budget, url);
     if (url.pathname.startsWith(botFilesPath)) return handleBotFile(request, response, deps, url.pathname.slice(botFilesPath.length), (p) => isBotEnabledForPrincipal(deps, p?.id));
-    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length), botDelegation);
-    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget, undefined, botDelegation);
+    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length), botDelegation, bindCodes);
+    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget, undefined, botDelegation, bindCodes);
     if (url.pathname === chatPath) return handleBot(request, response, deps, budget, botDelegation);
     if (isBot) {
       request.resume();

@@ -591,11 +591,14 @@ export const CHANNEL = { tenant: 'synthetic-tenant', application: 'synthetic-sca
  * secret) and the chat bot (its id and secret), and then starts the channel. The address the adapter reaches the Hub at is the one
  * the Hub declares for itself, which for a Hub assembled in a test on an ephemeral port is port 0.
  */
-export async function openChannel(story: StoryHub, adapter: ChannelAdapter, options: { adminLogin?: boolean } = {}): Promise<{ identity: CommandRun; channel: CommandRun; started: CommandRun }> {
-  const identity = await story.circleHub(['bot', 'identity-set'], {
-    secrets: { 'personal-bot.identity': JSON.stringify({ tenant: CHANNEL.tenant, application: CHANNEL.application, secret: 'synthetic-scan-secret-' + randomBytes(4).toString('hex'), ...(options.adminLogin ? { adminLogin: true } : {}) }) },
-  });
-  assert.equal(identity.code, 0, identity.text);
+export async function openChannel(story: StoryHub, adapter: ChannelAdapter, options: { adminLogin?: boolean; scanApp?: boolean } = {}): Promise<{ identity: CommandRun | null; channel: CommandRun; started: CommandRun }> {
+  // Without the scan application (scanApp: false) the channel names a sender by the bot's own id (decision 226).
+  const identity = options.scanApp === false
+    ? null
+    : await story.circleHub(['bot', 'identity-set'], {
+      secrets: { 'personal-bot.identity': JSON.stringify({ tenant: CHANNEL.tenant, application: CHANNEL.application, secret: 'synthetic-scan-secret-' + randomBytes(4).toString('hex'), ...(options.adminLogin ? { adminLogin: true } : {}) }) },
+    });
+  if (identity !== null) assert.equal(identity.code, 0, identity.text);
   const channel = await story.circleHub(['bot', 'channel-set'], {
     secrets: { 'personal-bot.channel': JSON.stringify({ bot: CHANNEL.bot, hub: 'http://127.0.0.1:0/', secret: 'synthetic-channel-secret-' + randomBytes(4).toString('hex') }) },
   });
@@ -625,6 +628,21 @@ export async function channelCall(story: StoryHub, adapter: ChannelAdapter, op: 
 
 /** A message a person sent to the chat bot in a one-to-one chat, as the adapter hands it to the Hub. */
 export const channelMessage = (subject: string, text: string, platformId: string = randomUUID()) => ({ action: 'inbound', subject, platformId, text });
+
+/** A bind code a person sent to the chat bot, as the adapter hands it to the Hub (decision 226). */
+export const channelBind = (subject: string, code: string) => ({ action: 'bind', subject, code });
+
+/** The member presses 「获取绑定码」 on his personal settings (decision 226) and reads the code the page then shows. */
+export async function takeBindCode(web: ConsoleClient): Promise<string> {
+  const settings = await web.get('/console/settings');
+  const form = formsOf(settings.body).find((candidate) => candidate.action === '/console/settings/identity-code');
+  assert.ok(form, '个人设置上应当有「获取绑定码」：\n' + pageText(settings.body).slice(0, 600));
+  const taken = await web.post(form.action, form.fields);
+  assert.equal(taken.status, 303, taken.body);
+  const code = /绑定码\s*([0-9]{6})/.exec(pageText((await web.get('/console/settings')).body))?.[1];
+  assert.ok(code, '个人设置上应当显示 6 位绑定码');
+  return code;
+}
 
 export interface Scan {
   /** What the member's press of "扫码绑定本人身份" got: the redirect to the platform's QR page. */

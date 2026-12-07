@@ -712,8 +712,9 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   and returns a random initial password once. Both require the session CSRF token and own origin.
   `POST /console/settings/full-name` writes or clears the signed-in account's own full name (decision 225; `fullNameOf`
   decides, and a refused value is answered 400 with the limit and the length, or the reason) and
-  `POST /console/settings/identity-unbind` removes the account's own external identities; like
-  `POST /console/settings/disconnect`, both require the session CSRF token and own origin and take no account from the form.
+  `POST /console/settings/identity-unbind` removes the account's own external identities and
+  `POST /console/settings/identity-code` gives the account a bind code for the chat bot (decision 226); like
+  `POST /console/settings/disconnect`, they require the session CSRF token and own origin and take no account from the form.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
   send the real one).
@@ -1178,6 +1179,25 @@ pages and tools described elsewhere in this README are what exists.
     still refuses; the words for those no longer say 「或它没有按时回答」, which a time-out never reaches now: 「没有连上它，或它的回答不能用」. Limit: a host that is alive and too busy to
     answer within the limit is taken as stopped; that is the ruling, and the limit is the one `callBot` always had. `AdminCommandOptions.botHostTimeoutMs` is for tests, which
     use a short one with a host that takes the call and says nothing.
+29. **A channel runs without a scan-login application, and a member binds by sending a code to the bot** (`personal-bot.ts` `channelIssuer`,
+    `botSenderIssuer`, `bindingState`, `handleChannelBind`; `bind-codes.ts`; `console/settings.ts`, `console/console-posts.ts`, `console/live.ts`, `cli-admin.ts`;
+    decision 226, the owner on 2026-12-07). With a scan-login application the adapter turns the bot's sender id into the platform's member
+    id and the channel names a person under the tenant's issuer, as before. Without one nothing can turn it, so `refreshChannel` hands the adapter
+    a `configure` without `identity`, the adapter passes the sender id on unchanged, and the channel names a person under an issuer of the bot
+    (`sha256(["bot-sender-v1", bot])`); the channel door, its file door and the route of `/api/bot/v1` all take the issuer from `channelIssuer`, and
+    `bot channel-start` needs only the channel. Bindings made under one issuer do not count under the other: `bot identity-set` and `identity-remove`
+    push the new configuration to a running adapter at once (`pushChannel`; a failure is left to the server's 30-second sync), and the personal
+    settings count a binding under the current issuer only. A member with no binding under it takes a code there while the channel runs
+    (`POST /console/settings/identity-code`): six digits, five minutes, one use, a new one voids the earlier; the codes live in the process
+    (`bindCodesOf`: one store per assembly, so that a console and a channel door built over the same dependencies share it), never in a
+    record, a log or the call log, and a restart voids them. The channel's `bind` op (`{action, subject, code}`, the code six ASCII digits or
+    400) is answered before the member lookup: the code's owner binds the sender as himself (`bindExternalIdentity`, the same change record as a
+    scan), 200 `{bound: true, member: <user name>}`; a wrong, expired or used code, and any code of a sender with five wrong ones in ten
+    minutes, 403 `CHANNEL_IDENTITY_UNBOUND`; a conflict 409 `BOT_CONFLICT`, the code used up all the same. The 企业微信 card of the personal
+    settings is a live module (`member.identity`, read from `member-external-identity@1` records and sent to the member alone), so a page left open
+    turns to 已绑定 when the bot takes the code. **Needs from Circle's WeCom adapter** (`apps/wecom`): accept a `configure` without `identity` and pass
+    the sender id as the subject; after an `inbound` answered 403 `CHANNEL_IDENTITY_UNBOUND` for a lone message of exactly six digits, send `bind`
+    and tell the person the outcome; an older adapter fails on a `configure` without `identity` and stays disconnected.
 
 ## Limits
 

@@ -7,7 +7,8 @@ import { BotSecretChangeAudit } from '../../../contracts/src/resources.ts';
 import { MANIFEST_FILE, layoutAt, listBackups } from '../../platform/api.ts';
 import { FULL_NAME_MAX, maskPlaceholder, type Team, type Teams } from '../../records/api.ts';
 import type { CommandRun } from '../command-bridge.ts';
-import { inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, readIdentity, type BotProfile } from '../personal-bot.ts';
+import { bindingState, inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, readIdentity, type BotProfile } from '../personal-bot.ts';
+import { localMinute } from './format.ts';
 import { commands } from './commands.ts';
 import { connectedClients, clientLabel, disconnectRef } from './circles.ts';
 import { CLIENT_COLUMNS, clientRow } from './connections.ts';
@@ -248,11 +249,12 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
   const { principals } = ctx.deps.records;
   const teams = (ctx.deps.records as { teams?: Teams }).teams;
   const csrf = ctx.csrf ?? '';
-  const [total, names, bindings, scanLogin, memberships] = await Promise.all([
+  const vault = ctx.deps.records.vault;
+  const [total, names, bindings, ways, memberships] = await Promise.all([
     secondTabCount(ctx, run),
     principals.fullNames ? principals.fullNames([ctx.principal.id]).catch(() => null) : Promise.resolve(new Map<string, string>()),
     principals.externalIdentityBindings ? principals.externalIdentityBindings(ctx.principal.id).catch(() => null) : Promise.resolve([]),
-    ctx.deps.records.vault?.has?.('personal-bot.identity')?.catch(() => false) ?? Promise.resolve(false),
+    typeof vault?.has === 'function' ? bindingState(vault).catch(() => null) : Promise.resolve({ issuer: null, scan: false, code: false }),
     teams ? teams.membershipsMany(ctx.principal, [ctx.principal.id]).catch(() => null) : Promise.resolve(new Map<string, Team[]>()),
   ]);
   const belonging = memberships === null ? '暂不可读' : (memberships.get(ctx.principal.id) ?? []).map((team) => team.name).join('、') || '无';
@@ -266,14 +268,23 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
     ['角色', uiLabelOf('permission_role', ctx.principal.role)],
     ['所属团队', belonging],
   ]));
-  const latest = bindings?.at(-1);
-  const wecom = bindings === null
+  // Bound means bound under the issuer the channel reads now: a binding left from before the scan-login application was
+  // added or removed no longer reaches him (decision 226). With neither way open, any binding of his is shown.
+  const current = bindings === null || ways === null ? null : bindings.filter((binding) => ways.issuer === null || binding.issuer === ways.issuer);
+  const latest = current?.at(-1);
+  const pending = ways?.code ? ctx.bindCodes?.pending(ctx.principal.id) ?? null : null;
+  const unbound = ways !== null && (ways.code || ways.scan)
+    ? html`<div class="ch-stack">${pending === null ? '' : html`${kv([['绑定码', code(pending.code)], ['有效至', localMinute(pending.expires.toISOString())]])}<p class="ch-meta">在企业微信里把绑定码发给机器人。</p>`}<div class="ch-actions">${ways.code ? html`<form method="post" action="/console/settings/identity-code"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">获取绑定码</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div></div>`
+    : null;
+  const wecomBox = current === null
     ? box({ title: '企业微信' }, errorLine('绑定状态暂不可读'))
     : latest !== undefined
       ? box({ title: '企业微信', tail: chip('已绑定', 'pass') }, html`<div class="ch-stack">${kv([['绑定时间', when(latest.bound_at)]])}<form method="post" action="/console/settings/identity-unbind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn ch-btn--secondary" type="submit">解除绑定</button></form></div>`)
-      : scanLogin
-        ? box({ title: '企业微信', tail: chip('未绑定', 'unchecked') }, html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>`)
-        : box({ title: '企业微信' }, html`<p class="ch-meta" data-bot-identity-notice>管理员还没有开通扫码登录。</p>`);
+      : unbound !== null
+        ? box({ title: '企业微信', tail: chip('未绑定', 'unchecked') }, unbound)
+        : box({ title: '企业微信' }, html`<p class="ch-meta" data-bot-identity-notice>管理员还没有开通企业微信绑定。</p>`);
+  // The card follows his binding while the page is open: a code sent to the bot turns it into 已绑定 (member.identity).
+  const wecom = liveModule('wecom-binding', ['member.identity'], wecomBox);
   const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, null, total)}<div class="ch-stack" data-settings-tab="personal"><section class="ch-section" data-columns="2">${info}${wecom}</section></div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '本人的姓名与企业微信绑定' }), pageLayout(body, { inspector: null })) };
 }
@@ -435,7 +446,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     title: '私聊机器人通道',
     hint: '配置外部消息适配器接入 Hub 所需的机器人标识、访问地址与密钥，并控制通道启停。',
     tail: chip(channel ? (channel.enabled ? '已请求启用' : '已配置，已停用') : '未配置', channel ? (channel.enabled ? 'pass' : 'incomplete') : 'unchecked'),
-  }, html`<p class="ch-meta">请从外部消息平台获取机器人标识与密钥；保存通道与扫码登录应用后，可在此请求启用或停止私聊通道。</p>${channelForm}${channel && identity ? html`<div class="ch-actions">${actionForm(channel.enabled ? 'bot-channel-stop' : 'bot-channel-start', csrf, '', channel.enabled ? '停止私聊通道' : '启动私聊通道', { primary: false })}</div>` : ''}`);
+  }, html`<p class="ch-meta">请从外部消息平台获取机器人标识与密钥；保存通道后，可在此请求启用或停止私聊通道。</p>${channelForm}${channel ? html`<div class="ch-actions">${actionForm(channel.enabled ? 'bot-channel-stop' : 'bot-channel-start', csrf, '', channel.enabled ? '停止私聊通道' : '启动私聊通道', { primary: false })}</div>` : ''}`);
 
   const changes = await recentBotSecretChanges(ctx);
   const changeRows = await Promise.all(changes.map(async (row) => [labelOf('bot_secret_slot', row.slot), labelOf('bot_secret_action', row.action), await ctx.userName(row.by), when(row.at)]));
