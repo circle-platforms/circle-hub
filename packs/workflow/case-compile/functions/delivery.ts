@@ -377,7 +377,8 @@ export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosu
   const plans = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan : [];
   const data = isRecord(plans[0]) && isRecord(plans[0].data) ? plans[0].data : null;
   const preconditions = data && isRecord(data.block_context) && Array.isArray(data.block_context.preconditions) ? data.block_context.preconditions : [];
-  const unmet = [...new Set(preconditions.flatMap((row): string[] => (isRecord(row) && row.state === 'unmet' && typeof row.missing === 'string' && row.missing.trim() ? [row.missing.trim()] : [])))];
+  const named = (row: Record<string, unknown>): string => [row.missing, isRecord(row.quote) ? row.quote.text : undefined, row.id].find((value): value is string => typeof value === 'string' && value.trim() !== '')?.trim() ?? '';
+  const unmet = [...new Set(preconditions.flatMap((row): string[] => (isRecord(row) && row.state === 'unmet' ? [named(row)].filter(Boolean) : [])))];
   const replacements = (data && Array.isArray(data.replacements) ? data.replacements : []).flatMap((row): Array<{ case: string; bed: string }> => (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string' && row.case !== row.bed ? [{ case: row.case, bed: row.bed }] : []));
   return { unmet, replacements };
 }
@@ -631,7 +632,7 @@ export function deliveryReport(input: ReportInput): string {
       for (const outcome of rewritten) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...rewriteItems(input, outcome));
     }
   }
-  const unmetCases = input.assembly.cases.filter((outcome) => input.unmet?.[outcome.autoid]?.length);
+  const unmetCases = input.assembly.cases.filter((outcome) => outcome.history.length && input.unmet?.[outcome.autoid]?.length);
   if (unmetCases.length) {
     lines.push('', '## 上机前没有核实的前置', '', UNMET_HEAD);
     for (const outcome of unmetCases) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...input.unmet![outcome.autoid]!.map((missing) => `- ${publicWords(missing)}`));

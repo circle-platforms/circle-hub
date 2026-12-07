@@ -214,8 +214,9 @@ test('Plumb not ready yields needs_decision with safe re-entry across wait, mode
   assert.deepEqual([mDone.status, mDone.judge], ['done', 'model']);
   assert.ok(mWorld.commands.slice(4).every((c) => !c.includes('%PLUMB_URL%') && !c.includes('--plumb')));
 
-  const jWorld = await makeWorld({}), jDone = await jWorld.run(startArgs({ judge: 'jev' }));
+  const jWorld = await makeWorld({}), jDone = await jWorld.run(startArgs({ judge: 'jev', spec: 'spec.json' }));
   assert.deepEqual([jDone.status, readJson('pipeline.json').judge], ['done', 'jev']);
+  assert.ok(jWorld.commands.some((c) => c.includes('open-compile.ts') && c.includes("--spec 'spec.json'")), 'args.spec reaches the open tool as a declared option');
   assert.ok(jWorld.commands.every((c) => !c.includes('%PLUMB_URL%')));
 });
 

@@ -17,6 +17,8 @@ test('a quote not in its text, a number that is only part of a longer one, or a 
   assert.equal(specBindingProblems(binding({ requirement: '1234' }), 1, { spec: SPEC, subject: SUBJECT }).length, 2);
   assert.equal(specBindingProblems(binding(), 2, { spec: null, subject: SUBJECT }).length, 1);
   assert.equal(specBindingProblems(binding(), 2, { spec: SPEC, subject: null }).length, 1);
+  const longer = '| 需求号 | 123456 |\n';
+  assert.equal(specBindingProblems(binding({ spec_quote: '| 需求号 | 12345' }), 0, { spec: longer, subject: SUBJECT }).length, 1, 'a quote cut inside a longer number of the text');
 });
 
 test('the --spec file is a list of one to three bindings of a manual or document-library file and a decimal number', () => {

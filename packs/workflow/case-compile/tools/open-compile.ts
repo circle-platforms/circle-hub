@@ -55,7 +55,7 @@ export function parseSpecBindings(text: string): SpecBinding[] {
   return value.map((row, index) => {
     const at = `--spec 第 ${index + 1} 项`;
     if (!isRecord(row)) throw new NotReady(`${at}不是对象`, SYSEXITS.EX_USAGE);
-    for (const key of ['file', 'requirement', 'spec_quote', 'subject_quote'] as const) if (typeof row[key] !== 'string' || !(row[key] as string).trim()) throw new NotReady(`${at}缺 ${key}（非空文字）`, SYSEXITS.EX_USAGE);
+    for (const key of ['file', 'requirement', 'spec_quote', 'subject_quote'] as const) if (typeof row[key] !== 'string' || !(row[key] as string).trim()) throw new NotReady(`${at}的 ${key} 要写成非空文字（带引号），收到 ${row[key] === undefined ? '没有这一项' : JSON.stringify(row[key]).slice(0, 60)}`, SYSEXITS.EX_USAGE);
     const binding = { file: (row.file as string).trim(), requirement: (row.requirement as string).trim(), spec_quote: row.spec_quote as string, subject_quote: row.subject_quote as string };
     if (!SPEC_FILE.test(binding.file)) throw new NotReady(`${at} file「${binding.file.slice(0, 200)}」不是 manual:file:<路径> 或 openkm:file:<路径>`, SYSEXITS.EX_USAGE);
     if (!/^[0-9]{1,12}$/u.test(binding.requirement)) throw new NotReady(`${at} requirement「${binding.requirement.slice(0, 40)}」不是 1 到 12 位数字`, SYSEXITS.EX_USAGE);
@@ -64,11 +64,19 @@ export function parseSpecBindings(text: string): SpecBinding[] {
 }
 /** What keeps one binding from tying its file to the mind map: each quote must stand verbatim in its text and hold the number whole. */
 export function specBindingProblems(binding: SpecBinding, index: number, texts: { spec: string | null; subject: string | null }): string[] {
-  const at = `--spec 第 ${index + 1} 项`, whole = new RegExp(`(?<![0-9])${binding.requirement}(?![0-9])`, 'u'), out: string[] = [];
+  const at = `--spec 第 ${index + 1} 项`, number = binding.requirement, out: string[] = [];
+  const digit = (text: string, place: number) => place >= 0 && place < text.length && text.charCodeAt(place) >= 48 && text.charCodeAt(place) <= 57;
+  // Whole in the text, not only in the quote: a quote cut inside a longer number does not hold it.
+  const holds = (quote: string, text: string): boolean => {
+    for (let found = text.indexOf(quote); found >= 0; found = text.indexOf(quote, found + 1))
+      for (let inner = quote.indexOf(number); inner >= 0; inner = quote.indexOf(number, inner + 1))
+        if (!digit(text, found + inner - 1) && !digit(text, found + inner + number.length)) return true;
+    return false;
+  };
   const check = (quote: string, text: string | null, field: string, source: string) => {
     if (text === null) out.push(`${at}的${source}读不到原文，${field} 无从核对`);
     else if (!text.includes(quote)) out.push(`${at}的 ${field} 不在${source}原文里，要逐字复制`);
-    else if (!whole.test(quote)) out.push(`${at}的 ${field} 里没有完整的需求号 ${binding.requirement}`);
+    else if (!holds(quote, text)) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
   };
   check(binding.spec_quote, texts.spec, 'spec_quote', `规格书 ${binding.file} `);
   check(binding.subject_quote, texts.subject, 'subject_quote', '脑图');
