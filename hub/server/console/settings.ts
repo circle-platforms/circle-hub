@@ -268,7 +268,7 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
     ['所属团队', belonging],
   ]));
   // Bound means bound under the issuer the channel reads now: a binding left from before the scan-login application was
-  // added or removed no longer reaches him (decision 226). With neither way open, any binding of his is shown.
+  // added or removed no longer reaches him (decision 230). With neither way open, any binding of his is shown.
   const current = bindings === null || ways === null ? null : bindings.filter((binding) => ways.issuer === null || binding.issuer === ways.issuer);
   const latest = current?.at(-1);
   const unbound = ways !== null && (ways.code || ways.scan)
@@ -301,7 +301,7 @@ async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Pr
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '控制台在这个浏览器里的显示方式' }), pageLayout(body, { inspector: null })) };
 }
 
-/** The form typed by hand: only when the bot host gives no list of services (decision 227). The name is the model's. */
+/** The form typed by hand: only when the bot host gives no list of services (decision 231). The name is the model's. */
 function botModelForm(profile: BotProfile | null, csrf: string): Html {
   const id = 'bot';
   const fields = html`<div data-fields>
@@ -313,7 +313,7 @@ function botModelForm(profile: BotProfile | null, csrf: string): Html {
   return actionForm('bot-set', csrf, fields, '保存', { primary: true });
 }
 
-/** The first step of the model form, as Circle's login asks it (decision 227): a service from the host's list and a key. */
+/** The first step of the model form, as Circle's login asks it (decision 231): a service from the host's list and a key. */
 function botProviderForm(providers: readonly ModelProvider[], csrf: string): Html {
   const fields = html`<div data-fields>
     ${field('服务商', html`<select name="provider" required><option value="">请选择</option>${providers.map((p) => html`<option value="${p.id}">${p.id === 'custom' ? '自定义' : p.name}</option>`)}</select>`)}
@@ -447,7 +447,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     ${field('机器人标识（Bot ID）', html`<input name="bot" id="channel-id" required value="${channel?.bot ?? ''}">`, '企业微信智能机器人详情页上的 Bot ID。')}
     ${field('机器人密钥（Secret）', html`<input name="value" id="channel-secret" type="password" autocomplete="new-password" required>`, '企业微信智能机器人详情页上的 Secret；保存时加密写入密钥库，不回显旧密钥。')}
   </div>`, '保存', { primary: true });
-  // What the adapter says of its connection, asked while the page is drawn (decision 226): the stored flag alone said nothing
+  // What the adapter says of its connection, asked while the page is drawn (decision 230): the stored flag alone said nothing
   // of whether the Bot ID and the Secret were right.
   const live = channel?.enabled ? await channelStatus(ctx.deps.config.dataDir) : null;
   const liveTone = (state: ChannelConnectionState) =>

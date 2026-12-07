@@ -1,4 +1,4 @@
-// Bind codes for a chat-platform sender (decision 226). When a person who is not bound writes to the chat bot, the adapter asks
+// Bind codes for a chat-platform sender (decision 230). When a person who is not bound writes to the chat bot, the adapter asks
 // for a code for his sender id and tells it to him; he types it on his personal settings, signed in, and the sender is bound to
 // his account. The codes live in this process only: a restart voids the unused ones and the person writes once more to get
 // another. A code is never written to a record, a log or a call log.

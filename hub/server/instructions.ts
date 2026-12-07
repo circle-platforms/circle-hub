@@ -1,4 +1,4 @@
-// The Hub's instructions for an MCP client, with the product lines whose manuals the caller can read (decision 227): a
+// The Hub's instructions for an MCP client, with the product lines whose manuals the caller can read (decision 231): a
 // question about a product is answered from its manuals, which get_nodes searches in the public space. The product names come
 // from the data (the products and their current roots); this code names none. Without a readable line the instructions are
 // exactly SERVER_INSTRUCTIONS.

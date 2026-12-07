@@ -1,4 +1,4 @@
-// The bind codes of decision 226: the rules of the in-memory store, with an injected clock.
+// The bind codes of decision 230: the rules of the in-memory store, with an injected clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BIND_CODE, BIND_CODE_FAILURE_WINDOW_MS, BIND_CODE_MAX_FAILURES, BIND_CODE_TTL_MS, BindCodes, bindCodesOf } from './bind-codes.ts';

@@ -203,8 +203,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   let retentionSweep: Promise<void> | undefined;
   let renewalTimer: ReturnType<typeof setInterval> | undefined;
   let renewalRound: Promise<unknown> | undefined;
-  // The bind codes members take on their personal settings and send to the chat bot (decision 226): one store for the
-  // console that issues them and the channel door that takes them, per assembly.
+  // The bind codes the chat bot gives a sender nobody is bound to and the member types on his personal settings (decision 230):
+  // one store for the channel door that issues them and the console that takes them, per assembly.
   const bindCodes = bindCodesOf(deps, clock);
   const consoleOptions = {
     deps, sessions, ownOrigins: () => origins, log, jobs, live,

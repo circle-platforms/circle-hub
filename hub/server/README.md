@@ -713,7 +713,7 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `POST /console/settings/full-name` writes or clears the signed-in account's own full name (decision 225; `fullNameOf`
   decides, and a refused value is answered 400 with the limit and the length, or the reason) and
   `POST /console/settings/identity-unbind` removes the account's own external identities and
-  `POST /console/settings/identity-code` binds the sender whose code (given by the chat bot) the account typed (decision 226); like
+  `POST /console/settings/identity-code` binds the sender whose code (given by the chat bot) the account typed (decision 230); like
   `POST /console/settings/disconnect`, they require the session CSRF token and own origin and take no account from the form.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
@@ -1181,7 +1181,7 @@ pages and tools described elsewhere in this README are what exists.
     use a short one with a host that takes the call and says nothing.
 29. **A channel runs without a scan-login application; the bot gives an unbound person a code he types on the console** (`personal-bot.ts`
     `channelIssuer`, `botSenderIssuer`, `bindingState`, `handleChannelBindCode`, `adapterHubAddress`, `channelStatus`, `waitForChannel`,
-    `notifyChannelBound`; `bind-codes.ts`; `console/settings.ts`, `console/console-posts.ts`, `console/live.ts`, `cli-admin.ts`; decision 226, the
+    `notifyChannelBound`; `bind-codes.ts`; `console/settings.ts`, `console/console-posts.ts`, `console/live.ts`, `cli-admin.ts`; decision 230, the
     owner on 2026-12-07). With a scan-login application the adapter turns the bot's sender id into the platform's member id and the
     channel names a person under the tenant's issuer, as before. Without one `refreshChannel` hands the adapter a `configure` without
     `identity`, the adapter passes the sender id on unchanged, and the channel names a person under an issuer of the bot
@@ -1203,13 +1203,13 @@ pages and tools described elsewhere in this README are what exists.
     (`channel_connection_state`, asked with a 1-second limit while the page is drawn). **Needs from Circle's WeCom adapter** (`apps/wecom`):
     accept a `configure` without `identity`; ask for `bind-code` after an unbound refusal and tell the person; answer `status` and `notify`.
 30. **The model is chosen as Circle's login does, from what the bot host lists** (`personal-bot.ts` `hostProviders`, `hostModels`;
-    `console/bot-model-steps.ts`; `cli-admin.ts` `bot providers`, `bot models`; decision 227). The Hub calls no model and keeps no list of
+    `console/bot-model-steps.ts`; `cli-admin.ts` `bot providers`, `bot models`; decision 231). The Hub calls no model and keeps no list of
     services: the host answers `{owner:'_hub', op:{action:'providers'}}` from Circle's own presets and `{action:'models', provider, base_url?,
     key}` by asking the service (35 seconds; the answer never holds the key). The console's first step runs `bot models --json` with the
     service, address and key from the form, keeps them in the process for ten minutes bound to the administrator and used once (the key
     never goes back into a page), and offers the listed models; the second runs `bot set` and `bot test`. The bot's name is the model's.
     Without a list from the host the card offers the form typed by hand.
-31. **The MCP instructions name the product lines the caller reads** (`instructions.ts`, `mcp.ts`; decision 227). One paragraph after the
+31. **The MCP instructions name the product lines the caller reads** (`instructions.ts`, `mcp.ts`; decision 231). One paragraph after the
     one on local tools names "<product> <line>" for each line with a current root (and "<product>" for an unversioned root) of the products
     the caller may read, and asks for product questions to be answered from those manuals with `get_nodes` search and their paths; the
     lines are read once a minute per caller. Without one the instructions are exactly `SERVER_INSTRUCTIONS`.

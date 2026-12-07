@@ -37,7 +37,7 @@ after(async () => {
 
 /**
  * What a person who is not bound yet must be told by the bot: that he is not bound, and where he binds: his personal settings
- * on the Hub's console. Decision 226 opened a second way there (a bind code sent to the bot, without a scan-login application),
+ * on the Hub's console. Decision 230 opened a second way there (without a scan-login application, typing the code the bot gives),
  * so the answer names the place, no longer the scan only.
  */
 const HOW_TO_BIND = { '说明还没有绑定': /绑定/, '说明在个人设置里绑定': /个人设置/, '说明在 Hub 的网页上做': /Hub|网页|控制台|设置/ };
@@ -48,7 +48,7 @@ const HOW_TO_BIND = { '说明还没有绑定': /绑定/, '说明在个人设置�
 // 目标：机器人只告诉他怎么绑定：扫码一次。别的不回答。
 // 今天（部分）：今天会回复「当前企业账号尚未绑定机器人或访问权限已停用，请联系管理员处理」。不告诉他怎么绑定。
 // 那句话是 Circle 一侧的适配器说的；Hub 一侧能写的是适配器从 Hub 拿到什么：Hub 的拒绝（403）带着的事实和下一步。
-// 决定 226 以后，绑定除了扫码，还可以把个人设置里取的绑定码发给机器人，所以回答说的是去个人设置绑定。
+// 决定 230 以后，绑定除了扫码，还可以在个人设置里填写机器人给的绑定码，所以回答说的是去个人设置绑定。
 
 test('S19-1 还没绑定，就在企业微信里找机器人：Hub 的回答（403）只说明怎么绑定——在 Hub 网页的个人设置里绑定；他说的话没有转给机器人，也没有留下记录', SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });

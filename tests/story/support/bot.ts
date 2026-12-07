@@ -182,7 +182,7 @@ export async function startBotHost(story: StoryHub, t?: { after(fn: () => Promis
     // The Hub's own questions. "working" is the one it asks before it takes a bot away from a member (hub/server/bot-running.ts) and on
     // its renewal timer (hub/server/bot-renewal.ts): this host answers it the way the real one does, with the members who have a request
     // queued or running, and it works for nobody (every send is answered at once).
-    // The model services and their models (decision 227), which Circle's host answers from its own presets and the service: synthetic here.
+    // The model services and their models (decision 231), which Circle's host answers from its own presets and the service: synthetic here.
     if (frame.owner === '_hub' && action === 'providers') return { body: { providers: SYNTHETIC_PROVIDERS } };
     if (frame.owner === '_hub' && action === 'models') {
       const op = frame.op as { base_url?: string; key?: string };
@@ -627,7 +627,7 @@ export const CHANNEL = { tenant: 'synthetic-tenant', application: 'synthetic-sca
  * the Hub declares for itself, which for a Hub assembled in a test on an ephemeral port is port 0.
  */
 export async function openChannel(story: StoryHub, adapter: ChannelAdapter, options: { adminLogin?: boolean; scanApp?: boolean } = {}): Promise<{ identity: CommandRun | null; channel: CommandRun; started: CommandRun }> {
-  // Without the scan application (scanApp: false) the channel names a sender by the bot's own id (decision 226).
+  // Without the scan application (scanApp: false) the channel names a sender by the bot's own id (decision 230).
   const identity = options.scanApp === false
     ? null
     : await story.circleHub(['bot', 'identity-set'], {
@@ -737,7 +737,7 @@ export async function botManagementPage(console: ConsoleClient): Promise<{ path:
 }
 
 /**
- * The administrator saves the model connection on the console. Since decision 227 that takes two steps, as Circle's login does: the
+ * The administrator saves the model connection on the console. Since decision 231 that takes two steps, as Circle's login does: the
  * service (here 自定义 with the address) and the key, then the model out of the host's list or typed in.
  */
 export async function saveModelOnConsole(console: ConsoleClient, model: { name: string; protocol: string; model: string; endpoint: string; key: string }): Promise<{ page: ConsoleReply; text: string }> {

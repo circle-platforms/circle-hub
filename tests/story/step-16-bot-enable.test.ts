@@ -297,7 +297,7 @@ test('S16-3 管理员在「Bot 管理」页上配置机器人用的大模型（�
   const { story } = await openBotHub(t, { postgres });
   const { named, page, path } = await botManagementPage(await story.console());
   assert.ok(named, '管理员控制台的导航里要有「Bot 管理」：今天模型连接在「设置」的「机器人」标签里');
-  // Decision 227: the form asks for the service and the key first (the address only for 自定义), then for one of the models listed.
+  // Decision 231: the form asks for the service and the key first (the address only for 自定义), then for one of the models listed.
   assert.ok(formsOf(page.body).some((form) => 'provider' in form.fields && 'value' in form.fields), path + ' 上要有选模型服务、填密钥的表单');
 });
 
@@ -311,7 +311,7 @@ test('S16-3 管理员在控制台的机器人页上保存模型连接：页面�
   assert.equal((await discover(story, member.token)).status, 200, '保存以后成员马上能用');
   const { page } = await botManagementPage(web);
   const text = pageText(page.body);
-  // Decision 227: the bot's name is its model's, so the page shows the address and the model.
+  // Decision 231: the bot's name is its model's, so the page shows the address and the model.
   for (const shown of [BOT_MODEL.endpoint, BOT_MODEL.model]) assert.ok(text.includes(shown) || page.body.includes(shown), `管理页上要看得到 ${shown}`);
   assert.ok(!page.body.includes(key), '管理页上不回显密钥');
 });

@@ -1,4 +1,4 @@
-// The instructions with the caller's product lines (decision 227): a pure composition of the constant and the lines.
+// The instructions with the caller's product lines (decision 231): a pure composition of the constant and the lines.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SERVER_INSTRUCTIONS } from '../../contracts/src/tools.ts';

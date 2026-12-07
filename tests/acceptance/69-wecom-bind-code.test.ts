@@ -1,4 +1,4 @@
-// The chat bot after the owner's trial of 2026-12-07 (decisions 226 and 227). The 企业微信 API 配置 card connects on saving and
+// The chat bot after the owner's trial of 2026-12-07 (decisions 230 and 231). The 企业微信 API 配置 card connects on saving and
 // shows what the adapter says of the connection; the Hub picks the address the adapter reaches it at. A person nobody is bound to
 // gets a code from the bot and types it on his personal settings; the bot then tells him he is bound. The model is chosen as
 // Circle's login does: a service and a key, then one of the models the bot host lists. Synthetic accounts and data; the sender

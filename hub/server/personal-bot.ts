@@ -106,7 +106,7 @@ export const identityIssuer = (tenant: string): string =>
   sha256Hex(JSON.stringify(['bot-identity-v1', tenant]));
 
 /**
- * Who a channel's sender is (decision 226). With a scan-login application the adapter turns the bot's sender id into the
+ * Who a channel's sender is (decision 230). With a scan-login application the adapter turns the bot's sender id into the
  * platform's member id, named under the tenant; without one nothing can, so the sender id itself is named under an issuer of
  * the bot. Bindings made under one of the two stop matching when an administrator adds or removes the application.
  */
@@ -116,7 +116,7 @@ export function channelIssuer(identity: { tenant: string } | null, channel: { bo
 }
 
 /**
- * How a member binds now (decision 226): the issuer his binding counts under (the channel's, or the tenant's when only the
+ * How a member binds now (decision 230): the issuer his binding counts under (the channel's, or the tenant's when only the
  * scan-login application is set; null with neither), whether he can scan, and whether he can send a bind code (the channel runs).
  */
 export async function bindingState(vault: Vault): Promise<{ issuer: string | null; scan: boolean; code: boolean }> {
@@ -1582,7 +1582,7 @@ async function handleChannelInbound(
 }
 
 /**
- * A bind code for a sender nobody is bound to (decision 226): the adapter asks for it when the channel refused his message as
+ * A bind code for a sender nobody is bound to (decision 230): the adapter asks for it when the channel refused his message as
  * unbound and tells it to him; he types it on his personal settings, signed in, and the console binds the sender to him. The
  * code that still waits for the sender is given again. The code goes to no log or record.
  */
@@ -1729,7 +1729,7 @@ export async function refreshChannel(directory: string, vault: Vault, origins: R
   const channel = await readChannel(vault);
   if (!channel) return;
   if (!channel.enabled) return callBot(directory, { action: 'disconnect' }, 'channel');
-  // The address the administrator gave, or one of this deployment's own (decision 226: the form no longer asks for it).
+  // The address the administrator gave, or one of this deployment's own (decision 230: the form no longer asks for it).
   const hub = channel.hub ?? adapterHubAddress(origins);
   if (hub === null || !origins.has(new URL(hub).origin)) {
     throw new CliError('适配器须访问本部署声明的 Hub 地址');
@@ -1765,7 +1765,7 @@ export interface ChannelStatus {
   since?: string;
 }
 
-/** What the adapter says of its connection to the chat platform (decision 226); 'unanswered' without a usable answer in time. */
+/** What the adapter says of its connection to the chat platform (decision 230); 'unanswered' without a usable answer in time. */
 export async function channelStatus(directory: string, timeoutMs = 1000): Promise<ChannelStatus> {
   const result = await callBot(directory, { action: 'status' }, 'channel', { timeoutMs });
   if (result.status !== 200) return { state: 'unanswered' };
@@ -1789,7 +1789,7 @@ export async function waitForChannel(directory: string, limitMs = 15_000): Promi
   return last;
 }
 
-/** Asks the adapter to tell a sender that his account is bound now (decision 226). Best effort: the binding stands whatever it answers. */
+/** Asks the adapter to tell a sender that his account is bound now (decision 230). Best effort: the binding stands whatever it answers. */
 export async function notifyChannelBound(directory: string, subject: string, member: string): Promise<boolean> {
   const result = await callBot(directory, { action: 'notify', subject, code: 'bound', member }, 'channel', { timeoutMs: 5000 });
   return result.status === 200 && (result.body as { sent?: unknown } | null)?.sent === true;
@@ -1812,7 +1812,7 @@ export interface ModelProvider {
 }
 
 /**
- * The model services the bot host knows (Circle's own presets, decision 227), for the console's model form: the Hub keeps no
+ * The model services the bot host knows (Circle's own presets, decision 231), for the console's model form: the Hub keeps no
  * list of its own and calls no model. Null when the host gives none in time; entries in a protocol the Hub does not take are left out.
  */
 export async function hostProviders(directory: string, timeoutMs = 2000): Promise<ModelProvider[] | null> {
@@ -1838,7 +1838,7 @@ export type ModelListing =
   | { ok: false; status: number; message: string };
 
 /**
- * The models a service offers to this key, as the bot host finds them (decision 227): it asks the service, which may take
+ * The models a service offers to this key, as the bot host finds them (decision 231): it asks the service, which may take
  * three requests of ten seconds, so the call has 35 seconds. The key is never part of the answer.
  */
 export async function hostModels(directory: string, input: { provider: string; base_url?: string; key: string }): Promise<ModelListing> {

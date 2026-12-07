@@ -119,7 +119,7 @@ describe('initialize and tools/list', () => {
     const user = await person();
     const client = await connect(user);
     assert.equal(client.client.getServerVersion()?.name, 'circle-hub');
-    // Decision 227: the instructions name the product lines this caller reads, in one paragraph; the rest is the constant.
+    // Decision 231: the instructions name the product lines this caller reads, in one paragraph; the rest is the constant.
     const instructions = client.client.getInstructions() ?? '';
     const manuals = /^Product manuals: .*\n/m.exec(instructions)?.[0] ?? '';
     assert.equal(instructions.replace(manuals, ''), SERVER_INSTRUCTIONS);

@@ -113,7 +113,7 @@ function botModelAction(): Action {
         argv: ['bot', 'set'],
         secrets: {
           'bot-model': JSON.stringify({
-            // The form no longer asks for a name (decision 227): the model's own is shown wherever a name was.
+            // The form no longer asks for a name (decision 231): the model's own is shown wherever a name was.
             name: form.get('name').trim() || form.get('model').trim(),
             protocol: form.get('protocol'),
             model: form.get('model'),
@@ -395,7 +395,7 @@ export const ACTIONS: Record<string, Action> = {
     title: '保存企业微信 API 配置',
     back: '/console/bot',
     active: 'bot',
-    // Saving connects (decision 226): the configuration is written, then the channel started; the Hub picks its own address.
+    // Saving connects (decision 230): the configuration is written, then the channel started; the Hub picks its own address.
     build: (form) => [
       {
         argv: ['bot', 'channel-set'],

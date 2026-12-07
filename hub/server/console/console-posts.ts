@@ -61,7 +61,7 @@ export async function handleAuthenticatedConsole(
         return redirect(response, '/console/settings');
       }
       if (segments[1] === 'identity-code') {
-        // The code the chat bot gave a sender nobody is bound to (decision 226): typed here by the signed-in account, it binds
+        // The code the chat bot gave a sender nobody is bound to (decision 230): typed here by the signed-in account, it binds
         // that sender to the account, and the adapter is asked to tell the sender so.
         const refused = (status: number, line: string) =>
           sendHtml(response, status, page(ctx.chrome('绑定未完成', { active: 'settings' }), errorLine(line)));

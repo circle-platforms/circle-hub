@@ -25,7 +25,7 @@ export interface PageContext {
   origin?: string;
   hub?: HubFacts;
   rebuildNeeded?: RebuildNeeded | null;
-  /** The bind codes of the chat bot (decision 226), where the console issues them. */
+  /** The bind codes the chat bot gives (decision 230), which the console takes. */
   bindCodes?: BindCodes;
   userName: (userId: string | null | undefined) => Promise<string>;
   userNames?: (userIds: readonly (string | null | undefined)[]) => Promise<void>;

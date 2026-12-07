@@ -411,7 +411,7 @@ async function answer(
     return created;
   };
 
-  // The instructions name the product lines this caller reads (decision 227); a failure to read them leaves the plain text.
+  // The instructions name the product lines this caller reads (decision 231); a failure to read them leaves the plain text.
   const instructions = composeInstructions(await productLinesFor(options.deps, principal).catch(() => []));
   const server = new Server(
     { name: 'circle-hub', version: options.serverVersion },

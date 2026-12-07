@@ -632,7 +632,7 @@ export async function refuseWhileBotRuns(ctx: CliContext, options: AdminCommandO
 }
 
 /**
- * A scan-login application set or removed changes how the adapter names senders (channelIssuer, decision 226): a running
+ * A scan-login application set or removed changes how the adapter names senders (channelIssuer, decision 230): a running
  * channel is told at once rather than at the server's next sync. A failure here is left to that sync, which retries and logs it.
  */
 async function pushChannel(session: Session, vault: Parameters<typeof refreshChannel>[1]): Promise<void> {
@@ -702,7 +702,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     if (stopped !== null) session.out(stopped.text);
     return 0;
   }
-  // providers and models alone take a flag: --json, for the console's model form (decision 227).
+  // providers and models alone take a flag: --json, for the console's model form (decision 231).
   const json = (sub === 'providers' || sub === 'models') && rest.length === 1 && rest[0] === '--json';
   if (args.length !== 1 && !json) {
     throw new UsageError(`bot ${BOT_COMMANDS.join(' | ')}`);
@@ -742,7 +742,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     return 0;
   }
   if (sub === 'providers') {
-    // The model services the bot host knows (decision 227): Circle's own list, read through the host.
+    // The model services the bot host knows (decision 231): Circle's own list, read through the host.
     const list = await hostProviders(session.config().dataDir);
     if (list === null) throw new CliError('机器人宿主没有给出服务商列表：请检查宿主是否在运行');
     if (rest.includes('--json')) session.out(JSON.stringify({ providers: list }));
@@ -750,7 +750,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     return 0;
   }
   if (sub === 'models') {
-    // The models a service offers to a key, found by the bot host (decision 227); the key comes on standard input only.
+    // The models a service offers to a key, found by the bot host (decision 231); the key comes on standard input only.
     const value = await readSecretJson(readSecret, 'bot-model-probe', '请输入 {"provider":"…","base_url":"…","key":"…"}');
     const input = modelProbe.safeParse(value);
     if (!input.success) throw new UsageError('参数无效：需要 provider（服务商）和 key（密钥），base_url（服务地址）选填');
@@ -766,7 +766,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
   }
   if (sub === 'channel-start' || sub === 'channel-stop') {
     const channel = await readChannel(vault);
-    // The scan-login application is not needed: without it the adapter names senders by the bot's own ids (decision 226).
+    // The scan-login application is not needed: without it the adapter names senders by the bot's own ids (decision 230).
     if (!channel) throw new CliError('请先保存企业微信 API 配置');
     const enabled = sub === 'channel-start';
     const action: BotSecretAction = enabled ? 'start_channel' : 'stop_channel';
@@ -781,7 +781,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
       session.out('适配器已断开');
       return 0;
     }
-    // What came of the connection (decision 226): the adapter is asked until it settles, 15 seconds at most.
+    // What came of the connection (decision 230): the adapter is asked until it settles, 15 seconds at most.
     const status = await waitForChannel(session.config().dataDir);
     if (status.state === 'connected') session.out('已连上企业微信');
     else if (status.state === 'refused') throw new CliError(`企业微信拒绝了这个机器人标识（Bot ID）或密钥（Secret）${status.errcode === undefined ? '' : `，错误码 ${status.errcode}`}`);

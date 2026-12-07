@@ -1,4 +1,4 @@
-// The two steps of the model form (decision 227), as Circle's own login asks them: a service and a key first, then one model
+// The two steps of the model form (decision 231), as Circle's own login asks them: a service and a key first, then one model
 // out of the ones the service offers to that key. Between the two steps the key waits in this process, bound to the
 // administrator who typed it, for ten minutes, and is used once; it never goes back into a page. Each step runs the matching
 // circle-hub command (bot models, then bot set and bot test), as every administrator form does.
