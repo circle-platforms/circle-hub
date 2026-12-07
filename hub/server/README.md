@@ -167,7 +167,7 @@ Routes: `POST /mcp`; `POST /components/<id>/mcp` for each hosted component (belo
 `circle-hub-release@1` record refuses to start); the standard authorization's `/.well-known/oauth-protected-resource`,
 `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource/components/<id>/mcp` for each hosted
 component, `/.well-known/oauth-authorization-server` and `/oauth/{register,authorize,
-token,revoke}`; `/console/**`; anything else 404. Responses carry `nosniff`,
+token,revoke}`; `/console/**`; `GET /` (a browser given the Hub's address) 303 to `/console`; anything else 404. Responses carry `nosniff`,
 `no-store`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`. The referrer policy is `same-origin`, not
 `no-referrer`: under `no-referrer` a browser sends `Origin: null` with every form POST (Fetch, "append a request Origin
 header"), so nobody could sign in to the console; requests to other origins still get no referrer.
@@ -712,8 +712,9 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   and returns a random initial password once. Both require the session CSRF token and own origin.
   `POST /console/settings/full-name` writes or clears the signed-in account's own full name (decision 225; `fullNameOf`
   decides, and a refused value is answered 400 with the limit and the length, or the reason) and
-  `POST /console/settings/identity-unbind` removes the account's own external identities; like
-  `POST /console/settings/disconnect`, both require the session CSRF token and own origin and take no account from the form.
+  `POST /console/settings/identity-unbind` removes the account's own external identities and
+  `POST /console/settings/identity-code` binds the sender whose code (given by the chat bot) the account typed (decision 230); like
+  `POST /console/settings/disconnect`, they require the session CSRF token and own origin and take no account from the form.
   `POST /console/logout` needs the session's CSRF token.
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
   send the real one).
@@ -1178,6 +1179,40 @@ pages and tools described elsewhere in this README are what exists.
     still refuses; the words for those no longer say 「或它没有按时回答」, which a time-out never reaches now: 「没有连上它，或它的回答不能用」. Limit: a host that is alive and too busy to
     answer within the limit is taken as stopped; that is the ruling, and the limit is the one `callBot` always had. `AdminCommandOptions.botHostTimeoutMs` is for tests, which
     use a short one with a host that takes the call and says nothing.
+29. **A channel runs without a scan-login application; the bot gives an unbound person a code they type on the console** (`personal-bot.ts`
+    `channelIssuer`, `botSenderIssuer`, `bindingState`, `handleChannelBindCode`, `adapterHubAddress`, `channelStatus`, `waitForChannel`,
+    `notifyChannelBound`; `bind-codes.ts`; `console/settings.ts`, `console/console-posts.ts`, `console/live.ts`, `cli-admin.ts`; decision 230, the
+    owner on 2026-12-07). With a scan-login application the adapter turns the bot's sender id into the platform's member id and the
+    channel names a person under the tenant's issuer, as before. Without one `refreshChannel` hands the adapter a `configure` without
+    `identity`, the adapter passes the sender id on unchanged, and the channel names a person under an issuer of the bot
+    (`sha256(["bot-sender-v1", bot])`); the channel door, its file door and the route of `/api/bot/v1` take the issuer from `channelIssuer`,
+    and `bot channel-start` needs only the channel. Bindings made under one issuer do not count under the other: `bot identity-set` and
+    `identity-remove` push the new configuration to a running adapter at once (`pushChannel`; a failure is left to the 30-second sync), and the
+    personal settings count a binding under the current issuer only. **Codes.** After an `inbound` refused as `CHANNEL_IDENTITY_UNBOUND` the
+    adapter asks for `{action:'bind-code', subject}`, answered before the member lookup with `{code, expires_at}`: six digits, ten minutes,
+    the same code while one waits for that sender (`BindCodes.issue`, one store per assembly, `bindCodesOf`; never in a record, a log or the
+    call log; a restart voids them). The member types it on their personal settings (`POST /console/settings/identity-code`, field `code`):
+    `BindCodes.take` gives the sender, which is bound to them (`bindExternalIdentity`, the same change record as a scan) when the code was
+    issued under the issuer the channel uses now, and the adapter is asked to tell the sender (`notify` frame, best effort). A malformed
+    code is 400 with what was typed, a wrong, expired or used one 400, five wrong ones from one account in ten minutes 429, another binding
+    in the way 409. The 企业微信 card is a live module (`member.identity`, read from `member-external-identity@1` records, sent to the member alone).
+    **Connecting.** The console's 「保存」 runs `bot channel-set` then `bot channel-start`; the channel profile's `hub` is optional, and
+    without it `refreshChannel` picks the first HTTPS origin this deployment declares, else a loopback one. `channel-start` asks the adapter's
+    `status` frame (500 ms apart, 15 s at most) while it is still connecting, then answers by what it says: connected, refused (exit 1, with the
+    errcode), kicked (exit 1), failed (exit 1), unanswered (an older adapter: 「适配器已接收启用请求」 as before), or still connecting. The card shows the state the adapter reports
+    (`channel_connection_state`, asked with a 1-second limit while the page is drawn). **Needs from Circle's WeCom adapter** (`apps/wecom`):
+    accept a `configure` without `identity`; ask for `bind-code` after an unbound refusal and tell the person; answer `status` and `notify`.
+30. **The model is chosen as Circle's login does, from what the bot host lists** (`personal-bot.ts` `hostProviders`, `hostModels`;
+    `console/bot-model-steps.ts`; `cli-admin.ts` `bot providers`, `bot models`; decision 231). The Hub calls no model and keeps no list of
+    services: the host answers `{owner:'_hub', op:{action:'providers'}}` from Circle's own presets and `{action:'models', provider, base_url?,
+    key}` by asking the service (35 seconds; the answer never holds the key). The console's first step runs `bot models --json` with the
+    service, address and key from the form, keeps them in the process for ten minutes bound to the administrator and used once (the key
+    never goes back into a page), and offers the listed models; the second runs `bot set` and `bot test`. The bot's name is the model's.
+    Without a list from the host the card offers the form typed by hand.
+31. **The MCP instructions name the product lines the caller reads** (`instructions.ts`, `mcp.ts`; decision 231). One paragraph after the
+    one on local tools names "<product> <line>" for each line with a current root (and "<product>" for an unversioned root) of the products
+    the caller may read, and asks for product questions to be answered from those manuals with `get_nodes` search and their paths; the
+    lines are read once a minute per caller. Without one the instructions are exactly `SERVER_INSTRUCTIONS`.
 
 ## Limits
 

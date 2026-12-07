@@ -1,5 +1,6 @@
 import type { Principal } from '../../records/api.ts';
 import type { ServerDeps } from '../api.ts';
+import type { BindCodes } from '../bind-codes.ts';
 import { componentEndpointPath } from '../component-path.ts';
 import { code, html, link, page, type Html, type PageChrome } from './html.ts';
 import type { RebuildNeeded } from './reset.ts';
@@ -24,6 +25,8 @@ export interface PageContext {
   origin?: string;
   hub?: HubFacts;
   rebuildNeeded?: RebuildNeeded | null;
+  /** The bind codes the chat bot gives (decision 230), which the console takes. */
+  bindCodes?: BindCodes;
   userName: (userId: string | null | undefined) => Promise<string>;
   userNames?: (userIds: readonly (string | null | undefined)[]) => Promise<void>;
 }

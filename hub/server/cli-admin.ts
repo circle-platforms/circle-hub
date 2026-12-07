@@ -1,4 +1,5 @@
 import { isAdmin } from '../records/api.ts';
+import { z } from 'zod';
 import { ADMIN_COMMANDS } from './command-registry.ts';
 // The administrator commands the assembly registers with the server CLI: pack, resource, secret, knowledge, init-admin and
 // operator-token. Every command that changes state acts as the admin of the operator token: CIRCLE_HUB_TOKEN, or when it is
@@ -51,6 +52,9 @@ import {
   refreshChannel,
   refreshHost,
   setBotProfile,
+  hostModels,
+  hostProviders,
+  waitForChannel,
 } from './personal-bot.ts';
 export type { AdminCommandOptions, OperatorAct } from './cli-session.ts';
 export { PACK_USAGE } from './cli-pack.ts';
@@ -534,6 +538,8 @@ const BOT_COMMANDS = [
   'channel-remove',
   'channel-start',
   'channel-stop',
+  'providers',
+  'models',
 ] as const;
 
 async function appendBotSecretChange(
@@ -581,6 +587,12 @@ async function recordBotSecretChange(
   }
 }
 
+const modelProbe = z.strictObject({
+  provider: z.string().trim().min(1).max(64),
+  base_url: z.string().trim().min(1).max(2048).optional(),
+  key: z.string().min(1).max(4096),
+});
+
 async function readSecretJson(
   readSecret: (label: string) => Promise<string>,
   label: string,
@@ -617,6 +629,16 @@ export async function refuseWhileBotRuns(ctx: CliContext, options: AdminCommandO
     // The built-in commands print a RecordsError as its message alone; the refusal has a next step too, which a CliError carries.
     throw terminalSafeError(error);
   }
+}
+
+/**
+ * A scan-login application set or removed changes how the adapter names senders (channelIssuer, decision 230): a running
+ * channel is told at once rather than at the server's next sync. A failure here is left to that sync, which retries and logs it.
+ */
+async function pushChannel(session: Session, vault: Parameters<typeof refreshChannel>[1]): Promise<void> {
+  const channel = await readChannel(vault).catch(() => null);
+  if (channel?.enabled !== true) return;
+  await refreshChannel(session.config().dataDir, vault, botOrigins(session.config())).catch(() => undefined);
 }
 
 export async function botCommand(session: Session, args: readonly string[]): Promise<number> {
@@ -680,7 +702,9 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     if (stopped !== null) session.out(stopped.text);
     return 0;
   }
-  if (args.length !== 1) {
+  // providers and models alone take a flag: --json, for the console's model form (decision 231).
+  const json = (sub === 'providers' || sub === 'models') && rest.length === 1 && rest[0] === '--json';
+  if (args.length !== 1 && !json) {
     throw new UsageError(`bot ${BOT_COMMANDS.join(' | ')}`);
   }
   const admin = await session.admin();
@@ -696,13 +720,14 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
       if (!parsed.success) throw new UsageError('通道配置字段无效');
       await vault.put(name, JSON.stringify(parsed.data));
       await recordBotSecretChange(store, 'identity', 'set', admin.id, new Date().toISOString());
+      await pushChannel(session, vault);
       session.out('登录应用配置已保存');
     } else {
       const parsed = channelProfile.safeParse(value);
       if (!parsed.success) throw new UsageError('通道配置字段无效');
       await vault.put(name, JSON.stringify(newChannel(parsed.data)));
       await recordBotSecretChange(store, 'channel', 'set', admin.id, new Date().toISOString());
-      session.out('私聊机器人配置已保存');
+      session.out('企业微信 API 配置已保存');
     }
     return 0;
   }
@@ -712,14 +737,37 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     const slot: BotSecretSlot = identity ? 'identity' : 'channel';
     await vault.remove(vaultKey);
     await recordBotSecretChange(store, slot, 'remove', admin.id, new Date().toISOString());
-    session.out(identity ? '登录应用配置已移除' : '私聊机器人配置已移除');
+    if (identity) await pushChannel(session, vault);
+    session.out(identity ? '登录应用配置已移除' : '企业微信 API 配置已移除');
+    return 0;
+  }
+  if (sub === 'providers') {
+    // The model services the bot host knows (decision 231): Circle's own list, read through the host.
+    const list = await hostProviders(session.config().dataDir);
+    if (list === null) throw new CliError('机器人宿主没有给出服务商列表：请检查宿主是否在运行');
+    if (rest.includes('--json')) session.out(JSON.stringify({ providers: list }));
+    else for (const item of list) session.out([item.id, item.name, item.protocol ?? '—', item.needs_url ? '要填服务地址' : item.base_url].join('\t'));
+    return 0;
+  }
+  if (sub === 'models') {
+    // The models a service offers to a key, found by the bot host (decision 231); the key comes on standard input only.
+    const value = await readSecretJson(readSecret, 'bot-model-probe', '请输入 {"provider":"…","base_url":"…","key":"…"}');
+    const input = modelProbe.safeParse(value);
+    if (!input.success) throw new UsageError('参数无效：需要 provider（服务商）和 key（密钥），base_url（服务地址）选填');
+    const found = await hostModels(session.config().dataDir, input.data);
+    if (!found.ok) throw new CliError(found.message);
+    if (rest.includes('--json')) session.out(JSON.stringify({ protocol: found.protocol, base_url: found.base_url, models: found.models, ...(found.detail === undefined ? {} : { detail: found.detail }) }));
+    else {
+      session.out(`服务地址 ${found.base_url}（${found.protocol}）`);
+      for (const model of found.models) session.out(model);
+      if (found.models.length === 0) session.out(`没有列出模型${found.detail === undefined ? '' : `：${found.detail}`}`);
+    }
     return 0;
   }
   if (sub === 'channel-start' || sub === 'channel-stop') {
     const channel = await readChannel(vault);
-    if (!channel || !(await vault.has(identityProfileName))) {
-      throw new CliError('请先配置登录应用和私聊机器人');
-    }
+    // The scan-login application is not needed: without it the adapter names senders by the bot's own ids (decision 230).
+    if (!channel) throw new CliError('请先保存企业微信 API 配置');
     const enabled = sub === 'channel-start';
     const action: BotSecretAction = enabled ? 'start_channel' : 'stop_channel';
     await vault.put(channelProfileName, JSON.stringify({ ...channel, enabled }));
@@ -729,7 +777,18 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
       const detail = result?.adminDetail ? `（${await maskVaultSecrets(vault, result.adminDetail)}）` : '';
       throw new CliError(`已保存通道设置，适配器尚未确认${detail}`);
     }
-    session.out(enabled ? '适配器已接收启动请求' : '适配器已断开');
+    if (!enabled) {
+      session.out('适配器已断开');
+      return 0;
+    }
+    // What came of the connection (decision 230): the adapter is asked until it settles, 15 seconds at most.
+    const status = await waitForChannel(session.config().dataDir);
+    if (status.state === 'connected') session.out('已连上企业微信');
+    else if (status.state === 'refused') throw new CliError(`企业微信拒绝了这个机器人标识（Bot ID）或密钥（Secret）${status.errcode === undefined ? '' : `，错误码 ${status.errcode}`}`);
+    else if (status.state === 'kicked') throw new CliError('这个机器人在别处有了新的连接，这里的连接被断开');
+    else if (status.state === 'failed') throw new CliError('连不上企业微信，适配器已放弃重连');
+    else if (status.state === 'unanswered') session.out('适配器已接收启用请求');
+    else session.out(`适配器还在连接企业微信（${labelOf('channel_connection_state', status.state)}），稍后在「设置 › 机器人」查看`);
     return 0;
   }
   if (sub === 'disable') {

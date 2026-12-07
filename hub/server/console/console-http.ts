@@ -15,6 +15,7 @@ import type { RebuildNeeded } from './reset.ts';
 import type { HubFacts } from './settings.ts';
 import { safeNext, type ConsoleSession, type SessionStore } from './session.ts';
 import type { IdentityChallenges } from './member-identity.ts';
+import type { BindCodes } from '../bind-codes.ts';
 import type { PackStaging } from './staging.ts';
 
 export interface ConsoleOptions {
@@ -32,6 +33,7 @@ export interface ConsoleOptions {
   observation?: HealthPageSources;
   authorizations?: AuthorizationStore;
   identityChallenges?: IdentityChallenges;
+  bindCodes?: BindCodes;
 }
 
 export const LOGIN_FORM_LIMIT = 8 * 1024;
@@ -177,6 +179,7 @@ export function pageContext(options: ConsoleOptions, request: IncomingMessage, u
     origin: mcpOrigin(request, secure),
     ...(options.hub === undefined ? {} : { hub: options.hub }),
     ...(options.rebuildNeeded === undefined ? {} : { rebuildNeeded: options.rebuildNeeded }),
+    ...(options.bindCodes === undefined ? {} : { bindCodes: options.bindCodes }),
     chrome: (title, extra = {}) => ({ title, notice, user: { name: principal.name, role: uiLabelOf('permission_role', principal.role), admin: principal.role === 'admin', ...(fullName === null ? {} : { fullName }) }, csrf: session.csrf, ...extra }),
     userName,
     userNames,

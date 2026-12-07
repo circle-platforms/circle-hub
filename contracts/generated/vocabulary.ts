@@ -123,8 +123,9 @@ export const AXES = {
   bot_model_protocol: { label: '机器人模型协议', owner: 'D06', values: [{ code: 'openai', label: 'OpenAI 对话补全协议' }, { code: 'anthropic', label: 'Anthropic 消息协议' }, { code: 'responses', label: 'OpenAI Responses 协议' }] },
   external_identity_action: { label: '外部身份绑定操作', owner: 'R01', values: [{ code: 'bind', label: '绑定' }, { code: 'unbind', label: '解除绑定' }] },
   external_identity_unbind_reason: { label: '外部身份解绑原因', owner: 'R01', values: [{ code: 'manual', label: '人工解除' }, { code: 'disabled', label: '停用账户' }, { code: 'deleted', label: '删除账户' }] },
-  bot_secret_action: { label: '机器人配置密钥操作', owner: 'D01', values: [{ code: 'set', label: '设置' }, { code: 'remove', label: '移除' }, { code: 'start_channel', label: '启用通道' }, { code: 'stop_channel', label: '停用通道' }] },
-  bot_secret_slot: { label: '机器人配置密钥槽位', owner: 'D01', values: [{ code: 'model', label: '机器人模型' }, { code: 'identity', label: '扫码登录应用' }, { code: 'channel', label: '私聊机器人通道' }] },
+  bot_secret_action: { label: '机器人配置密钥操作', owner: 'D01', values: [{ code: 'set', label: '设置' }, { code: 'remove', label: '移除' }, { code: 'start_channel', label: '启用' }, { code: 'stop_channel', label: '停用' }] },
+  channel_connection_state: { label: '企业微信连接状态', owner: 'D01', values: [{ code: 'not_configured', label: '未配置' }, { code: 'connecting', label: '正在连接' }, { code: 'connected', label: '已连上' }, { code: 'refused', label: 'Bot ID 或 Secret 不对' }, { code: 'kicked', label: '被别处的连接顶掉' }, { code: 'reconnecting', label: '正在重连' }, { code: 'disconnected', label: '已断开' }, { code: 'failed', label: '已放弃重连' }, { code: 'unanswered', label: '适配器没有回答' }] },
+  bot_secret_slot: { label: '机器人配置密钥槽位', owner: 'D01', values: [{ code: 'model', label: '机器人模型' }, { code: 'identity', label: '扫码登录应用' }, { code: 'channel', label: '企业微信 API 配置' }] },
   bot_message_role: { label: '机器人对话角色', owner: 'D06', values: [{ code: 'user', label: '成员' }, { code: 'assistant', label: '机器人' }, { code: 'notice', label: '状态提示' }] },
   token_scope: { label: '授权范围', owner: 'R01', values: [{ code: 'bot', label: '允许使用机器人' }] },
 } as const;
@@ -1334,18 +1335,28 @@ export function isExternalIdentityUnbindReason(value: unknown): value is Externa
 /** 机器人配置密钥操作 (D01) */
 export const BOT_SECRET_ACTION = ['set', 'remove', 'start_channel', 'stop_channel'] as const;
 export type BotSecretAction = (typeof BOT_SECRET_ACTION)[number];
-export const BOT_SECRET_ACTION_LABEL = { 'set': '设置', 'remove': '移除', 'start_channel': '启用通道', 'stop_channel': '停用通道' } as const satisfies { readonly [K in BotSecretAction]: string };
-export const BOT_SECRET_ACTION_UI = { 'set': '设置', 'remove': '移除', 'start_channel': '启用通道', 'stop_channel': '停用通道' } as const satisfies { readonly [K in BotSecretAction]: string };
+export const BOT_SECRET_ACTION_LABEL = { 'set': '设置', 'remove': '移除', 'start_channel': '启用', 'stop_channel': '停用' } as const satisfies { readonly [K in BotSecretAction]: string };
+export const BOT_SECRET_ACTION_UI = { 'set': '设置', 'remove': '移除', 'start_channel': '启用', 'stop_channel': '停用' } as const satisfies { readonly [K in BotSecretAction]: string };
 export const BotSecretActionSchema = z.enum(BOT_SECRET_ACTION);
 export function isBotSecretAction(value: unknown): value is BotSecretAction {
   return (BOT_SECRET_ACTION as readonly unknown[]).includes(value);
 }
 
+/** 企业微信连接状态 (D01) */
+export const CHANNEL_CONNECTION_STATE = ['not_configured', 'connecting', 'connected', 'refused', 'kicked', 'reconnecting', 'disconnected', 'failed', 'unanswered'] as const;
+export type ChannelConnectionState = (typeof CHANNEL_CONNECTION_STATE)[number];
+export const CHANNEL_CONNECTION_STATE_LABEL = { 'not_configured': '未配置', 'connecting': '正在连接', 'connected': '已连上', 'refused': 'Bot ID 或 Secret 不对', 'kicked': '被别处的连接顶掉', 'reconnecting': '正在重连', 'disconnected': '已断开', 'failed': '已放弃重连', 'unanswered': '适配器没有回答' } as const satisfies { readonly [K in ChannelConnectionState]: string };
+export const CHANNEL_CONNECTION_STATE_UI = { 'not_configured': '未配置', 'connecting': '正在连接', 'connected': '已连上', 'refused': 'Bot ID 或 Secret 不对', 'kicked': '被别处的连接顶掉', 'reconnecting': '正在重连', 'disconnected': '已断开', 'failed': '已放弃重连', 'unanswered': '适配器没有回答' } as const satisfies { readonly [K in ChannelConnectionState]: string };
+export const ChannelConnectionStateSchema = z.enum(CHANNEL_CONNECTION_STATE);
+export function isChannelConnectionState(value: unknown): value is ChannelConnectionState {
+  return (CHANNEL_CONNECTION_STATE as readonly unknown[]).includes(value);
+}
+
 /** 机器人配置密钥槽位 (D01) */
 export const BOT_SECRET_SLOT = ['model', 'identity', 'channel'] as const;
 export type BotSecretSlot = (typeof BOT_SECRET_SLOT)[number];
-export const BOT_SECRET_SLOT_LABEL = { 'model': '机器人模型', 'identity': '扫码登录应用', 'channel': '私聊机器人通道' } as const satisfies { readonly [K in BotSecretSlot]: string };
-export const BOT_SECRET_SLOT_UI = { 'model': '机器人模型', 'identity': '扫码登录应用', 'channel': '私聊机器人通道' } as const satisfies { readonly [K in BotSecretSlot]: string };
+export const BOT_SECRET_SLOT_LABEL = { 'model': '机器人模型', 'identity': '扫码登录应用', 'channel': '企业微信 API 配置' } as const satisfies { readonly [K in BotSecretSlot]: string };
+export const BOT_SECRET_SLOT_UI = { 'model': '机器人模型', 'identity': '扫码登录应用', 'channel': '企业微信 API 配置' } as const satisfies { readonly [K in BotSecretSlot]: string };
 export const BotSecretSlotSchema = z.enum(BOT_SECRET_SLOT);
 export function isBotSecretSlot(value: unknown): value is BotSecretSlot {
   return (BOT_SECRET_SLOT as readonly unknown[]).includes(value);
@@ -1493,6 +1504,7 @@ export interface AxisValues {
   external_identity_action: ExternalIdentityAction;
   external_identity_unbind_reason: ExternalIdentityUnbindReason;
   bot_secret_action: BotSecretAction;
+  channel_connection_state: ChannelConnectionState;
   bot_secret_slot: BotSecretSlot;
   bot_message_role: BotMessageRole;
   token_scope: TokenScope;
@@ -1620,6 +1632,7 @@ const LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } = {
   external_identity_action: EXTERNAL_IDENTITY_ACTION_LABEL,
   external_identity_unbind_reason: EXTERNAL_IDENTITY_UNBIND_REASON_LABEL,
   bot_secret_action: BOT_SECRET_ACTION_LABEL,
+  channel_connection_state: CHANNEL_CONNECTION_STATE_LABEL,
   bot_secret_slot: BOT_SECRET_SLOT_LABEL,
   bot_message_role: BOT_MESSAGE_ROLE_LABEL,
   token_scope: TOKEN_SCOPE_LABEL,
@@ -1747,6 +1760,7 @@ const UI_LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } 
   external_identity_action: EXTERNAL_IDENTITY_ACTION_UI,
   external_identity_unbind_reason: EXTERNAL_IDENTITY_UNBIND_REASON_UI,
   bot_secret_action: BOT_SECRET_ACTION_UI,
+  channel_connection_state: CHANNEL_CONNECTION_STATE_UI,
   bot_secret_slot: BOT_SECRET_SLOT_UI,
   bot_message_role: BOT_MESSAGE_ROLE_UI,
   token_scope: TOKEN_SCOPE_UI,

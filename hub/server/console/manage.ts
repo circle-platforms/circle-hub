@@ -113,7 +113,8 @@ function botModelAction(): Action {
         argv: ['bot', 'set'],
         secrets: {
           'bot-model': JSON.stringify({
-            name: form.get('name'),
+            // The form no longer asks for a name (decision 231): the model's own is shown wherever a name was.
+            name: form.get('name').trim() || form.get('model').trim(),
             protocol: form.get('protocol'),
             model: form.get('model'),
             ...(family ? { family } : {}),
@@ -391,28 +392,31 @@ export const ACTIONS: Record<string, Action> = {
     },
   },
   'bot-channel': {
-    title: '保存私聊通道',
+    title: '保存企业微信 API 配置',
     back: '/console/bot',
     active: 'bot',
-    build: (form) => ({
-      argv: ['bot', 'channel-set'],
-      secrets: {
-        'personal-bot.channel': JSON.stringify({
-          bot: form.get('bot'),
-          hub: form.get('hub'),
-          secret: form.get('value'),
-        }),
+    // Saving connects (decision 230): the configuration is written, then the channel started; the Hub picks its own address.
+    build: (form) => [
+      {
+        argv: ['bot', 'channel-set'],
+        secrets: {
+          'personal-bot.channel': JSON.stringify({
+            bot: form.get('bot'),
+            secret: form.get('value'),
+          }),
+        },
       },
-    }),
+      { argv: ['bot', 'channel-start'] },
+    ],
   },
   'bot-channel-start': {
-    title: '启动私聊通道',
+    title: '启用企业微信 API',
     back: '/console/bot',
     active: 'bot',
     build: () => ({ argv: ['bot', 'channel-start'] }),
   },
   'bot-channel-stop': {
-    title: '停止私聊通道',
+    title: '停用企业微信 API',
     back: '/console/bot',
     active: 'bot',
     build: () => ({ argv: ['bot', 'channel-stop'] }),
@@ -595,7 +599,7 @@ ${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''
 
 /** The chrome of a management result: the place of the navigation the action belongs to. */
 function actionChrome(ctx: PageContext, action: Action) {
-  return ctx.chrome(action.title, { active: action.active ?? ((action.back.startsWith('/console/operations/member') || action.back.startsWith('/console/team')) ? 'team' : action.back.startsWith('/console/operations/knowledge') || action.back === KNOWLEDGE || action.back.startsWith('/console/knowledge') ? 'knowledge' : action.back.startsWith('/console/operations/pack') || action.back.startsWith('/console/workflows') || action.back.startsWith('/console/skills') ? 'workflows' : action.back.startsWith('/console/operations/system') || action.back === RESOURCES ? 'connections' : 'settings'), hint: '与命令行执行相同的命令，写入相同的记录' });
+  return ctx.chrome(action.title, { active: action.active ?? ((action.back.startsWith('/console/operations/member') || action.back.startsWith('/console/team')) ? 'team' : action.back.startsWith('/console/operations/knowledge') || action.back === KNOWLEDGE || action.back.startsWith('/console/knowledge') ? 'knowledge' : action.back.startsWith('/console/operations/pack') || action.back.startsWith('/console/workflows') || action.back.startsWith('/console/skills') ? 'workflows' : action.back.startsWith('/console/operations/system') || action.back === RESOURCES ? 'connections' : 'settings') });
 }
 
 /** Each command of an action with its output; the commands after one that did not finish were not run. */

@@ -17,13 +17,14 @@ import { LiveEvents } from './console/live.ts';
 import { JobStore } from './console/manage.ts';
 import { SESSION_COOKIE, SECURE_SESSION_COOKIE, SessionStore } from './console/session.ts';
 import { PackStaging } from './console/staging.ts';
-import { BodyBudget, allowedHosts, cookiesOf, hostAllowed, originAllowed, ownOrigins, sendJson, sendRpcError, sendText } from './http.ts';
+import { BodyBudget, allowedHosts, cookiesOf, hostAllowed, originAllowed, ownOrigins, sendJson, sendRpcError, sendText, setCommonHeaders } from './http.ts';
 import { createRebuildHandler } from './rebuild-http.ts';
 import { handleLocalTools, localToolsTarget } from './local-tools.ts';
 import { handleProgramKit, programKitLabel, programKitTarget } from './assemble/program-kits.ts';
 import {handlePersonalSync,personalSyncTarget,SyncAdmission} from './personal-sync.ts';
 import { handleRunExport, runExportTarget } from './run-export.ts';
 import { IdentityChallenges } from './console/member-identity.ts';
+import { bindCodesOf } from './bind-codes.ts';
 import {
   botFilesPath,
   cleanupBotRuntimeTempFiles,
@@ -202,6 +203,9 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   let retentionSweep: Promise<void> | undefined;
   let renewalTimer: ReturnType<typeof setInterval> | undefined;
   let renewalRound: Promise<unknown> | undefined;
+  // The bind codes the chat bot gives a sender nobody is bound to and the member types on their personal settings (decision 230):
+  // one store for the channel door that issues them and the console that takes them, per assembly.
+  const bindCodes = bindCodesOf(deps, clock);
   const consoleOptions = {
     deps, sessions, ownOrigins: () => origins, log, jobs, live,
     staging,
@@ -211,6 +215,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     ...(options.bridge ? { bridge: options.bridge } : {}),
     authorizations, secureRequest,
     identityChallenges: new IdentityChallenges(),
+    bindCodes,
   };
 
   let resetHandler: Promise<ReturnType<typeof createRebuildHandler>> | undefined;
@@ -282,8 +287,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (url.pathname === botSessionsPath || url.pathname.startsWith(botSessionsPath + '/')) return handleBotSessions(request, response, deps, budget, url);
     if (url.pathname === botMemberSecretsPath || url.pathname.startsWith(botMemberSecretsPath + '/')) return handleBotMemberSecrets(request, response, deps, budget, url);
     if (url.pathname.startsWith(botFilesPath)) return handleBotFile(request, response, deps, url.pathname.slice(botFilesPath.length), (p) => isBotEnabledForPrincipal(deps, p?.id));
-    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length), botDelegation);
-    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget, undefined, botDelegation);
+    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length), botDelegation, bindCodes);
+    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget, undefined, botDelegation, bindCodes);
     if (url.pathname === chatPath) return handleBot(request, response, deps, budget, botDelegation);
     if (isBot) {
       request.resume();
@@ -307,6 +312,13 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (url.pathname === '/console/rebuild' || url.pathname.startsWith('/console/rebuild/') || url.pathname.startsWith('/console/reset/status/') || url.pathname === '/console/admin/do/reset') return handleReset(request, response, url);
     if (url.pathname === '/console' || url.pathname.startsWith('/console/')) return handleConsole(request, response, url, consoleOptions);
     request.resume();
+    // The Hub's address opened in a browser: nothing lives at the root, and the console is where a person goes (the owner,
+    // 2026-12-07, met the bare 404 here when given the address alone).
+    if (url.pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
+      setCommonHeaders(response);
+      response.writeHead(303, { location: '/console' });
+      return void response.end();
+    }
     sendText(response, 404, '没有这个地址');
   };
 

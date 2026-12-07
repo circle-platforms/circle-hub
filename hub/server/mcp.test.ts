@@ -119,7 +119,10 @@ describe('initialize and tools/list', () => {
     const user = await person();
     const client = await connect(user);
     assert.equal(client.client.getServerVersion()?.name, 'circle-hub');
-    assert.equal(client.client.getInstructions(), SERVER_INSTRUCTIONS);
+    // Decision 231: the instructions name the product lines this caller reads, in one paragraph; the rest is the constant.
+    const instructions = client.client.getInstructions() ?? '';
+    const manuals = /^Product manuals: .*\n/m.exec(instructions)?.[0] ?? '';
+    assert.equal(instructions.replace(manuals, ''), SERVER_INSTRUCTIONS);
     assert.ok(client.client.getServerCapabilities()?.tools, 'the tools capability is declared');
     await client.close();
   });

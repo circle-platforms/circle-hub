@@ -28,7 +28,7 @@ import { readableLines } from './pages.ts';
 import { RUN_ID, SHA256, USER_ID } from './params.ts';
 import type { ConsoleSession, SessionStore } from './session.ts';
 
-export const LIVE_EVENTS = ['task.updated', 'request.updated', 'environment.status', 'system.status', 'import.progress', 'member.connected', 'system.added', 'pack.published', 'knowledge.published'] as const;
+export const LIVE_EVENTS = ['task.updated', 'request.updated', 'environment.status', 'system.status', 'import.progress', 'member.connected', 'system.added', 'pack.published', 'knowledge.published', 'member.identity'] as const;
 export type LiveEventName = (typeof LIVE_EVENTS)[number];
 
 export interface LiveEvent {
@@ -59,6 +59,7 @@ const SOURCES: Readonly<Partial<Record<LiveEventName, readonly RecordKind[]>>> =
   'environment.status': ['authorization', 'action'],
   'pack.published': ['pack_version', 'authorization'],
   'knowledge.published': ['root_pointer'],
+  'member.identity': ['action'],
 };
 /** Records read per kind and tick: pages of PAGE, at most PAGES of them. */
 const PAGE = 200;
@@ -121,7 +122,11 @@ export function eventsOf(record: Pick<StoredRecord, 'kind' | 'digest' | 'body'>)
         : [];
       // An answer to a request is a validate action naming the request (hub/requests).
       const answered = object(body.detail).request;
-      return run !== null && typeof answered === 'string' && SHA256.test(answered) ? [...task, ...read, { name: 'request.updated', data: { run, request: answered } }] : [...task, ...read];
+      // A binding of an account to a chat-platform identity was made or removed (member-external-identity@1).
+      const identity: LiveEvent[] = body.schema === 'member-external-identity@1' && typeof body.member === 'string' && USER_ID.test(body.member)
+        ? [{ name: 'member.identity', data: { user: body.member } }]
+        : [];
+      return run !== null && typeof answered === 'string' && SHA256.test(answered) ? [...task, ...read, ...identity, { name: 'request.updated', data: { run, request: answered } }] : [...task, ...read, ...identity];
     }
     case 'pack_version':
       return typeof body.pack === 'string' && typeof body.version === 'string' ? [{ name: 'pack.published', data: { pack: body.pack, version: body.version } }] : [];
@@ -184,6 +189,8 @@ export async function visibleTo(ctx: PageContext, event: LiveEvent, runVisible: 
       return ctx.admin;
     case 'member.connected':
       return ctx.admin || ctx.principal.id === data.user;
+    case 'member.identity':
+      return ctx.principal.id === data.user;
     case 'system.added':
     case 'system.status':
       return ctx.admin && (await ctx.deps.resources.list(ctx.principal)).some((system) => system.id === data.system);

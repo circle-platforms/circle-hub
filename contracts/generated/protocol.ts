@@ -103,7 +103,7 @@ export const PROTOCOL_CODES = {
   SYNC_PURGE_CONFIRMATION_REQUIRED: { when: '清除 Hub 上的私人空间需要本人在控制台确认', fix: '10 分钟内在 Hub 控制台的同步方式中确认这次清除，再用同一请求重试' },
   GROUNDS_PURGED: { when: '运行引用的私人原文已随所有者清除 Hub 上的私人空间而清除', fix: '由原文所有者重新上传后重新运行；原有回执和摘要保留' },
   BOT_DISABLED: { when: '机器人尚未配置模型，或管理员尚未为当前成员启用机器人', fix: '请联系管理员在控制台「Bot 管理」页配置模型并为当前成员启用后重试' },
-  CHANNEL_IDENTITY_UNBOUND: { when: '外部消息平台身份尚未绑定有效的 Hub 成员账号', fix: '用浏览器打开 Hub 控制台设置页登录本人账号并点击「扫码绑定本人身份」；若提示未开通通道，请联系管理员配置' },
+  CHANNEL_IDENTITY_UNBOUND: { when: '外部消息平台身份尚未绑定有效的 Hub 成员账号', fix: '给机器人发一句话取得绑定码，登录 Hub 控制台在「设置 › 个人设置」里填写；配置了扫码登录应用时也可以在那里扫码；若提示未开通，请联系管理员配置' },
   BOT_MODEL_QUOTA_EXHAUSTED: { when: '机器人所配置的模型服务额度已用尽或达到计费限额', fix: '请联系 Hub 管理员在「Bot 管理」页检查额度、充值或更换可用模型配置；恢复后可从原会话断点继续' },
   BOT_MODEL_AUTH_FAILED: { when: '机器人所配置的模型服务密钥或认证凭据被拒绝', fix: '请联系 Hub 管理员在「Bot 管理」页更新有效的模型密钥并测试连接；恢复后可从原会话断点继续' },
   BOT_UNAUTHENTICATED: { when: '机器人接口缺少有效的访问凭据', fix: '携带有效的访问凭据重新请求' },

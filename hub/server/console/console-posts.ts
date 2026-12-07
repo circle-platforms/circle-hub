@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { axisUiLabel, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { Sha256 } from '../../../contracts/src/common.ts';
 import { KnowledgeError } from '../../knowledge/api.ts';
-import { FULL_NAME_MAX, LimitError, RecordsError, IntegrityError, fullNameOf, sha256Hex, withRequestPermissions, withReadScope, type Principal } from '../../records/api.ts';
+import { ConflictError, FULL_NAME_MAX, LimitError, RecordsError, IntegrityError, fullNameOf, sha256Hex, withRequestPermissions, withReadScope, type Principal } from '../../records/api.ts';
 import { mediaTypeOf, readBody, sendJson, setCommonHeaders } from '../http.ts';
 import { mediaTypeFor } from '../upload.ts';
 import { disconnectRef } from './circles.ts';
@@ -16,6 +16,8 @@ import { recoverEditor } from './form-recovery.ts';
 import { performMemoryAction } from './memory.ts';
 import { executorDefinitionDownload } from './executor-definition.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
+import { bindingState, notifyChannelBound } from '../personal-bot.ts';
+import { BIND_CODE } from '../bind-codes.ts';
 import type { ConsoleSession } from './session.ts';
 import { spaceActionFailure, performSpaceAction } from './spaces.ts';
 import { UploadError, boundaryOf, parseMultipart } from './upload.ts';
@@ -24,7 +26,7 @@ import {
 } from './console-http.ts';
 
 /** The forms a signed-in account posts about itself from its settings, under /console/settings/<name>. */
-export const MEMBER_POSTS: ReadonlySet<string> = new Set(['disconnect', 'full-name', 'identity-unbind']);
+export const MEMBER_POSTS: ReadonlySet<string> = new Set(['disconnect', 'full-name', 'identity-unbind', 'identity-code']);
 
 export async function handleAuthenticatedConsole(
   request: IncomingMessage,
@@ -56,6 +58,29 @@ export async function handleAuthenticatedConsole(
         }
         const stored = await options.deps.records.principals.setFullName!(principal, checked.value);
         session.notice = stored === null ? '已清除姓名' : '已保存姓名';
+        return redirect(response, '/console/settings');
+      }
+      if (segments[1] === 'identity-code') {
+        // The code the chat bot gave a sender nobody is bound to (decision 230): typed here by the signed-in account, it binds
+        // that sender to the account, and the adapter is asked to tell the sender so.
+        const refused = (status: number, line: string) =>
+          sendHtml(response, status, page(ctx.chrome('绑定未完成', { active: 'settings' }), errorLine(line)));
+        const code = (parsed.get('code') ?? '').trim();
+        if (!BIND_CODE.test(code)) return refused(400, `参数无效：绑定码是 6 位数字，这次填的是「${code.slice(0, 20)}」。`);
+        const vault = options.deps.records.vault;
+        const ways = typeof vault?.has === 'function' ? await bindingState(vault) : null;
+        const target = options.bindCodes?.take(principal.id, code) ?? null;
+        if (target === 'limited') return refused(429, '请求过多：绑定码已经错了 5 次，请 10 分钟后再试。');
+        // A code issued before the administrator changed how senders are named no longer names one.
+        if (target === null || ways === null || target.issuer !== ways.issuer) return refused(400, '参数无效：绑定码不对或已过期。');
+        try {
+          await options.deps.records.principals.bindExternalIdentity(principal, target.issuer, target.subject);
+        } catch (error) {
+          if (error instanceof ConflictError) return refused(409, '冲突：这个企业微信账号已绑定别的账户，或这个账户已绑定别的企业微信账号。');
+          throw error;
+        }
+        await notifyChannelBound(options.deps.config.dataDir, target.subject, principal.name);
+        session.notice = '已绑定企业微信';
         return redirect(response, '/console/settings');
       }
       if (segments[1] === 'identity-unbind') {
