@@ -1,0 +1,60 @@
+// A version the Hub holds was produced by the product pack published then. When a later version of the pack changes what it freezes into
+// a root (here the command policy), a run that names the build gets a root produced again by the current pack from the kept originals,
+// also when the build source no longer lists the build and `knowledge sync` cannot reach it. Synthetic product and source only.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createTestHub } from '../../hub/server/testing-real.ts';
+import { writePack } from '../../hub/runs/engine/testing/packs.ts';
+import { startPostgres } from '../../hub/testing/postgres.ts';
+
+const BUILD = { name: 'Demo_10_6', family: 'SyntheticPolicyProduct', line: '10.6', base: 'Demo_10_6', platform: null, built_at: null, released_at: '2026-01-01T00:00:00.000Z', sources: { page: 'demo-policy:item:1' } };
+const POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
+
+test('a build the source no longer lists is produced again by a newer product pack when a run names it, and its root carries the new command policy', { timeout: 120_000 }, async (t) => {
+  const postgres = await startPostgres();
+  const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-held-root-'));
+  const server = createServer((_request, response) => { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ text: 'Synthetic source' })); });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const hub = await createTestHub({ postgres, repositoryPacks: false, stubs: false, requireOsIsolation: false });
+  t.after(async () => { await hub.close(); await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))); await postgres.stop(); await rm(scratch, { recursive: true, force: true }); });
+
+  await hub.publishPack(await writePack(scratch, { id: 'demo-policy-source', version: '1.0.0', kind: 'system', title: '合成来源', description: '回环合成只读来源', files: {
+    'system.json': { json: { schema: 'system@1', title: 'Synthetic source', roles: [{ name: 'api' }], auth: { kind: 'none' }, routes: [{ id: 'item', role: 'api', method: 'GET', path: '/items/{id}', response: 'json', max_bytes: 1048576, read: true }], reads: [{ name: 'item', external: 'demo-policy:item', request: { route: 'item', params: { id: '{id}' } }, project: { module: 'functions/project.ts' } }] } },
+    'functions/project.ts': 'export default function(){return {artifacts:[],warnings:[]};}',
+  } }));
+  await hub.addResource({ system_pack: 'demo-policy-source@1.0.0', name: '合成策略来源', environment: 'test', origins: { api: `http://127.0.0.1:${address.port}` }, allow_plaintext: [`http://127.0.0.1:${address.port}`] });
+
+  const product = (version: string, policy: Record<string, unknown>, listed: boolean) => writePack(scratch, { id: 'demo-policy-product', version, kind: 'product', title: '合成策略产品', description: '合成声明', files: {
+    'product.json': { json: { schema: 'product@1', id: 'demo-policy-product', title: '合成策略产品', names: ['SyntheticPolicyProduct'], catalogs: [], command_policy: policy,
+      sync: { start: ['demo-policy:item:1'], plan: { module: 'functions/plan.ts' } },
+      producers: [{ id: 'words', title: '合成词', function: { module: 'functions/produce.ts' }, inputs: { page: { source: 'page' } } }] } },
+    'functions/plan.ts': `export default function(){return {fetch:[],done:true,builds:${JSON.stringify(listed ? [BUILD] : [])}};}`,
+    'functions/produce.ts': "export default function(){return {entries:[{kind:'definition',path:'/words',statement:'synthetic words',data:{},fragments:[{slot:'page',parser:'json@1',selector:'p/text'}],applicability:null}],warnings:[]};}",
+  } });
+
+  await hub.publishPack(await product('1.0.0', POLICY, true));
+  const first = await hub.knowledgeSync('demo-policy-product');
+  assert.equal(first.error, null); assert.equal(first.counts.produced, 1, JSON.stringify(first.builds));
+  const held = first.builds.find((build) => build.composition)!;
+  assert.equal((await hub.hub.knowledge.store.composition(held.composition!))?.command_policy?.configuration_access, undefined);
+
+  // The next version declares the configuration levels, and its source no longer lists the build: the sync cannot reach it.
+  await hub.publishPack(await product('1.0.1', { ...POLICY, configuration_access: ['DEMO_LEVEL_CONFIG'] }, false));
+  const second = await hub.knowledgeSync('demo-policy-product');
+  assert.equal(second.counts.produced, 0, JSON.stringify(second.builds));
+
+  const ready = await hub.hub.knowledge.ensureVersionReady!('demo-policy-product', { build: BUILD.name, line: null }, hub.admin.principal);
+  assert.ok(ready.ok && ready.root, JSON.stringify(ready));
+  assert.notEqual(ready.root.composition, held.composition, 'the root is produced again');
+  const body = await hub.hub.knowledge.store.composition(ready.root.composition);
+  assert.deepEqual(body?.command_policy?.configuration_access, ['DEMO_LEVEL_CONFIG']);
+  assert.equal(body?.producer.version, '1.0.1');
+
+  const again = await hub.hub.knowledge.ensureVersionReady!('demo-policy-product', { build: BUILD.name, line: null }, hub.admin.principal);
+  assert.equal(again.root?.composition, ready.root.composition, 'a root the current pack produced is not produced again');
+});
