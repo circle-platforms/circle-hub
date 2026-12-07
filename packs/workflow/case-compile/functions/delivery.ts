@@ -367,6 +367,20 @@ export function authorRewritesOf(record: unknown): AuthorRewrite[] {
     return [{ original: action.text, rewritten: typeof adaptation.adapted_text === 'string' ? adaptation.adapted_text : '', reason: typeof adaptation.equivalence_reason === 'string' ? adaptation.equivalence_reason : '' }];
   });
 }
+/**
+ * What the plan of a case discloses beside its result (decision 228): the preconditions it declared unmet, which the environment gave nothing
+ * to prove and which therefore did not hold the case back, and the author's addresses it replaced with addresses of the environment.
+ */
+export interface PlanDisclosures { unmet: string[]; replacements: Array<{ case: string; bed: string }> }
+export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosures {
+  const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
+  const plans = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan : [];
+  const data = isRecord(plans[0]) && isRecord(plans[0].data) ? plans[0].data : null;
+  const preconditions = data && isRecord(data.block_context) && Array.isArray(data.block_context.preconditions) ? data.block_context.preconditions : [];
+  const unmet = [...new Set(preconditions.flatMap((row): string[] => (isRecord(row) && row.state === 'unmet' && typeof row.missing === 'string' && row.missing.trim() ? [row.missing.trim()] : [])))];
+  const replacements = (data && Array.isArray(data.replacements) ? data.replacements : []).flatMap((row): Array<{ case: string; bed: string }> => (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string' && row.case !== row.bed ? [{ case: row.case, bed: row.bed }] : []));
+  return { unmet, replacements };
+}
 /** Who judged the command checks and the scenario audits of the compile: what its open record says (no field means Plumb). */
 export type JudgeMode = 'plumb' | 'jev' | 'model';
 export const JUDGE_LINES: Record<JudgeMode, string> = {
@@ -410,6 +424,8 @@ export interface ReportInput {
   unsent?: Unsent[];
   checkpoints?: Record<string, ModelCheckpoint[]>;
   rewrites?: Record<string, AuthorRewrite[]>;
+  replacements?: Record<string, Array<{ case: string; bed: string }>>;
+  unmet?: Record<string, string[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
 }
@@ -445,16 +461,20 @@ export function caseConclusion(input: ReportInput, outcome: CaseOutcome, detail:
 const shown = (checkpoint: ModelCheckpoint): string => checkpoint.literal === undefined ? '两次捕获的设备输出相互比较' : `「${publicWords(checkpoint.literal)}」${checkpoint.count === undefined ? '' : `出现 ${checkpoint.count} 次`}`;
 const CHECKPOINT_HEAD = '模型拟定的检查点：原始用例的这些期望没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；上机验证的结果只说明这些检查点是否命中，不说明期望已被确认。';
 const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.checkpoints?.[outcome.autoid] ?? []).map((checkpoint) => `- 期望「${publicWords(checkpoint.expectation)}」：检查点${shown(checkpoint)}。模型的理由：${publicWords(checkpoint.rationale)}`);
-const REWRITE_HEAD = '模型改写的步骤：原始用例的这些步骤，自动化用例没有照原句写，用例重组时由模型改了取值或写法，是模型的决定，未经作者确认；上机验证的结果只说明改写后的步骤，不说明原句的要求已被验证。';
+const REWRITE_HEAD = '模型改写的步骤：原始用例的这些步骤，自动化用例没有照原句写，用例重组或脚本编写时由模型改了取值或写法，是模型的决定，未经作者确认；上机验证的结果只说明改写后的步骤，不说明原句的要求已被验证。';
+const UNMET_HEAD = '这些前置在测试环境里找不到来源核实，编写时没有因此挡住用例；这些用例上机的结果，都是在没有核实这些前置的情况下得到的。';
 const bareSentence = (sentence: string): string => publicWords(sentence).replace(/[。.]+$/u, '');
-const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句「${bareSentence(rewrite.original)}」${rewrite.rewritten ? `改写为「${bareSentence(rewrite.rewritten)}」` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`);
+const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
+  ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句「${bareSentence(rewrite.original)}」${rewrite.rewritten ? `改写为「${bareSentence(rewrite.rewritten)}」` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
+  ...(input.replacements?.[outcome.autoid] ?? []).map((row) => `- 作者写的地址 ${row.case} 换成测试环境的 ${row.bed}`),
+];
 function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {
   const items = rewriteItems(input, outcome);
   return items.length ? ['', REWRITE_HEAD, ...items] : [];
 }
 /** How many cases carry a step the model rewrote, and how many such steps there are in all. */
 export function rewriteCounts(input: ReportInput): { cases: number; steps: number } {
-  const counts = input.assembly.cases.map((outcome) => input.rewrites?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
+  const counts = input.assembly.cases.map((outcome) => (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0)).filter((count) => count > 0);
   return { cases: counts.length, steps: counts.reduce((sum, count) => sum + count, 0) };
 }
 function checkpointLines(input: ReportInput, outcome: CaseOutcome): string[] {
@@ -596,7 +616,7 @@ export function deliveryReport(input: ReportInput): string {
   if (succeeded.length) {
     lines.push('', `## 生成成功的用例（${succeeded.length} 条）`, '');
     for (const outcome of succeeded) {
-      const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0, rewritten = input.rewrites?.[outcome.autoid]?.length ?? 0;
+      const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0, rewritten = (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0);
       const marks = [...(drafted ? [`${drafted} 处模型拟定的检查点`] : []), ...(rewritten ? [`${rewritten} 处模型改写的步骤`] : [])];
       lines.push(`- 原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}${marks.length ? `（含 ${marks.join('、')}）` : ''}`);
     }
@@ -605,11 +625,16 @@ export function deliveryReport(input: ReportInput): string {
       lines.push('', '## 需要复核的检查点', '', CHECKPOINT_HEAD);
       for (const outcome of drafted) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...checkpointItems(input, outcome));
     }
-    const rewritten = succeeded.filter((outcome) => input.rewrites?.[outcome.autoid]?.length);
+    const rewritten = succeeded.filter((outcome) => rewriteItems(input, outcome).length);
     if (rewritten.length) {
       lines.push('', '## 需要复核的改写', '', REWRITE_HEAD);
       for (const outcome of rewritten) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...rewriteItems(input, outcome));
     }
+  }
+  const unmetCases = input.assembly.cases.filter((outcome) => input.unmet?.[outcome.autoid]?.length);
+  if (unmetCases.length) {
+    lines.push('', '## 上机前没有核实的前置', '', UNMET_HEAD);
+    for (const outcome of unmetCases) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...input.unmet![outcome.autoid]!.map((missing) => `- ${publicWords(missing)}`));
   }
   if (input.clarificationBatch && input.clarificationBatch.questions.length > 0) {
     lines.push('', `## 待澄清问题汇总（${input.clarificationBatch.count} 条）`, '');

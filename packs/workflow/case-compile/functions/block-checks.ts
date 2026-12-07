@@ -81,8 +81,9 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
  for(const [index,pre]of context.preconditions.entries()){
   const target=meta.steps.get(pre.for),at='/block_context/preconditions/'+index;
   if(!TABLE.precondition_states.includes(pre.state)||!target)note(at,'前置状态或适用步骤不在声明结构中',true);
-  if(pre.state==='unmet')note(at,(pre.missing??'前置尚未满足')+'；下一步：'+(pre.next_action??'模型按作者原文补前置验证及责任方，不把缺前置的反向场景改成正向场景'));
-  else if(!pre.established_by.length)note(at,'缺验证此 present/absent 前置的步骤；下一步：明确引用已安排的观察，不由代码添加配置');
+  // Decision 228 (SyntheticReference: what the environment cannot prove is disclosed and the case still runs): an unmet precondition is not
+  // a gap; the delivery lists it, and the device decides.
+  if(pre.state!=='unmet'&&!pre.established_by.length)note(at,'缺验证此 present/absent 前置的步骤；下一步：明确引用已安排的观察，不由代码添加配置');
   for(const id of pre.established_by){const source=meta.steps.get(id);if(!source||target&&source>=target)note(at,'前置依据步骤必须存在并早于被约束步骤',true);}
  }
  for(const {step}of observations){
