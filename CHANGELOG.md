@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+## 0.5.7 - 2026-12-07
+
 - A version the Hub holds is produced again when its root was produced by another version of the product pack (Hub knowledge). After 0.5.6 was deployed, a member's devices ran a build whose root an earlier product pack had produced; the build source no longer lists that build, so `knowledge sync` could not reach it, and a run that named it got the old root, whose command policy still asked an inverse of a debug command (decision 226). Reading such a version now produces its root again from the kept originals with the current pack, as `knowledge sync` already does for a listed build whose producer changed. A run whose wait for the reading runs out goes on with the earlier root; the runs after it get the new one.
 
 ## 0.5.6 - 2026-12-07
