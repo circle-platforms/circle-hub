@@ -8,7 +8,8 @@ import type {RuntimeProfile} from './profile.ts';
 import type {AuthorityGap} from './typed-authority.ts';
 import {runtimeMethod,type RuntimeContract} from './runtime-contract.ts';
 import {bindArguments} from './binding.ts';
-import {readCommandPolicy,within} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {commandDefinitions,writesConfigurationOf} from './command-obligations.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 const MAX_LISTED=32;
 const quoted=(value:unknown):string=>JSON.stringify(value)??String(value);
@@ -60,17 +61,17 @@ function missingEdgeText(slots:PlanSlots,meta:BlockMeta,links:Array<{from:string
   next:later.length?`在 block_context.causal_links 加一条 {"from":"${id}","to":"<上面允许的一个>","quote":{"reference":"<引用>","text":"<逐字原文>"}}，to 选真正检验这条配置的观察，quote 逐字取手册里说明这条配置影响该观察的原文；不能从合法 after 推定因果`:`先在它之后安排检验它的观察块，再写 {"from":"${id}","to":"<那个观察块的 id>","quote":{"reference":"<引用>","text":"<逐字原文>"}}；不能从合法 after 推定因果`,
  });
 }
-export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog:unknown,identities:ReadonlyMap<string,Pick<CommandIdentity,'path'>>,services?:unknown):AuthorityGap[]{
+export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog:unknown,identities:ReadonlyMap<string,Pick<CommandIdentity,'path'|'signature'>>,services?:unknown):AuthorityGap[]{
  const meta=blockMeta(slots);if(!meta)return [];
  const gaps:AuthorityGap[]=[],note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'fail':'inconc'});
  const context=slots.block_context;
  if(!context||!Array.isArray(context.preconditions)||!Array.isArray(context.causal_links)||!Array.isArray(context.responders)){note('/block_context','缺显式前置、因果边及应答者声明（无前置也要写空表）；下一步：模型按作者原文补结构及引文，不猜测不存在前置');return gaps;}
  const observations=slots.steps.map((step,index)=>({step,index:index+1})).filter(row=>row.step.output);
- const policy=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined);
+ const policy=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined),native=commandDefinitions(catalog);
  const configured=slots.steps.map((step,index)=>({step,index:index+1})).filter(({step})=>{
   if(step.cleanup)return false;if(step.block_kind==='CONFIG')return true;
   const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);
-  return !!entry&&bindArguments(entry,step,'').values.some(value=>{const identity=identities.get(String(value.value));return allowed?.parameters[value.name]==='device_cli'&&identity&&policy&&!policy.read_only.some(prefix=>within(identity.path,prefix));});
+  return !!entry&&bindArguments(entry,step,'').values.some(value=>{const identity=identities.get(String(value.value));return allowed?.parameters[value.name]==='device_cli'&&identity&&policy&&writesConfigurationOf(policy,native,identity);});
  });
  if(configured.length&&(!observations.length||configured.at(-1)!.index>observations.at(-1)!.index))note('/blocks','最后一条业务配置晚于最后一次观察；清理段须显式标记且不能冒充业务观察',true);
  for(const {step,index}of configured)if(!context.causal_links.some((link:any)=>link.from===step.id&&observations.some(row=>row.step.id===link.to&&row.index>=index)))note(step.origin??'/blocks',missingEdgeText(slots,meta,context.causal_links,step,index));
@@ -80,8 +81,9 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
  for(const [index,pre]of context.preconditions.entries()){
   const target=meta.steps.get(pre.for),at='/block_context/preconditions/'+index;
   if(!TABLE.precondition_states.includes(pre.state)||!target)note(at,'前置状态或适用步骤不在声明结构中',true);
-  if(pre.state==='unmet')note(at,(pre.missing??'前置尚未满足')+'；下一步：'+(pre.next_action??'模型按作者原文补前置验证及责任方，不把缺前置的反向场景改成正向场景'));
-  else if(!pre.established_by.length)note(at,'缺验证此 present/absent 前置的步骤；下一步：明确引用已安排的观察，不由代码添加配置');
+  // Decision 228 (SyntheticReference: what the environment cannot prove is disclosed and the case still runs): an unmet precondition is not
+  // a gap; the delivery lists it, and the device decides.
+  if(pre.state!=='unmet'&&!pre.established_by.length)note(at,'缺验证此 present/absent 前置的步骤；下一步：明确引用已安排的观察，不由代码添加配置');
   for(const id of pre.established_by){const source=meta.steps.get(id);if(!source||target&&source>=target)note(at,'前置依据步骤必须存在并早于被约束步骤',true);}
  }
  for(const {step}of observations){

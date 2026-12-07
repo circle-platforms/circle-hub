@@ -11,7 +11,7 @@ sessionPrompt: false
 1. 路径边界：文件工具仅限工作目录相对路径（`.`，禁止 `/tmp` 或工作目录之外路径）及本次任务文件列出的只读技能目录。只写任务书指定的目标 `.json` 一份文件。
 2. 形状与参考文件位置：字段一览在 `tools/plan-fields.md`（由 `slots.schema.json` 生成）；`slots.schema.json` 与 `examples/submit-result.json` 均位于技能根目录（不在 `tables/` 下）；分块结构规范位于 `tables/blocks-format.json`；返工与报告口径参考 `tools/delivery.md`；上述文件的真实路径见本次任务文件「技能目录与参考文件路径」一节。
 3. 工具调用参数精确格式（严格按声明参数名，禁猜字段）：`read_file({ "file_path": "<路径>" })`；`write_file({ "file_path": "<路径>", "content": "<完整文本>" })`（新建文件或整份重写小 JSON 时必须直接调 `write_file`，严禁对未读或不存在文件调 `edit_file`）；`edit_file({ "file_path": "<路径>", "old_string": "<原片段>", "new_string": "<新片段>" })`（仅限修改**已先调 `read_file` 读过**的既有文件局部）；`ls({ "path": "<目录>" })`（禁传 `pattern`）；`glob({ "pattern": "<通配>", "path": "<目录>" })`。`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行命令执行，只有三类：`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。
-4. 不碰令牌、不调 Hub、不调 `test-bed`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 `unmet`/`missing`，在最终回复写给主代理的报告。
+4. 不碰令牌、不调 Hub、不调 `test-bed`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 `unmet`/`missing`，在最终回复写给主代理的报告。重组记录 `open_issues` 写了「编写模型声明跳过本条」的，`handling` 写 `skipped`，理由照抄其中的规格书原文。
 
 ## 编写核心守则
 1. 先完整读 `items/<序号>.json` 与简报 `briefs/<序号>.md`（已通过命令目录预选附带本条命令定义、参数取值范围、手册对各参数的说明、带引用手册摘录与配置恢复方法），查某条命令的完整写法（语法、参数类型与取值范围、`value_domains`、带 `tree:`/`src:` 引用的手册原文与逆操作）先跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全；列某前缀下的命令头用 `--heads '<前缀>'`；查某个对象.方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限与允许的程序和字面命令、效果预算、取格、座位）跑 `contract-lookup.ts --method '<对象>.<方法>'`，列某对象的方法用 `--methods '<对象>'`，查块种类的必填、可选字段和示例用 `--block '<块种类>'`；不在 `knowledge/commands.txt`、`manual.txt`、`contract.json`、`profile.json`、`slots.schema.json`、`tables/blocks-format.json` 里逐段 grep 或分页读，严禁对原始 `knowledge/manual.txt` 或 `knowledge/commands.txt` 整文件读取或搜索（确有缺失时在报告写出缺口，不擅自扫库）；不逐条读 Hub。任务文件列出的同一次编译里其他用例的计划只是参考，取值和写法以本条原始用例、同构建手册和命令树为准。引文框里以 `# /` 开头的行是节点，每个条目前的 `· 引用 tree:…` 行是标注、不是原文，引用照抄它；它下面到下一个标注行或 `# ` 行之前才是原文，一字不差（含全角标点与 `**`）。引文 `quote.text` 只从这些原文行连续复制，可只取一段，不带标注，不自加省略号；读工具把长行截断显示（末尾“…”）时，按行号读全再复制。标注行末尾有 `源 <文件号> 行 <起>-<止>` 时，同一节点的条目就按这个原文行号排列（行号挨着即原文挨着，示例命令的先后以它为准）；没有 `源` 的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后，示例命令的顺序不能从行序推断。
@@ -20,7 +20,7 @@ sessionPrompt: false
 3. 执行器规则关掉的动作不能作为排除理由：先按同一构建手册和命令树用已开放设备方法完成原要求并说明对应关系。执行器规则缺类型、用途、效果或允许范围时记入给主代理的缺资料说明；不用确认标记绕过，不从 help 散文推断，不复制默认值、内部内容、认证候选或脱敏凭据。
 
 ### 按测试环境改写、前置与清理
-- 接口和地址来自测试环境清单，不得选用承载监听或触发通路的接口与地址且须同网段或有路由，改后恢复原地址；只在执行器规则标明为地址的位置换地址；保留并说明原始外部地址，不用自改外部地址。
+- 接口和地址来自测试环境清单，不得选用承载监听或触发通路的接口与地址且须同网段或有路由，改后恢复原地址；只在执行器规则标明为地址的位置、和重组记录里带 `original_literal` 的作者地址处换地址（后者在 `address_bindings` 写 `author_case_literal` 记作者原值）；其余原始外部地址照原值保留并说明，不自改外部地址。
 - 编写优先输出模型计划 IR（`schema: "plan-ir@1"`，由 `check-plan.ts` / `pipeline.ts` 自动下沉）：禁止在 IR 写 RFC 3849（`2001:db8::/32`）或测试环境清单具体 IP 字面值、禁止写运行期字段（`bucket`/`recomposition`/`scope_root`/`slots`/`replacements`/`fidelity`）或 `quote.text`，改声明 `address_bindings` 与 `${addr:<key>}`、`locator`（`reference+line_range/span` 或 `atom_id+span`）、`cleanup_mode`（`"auto"|"none"|"manual"`）和 `slot_bindings`；除规则未覆盖的 `manual` 情形外禁止手写可推导清理命令。
 - 要查询的记录先在步骤前部创建再配置查询，触发前补齐全部前置（仅当原始用例明确要测“前置不存在/未配置”的反向场景时保留该无配置前提）。设备上的配置和观察都用执行器规则为该设备声明的方法；要跑很久的设备命令，在那一步给足读取时间，秒数不超过测试环境上限，等设备回到提示符再继续。
 - 参数取值：写进命令的每个值都要在手册对该参数的说明之内，包括长度、允许的字符、范围和可选值。只有设备执行时才产生的值，要在同一条自动化用例里先取出再用，取出的单格写进后面命令的 `{}`，运行器把它整个替换进去，`{}` 可以在引号里；手册允许指定名字时，由生成器指定，本条先创建，再配置、查询和清理，全部使用同一个名字。不写死设备生成的名字，不从上一次上机验证的设备输出抄值，也不沿用设备上已有的东西。
@@ -32,7 +32,7 @@ sessionPrompt: false
 
 ```text
 每条 IR 文件: {schema:"plan-ir@1",item,handling,text,address_bindings?,cleanup_mode,slot_bindings?,steps|blocks,...}（提交 Hub 时由程序下沉为 slots.plan 恰好一条 {text,quotes?,data}，text 必填，并注入 bucket/recomposition/replacements/scope_root/quote.text）
-地址替换: replacements=[{case,bed},...]，一一对应，只用于类型确认的地址位置
+地址替换: replacements=[{case,bed},...]，一一对应，只用于类型确认的地址位置和重组记录许可的作者地址
 顺序步骤: blocks=[]；steps=[{object,method,args,keywords,description,author_step_refs?,precondition_source?},...]；expects 至少一项；手册/示例新增且未列于 preconditions 的前置与逆清理写 precondition_source:{reference,text}；author_step_refs 必须覆盖作者步骤：本条重组记录 atoms 里每条 kind 为 action 的 id（items/<n>.json，如 a2，不是序号）都要写进至少一步的 author_step_refs:["a2"]（blocks 模式写在块上），一步可写多个编号、一个编号可写在多步，也用于保真核对绑定；没有任何一步写它，check-plan 拒绝并点名；实现不了的不要硬凑，在最终回复向主代理报告原因
 设备 method: contract.output_methods 给该设备声明的方法；args 为文字；keywords 为文字或安全非负整数
 期望: {text,quote:{reference,text},after}；after 从 1 开始指产生输出的命令（不指等待）；禁 steps 中 literal_assertion；model_judgment 须写设备原文及 rationale；quote 取本条原始用例期望原句；length placeholder: {{domain:N}}、{{name:N}}；keywords.timeout <= max_wait_seconds

@@ -21,6 +21,7 @@ import { ExecutorDefinition } from '../../../hub/dispatch/api.ts';
 import { addSyntheticExecutor } from '../../../hub/dispatch/testing/credentials.ts';
 import { definition } from '../../../hub/dispatch/testing/definition.ts';
 import { startEndpoint } from '../../../hub/dispatch/testing/server.ts';
+import { startWebDavStub, type StubServer } from '../../../hub/connectors/testing/api.ts';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import type { TestUser } from '../../../hub/server/testing-real.ts';
@@ -107,6 +108,10 @@ export const GOOD_EXPECTED = '合成健康检查生效';
 export const UNKNOWN_COMMAND = 'widget health nosuch pool-a 60';
 /** A command whose second parameter is outside the range [1 - 60] its command tree declares. */
 export const OUT_OF_RANGE = 'widget health interval pool-a 61';
+/** A command of a level the product does not declare as configuration: it sends a request and leaves no configuration behind. */
+export const REQUEST_STEP = 'widget fetch "-X GET http://192.0.2.20/a.txt"';
+/** A specification page of the synthetic manual store (decision 229): its header names the requirement a mind map can name too. */
+export const SPEC_PAGE = { path: '/spec/synthetic-12345.md', file: 'manual:file:spec/synthetic-12345.md', requirement: '12345', header: '| 需求号 | 12345 |', body: '# 合成规格书\n\n| 需求号 | 12345 |\n| 标题 | 合成取文件 |\n\n不支持 telnet 协议。\n' } as const;
 
 let serial = 0;
 /** Fresh case numbers (autoids), never shared between two calls: 18 digits as the pack's configured shape wants. */
@@ -320,6 +325,8 @@ export interface PlanChoice {
   step?: string;
   /** Skip the case: the plan declares it cannot be compiled, and says what is missing. */
   skip?: { missing: string; reason?: string };
+  /** false: the plan writes no cleanup step (default: it undoes its step with the same command behind a "no"). */
+  cleanup?: false;
 }
 
 export interface HandInOptions {
@@ -491,7 +498,7 @@ export interface CompileBed {
    */
   stop(compile: Compile, options?: { at?: StopPoint; as?: TestUser }): Promise<Stopped>;
   /** Starts a compile of these cases the way the compile workflow's first step does (its start tool), on a booking the person holds. */
-  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser }): Promise<OpenedByTool>;
+  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown }): Promise<OpenedByTool>;
   /** Puts the bed back as a test found it: the gateway is normal and nobody holds the bed. */
   tidy(): Promise<void>;
   close(): Promise<void>;
@@ -580,7 +587,7 @@ async function buildBed(): Promise<CompileBed> {
   files[treeKey] = { ...files[treeKey], body: Buffer.from(xml.replace('</scope>', () => inverse + '</scope>'), 'latin1') };
   const compilePack = await stage(join(staged, 'case-compile'));
   const world = await openWorld({
-    repositoryPacks: ['famx', 'build-site', 'test-bed'],
+    repositoryPacks: ['famx', 'build-site', 'test-bed', 'source-read', 'manual-store'],
     packs: [compilePack, await stageRecompose('recompose', join(staged, 'recompose'))],
     buildSite: files,
     stubs: true,
@@ -592,10 +599,13 @@ async function buildBed(): Promise<CompileBed> {
   });
   let endpoint: Awaited<ReturnType<typeof startEndpoint>> | undefined;
   const moreEndpoints: Array<Awaited<ReturnType<typeof startEndpoint>>> = [];
+  let specStore: StubServer | undefined;
   try {
     const hub = world.hub;
     const admin = hub.admin;
     await hub.addResource({ system_pack: 'build-site', name: '合成构建站', environment: 'test', origins: { 'build-site': hub.stubs!.buildSite.origin + site.SITE_BASE }, settings: { index_page: 'index.html' } });
+    specStore = await startWebDavStub({ [SPEC_PAGE.path]: SPEC_PAGE.body });
+    await hub.addResource({ system_pack: 'manual-store', name: '合成手册库', environment: 'test', origins: { 'manual-store': specStore.origin }, settings: { spec_folders: ['spec'] } });
     for (const active of await hub.hub.registry.activeProducts()) for (const variable of active.product.variables ?? []) await hub.records.variables.setVariable(admin.principal, variable.name, variable.default, '合成编译故事的显式部署设置');
     const synced = await hub.knowledgeSync(product.line, { options: { case_index: false } });
     assert.equal(synced.error, null, JSON.stringify(synced));
@@ -616,7 +626,7 @@ async function buildBed(): Promise<CompileBed> {
 
     const member = await world.person('synthetic-member-a');
     const other = await world.person('synthetic-member-b');
-    for (const person of [member, other]) for (const pack of ['test-bed', 'recompose', 'case-compile']) await hub.assignPack(person.principal, pack);
+    for (const person of [member, other]) for (const pack of ['test-bed', 'recompose', 'case-compile', 'source-read']) await hub.assignPack(person.principal, pack);
 
     // The gateway: the loopback executor the Hub dispatches to.
     const gateway = playGateway();
@@ -695,7 +705,7 @@ async function buildBed(): Promise<CompileBed> {
       const step = choice?.step ?? spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
-      data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
       return { text: '合成计划', quotes: [data.expects[0].quote], data };
@@ -894,8 +904,9 @@ async function buildBed(): Promise<CompileBed> {
       async openByTool(options) {
         const owner = options.as ?? member;
         const subject = await (await clientOf(owner)).upload(mindmapOf(options.cases), 'synthetic-cases.json');
-        const out = join(await mkdtemp(join(staged, 'open-')), 'open-compile.json');
-        const ran = await runTool([stagedTool('open-compile.ts'), '--hub', hub.mcpUrl, '--subject', subject, '--product', product.names[0], '--build', site.RELEASED, '--booking', options.booking, '--booking-acquired', 'yes', '--out', out, '--judge', 'model'], owner.token + '\n\n\n');
+        const folder = await mkdtemp(join(staged, 'open-')), out = join(folder, 'open-compile.json'), specFile = join(folder, 'spec.json');
+        if (options.spec !== undefined) await writeFile(specFile, JSON.stringify(options.spec));
+        const ran = await runTool([stagedTool('open-compile.ts'), '--hub', hub.mcpUrl, '--subject', subject, '--product', product.names[0], '--build', site.RELEASED, '--booking', options.booking, '--booking-acquired', 'yes', '--out', out, '--judge', 'model', ...(options.spec === undefined ? [] : ['--spec', specFile])], owner.token + '\n\n\n');
         const written = await readFile(out, 'utf8').catch(() => null);
         return { ...ran, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },
@@ -931,6 +942,7 @@ async function buildBed(): Promise<CompileBed> {
         for (const client of connected.values()) await client.close().catch(() => undefined);
         for (const listener of moreEndpoints) await listener.close().catch(() => undefined);
         await endpoint?.close().catch(() => undefined);
+        await specStore?.close().catch(() => undefined);
         await world.close().catch(() => undefined);
         await rm(staged, { recursive: true, force: true });
       },
@@ -938,6 +950,7 @@ async function buildBed(): Promise<CompileBed> {
     return open;
   } catch (error) {
     await endpoint?.close().catch(() => undefined);
+    await specStore?.close().catch(() => undefined);
     await world.close().catch(() => undefined);
     await rm(staged, { recursive: true, force: true });
     throw error;

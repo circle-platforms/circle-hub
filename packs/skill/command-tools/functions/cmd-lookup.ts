@@ -1,6 +1,6 @@
 import type { CommandParseStatus } from '../../../../contracts/generated/vocabulary.ts';
 import { CallFailure, clip, isRecord } from './call-error.ts';
-import { alternativeLines, inverseLine, readCommandPolicy, within, type CommandPolicy } from './modules/command-check/command-policy.ts';
+import { alternativeLines, inverseLine, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import type { LockedTree } from './modules/command-check/catalog-selection.ts';
 import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
@@ -273,7 +273,9 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
   const pairs = policy.inverse_alternatives ?? [];
   const out = [`# 产品声明的命令规则（command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${pairs.map((pair) => pair.join('/')).join('、') || '无'}。`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
+  const levels = outsideConfigurationLevels(policy, path, head.def);
   if (readOnly !== undefined) out.push(`# 这条命令在产品声明的只读前缀 ${readOnly} 下。`);
+  else if (levels !== null) out.push(`# 这条命令的级别 ${levels.join('、')} 不在产品声明的配置级别里，不需要逆操作。`);
   else {
     const siblings = alternativeLines(policy, [line]);
     for (const sibling of siblings) {
@@ -483,9 +485,24 @@ function bindPositionalFallback(def: Row, tokens: readonly Token[], headWords: r
   return [];
 }
 
-function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: string, headWords: string[], def: Row, line: string, readOnly: boolean | null): VerifyCommandResult['undo'] {
+/** The access levels of a command's signatures when every one of them is a level the product does not declare as configuration; null
+ * when the product declares no configuration levels, a signature states no level, or one of them is a configuration level. */
+function outsideConfigurationLevels(policy: CommandPolicy, path: string, def: Row): string[] | null {
+  if (!policy.configuration_access) return null;
+  const signatures = (Array.isArray(def.data.signatures) ? def.data.signatures : []) as Row[];
+  const levels = new Set<string>();
+  for (const signature of signatures) {
+    const access = typeof signature.reference === 'string' ? signatureAccess(signatures, signature.reference) : null;
+    if (access === null || writesConfiguration(policy, path, access)) return null;
+    levels.add(access);
+  }
+  return levels.size ? [...levels] : null;
+}
+
+function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: string, headWords: string[], def: Row, line: string, readOnly: boolean | null, access: string | null = null): VerifyCommandResult['undo'] {
   if (readOnly === true) return { kind: 'none_needed', candidates: [], note: '命中产品声明的只读前缀' };
   if (policy === null) return { kind: 'unknown', candidates: [], note: '缺少有效 command_policy，无法确定逆操作' };
+  if (access !== null && !writesConfiguration(policy, path, access)) return { kind: 'none_needed', candidates: [], note: `命令级别 ${access} 不在产品声明的配置级别里` };
   const pairs = policy.inverse_alternatives ?? [];
   const headLine = headWords.join(' ');
   const siblings = alternativeLines(policy, [headLine]);
@@ -541,7 +558,8 @@ export function verifyCommands(source: LookupSource, lines: readonly string[]): 
     );
     const sigRef = identity ? String(identity.signature) : typeof (def.data.signatures as Row[])[0]?.reference === 'string' ? String((def.data.signatures as Row[])[0]!.reference) : null;
     const readOnly = policy === null ? null : policy.read_only.some((prefix) => within(state.path!, prefix));
-    const undo = resolveUndo(source.tree, policy, state.path, headWords, def, line, readOnly);
+    const access = sigRef === null ? null : signatureAccess(definitionsOf(node).flatMap((entry) => (Array.isArray(entry.data.signatures) ? entry.data.signatures : []) as Row[]), sigRef);
+    const undo = resolveUndo(source.tree, policy, state.path, headWords, def, line, readOnly, access);
     const confirmations = (policy?.confirmations ?? []).filter((c) => within(state.path!, c.command_prefix)).map((c) => ({ prompt: c.prompt, answer: c.answer }));
     const refs = [...new Set([String(def.reference), ...(sigRef ? [sigRef] : []), ...undo.candidates.flatMap((c) => (c.reference ? [c.reference] : [])), ...valueViolations.map((v) => v.reference)])];
     const valid = valueViolations.length === 0;
@@ -566,7 +584,7 @@ export function formatVerifyReport(results: readonly VerifyCommandResult[]): str
   const out: string[] = [];
   for (const row of results) {
     if (row.matched) {
-      const undoText = row.undo.kind === 'none_needed' ? '只读无需逆操作' : row.undo.candidates.length ? `逆操作：${row.undo.candidates.map((c) => `${c.line}${c.in_tree ? '' : '（不在命令树内）'}`).join(' / ')}` : `逆操作未知（${row.undo.note ?? '无规则'}）`;
+      const undoText = row.undo.kind === 'none_needed' ? (row.read_only === true ? '只读无需逆操作' : `无需逆操作（${row.undo.note ?? ''}）`) : row.undo.candidates.length ? `逆操作：${row.undo.candidates.map((c) => `${c.line}${c.in_tree ? '' : '（不在命令树内）'}`).join(' / ')}` : `逆操作未知（${row.undo.note ?? '无规则'}）`;
       out.push(`# 核对正确：${row.line}`, `  路径：${row.path}；${undoText}；引用：${row.references.join('、')}`);
       for (const conf of row.confirmations) out.push(`  确认提示：${conf.prompt} -> ${conf.answer}`);
     } else {

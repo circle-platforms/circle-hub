@@ -39,7 +39,9 @@ export const CommandPolicy=z.strictObject({
   side_b:z.array(PolicyCommand).min(1).max(64),
   source:PolicySource,
  })).max(16).optional().describe('Pairs of command sets the product documentation forbids on one device together: a volume holding a command of side A and a command of side B, in one case or in two, is refused'),
+ configuration_access:z.array(z.string().min(1).max(64).regex(/^\S+$/)).min(1).max(16).optional().describe('The access levels (access.name of a locked command-tree signature) whose commands write configuration and owe a declared inverse or a runner cleanup; a command whose signature declares another level owes none. Absent: every command outside read_only owes one'),
 }).superRefine((policy,ctx)=>{
+ if(policy.configuration_access&&new Set(policy.configuration_access).size!==policy.configuration_access.length)ctx.addIssue({code:'custom',path:['configuration_access'],message:'a level is declared twice'});
  for(const key of ['persistence_channels','forbidden_combinations'] as const){
   const seen=new Set<string>();
   for(const [index,row] of (policy[key]??[]).entries()){

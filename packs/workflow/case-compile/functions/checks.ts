@@ -10,7 +10,7 @@ import {planCommands,deviceCommandLines} from './plan-commands.ts';
 import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './channels.ts';
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, type RunnerCovered } from './command-obligations.ts';
-import { replacementSourceText } from './replacement-source.ts';
+import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -162,11 +162,14 @@ export function checkAddresses(input: unknown): Outcome[] {
   // The author's own addresses (decision 115, as SyntheticReference): parsed from the case's command lines by the locked tree.
   const authoredTexts=authoredAddressTexts(s.command_catalog,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const authored=new Set(authoredTexts.keys());
-  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored]);
+  // Decision 228: an author's address the recomposition licensed for rebinding may be replaced too, wherever the command carries it.
+  const licensedTexts=licensedAddressTexts(isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
+  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
   const allowedSources=():string[]=>{
     const texts=new Map<string,string>();
     for(const raw of sourceIdentities){const i=identityOf(raw);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
     for(const [key,written] of authoredTexts)if(!texts.has(key))texts.set(key,written);
+    for(const [key,written] of licensedTexts)if(!texts.has(key))texts.set(key,written);
     return [...texts.values()];
   };
   const kept:string[]=[];

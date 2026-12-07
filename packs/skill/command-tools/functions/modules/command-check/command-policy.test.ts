@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, inverseLines, readCommandPolicy, volumeConflicts, volumeOrder, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, inverseLines, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -147,4 +147,23 @@ test('the lines of declared pairs come first and are never dropped, the lines of
   const switches = Array.from({ length: 128 }, (_, index) => `s${index} on`);
   assert.deepEqual(inverseLines(pairs, switches), switches.map((line) => line.replace(' on', ' off')));
   assert.deepEqual(inverseLines(pairs, [...switches, 's128 on']), []);
+});
+
+test('configuration_access names the levels whose commands owe an inverse; another declared level owes none, an unstated level does', () => {
+  const levelled = readCommandPolicy({ ...base, configuration_access: ['DEMO_LEVEL_CONFIG'] }) as CommandPolicy;
+  assert.ok(levelled);
+  for (const bad of [[], ['DEMO_LEVEL_CONFIG', 'DEMO_LEVEL_CONFIG'], [''], ['two words'], 'DEMO_LEVEL_CONFIG', [7]]) assert.equal(readCommandPolicy({ ...base, configuration_access: bad }), null, JSON.stringify(bad));
+  assert.equal(writesConfiguration(levelled, '/commands/demo/ping', 'DEMO_LEVEL_ENABLE'), false);
+  assert.equal(writesConfiguration(levelled, '/commands/demo/pool/add', 'DEMO_LEVEL_CONFIG'), true);
+  assert.equal(writesConfiguration(levelled, '/commands/demo/ping', null), true, 'a level the catalog does not state counts as writing');
+  assert.equal(writesConfiguration(levelled, '/commands/show/pool', 'DEMO_LEVEL_CONFIG'), false, 'read_only decides first');
+  assert.equal(writesConfiguration(readCommandPolicy(base) as CommandPolicy, '/commands/demo/ping', 'DEMO_LEVEL_ENABLE'), true, 'without the declaration every command outside read_only writes');
+});
+
+test('signatureAccess reads one level across the signatures published under one reference', () => {
+  const sig = (reference: string, name?: string) => ({ id: '1', params: [], reference, ...(name ? { access: { name, declaration: 'src:' + 'a'.repeat(64) + '/xml@1/x/item', grammar: 'famx-command-tree@2' } } : {}) });
+  assert.equal(signatureAccess([sig('r1', 'DEMO_LEVEL_ENABLE'), sig('r1', 'DEMO_LEVEL_ENABLE'), sig('r2', 'DEMO_LEVEL_CONFIG')], 'r1'), 'DEMO_LEVEL_ENABLE');
+  assert.equal(signatureAccess([sig('r1', 'DEMO_LEVEL_ENABLE'), sig('r1', 'DEMO_LEVEL_CONFIG')], 'r1'), null, 'signatures that disagree');
+  assert.equal(signatureAccess([sig('r1')], 'r1'), null, 'no declared level');
+  assert.equal(signatureAccess([sig('r2', 'DEMO_LEVEL_ENABLE')], 'r1'), null, 'another reference');
 });

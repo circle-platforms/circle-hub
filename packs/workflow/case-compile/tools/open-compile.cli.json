@@ -143,6 +143,14 @@
       "type": "text"
     },
     {
+      "name": "spec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<规格书绑定 JSON 文件>",
+      "type": "path"
+    },
+    {
       "name": "judge",
       "required": false,
       "kind": "string",
@@ -238,6 +246,11 @@
         {
           "name": "recompose-record",
           "placeholder": "<rec:引用>",
+          "optional": true
+        },
+        {
+          "name": "spec",
+          "placeholder": "<规格书绑定 JSON 文件>",
           "optional": true
         },
         {

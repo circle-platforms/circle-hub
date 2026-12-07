@@ -23,7 +23,7 @@ import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
-export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[] }
+export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
@@ -97,7 +97,23 @@ export function policyOf(value: unknown): BriefPolicy | null {
   const rules = value.inverse_rules.filter(isRecord).filter((rule) => typeof rule.source_prefix === 'string' && typeof rule.inverse_prefix === 'string')
     .map((rule) => ({ source_prefix: rule.source_prefix as string, inverse_prefix: rule.inverse_prefix as string, ...(typeof rule.leading_parameters === 'number' ? { leading_parameters: rule.leading_parameters } : {}) }));
   const pairs = Array.isArray(value.inverse_alternatives) ? value.inverse_alternatives.filter((pair): pair is string[] => Array.isArray(pair) && pair.every((member) => typeof member === 'string')) : [];
-  return { inverse_rules: rules, inverse_alternatives: pairs, read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string') };
+  const levels = Array.isArray(value.configuration_access) ? value.configuration_access.filter((level): level is string => typeof level === 'string') : null;
+  return { inverse_rules: rules, inverse_alternatives: pairs, read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'), ...(levels?.length ? { configuration_access: levels } : {}) };
+}
+
+/** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
+ * outside them: such a command leaves no configuration behind. Null otherwise. */
+function levelsOutsideConfiguration(policy: BriefPolicy, node: BriefNode): string[] | null {
+  if (!policy.configuration_access) return null;
+  const levels = new Set<string>();
+  let signatures = 0;
+  for (const entry of node.entries) for (const sig of isRecord(entry.data) && Array.isArray(entry.data.signatures) ? entry.data.signatures : []) {
+    signatures++;
+    const access = isRecord(sig) && isRecord(sig.access) && typeof sig.access.name === 'string' ? sig.access.name : null;
+    if (access === null || policy.configuration_access.includes(access)) return null;
+    levels.add(access);
+  }
+  return signatures ? [...levels] : null;
 }
 
 export function nodeBlock(node: BriefNode): string[] {
@@ -260,7 +276,7 @@ function runnerCleanupRuleNote(cleanup: RunnerCleanup, hit: RunnerCleanupBriefHi
 
 type NamedCommandEntry = CompileBriefV1['materials']['commands_and_manual']['named_commands'][number];
 
-function buildNamedCommandEntry(
+export function buildNamedCommandEntry(
   path: string,
   knowledge: BriefKnowledge,
   policy: BriefPolicy | null,
@@ -278,8 +294,11 @@ function buildNamedCommandEntry(
     ? `；另受运行器自动清理涵盖（${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}），非已声明互逆取值时，在清配对象上可省略 cleanup:true，禁止把运行器收尾清理或保存命令写入 cleanup:true`
     : '';
   if (policy) {
+    const outside = levelsOutsideConfiguration(policy, node);
     if (policy.read_only.some((prefix) => within(path, canonicalPath(prefix)))) {
       inverse = { kind: 'read_only', detail: '这条命令在产品声明的只读前缀下。', node_block: [] };
+    } else if (outside) {
+      inverse = { kind: 'not_configuration', detail: `这条命令的级别 ${outside.join('、')} 不在产品声明的配置级别里，不需要逆操作。`, node_block: [] };
     } else {
       const paired = pairedSibling(policy, knowledge, path), invRule = paired ? null : inverseOf(policy, path);
       if (paired) {
@@ -379,7 +398,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   for (const path of commands) {
     const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
-    const invLabel = cmd.inverse.kind === 'read_only' ? cmd.inverse.detail
+    const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
       : cmd.inverse.kind === 'runner_cleanup' ? `执行器收尾（无需手写 cleanup:true）：${cmd.inverse.detail.replace('不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true', '禁止写入 cleanup:true')}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
       : `逆操作（${cmd.inverse.detail}）：`;
@@ -478,7 +497,7 @@ export interface CompileBriefV1 {
     commands_and_manual: {
       policy_present: boolean; declared_policy: BriefPolicy | null;
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
-      named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
+      named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'not_configuration' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
       referenced_other_nodes: Array<{ path: string; where: string; included: boolean; node_block: string[] }>;
       missing_paths: string[]; plumb_candidates?: PlumbBriefCandidates;
     };

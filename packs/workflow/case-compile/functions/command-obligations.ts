@@ -4,7 +4,7 @@ import type {CommandIdentity} from '../../../../contracts/generated/shared-inter
 import {compileGrammar,commandIdentity,commandLines,commandTokens,type CommandDefinition} from './generated/skills/command-tools/command-check/grammar.ts';
 import {isRecord} from './text.ts';
 import {addressKey} from './manifest.ts';
-import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines,signatureAccess,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {identityOf} from './typed-contract.ts';
 import {commandTemplate,isCommandTemplate,resolvedKey,resolvedLine,type ResolvedCommand} from './cell-commands.ts';
 import {TEXT_PARAMETER_TYPES} from './generated/skills/command-tools/command-check/value-domain.ts';
@@ -41,6 +41,11 @@ function definitions(raw:unknown):CatalogCommandDefinition[]{
  });
 }
 export { definitions as commandDefinitions };
+/** Whether a parsed command writes configuration under the product's command policy, by the access level the locked catalog declares
+ * for its signature (command_policy.configuration_access); it then owes a declared inverse or a runner cleanup. */
+export function writesConfigurationOf(policy:CommandPolicy,native:readonly CatalogCommandDefinition[],identity:Pick<CommandIdentity,'path'|'signature'>):boolean{
+ return writesConfiguration(policy,identity.path,signatureAccess(native.filter(definition=>definition.path===identity.path).flatMap(definition=>definition.signatures),identity.signature));
+}
 /**
  * The typed addresses of the author's own commands (decision 115, the reference implementation's author provenance of addresses):
  * every address parameter of each case-text command line the locked tree resolves, compared by address. An address the
@@ -95,7 +100,7 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
   if(landed<row.count)note('/steps',`可以改参数，不可以删命令：作者写了命令 ${row.words}（没有写出参数）${row.count} 次，计划里这条命令 ${landed} 次，尚缺 ${row.count-landed} 次；换成别的命令不算`,'fail',{identity:{tree_root:raw.root,path},required_count:row.count,planned_count:landed,missing_count:row.count-landed});
  }
  if(!policy){if(operations.length)note('/command_policy','缺锁定根的产品命令范围与逆操作声明；下一步：产品包作者声明产品命令范围与逆操作后，由管理员重新生成该构建的手册和命令树并再核对','inconc');return gaps;}
- const modifies=(identity:Pick<CommandIdentity,'path'>)=>!policy.read_only.some(prefix=>within(identity.path,prefix));
+ const modifies=(identity:Pick<CommandIdentity,'path'|'signature'>)=>writesConfigurationOf(policy,native,identity);
  const selected=[...new Set([...operations.map(operation=>operation.line),...sourceTexts.flatMap(text=>commandLines(text).map(line=>line.text))])];
  const inversesRead=new Set([...selected,...inverseLines(policy,selected)]);
  const actual=cleanup.filter(operation=>modifies(operation.identity!)).map(operation=>({...operation,restore:undefined as typeof slots.steps[number]|undefined}));
