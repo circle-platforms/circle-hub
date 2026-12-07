@@ -503,6 +503,10 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
   if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`);
+  // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
+  // the writer's reason, is written once more, and is left out of the next plan run if it stops again; the other cases go on.
+  const declared = await readJson(plan).catch(() => null);
+  if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`); return null; }
   // Decision 218: a failure the kept analysis attributes to the device is confirmed on the device, so the command it refused may be sent again;
   // any other cause leaves the refused command for the writer to change.
   if (c.prior_rejections?.length && c.prior?.at(-1)?.attribution !== 'target_side') {
