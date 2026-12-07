@@ -509,7 +509,11 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
           }
         }
 
-        if (changedExternals.size === 0) {
+        // A root produced by another version of the product pack is produced again from the kept originals, as `knowledge sync`
+        // does for a listed build whose producer changed: a build the build source no longer lists then takes what the pack
+        // freezes into a root, its command policy among them, when a run next names it.
+        const producedBy = (await store.composition(existing.info.composition))?.producer.digest ?? null;
+        if (changedExternals.size === 0 && (producedBy === null || producedBy === product.digest)) {
           return { ok: true, root: existing.info, updated: false, searched, query };
         }
 
