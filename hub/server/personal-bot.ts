@@ -116,8 +116,8 @@ export function channelIssuer(identity: { tenant: string } | null, channel: { bo
 }
 
 /**
- * How a member binds now (decision 230): the issuer his binding counts under (the channel's, or the tenant's when only the
- * scan-login application is set; null with neither), whether he can scan, and whether he can send a bind code (the channel runs).
+ * How a member binds now (decision 230): the issuer their binding counts under (the channel's, or the tenant's when only the
+ * scan-login application is set; null with neither), whether they can scan, and whether they can send a bind code (the channel runs).
  */
 export async function bindingState(vault: Vault): Promise<{ issuer: string | null; scan: boolean; code: boolean }> {
   const [identity, channel] = await Promise.all([
@@ -819,7 +819,7 @@ export async function handleBot(
       const kept = await botStore.getConversationState(principal.id, op.data.conversation);
       if (kept !== null) hostOp = { ...op.data, mode: kept.mode };
     }
-    // The member's binding under the channel's issuer (channelIssuer), so that the host knows where the channel reaches him.
+    // The member's binding under the channel's issuer (channelIssuer), so that the host knows where the channel reaches them.
     const routed = op.data.action === 'send' || op.data.action === 'decide';
     const identity = routed && (await deps.records.vault.has(identityProfileName)) ? await readIdentity(deps.records.vault) : null;
     const channel = routed && identity === null && (await deps.records.vault.has(channelProfileName)) ? await readChannel(deps.records.vault) : null;
@@ -1582,8 +1582,8 @@ async function handleChannelInbound(
 }
 
 /**
- * A bind code for a sender nobody is bound to (decision 230): the adapter asks for it when the channel refused his message as
- * unbound and tells it to him; he types it on his personal settings, signed in, and the console binds the sender to him. The
+ * A bind code for a sender nobody is bound to (decision 230): the adapter asks for it when the channel refused their message as
+ * unbound and tells it to them; they type it on their personal settings, signed in, and the console binds the sender to them. The
  * code that still waits for the sender is given again. The code goes to no log or record.
  */
 function handleChannelBindCode(
@@ -1789,7 +1789,7 @@ export async function waitForChannel(directory: string, limitMs = 15_000): Promi
   return last;
 }
 
-/** Asks the adapter to tell a sender that his account is bound now (decision 230). Best effort: the binding stands whatever it answers. */
+/** Asks the adapter to tell a sender that their account is bound now (decision 230). Best effort: the binding stands whatever it answers. */
 export async function notifyChannelBound(directory: string, subject: string, member: string): Promise<boolean> {
   const result = await callBot(directory, { action: 'notify', subject, code: 'bound', member }, 'channel', { timeoutMs: 5000 });
   return result.status === 200 && (result.body as { sent?: unknown } | null)?.sent === true;

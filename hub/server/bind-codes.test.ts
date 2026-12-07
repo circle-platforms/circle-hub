@@ -14,7 +14,7 @@ test('a sender gets six digits, the same ones while they wait, and the code is t
   const codes = new BindCodes();
   const issued = codes.issue(sender('wo-a'))!;
   assert.match(issued.code, BIND_CODE);
-  assert.deepEqual(codes.issue(sender('wo-a')), issued, 'he writes again and gets the same code');
+  assert.deepEqual(codes.issue(sender('wo-a')), issued, 'the sender writes again and gets the same code');
   assert.deepEqual(codes.take('usr_a', issued.code), sender('wo-a'));
   assert.equal(codes.take('usr_b', issued.code), null, 'a used code is gone');
 });

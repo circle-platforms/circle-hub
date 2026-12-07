@@ -1179,7 +1179,7 @@ pages and tools described elsewhere in this README are what exists.
     still refuses; the words for those no longer say 「或它没有按时回答」, which a time-out never reaches now: 「没有连上它，或它的回答不能用」. Limit: a host that is alive and too busy to
     answer within the limit is taken as stopped; that is the ruling, and the limit is the one `callBot` always had. `AdminCommandOptions.botHostTimeoutMs` is for tests, which
     use a short one with a host that takes the call and says nothing.
-29. **A channel runs without a scan-login application; the bot gives an unbound person a code he types on the console** (`personal-bot.ts`
+29. **A channel runs without a scan-login application; the bot gives an unbound person a code they type on the console** (`personal-bot.ts`
     `channelIssuer`, `botSenderIssuer`, `bindingState`, `handleChannelBindCode`, `adapterHubAddress`, `channelStatus`, `waitForChannel`,
     `notifyChannelBound`; `bind-codes.ts`; `console/settings.ts`, `console/console-posts.ts`, `console/live.ts`, `cli-admin.ts`; decision 230, the
     owner on 2026-12-07). With a scan-login application the adapter turns the bot's sender id into the platform's member id and the
@@ -1191,8 +1191,8 @@ pages and tools described elsewhere in this README are what exists.
     personal settings count a binding under the current issuer only. **Codes.** After an `inbound` refused as `CHANNEL_IDENTITY_UNBOUND` the
     adapter asks for `{action:'bind-code', subject}`, answered before the member lookup with `{code, expires_at}`: six digits, ten minutes,
     the same code while one waits for that sender (`BindCodes.issue`, one store per assembly, `bindCodesOf`; never in a record, a log or the
-    call log; a restart voids them). The member types it on his personal settings (`POST /console/settings/identity-code`, field `code`):
-    `BindCodes.take` gives the sender, which is bound to him (`bindExternalIdentity`, the same change record as a scan) when the code was
+    call log; a restart voids them). The member types it on their personal settings (`POST /console/settings/identity-code`, field `code`):
+    `BindCodes.take` gives the sender, which is bound to them (`bindExternalIdentity`, the same change record as a scan) when the code was
     issued under the issuer the channel uses now, and the adapter is asked to tell the sender (`notify` frame, best effort). A malformed
     code is 400 with what was typed, a wrong, expired or used one 400, five wrong ones from one account in ten minutes 429, another binding
     in the way 409. The 企业微信 card is a live module (`member.identity`, read from `member-external-identity@1` records, sent to the member alone).

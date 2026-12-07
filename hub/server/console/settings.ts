@@ -268,7 +268,7 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
     ['所属团队', belonging],
   ]));
   // Bound means bound under the issuer the channel reads now: a binding left from before the scan-login application was
-  // added or removed no longer reaches him (decision 230). With neither way open, any binding of his is shown.
+  // added or removed no longer reaches them (decision 230). With neither way open, any binding of theirs is shown.
   const current = bindings === null || ways === null ? null : bindings.filter((binding) => ways.issuer === null || binding.issuer === ways.issuer);
   const latest = current?.at(-1);
   const unbound = ways !== null && (ways.code || ways.scan)
@@ -281,7 +281,7 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
       : unbound !== null
         ? box({ title: '企业微信', tail: chip('未绑定', 'unchecked') }, unbound)
         : box({ title: '企业微信' }, html`<p class="ch-meta" data-bot-identity-notice>管理员还没有开通企业微信绑定。</p>`);
-  // The card follows his binding while the page is open: a code sent to the bot turns it into 已绑定 (member.identity).
+  // The card follows their binding while the page is open: a code sent to the bot turns it into 已绑定 (member.identity).
   const wecom = liveModule('wecom-binding', ['member.identity'], wecomBox);
   const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, null, total)}<div class="ch-stack" data-settings-tab="personal"><section class="ch-section" data-columns="2">${info}${wecom}</section></div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '本人的姓名与企业微信绑定' }), pageLayout(body, { inspector: null })) };

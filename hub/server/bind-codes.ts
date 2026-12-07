@@ -1,6 +1,6 @@
 // Bind codes for a chat-platform sender (decision 230). When a person who is not bound writes to the chat bot, the adapter asks
-// for a code for his sender id and tells it to him; he types it on his personal settings, signed in, and the sender is bound to
-// his account. The codes live in this process only: a restart voids the unused ones and the person writes once more to get
+// for a code for their sender id and tells it to them; they type it on their personal settings, signed in, and the sender is bound to
+// their account. The codes live in this process only: a restart voids the unused ones and the person writes once more to get
 // another. A code is never written to a record, a log or a call log.
 import { randomInt } from 'node:crypto';
 
@@ -8,7 +8,7 @@ import { randomInt } from 'node:crypto';
 export const BIND_CODE_TTL_MS = 10 * 60_000;
 /** A code: six ASCII digits. */
 export const BIND_CODE = /^[0-9]{6}$/;
-/** Wrong codes one account may type within the window; after that no code of his is checked until the window ends. */
+/** Wrong codes one account may type within the window; after that no code from that account is checked until the window ends. */
 export const BIND_CODE_MAX_FAILURES = 5;
 export const BIND_CODE_FAILURE_WINDOW_MS = 10 * 60_000;
 /** Codes waiting at most, all senders together. */
@@ -50,7 +50,7 @@ export class BindCodes {
     for (const [member, failure] of this.#failures) if (now - failure.since >= BIND_CODE_FAILURE_WINDOW_MS) this.#failures.delete(member);
   }
 
-  /** The code of a sender: the one that still waits for him, or a new one. Null when MAX_PENDING codes are waiting. */
+  /** The code of a sender: the one that still waits for that sender, or a new one. Null when MAX_PENDING codes are waiting. */
   issue(target: BindTarget): IssuedBindCode | null {
     const now = this.#now().getTime();
     this.#sweep(now);

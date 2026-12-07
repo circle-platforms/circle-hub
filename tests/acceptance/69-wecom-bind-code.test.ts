@@ -1,6 +1,6 @@
 // The chat bot after the owner's trial of 2026-12-07 (decisions 230 and 231). The 企业微信 API 配置 card connects on saving and
 // shows what the adapter says of the connection; the Hub picks the address the adapter reaches it at. A person nobody is bound to
-// gets a code from the bot and types it on his personal settings; the bot then tells him he is bound. The model is chosen as
+// gets a code from the bot and types it on their personal settings; the bot then tells them they are bound. The model is chosen as
 // Circle's login does: a service and a key, then one of the models the bot host lists. Synthetic accounts and data; the sender
 // ids have the shape of the ones the platform sends (wo and thirty letters and digits). The adapter and the host are the
 // stand-ins of the goal page's steps 17 to 19.
@@ -98,7 +98,7 @@ test('企业微信 API 配置：只填 Bot ID 和 Secret，保存一次就连上
   assert.match(pageText(kicked.body), /这个机器人在别处有了新的连接，这里的连接被断开/);
 });
 
-test('码由机器人发：没绑定的发件人拿到 6 位码（10 分钟有效，再要还是这个）；成员在个人设置填码，页面实时变成「已绑定」，机器人收到 notify；随后他的话带着他的账户到了机器人；变更记录的操作人是他本人', SLOW, async (t) => {
+test('码由机器人发：没绑定的发件人拿到 6 位码（10 分钟有效，再要还是这个）；成员在个人设置填码，页面实时变成「已绑定」，机器人收到 notify；随后这个发件人的话带着成员的账户到了机器人；变更记录的操作人是成员本人', SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter, { scanApp: false });
   const member = await story.member(A);
@@ -153,7 +153,7 @@ test('填码被拒：不是 6 位数字（400，写明填的是什么）、码�
   assert.equal((await typeCode(webB, issued.code)).status, 303, '别的账户不受影响');
   const webC = await story.console(await story.member('synthetic-member-c'));
   assert.equal((await typeCode(webC, issued.code)).status, 400, '用过的码不能再用');
-  // B is bound now and his page offers no code; a form posted all the same is refused as a conflict.
+  // B is bound now and B's page offers no code; a form posted all the same is refused as a conflict.
   const csrf = unbindForm((await mySettings(webB)).html)!.fields.csrf;
   const other = await codeFor(story, adapter, SENDER_C);
   const conflict = await webB.post('/console/settings/identity-code', { csrf, code: other.code });
