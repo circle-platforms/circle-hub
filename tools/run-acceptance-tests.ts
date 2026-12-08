@@ -93,6 +93,8 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/69-wecom-bind-code.test.ts': 32,
   // Not measured on the runner yet: 4 s on macOS, taken at about twice that.
   'tests/acceptance/70-held-root-new-pack.test.ts': 8,
+  // Not measured on the runner yet: 14 s on macOS, taken at about twice that.
+  'tests/acceptance/71-seeded-line-directory-moves.test.ts': 28,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,
