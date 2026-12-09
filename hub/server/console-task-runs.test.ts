@@ -53,7 +53,7 @@ test('a re-run that was abandoned leaves the delivered result, its undecided req
   assert.match(list.body, /1 个任务，共运行 2 次/);
   assert.match(row, new RegExp(`^<tr data-row-href="/console/runs/${id(1)}">`), 'the row opens the run that was not abandoned');
   assert.match(row, /已交付/);
-  assert.doesNotMatch(row, /<span class="ch-badge[^>]*>已放弃/, 'the abandoned run is not what the task speaks by');
+  assert.doesNotMatch(row, /<span class="ch-badge[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?已放弃/, 'the abandoned run is not what the task speaks by');
   assert.match(row, /<td>2 \/ 2<\/td>/);
   assert.match(row, /2 项未决/);
   assert.match(row, /1 项，共 2 条请求等待回应中/, 'two requests that ask the same are one kind, and two requests to answer');
@@ -80,7 +80,7 @@ test('what a task owes on an earlier run links to the list of its runs, where ea
   assert.match(row, /等待提交中/);
   assert.match(row, /<td>3 \/ 3<\/td>/, 'the run that only started takes nothing from the delivered result');
   assert.ok(row.includes(`<a href="${runs}" title="在之前的运行中">`), row);
-  assert.match(row, /title="在之前的运行中"><span class="ch-badge[^>]*>(?:<span[^>]*><\/span>)?2 项未决/);
+  assert.match(row, /title="在之前的运行中"><span class="ch-badge[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?2 项未决/);
   assert.match(row, /1 项，共 2 条请求等待回应中/, 'the same request on two runs of the task is one kind, and two requests to answer');
   assert.doesNotMatch(row, /2 项请求/);
   const overview = await pages.overview();
