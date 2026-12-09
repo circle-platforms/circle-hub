@@ -1,5 +1,5 @@
 // What a run sealed when it was opened, set beside what a run opened now would seal: the workflow pack, the knowledge root with the product
-// pack that made it, and each source the Hub read from an external system (decision 232). A client that goes on with an earlier run asks this
+// pack that made it, each source the Hub read from an external system, and the build on the devices its booking holds (decision 232). A client that goes on with an earlier run asks this
 // first: work made from inputs that have changed is made again, work whose inputs are the same is kept. The knowledge is resolved by the same
 // function a start resolves it with, so the reading before a run (and the seeding again it may start) is the one a new run would get.
 import type { RunRecord } from '../../../contracts/src/run.ts';
@@ -8,9 +8,12 @@ import type { RunInputsNow } from '../../ports.ts';
 import type { Principal, StoredRecord } from '../../records/api.ts';
 import type { EngineContext } from './deps.ts';
 import { Refusal } from './errors.ts';
+import { lineageOf } from './lineage.ts';
 import { resolveTarget } from './target.ts';
 
 const PURPOSE = '核对运行的输入现在是否相同';
+/** One build is written with dots or with underscores, in either case (the name a device echoes, the name the knowledge keeps). */
+const fold = (name: string): string => name.toLowerCase().replaceAll('_', '.');
 /** The external identity a source was asked by: the revision the Hub read is cut off, and an @ that withRevision escaped is put back. */
 const unpinned = (external: string): string => external.replace(/@[^@]*$/, '').replaceAll('%40', '@');
 
@@ -55,5 +58,30 @@ export async function inputsNowOf(ctx: EngineContext, user: Principal, stored: S
     } catch { changed = null; }
     sources.push({ slot: source.slot ?? null, external: asked, changed });
   }
-  return { schema: 'run-inputs@1', run: run.run, pack, knowledge, sources };
+  // The devices the booking of the run's lineage holds, read now as the Hub read them when they were booked. A compile is written for the build
+  // its devices ran then, and what the Hub kept from the booking can be days old: the devices are asked, not the record.
+  let devices: RunInputsNow['devices'] = null;
+  const chain = ctx.deps.observations === undefined ? [] : [run, ...(run.predecessor === undefined ? [] : await lineageOf(ctx.deps.records.store, run.predecessor))];
+  const booking = chain.find((one) => (one.device_observations?.length ?? 0) > 0);
+  if (booking !== undefined && ctx.deps.observations !== undefined) {
+    const booked = booking.device_observations!.flatMap((claim) => {
+      const data = claim.statement.data;
+      return data && typeof data.inventory === 'string' && typeof data.device === 'string' && typeof data.label === 'string'
+        ? [{ inventory: data.inventory, device: data.device, label: data.label, name: typeof data.base === 'string' ? data.base : typeof data.build === 'string' ? data.build : null }] : [];
+    });
+    const lockedBase = run.target_basis.find((claim) => claim.statement.data?.field === 'build')?.statement.data?.base;
+    const locked = run.build === undefined ? null : typeof lockedBase === 'string' ? lockedBase : run.build;
+    const sealed = locked ?? ([...new Set(booked.map((one) => one.name).filter((name): name is string => name !== null))].join('、') || null);
+    try {
+      const looked = await ctx.deps.observations.observe(user, booking.run, booked.map(({ inventory, device, label }) => ({ inventory, device, label })));
+      const now = looked.observed.map((seen) => ({ label: seen.label, build: seen.build, base: seen.base }));
+      const differs = looked.observed.some((seen) => {
+        const name = seen.base ?? seen.build, was = locked ?? booked.find((one) => one.inventory === seen.inventory && one.device === seen.device)?.name ?? null;
+        return name !== null && was !== null && fold(name) !== fold(was);
+      });
+      const whole = looked.missing === null && looked.observed.length >= booked.length && looked.observed.every((seen) => seen.build !== null);
+      devices = { sealed, now, changed: differs ? true : whole ? false : null, ...(looked.missing === null ? {} : { reason: looked.missing }) };
+    } catch { devices = { sealed, now: [], changed: null, reason: '这次没能读到设备上的构建' }; }
+  }
+  return { schema: 'run-inputs@1', run: run.run, pack, knowledge, sources, devices };
 }
