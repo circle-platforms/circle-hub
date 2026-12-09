@@ -4,6 +4,7 @@ import { html, link, code, page, pageLayout, nameTables, section as titledSectio
 import { badge as designBadge } from 'circle-design/components/badge';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
+import { descriptionList } from 'circle-design/components/description-list';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
@@ -25,7 +26,7 @@ export function panel(head: CardHead | null, body: unknown, view = ''): Html {
 }
 
 export function facts(pairs: readonly (readonly [unknown, unknown])[], options?: { wide?: boolean }): Html {
-  return html`<dl class="ch-kv${options?.wide ? ' ch-kv--wide' : ''}">${pairs.map(([key, value]) => html`<dt>${key}</dt><dd>${value}</dd>`)}</dl>`;
+  return fromDesign(descriptionList({ wide: options?.wide, pairs: pairs.map(([key, value]) => [asChild(key), asChild(value)] as const) }));
 }
 
 export function badge(text: unknown, tone: Tone | 'plain' | null = null): Html {

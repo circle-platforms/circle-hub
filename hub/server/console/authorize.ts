@@ -65,7 +65,7 @@ function facts(request: AuthorizationRequest): Html {
     ['访问范围', '本 Hub 的 MCP 服务和本 Hub 提供的组件（请求的地址：' + request.resource + '）'],
     ['有效期', `连接请求 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效`],
   ];
-  return html`<dl class="ch-kv">${values.map(([label,value])=>html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>${technical(definitions([['名称来源', named(request) ? 'OAuth client_name' : '未报告'], ['已登记的客户端', code(request.client.id)]]))}`;
+  return html`${definitions(values.map(([label,value])=>[label,value] as const))}${technical(definitions([['名称来源', named(request) ? 'OAuth client_name' : '未报告'], ['已登记的客户端', code(request.client.id)]]))}`;
 }
 
 function callout(tone: 'info' | 'warn', body: Html): Html {

@@ -13,6 +13,7 @@ import { count } from './numbers.ts';
 import { raw, toHtml, type Child } from 'circle-design/markup';
 import { table as designTable, nameTables as designNameTables } from 'circle-design/components/data-table';
 import { emptyState } from 'circle-design/components/empty-state';
+import { descriptionList } from 'circle-design/components/description-list';
 import {
   botPath,
   connectionsPath,
@@ -145,7 +146,7 @@ export function nameTables<T>(part: T, name: string): T | Html {
 }
 
 export function definitions(pairs: readonly (readonly [string | Html, unknown])[]): Html {
-  return html`<dl class="ch-kv">${pairs.map(([term, value]) => html`<dt>${term}</dt><dd>${value}</dd>`)}</dl>`;
+  return fromDesign(descriptionList({ pairs: pairs.map(([term, value]) => [asChild(term), asChild(value)] as const) }));
 }
 
 export function section(title: string, body: unknown, hint?: string): Html {
