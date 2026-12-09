@@ -7,6 +7,8 @@ export const meta = {
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
+    'node */tools/pipeline.ts set-aside *',
+    'node */tools/pipeline.ts inputs *',
     'node */tools/pipeline.ts checkpoint *',
     'node */tools/pipeline.ts init *',
     'node */tools/pipeline.ts resume *',
@@ -425,7 +427,7 @@ async function deliver(pos, g) {
     const shown = value.hints.slice(0, 5).map((h) => h.autoid + '：' + h.missing).join('；')
     throw new Stop({ status: 'stopped', reason: sentence(WORD.unavailable + '：交付目录还缺 ' + value.hints.length + ' 项（' + clip(shown, 600) + '）') + sentence(DELIVERY_NEXT + (value.hints[0]?.next_action ? '；第一项的下一步：' + value.hints[0].next_action : '')), hints: value.hints, delivery: value.out })
   }
-  // The tool's own words say what to do when the compile's tool version is not the installed one: start again in a new work folder. "Start again unchanged" cannot succeed then.
+  // The tool's own words say what a launch again does when the compile's tool version is not the installed one: it compiles from the start. They are the whole of the stop.
   throw toolStop(ran, 'assemble-delivery.ts', VERSION_MISMATCH.test(ran.output) ? null : again)
 }
 
@@ -470,27 +472,60 @@ const countRefusal = async (g, key, line) => {
 
 const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
-  load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round' },
+  load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside' },
+  set_aside: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
   route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
   write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
 }
 
+const setAsideWords = () => 'set-aside --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
+
+// Decision 232. A compile is made from what its runs sealed when they were opened: the mind map and the specification as they read then, the manuals and the command tree of the
+// build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same; where it would
+// not, the folder's compile is set aside whole and this launch compiles from the start, as a member who asks again after any of these was updated expects. What the Hub cannot tell
+// now is not taken for changed: the compile goes on. The bed's documents are not asked about: a compile keeps the revisions it was opened with.
+const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', evidence: '规格书' }
+const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('source:') ? (INPUT_WORDS[String(what).slice(7)] ?? '绑定的资料（' + String(what).slice(7) + '）') : String(what))
+async function inputsNow() {
+  const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(ctx.state) + ' ' + HUB + ' --open ' + q(ctx.open) + ' ' + ONE(), '核对资料有没有更新'), value = lastJson(ran.output)
+  if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) return value
+  return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '核对的工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
+}
+
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('开运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [] }
   const nodes = {
     async load_position(g) {
       g.pos = await readPosition()
       if (!g.cpSynced) { g.cp = normalizeCheckpoint(g.pos.checkpoint) ?? emptyCheckpoint(); g.cpSynced = true }
       if (!g.pos.scope_card) throw failure(WORD.missing, '工作目录里没有 scope.md（使用者的范围原话）', '请主会话先写好 scope.md（首行 # 使用者原话，由主会话记录，正文逐字抄录范围）后' + again)
+      const first = !g.inputsAsked
+      g.inputsAsked = true
       if (!g.pos.opened.exists) return { event: 'need_open' }
+      if (first) {
+        // While the compile waits for the devices a job of it may be running there: what it waits for is read first, and the launch after that asks.
+        const onDevices = g.pos.state && g.pos.state.merge.run && !g.pos.state.returns.done
+        if (!onDevices) {
+          const opened = g.pos.opened.record?.subject
+          const asked = typeof opened === 'string' && opened !== ctx.subject ? { changed: [{ what: 'subject' }], unknown: [] } : await inputsNow()
+          if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
+          if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
+        }
+      }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
       const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
+    },
+    async set_aside(g) {
+      const moved = await pipeline(setAsideWords(), '收起上一次的编译')
+      log('这个目录里上一次编译用的资料已经更新（' + [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、') + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
+      g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
+      return { event: 'next' }
     },
     async open_compile(g) { await openCompile(); g.cp.idempotency[idemKey('compile', 'open_compile', '1')] = ctx.open; g.dirty = true; return { event: 'opened' } },
     async download_and_init(g) {

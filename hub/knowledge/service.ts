@@ -9,8 +9,8 @@ import {requestKnowledgeFact} from './requests.ts';
 // production, sync, current-root, calibration, placement, provenance and layer operations of this package.
 import type { JevClient } from '../jev/api.ts';
 import type { CacheRestoreResult, EnsureVersionResult, EnsureVersionSearched, EntryDiff, ManualState, ExternalRead, ExternalReaderPort, KnowledgeRunReadPort, KnowledgePackReadPort, KnowledgePort, NodesPage, NodesQuery, PacksPort, ProductHandle, ReadRoot, ReadRootQuery, RootDiff, RootInfo } from '../ports.ts';
-import { produceSeedling, seedlingName } from './seedling.ts';
-import { findManifest, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, roleForSource, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
+import { knowledgeSeed } from './seed.ts';
+import { findManifest, sameOriginal, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, roleForSource, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
 import type { KnownBuild } from '../../contracts/src/product.ts';
 import type { RootSource } from '../../contracts/src/knowledge.ts';
 import type { EntryKind } from '../../contracts/generated/vocabulary.ts';
@@ -465,8 +465,8 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
           return { ok: true, root: existing.info, offline_restored: true, searched: [], query };
         }
         const buildObj = existing.info.build;
-        const vKey = versionKeyOf(buildObj, buildObj?.line ?? target.line ?? null);
-        const manifest = await findManifest(context.dataDir, productId, vKey, buildObj?.line ?? target.line ?? null);
+        const line = buildObj?.line ?? target.line ?? null;
+        const manifest = await findManifest(context.dataDir, productId, versionKeyOf(buildObj, line), line);
         if (manifest === null || admin === null) {
           return { ok: true, root: existing.info, updated: false, searched: [], query };
         }
@@ -501,8 +501,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
             continue;
           }
           searched.push({ kind: orig.system, location: orig.external_id, outcome: 'searched' });
-          const art = res.artifacts.find((item) => item.name === 'original') ?? res.artifacts[0];
-          if (art !== undefined && art.artifact.body.sha256 !== orig.sha256) {
+          if (res.artifacts.length > 0 && !sameOriginal(res.artifacts, orig.sha256)) {
             changedExternals.add(orig.external_id);
             freshReads.set(orig.external_id, res);
             changedUris.push(orig.uri);
@@ -547,45 +546,43 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
             });
           }
         }
-        const buildForProduce = meta?.build ?? buildObj;
-        const produced = await produceTree(refreshCtx, {
-          product,
-          build: buildForProduce ? { ...buildForProduce, root: existing.info.root } : null,
-          by: admin,
-          ...(meta?.producers ? { producers: meta.producers } : {}),
-          ...(meta?.overlay_sources ? { sources: meta.overlay_sources } : {}),
-          ...(meta?.directory_skill ? { directorySkill: meta.directory_skill } : {}),
-        });
-        if (!produced.ok || produced.root === null || produced.composition === null || produced.action === null) {
-          return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? undefined };
-        }
-        const artifactsBySha = await loadArtifactsBySha(refreshCtx, produced.sources);
-        const originals = originalsFromProduction(refreshCtx, produced.sources, artifactsBySha, tracked.meta);
-        await saveVersionManifest(refreshCtx, {
-          product,
-          build: buildForProduce,
-          line: buildForProduce?.line ?? target.line ?? null,
-          versionKey: versionKeyOf(buildForProduce, buildForProduce?.line ?? target.line ?? null),
-          originals,
-          producers: meta?.producers,
-          overlaySources: meta?.overlay_sources ?? null,
-          directorySkill: meta?.directory_skill ?? null,
-          seedling: meta?.seedling ?? null,
-        });
-        if (existing.source === 'seedling' && meta?.seedling && buildForProduce !== null) {
-          const selfKnowledge: Knowledge = { ...api, produceTree: (input) => produceTree(refreshCtx, input) };
-          await produceSeedling(refreshCtx, selfKnowledge, product, {
-            line: meta.seedling.line,
-            build: buildForProduce.name,
+        // A version line that has a seedling is seeded again the way `knowledge seed` seeds it, with the line, build and basis of
+        // the seedling it holds: the manual directory is walked again at the revision read now, so the file group handed to the
+        // producers is the one that listing names, never the group an earlier revision listed. It reads through the reader above,
+        // so an original that did not change is not downloaded again.
+        const seedling = existing.source === 'seedling' && line !== null ? await feeding.seedFor(productId, line) : null;
+        if (seedling !== null) {
+          const seeded = await knowledgeSeed({ ...api, __context: refreshCtx }, context.packs, admin, { product: productId, line: seedling.line, build: seedling.build, basis: seedling.basis, dryRun: false });
+          if (!seeded.ok) {
+            return { ok: true, root: existing.info, updated: false, searched, query, reason: seeded.reason ?? (seeded.missing.map((gap) => gap.detail).join('；') || undefined) };
+          }
+        } else {
+          const buildForProduce = meta?.build ?? buildObj;
+          const produced = await produceTree(refreshCtx, {
+            product,
+            build: buildForProduce ? { ...buildForProduce, root: existing.info.root } : null,
             by: admin,
-            basis: meta.seedling.basis,
-            roles: meta.seedling.roles,
-            revisions: { cli: meta.seedling.revisions.cli ?? null, app: meta.seedling.revisions.app ?? null },
-            ...(meta.overlay_sources ? { sources: meta.overlay_sources } : {}),
-            ...(meta.directory_skill ? { directorySkill: meta.directory_skill } : {}),
+            ...(meta?.producers ? { producers: meta.producers } : {}),
+            ...(meta?.overlay_sources ? { sources: meta.overlay_sources } : {}),
+            ...(meta?.directory_skill ? { directorySkill: meta.directory_skill } : {}),
           });
-        } else if (buildForProduce !== null) {
-          await builds.reconcileLine(productId, buildForProduce.line, admin).catch(() => null);
+          if (!produced.ok || produced.root === null || produced.composition === null || produced.action === null) {
+            return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? undefined };
+          }
+          const artifactsBySha = await loadArtifactsBySha(refreshCtx, produced.sources);
+          const originals = originalsFromProduction(refreshCtx, produced.sources, artifactsBySha, tracked.meta);
+          await saveVersionManifest(refreshCtx, {
+            product,
+            build: buildForProduce,
+            line: buildForProduce?.line ?? target.line ?? null,
+            versionKey: versionKeyOf(buildForProduce, buildForProduce?.line ?? target.line ?? null),
+            originals,
+            producers: meta?.producers,
+            overlaySources: meta?.overlay_sources ?? null,
+            directorySkill: meta?.directory_skill ?? null,
+            seedling: meta?.seedling ?? null,
+          });
+          if (buildForProduce !== null) await builds.reconcileLine(productId, buildForProduce.line, admin).catch(() => null);
         }
         context.onCacheUpdated?.(changedUris);
         const refreshed = await resolveExisting();

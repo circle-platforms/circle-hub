@@ -7,6 +7,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
+import { HISTORY_DIRECTORY } from './device-history.ts';
+import { CHECKPOINT_FILE } from './booking.ts';
 import { isRecord } from './text.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
@@ -17,6 +19,14 @@ export const NOTES_DIRECTORY = 'notes';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
+/**
+ * What a compile keeps in its work folder beside its open record, its state with the checkpoint and its two downloaded runs: the directories of the
+ * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
+ */
+export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, READS_DIRECTORY, HISTORY_DIRECTORY];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'deliver-'];
+/** Where a compile that is no longer gone on with is kept, numbered from 1. */
+export const SET_ASIDE_PREFIX = 'previous-compile-';
 
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
@@ -205,8 +215,7 @@ async function deterministicResidueChecks(input: {
 export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string }): Promise<Position> {
   const record = await readJson(input.open);
   const raw = await readJson(input.state);
-  const cpRaw = await readJson(join(dirname(input.state), 'compile-checkpoint.json'));
-  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
+  const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
     schema: 'compile-position@1' as const,
     scope_card: existsSync('scope.md'),

@@ -29,7 +29,7 @@ export function satisfiedRecipes(input: { run: unknown; result: unknown; submiss
   const exportResult = record(input.result, '缺少已确认的核对结果'); const result = record(exportResult.result ?? exportResult, '缺少核对结果'); const submission = record(input.submission, '缺少原自动化用例');
   if (typeof run.run !== 'string' || submission.run !== run.run || result.run !== run.run || result.schema !== 'validation@1' || result.acceptance !== 'accepted' || !Array.isArray(result.errors)) throw new CallFailure('invalid_parameters', '原始用例、自动化用例和核对结果不一致，或核对发现错误；请先改好自动化用例再生成', "请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿");
   const locks = record(result.locks, '缺少本次核对所用的执行器规则和手册信息');
-  if (locks.pack !== GENERATOR) throw new CallFailure('invalid_parameters', GENERATOR_MISMATCH, `这个工作目录里的编译是用 ${versionWords(locks.pack)} 核对的，现在装的是 ${versionWords(GENERATOR)}，沿用现有状态再做一次不会成功：在新的工作目录里重新编译`);
+  if (locks.pack !== GENERATOR) throw new CallFailure('invalid_parameters', GENERATOR_MISMATCH, `这个工作目录里的编译是用 ${versionWords(locks.pack)} 核对的，现在装的是 ${versionWords(GENERATOR)}，沿用现有状态再做一次不会成功：再启动 compile-flow，它会按现在的版本从头重新编译`);
   if (locks.pack_digest !== run.pack_digest || locks.root !== run.root || sha256(canonicalJson(submission)) !== result.submission) throw new CallFailure('invalid_parameters', '自动化用例或原始资料与核对结果不一致；请重新核对后生成', "请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿");
   if (!Array.isArray(run.sources) || run.sources.some((v) => isRecord(v) && v.slot === 'workbook')) throw new CallFailure('invalid_parameters', '请先核对自动化用例，再生成自动化用例 Excel', "请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿");
   for (const slot of ['contract', 'profile', 'inventory'] as const) {

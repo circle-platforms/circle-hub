@@ -552,14 +552,14 @@ test('a launch given another booking than the finished compile was opened under 
   // The same booking again on the state the first launch finished: the same delivery command into the next directory, and nothing for the devices.
   let mark = world.commands.length;
   assert.equal((await world.run(startArgs())).status, 'done');
-  assert.deepEqual(touched(mark), ['pipeline.ts position', 'assemble-delivery.ts']);
+  assert.deepEqual(touched(mark), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
   assert.equal(deliveries(mark)[0], first.replace(quote('delivery-1'), quote('delivery-2')));
 
   // Another booking, taken for this launch: nothing goes to the devices, and the delivery is told which booking is this launch's and that it took it itself.
   mark = world.commands.length;
   const again = await world.run(startArgs({ booking: OTHER_BOOKING }));
   assert.equal(again.status, 'done');
-  assert.deepEqual(touched(mark), ['pipeline.ts position', 'assemble-delivery.ts']);
+  assert.deepEqual(touched(mark), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
   assertMatchesWorkflowCommands(world.commands);
   assert.equal(
     deliveries(mark)[0],
@@ -771,7 +771,7 @@ test('the Hub is still reading the manuals and the command tree of the build: th
 });
 
 test('a delivery that cannot be made again because the pack was upgraded stops with the step that can succeed, not with a start again unchanged', async () => {
-  const line = '参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 case-compile 3.0.2，沿用现有状态再做一次不会成功：在新的工作目录里重新编译。';
+  const line = '参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 case-compile 3.0.2，沿用现有状态再做一次不会成功：再启动 compile-flow，它会按现在的版本从头重新编译。';
   const world = await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: line }) });
   const stopped = await world.run(startArgs());
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
@@ -780,6 +780,74 @@ test('a delivery that cannot be made again because the pack was upgraded stops w
   // Another failure of the delivery tool keeps the next step it always had.
   const other = await (await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: '参数无效：合成：别的原因。请改好后重试。' }) })).run(startArgs());
   assert.equal(other.reason, '参数无效：合成：别的原因。请改好后重试。再启动 compile-flow（参数不变），它从状态接着做。');
+});
+
+// Decision 232. The shape of 2026-12-08: a member's work folder holds a compile the Hub refused to merge more often than the flow asks; the packs and the knowledge were then
+// updated with the fix, and the member asked to compile the mind map again in the same folder. A launch asks the Hub once whether a run opened now would seal what the folder's
+// compile sealed: while it would, the launch goes on with that compile (and here can only merge the same plans once more); once it would not, the compile is set aside whole and
+// the launch compiles from the start.
+test('a launch asks the Hub whether the inputs of the folder\'s compile are the same now: it goes on with the compile while they are, and sets it aside and compiles from the start once they are not', async () => {
+  let refusing = true, updated = false;
+  const refused = [0, 1, 2].map((n) => ({ item: 'doc:0' + n, requirement: 'plan', words: '合成：修复轮数用完' }));
+  const world = await makeWorld({ cases: 3, refuse: () => (refusing ? { kind: 'plan', cases: refused } : undefined), inputs: () => (updated ? { changed: ['knowledge', 'pack'] } : undefined) });
+  const count = (from: number, name: string) => shape(world.commands.slice(from)).filter((c) => c === name).length;
+
+  const stopped = await world.run(startArgs());
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), /^暂时不可用：Hub 一再不接受脚本合并，重交 2 次仍没有判正确/);
+  assert.equal(count(0, 'pipeline.ts inputs'), 0, 'a launch that opens its compile asks nothing about it');
+
+  // Nothing was updated: the launch goes on with the compile of the folder, which merges the same plans once and stops where it stopped.
+  let mark = world.commands.length;
+  const same = await world.run(startArgs());
+  assert.deepEqual([same.status, count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts'), count(mark, 'open-merge.ts')], ['stopped', 1, 0, 1]);
+  const refusals = readJson('compile-checkpoint.json').refusals as number, oldPlanRun = readJson('open-compile.json').plan_run as string;
+  assert.ok(refusals > 2);
+
+  // The knowledge and the workflow pack were updated, and the Hub accepts what is written under them.
+  updated = true; refusing = false; mark = world.commands.length;
+  const done = await world.run(startArgs());
+  assert.equal(done.status, 'done');
+  assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
+  assert.deepEqual([count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts')], [1, 1], 'asked once in a launch, and not about the compile the launch opened');
+  assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（手册和命令树、工作流包）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
+  // The old compile is kept whole, with its count of refusals; the folder's compile is the new one and counts from nothing.
+  for (const name of ['open-compile.json', 'pipeline.json', 'compile-checkpoint.json', join('plan-run', 'run.json'), join('recompose-run', 'run.json'), 'cases', 'records', 'plans-1']) assert.ok(existsSync(join('previous-compile-1', name)), name);
+  assert.deepEqual([readJson(join('previous-compile-1', 'open-compile.json')).plan_run, readJson(join('previous-compile-1', 'compile-checkpoint.json')).refusals], [oldPlanRun, refusals]);
+  assert.notEqual(readJson('open-compile.json').plan_run, oldPlanRun);
+  assert.equal(readJson('compile-checkpoint.json').refusals, 0);
+  assert.equal(world.merges.size, 1, 'the one merge run is the new compile\'s');
+  assertMatchesWorkflowCommands(world.commands);
+});
+
+test('what the Hub cannot tell is not taken for changed, a compile that waits for the devices is not asked about, and a launch that names another mind map than the folder\'s compile compiles that one', async () => {
+  // The Hub answers that it cannot tell, or the question fails: the launch goes on with the folder's compile and says so.
+  for (const answer of [{ unknown: ['knowledge'] }, { fails: '暂时不可用：合成：连不上 Hub。' }]) {
+    const world = await makeWorld({ inputs: () => answer });
+    assert.equal((await world.run(startArgs())).status, 'done');
+    const mark = world.commands.length;
+    assert.equal((await world.run(startArgs())).status, 'done');
+    assert.deepEqual(shape(world.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
+    assert.ok(world.logs.some((line) => line.startsWith('Hub 现在答不出这份编译用的资料有没有更新（') && line.endsWith('）：照原样接着做')), world.logs.join('\n'));
+    assert.ok(!existsSync('previous-compile-1'));
+  }
+
+  // A job of the compile may be on the devices: the launch reads what it waits for and asks nothing.
+  const waiting = await makeWorld({ slices: 13, inputs: () => ({ changed: ['pack'] }) });
+  assert.equal((await waiting.run(startArgs())).status, 'stopped');
+  let mark = waiting.commands.length;
+  assert.equal((await waiting.run(startArgs())).status, 'done');
+  assert.ok(!shape(waiting.commands.slice(mark)).some((c) => c === 'pipeline.ts inputs' || c === 'pipeline.ts set-aside'));
+  assert.ok(!existsSync('previous-compile-1'));
+
+  // Another mind map: the Hub is not asked, the folder's compile is set aside and the one named is opened.
+  const other = await makeWorld({});
+  assert.equal((await other.run(startArgs())).status, 'done');
+  mark = other.commands.length;
+  assert.equal((await other.run(startArgs({ subject: 'agile:mindmap:900002' }))).status, 'done');
+  assert.deepEqual(shape(other.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.ok(other.logs.includes('这个目录里上一次编译用的资料已经更新（脑图）：它的文件已收进 previous-compile-1，这次从头重新编译'));
+  assert.equal(word(other.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--subject'), 'agile:mindmap:900002');
+  assert.ok(existsSync('delivery-1') && existsSync(join('previous-compile-1', 'open-compile.json')), 'the delivery of the first compile stays where it was made');
 });
 
 // What the member approves when the workflow starts (meta.commands and meta.tools of Circle 1.19.0): the commands the script runs and those its subagents run, and the file tools the

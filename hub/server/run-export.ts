@@ -74,6 +74,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
   const knowledgeOnly = parts.length === 2 && parts[1] === 'knowledge';
   const lateOnly = parts.length === 2 && parts[1] === 'late';
   const historyOnly = parts.length === 2 && parts[1] === 'history';
+  const inputsOnly = parts.length === 2 && parts[1] === 'inputs';
   let principal: Principal | null = null; let status = 500; let bytes: Buffer = Buffer.from('Hub 内部错误\n'); let note = '内部错误';
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
@@ -84,12 +85,18 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       if (access.reason === 'console_session') { status = 403; bytes = CONSOLE_REFUSED; note = '控制台会话令牌'; }
       else { status = 401; bytes = UNAUTHENTICATED; note = '令牌不可用'; headers['www-authenticate'] = 'Bearer realm="circle-hub"'; }
     } else if ((principal = access.principal) && request.method !== 'GET' && request.method !== 'HEAD') { status = 405; bytes = Buffer.from('只接受 GET 和 HEAD\n'); note = '方法不可用'; headers.allow = 'GET, HEAD'; }
-    else if (/[?%#\\]/.test(path) || !RunId.safeParse(run).success || !(parts.length === 1 || runOnly || jobsOnly || successorsOnly || knowledgeOnly || lateOnly || historyOnly || sha !== null && /^[0-9a-f]{64}$/.test(sha))) { status = 404; bytes = ABSENT; note = '路径形状不对'; }
+    else if (/[?%#\\]/.test(path) || !RunId.safeParse(run).success || !(parts.length === 1 || runOnly || jobsOnly || successorsOnly || knowledgeOnly || lateOnly || historyOnly || inputsOnly || sha !== null && /^[0-9a-f]{64}$/.test(sha))) { status = 404; bytes = ABSENT; note = '路径形状不对'; }
     else if (historyOnly && limit === null) { status = 400; bytes = Buffer.from(`这个地址只接受查询参数 limit，取 1 到 ${RUN_HISTORY_MAX_RUNS} 的整数\n`); note = '查询参数不对'; }
     else if (historyOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';
       const answer = await deps.runs.exportHistory?.(principal, run, limit === undefined ? {} : { limit: Number(limit) }) ?? null;
       if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(answer)); note = `同一判定对象此前的上机验证 ${answer.runs.length} 个运行`; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+    }
+    else if (inputsOnly) {
+      // Decision 232: what the run sealed beside what a run opened now would seal, for a client that is about to go on with it.
+      status = 404; bytes = ABSENT; note = '运行不可见';
+      const answer = await deps.runs.exportInputs?.(principal, run) ?? null;
+      if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(answer)); note = '运行的输入现在是否相同'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
     }
     else if (lateOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';

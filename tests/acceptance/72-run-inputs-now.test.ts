@@ -1,0 +1,83 @@
+// Decision 232: a run seals its inputs when it is opened, and a client that is about to go on with it asks the Hub whether a run opened now would seal
+// the same (GET /run-export/<run>/inputs). Here the product pack of the run's build is published again with another command policy: the answer about the
+// earlier run names the knowledge, and a run opened after that is its own measure; then the object the run read is edited, and the answer names that source.
+// Synthetic product and source only.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createTestHub } from '../../hub/server/testing-real.ts';
+import { writePack } from '../../hub/runs/engine/testing/packs.ts';
+import { startPostgres } from '../../hub/testing/postgres.ts';
+import { requestHttp } from './support/console.ts';
+
+const BUILD = { name: 'Demo_10_7', family: 'SyntheticInputsProduct', line: '10.7', base: 'Demo_10_7', platform: null, built_at: null, released_at: '2026-01-01T00:00:00.000Z', sources: { page: 'demo-inputs:item:1' } };
+const POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
+
+test('the Hub tells of a run whether a run opened now would seal the same knowledge and pack, and names the knowledge once the product pack was published again', { timeout: 180_000 }, async (t) => {
+  const postgres = await startPostgres();
+  const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-run-inputs-'));
+  let text = 'Synthetic source';
+  const server = createServer((_request, response) => { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ text })); });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const hub = await createTestHub({ postgres, repositoryPacks: ['source-read'], stubs: false, requireOsIsolation: false });
+  t.after(async () => { await hub.close(); await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))); await postgres.stop(); await rm(scratch, { recursive: true, force: true }); });
+
+  await hub.publishPack(await writePack(scratch, { id: 'demo-inputs-source', version: '1.0.0', kind: 'system', title: '合成来源', description: '回环合成只读来源', files: {
+    'system.json': { json: { schema: 'system@1', title: 'Synthetic source', roles: [{ name: 'api' }], auth: { kind: 'none' }, routes: [{ id: 'item', role: 'api', method: 'GET', path: '/items/{id}', response: 'json', max_bytes: 1048576, read: true }], reads: [{ name: 'item', external: 'demo-inputs:item', request: { route: 'item', params: { id: '{id}' } }, project: { module: 'functions/project.ts' } }] } },
+    'functions/project.ts': 'export default function(){return {artifacts:[],warnings:[]};}',
+  } }));
+  await hub.addResource({ system_pack: 'demo-inputs-source@1.0.0', name: '合成输入来源', environment: 'test', origins: { api: `http://127.0.0.1:${address.port}` }, allow_plaintext: [`http://127.0.0.1:${address.port}`] });
+  const product = (version: string, policy: Record<string, unknown>) => writePack(scratch, { id: 'demo-inputs-product', version, kind: 'product', title: '合成输入产品', description: '合成声明', files: {
+    'product.json': { json: { schema: 'product@1', id: 'demo-inputs-product', title: '合成输入产品', names: ['SyntheticInputsProduct'], catalogs: [], command_policy: policy,
+      sync: { start: ['demo-inputs:item:1'], plan: { module: 'functions/plan.ts' } },
+      producers: [{ id: 'words', title: '合成词', function: { module: 'functions/produce.ts' }, inputs: { page: { source: 'page' } } }] } },
+    'functions/plan.ts': `export default function(){return {fetch:[],done:true,builds:${JSON.stringify([BUILD])}};}`,
+    'functions/produce.ts': "export default function(){return {entries:[{kind:'definition',path:'/words',statement:'synthetic words',data:{},fragments:[{slot:'page',parser:'json@1',selector:'p/text'}],applicability:null}],warnings:[]};}",
+  } });
+  await hub.publishPack(await product('1.0.0', POLICY));
+  const synced = await hub.knowledgeSync('demo-inputs-product');
+  assert.equal(synced.error, null); assert.equal(synced.counts.produced, 1, JSON.stringify(synced.builds));
+
+  const client = await hub.client(hub.admin.token);
+  t.after(() => client.close());
+  const open = async (): Promise<string> => {
+    const answer = await client.call('start_run', { pack: 'source-read', product: 'SyntheticInputsProduct', build: BUILD.name, inputs: { external: { external: 'demo-inputs:item:1' } } });
+    assert.equal(answer.isError, false, JSON.stringify(answer.content).slice(0, 600));
+    return String((answer.structuredContent as { run: { run: string } }).run.run);
+  };
+  const ask = async (run: string) => {
+    const reply = await requestHttp(hub.port, `/run-export/${run}/inputs`, { headers: { authorization: 'Bearer ' + hub.admin.token } });
+    assert.equal(reply.status, 200, reply.body.slice(0, 300));
+    return JSON.parse(reply.body) as { schema: string; run: string; pack: { sealed: string; now: string | null; changed: boolean | null }; knowledge: { sealed: { root: string; product_pack: string | null }; now: { root: string; product_pack: string } | null; changed: boolean | null } | null; sources: Array<{ slot: string | null; external: string; changed: boolean | null }> };
+  };
+
+  const first = await open();
+  const same = await ask(first);
+  const item = (changed: boolean) => [{ slot: 'external', external: 'demo-inputs:item:1', changed }];
+  assert.deepEqual([same.schema, same.run, same.pack.changed, same.knowledge?.changed, same.sources], ['run-inputs@1', first, false, false, item(false)], JSON.stringify(same));
+  assert.deepEqual(same.knowledge?.now, same.knowledge?.sealed);
+
+  // The product pack is published again with another command policy: the root of the build is made again by it when a run next names the build,
+  // and that is what the answer about the earlier run resolves.
+  await hub.publishPack(await product('1.0.1', { ...POLICY, configuration_access: ['DEMO_LEVEL_CONFIG'] }));
+  const after = await ask(first);
+  assert.deepEqual([after.pack.changed, after.knowledge?.changed, after.sources], [false, true, item(false)], JSON.stringify(after));
+  assert.notEqual(after.knowledge?.now?.product_pack, after.knowledge?.sealed.product_pack);
+
+  // A run opened now seals what the answer said a run opened now would seal, and is the same as itself.
+  const second = await open();
+  const own = await ask(second);
+  assert.deepEqual([own.knowledge?.changed, own.knowledge?.sealed, own.sources], [false, after.knowledge?.now, item(false)], JSON.stringify(own));
+
+  // The object the run read is edited in its system: the answer names that source.
+  text = 'Synthetic source, edited';
+  assert.deepEqual((await ask(second)).sources, item(true));
+
+  // Only the runner and an administrator are answered; another run id of the right shape is not a run.
+  const none = await requestHttp(hub.port, '/run-export/run_00000000000000000000000000/inputs', { headers: { authorization: 'Bearer ' + hub.admin.token } });
+  assert.equal(none.status, 404);
+});

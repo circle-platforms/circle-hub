@@ -372,6 +372,19 @@ export interface RunListing extends Page<RunRecordView> {requests?:RunRequestVie
 export type RunSummary=Pick<RunDetail,'run'|'latest'|'production'|'management'>;
 export type RunStatistics = ResultStatistics;
 
+/**
+ * What a run sealed when it was opened beside what a run opened now would seal (decision 232). `changed` is null where the Hub cannot tell now
+ * (the pack is not readable, the knowledge is still being read, the external system did not answer): not known is not changed.
+ */
+export interface RunInputsNow {
+  schema: 'run-inputs@1'; run: string;
+  /** The workflow pack: the version the run is locked to and the one published now. */
+  pack: { sealed: string; now: string | null; changed: boolean | null };
+  /** The knowledge root and the product pack that made it; null for a run bound to no product. `pending` while the Hub is reading the version again. */
+  knowledge: { sealed: { root: string; product_pack: string | null }; now: { root: string; product_pack: string } | null; changed: boolean | null; pending?: true; reason?: string } | null;
+  /** Each source the run read from an external system, read again without the revision it was read at. */
+  sources: Array<{ slot: string | null; external: string; changed: boolean | null }>;
+}
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
   job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean;
@@ -414,6 +427,7 @@ export interface RunsService {
   exportRun?(user: Principal, run: string): Promise<{ run: RunDetail['run']; run_reference: string; accepted_result_reference: string | null; result: ValidationResult | null; submission: unknown | null } | null>;
   exportJobs?(user: Principal, run: string): Promise<{ run: string; jobs: ExportedJob[] } | null>;
   exportSuccessors?(user: Principal, run: string): Promise<{ run: string; successors: ExportedSuccessor[] } | null>;
+  exportInputs?(user: Principal, run: string): Promise<RunInputsNow | null>;
   exportHistory?(user: Principal, run: string, options?: { limit?: number }): Promise<import('../contracts/src/run.ts').RunHistoryExport | null>;
   exportLate?(user: Principal, run: string): Promise<{ ok: true; body: import('../contracts/src/run.ts').RunLateExport } | { ok: false; reason: 'no_late' } | null>;
   /** Own runs for a user, every run for an admin, newest first. */

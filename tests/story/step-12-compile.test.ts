@@ -14,7 +14,7 @@
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-compile.test.ts
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
@@ -434,6 +434,50 @@ test('S12-20 他可以要求重编这一条：只开这一条的编译，别的�
     await bed.release(booked.run);
   }
   assert.equal(JSON.stringify((await bed.jobs(m.verification.run)).map((one) => one.rows)), before, '别的几条的结论没有变');
+});
+
+// Decision 232: a member works in one folder, and the folder keeps the files of the compile before. A compile is made from what its runs sealed when they were
+// opened; before going on with it the compile workflow asks the Hub whether a run opened now would seal the same. Here the specification of the requirement is
+// rewritten after the compile was opened: the question names it, the compile's files are set aside inside the folder, and the next start opens runs of its own
+// there. The tools are the pack's own, run in the folder as the workflow runs them.
+test('S12-20 续 规格书更新以后他要求重新编译：Hub 答得出这份编译用的规格书变了，同一个工作目录里上一次编译的文件收进 previous-compile-1，再开一次得到新的运行', { ...T, timeout: 290_000 }, async () => {
+  const [id] = autoids(1);
+  const cases = standardCases([id]).map((spec) => ({ ...spec, title: '合成需求 ' + SPEC_PAGE.requirement + ' 取文件' }));
+  const spec = [{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }];
+  const booked = await bed.book();
+  try {
+    const first = await bed.openByTool({ cases, booking: booked.run, spec });
+    assert.equal(first.code, 0, '开始编译这一步没有成功。开始工具的原话：' + (first.stdout + first.stderr).slice(0, 600));
+    const folder = first.folder;
+    await writeFile(join(folder, 'scope.md'), '# 使用者原话，由主会话记录\n\n整份脑图。\n');
+    const downloaded = await bed.inFolder(folder, 'download-run.ts', ['--hub', '%HUB_URL%', '--run', String(first.record?.plan_run), '--out', 'plan-run'], bed.member);
+    assert.equal(downloaded.code, 0, (downloaded.stdout + downloaded.stderr).slice(0, 600));
+    const where = ['--state', 'pipeline.json', '--open', 'open-compile.json'];
+    const ask = async () => {
+      const ran = await bed.inFolder(folder, 'pipeline.ts', ['inputs', ...where, '--hub', '%HUB_URL%'], bed.member);
+      assert.equal(ran.code, 0, (ran.stdout + ran.stderr).slice(0, 600));
+      return JSON.parse(ran.stdout) as { changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }> };
+    };
+    assert.deepEqual(await ask(), { schema: 'compile-inputs@1', changed: [], unknown: [] }, '什么都没有更新：再启动是接着做');
+
+    bed.rewriteSpec(SPEC_PAGE.body + '\n不支持 scp 协议（修订）。\n');
+    const after = await ask();
+    assert.deepEqual(after.changed, [{ run: String(first.record?.recompose_run), what: 'source:evidence' }], '规格书改了，变的只有它：' + JSON.stringify(after));
+    assert.deepEqual(after.unknown, []);
+
+    const aside = JSON.parse((await bed.inFolder(folder, 'pipeline.ts', ['set-aside', ...where])).stdout) as { into: string | null; moved: string[] };
+    assert.equal(aside.into, 'previous-compile-1', JSON.stringify(aside));
+    assert.deepEqual((await readdir(folder)).sort(), ['previous-compile-1', 'scope.md', 'spec.json'], '目录里只剩他写的范围、规格书的绑定和收起来的那一份：' + aside.moved.join('、'));
+
+    const second = await bed.openByTool({ cases, booking: booked.run, spec, folder });
+    assert.equal(second.code, 0, '同一个目录里再开一次没有成功。开始工具的原话：' + (second.stdout + second.stderr).slice(0, 600));
+    assert.notEqual(second.record?.plan_run, first.record?.plan_run, '是新的脚本编写运行');
+    assert.notEqual(second.record?.recompose_run, first.record?.recompose_run, '是新的用例重组运行');
+    assert.deepEqual((await ask()).changed, [], '新开的编译用的就是现在的规格书');
+  } finally {
+    bed.rewriteSpec();
+    await bed.release(booked.run);
+  }
 });
 
 test('S12-21 交付的文件写在 Circle 的项目文件夹里，交付的工作簿就是 Hub 里验证过并留有记录的那一份', T, async () => {
