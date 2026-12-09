@@ -2,7 +2,8 @@
 // dialog and the charts. Nothing here reads data; the pages pass what they show. Charts are SVG whose geometry lives in
 // attributes, because the Content-Security-Policy refuses style attributes; every value is escaped by `html`.
 import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
-import { html, href, icon, type Html, type ICONS } from './html.ts';
+import { html, href, icon, asChild, fromDesign, type Html, type ICONS } from './html.ts';
+import { linkButton } from 'circle-design/components/button';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -55,7 +56,12 @@ export function sectionHead(title:unknown,sub?:unknown,extra?:unknown,id?:string
 
 /** A link styled as a button. */
 export function button(path: string, text: unknown, options: { primary?: boolean; icon?: keyof typeof ICONS; params?: Record<string, string | number | null | undefined>; hint?: string } = {}): Html {
-  return html`<a class="ch-btn ${options.primary ? 'ch-btn--primary' : 'ch-btn--secondary'}" href="${href(path, options.params)}"${options.hint === undefined ? '' : html` title="${options.hint}"`}>${options.icon === undefined ? '' : icon(options.icon)}${text}</a>`;
+  return fromDesign(linkButton({
+    href: href(path, options.params),
+    variant: options.primary ? 'primary' : 'secondary',
+    title: options.hint,
+    children: [options.icon === undefined ? null : asChild(icon(options.icon)), asChild(text)],
+  }));
 }
 
 const planned=(text='规划中')=>html`<span class="ch-tag">${text}</span>`;

@@ -10,6 +10,8 @@ import { LIVE_SCRIPT } from './script.ts';
 import { THEME_BOOTSTRAP } from './theme.ts';
 import {CONSOLE_CSS,CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import { count } from './numbers.ts';
+import { raw, toHtml, type Child } from 'circle-design/markup';
+import { table as designTable, nameTables as designNameTables } from 'circle-design/components/data-table';
 import {
   botPath,
   connectionsPath,
@@ -66,6 +68,20 @@ function render(value: unknown): string {
   return escapeHtml(String(value));
 }
 
+/** A console value as a child of a design component, by the same rules as `html`: Html passes as it is, arrays join, null,
+ * undefined and false vanish, anything else is text. */
+export function asChild(value: unknown): Child {
+  if (value instanceof Html) return raw(value.text);
+  if (Array.isArray(value)) return value.map(asChild);
+  if (value === null || value === undefined || value === false) return null;
+  return String(value);
+}
+
+/** A design component's markup as console Html. */
+export function fromDesign(node: Child): Html {
+  return new Html(toHtml(node));
+}
+
 /** Escapes every interpolation that is not already Html; arrays are joined. */
 export function html(strings: TemplateStringsArray, ...values: unknown[]): Html {
   let out = strings[0];
@@ -103,24 +119,28 @@ export function csrfField(csrf: string): Html {
 
 export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}): Html {
   if (rows.length === 0) return emptyBlock(empty);
-  return html`<div class="ch-table-wrap" tabindex="0" role="region" aria-label="表格"><table class="ch-table"${cls === undefined ? '' : html` data-view="${cls}"`}><thead><tr>${headers.map((h,i) => html`<th scope="col"${rows.some(row=>typeof row[i]==='number')?html` class="num"`:''}>${h}</th>`)}</tr></thead><tbody>${rows.map(
-    (row,i) => html`<tr${selection?.selected===i?html` class="is-selected" aria-selected="true"`:''}${selection?.hrefs?.[i]?html` data-row-href="${selection.hrefs[i]}"`:''}>${row.map((cell) => html`<td${typeof cell==='number'?html` class="num"`:''}>${typeof cell==='number'?count(cell):cell}</td>`)}</tr>`,
-  )}</tbody></table></div>`;
+  return fromDesign(designTable({
+    label: '表格',
+    view: cls,
+    columns: headers.map((head, i) => ({ head: asChild(head), num: rows.some((row) => typeof row[i] === 'number') })),
+    rows: rows.map((row, i) => ({
+      selected: selection?.selected === i,
+      href: selection?.hrefs?.[i],
+      cells: row.map((cell) => (typeof cell === 'number' ? { value: count(cell), num: true } : { value: asChild(cell) })),
+    })),
+  }));
 }
-
-/** What table() writes around a table before anything names it. Escaped text can never hold it: only table() does. */
-const UNNAMED_TABLE = /<div class="ch-table-wrap" tabindex="0" role="region" aria-label="表格"><table class="ch-table"( data-view="[^"]*")?>/g;
 
 /**
  * Names the tables in a part of a page that nothing named yet (accessibility guide, tables; responsive-table guide): the
  * scroll region around a table and the table itself say what they list, by the title of the section that holds them or,
  * for a table that stands in no titled section, the page's. The name is a caption only assistive technology gets: the
- * visible heading above the table already says it to a sighted reader. A table named earlier is left as it is.
+ * visible heading above the table already says it to a sighted reader. A table named earlier is left as it is. The
+ * pattern it rewrites lives in the design library next to the table it matches.
  */
 export function nameTables<T>(part: T, name: string): T | Html {
   if (!(part instanceof Html) || !part.text.includes('aria-label="表格"><table class="ch-table"') || !name.trim()) return part;
-  const label = html`${name.trim()}`.text;
-  return new Html(part.text.replace(UNNAMED_TABLE, (_all, view: string | undefined) => `<div class="ch-table-wrap" tabindex="0" role="region" aria-label="${label}"><table class="ch-table"${view ?? ''}><caption class="ch-visually-hidden">${label}</caption>`), part.layout);
+  return new Html(designNameTables(part.text, name.trim(), '表格'), part.layout);
 }
 
 export function definitions(pairs: readonly (readonly [string | Html, unknown])[]): Html {

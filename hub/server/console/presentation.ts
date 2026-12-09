@@ -1,6 +1,9 @@
 import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts';
 // Shared component compositions for knowledge and workflow pages. No business decisions or writes.
-import { html, link, code, page, pageLayout, nameTables, section as titledSection, Html, type PageChrome } from './html.ts';
+import { html, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, type PageChrome } from './html.ts';
+import { badge as designBadge } from 'circle-design/components/badge';
+import { linkButton } from 'circle-design/components/button';
+import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
@@ -27,7 +30,7 @@ export function facts(pairs: readonly (readonly [unknown, unknown])[], options?:
 
 export function badge(text: unknown, tone: Tone | 'plain' | null = null): Html {
   const kind = tone === 'pass' ? 'pass' : tone === 'fail' ? 'fail' : tone === 'incomplete' ? 'warn' : tone === 'judgment' ? 'info' : 'pending';
-  return html`<span class="ch-badge ch-badge--${kind}"><span class="ch-dot ch-dot--${kind}" aria-hidden="true"></span>${text}</span>`;
+  return fromDesign(designBadge({ tone: kind, children: asChild(text) }));
 }
 
 export function technical(body: unknown, label = '查看技术信息'): Html {
@@ -51,13 +54,13 @@ export function field(label: string, control: Html, hint?: string, error?: Html)
 }
 
 export function commandLink(dialog:CommandDialog,label:unknown='查看命令…',cls='ch-btn ch-btn--secondary'):Html{
-  return html`<a class="${cls}" href="#${dialog.id}">${label}</a>`;
+  return fromDesign(dialogLink({ target: dialog.id, className: cls, children: asChild(label) }));
 }
 export function commandModal(dialog:CommandDialog):Html{
   const body = dialog.choices !== undefined && dialog.choices.length > 0
     ? html`<p>${dialog.text}</p><fieldset data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<label class="ch-field"><span class="ch-field-label"><input type="radio" name="${dialog.id}-key"${index === 0 ? html` checked` : ''}> ${choice.label}</span><pre class="ch-quote"><code>${choice.command}</code></pre></label>`)}</fieldset>`
     : html`<p>${dialog.text}</p><pre class="ch-quote"><code>${dialog.command}</code></pre>`;
-  return html`<div class="ch-dialog" id="${dialog.id}" role="dialog" aria-modal="true" aria-label="${dialog.title}"><div class="ch-dialog-panel"><div class="ch-dialog-head"><h3 class="ch-dialog-title">${tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')}</h3></div><div class="ch-dialog-body">${body}</div><div class="ch-dialog-foot"><a class="ch-btn ch-btn--secondary" href="#_">关闭</a></div></div></div>`;
+  return fromDesign(fragmentDialog({ id: dialog.id, label: dialog.title, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
 }
 
 /** Resolve only through the existing read boundary; missing and forbidden names remain indistinguishable. */
@@ -89,9 +92,8 @@ export async function sourceBlock(ctx: PageContext, reference: string, quotation
 
 /** Native fragment dialogs preserve the existing confirmation form without running a write on open. */
 export function dialog(id:string,title:string,body:Html,actions:Html=html``,form?:{action:string;multipart?:boolean}):Html{
- const content=html`<div class="ch-dialog-head"><h2 class="ch-dialog-title">${title}</h2></div><div class="ch-dialog-body">${body}</div><div class="ch-dialog-foot"><a class="ch-btn ch-btn--secondary" href="#_">关闭</a>${actions}</div>`;
- return html`<div class="ch-dialog" id="${id}" role="dialog" aria-modal="true" aria-label="${title}">${form?html`<form class="ch-dialog-panel" method="post" action="${form.action}"${form.multipart?html` enctype="multipart/form-data"`:''}>${content}</form>`:html`<div class="ch-dialog-panel">${content}</div>`}</div>`;
+ return fromDesign(fragmentDialog({ id, label: title, title, body: asChild(body), actions: asChild(actions), close: '关闭', form }));
 }
 export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean}={}):Html{
- return html`<a class="ch-btn ch-btn--${kind}" href="${url}"${options.download?html` download`:''}>${label}</a>`;
+ return fromDesign(linkButton({ href: url, variant: kind, download: options.download, children: asChild(label) }));
 }

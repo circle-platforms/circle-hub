@@ -1,4 +1,5 @@
-import { csrfField, emptyBlock, html, href, link, Html, type EmptyState } from './html.ts';
+import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, type EmptyState } from './html.ts';
+import { button as designButton } from 'circle-design/components/button';
 import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
@@ -64,8 +65,18 @@ export function submitButton(
     formnovalidate?: boolean;
   } = {},
 ): Html {
-  const kind = options.danger ? 'ch-btn--danger' : options.secondary || options.primary === false ? 'ch-btn--secondary' : 'ch-btn--primary';
-  return html`<button type="${options.type ?? 'submit'}" class="ch-btn ${kind}"${options.name ? html` name="${options.name}"` : ''}${options.value !== undefined ? html` value="${options.value}"` : ''}${options.title ? html` title="${options.title}"` : ''}${options.formaction ? html` formaction="${options.formaction}"` : ''}${options.formnovalidate ? html` formnovalidate` : ''}${options.disabled ? html` disabled` : ''}>${label}</button>`;
+  const variant = options.danger ? 'danger' : options.secondary || options.primary === false ? 'secondary' : 'primary';
+  return fromDesign(designButton({
+    type: options.type ?? 'submit',
+    variant,
+    name: options.name || undefined,
+    value: options.value,
+    title: options.title || undefined,
+    formaction: options.formaction || undefined,
+    formnovalidate: options.formnovalidate,
+    disabled: options.disabled,
+    children: asChild(label),
+  }));
 }
 
 export function errorLine(message: unknown): Html {
