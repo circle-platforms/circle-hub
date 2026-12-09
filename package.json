@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.1.10/circle-design-0.1.10.tgz",
+    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.1.11/circle-design-0.1.11.tgz",
     "exceljs": "4.4.0",
     "fflate": "0.8.3",
     "parse5": "8.1.1",

@@ -114,7 +114,7 @@ ${ctx.admin ? html`<label>成员 <input name="user" value="${user ?? ''}"></labe
     href: href(path, { ...(ctx.admin ? { user } : {}), ...(byCall ? { tool, run } : {}), days: value, ...(tab === 'calls' ? {} : { tab }) }),
     label: `近 ${value} 天`,
     current: value === days && !from && !to,
-  })), undefined, 'sm');
+  })));
   const stats = byCall ? await statistics(ctx,now,days,{userId,tool,runId:run,from:rangeFrom,to:rangeTo}) : null;
   const content = tab === 'calls' ? html`${stats!.figures}<p class="ch-meta" data-tab-facts>本页 ${count(lines.items.length)} 条 · 新的在前</p>${box(null, html`${callTable(lines.items, ctx.admin, await names(ctx, lines.items),{path,params:Object.fromEntries(ctx.url.searchParams),selected:selected?.digest,compact:true})}${next}`, { flush: true })}`
     : tab === 'stats' ? html`${stats!.figures}${stats!.charts}`

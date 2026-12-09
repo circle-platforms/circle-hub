@@ -106,8 +106,8 @@ describe('the administrator\'s entries say what they are for (issues 219, 220, 2
     for (const [kind, text] of [['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ['system', '接入业务系统'], ['product', '提供产品知识来源']] as const) {
       const page = await admin.get('/console/operations/pack?kind=' + kind);
       assert.equal(page.status, 200, kind);
-      const nav = /<nav class="ch-tabs" aria-label="发布用途">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';
-      const current = [...nav.matchAll(/<a class="ch-tabs-tab" href="[^"]*kind=([a-z]+)"( aria-current="page")?>([^<]+)<\/a>/g)].filter((link) => link[2] !== undefined).map((link) => [link[1], link[3]]);
+      const nav = /<nav class="ch-page-tabs" aria-label="发布用途">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';
+      const current = [...nav.matchAll(/<a href="[^"]*kind=([a-z]+)"( aria-current="page")?>([^<]+)<\/a>/g)].filter((link) => link[2] !== undefined).map((link) => [link[1], link[3]]);
       assert.deepEqual(current, [[kind, text]], kind);
     }
   });

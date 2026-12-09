@@ -1,6 +1,6 @@
 import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, type EmptyState } from './html.ts';
 import { button as designButton } from 'circle-design/components/button';
-import { linkTabs } from 'circle-design/components/tabs';
+import { pageTabs } from 'circle-design/components/tabs';
 import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
@@ -48,11 +48,10 @@ export interface SegmentItem {
   current?: boolean;
 }
 
-/** The tabs of a page, each a link to its own address (design library link tabs); size 'sm' for a range switch in a page's head. */
-export function segments(ariaLabel: string, items: readonly SegmentItem[], dataName?: string, size?: 'sm'): Html {
-  return fromDesign(linkTabs({
+/** The tabs or the periods of a page, each a link to its own address: the design library's page tab strip. */
+export function segments(ariaLabel: string, items: readonly SegmentItem[], dataName?: string): Html {
+  return fromDesign(pageTabs({
     label: ariaLabel,
-    size,
     attrs: dataName ? { [dataName]: true } : undefined,
     items: items.map((item) => ({ href: item.href, label: asChild(item.label), count: typeof item.count === 'number' ? count(item.count) : item.count, current: item.current })),
   }));
