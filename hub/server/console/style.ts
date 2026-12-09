@@ -307,7 +307,7 @@ const AUDIT_CSS = `
 #console-main:focus { outline: none; }
 /* color, forced colors: a ring drawn with box-shadow or a border colour is removed there, so the field gets an outline. */
 @media (forced-colors: active) {
-  .ch-input:focus-within, .ch-composer:focus-within { outline: 2px solid Highlight; outline-offset: 1px; }
+  .ch-input:focus-within { outline: 2px solid Highlight; outline-offset: 1px; }
   .ch-seg button[aria-checked="true"], .ch-nav-item[aria-current] { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 /* A value with no place to break (a digest, a run id, a reference) wraps inside its cell instead of widening the page:
