@@ -485,7 +485,9 @@ const setAsideWords = () => 'set-aside --state ' + q(ctx.state) + ' --open ' + q
 // build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same; where it would
 // not, the folder's compile is set aside whole and this launch compiles from the start, as a member who asks again after any of these was updated expects. What the Hub cannot tell
 // now is not taken for changed: the compile goes on. The bed's documents are not asked about: a compile keeps the revisions it was opened with.
-const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', evidence: '规格书' }
+const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', evidence: '规格书' }
+// One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
+const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('source:') ? (INPUT_WORDS[String(what).slice(7)] ?? '绑定的资料（' + String(what).slice(7) + '）') : String(what))
 async function inputsNow() {
   const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(ctx.state) + ' ' + HUB + ' --open ' + q(ctx.open) + ' ' + ONE(), '核对资料有没有更新'), value = lastJson(ran.output)
@@ -509,8 +511,10 @@ async function compile() {
         // While the compile waits for the devices a job of it may be running there: what it waits for is read first, and the launch after that asks.
         const onDevices = g.pos.state && g.pos.state.merge.run && !g.pos.state.returns.done
         if (!onDevices) {
-          const opened = g.pos.opened.record?.subject
-          const asked = typeof opened === 'string' && opened !== ctx.subject ? { changed: [{ what: 'subject' }], unknown: [] } : await inputsNow()
+          // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked.
+          const opened = g.pos.opened.record ?? {}
+          const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : [])]
+          const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
           if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
           if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
         }
