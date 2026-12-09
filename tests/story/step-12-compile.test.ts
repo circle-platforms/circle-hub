@@ -19,8 +19,9 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
+import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import {
-  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -863,6 +864,32 @@ test('S12-12 设备上自己留下的东西清不掉：写明留下的是什么�
     assert.equal(job.outcome, 'not_dispatched', '没有上机：' + job.outcome);
     assert.equal(bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, 0, '什么也没有发到设备上');
     assert.ok(jobWords(job).includes('dut0'), '写明留下东西的是哪一台：' + jobWords(job).slice(0, 600));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+test('S12-12 续 测试环境声明了上机前清理：发到设备上的自动化用例 Excel 里，第一条用例以声明的清理调用开头，整份只出现一次，之后才是这条用例自己的步骤', T, async () => {
+  const [x, y] = autoids(2);
+  const booked = await bed.book();
+  try {
+    const compile = await bed.startCompile({ cases: standardCases([x, y]), booking: booked.run });
+    await bed.handIn(compile);
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'effective', 'Hub 核对正确并上机了：' + JSON.stringify([job.outcome, jobWords(job).slice(0, 400)]));
+    const sent = bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook));
+    assert.equal(sent.length, 1, '发到设备上的就是 Hub 核对过的那一份，发了一次');
+    // The executed rows of the workbook the device received: the case number (A), the statement number (C), the call (E, F) and its argument (G).
+    const rows = coreModel(sent[0].payload).sheets[0].rows
+      .map((row) => Object.fromEntries(row.cells.map((cell) => [cell.reference.replace(/[0-9]+$/, ''), cell.text])) as Record<string, string | undefined>)
+      .filter((cells) => (cells.E ?? '') !== '' && /^[0-9]+$/.test(cells.C ?? ''));
+    const first = rows.findIndex((cells) => (cells.A ?? '') !== '');
+    assert.deepEqual(rows.slice(first, first + PREPARATION.length).map((cells) => [cells.E, cells.F, cells.G]), PREPARATION.map((call) => [call.object, call.method, call.args[0]]), '第一条用例以声明的清理调用开头');
+    assert.equal(rows.filter((cells) => PREPARATION.some((call) => call.args[0] === cells.G)).length, PREPARATION.length, '清理调用整份只出现一次，第二条用例前面没有');
+    const own = rows[first + PREPARATION.length];
+    assert.deepEqual([own.A ?? '', own.C], ['', '2'], '清理之后是这条用例自己的第一步，步骤号和没有清理时一样');
+    assert.deepEqual(rows.map((cells) => cells.A ?? '').filter((id) => id !== '').sort(), [x, y].sort(), '两条用例都在这一份里');
   } finally {
     await bed.release(booked.run);
   }

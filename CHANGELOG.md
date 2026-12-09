@@ -4,6 +4,10 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+## 0.5.12 - 2026-12-10
+
+- Clean the devices before the first case of a workbook with calls the test environment declares (decision 233; `case-compile` 3.30.20, `runner-workbook` 1.0.4). A device verification on 2026-12-10 was not dispatched: the residue check compared what the devices printed with text kept six days earlier, when they ran another build. The prompt was written differently and one command printed one more line; nothing had been left on the devices. `runtime-profile@1` takes an optional `preparation`: device calls on the seats of the environment. The generator writes them as the first rows of the first case of every workbook, in a statement range of their own, so the runner sends them once, before any step of a case; `workbook_verified` reads the rows back against the same profile. An environment that declares them needs no `bed_state` in its executor. A profile that declares none gets the rows it got before.
+
 ## 0.5.11 - 2026-12-09
 
 - Open a compile for the build its devices run now, with no build named (decision 232; `case-compile` 3.30.19). A member says only "compile this again"; the start tool took the build the Hub had kept from the booking, which on 2026-12-09 was five days old and named another version line than the devices ran. `GET /run-export/<run>/inputs` now also reads the devices of the run's booking, as the Hub read them when they were booked, and says whether their build is the one the run is locked to (`devices`). The start tool asks it about the booking and opens for the build read at that moment; a launch that finds a compile opened for the build the devices ran before sets it aside and compiles for the build they run now. Where the Hub cannot read the devices, the build kept from the booking is used, as before.

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.19",
+  "version": "3.30.20",
   "kind": "workflow",
   "dependencies": [
     {
@@ -35,7 +35,7 @@
     },
     {
       "pack": "runner-workbook",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "module": "workbook-writer"
     },
     {
@@ -65,7 +65,7 @@
     }
   ],
   "title": "用例编译",
-  "description": "把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给自动化测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一行写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行核对并重算，不生成内容、不调用模型；核对通过不证明在真实设备上跑得通",
+  "description": "把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给自动化测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一步写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行核对并重算，不生成内容、不调用模型；核对通过不证明在真实设备上跑得通",
   "files": [
     {
       "path": "SKILL.md",
@@ -289,8 +289,8 @@
     },
     {
       "path": "functions/device-history.ts",
-      "sha256": "ccd61a48df650cf4f802ba60dff68e8ec00d9ad27d892c7fd50f3675e421e1a7",
-      "size": 9933
+      "sha256": "905badf60625bf3ba899b97ed2014023c491438edc01951af70c54982d3e8d3f",
+      "size": 10187
     },
     {
       "path": "functions/device-read-lines.ts",
@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "7d7de8fad17a721c9046d2f0fba0ffd1d5b394c639b20b8b3917e2c4e8801e50",
-      "size": 12988
+      "sha256": "7a8831363cb9b6917aa8fc92e4fca66eaa3cc217d9a8a998d857676c4725589f",
+      "size": 15021
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -499,8 +499,8 @@
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-rows.ts",
-      "sha256": "33f42d34183253d79ea92b0d5fdc61e485a580410c77bb9cf924c1341b200912",
-      "size": 5377
+      "sha256": "2e962d5d2cebfe622bba757e0b47633716783c296089f461f3482ad09a595103",
+      "size": 6268
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-template.ts",
@@ -574,8 +574,8 @@
     },
     {
       "path": "functions/profile.ts",
-      "sha256": "1d97f61fec2f5a71bbf70aee4fd916bad72836b125de93c52f38a9e039ea156d",
-      "size": 19341
+      "sha256": "0a0b2601076a21cb3c13ce2a131c9f0904778cd9a3dea237ebf74eceb26f310b",
+      "size": 21358
     },
     {
       "path": "functions/project.ts",
@@ -734,8 +734,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "513391c6fe31b64d57343a2a8f28b3aedbcdfd995129e6b4b060bd103760b83f",
-      "size": 26330
+      "sha256": "b2840ec3e1c64ad6e5a6ba89e1889ab88eb4b707367c8ad1fec8cb541e821dc5",
+      "size": 27375
     },
     {
       "path": "policies/dispatch.json",
@@ -834,7 +834,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "3e6d30bcac45d05dc63d02b2787806f1c991af94d509faa8f109b3bf343020f9",
+      "sha256": "ebf334d962291b9bdb410cff743cf4547b74597ce1e3cdb19f796a255c36aa6a",
       "size": 196522
     },
     {
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "2394d3be04d20dc9555a63f141bad96376bc2025974d880a63b1c9b027f0c0a5",
+      "sha256": "d5c8868f541be7971aad77ea9d053fdf4fee270ac5d2cb4bf1067f53a9ed6ad6",
       "size": 196526
     },
     {
@@ -969,7 +969,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "083ab48e3a0b71362871df94ef6a61310451583120d18a4db4b455886e244415",
+      "sha256": "b04f49cee6ec528a4df5318d9c45071e36d2aa79d5bf85725c8a1fa7f5d875fb",
       "size": 196475
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "b76608dd3039f2964a786281f1afbd42e1e20a3e7bdc8062e766df9417a6471a",
+      "sha256": "48ee9bc22df431909511252946e06a9d8be37e876c537890c82a9bfd9753b850",
       "size": 196479
     },
     {
@@ -1104,8 +1104,8 @@
     },
     {
       "path": "tables/runtime-profile-format.json",
-      "sha256": "178d0ab8dc6f4687cd050069420174ef097b9f856b8f65bb1b42c25032c68f57",
-      "size": 1389
+      "sha256": "41a9b8120853644eceadde3756ad54a58e2d7b160d00bba171398ede07a9fc9f",
+      "size": 1420
     },
     {
       "path": "tables/typed-address.schema.json",
@@ -1114,8 +1114,8 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "1266df3803c55acda0b805a8a5e30c87a1b88b26a9867958345b3638713601df",
-      "size": 407
+      "sha256": "42d7c7c278eb27fe305dfbc35d2739e6a4c109843d78a0932a99321c0ca6f36f",
+      "size": 554
     },
     {
       "path": "tools/assemble-delivery.cli.json",

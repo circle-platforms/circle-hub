@@ -71,8 +71,10 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const reference = `'${book.sheet.replaceAll("'", "''")}'!$A$${headerRow}:$I$${headerRow}`;
   const ranges = model.definedNames.filter((value) => value.name === book.range_name);
   if (ranges.length !== 1 || ranges[0].scope !== null || ranges[0].reference !== reference) issue('range', '/definedNames', '范围名必须是工作簿级，唯一且正好指向九列表头');
-  const expectedLast = headerRow + 2 + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length + 1, 0);
-  const starts: number[] = []; { let at = headerRow + 2; for (const value of plans) { starts.push(at); at += value.steps.length + value.expects.length + 1; } }
+  // The profile's calls before the first case open that case (generate.ts preparationRows): its rows begin with them.
+  const preparation = profile.preparation ?? [];
+  const expectedLast = headerRow + 2 + preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length + 1, 0);
+  const starts: number[] = []; { let at = headerRow + 2; for (const [k, value] of plans.entries()) { starts.push(at); at += (k === 0 ? preparation.length : 0) + value.steps.length + value.expects.length + 1; } }
   const planAt = (number: number): PlanSlots => { let k = 0; while (k + 1 < starts.length && number >= starts[k + 1]) k++; return plans[k]; };
   if (sheet.lastRow !== template.lastRow || [...values].some(([number, cells]) => number > expectedLast && cells.some(Boolean))) issue('closing', '/sheets/0', '收尾行之后不能再有内容，模板的行数不能变');
   if (JSON.stringify(grid(expectedLast)) !== JSON.stringify(book.closing_row)) issue('closing', '/sheets/0', '收尾行与配置不符');
@@ -126,9 +128,15 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   if (cases.length !== set.length || cases.some(([number, cells], k) => number !== starts[k] || cells[0] !== set[k].fields.autoid || !new RegExp(book.autoid_pattern, 'u').test(cells[0]) || !cells[4]) || new Set(set.map((value) => value.fields.autoid)).size !== set.length) issue('autoid', '/sheets/0', set.length === 1 ? '必须只有一个原始用例 ID，与原始用例一致，第一步执行内容不能为空' : '每条自动化用例的原始用例 ID 必须依次填写且互不重复，第一步执行内容不能为空，用例之间不能夹入其他原始用例 ID');
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
+  const prepared = k === 0 && preparation.length > 0;
+  if (prepared) for (const [j, call] of preparation.entries()) {
+    const actual = executionByRow.get(row); const cells = grid(row);
+    if (!actual || actual.assertion || actual.object !== call.object || actual.method !== call.method || canonicalJson(actual.args) !== canonicalJson(call.args) || canonicalJson(actual.keywords) !== canonicalJson(call.keywords) || cells[2] !== String(FORMAT.preparation_statement + j) || cells[1] !== (j === 0 ? FORMAT.case_priority : '') || cells[3] !== FORMAT.preparation_description || cells[7] !== '' || cells[8] !== '') issue('preparation', `/sheets/0/rows/${row - 1}`, '第一条自动化用例开头的上机前调用与运行环境配置声明的不一致');
+    row++;
+  }
   for (const [i, step] of plan.steps.entries()) {
     const actual = executionByRow.get(row); const cells = grid(row);
-    if (!actual || actual.assertion || actual.object !== step.object || actual.method !== step.method || canonicalJson(actual.args) !== canonicalJson(step.args) || canonicalJson(actual.keywords) !== canonicalJson(step.keywords) || cells[2] !== String(statement++) || cells[1] !== (i === 0 ? FORMAT.case_priority : '') || cells[3] !== [i === 0 ? pathCell(recipe.fields.path) : null, step.description].filter((value) => value !== null && value !== undefined).join('\n')||blockMeta(plan)&&(cells[7]!== (step.save_as??'')||cells[8]!== (step.input_register??''))) issue('step', `/sheets/0/rows/${row - 1}`, '执行行逐个回读后与槽位或原文字段不一致');
+    if (!actual || actual.assertion || actual.object !== step.object || actual.method !== step.method || canonicalJson(actual.args) !== canonicalJson(step.args) || canonicalJson(actual.keywords) !== canonicalJson(step.keywords) || cells[2] !== String(statement++) || cells[1] !== (i === 0 && !prepared ? FORMAT.case_priority : '') || cells[3] !== [i === 0 ? pathCell(recipe.fields.path) : null, step.description].filter((value) => value !== null && value !== undefined).join('\n')||blockMeta(plan)&&(cells[7]!== (step.save_as??'')||cells[8]!== (step.input_register??''))) issue('step', `/sheets/0/rows/${row - 1}`, '执行行逐个回读后与槽位或原文字段不一致');
     row++;
     const allowed = allowedCall(profile, step.object, step.method);
     for (const expect of plan.expects.filter((v) => v.after === i + 1)) {
@@ -141,7 +149,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   if (!plan.expects.length || grid(row).some(Boolean)) issue('execution', `/sheets/0/rows/${row - 1}`, '每条自动化用例之后必须留一行空行，步骤或期望数量与自动化用例不一致');
   row++;
   }
-  if (row !== expectedLast || executions.length !== plans.reduce((sum, value) => sum + value.steps.length + value.expects.length, 0)) issue('execution', '/sheets/0', '步骤或期望数量与自动化用例不一致，请核对是否漏写或多写');
+  if (row !== expectedLast || executions.length !== preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length, 0)) issue('execution', '/sheets/0', '步骤或期望数量与自动化用例不一致，请核对是否漏写或多写');
   return problems.length ? { ok: false, problems } : { ok: true, executions, autoids: set.map((value) => value.fields.autoid) };
 }
 function generationFields(value: unknown): GenerationFields | null {
