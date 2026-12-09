@@ -1489,14 +1489,14 @@ test('a delivery made again from the same state does not release a booking the s
 // The generator that checked a compile is the version of the pack it was made with; a pack upgraded since cannot make its delivery again from the same state (issue 381).
 const checkedBy = (plan: ReturnType<typeof planRun>, pack: string) => ({ ...plan, result: { ...(plan.result as Record<string, unknown>), locks: { ...((plan.result as { locks: Record<string, unknown> }).locks), pack } } }) as ReturnType<typeof planRun>;
 
-test('a delivery from a compile that another version of the generator checked says so and names the step that can succeed: a new work folder, and the finished delivery beside it when there is one', async (t) => {
+test('a delivery from a compile that another version of the generator checked says so and names the step that can succeed: a launch again, which compiles from the start under the installed version, and the finished delivery beside it when there is one', async (t) => {
   const older = 'case-compile@3.0.1', installed = GENERATOR.replace('@', ' ');
   const h = await hub(undefined, undefined, {}, { [PLAN1]: checkedBy(plan1, older), [PLAN2]: checkedBy(plan2, older) }); t.after(h.close);
   const folder = await mkdtemp(join(tmpdir(), 'cc-delivery-')), path = await notes(NOTES);
   const said = (stderr: string) => stderr.trimEnd().split('\n');
   const refused = await run(h, path, join(folder, 'delivery-1'));
   assert.equal(refused.code, 65);
-  assert.deepEqual(said(refused.stderr), [`参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 ${installed}，沿用现有状态再做一次不会成功：在新的工作目录里重新编译。`]);
+  assert.deepEqual(said(refused.stderr), [`参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 ${installed}，沿用现有状态再做一次不会成功：再启动 compile-flow，它会按现在的版本从头重新编译。`]);
   await assert.rejects(readdir(join(folder, 'delivery-1')), { code: 'ENOENT' });
 
   // A delivery that was finished before the upgrade is still in the folder: it is named, and a delivery that was not finished is not.
@@ -1506,7 +1506,7 @@ test('a delivery from a compile that another version of the generator checked sa
   const named = await run(h, path, join(folder, 'delivery-3'));
   assert.equal(named.code, 65);
   assert.equal(said(named.stderr).length, 1);
-  assert.ok(said(named.stderr)[0]!.endsWith('在新的工作目录里重新编译；这个工作目录里已有完整的交付 delivery-1，它不受影响，可以直接用。'), named.stderr);
+  assert.ok(said(named.stderr)[0]!.endsWith('再启动 compile-flow，它会按现在的版本从头重新编译；这个工作目录里已有完整的交付 delivery-1，它不受影响，可以直接用。'), named.stderr);
   // One that comes after this one in the numbering is no earlier delivery.
   const after = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   await mkdir(join(after, 'delivery-5'), { recursive: true });

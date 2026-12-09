@@ -68,6 +68,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-11-22',
   reason: '状态文件原子替换：同目录的临时文件刚由本方法写入，rename 只替换目标文件，不能创建链接。',
 }, {
+  file: 'packs/workflow/case-compile/tools/pipeline.ts',
+  operation: 'rename', call: 'rename(name, join(into, name))',
+  snippetSha256: '9a611d82b2605130169484cbe29773e36087e23d87883d6e1a2aa56cf1de3183',
+  reviewer: 'Claude', date: '2026-12-09',
+  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。',
+}, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',
   snippetSha256: 'dc941d04ec92bda8153e6a625b5e427ee2ca266a07e3cca8fb069d3025bda418',

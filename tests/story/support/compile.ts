@@ -426,6 +426,8 @@ export interface Stopped extends ToolRun {
 
 /** What the start tool of the compile printed, and the record it wrote for the rest of the compile. */
 export interface OpenedByTool extends ToolRun {
+  /** The work folder the start tool ran in and wrote its record to. */
+  folder: string;
   record: { estimated_minutes?: number; batches?: Array<{ batch: number; total: number; count: number; cases: string[] }>; [key: string]: unknown } | null;
 }
 
@@ -498,7 +500,11 @@ export interface CompileBed {
    */
   stop(compile: Compile, options?: { at?: StopPoint; as?: TestUser }): Promise<Stopped>;
   /** Starts a compile of these cases the way the compile workflow's first step does (its start tool), on a booking the person holds. */
-  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown }): Promise<OpenedByTool>;
+  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string }): Promise<OpenedByTool>;
+  /** The specification as the manual store serves it from now on (the original text when none is given). */
+  rewriteSpec(body?: string): void;
+  /** One local tool of the compile pack run in a work folder, as the compile workflow runs it there (paths relative to the folder; the member's token on standard input when the tool reads one). */
+  inFolder(folder: string, tool: string, argv: string[], as?: TestUser): Promise<ToolRun>;
   /** Puts the bed back as a test found it: the gateway is normal and nobody holds the bed. */
   tidy(): Promise<void>;
   close(): Promise<void>;
@@ -550,8 +556,8 @@ export function clarificationsOf(delivery: Delivery): Clarification[] | null {
 }
 
 /** One run of a local tool of the compile pack: how it ended and what it printed. */
-async function runTool(argv: string[], stdin: string): Promise<ToolRun> {
-  const running = promisify(execFile)(process.execPath, argv, { encoding: 'utf8' });
+async function runTool(argv: string[], stdin: string, cwd?: string): Promise<ToolRun> {
+  const running = promisify(execFile)(process.execPath, argv, { encoding: 'utf8', ...(cwd === undefined ? {} : { cwd }) });
   running.child.stdin!.end(stdin);
   try {
     const { stdout, stderr } = await running;
@@ -600,11 +606,13 @@ async function buildBed(): Promise<CompileBed> {
   let endpoint: Awaited<ReturnType<typeof startEndpoint>> | undefined;
   const moreEndpoints: Array<Awaited<ReturnType<typeof startEndpoint>>> = [];
   let specStore: StubServer | undefined;
+  /** What the manual store serves now: a test that rewrites the specification changes this, and the stub answers from it. */
+  const specFiles: Record<string, string> = { [SPEC_PAGE.path]: SPEC_PAGE.body };
   try {
     const hub = world.hub;
     const admin = hub.admin;
     await hub.addResource({ system_pack: 'build-site', name: '合成构建站', environment: 'test', origins: { 'build-site': hub.stubs!.buildSite.origin + site.SITE_BASE }, settings: { index_page: 'index.html' } });
-    specStore = await startWebDavStub({ [SPEC_PAGE.path]: SPEC_PAGE.body });
+    specStore = await startWebDavStub(specFiles);
     await hub.addResource({ system_pack: 'manual-store', name: '合成手册库', environment: 'test', origins: { 'manual-store': specStore.origin }, settings: { spec_folders: ['spec'] } });
     for (const active of await hub.hub.registry.activeProducts()) for (const variable of active.product.variables ?? []) await hub.records.variables.setVariable(admin.principal, variable.name, variable.default, '合成编译故事的显式部署设置');
     const synced = await hub.knowledgeSync(product.line, { options: { case_index: false } });
@@ -904,11 +912,15 @@ async function buildBed(): Promise<CompileBed> {
       async openByTool(options) {
         const owner = options.as ?? member;
         const subject = await (await clientOf(owner)).upload(mindmapOf(options.cases), 'synthetic-cases.json');
-        const folder = await mkdtemp(join(staged, 'open-')), out = join(folder, 'open-compile.json'), specFile = join(folder, 'spec.json');
+        const folder = options.folder ?? (await mkdtemp(join(staged, 'open-'))), out = join(folder, 'open-compile.json'), specFile = join(folder, 'spec.json');
         if (options.spec !== undefined) await writeFile(specFile, JSON.stringify(options.spec));
         const ran = await runTool([stagedTool('open-compile.ts'), '--hub', hub.mcpUrl, '--subject', subject, '--product', product.names[0], '--build', site.RELEASED, '--booking', options.booking, '--booking-acquired', 'yes', '--out', out, '--judge', 'model', ...(options.spec === undefined ? [] : ['--spec', specFile])], owner.token + '\n\n\n');
         const written = await readFile(out, 'utf8').catch(() => null);
-        return { ...ran, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
+        return { ...ran, folder, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
+      },
+      rewriteSpec(body) { specFiles[SPEC_PAGE.path] = body ?? SPEC_PAGE.body; },
+      inFolder(folder, tool, argv, as) {
+        return runTool([stagedTool(tool), ...argv.map((word) => (word === '%HUB_URL%' ? hub.mcpUrl : word))], as === undefined ? '' : as.token + '\n', folder);
       },
       async jobs(run, as = member) {
         const reply = await requestHttp(hub.port, '/run-export/' + run + '/jobs', { headers: { authorization: 'Bearer ' + as.token } });

@@ -233,6 +233,12 @@ export async function readCacheMeta(context: KnowledgeContext, manifest: Knowled
   }
 }
 
+/**
+ * Whether a read now gives the original that was kept by this digest. The digest kept is that of the artifact a production or a run read: for a directory
+ * listing the projected content, not the response as received. So the original is the same when any artifact of the read has that digest.
+ */
+export const sameOriginal = (artifacts: ReadonlyArray<{ artifact: { body: { sha256: string } } }>, sha256: string): boolean => artifacts.some((item) => item.artifact.body.sha256 === sha256);
+
 export async function findManifest(
   dataDir: string | null | undefined,
   product: string,

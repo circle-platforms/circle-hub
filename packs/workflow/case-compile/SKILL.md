@@ -25,6 +25,8 @@ workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","s
 
 启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放；什么都没交付就结束时，这次启动自己预订的也释放，回复写明；使用者自己的预订不由它释放。同一个工作目录里再启动一次、给的是另一个预订时，编译开始时用的和这次给的两份都处理，各按是不是编译自己预订的来释放，已经释放过的不再释放；已经交付的上机验证结果不会重做，回复里会写明这次沿用的是哪一份交付。其余可选参数：`autoid`/`scope`/`exclude`、`spec`（见下段）、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
 
+同一个工作目录里再启动，它先问 Hub：目录里那份编译开运行时用的脑图、规格书、手册和命令树、产品包、工作流包，现在有没有更新。有更新，它把那份编译的文件收进 `previous-compile-<n>`（交付目录不动），这一次从头重新编译；没有更新就接着做。使用者要求重新编译时照常启动，不用挪文件，也不用换目录。
+
 脑图写了需求号时，启动前找这个需求的规格书：用 `source-read` 读 `manual:spec-list:configured`，按文件名挑候选，读出 `manual:file:<路径>`，表头写的需求号和脑图里的相同才用。在工作目录写 `spec.json`：`[{"file":"manual:file:<路径>","requirement":"<需求号>","spec_quote":"<规格书里含这个需求号的一行原文>","subject_quote":"<脑图里含这个需求号的一段原文>"}]`（最多 3 份），启动时给 `spec: "spec.json"`；开运行工具逐字核对两段原文后，把规格书绑定给用例重组。找不到就不给。
 
 执行器规则、运行环境配置和设备清单由预订决定：通常省略 `contract`、`inventory` 和 `profile`；给出时，开运行工具会逐项核对测试环境声明的名字和本次绑定的修订。返工、重新开启和交付用的上机验证使用首次开编译时冻结的名字和摘要；同名规则或配置重新发布后，按原修订继续。收到文档不符或登记不全的答复时，按答复中的文档名或管理员操作处理，原样告诉使用者，不换参数重试。

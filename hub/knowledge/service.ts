@@ -10,7 +10,7 @@ import {requestKnowledgeFact} from './requests.ts';
 import type { JevClient } from '../jev/api.ts';
 import type { CacheRestoreResult, EnsureVersionResult, EnsureVersionSearched, EntryDiff, ManualState, ExternalRead, ExternalReaderPort, KnowledgeRunReadPort, KnowledgePackReadPort, KnowledgePort, NodesPage, NodesQuery, PacksPort, ProductHandle, ReadRoot, ReadRootQuery, RootDiff, RootInfo } from '../ports.ts';
 import { knowledgeSeed } from './seed.ts';
-import { findManifest, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, roleForSource, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
+import { findManifest, sameOriginal, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, roleForSource, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
 import type { KnownBuild } from '../../contracts/src/product.ts';
 import type { RootSource } from '../../contracts/src/knowledge.ts';
 import type { EntryKind } from '../../contracts/generated/vocabulary.ts';
@@ -501,9 +501,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
             continue;
           }
           searched.push({ kind: orig.system, location: orig.external_id, outcome: 'searched' });
-          // The digest kept is that of the artifact the production read: for a directory listing the projected content, not the
-          // response as received. The original is the same when the read now gives an artifact with that digest.
-          if (res.artifacts.length > 0 && !res.artifacts.some((item) => item.artifact.body.sha256 === orig.sha256)) {
+          if (res.artifacts.length > 0 && !sameOriginal(res.artifacts, orig.sha256)) {
             changedExternals.add(orig.external_id);
             freshReads.set(orig.external_id, res);
             changedUris.push(orig.uri);

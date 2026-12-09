@@ -41,6 +41,8 @@ export interface Options {
   openNotes?: () => string[];
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
   refuse?: (attempt: number) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
+  /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */
+  inputs?: (asked: number) => { changed?: string[]; unknown?: string[]; fails?: string } | undefined;
 }
 
 export async function makeWorld(options: Options = {}) {
@@ -126,6 +128,12 @@ export async function makeWorld(options: Options = {}) {
       const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l === '%PLUMB_API_KEY%' ? SECRETS[1]! : l === '%JEV_API_KEY%' ? SECRETS[2]! : l)) : piped ? SECRETS.filter((_, index) => first!.includes('%' + ['HUB_TOKEN', 'PLUMB_API_KEY', 'JEV_API_KEY'][index] + '%')) : [];
       const overridden = await options.intercept?.(tool, argv, tally(tool + ' ' + (tool === 'pipeline.ts' ? argv[0] : '')));
       if (overridden) return overridden;
+      if (tool === 'pipeline.ts' && argv[0] === 'inputs') {
+        const said = options.inputs?.(tally('inputs asked')) ?? {};
+        if (said.fails !== undefined) return { code: SYSEXITS.EX_UNAVAILABLE, output: said.fails };
+        const rows = (list: string[] | undefined) => (list ?? []).map((what) => ({ run: planRunOf(opens), what }));
+        return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown) }) };
+      }
       if (tool === 'pipeline.ts') {
         const pause = argv.indexOf('--pause');
         if (pause >= 0) { pauses.push(Number(argv[pause + 1])); now += Number(argv[pause + 1]) * 1000; argv.splice(pause, 2); }
@@ -255,7 +263,7 @@ export async function makeWorld(options: Options = {}) {
     await new Promise((done) => setTimeout(done, 1));
     if (!(options.ends?.(label, start) ?? true)) { working--; return null; }
     if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
-    if (kind === '重组') await writeFile(join('records', k + '.json'), '{}');
+    if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', k + '.json'), '{}'); }
     else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', k + '.json'), JSON.stringify(planOf(k, 'written'))); }
     working--; return 'done';
   };

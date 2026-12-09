@@ -29,6 +29,8 @@ import { submitResult, type SubmitAnswer } from './submit.ts';
 import { packContext } from './pack-context.ts';
 import { exportLateOf } from './late-inputs.ts';
 import { exportHistoryOf, mayExport } from './run-history.ts';
+import { inputsNowOf } from './inputs-now.ts';
+import { randomBytes } from 'node:crypto';
 import { checkContextOf } from './evaluate.ts';
 import { wellFormed } from './util.ts';
 
@@ -208,6 +210,13 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
         const visible = (await successorsOf(current.deps.records.store, run)).map((stored) => stored.body).filter((r) => mayExport(user, r));
         return { run, successors: visible.map((r) => ({ run: r.run, pack: r.pack, started_at: r.started_at, predecessor: r.predecessor ?? null, parameters: r.parameters, sources: (r.sources ?? []).map((source) => ({ slot: source.slot ?? null, reference: source.reference })) })) };
       }));
+    },
+    exportInputs(user, run) {
+      return withDocuments(ctx, undefined, async current => {
+        const stored = await runById(current.deps.records.store, run);
+        if (stored === null || !mayExport(user, stored.body) || !await runReadableBy(current, user, stored.body)) return null;
+        return inputsNowOf(current, user, stored, randomBytes(16).toString('hex'));
+      }, user);
     },
     getRunSummary(user,run){return withQueryReads(ctx,current=>getRunSummary(current,user,run));},
     runHeader(user,run){return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>runHeader(current,user,run)));},

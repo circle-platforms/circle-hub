@@ -60,7 +60,7 @@ test('a child process passes only as an exact reviewed call site, and an unrevie
   assert.ok(audit(`import {exec} from 'node:child_process'; run(exec);`, [review]).issues.length > 0);
 });
 test('the original Jev atomic file replacement review retains its dated reason', () => {
-  assert.equal(REVIEWED_SKILL_CALLS.length,10);const reviewed=REVIEWED_SKILL_CALLS.find(row=>row.file==='packs/workflow/knowledge-contribution/tools/jev/lib/local.ts');assert.ok(reviewed);
+  assert.equal(REVIEWED_SKILL_CALLS.length,11);const reviewed=REVIEWED_SKILL_CALLS.find(row=>row.file==='packs/workflow/knowledge-contribution/tools/jev/lib/local.ts');assert.ok(reviewed);
   assert.equal(reviewed.file,'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts');assert.equal(reviewed.operation,'rename');assert.equal(reviewed.call,'rename(temp,file)');assert.equal(reviewed.reviewer,'集成者');assert.match(reviewed.date,/^\d{4}-\d{2}-\d{2}$/);assert.match(reviewed.reason,/普通文件.*目录/);assert.match(reviewed.snippetSha256,/^[a-f0-9]{64}$/);
 });
 test('the stale-owner recovery review pins its actual function without approving changed paths or extra calls', () => {

@@ -26,6 +26,10 @@
       "%JEV_API_KEY%"
     ],
     "position": [],
+    "set-aside": [],
+    "inputs": [
+      "%HUB_TOKEN%"
+    ],
     "note": [],
     "checkpoint": [],
     "stop": [

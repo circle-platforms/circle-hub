@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
@@ -19,7 +19,7 @@ import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDe
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
-import { bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
+import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
@@ -27,7 +27,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { position, roundDirectories } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, roundDirectories } from '../functions/round-position.ts';
 import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -1071,6 +1071,55 @@ export async function collect(state: PipelineState, out: string): Promise<{ copi
   return { copied, stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ autoid: c.autoid, reason: c.stopped ?? '' })), not_done: [], ...(reviewed.length ? { reviewed } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
+/**
+ * Sets the compile of this work folder aside: its open record, its state with the checkpoint, its two downloaded runs and the directories of its pipeline and of its rounds move
+ * into the next previous-compile-<n>. Nothing is deleted and nothing the compile did not write is moved, so the folder holds what it held before the compile was opened, and the
+ * deliveries made in it; the next launch opens a compile as in a folder that never held one.
+ */
+export async function setAside(input: { state: string; open: string; recomposeDir: string; planDir: string }): Promise<{ schema: 'compile-set-aside@1'; into: string | null; moved: string[] }> {
+  const state = await readJson(input.state).catch(() => null);
+  const records = isRecord(state) && typeof state.records_dir === 'string' && state.records_dir ? state.records_dir : 'records';
+  const rounds = (await readdir('.')).filter((name) => ROUND_PREFIXES.some((prefix) => name.startsWith(prefix) && /^[1-9][0-9]*(-b[1-9][0-9]*)?$/.test(name.slice(prefix.length))));
+  const named = [input.open, input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
+  if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
+  const present = [...new Set(named)].filter((name) => existsSync(name));
+  if (!present.length) return { schema: 'compile-set-aside@1', into: null, moved: [] };
+  let n = 1;
+  while (existsSync(`${SET_ASIDE_PREFIX}${n}`)) n++;
+  const into = `${SET_ASIDE_PREFIX}${n}`;
+  for (const name of present) { await mkdir(dirname(join(into, name)), { recursive: true }); await rename(name, join(into, name)); }
+  return { schema: 'compile-set-aside@1', into, moved: present };
+}
+
+/** The slots that hold the documents of the bed: a compile keeps the revisions it was opened with, so these are not asked about. */
+const KEPT_REVISIONS = new Set(['contract', 'inventory', 'profile']);
+export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }> }
+/**
+ * Whether the runs of this folder's compile would seal the same inputs if they were opened now (decision 232). The Hub answers for each run
+ * (/run-export/<run>/inputs); what counts for a compile is decided here: its workflow pack, its knowledge (one that is being read again has
+ * changed originals), and every source but the bed's documents. What the Hub cannot tell, or a Hub that has no such answer, is unknown, not changed.
+ */
+export async function compileInputs(input: { statePath: string; openPath: string; hub: string; token: string }, retry?: RetryControl): Promise<CompileInputs> {
+  const open = await readJson(input.openPath).catch(() => null), state = await readJson(input.statePath).catch(() => null);
+  const runs = [...new Set([isRecord(open) ? open.recompose_run : null, isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null].filter((run): run is string => typeof run === 'string' && RUN_ID.test(run)))];
+  const origin = parseHubOrigin(input.hub), out: CompileInputs = { schema: 'compile-inputs@1', changed: [], unknown: [] };
+  for (const run of runs) {
+    let answer: unknown;
+    try { answer = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/inputs`, input.token, retry))); }
+    catch (error) { out.unknown.push({ run, what: 'hub', reason: (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200) }); continue; }
+    if (!isRecord(answer) || answer.schema !== 'run-inputs@1' || answer.run !== run) { out.unknown.push({ run, what: 'hub', reason: 'Hub 的答复不是这个运行的 run-inputs@1' }); continue; }
+    const tell = (what: string, row: unknown): void => {
+      if (!isRecord(row)) return;
+      if (row.changed === true || row.pending === true) out.changed.push({ run, what });
+      else if (row.changed !== false) out.unknown.push({ run, what, ...(typeof row.reason === 'string' ? { reason: row.reason.slice(0, 200) } : {}) });
+    };
+    tell('pack', answer.pack); tell('knowledge', answer.knowledge);
+    for (const source of Array.isArray(answer.sources) ? answer.sources : []) if (isRecord(source) && typeof source.slot === 'string' && !KEPT_REVISIONS.has(source.slot)) tell(`source:${source.slot}`, source);
+  }
+  return out;
+}
+
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
   if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次上机验证是这条用例的第几轮');
@@ -1145,7 +1194,7 @@ async function readClosing(input: ClosingInput): Promise<Closing> {
   const state = existsSync(input.statePath) ? ((await readJson(input.statePath)) as PipelineState) : null;
   const openFile = input.openPath ?? state?.open ?? 'open-compile.json';
   const openRecord = existsSync(openFile) ? await readJson(openFile).catch(() => null) : null;
-  const cpPath = join(dirname(input.statePath), 'compile-checkpoint.json');
+  const cpPath = join(dirname(input.statePath), CHECKPOINT_FILE);
   const existingCp = existsSync(cpPath) ? await readJson(cpPath).catch(() => null) : null;
   return { origin, state, openRecord, existingCp };
 }
@@ -1381,6 +1430,18 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(JSON.stringify(await position({ state: a.state, open: a.open, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run' })) + '\n');
       return SYSEXITS.EX_OK;
     }
+    if (command === 'set-aside') {
+      const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false }, 'pipeline.ts set-aside --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>]') as Record<string, string>;
+      process.stdout.write(JSON.stringify(await setAside({ state: a.state, open: a.open, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run' })) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    if (command === 'inputs') {
+      const a = parseCliOptions(rest, { state: true, open: true, hub: true }, 'pipeline.ts inputs --state <文件> --open <open-compile 文件> --hub <MCP地址>') as Record<string, string>;
+      const [token] = await readStdin();
+      if (!token) throw new ExitFailure('permission_denied', '标准输入第一行必须传 %HUB_TOKEN%', '从标准输入传入展开后的 %HUB_TOKEN% 后重试', { exitCode: SYSEXITS.EX_CONFIG });
+      process.stdout.write(JSON.stringify(await compileInputs({ statePath: a.state, openPath: a.open, hub: a.hub, token })) + '\n');
+      return SYSEXITS.EX_OK;
+    }
     if (command === 'note') {
       const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, round: true, result: true, returns: false }, NOTE_USAGE) as Record<string, string>;
       if (!/^[1-9][0-9]{0,2}$/.test(a.round)) throw new ExitFailure('invalid_parameters', '--round 要写大于等于 1 的整数', `请按 ${NOTE_USAGE} 重试`, { exitCode: SYSEXITS.EX_USAGE });
@@ -1392,7 +1453,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const a = parseCliOptions(rest, { state: true, result: true }, 'pipeline.ts checkpoint --state <文件> --result <base64>') as Record<string, string>;
       const checkpoint = decodeJson(a.result, '检查点状态');
       if (!isRecord(checkpoint) || checkpoint.schema !== 'compile-checkpoint@1') throw new ExitFailure('invalid_parameters', '--result 不是 compile-checkpoint@1 检查点 JSON', '使用有效的 compile-checkpoint@1 检查点重试', { exitCode: SYSEXITS.EX_DATAERR });
-      const target = join(dirname(a.state), 'compile-checkpoint.json');
+      const target = join(dirname(a.state), CHECKPOINT_FILE);
       // The flow keeps the checkpoint it read and writes it whole; the bookings a closing tool recorded as released since are not in it and are not lost by it.
       const recorded = await readJson(target).catch(() => null);
       const released = unionReleased(isRecord(recorded) ? recorded.released_bookings : undefined, checkpoint.released_bookings);
@@ -1418,7 +1479,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(JSON.stringify(out) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、note、checkpoint、stop', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、inputs、set-aside、note、checkpoint、stop', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');
