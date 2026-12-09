@@ -74,13 +74,13 @@ test('with knowledge spaces, as the real assembly always has, the product source
     const ctx = context(deps, true); ctx.url = new URL(`http://127.0.0.1/console/knowledge?scope=${scope}`);
     const body = String((await knowledgePage(ctx)).body);
     assert.doesNotMatch(body, /id="(?:live-)?product-sources"|知识入库待处理/, scope);
-    assert.ok(body.includes(`<a href="/console/knowledge/products?scope=${scope}">产品知识来源</a>`), scope);
+    assert.ok(body.includes(`<a class="ch-tabs-tab" href="/console/knowledge/products?scope=${scope}">产品知识来源</a>`), scope);
   }
   const ctx = context(deps, true); ctx.url = new URL('http://127.0.0.1/console/knowledge/products?scope=all');
   const body = String((await productSourcesPage(ctx)).body);
   assert.match(body, /id="live-product-sources"/); assert.match(body, /知识入库待处理/); assert.ok(body.includes(todo.missing));
-  const tabs = /<nav class="ch-seg" aria-label="知识库内容">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-  assert.deepEqual([...tabs.matchAll(/<a href="[^"]+"( aria-current="page")?>([^<]+)<\/a>/g)].map((match) => [match[2], !!match[1]]), [['知识', false], ['记忆', false], ['原文', false], ['产品知识来源', true], ['成员建的知识库', false]], 'the administrator has a fifth tab, the bases members built; a member has the four (space-layout.test.ts)');
+  const tabs = /<nav class="ch-tabs" aria-label="知识库内容">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
+  assert.deepEqual([...tabs.matchAll(/<a class="ch-tabs-tab" href="[^"]+"( aria-current="page")?>([^<]+)<\/a>/g)].map((match) => [match[2], !!match[1]]), [['知识', false], ['记忆', false], ['原文', false], ['产品知识来源', true], ['成员建的知识库', false]], 'the administrator has a fifth tab, the bases members built; a member has the four (space-layout.test.ts)');
   assert.doesNotMatch(body, /<aside class="ch-inspector"/);
 });
 

@@ -66,7 +66,7 @@ function taskTabs(current: 'tasks' | 'runs' | 'requests', pack: string | undefin
     { href: href(runsPath(), { pack, view: 'runs' }), label: '全部运行', current: current === 'runs' },
     // The number of kinds alone would stand for the people who have to act: when requests were merged the tab says both numbers.
     requests !== undefined && requests.rows > requests.kinds
-      ? { href: href(runsPath(), { view: 'requests' }), label: html`${waiting} <span class="ch-count">${requestsText(requests.kinds, requests.rows)}</span>`, current: current === 'requests' }
+      ? { href: href(runsPath(), { view: 'requests' }), label: waiting, count: requestsText(requests.kinds, requests.rows), current: current === 'requests' }
       : { href: href(runsPath(), { view: 'requests' }), label: waiting, count: requests?.kinds, current: current === 'requests' },
   ]);
 }

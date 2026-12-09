@@ -130,7 +130,7 @@ test('a call log that cannot be read leaves every count unknown, once, and the l
 
 /** The tabs of a page as a reader meets them: where each leads, whether it is the one shown, and what it says. */
 const tabsOf = (body: string): Array<[string, boolean, string]> =>
-  [...(/<nav class="ch-seg" aria-label="连接内容" data-connection-tabs>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '').matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]+)/g)].map((match) => [match[1], !!match[2], match[3].trim()]);
+  [...(/<nav class="ch-tabs" aria-label="连接内容" data-connection-tabs>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '').matchAll(/<a class="ch-tabs-tab" href="([^"]+)"( aria-current="page")?>([^<]+)/g)].map((match) => [match[1], !!match[2], match[3].trim()]);
 
 test('the page of the components draws the tabs of the connections with 组件 the one shown, whether or not the Hub hosts a component', async () => {
   const page = async (deps: object): Promise<string> => {
@@ -149,7 +149,7 @@ test('the page of the components draws the tabs of the connections with 组件 t
   ];
   const hosting = await page({ components: [component('one-a')], componentAttempts: [attempt(1, 'one-a', true)] });
   assert.deepEqual(tabsOf(hosting), strip(true), 'the way to each of the lists of the connections, from the page of the components');
-  assert.match(hosting, /<a href="\/console\/components" aria-current="page">组件 <span class="ch-count">1<\/span><\/a><\/nav>/, 'it says how many there are, as the strip of the connections does');
-  assert.match(hosting, /<a href="\/console\/connections\?tab=clients">客户端<\/a>/, 'the other tabs carry no number: the page did not read their lists');
+  assert.match(hosting, /<a class="ch-tabs-tab" href="\/console\/components" aria-current="page">组件 <span class="ch-tabs-count">1<\/span><\/a><\/div><\/nav>/, 'it says how many there are, as the strip of the connections does');
+  assert.match(hosting, /<a class="ch-tabs-tab" href="\/console\/connections\?tab=clients">客户端<\/a>/, 'the other tabs carry no number: the page did not read their lists');
   assert.deepEqual(tabsOf(await page({})), strip(true), 'also where the Hub hosts none');
 });

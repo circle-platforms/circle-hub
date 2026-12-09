@@ -200,8 +200,8 @@ test('the figure of waiting requests says how many kinds and how many requests w
   const merged = hub([0, 1, 2].map(() => ({ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
   const row = rowOf((await merged.tasks()).body);
   assert.match(row, /1 项，共 3 条请求等待回应中/, 'the task owes three requests of one kind');
-  assert.match((await merged.tasks()).body, /等待回应中的请求 <span class="ch-count">1 项，共 3 条<\/span>/, 'the tab says both');
-  assert.match((await merged.tasks('?view=requests')).body, /等待回应中的请求 <span class="ch-count">1 项，共 3 条<\/span>/, 'and so does the tab when it is the one shown');
+  assert.match((await merged.tasks()).body, /等待回应中的请求 <span class="ch-tabs-count">1 项，共 3 条<\/span>/, 'the tab says both');
+  assert.match((await merged.tasks('?view=requests')).body, /等待回应中的请求 <span class="ch-tabs-count">1 项，共 3 条<\/span>/, 'and so does the tab when it is the one shown');
   const overview = await merged.overview();
   assert.equal(tile(overview, '等待回应中的请求'), '1');
   assert.match(overview, /等待回应中的请求[\s\S]*?共 3 条，内容相同的合并计/, 'the tile says both');
@@ -211,14 +211,14 @@ test('the figure of waiting requests says how many kinds and how many requests w
   const ten = hub(Array.from({ length: 10 }, (_, n) => ({ items: [`item-${n}`], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
   const list = (await ten.tasks()).body;
   assert.match(list, /10 个任务/);
-  assert.match(list, /等待回应中的请求 <span class="ch-count">1 项，共 10 条<\/span>/, 'a figure of one would hide ten people who have to act');
+  assert.match(list, /等待回应中的请求 <span class="ch-tabs-count">1 项，共 10 条<\/span>/, 'a figure of one would hide ten people who have to act');
   assert.equal((list.match(/1 项请求等待回应中/g) ?? []).length, 10, 'each task owes one request');
   assert.doesNotMatch(list, /共 10 条请求等待回应中/);
   assert.match(await ten.overview(), /等待回应中的请求[\s\S]*?共 10 条，内容相同的合并计/);
   // Nothing merged: the figure is the one number it was.
   const plain = hub([{ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成甲', '合成乙'] }]);
   const page = (await plain.tasks()).body;
-  assert.match(page, /等待回应中的请求 <span class="ch-count">2<\/span>/);
+  assert.match(page, /等待回应中的请求 <span class="ch-tabs-count">2<\/span>/);
   assert.match(page, /2 项请求等待回应中/);
   assert.doesNotMatch(page, /共 \d+ 条/);
   // The runs of one task say it for each run.

@@ -43,8 +43,8 @@ test('the memory panel derives directories from memory permissions without query
 });
 test('the tab of the bases members built belongs to the administrator: shown to him, marked on its own page, never to a member',()=>{
  const tabs=(admin:boolean,path:string)=>String(knowledgeTabs({admin,principal:{id:'reader'},url:new URL('http://127.0.0.1'+path)} as unknown as PageContext));
- assert.match(tabs(true,'/console/knowledge'),/<a href="\/console\/knowledge\/flows">成员建的知识库<\/a>/);
- assert.match(tabs(true,FLOWS_PATH),/<a href="\/console\/knowledge\/flows" aria-current="page">成员建的知识库<\/a>/);
+ assert.match(tabs(true,'/console/knowledge'),/<a class="ch-tabs-tab" href="\/console\/knowledge\/flows">成员建的知识库<\/a>/);
+ assert.match(tabs(true,FLOWS_PATH),/<a class="ch-tabs-tab" href="\/console\/knowledge\/flows" aria-current="page">成员建的知识库<\/a>/);
  assert.doesNotMatch(tabs(true,FLOWS_PATH),/view=[a-z]+" aria-current="page"|aria-current="page">知识</,'on its own page none of the three views is current');
  assert.doesNotMatch(tabs(true,'/console/knowledge'),/flows" aria-current/);
  assert.doesNotMatch(tabs(false,'/console/knowledge'),/成员建的知识库|knowledge\/flows/);

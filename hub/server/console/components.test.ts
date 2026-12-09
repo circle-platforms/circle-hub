@@ -47,7 +47,7 @@ test('segments marks the current tab and formats counts', () => {
     { href: '/console/runs', label: '任务', count: 1200, current: true },
     { href: '/console/runs?view=requests', label: '请求', count: 3 },
   ], 'data-task-tabs').text;
-  assert.match(text, /class="ch-seg"/);
+  assert.match(text, /class="ch-tabs"/);
   assert.match(text, /data-task-tabs/);
   assert.match(text, /aria-current="page"/);
   assert.match(text, /1,200/);

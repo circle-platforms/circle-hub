@@ -92,7 +92,6 @@ const SHELL_CSS = `
 /* The first cell of a list of things names the thing: it reads as text and the whole row is the link. */
 .ch-card-body[data-flush] .ch-table td:first-child>a{color:var(--text-primary);text-decoration:none}
 .ch-card-body[data-flush] .ch-table td:first-child>a:hover{text-decoration:underline}
-.ch-seg a .ch-count{margin-left:var(--space-2)}
 .ch-toolbar [data-filters] label{display:inline-flex;flex-direction:row;align-items:center;gap:var(--space-2)}
 .ch-card-body[data-flush] .ch-table th:first-child,.ch-card-body[data-flush] .ch-table td:first-child{padding-left:var(--space-5)}
 .ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
@@ -159,8 +158,6 @@ const SHELL_CSS = `
 .ch-page-toc a{display:inline-flex;align-items:center;min-height:32px;color:var(--text-secondary);font:400 13px/20px var(--font-sans);text-decoration:underline;text-underline-offset:5px;overflow-wrap:anywhere}
 .ch-page-toc a[aria-current="location"]{color:var(--text-primary);font-weight:600;text-decoration-thickness:2px}
 .ch-pane:has([data-page-toc]) [id]{scroll-margin-top:160px}
-.ch-seg a { display: inline-flex; align-items: center; min-height: 28px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font: 500 12px/1 var(--font-sans); color: var(--text-secondary); white-space: nowrap; }
-.ch-seg a[aria-current] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-row-title { overflow-wrap: anywhere; }
 .ch-inspector [data-area-content] .ch-section + .ch-section { margin-top: var(--space-5); }
@@ -307,14 +304,10 @@ const AUDIT_CSS = `
 .ch-skip { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 1000; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-link); font: 500 13px/20px var(--font-sans); outline: 2px solid var(--focus-ring); outline-offset: 2px; transform: translateY(-300%); }
 .ch-skip:focus { transform: none; }
 #console-main:focus { outline: none; }
-/* tabs, "tabs that do not fit": a row of page tabs stays one row and scrolls in its own box instead of widening the page
-   (a task's six tabs are 405px wide on a 390px screen). */
-main nav.ch-seg { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
-main nav.ch-seg a { flex: none; }
 /* color, forced colors: a ring drawn with box-shadow or a border colour is removed there, so the field gets an outline. */
 @media (forced-colors: active) {
   .ch-input:focus-within, .ch-composer:focus-within { outline: 2px solid Highlight; outline-offset: 1px; }
-  .ch-seg a[aria-current], .ch-seg button[aria-checked="true"], .ch-nav-item[aria-current] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .ch-seg button[aria-checked="true"], .ch-nav-item[aria-current] { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 /* A value with no place to break (a digest, a run id, a reference) wraps inside its cell instead of widening the page:
    a 64-character digest in a task's 技术信息 made the page 198px wider than a 390px screen. */

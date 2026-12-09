@@ -175,7 +175,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     });
     state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
   }
-  const periods = segments('时间范围', PERIODS.map((n) => ({ href: `/console/overview?days=${n}`, label: `${n} 天`, current: n === days })));
+  const periods = segments('时间范围', PERIODS.map((n) => ({ href: `/console/overview?days=${n}`, label: `${n} 天`, current: n === days })), undefined, 'sm');
   // One row a task, by the run it speaks by. First what waits for someone (a request or an undecided requirement), then
   // what is not finished, then the rest; newest first within each.
   const owes=(work:Work)=>owed.get(work)!;

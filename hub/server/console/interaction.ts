@@ -80,7 +80,7 @@ export const INTERACTION_SCRIPT = `(() => {
  const initialize = () => {
   controlTips();focusOriginal();updateBulk(document);syncDialog();scheduleContents();localMinutes();
   // A row of page tabs that does not fit scrolls in its own box: bring the current tab into it, without moving the page.
-  for (const current of document.querySelectorAll('main nav.ch-seg a[aria-current]')) { const row = current.parentElement; if (row.scrollWidth > row.clientWidth) row.scrollLeft += current.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - current.offsetWidth) / 2; }
+  for (const current of document.querySelectorAll('main nav.ch-tabs a[aria-current]')) { const row = current.parentElement; if (row.scrollWidth > row.clientWidth) row.scrollLeft += current.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - current.offsetWidth) / 2; }
   document.dispatchEvent(new Event('circle-hub:render'));
   for (const toast of document.querySelectorAll('[data-toast-success]')) {
    if (successful.has(toast)) continue;successful.add(toast);
@@ -141,7 +141,7 @@ export const INTERACTION_SCRIPT = `(() => {
     if (target?.matches('.ch-dialog')) { dialogParents.set(target.id,location.hash !== url.hash ? location.hash : '');dialogOpeners.set(target.id,link);dialogOpener = link; }
     return;
    }
-   if (link.matches('.ch-chip,.ch-seg a,[data-enhance]') || link.closest('[data-row-href]')) { event.preventDefault();void navigate(url); }
+   if (link.matches('.ch-chip,.ch-tabs-tab,[data-enhance]') || link.closest('[data-row-href]')) { event.preventDefault();void navigate(url); }
    return;
   }
   if (event.target.closest('button,input,select,textarea,label,summary') || window.getSelection()?.toString()) return;
