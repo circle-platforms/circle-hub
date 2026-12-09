@@ -819,7 +819,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assertMatchesWorkflowCommands(world.commands);
 });
 
-test('what the Hub cannot tell is not taken for changed, a compile that waits for the devices is not asked about, and a launch that names another mind map than the folder\'s compile compiles that one', async () => {
+test('what the Hub cannot tell is not taken for changed, a compile that waits for the devices is not asked about, and a launch that names another mind map or another build than the folder\'s compile compiles what it names', async () => {
   // The Hub answers that it cannot tell, or the question fails: the launch goes on with the folder's compile and says so.
   for (const answer of [{ unknown: ['knowledge'] }, { fails: '暂时不可用：合成：连不上 Hub。' }]) {
     const world = await makeWorld({ inputs: () => answer });
@@ -848,6 +848,20 @@ test('what the Hub cannot tell is not taken for changed, a compile that waits fo
   assert.ok(other.logs.includes('这个目录里上一次编译用的资料已经更新（脑图）：它的文件已收进 previous-compile-1，这次从头重新编译'));
   assert.equal(word(other.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--subject'), 'agile:mindmap:900002');
   assert.ok(existsSync('delivery-1') && existsSync(join('previous-compile-1', 'open-compile.json')), 'the delivery of the first compile stays where it was made');
+
+  // Another build (2026-12-09: a compile opened on the build a five-day-old device observation gave, and a launch that then named the build of the member's devices):
+  // the folder's compile is set aside and the build named is opened. The same build written with underscores, or in another case, is the same build.
+  const build = await makeWorld({});
+  assert.equal((await build.run(startArgs())).status, 'done');
+  mark = build.commands.length;
+  assert.equal((await build.run(startArgs({ build: 'fixture.build.a' }))).status, 'done');
+  assert.deepEqual(shape(build.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts'], 'one build under two spellings goes on');
+  mark = build.commands.length;
+  assert.equal((await build.run(startArgs({ build: 'Fixture_Build_B' }))).status, 'done');
+  assert.deepEqual(shape(build.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.ok(build.logs.includes('这个目录里上一次编译用的资料已经更新（构建）：它的文件已收进 previous-compile-1，这次从头重新编译'));
+  assert.equal(word(build.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--build'), 'Fixture_Build_B');
+  assert.equal(readJson('open-compile.json').build, 'Fixture_Build_B');
 });
 
 // What the member approves when the workflow starts (meta.commands and meta.tools of Circle 1.19.0): the commands the script runs and those its subagents run, and the file tools the
