@@ -1,5 +1,5 @@
 // Chart geometry and its accessible table are derived together from the caller's observed values.
-import {html,table,type Html} from './html.ts';
+import {emptyBlock,html,table,type Html} from './html.ts';
 import {count} from './numbers.ts';
 import {tooltip} from './presentation.ts';
 
@@ -26,7 +26,7 @@ const legend=(series:readonly Series[],line=false)=>series.length<2?'':html`<div
 /** Values never come from client calculations; hover targets point to server-rendered readouts and table rows. */
 export function chart(title:string,points:readonly Point[],series:readonly Series[],mode:'bar'|'line'='bar',note?:string,axisLabel='日期'):Html{
  if(points.some(point=>point.values.length!==series.length))throw new RangeError('Chart series and values differ');
- if(!points.length||!series.length)return html`<div class="ch-empty"><p class="ch-empty-title">没有可绘制的记录</p></div>`;
+ if(!points.length||!series.length)return emptyBlock('没有可绘制的记录');
  const max=scale(points.map(point=>mode==='bar'?point.values.reduce((sum,value)=>sum+finite(value),0):Math.max(0,...point.values)));
  const right=mode==='line'?110:R,pw=W-L-right,ph=H-T-B,band=pw/points.length,bw=Math.min(24,Math.max(2,band-2)),step=points.length===1?0:pw/(points.length-1);
  const X=(i:number)=>mode==='bar'?L+(i+.5)*band:L+i*step,Y=(v:number)=>T+ph-finite(v)/max*ph;
@@ -106,7 +106,7 @@ function gaps(series:readonly CurveSeries[],points:number):[number,number][]{
 /** A line that may break, with the same read-outs and table as chart(); `chart` refuses a value that is not a number. */
 export function curve(input:Curve):Html{
  const fallbackTable=input.table?html`<details class="ch-tableview"><summary>以表格查看</summary>${table(input.table.head,input.table.rows as unknown[][])}</details>`:'';
- if(!input.series.some(line=>line.values.some(value=>value!==null))&&!input.points?.length)return html`<figure class="ch-figure"><h3 class="ch-figure-title">${input.note?tooltip(input.title,input.note):input.title}</h3>${legend(input.series,true)}<div class="ch-empty"><p class="ch-empty-title">此时段暂无可用样本</p><p>观测值未知，不能据此判断为零或健康。</p></div>${input.marks?.length?html`<ul>${input.marks.filter(mark=>mark.label).map(mark=>html`<li>${mark.label} · ${input.labels[mark.index]}</li>`)}</ul>`:''}${fallbackTable}</figure>`;
+ if(!input.series.some(line=>line.values.some(value=>value!==null))&&!input.points?.length)return html`<figure class="ch-figure"><h3 class="ch-figure-title">${input.note?tooltip(input.title,input.note):input.title}</h3>${legend(input.series,true)}${emptyBlock({title:'此时段暂无可用样本',text:'观测值未知，不能据此判断为零或健康。'})}${input.marks?.length?html`<ul>${input.marks.filter(mark=>mark.label).map(mark=>html`<li>${mark.label} · ${input.labels[mark.index]}</li>`)}</ul>`:''}${fallbackTable}</figure>`;
  const pw=CW-CL-CR,ph=CH-CT-CB,n=input.labels.length,every=input.hoverEvery??1;
  const X=(i:number)=>CL+(n<=1?0:i/(n-1)*pw),Y=(v:number)=>CT+ph-Math.min(v,input.max)/input.max*ph;
  const f=(value:number)=>value.toFixed(1);
@@ -138,7 +138,7 @@ export function curve(input:Curve):Html{
 export interface Span {label:string;detail?:string;start:number;end:number;point?:boolean;url?:string}
 /** One temporal series: colour denotes the area's elapsed spans, never a mix of activity and result colours. */
 export function timeline(title:string,spans:readonly Span[],note?:string):Html{
- if(!spans.length)return html`<div class="ch-empty"><p class="ch-empty-title">没有可展示的执行记录</p></div>`;
+ if(!spans.length)return emptyBlock('没有可展示的执行记录');
  const start=Math.min(...spans.map(s=>s.start)),end=Math.max(start+1,...spans.map(s=>s.end)),width=680,left=180,right=30,top=28,row=30,height=top+row*spans.length+28;
  const X=(time:number)=>left+(time-start)/(end-start)*(width-left-right);
  const trim=(s:string)=>[...s].length>14?[...s].slice(0,14).join('')+'…':s;

@@ -12,6 +12,7 @@ import {CONSOLE_CSS,CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import { count } from './numbers.ts';
 import { raw, toHtml, type Child } from 'circle-design/markup';
 import { table as designTable, nameTables as designNameTables } from 'circle-design/components/data-table';
+import { emptyState } from 'circle-design/components/empty-state';
 import {
   botPath,
   connectionsPath,
@@ -105,7 +106,7 @@ export function link(path: string, text: unknown, params: Record<string, string 
 export interface EmptyState { title: string; text?: string; action?: Html }
 export function emptyBlock(empty: string | EmptyState): Html {
   const state = typeof empty === 'string' ? { title: empty } : empty;
-  return html`<div class="ch-empty"><p class="ch-empty-title">${state.title}</p>${state.text ? html`<p class="ch-empty-text">${state.text}</p>` : ''}${state.action ? html`<div class="ch-actions">${state.action}</div>` : ''}</div>`;
+  return fromDesign(emptyState({ framed: true, title: state.title, text: state.text, action: state.action ? asChild(state.action) : undefined }));
 }
 
 /** The one primary action of an empty state. */
