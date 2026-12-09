@@ -106,7 +106,6 @@ const SHELL_CSS = `
 @media(max-width:760px){.ch-connection-map{grid-template-columns:minmax(0,1fr)}}
 
 
-.ch-actions a.ch-chip { display:inline-flex;align-items:center;gap:var(--space-2); }
 .ch-chip[aria-current] { background:var(--surface-pressed);box-shadow:inset 0 0 0 1px var(--focus-ring);color:var(--text-primary); }
 [data-columns] { display:grid; gap:var(--space-6); align-items:start; }
 [data-columns="2"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -194,7 +193,9 @@ const SHELL_CSS = `
 .ch-nav-foot > .ch-actions { width: 100%; flex-wrap: nowrap; }
 .ch-nav-foot .ch-section { flex: 1; gap: 0; min-width: 0; }
 .ch-nav-foot form { flex: none; }
-.ch-seg button[aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
+/* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
+   rule for an option chosen before its script runs, and after it, so it wins. */
+.ch-seg > button[role="radio"][aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
 [data-sign-in] { box-sizing: border-box; width: min(440px, calc(100% - 32px)); margin: auto; background: var(--surface-2); padding: var(--space-6); border-radius: var(--radius-xl); box-shadow: none; }
 [data-sign-in][data-wide] { width: min(720px, calc(100% - 32px)); }
 body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--space-6) 0; box-sizing: border-box; background: var(--surface-0); }

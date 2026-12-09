@@ -4,6 +4,7 @@
 import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
 import { html, href, icon, asChild, fromDesign, type Html, type ICONS } from './html.ts';
 import { linkButton } from 'circle-design/components/button';
+import { chipLinks } from 'circle-design/components/filter-chip';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -77,7 +78,7 @@ export interface Pill {
 
 /** Filters as links: the current one is marked, each with its count. */
 export function pills(items: readonly Pill[], label: string): Html {
-  return html`<nav class="ch-actions" aria-label="${label}">${items.map((p) => html`<a class="ch-chip" href="${href(p.path, p.params)}"${p.on ? html` aria-current="true"` : ''}>${p.label}${p.count === undefined ? '' : html` <span class="ch-count">${count(p.count)}</span>`}</a>`)}</nav>`;
+  return fromDesign(chipLinks({ label, items: items.map((p) => ({ href: href(p.path, p.params), label: asChild(p.label), count: p.count === undefined ? undefined : count(p.count), current: p.on })) }));
 }
 
 /** The steps of an operation, the current one marked; a step the backend does not have yet is marked as planned. */
