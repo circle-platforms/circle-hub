@@ -170,9 +170,11 @@ export interface Behaviour {
   down: boolean;
   /** The device is still working on the workbook it was sent: a read of its state says "working" until this is false again. */
   working: boolean;
+  /** The build every device of the bed says it runs when its version is read. */
+  version: string;
 }
 
-const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false });
+const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false, version: 'Rel_FAMX_10_6_1_57' });
 
 export interface Gateway {
   behaviour: Behaviour;
@@ -214,7 +216,7 @@ function playGateway(): Played {
         const device = MANIFEST_DOC.beds[0].devices[seat];
         assert.ok(device);
         if (b.loginRefused.has(seat)) return { ok: false, error: 'login refused' };
-        if (args.command === 'inspect version') return { output: 'version: Rel_FAMX_10_6_1_57' };
+        if (args.command === 'inspect version') return { output: 'version: ' + b.version };
         if (args.command === 'inspect peers') return { output: ['peers:', 'name address', ...(b.residue.get(seat) ?? []), 'DEMO#'].join('\n') };
         return { output: device.interfaces.map((address) => 'address: ' + address).join('\n') };
       }
@@ -500,7 +502,7 @@ export interface CompileBed {
    */
   stop(compile: Compile, options?: { at?: StopPoint; as?: TestUser }): Promise<Stopped>;
   /** Starts a compile of these cases the way the compile workflow's first step does (its start tool), on a booking the person holds. */
-  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string }): Promise<OpenedByTool>;
+  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string; /** Names no build, as a member who says only "compile this" does: the tool finds it out. */ noBuild?: boolean }): Promise<OpenedByTool>;
   /** The specification as the manual store serves it from now on (the original text when none is given). */
   rewriteSpec(body?: string): void;
   /** One local tool of the compile pack run in a work folder, as the compile workflow runs it there (paths relative to the folder; the member's token on standard input when the tool reads one). */
@@ -914,7 +916,7 @@ async function buildBed(): Promise<CompileBed> {
         const subject = await (await clientOf(owner)).upload(mindmapOf(options.cases), 'synthetic-cases.json');
         const folder = options.folder ?? (await mkdtemp(join(staged, 'open-'))), out = join(folder, 'open-compile.json'), specFile = join(folder, 'spec.json');
         if (options.spec !== undefined) await writeFile(specFile, JSON.stringify(options.spec));
-        const ran = await runTool([stagedTool('open-compile.ts'), '--hub', hub.mcpUrl, '--subject', subject, '--product', product.names[0], '--build', site.RELEASED, '--booking', options.booking, '--booking-acquired', 'yes', '--out', out, '--judge', 'model', ...(options.spec === undefined ? [] : ['--spec', specFile])], owner.token + '\n\n\n');
+        const ran = await runTool([stagedTool('open-compile.ts'), '--hub', hub.mcpUrl, '--subject', subject, '--product', product.names[0], ...(options.noBuild ? [] : ['--build', site.RELEASED]), '--booking', options.booking, '--booking-acquired', 'yes', '--out', out, '--judge', 'model', ...(options.spec === undefined ? [] : ['--spec', specFile])], owner.token + '\n\n\n');
         const written = await readFile(out, 'utf8').catch(() => null);
         return { ...ran, folder, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },

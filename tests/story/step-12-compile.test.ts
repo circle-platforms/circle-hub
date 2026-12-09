@@ -480,6 +480,40 @@ test('S12-20 续 规格书更新以后他要求重新编译：Hub 答得出这�
   }
 });
 
+// Decision 232, the devices: a member says only "compile this again", and the build is the one his devices run now. What the Hub kept from the booking can be days
+// old (on 2026-12-09 it was five days old and named another version line), so the start tool has the Hub read the devices at that moment; and a compile opened for
+// the build the devices ran then is one whose inputs changed once they run another.
+test('S12-20 续 设备上的构建换过了，他只说重新编译：开编时 Hub 当场重读设备，按现在的构建开；照旧构建开的那份编译，Hub 答得出设备上的构建变了', { ...T, timeout: 290_000 }, async () => {
+  const cases = standardCases(autoids(1));
+  const booked = await bed.book();
+  try {
+    // The devices were moved to another build after the booking: a start that names no build takes the one they run now, which the knowledge of this bed has no root for.
+    bed.gateway.behaviour.version = 'Rel_FAMX_10_6_1_58';
+    const moved = await bed.openByTool({ cases, booking: booked.run, noBuild: true });
+    assert.notEqual(moved.code, 0, '预订时看到的是 57，设备现在是 58：不能照 57 开');
+    assert.match(moved.stdout + moved.stderr, /Rel_FAMX_10_6_1_58/, '开始工具用的是设备现在的构建：' + (moved.stdout + moved.stderr).slice(0, 600));
+    assert.equal(moved.record, null);
+
+    bed.gateway.behaviour.version = 'Rel_FAMX_10_6_1_57';
+    const first = await bed.openByTool({ cases, booking: booked.run, noBuild: true });
+    assert.equal(first.code, 0, '开始编译这一步没有成功。开始工具的原话：' + (first.stdout + first.stderr).slice(0, 600));
+    assert.equal(first.record?.build, 'Rel_FAMX_10_6_1_57', '没有写构建，按设备上读到的定');
+    const ask = async () => {
+      const ran = await bed.inFolder(first.folder, 'pipeline.ts', ['inputs', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', '%HUB_URL%'], bed.member);
+      assert.equal(ran.code, 0, (ran.stdout + ran.stderr).slice(0, 600));
+      return JSON.parse(ran.stdout) as { changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }> };
+    };
+    assert.deepEqual(await ask(), { schema: 'compile-inputs@1', changed: [], unknown: [] }, '设备没动：再启动是接着做');
+
+    bed.gateway.behaviour.version = 'Rel_FAMX_10_6_1_58';
+    const after = await ask();
+    assert.deepEqual(after.changed, [{ run: String(first.record?.plan_run), what: 'devices' }], '设备换了构建，变的只有它：' + JSON.stringify(after));
+  } finally {
+    bed.gateway.behaviour.version = 'Rel_FAMX_10_6_1_57';
+    await bed.release(booked.run);
+  }
+});
+
 test('S12-21 交付的文件写在 Circle 的项目文件夹里，交付的工作簿就是 Hub 里验证过并留有记录的那一份', T, async () => {
   const m = await mixed();
   assert.ok(m.delivery.files.includes('case.xlsx') && m.delivery.files.includes('delivery_report.md') && m.delivery.files.includes('delivery.json'), '交付目录里的文件：' + m.delivery.files.join('、'));

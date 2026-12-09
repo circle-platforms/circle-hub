@@ -1114,7 +1114,7 @@ export async function compileInputs(input: { statePath: string; openPath: string
       if (row.changed === true || row.pending === true) out.changed.push({ run, what });
       else if (row.changed !== false) out.unknown.push({ run, what, ...(typeof row.reason === 'string' ? { reason: row.reason.slice(0, 200) } : {}) });
     };
-    tell('pack', answer.pack); tell('knowledge', answer.knowledge);
+    tell('pack', answer.pack); tell('knowledge', answer.knowledge); tell('devices', answer.devices);
     for (const source of Array.isArray(answer.sources) ? answer.sources : []) if (isRecord(source) && typeof source.slot === 'string' && !KEPT_REVISIONS.has(source.slot)) tell(`source:${source.slot}`, source);
   }
   return out;

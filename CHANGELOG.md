@@ -4,6 +4,10 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+## 0.5.11 - 2026-12-09
+
+- Open a compile for the build its devices run now, with no build named (decision 232; `case-compile` 3.30.19). A member says only "compile this again"; the start tool took the build the Hub had kept from the booking, which on 2026-12-09 was five days old and named another version line than the devices ran. `GET /run-export/<run>/inputs` now also reads the devices of the run's booking, as the Hub read them when they were booked, and says whether their build is the one the run is locked to (`devices`). The start tool asks it about the booking and opens for the build read at that moment; a launch that finds a compile opened for the build the devices ran before sets it aside and compiles for the build they run now. Where the Hub cannot read the devices, the build kept from the booking is used, as before.
+
 ## 0.5.10 - 2026-12-09
 
 - Compile for the build a launch names when the work folder holds a compile of another build (`case-compile` 3.30.18, decision 232). The check added in 3.30.17 asked the Hub about the runs of the folder's compile and compared only the mind map of the launch with theirs. On 2026-12-09 a launch that named no build was opened on the build a five-day-old device observation gave, another version line than the member's devices ran; naming the right build on the next launch would have gone on with that compile, since its own inputs had not changed. A launch that names another build than the folder's compile was opened for now sets it aside and compiles for the build named (dots and underscores, and case, do not make two builds). The skill says to write `build` when the member names one.
