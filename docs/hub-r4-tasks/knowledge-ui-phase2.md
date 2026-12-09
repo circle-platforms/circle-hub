@@ -8,7 +8,7 @@
 - **桌面**：Circle 工作台。
 - **终端**：Circle TUI。
 
-文字规则沿用共享设计系统 `docs/design/circle-design-system/README.md` 的“文字”一节。终端照 Circle 的 `docs/development/tui-contract.md`：英文、小写、短句。示例里的人名、文件名和时间都是虚构的。
+文字规则沿用共享设计系统的“文字”一节（现在是 [Circle 组件库的“用语”一页](https://github.com/circle-platforms/circle-design/blob/main/pages/wording.html)）。终端照 Circle 的 `docs/development/tui-contract.md`：英文、小写、短句。示例里的人名、文件名和时间都是虚构的。
 
 ## 1. 三端共用的说法
 

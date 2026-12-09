@@ -1,7 +1,7 @@
 // Rendered-interface checks only: original evidence, protocol bytes and user-authored content are deliberately immutable.
 import {parse,type DefaultTreeAdapterTypes as Tree} from 'parse5';
 // The console is the Hub's own interface: a connected program is named by what it reported, or 客户端, never Circle by
-// default (docs/design/circle-design-system/README.md, 知识与同步的说法). Recorded names stay in data-evidence.
+// default (Circle 组件库的“用语”一页 https://github.com/circle-platforms/circle-design/blob/main/pages/wording.html，知识与同步的说法). Recorded names stay in data-evidence.
 const CLIENT_AS_CIRCLE=/\bCircle(?!-hub|\s+CJK)/g;
 export function wordingProblems(markup:string):string[]{
  const errors=new Set<string>(),old=/共享给我的|个人|出处|依据|可见范围|授权|提交共享|添加条目|已核验|未核验|历史|修订引文|目录|种类|继承自上级/g;

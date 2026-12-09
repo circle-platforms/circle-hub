@@ -1,5 +1,6 @@
-// Shared generated tokens and components, with composition rules for the server-rendered console.
-import { DESIGN_CSS } from './style.generated.ts';
+// The shared Circle design library's console style sheet (circle-design, pinned in package.json), with composition rules for
+// the server-rendered console.
+import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
 :where(.hub) *,:where(.hub) *::before,:where(.hub) *::after{box-sizing:border-box}
