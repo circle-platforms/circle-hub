@@ -6,6 +6,7 @@ import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
 import { descriptionList } from 'circle-design/components/description-list';
 import { field as designField } from 'circle-design/components/text-field';
+import { tip } from 'circle-design/components/tooltip';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
@@ -18,7 +19,7 @@ export const evidence=(value:unknown)=>html`<span data-evidence>${value}</span>`
 
 /** The visible label remains the accessible name; the explanation is a focusable description, never raw HTML. */
 export function tooltip(label:unknown,description:string):Html{
- return html`<span class="ch-tip ch-tip--start" tabindex="0" title="${description}" aria-description="${description}">${label}<span class="ch-tip-bubble" role="tooltip" aria-hidden="true">${description}</span></span>`;
+ return fromDesign(tip({ start: true, label: asChild(label), text: description }));
 }
 
 export function panel(head: CardHead | null, body: unknown, view = ''): Html {

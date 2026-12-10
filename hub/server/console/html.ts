@@ -14,6 +14,7 @@ import { raw, toHtml, type Child } from 'circle-design/markup';
 import { table as designTable, nameTables as designNameTables } from 'circle-design/components/data-table';
 import { emptyState } from 'circle-design/components/empty-state';
 import { descriptionList } from 'circle-design/components/description-list';
+import { tip } from 'circle-design/components/tooltip';
 import {
   botPath,
   connectionsPath,
@@ -320,7 +321,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const heading = chrome.heading ?? chrome.title;
   const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [link(current[2], current[1])] : undefined);
   const crumbs = above === undefined || above.length === 0 ? undefined : trail(above, heading);
-  const title = chrome.hint === undefined ? heading : html`<span class="ch-tip ch-tip--start" tabindex="0" title="${chrome.hint}" aria-describedby="page-hint">${heading}<span class="ch-tip-bubble" id="page-hint" role="tooltip">${chrome.hint}</span></span>`;
+  const title = chrome.hint === undefined ? heading : fromDesign(tip({ start: true, id: 'page-hint', label: asChild(heading), text: chrome.hint }));
   const actions=layout.actions??chrome.actions;
   const notice=chrome.notice?html`<div class="ch-toast" role="status" data-toast-success tabindex="0">${chrome.notice}</div>`:'';
   const top = html`${layout.detail?'':notice}${crumbs ?? ''}<header class="ch-page-head"><div><h1 class="ch-title">${title}</h1>${chrome.sub === undefined ? '' : html`<p class="ch-meta" id="page-sub">${chrome.sub}</p>`}${layout.detail ? '' : state}</div>${actions === undefined ? '' : html`<div class="ch-actions">${actions}</div>`}</header>`;

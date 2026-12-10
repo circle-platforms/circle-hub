@@ -28,11 +28,6 @@ const SHELL_CSS = `
 .ch-plot{max-width:480px}
 .ch-plot:has([data-timeline]){max-width:680px;overflow-x:auto}
 .ch-chart[data-timeline]{min-width:600px}
-.ch-tip-bubble{display:none}
-.ch-tip:hover .ch-tip-bubble,.ch-tip:focus-within .ch-tip-bubble,.ch-tip.is-open .ch-tip-bubble{display:block;animation:ch-tip-in var(--dur-fast) var(--ease-enter)}
-@keyframes ch-tip-in{from{opacity:0}to{opacity:1}}
-.ch-tip.is-below .ch-tip-bubble{top:calc(100% + 8px);bottom:auto}
-.ch-tip.is-edge-right .ch-tip-bubble{left:auto;right:0;transform:none}
 .ch-chart.is-dim .bar:not(.is-hot){opacity:.9}
 .ch-plot.is-loading{opacity:.9}
 .ch-plot.is-loading .ch-chart.is-dim .bar:not(.is-hot){opacity:1}
