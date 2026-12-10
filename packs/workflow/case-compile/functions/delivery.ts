@@ -495,7 +495,9 @@ function whyOf(input: ReportInput, outcome: CaseOutcome, missing: string[]): str
   if (quoted) return `原因${named ? `（${label}）` : ''}：${quoted}${lacking ? `。缺少：${lacking}` : ''}`;
   const said = !note || note.absent ? null : note.cause ? clip(publicWords(note.cause), CAUSE_SHOWN) : reportableProse(note.judged) ? clip(reportStatement(note.judged), CAUSE_SHOWN) : null;
   if (!said) return `原因：${label}${lacking ? `，缺少：${lacking}` : ''}`;
-  return named ? `原因：${label}${lacking ? `，缺少：${lacking}` : ''}。模型的分析：${said}` : `原因（模型的分析）：${said}${lacking ? `。缺少：${lacking}` : ''}`;
+  // The sentence is closed by what follows it: a full stop the model ended its analysis with is not kept, or two would stand there.
+  const analysis = said.replace(/[。\s]+$/u, '');
+  return named ? `原因：${label}${lacking ? `，缺少：${lacking}` : ''}。模型的分析：${analysis}` : `原因（模型的分析）：${analysis}${lacking ? `。缺少：${lacking}` : ''}`;
 }
 function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; why?: string; next?: string } {
   const exits = recordedNext(outcome);

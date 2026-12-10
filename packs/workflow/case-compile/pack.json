@@ -74,13 +74,13 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "683c6e3ad69ce5c3288e6ce1965458edba306fbaa931866930a3be6a943631cd",
-      "size": 8036
+      "sha256": "15f9af3c3e4052ca9631f1c77172dc28214a241310939498a1f7cf36a8118011",
+      "size": 8327
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "ba276c33c98a58e6bbe8e0f5688a110b5266f56366a2f007145dc4b2fc36a2b6",
-      "size": 15512
+      "sha256": "3d6e3114c48eca0e6986d28216fb4350d9c11230375c1d7be6ab6f438c4fa18c",
+      "size": 15514
     },
     {
       "path": "checks.json",
@@ -284,8 +284,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "e16042a65b219faa543740aa2180bce086b7c4e020f950358d44d9ec0e2b5f91",
-      "size": 76411
+      "sha256": "1a31fce088de0d88798d5d1d4b3926a0adcdb94b75792a43448e2ce1ced8be4a",
+      "size": 76603
     },
     {
       "path": "functions/device-history.ts",
@@ -704,8 +704,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "9ad6e6212ac2886299b4e36baa33426050a16de74d97b574e7e09d706e0982e2",
-      "size": 40890
+      "sha256": "8353dd001dffa0376151e0e833a64d9ca9fbda260bf433295cc8bd5c62319342",
+      "size": 41193
     },
     {
       "path": "functions/subject.ts",
