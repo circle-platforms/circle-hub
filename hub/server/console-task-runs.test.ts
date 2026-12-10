@@ -97,10 +97,10 @@ test('what a task owes on an earlier run links to the list of its runs, where ea
     const rows = [...rowOf(page.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
     assert.deepEqual(rows.map(([run]) => run), [id(0), id(1)], 'newest first');
     assert.match(rows[0][1], /等待提交中/);
-    assert.match(rows[0][1], /<td class="num">0<\/td>$/, 'the task counts no item by the run that has not handed in');
+    assert.match(rows[0][1], /<td class="is-num">0<\/td>$/, 'the task counts no item by the run that has not handed in');
     assert.match(rows[1][1], /2 项未决/);
     assert.match(rows[1][1], /1 项请求等待回应中/);
-    assert.match(rows[1][1], /<td class="num">3<\/td>$/);
+    assert.match(rows[1][1], /<td class="is-num">3<\/td>$/);
   }
   assert.deepEqual(pages.asked.at(-1), [id(0), id(1)], 'the list reads the requests of every run of the task');
   // A run outside the newest runs has no task here; an id that is none answers as any unknown page.
@@ -313,7 +313,7 @@ test('an administrator looking at another member\'s private run meets only its h
     assert.doesNotMatch(page.body, /已交付条目|项请求|项未决/);
     const only = [...rowOf(page.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
     assert.deepEqual(only.map(([found]) => found), [run], 'it is not the task of any other run');
-    assert.match(only[0][1], /<td class="num">0<\/td><td>.*<\/td><td class="num">0<\/td>$/s, 'no item of its own, and none counted by it');
+    assert.match(only[0][1], /<td class="is-num">0<\/td><td>.*<\/td><td class="is-num">0<\/td>$/s, 'no item of its own, and none counted by it');
   }
   assert.deepEqual(pages.asked.at(-1), [privateBefore], 'only the run asked for is asked for its requests');
 });

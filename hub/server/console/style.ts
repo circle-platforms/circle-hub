@@ -128,6 +128,8 @@ const SHELL_CSS = `
 .ch-table-wrap:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ch-table { width: max-content; min-width: 100%; }
 .ch-table td { max-width: 32rem; overflow-wrap: anywhere; }
+/* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
+.ch-table tbody tr.is-selected:hover td { background: color-mix(in srgb, var(--area) 8%, transparent); }
 .ch-table th { background: var(--surface-1); }
 [data-area-content], [data-area-content] .ch-section { min-width: 0; }
 [data-area-content] .ch-section { margin: 0; }

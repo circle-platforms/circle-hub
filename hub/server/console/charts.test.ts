@@ -51,7 +51,7 @@ test('a single comparison is a Stat; composition and temporal spans retain a ful
  assert.throws(()=>comparisons('未知统计',[{label:'合成项目',value:NaN}],undefined,count),RangeError);
  assert.match(bar,/class="ch-parts"/);assert.match(text(bar.slice(bar.indexOf('<table'))),/通过3未知0/);assert.doesNotMatch(bar,/NaN|Infinity|donut/);
  const start=Date.parse('2026-11-01T10:00:00Z');const span=timeline('合成执行',[{label:'合成长步骤',detail:'原始说明 <raw>',start,end:start+1200}]).text;
- assert.ok(span.includes('2026-11-01T10:00:00.000Z'));assert.ok(span.includes('2026-11-01T10:00:01.200Z'));assert.match(text(span),/原始说明 <raw>/);assert.match(span,/<td class="num">1,200<\/td>/);
+ assert.ok(span.includes('2026-11-01T10:00:00.000Z'));assert.ok(span.includes('2026-11-01T10:00:01.200Z'));assert.match(text(span),/原始说明 <raw>/);assert.match(span,/<td class="is-num">1,200<\/td>/);
 });
 
 test('timeline event points disclose an instant and unrecorded duration while measured zero remains zero',()=>{
