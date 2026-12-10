@@ -130,7 +130,7 @@ export async function memberCapabilitiesPage(ctx: PageContext): Promise<PageResu
         connect: viewingOther ? undefined : connectClientSection(ctx),
         ...(fullName === undefined ? {} : { fullName }),
       }), {
-        ...(viewingOther ? { back: link(`/console/team/${targetId}`, '返回成员') } : {}),
+        ...(viewingOther ? { back: { href: href(`/console/team/${targetId}`), label: '返回成员' } } : {}),
       }),
     ),
   };

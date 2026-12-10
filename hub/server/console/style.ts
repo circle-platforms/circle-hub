@@ -162,9 +162,11 @@ const SHELL_CSS = `
 .ch-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ch-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
-.ch-pane .ch-title { text-wrap: balance; overflow-wrap: anywhere; }
-.ch-page-head > div:first-child { flex: 1 1 180px; min-width: 0; }
-.ch-page-head > .ch-actions { margin-left: auto; }
+/* A section's heading line (panel(), sectionHead()): the heading and its count at the left, the actions at the right on the
+   heading's bottom edge, wrapping under it when there is no room. The console's own until its sections take the library's. */
+.hub-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
+.hub-section-head > div:first-child { flex: 1 1 180px; min-width: 0; }
+.hub-section-head > .ch-actions { margin-left: auto; }
 .ch-nav .ch-brand > span { flex: 1; }
 .ch-nav .ch-brand > label, [data-navigation-toggle] { display: none; }
 .ch-nav form { margin: 0; }
@@ -214,7 +216,7 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
  [data-navigation-toggle]:not(:checked) ~ form, [data-navigation-toggle]:not(:checked) ~ .ch-nav-list, [data-navigation-toggle]:not(:checked) ~ .ch-nav-foot { display: none; }
  .ch-nav > form, .ch-nav-list, .ch-nav-foot { margin-top: var(--space-3); }
  .ch-nav-foot { margin-top: var(--space-4); }
- .ch-page-head > .ch-actions { margin-left: 0; width: 100%; }
+ .hub-section-head > .ch-actions { margin-left: 0; width: 100%; }
  [data-sign-in] { padding: var(--space-5); }
 }
 `;
@@ -309,14 +311,6 @@ const AUDIT_CSS = `
 .ch-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* html, focus boundaries: a preview that scrolls can be reached and scrolled with the keyboard. */
 .ch-original-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* breadcrumbs: the places above a page and the page itself are an ordered list drawn on one line. The separator is the
-   style sheet's, with empty alternative text where the browser takes one, so a screen reader reads the names only. */
-.ch-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: 0; padding: 0; list-style: none; }
-.ch-crumbs li { min-width: 0; overflow-wrap: anywhere; }
-.ch-crumbs li + li::before { content: "›"; content: "›" / ""; margin-right: 6px; }
-/* The page itself is told apart by more than colour, and keeps a mark where colours are forced. */
-.ch-crumbs a[aria-current="page"] { color: var(--text-secondary); font-weight: 500; text-decoration: none; }
-@media (forced-colors: active) { .ch-crumbs a[aria-current="page"] { text-decoration: underline; } }
 /* A scroll region holds what is placed out of the flow inside it (the text kept for screen readers in a link of a wide
    table): without this that text stood where the table's far column is and made the page itself wider than the screen. */
 .ch-table-wrap { position: relative; }

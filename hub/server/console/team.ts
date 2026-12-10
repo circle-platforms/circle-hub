@@ -205,7 +205,7 @@ ${card({title:'重置密码',hint:'生成仅显示一次的初始密码；下次
  const content=tab==='members'
   ?html`${capacityLine}${liveModule('members',['member.connected'],box(null,table(['用户名','姓名','角色','状态','所属团队','可用的工作流','客户端'],members,'没有可读的成员',undefined,{selected:users.findIndex(user=>user.id===member),hrefs:users.map(user=>'/console/team/'+user.id)}),{flush:true}))}`
   :liveModule('member-circles',['member.connected'],box(null,table(CLIENT_COLUMNS,circles,noClients(ctx.admin),undefined,{selected:devices.findIndex(device=>device.id===circleId),hrefs:devices.map(device=>href('/console/team',{circle:device.id}))}),{flush:devices.length>0}));
- return {status:200,body:page(ctx.chrome('团队',{active:'team',hint:'第一个账户是管理员；账户仅由管理员添加，成员权限和工作流分配在此管理。',actions:html`${ctx.admin?'':button(memberCapabilitiesHref(),'我能做的事')}${button('/console/password','修改密码')}${ctx.admin?button('/console/operations/member','添加成员',{primary:true,icon:'plus'}):''}`}),pageLayout(html`<div class="ch-stack" data-team>${tabs}<div class="ch-stack" data-team-tab="${tab}">${content}</div>${selected||tab!=='members'?'':confirmations}</div>`,{inspector:selected?liveModule('team-inspector',['member.connected'],html`${inspector}${confirmations}${dialogs.map(commandModal)}`):null,detail:selected,back:link('/console/team','返回团队',tab==='members'?{tab:'members'}:{tab})}))};
+ return {status:200,body:page(ctx.chrome('团队',{active:'team',hint:'第一个账户是管理员；账户仅由管理员添加，成员权限和工作流分配在此管理。',actions:html`${ctx.admin?'':button(memberCapabilitiesHref(),'我能做的事')}${button('/console/password','修改密码')}${ctx.admin?button('/console/operations/member','添加成员',{primary:true,icon:'plus'}):''}`}),pageLayout(html`<div class="ch-stack" data-team>${tabs}<div class="ch-stack" data-team-tab="${tab}">${content}</div>${selected||tab!=='members'?'':confirmations}</div>`,{inspector:selected?liveModule('team-inspector',['member.connected'],html`${inspector}${confirmations}${dialogs.map(commandModal)}`):null,detail:selected,back:{href:href('/console/team',tab==='members'?{tab:'members'}:{tab}),label:'返回团队'}}))};
 }
 
 function countCell(value: number | undefined): string {
@@ -284,7 +284,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
     return {
       status: 200,
       body: page(ctx.chrome(team.name, { active: 'team', hint: '普通成员只看到自己所属团队的名字。', actions: button('/console/team', '返回团队') }),
-        pageLayout(html`<div class="ch-stack" data-team-detail>${card({ title: team.name }, definitions([['名称', team.name]]))}</div>`, { back: link('/console/team', '返回团队') })),
+        pageLayout(html`<div class="ch-stack" data-team-detail>${card({ title: team.name }, definitions([['名称', team.name]]))}</div>`, { back: {href:href('/console/team'),label:'返回团队'} })),
     };
   }
   const [members, assignments, packs, resources, users] = await Promise.all([
@@ -369,7 +369,7 @@ ${card({ title: '业务系统分配' }, table(['名称', '分配时间', ''], re
 ${assignResource}
 ${card({ title: '测试环境分配', hint: '测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。' }, table(['目标', '分配时间', ''], environmentRows, '尚未分配测试环境'))}
 ${environmentConfirmations}${deleteDialog}
-</div>`, { back: link('/console/team', '返回团队') })),
+</div>`, { back: {href:href('/console/team'),label:'返回团队'} })),
   };
 }
 

@@ -34,7 +34,7 @@ export const INTERACTION_SCRIPT = `(() => {
   if (next === activeDialog) return;
   for (const [node,value] of inert) if (node.isConnected) node.inert = value;
   inert.clear(); const old = activeDialog; activeDialog = next;
-  if (!next) { dialogOpener=dialogOpeners.get(old?.id) || dialogOpener;if (dialogOpener?.isConnected && visible(dialogOpener)) dialogOpener.focus({preventScroll:true}); else if (old) { const heading=document.querySelector('.ch-inspector h2,.ch-title');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});} }dialogOpener=null; return; }
+  if (!next) { dialogOpener=dialogOpeners.get(old?.id) || dialogOpener;if (dialogOpener?.isConnected && visible(dialogOpener)) dialogOpener.focus({preventScroll:true}); else if (old) { const heading=document.querySelector('.ch-inspector h2,.ch-page-head-title');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});} }dialogOpener=null; return; }
   if (!old && !dialogOpener) dialogOpener = document.activeElement;
   for (let node = next; node.parentElement; node = node.parentElement) {
    for (const sibling of node.parentElement.children) if (sibling !== node && sibling instanceof HTMLElement) { inert.set(sibling,sibling.inert); sibling.inert = true; }
@@ -193,7 +193,7 @@ export const INTERACTION_SCRIPT = `(() => {
    old.replaceWith(document.importNode(fresh,true));document.title=doc.title;activeDialog=null;dialogOpener=null;
    if(redirected){history.replaceState(history.state,'',target.pathname+target.search);if(target.hash)location.replace(target.hash);}
    lastPath=location.pathname+location.search;initialize();window.circleHubRestartLive?.();
-   const heading=document.querySelector('#editor-error')||document.querySelector('.ch-app.is-detail .ch-inspector h2,.ch-title');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+   const heading=document.querySelector('#editor-error')||document.querySelector('.ch-app.is-detail .ch-inspector h2,.ch-page-head-title');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
   }catch{if(old.isConnected)uncertain(form);}
   finally{clearTimeout(waiting);if(form.isConnected&&form.hasAttribute('aria-busy'))uncertain(form);for(const button of form.querySelectorAll('button'))if(!button.isConnected)disabledByUs.delete(button);}
  };

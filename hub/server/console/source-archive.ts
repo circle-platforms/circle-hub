@@ -1,7 +1,7 @@
 // Source archive and original inspectors use the ordinary read/write boundaries; GET never saves a source.
 import {Sha256} from '../../../contracts/src/common.ts';
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
-import {html,link,code,table,page,pageLayout,type Html} from './html.ts';
+import {html,href,link,code,table,page,pageLayout,type Html} from './html.ts';
 import {actionLink,badge,dialog,evidence,facts,panel,technical,tooltip,field} from './presentation.ts';
 import { count, csrfField, postForm, selectControl, submitButton } from './components.ts';
 import {attributionBadge,knowledgeSearchScopeLabel,sourceTypeLabel} from './knowledge-display.ts';
@@ -65,7 +65,7 @@ export async function originalPage(ctx:PageContext):Promise<PageResult>{
  // space, and the way back from an original of a team entry or of an entry someone shared answered 404.
  let origin:Awaited<ReturnType<typeof spaces.entry>>|null=null;
  if(query.root&&query.entry&&query.path!==undefined)try{origin=await spaces.entry(ctx.principal,query.root,query.path,query.entry);}catch{origin=null;}
- const back=origin?link('/console/knowledge/space','返回条目',{space:origin.body.space,root:query.root,path:query.path,entry:query.entry}):link('/console/knowledge','返回原文列表',{view:'sources',scope:selectedScope(ctx)});
+ const back=origin?{href:href('/console/knowledge/space',{space:origin.body.space,root:query.root,path:query.path,entry:query.entry}),label:'返回条目'}:{href:href('/console/knowledge',{view:'sources',scope:selectedScope(ctx)}),label:'返回原文列表'};
  const listing=html`<ul class="ch-list"><li class="ch-row is-selected" aria-current="true" data-row-href="${ctx.url.pathname+ctx.url.search}"><span class="ch-row-mark" aria-hidden="true"></span><div class="ch-row-body"><a class="ch-row-title" href="${ctx.url.pathname+ctx.url.search}">${evidence(title)}</a><div class="ch-row-meta">${bytes(source.size)} · ${uiLabelOf('provenance_type',source.artifact.body.provenance_type)}</div></div></li></ul>`;
  return {status:200,body:page(ctx.chrome('知识原文',{active:'knowledge'}),pageLayout(listing,{inspector,detail:true,back}))};
 }
@@ -78,7 +78,7 @@ export async function sourceArchivePage(ctx:PageContext):Promise<PageResult>{
  // Decision 151: no pane while nothing is selected. It repeated the scope and the count that stand beside the navigation.
  const inspector=selected?await originalInspector(ctx,{sha256:selected.body.sha256,artifact:selected.body.artifact}):null;
  const canImport=scope==='all'||scope==='personal',importFolder=canImport?await folderField(ctx,ctx.principal.id,space===ctx.principal.id?path??'/':'/'):html``,importer=canImport?sourceDialog(ctx,'import-original','导入我的原文','原文保存到我的文件夹，沿用文件夹的分享设置。不会自动生成知识。','import-source',html`${field('原文文件',html`<input name="archive" type="file" required>`)}${importFolder}`,'导入原文',true):'';
- const parts=path?.split('/').filter(Boolean)??[],crumbs=!parts.length?undefined:[link('/console/knowledge','知识库'),link('/console/knowledge',uiLabelOf('knowledge_view','sources'),{view:'sources',scope}),link('/console/knowledge',knowledgeSearchScopeLabel(scope),{view:'sources',scope,space}),...parts.slice(0,-1).map((part,index)=>link('/console/knowledge',evidence(part),{view:'sources',scope,space,path:'/'+parts.slice(0,index+1).join('/')}))];
+ const parts=path?.split('/').filter(Boolean)??[],crumbs=!parts.length?undefined:[{href:href('/console/knowledge'),label:'知识库'},{href:href('/console/knowledge',{view:'sources',scope}),label:uiLabelOf('knowledge_view','sources')},{href:href('/console/knowledge',{view:'sources',scope,space}),label:knowledgeSearchScopeLabel(scope)},...parts.slice(0,-1).map((part,index)=>({href:href('/console/knowledge',{view:'sources',scope,space,path:'/'+parts.slice(0,index+1).join('/')}),label:evidence(part)}))];
  const content=html`${knowledgeTabs(ctx)}${knowledgeContext(ctx,uiLabelOf('knowledge_view','sources'),path?directoryName(path):undefined)}${table(['名称','位置','来源类型','大小','采集时间'],rows,'原文归档保存已导入或明确保存的原文。可从知识或任务的来源中打开原文后保存。',undefined,{hrefs:rowLinks,selected:result.items.findIndex(row=>row.record===selection)})}${cursor?link('/console/knowledge','返回第一页',{...params,source:null,cursor:null}):''}${importer}${result.next?link('/console/knowledge','下一页',{...params,source:null,cursor:result.next}):''}`;
- return {status:200,body:page(ctx.chrome(parts.length?directoryName(path!).split(' › ').at(-1)!:'知识库',{active:'knowledge',...(crumbs?{crumbs}:{})}),await spaceLayout(ctx,pageLayout(content,{inspector,actions:canImport?actionLink('#import-original','导入原文…','primary'):undefined,detail:!!selected,back:link('/console/knowledge','返回原文列表',params)})))};
+ return {status:200,body:page(ctx.chrome(parts.length?directoryName(path!).split(' › ').at(-1)!:'知识库',{active:'knowledge',...(crumbs?{crumbs}:{})}),await spaceLayout(ctx,pageLayout(content,{inspector,actions:canImport?actionLink('#import-original','导入原文…','primary'):undefined,detail:!!selected,back:{href:href('/console/knowledge',params),label:'返回原文列表'}})))};
 }

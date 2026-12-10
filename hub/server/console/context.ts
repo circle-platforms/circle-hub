@@ -17,7 +17,7 @@ export interface PageContext {
   principal: Principal;
   admin: boolean;
   url: URL;
-  chrome: (title: string, extra?: Pick<PageChrome, 'active' | 'sub' | 'hint' | 'actions' | 'crumbs'>) => PageChrome;
+  chrome: (title: string, extra?: Pick<PageChrome, 'active' | 'facts' | 'hint' | 'actions' | 'crumbs'>) => PageChrome;
   csrf?: string;
   personalEpoch?: string;
   feedback?: string;

@@ -86,8 +86,8 @@ test('pre-sign-in pages are single panels without navigation, account content or
 
 test('layout slots keep authorized navigation inside the active area and preserve explicit detail and return URLs', () => {
   const back = href('/console/knowledge', { scope: 'personal', q: '合成筛选', page: 2 });
-  const content = pageLayout(html`<p>合成列表</p>`, { sidebar: html`<div class="ch-nav-sub">合成已授权文件夹</div>`, inspector: liveModule('synthetic-detail',['task.updated'],html`<h2 class="ch-panel-title">合成选中对象</h2>`), detail: true, back: html`<a href="${back}">返回列表</a>` });
-  const source = page({ title: '合成页面', active: 'knowledge', user: member, csrf: null, sub: '12 条知识', hint: '合成用法提示' }, content).text;
+  const content = pageLayout(html`<p>合成列表</p>`, { sidebar: html`<div class="ch-nav-sub">合成已授权文件夹</div>`, inspector: liveModule('synthetic-detail',['task.updated'],html`<h2 class="ch-panel-title">合成选中对象</h2>`), detail: true, back: { href: back, label: '返回列表' } });
+  const source = page({ title: '合成页面', active: 'knowledge', user: member, csrf: null, facts: ['12 条知识'], hint: '合成用法提示' }, content).text;
   const all = elements(bodyOf(source));
   assert.ok(all.some((el) => has(el, 'ch-app') && has(el, 'is-detail')));
   const nav = all.find((el) => has(el, 'ch-nav'))!;

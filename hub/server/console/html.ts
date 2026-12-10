@@ -15,6 +15,8 @@ import { table as designTable, nameTables as designNameTables } from 'circle-des
 import { emptyState } from 'circle-design/components/empty-state';
 import { descriptionList } from 'circle-design/components/description-list';
 import { tip } from 'circle-design/components/tooltip';
+import { crumbs as designCrumbs } from 'circle-design/components/breadcrumb';
+import { pageHead, backLink } from 'circle-design/components/page-header';
 import {
   botPath,
   connectionsPath,
@@ -50,7 +52,8 @@ export interface PageLayout {
   inspector?: Html | null;
   /** A selected object's inspector becomes the main view below 1180px. */
   detail?: boolean;
-  back?: Html;
+  /** Where the detail view returns to: the list it was opened from. */
+  back?: { href: string; label: string };
   actions?: Html;
 }
 
@@ -177,8 +180,8 @@ export function pre(value: unknown): Html {
  * itself last, a link to itself marked as the current page, so that every step of the trail is the same kind of thing.
  * The separators are drawn by the style sheet, so a screen reader reads the names only.
  */
-export function trail(above: readonly (Html | string)[], current: unknown): Html {
-  return html`<nav class="ch-crumbs" aria-label="位置"><ol>${above.map((place) => html`<li>${place}</li>`)}<li><a href="" aria-current="page">${current}</a></li></ol></nav>`;
+export function trail(above: readonly { href: string; label: unknown }[], current: unknown): Html {
+  return fromDesign(designCrumbs({ label: '位置', above: above.map((level) => ({ href: level.href, label: asChild(level.label) })), current: asChild(current) }));
 }
 
 export const SCRIPT_HASH = createHash('sha256').update(LIVE_SCRIPT, 'utf8').digest('base64');
@@ -228,15 +231,15 @@ export interface PageChrome {
   csrf: string | null;
   /** The place of the navigation this page belongs to; none on the neutral page, which never depends on the path. */
   active?: NavKey;
-  /** One factual line under the title (a period, a count, the way back). */
-  sub?: unknown;
+  /** The factual line under the title (a period, a count, who and when), one fact per item: the line draws the " · " between them. */
+  facts?: readonly unknown[];
   /** How to read the page: shown on hover over the title, never inline. */
   hint?: string;
   /** Buttons to the right of the title. */
   actions?: unknown;
   /** Explicit parent location, above the title; no URL guessing or additional reads. */
   /** The places above this page, the nearest last; page() adds the page itself (breadcrumbs guide). */
-  crumbs?: readonly (Html | string)[];
+  crumbs?: readonly { href: string; label: unknown }[];
   /** A page without an account shown as a wider card (the setup steps). */
   wide?: boolean;
 }
@@ -319,12 +322,12 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const state = updates ? html`<p class="live-state" id="live-state" role="status" hidden></p>` : '';
   const current = NAV.find(([key]) => key === chrome.active);
   const heading = chrome.heading ?? chrome.title;
-  const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [link(current[2], current[1])] : undefined);
+  const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [{ href: current[2], label: current[1] }] : undefined);
   const crumbs = above === undefined || above.length === 0 ? undefined : trail(above, heading);
   const title = chrome.hint === undefined ? heading : fromDesign(tip({ start: true, id: 'page-hint', label: asChild(heading), text: chrome.hint }));
   const actions=layout.actions??chrome.actions;
   const notice=chrome.notice?html`<div class="ch-toast" role="status" data-toast-success tabindex="0">${chrome.notice}</div>`:'';
-  const top = html`${layout.detail?'':notice}${crumbs ?? ''}<header class="ch-page-head"><div><h1 class="ch-title">${title}</h1>${chrome.sub === undefined ? '' : html`<p class="ch-meta" id="page-sub">${chrome.sub}</p>`}${layout.detail ? '' : state}</div>${actions === undefined ? '' : html`<div class="ch-actions">${actions}</div>`}</header>`;
+  const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
   if (user === null) return htmlDocument(chrome.title, html`<main class="ch-pane" data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="ch-section" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
   const area = areaClass(chrome.active);
   const nav = NAV_GROUPS.map(([group, places]) => html`<div class="ch-nav-label">${group}</div>${places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, glyph]) => html`<a class="ch-nav-item${areaClass(key) ? ' ' + areaClass(key) : ''}" href="${path}"${key === chrome.active ? html` aria-current="page"` : ''}>${icon(glyph)}<span>${label}</span></a>${key === chrome.active ? layout.sidebar ?? scopeNavigation(key) : ''}`)}`);
@@ -338,7 +341,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
 <div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...(user.fullName ?? user.name)][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.fullName ?? user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
 </nav>
 <main class="ch-pane" id="console-main" tabindex="-1">${top}<div class="ch-section" data-area-content>${content}</div></main>
-${inspector ? html`<aside class="ch-inspector" aria-label="${layout.detail ? '详情' : '概况'}">${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav class="ch-crumbs" aria-label="返回列表">${layout.back}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}</aside>` : ''}
+${inspector ? html`<aside class="ch-inspector" aria-label="${layout.detail ? '详情' : '概况'}">${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav aria-label="返回列表">${fromDesign(backLink(layout.back))}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}</aside>` : ''}
 </div>`, updates);
 }
 

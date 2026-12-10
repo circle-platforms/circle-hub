@@ -550,8 +550,8 @@ export async function healthPage(ctx: PageContext, sources: HealthPageSources | 
   const tab: HealthTab = ctx.url.searchParams.has('event') ? 'events' : HEALTH_TABS.find((key) => key === asked) ?? 'alerts';
   // One after the other: the reads share one connection, and a page that reports on load keeps to one at a time.
   const summary = await read('样本', (s) => s.health.summary(by, { since: from }));
-  const uptime = ctx.hub === undefined ? '' : ` · 本次启动已运行 ${duration(now.getTime() - ctx.hub.startedAt.getTime())}`;
-  const sub = summary === null ? html`最新样本 ${UNKNOWN}${uptime}` : summary.latest === null ? '近 24 小时没有样本 · Hub 服务运行后每 10 秒写一个' : html`最新样本 ${when(summary.latest, now)} · 每 10 秒一个${uptime}`;
+  const uptime = ctx.hub === undefined ? [] : [`本次启动已运行 ${duration(now.getTime() - ctx.hub.startedAt.getTime())}`];
+  const facts = summary === null ? [html`最新样本 ${UNKNOWN}`, ...uptime] : summary.latest === null ? ['近 24 小时没有样本', 'Hub 服务运行后每 10 秒写一个'] : [html`最新样本 ${when(summary.latest, now)}`, '每 10 秒一个', ...uptime];
   const curveOf = () => read('曲线', (s) => s.health.curve(by, { from, to, points: CURVE_POINTS }));
   const eventsOf = () => read('进程事件', (s) => s.health.events(by, { limit: EVENTS_SHOWN }));
   let content: Html;
@@ -600,5 +600,5 @@ ${SLOW_QUERIES}`;
     current: key === tab,
   })), 'data-health-tabs');
   const body = html`<div class="ch-stack" data-health>${tabs}<div data-health-tab="${tab}">${content}</div></div>`;
-  return { status: 200, body: page(ctx.chrome('运行状况', { active: 'health', hint: HINT, sub }), body) };
+  return { status: 200, body: page(ctx.chrome('运行状况', { active: 'health', hint: HINT, facts }), body) };
 }

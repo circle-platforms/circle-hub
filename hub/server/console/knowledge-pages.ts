@@ -4,7 +4,7 @@ import { isEntryKind, isNodeLevel, uiLabelOf } from '../../../contracts/generate
 import { packPurpose } from './pack-display.ts';
 import { knowledgeContext, knowledgeTabs, spaceLayout } from './space-layout.ts';
 import { coverageText } from '../claims.ts';
-import { html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
+import { href, html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
 import { button, sectionHead } from './ui.ts';
 import { citationsLine, countText, nodeCitations } from './citations.ts';
 import { loadKnowledgeNodes } from './knowledge-reads.ts';
@@ -175,7 +175,7 @@ export async function productPage(ctx: PageContext): Promise<PageResult> {
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome(`${line.title}${versionLine ? ` ${versionLine}` : ''}`, { active: 'knowledge', sub: html`${link(knowledgePath(), '知识库')} · 构建` }),
+      ctx.chrome(`${line.title}${versionLine ? ` ${versionLine}` : ''}`, { active: 'knowledge', facts: [link(knowledgePath(), '知识库'), '构建'] }),
       html`<p>名称：${line.names.join('、') || '未声明'}</p>${table(['构建', '名称族', '版本线', '别名', '平台', '构建时间', '发布时间', '根'], rows, '没有构建')}${more}`,
     ),
   };
@@ -188,7 +188,7 @@ export async function rootPage(ctx: PageContext): Promise<PageResult> {
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome('知识版本', { active: 'knowledge', crumbs: [link(knowledgePath(),'知识库')] }),
+      ctx.chrome('知识版本', { active: 'knowledge', crumbs: [{href:href(knowledgePath()),label:'知识库'}] }),
       html`<p>${link(knowledgeTreePath(), '浏览条目', { root, path: '/' })}</p>${technicalCode(root)}
 ${table(
   ['组成记录', '产品线', '构建', '名称族', '版本线', '产出时间'],
@@ -247,7 +247,7 @@ ${table(
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome('知识条目', { active: 'knowledge', sub: html`${link(knowledgePath(), '知识库')} · ${path}` }),
+      ctx.chrome('知识条目', { active: 'knowledge', facts: [link(knowledgePath(), '知识库'), path] }),
       html`<div class="ch-actions">知识版本 ${technicalCode(root)}${parent === null ? '' : html` · ${link(knowledgeTreePath(), '上一级', { root, path: parent })}`}</div>
 <p>覆盖：${coverageText(nodes.coverage) ?? '未记录'}</p>${parts}${next}`,
     ),
@@ -273,7 +273,7 @@ export async function diffPage(ctx: PageContext): Promise<PageResult> {
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome('版本差异', { active: 'knowledge', sub: html`${link(knowledgePath(), '知识库')}` }),
+      ctx.chrome('版本差异', { active: 'knowledge', facts: [link(knowledgePath(), '知识库')] }),
       html`<div class="ch-actions">从 ${technicalCode(from)} 到 ${technicalCode(to)}</div>
 ${knowledgeSection(`只在新根里（${diff.added.length}）`, listOf(0))}
 ${knowledgeSection(`只在旧根里（${diff.removed.length}）`, listOf(1))}

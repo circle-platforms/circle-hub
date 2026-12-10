@@ -169,7 +169,7 @@ export async function searchPage(ctx: PageContext): Promise<PageResult> {
     spaceSearch(ctx),
     searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) }),
   ]);
-  const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { sub: `“${results.q}”的查找结果` });
+  const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { facts: [`“${results.q}”的查找结果`] });
   const form = filterForm('/console/search', html`<label>关键词 <input name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required></label>`, '搜索');
   if (results.q === '') return { status: 200, body: page(chrome, html`${spaceKnowledge}${card(null, html`${form}`)}`) };
   const partial = (yes: boolean, what: string) => (yes ? html`<p class="ch-meta">${what}</p>` : '');

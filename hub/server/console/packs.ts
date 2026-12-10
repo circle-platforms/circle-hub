@@ -247,7 +247,7 @@ ${accessForms.length === 0 ? '' : html`<div class="ch-stack" data-pack-admin>${a
     : {...PACK_PLACES[pack.kind],list:PACK_PLACES[pack.kind].path};
   // A place that lists one kind is not followed by that kind's name again.
   // The page itself, the pack's title, is the last place of the trail: page() adds it.
-  const breadcrumb = [link(home.path,home.title),...(home.title===kindTitle||pack.kind==='skill'?[]:[link(home.list,kindTitle)])];
+  const breadcrumb = [{href:href(home.path),label:home.title},...(home.title===kindTitle||pack.kind==='skill'?[]:[{href:href(home.list),label:kindTitle}])];
   const layout=pageLayout(body,{inspector:null});
   return { status: 200, body: page(ctx.chrome(pack.title, { active: home.active, crumbs:breadcrumb, ...(actions.text ? { actions } : {}) }),pack.kind==='workflow'||pack.kind==='skill'?await spaceLayout(ctx,layout,listings,pack.kind):layout) };
 }

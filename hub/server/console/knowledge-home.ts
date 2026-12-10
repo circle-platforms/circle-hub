@@ -1,7 +1,7 @@
 import {personalLocal,personalSyncNotice,syncSelected} from './personal-sync.ts';
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {capacitySummary} from './capacity.ts';
-import {html,link,table,pageLayout,emptyAction,type Html} from './html.ts';
+import {html,href,link,table,pageLayout,emptyAction,type Html} from './html.ts';
 import { count, filterForm } from './components.ts';
 import { actionLink, evidence } from './presentation.ts';
 import {box,button} from './ui.ts';
@@ -49,5 +49,5 @@ export async function knowledgeHome(ctx:PageContext):Promise<Html>{
  // side pane repeats the list; the pane is only the place where the sync setting opens.
  const list=box({title:scope==='all'?'最近变化':knowledgeSearchScopeLabel(scope),meta:`${count(recent.total)} 条`,hint:'按当前分享权限列出可读条目；时间为条目自身的写入时间'},table(['条目','位置','分享范围','状态','更新'],rows.map(row=>row.cells),noEntries(ctx,scope,local),'knowledge'),{flush:rows.length>0});
  const content=html`<div class="ch-toolbar">${knowledgeTabs(ctx)}${search}</div>${knowledgeContext(ctx,uiLabelOf('knowledge_view','knowledge'))}${knowledgeGuide()}${selectedSync?'':syncPanel}${capacity?html`<p class="ch-meta">${capacitySummary(capacity)}</p>`:''}${list}${scope==='all'?submissions:''}`;
- return spaceLayout(ctx,pageLayout(content,{inspector:selectedSync?syncPanel:null,actions:controls,detail:selectedSync,back:link('/console/knowledge','返回知识库',{scope})}));
+ return spaceLayout(ctx,pageLayout(content,{inspector:selectedSync?syncPanel:null,actions:controls,detail:selectedSync,back:{href:href('/console/knowledge',{scope}),label:'返回知识库'}}));
 }

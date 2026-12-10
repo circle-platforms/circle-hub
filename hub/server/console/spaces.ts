@@ -16,7 +16,7 @@ import { Sha256 } from '../../../contracts/src/common.ts';
 import { KnowledgeError, type SpaceEntryView } from '../../knowledge/api.ts';
 import { RecordsError } from '../../records/api.ts';
 import { PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
-import { code, html, link, page, pageLayout, pre, table, type Html } from './html.ts';
+import { code, href, html, link, page, pageLayout, pre, table, type Html } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
@@ -121,7 +121,7 @@ export async function spacePage(ctx: PageContext): Promise<PageResult> {
   const showCitations=own||space==='team';
   const title = space === 'team' ? knowledgeSpaceKindLabel('team') : own ? knowledgeSpaceKindLabel('personal') : knowledgeSearchScopeLabel('shared');
   const parts=path.split('/').filter(Boolean),parentParts=parts.slice(0,-1);
-  const chrome = ctx.chrome(parts.at(-1)??'知识库', { active: 'knowledge', crumbs: [link('/console/knowledge','知识库'),link('/console/knowledge/space',title,{space,path:'/'}),...parentParts.map((name,index)=>link('/console/knowledge/space',name,{space,path:'/'+parentParts.slice(0,index+1).join('/')}))] });
+  const chrome = ctx.chrome(parts.at(-1)??'知识库', { active: 'knowledge', crumbs: [{href:href('/console/knowledge'),label:'知识库'},{href:href('/console/knowledge/space',{space,path:'/'}),label:title},...parentParts.map((name,index)=>({href:href('/console/knowledge/space',{space,path:'/'+parentParts.slice(0,index+1).join('/')}),label:name}))] });
   const audience=await currentAudience(ctx,space,path,version.body.products.some(p=>path===p.path||path.startsWith(p.path+'/')));
   const audienceLine=html`<p>分享范围：${audience.text}${own&&audience.members.length?'（'+audience.members.join('、')+'）':''}${audience.inherited.map(parent=>html`<span title="文件夹分享包含全部子文件夹"> · 同文件夹设置 · ${directoryName(parent)}</span>`)}</p>`;
   const digest = ctx.url.searchParams.get('entry');
@@ -176,7 +176,7 @@ ${canWithdraw?dialog('withdraw-entry','撤回条目',html`<p>撤回后这个条�
     const nodes=await ctx.deps.knowledge.getNodes({root:version.root,paths:[path],depth:1,cursor:ctx.url.searchParams.get('node_cursor')},ctx.principal);
     if(!nodes)return neutralPage(ctx);
     const listing=await knowledgeDirectory(ctx,nodes,version,space,own,showCitations);
-    return {status:200,body:page(chrome,await spaceLayout(ctx,pageLayout(html`${knowledgeTabs(ctx)}${listing}`,{inspector:details,detail:true,back:link('/console/knowledge/space','返回列表',{...spaceLink(space,version.root,path),scope:ctx.url.searchParams.get('scope'),node_cursor:ctx.url.searchParams.get('node_cursor')})})))};
+    return {status:200,body:page(chrome,await spaceLayout(ctx,pageLayout(html`${knowledgeTabs(ctx)}${listing}`,{inspector:details,detail:true,back:{href:href('/console/knowledge/space',{...spaceLink(space,version.root,path),scope:ctx.url.searchParams.get('scope'),node_cursor:ctx.url.searchParams.get('node_cursor')}),label:'返回列表'}})))};
   }
   if((own||space==='team'&&ctx.admin)&&ctx.url.searchParams.get('edit')==='1')return {status:200,body:page({...chrome,title:'新建知识条目'},await spaceLayout(ctx,pageLayout(await editor(ctx,space,path),{inspector:null})))};
   const nodes = await ctx.deps.knowledge.getNodes({ root: version.root, paths: [path], depth: 1, cursor: ctx.url.searchParams.get('node_cursor') }, ctx.principal);

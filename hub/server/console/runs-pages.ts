@@ -140,7 +140,7 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
   const list = box(null, table(['开始时间', '条目', '结果', tooltip('计入的条目', '任务按这次运行的结果计的条目数；为 0 时，这次运行的条目都按别的运行计，或者它还没有交回结果。')], rows, '没有运行', 'task-runs', { hrefs: work.rounds.map((task) => runPath(task.run.run)) }), { flush: true });
   return {
     status: 200,
-    body: page(ctx.chrome(`${taskTitle(lead, titles)} · 各次运行`, { active: 'tasks', crumbs: [link(runsPath(), '任务')], sub: `执行人 ${who}${line ? ` · ${line}` : ''}` }), pageLayout(html`${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })),
+    body: page(ctx.chrome(`${taskTitle(lead, titles)} · 各次运行`, { active: 'tasks', crumbs: [{href:href(runsPath()),label:'任务'}], facts: [`执行人 ${who}`, ...(line ? [line] : [])] }), pageLayout(html`${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })),
   };
 }
 
@@ -488,7 +488,7 @@ ${projectedFields}</div>`;
   return {
     status: 200,
     body: page(
-      ctx.chrome(title, { active: 'tasks', crumbs: [link('/console/runs', '任务')], sub: html`${run.product || run.version || run.build ? `${[run.product, run.version, run.build].filter(Boolean).join(' / ')} · ` : ''}执行人 ${who} · 开始于 ${when(run.started_at)}` }),
+      ctx.chrome(title, { active: 'tasks', crumbs: [{href:href('/console/runs'),label:'任务'}], facts: [...(run.product || run.version || run.build ? [[run.product, run.version, run.build].filter(Boolean).join(' / ')] : []), `执行人 ${who}`, html`开始于 ${when(run.started_at)}`] }),
       pageLayout(html`${liveModule('task', ['task.updated', 'request.updated'], html`${outcome}${notices}`, { run: run.run })}
 ${tabs}
 ${liveModule('task-record', ['task.updated', 'request.updated'], html`<div class="ch-section" data-task-tab="${tab}">${body}</div>`, { run: run.run })}`,{inspector:null}),

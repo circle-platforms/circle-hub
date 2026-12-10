@@ -200,7 +200,7 @@ ${liveModule('overview-state', ['task.updated', 'system.added', 'system.status',
     status: 200,
     body: page(ctx.chrome('总览', {
       active: 'overview',
-      sub: html`${scope} · 截至 ${when(new Date(now).toISOString())}`,
+      facts: [scope, html`截至 ${when(new Date(now).toISOString())}`],
       actions: periods,
     }),pageLayout(body,{inspector:null})),
   };

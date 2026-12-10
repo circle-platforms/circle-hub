@@ -28,7 +28,7 @@ export async function resultsPage(ctx: PageContext): Promise<PageResult> {
   const filter = filterForm('/console/results', html`<label>工作流 <input name="pack" value="${pack ?? ''}"></label><label>构建 <input name="build" value="${build ?? ''}"></label>`);
   const titles=await packTitles(ctx);
   const next = listing.next === null ? '' : nextPage('/console/results', { pack, build, cursor: listing.next });
-  return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', sub: link('/console/runs', '任务'), hint: PRODUCTION_RESULT_HINT }), html`${filter}${partial || runs.length !== listing.items.length ? html`<p class="notice">${partial?'部分：':''}本页检查了 ${listing.items.length} 个任务，列出 ${runs.length} 个有生产结果且符合筛选的任务${listing.next !== null ? '；继续查看下一页' : ''}</p>` : ''}${table(
+  return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link('/console/runs', '任务')], hint: PRODUCTION_RESULT_HINT }), html`${filter}${partial || runs.length !== listing.items.length ? html`<p class="notice">${partial?'部分：':''}本页检查了 ${listing.items.length} 个任务，列出 ${runs.length} 个有生产结果且符合筛选的任务${listing.next !== null ? '；继续查看下一页' : ''}</p>` : ''}${table(
     ['任务', uiLabelOf('pack_kind', 'workflow'), '产品 / 版本 / 构建', '开始时间', '条目'],
     runs.map((run) => [html`${link(`/console/results/${run.run}`,taskTitle(run,titles))}${sharedRunNotice(ctx,run)}`, taskTitle(run,titles), [run.product, run.version, run.build].filter(Boolean).join(' / '), time(run.started_at), run.items.length]),
     empty,
@@ -46,7 +46,7 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
     return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选判定或分页位置不对')) };
   }
   const authority = html`<p>${link(`/console/runs/${runId}`, '查看任务完整记录（以任务页的记录为准）')}</p>`;
-  if (detail.production === null) return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', sub: html`${link(`/console/runs/${runId}`, '任务')} · 运行 ${technicalCode(runId)}`, hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${missingProductionResult(detail)}`) };
+  if (detail.production === null) return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link(`/console/runs/${runId}`, '任务'), html`运行 ${technicalCode(runId)}`], hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${missingProductionResult(detail)}`) };
   const commentary=detail.latest!==null&&detail.latest.record!==detail.production.record
     ? html`<p class="notice">另有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列，不替代本页生产结果。</p>`:'';
   const result = detail.production.result;
@@ -71,7 +71,7 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
     selected: value === verdict,
   })), { value: '', label: '全部', selected: verdict === undefined })}</label>`);
   const nav = html`<p>${offset > 0 ? link(`/console/results/${runId}`, '上一页', { verdict, offset: Math.max(0, offset - 500) }) : ''} ${offset + 500 < filtered.length ? link(`/console/results/${runId}`, '下一页', { verdict, offset: offset + 500 }) : ''}</p>`;
-  return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', sub: html`${link(`/console/runs/${runId}`, '任务')} · 运行 ${technicalCode(runId)}`, hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${commentary}
+  return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link(`/console/runs/${runId}`, '任务'), html`运行 ${technicalCode(runId)}`], hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${commentary}
 <p><strong>${countsLine(result.acceptance, result.acceptance === 'accepted' ? result.partitions : undefined, INTERFACE_LABELS)}</strong></p>
 ${definitions([['覆盖', coverageText(result.coverage) ?? '未记录'], ['生产结果记录（start_run 计算）', technicalCode(detail.production.record)]])}
 ${section('跨条目主张（不计入分区）', result.cross_item.length === 0 ? html`<p class="empty">没有</p>` : result.cross_item.map(renderClaim))}

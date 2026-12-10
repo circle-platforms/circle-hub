@@ -7,8 +7,8 @@ import type { PageContext } from './context.ts';
 test('the shared panel groups only current authorized paths and keeps displayed directories slash-free',async()=>{
  const visible=[{space:'owner',paths:['/allowed'],version:{body:{directories:['/','/allowed','/allowed/child','/private'],products:[],entries:[{path:'/allowed/child'},{path:'/private'}]}}}];
  const ctx={principal:{id:'reader'},url:new URL('http://127.0.0.1/console/knowledge?scope=shared'),userName:async()=> '合成授权人',deps:{packs:{},knowledge:{spaces:{visible:async()=>visible}}}} as unknown as PageContext;
- const layout=await spaceLayout(ctx,pageLayout(html`正文`,{detail:true,back:html`<a href="/console/knowledge?scope=shared">返回列表</a>`})),body=render(layout);
- assert.equal(layout.layout.detail,true);assert.match(layout.layout.back?.text??'',/scope=shared/);
+ const layout=await spaceLayout(ctx,pageLayout(html`正文`,{detail:true,back:{href:'/console/knowledge?scope=shared',label:'返回列表'}})),body=render(layout);
+ assert.equal(layout.layout.detail,true);assert.match(layout.layout.back?.href??'',/scope=shared/);
  // Decision 151: the layout adds no summary pane; the count of a scope stands beside the scope in the navigation.
  assert.equal(layout.layout.inspector,null);
  assert.match(layout.layout.sidebar?.text??'',/与我共享 <span class="ch-count">1<\/span>/,'unreadable private rows do not contribute to the count of the scope');

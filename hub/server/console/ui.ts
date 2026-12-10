@@ -52,7 +52,7 @@ export function callout(tone:'info'|'warn'|'unknown',body:unknown):Html{
  return html`<div class="ch-toast" role="status">${dot(tone==='info'?'info':tone==='warn'?'warn':'unknown')}<span>${body}</span></div>`;
 }
 export function sectionHead(title:unknown,sub?:unknown,extra?:unknown,id?:string,hint?:string):Html{
- return html`<div class="ch-page-head"${id?html` id="${id}"`:''}><h2 class="ch-section-label">${hint?tooltip(title,hint):title}${sub?html` · ${sub}`:''}</h2>${extra??''}</div>`;
+ return html`<div class="hub-section-head"${id?html` id="${id}"`:''}><h2 class="ch-section-label">${hint?tooltip(title,hint):title}${sub?html` · ${sub}`:''}</h2>${extra??''}</div>`;
 }
 
 /** A link styled as a button. */
