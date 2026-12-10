@@ -68,6 +68,8 @@ export async function proofInUse(proof: unknown, versionOf: ((pack: string) => P
 
 /** The key under which the executor of a program installed from a kit names the kit. */
 export const INSTALLED_KIT = 'installed_kit';
+/** And the key of the digest of that kit's files when the program was registered (ProgramKit.content): a kit keeps its id when its files change. */
+export const INSTALLED_KIT_FILES = 'installed_kit_files';
 /** The name of the secret that holds the key the Hub calls the installed program of one environment with. */
 export const programKeyName = (environment: string): string => `PROGRAM_KEY_${environment.toUpperCase().replaceAll('-', '_')}`;
 /** The target the program installed for one environment is registered under: by it the environment's own program is found again, and it names no environment an executor covers. */
@@ -154,8 +156,23 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     return named.length > 0 ? named : sources.filter((entry) => isProgram(entry.source) && installedFor(entry) === installedProgramTarget(environment));
   };
 
+  /**
+   * Whether the programs a member installed for an environment were registered from other files of the kit than the ones the Hub
+   * holds now ('another'), or before the Hub kept which ('unrecorded'): the one case in which the installation is offered again.
+   * Nothing when the programs are an administrator's, or the Hub holds no kit, or more than one.
+   */
+  const reinstallOf = async (named: Sources): Promise<{ reinstall?: 'another' | 'unrecorded' }> => {
+    const installed = named.filter((entry) => typeof entry.source.precheck_context[INSTALLED_KIT] === 'string');
+    if (deps.programs === undefined || installed.length === 0) return {};
+    const { kits } = await loadProgramKits(deps.programs.directory);
+    if (kits.length !== 1) return {};
+    const from = installed.map((entry) => entry.source.precheck_context[INSTALLED_KIT_FILES]);
+    if (from.every((content) => content === kits[0]!.content)) return {};
+    return { reinstall: from.some((content) => typeof content === 'string' && content !== kits[0]!.content) ? 'another' : 'unrecorded' };
+  };
+
   /** One definition of a kit as the program installed from it is registered: at its address, with its certificate and the reference of its key. */
-  const installedSource = async (kit: Pick<ProgramKit, 'id'>, definition: Record<string, unknown>, at: { target: string; endpoint: string; ca: unknown; credential: unknown }): Promise<Record<string, unknown>> => ({
+  const installedSource = async (kit: { id: string; content?: string }, definition: Record<string, unknown>, at: { target: string; endpoint: string; ca: unknown; credential: unknown }): Promise<Record<string, unknown>> => ({
     ...definition,
     // At the version of the workflow in use now, whichever the kit was made with.
     ...(definition.proof === undefined ? {} : { proof: await proofInUse(definition.proof, deps.programs?.workflowVersion) }),
@@ -166,7 +183,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     endpoint: at.endpoint,
     ca: at.ca,
     credential: at.credential,
-    precheck_context: { ...((definition.precheck_context ?? {}) as Record<string, unknown>), [INSTALLED_KIT]: kit.id },
+    precheck_context: { ...((definition.precheck_context ?? {}) as Record<string, unknown>), [INSTALLED_KIT]: kit.id, ...(kit.content === undefined ? {} : { [INSTALLED_KIT_FILES]: kit.content }) },
   });
 
   /**
@@ -187,7 +204,9 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const have = new Set((await deps.executors.sources(admin)).filter((entry) => isProgram(entry.source) && entry.source.target === installed.source.target && entry.source.precheck_context[INSTALLED_KIT] === kitId).map((entry) => proofKey(entry.source)));
       for (const definition of kit.also) {
         if (have.has(proofKey(definition))) continue;
-        await deps.executors.add(admin, await installedSource(kit, definition, { target: installed.source.target, endpoint: installed.source.endpoint, ca: installed.source.ca, credential: installed.source.credential }), undefined, note);
+        // The program is the one that was installed: a further definition names the files it was installed from, not the ones the Hub holds now.
+        const from = installed.source.precheck_context[INSTALLED_KIT_FILES];
+        await deps.executors.add(admin, await installedSource({ id: kit.id, ...(typeof from === 'string' ? { content: from } : {}) }, definition, { target: installed.source.target, endpoint: installed.source.endpoint, ca: installed.source.ca, credential: installed.source.credential }), undefined, note);
       }
     } catch (error) {
       programs.log?.('为环境 ' + environment + ' 补登记安装包 ' + kitId + ' 的其余定义时出错：' + (error instanceof Error ? error.name + '：' + error.message.slice(0, 300) : 'Error'));
@@ -336,7 +355,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         if (bytes === null) return { ok: false, said: `现在还不能上机验证：验证程序登记的文档 ${name}（${slot}）在 Hub 里读不到。缺的是管理员把它发布出来。` };
         documents[slot] = bytes;
       }
-      return { ok: true, program: { id: program.id, documents } };
+      return { ok: true, program: { id: program.id, documents, ...(await reinstallOf(named)) } };
     },
 
     async prepareProgram({ owner, environment, host, devices, origin }) {

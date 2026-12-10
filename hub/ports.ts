@@ -663,7 +663,7 @@ export interface HostedEnvironments {
    * the registration writes. An address only says which program is meant: nothing is sent to an address because a registration
    * writes it. `said` is what the member is told, in words: what is missing and who can supply it.
    */
-  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>> } } | { ok: false; said: string; /** True when no program is registered for the environment at all: the one case in which an installation is offered. */ unregistered?: true }>;
+  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>>; /** Set when the member installed the program from a kit and the Hub now holds other files of it ('another'), or did not keep which files it was installed from ('unrecorded'): the installation is then offered again. */ reinstall?: 'another' | 'unrecorded' } } | { ok: false; said: string; /** True when no program is registered for the environment at all: the one case in which an installation is offered. */ unregistered?: true }>;
   /**
    * Binds the environment to the program: publishes the environment's own copy of each document the program reads, registers the
    * executor that verifies on the environment's devices, and gives it to the owner. All of it is the Hub's own act with the owner named.

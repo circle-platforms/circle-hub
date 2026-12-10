@@ -55,6 +55,11 @@ export const ProgramKitManifest = z.strictObject({
 export interface ProgramKit extends z.infer<typeof ProgramKitManifest> {
   /** Where its files are. */
   directory: string;
+  /**
+   * The SHA-256 over what a jump host is handed: the name of the script and every file by name, digest and size. It tells one content
+   * of a kit from another under the same id; the title and the definitions are not part of it.
+   */
+  content: string;
 }
 
 const causeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : 'Error');
@@ -90,13 +95,17 @@ export async function loadProgramKits(root: string): Promise<{ kits: ProgramKit[
         if (found === null || !found.isFile() || found.size !== file.size) { wrong = file.name; break; }
       }
       if (wrong !== null) { problems.push(name + ': the file ' + wrong + ' is missing, is no regular file or has another size'); continue; }
-      kits.push({ ...parsed.data, directory });
+      kits.push({ ...parsed.data, directory, content: contentOf(parsed.data) });
     } catch (error) {
       problems.push(name + ': ' + (error instanceof SyntaxError ? 'kit.json is no JSON' : 'could not be read (' + causeOf(error) + ')'));
     }
   }
   return { kits, problems };
 }
+
+/** What a jump host is handed of a kit, as one digest: the script's name and the files by name, in the order of their names. */
+const contentOf = (kit: Pick<z.infer<typeof ProgramKitManifest>, 'script' | 'files'>): string =>
+  createHash('sha256').update(JSON.stringify([kit.script, [...kit.files].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((file) => [file.name, file.sha256, file.size])])).digest('hex');
 
 /** Digests already computed, by path, size and modification time: a kit of tens of megabytes is not hashed again for every command. */
 const digests = new Map<string, string>();
