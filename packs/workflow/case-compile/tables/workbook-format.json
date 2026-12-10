@@ -1,6 +1,6 @@
 {
   "schema": "case-compile.workbook-format@1",
-  "generator": "case-compile@3.30.19",
+  "generator": "case-compile@3.30.20",
   "worksheet_part": "xl/worksheets/sheet1.xml",
   "cell_types": [
     "inlineStr",
@@ -8,6 +8,8 @@
   ],
   "identity_generator_column": 6,
   "statement_type": 2,
+  "preparation_statement": 9000,
+  "preparation_description": "上机前清理：运行环境配置声明的调用，不属于这条原始用例",
   "max_rows": 5000,
   "max_cell_chars": 32767,
   "max_model_bytes": 8388608,

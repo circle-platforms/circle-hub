@@ -1,6 +1,7 @@
 import { PRIOR_DEVICE_HISTORY_DISCLAIMER, type CompileBriefV1 } from './authoring-brief.ts';
 import { LEADING_PROMPT, LOG_STAMP } from './delivery.ts';
 import { isRecord } from './text.ts';
+import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 
 export const DEVICE_HISTORY_SCHEMA = 'device-history@1';
 export const HISTORY_DIRECTORY = 'history';
@@ -76,7 +77,8 @@ export function stepCommands(log: string): StepCommand[] {
   for (const raw of log.replace(/\r/g, '').split('\n')) {
     const line = raw.replace(LOG_STAMP, '');
     const mark = /^#{4,}\s+step\s*(\d+)\s*:/.exec(line);
-    if (mark) { open = Number(mark[1]); continue; }
+    // A statement of the preparation range is a call the deployment declared before the case, not a command of the case.
+    if (mark) { open = Number(mark[1]) >= FORMAT.preparation_statement ? null : Number(mark[1]); continue; }
     if (/^#{4,}\s+(?:begin|end) case:/.test(line)) { open = null; continue; }
     if (open === null) continue;
     const device = /^(\S+) - sends command in (\S+): (.*)$/.exec(line);
