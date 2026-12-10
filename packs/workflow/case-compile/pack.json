@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.22",
+  "version": "3.30.23",
   "kind": "workflow",
   "dependencies": [
     {
@@ -284,8 +284,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "1a31fce088de0d88798d5d1d4b3926a0adcdb94b75792a43448e2ce1ced8be4a",
-      "size": 76603
+      "sha256": "78cf9bd18109538a0086178cf0ad206da6cf2990e053304b9bb026693d8b0df1",
+      "size": 77353
     },
     {
       "path": "functions/device-history.ts",
@@ -834,7 +834,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "ab3f0e5a02790833a67d39d3ae91032a37c925868403b8b2104cb2ba66cad106",
+      "sha256": "321c71701d4e9a627092040fa92c5e2c29d5057757e6ea4c1b7ca748795ec861",
       "size": 196522
     },
     {
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "1ab999bc9bb10fabea6ff0c9fe39e57399df65df8126ada60d1136b316a00823",
+      "sha256": "c2175bb4821a17bc0870912f89916df582032fbd0420f33813b92ff6dd2d86ad",
       "size": 196526
     },
     {
@@ -969,7 +969,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "2aa87be0214307cfa369b5b5e493cd1af1c9cb750b28be8647bee5c276edcb9e",
+      "sha256": "e18f3c6f5aba49a10c5a32dbe490e125646266c3298d90803f9d89a71667e75c",
       "size": 196475
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "e872518bdd6a8ef17241e1c14efff80f32096c0e0ceda48e785cf1bd93602fd3",
+      "sha256": "7adf7d4c549d7af5cb470fea64a75fd6939d46a49485ceaa428cba01135647db",
       "size": 196479
     },
     {
@@ -1114,7 +1114,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "dd8556b49d21820274e6dfbc822e47e73252f2c0f9fbb2e40a2c231340a0e54b",
+      "sha256": "b0c3e1658ba306f4d4f6adfca755fcfa543f6678bb0420782659a7b0796c8e77",
       "size": 554
     },
     {
@@ -1124,8 +1124,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "f1b753ad202cbf32e9607f93fcefc2eb24e515c0183566c229c8e77d131f1214",
-      "size": 72132
+      "sha256": "2c852ed51c3107a23bd68b87da3954584472fcfd9730e80fa8a3e3770d09f8ac",
+      "size": 72575
     },
     {
       "path": "tools/authoring-brief.ts",
