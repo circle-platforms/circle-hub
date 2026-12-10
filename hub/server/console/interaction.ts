@@ -4,7 +4,7 @@ export const INTERACTION_SCRIPT = `(() => {
  let request = null, sequence = 0, changedHistory = false, activeDialog = null, dialogOpener = null, lastPath = location.pathname + location.search;
  const dialogOpeners = new Map(), dialogParents = new Map(), inert = new Map(), pendingForms = new WeakSet(), disabledByUs = new Set(), successful = new WeakSet();
  const controls = 'a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
- const currentDialog = () => { let id;try{id=decodeURIComponent(location.hash.slice(1));}catch{return null;}const node=document.getElementById(id);return node?.matches('.ch-dialog')?node:null; };
+ const currentDialog = () => { let id;try{id=decodeURIComponent(location.hash.slice(1));}catch{return null;}const node=document.getElementById(id);return node?.matches('.ch-dialog-layer')?node:null; };
  const visible = (node) => node.getClientRects().length > 0 && !node.closest('[inert]');
  const details = (root) => [...root.querySelectorAll('details')].map((node,i) => [node.id || (node.querySelector('summary')?.textContent.trim() || '') + ':' + i,node]);
  const fields = (root) => [...root.querySelectorAll('input,textarea,select')].filter(node => node.name && node.type !== 'hidden' && node.type !== 'password' && node.type !== 'file');
@@ -40,7 +40,7 @@ export const INTERACTION_SCRIPT = `(() => {
    for (const sibling of node.parentElement.children) if (sibling !== node && sibling instanceof HTMLElement) { inert.set(sibling,sibling.inert); sibling.inert = true; }
    if (node.parentElement === document.body) break;
   }
-  const focus=()=>{if(currentDialog()!==next||!next.isConnected)return;const first=[...next.querySelectorAll(controls)].find(visible)||next;if(first===next)next.tabIndex=-1;first.focus({preventScroll:true});};
+  const focus=()=>{if(currentDialog()!==next||!next.isConnected)return;const card=next.querySelector('[role="dialog"]')||next;card.tabIndex=-1;card.focus({preventScroll:true});};
   focus();requestAnimationFrame(()=>{if(!next.contains(document.activeElement))focus();});
  };
  const focusSelection = () => {
@@ -113,7 +113,7 @@ export const INTERACTION_SCRIPT = `(() => {
   } catch (error) { if (error.name !== 'AbortError') announce('页面加载未完成，请检查连接后重试。'); }
   finally { clearTimeout(waiting);if (own === sequence) { const shell = document.querySelector('.ch-app');shell?.removeAttribute('aria-busy');shell?.querySelectorAll('.ch-plot').forEach(node => node.classList.remove('is-loading')); } }
  };
- const positionTip=element=>{const trigger=element.closest?.('.ch-tip');if(!trigger)return;const bubble=trigger.querySelector('.ch-tip-bubble');if(!bubble)return;trigger.classList.remove('is-below','is-edge-right');const panel=trigger.closest('.ch-dialog-panel')?.getBoundingClientRect(),bounds=bubble.getBoundingClientRect();trigger.classList.toggle('is-below',bounds.top<Math.max(8,panel?.top+8||8));trigger.classList.toggle('is-edge-right',bounds.right>Math.min(innerWidth-8,panel?.right-8||innerWidth-8));};
+ const positionTip=element=>{const trigger=element.closest?.('.ch-tip');if(!trigger)return;const bubble=trigger.querySelector('.ch-tip-bubble');if(!bubble)return;trigger.classList.remove('is-below','is-edge-right');const panel=trigger.closest('.ch-dialog')?.getBoundingClientRect(),bounds=bubble.getBoundingClientRect();trigger.classList.toggle('is-below',bounds.top<Math.max(8,panel?.top+8||8));trigger.classList.toggle('is-edge-right',bounds.right>Math.min(innerWidth-8,panel?.right-8||innerWidth-8));};
  const showChart = (target) => {
   const figure = target.closest('[data-chart]');if (!figure) return;
   const index = target.dataset.chartIndex;
@@ -131,14 +131,14 @@ export const INTERACTION_SCRIPT = `(() => {
  document.addEventListener('click',event => {
   if (!(event.target instanceof Element) || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest('a[href]');
-  if (link?.closest('.ch-dialog') && link.getAttribute('href') === '#_') { event.preventDefault();closeDialog();return; }
+  if (link?.closest('.ch-dialog-layer') && link.getAttribute('href') === '#_') { event.preventDefault();closeDialog();return; }
   if (link) {
    if (link.target || link.hasAttribute('download')) return;
    const url = new URL(link.href,location.href);
    if (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search && url.hash) {
     const target = document.getElementById(decodeURIComponent(url.hash.slice(1)));
     if(link.closest('[data-page-toc]'))requestAnimationFrame(()=>focusContents(url.hash));
-    if (target?.matches('.ch-dialog')) { dialogParents.set(target.id,location.hash !== url.hash ? location.hash : '');dialogOpeners.set(target.id,link);dialogOpener = link; }
+    if (target?.matches('.ch-dialog-layer')) { dialogParents.set(target.id,location.hash !== url.hash ? location.hash : '');dialogOpeners.set(target.id,link);dialogOpener = link; }
     return;
    }
    if (link.matches('.ch-chip,.ch-page-tabs a,[data-enhance]') || link.closest('[data-row-href]')) { event.preventDefault();void navigate(url); }
@@ -154,7 +154,7 @@ export const INTERACTION_SCRIPT = `(() => {
   const dialog = currentDialog();
   if (dialog) {
    if (event.key === 'Escape') { event.preventDefault();closeDialog();return; }
-   if (event.key === 'Tab') { const list = [...dialog.querySelectorAll(controls)].filter(visible),at = list.indexOf(document.activeElement);if (!list.length) { event.preventDefault();dialog.focus(); } else if (event.shiftKey && at <= 0) { event.preventDefault();list.at(-1).focus(); } else if (!event.shiftKey && at === list.length-1) { event.preventDefault();list[0].focus(); } }return;
+   if (event.key === 'Tab') { const list = [...dialog.querySelectorAll(controls)].filter(visible),at = list.indexOf(document.activeElement);if (!list.length) { event.preventDefault();(dialog.querySelector('[role="dialog"]')||dialog).focus(); } else if (event.shiftKey && at <= 0) { event.preventDefault();list.at(-1).focus(); } else if (!event.shiftKey && at === list.length-1) { event.preventDefault();list[0].focus(); } }return;
   }
   if (event.key === 'Escape') { const back = document.querySelector('.ch-app.is-detail [aria-label="返回列表"] a');if(back) { event.preventDefault();void navigate(back.href); }return; }
   if (target.closest('input,textarea,select,button,summary,[data-theme-switch]')) return;

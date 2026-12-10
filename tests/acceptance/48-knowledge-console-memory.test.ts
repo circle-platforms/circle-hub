@@ -187,7 +187,7 @@ test('entry inspectors keep counts with labels and one ordered action row; openi
  const foot=/<footer class="ch-inspector-actions">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
   assert.match(foot,/ch-btn--ghost[^>]*>知识版本记录<\/a>[\s\S]*ch-btn--danger[^>]*>撤回…<\/a>[\s\S]*ch-btn--secondary[^>]*>分享到公共空间…<\/a>[\s\S]*ch-btn--primary[^>]*>编辑<\/a>/);
  assert.doesNotMatch(foot,/<details|<summary|<form/);
- assert.match(reply.body,/<div class="ch-dialog" id="withdraw-entry"[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);
+ assert.match(reply.body,/<div class="ch-dialog-layer" id="withdraw-entry">[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);
  const confirmation=await browser.get(path+'#withdraw-entry');assert.equal(confirmation.status,200);
  assert.equal(await hub.records.store.watermark!(),before,'GET selection and confirmation never perform a withdrawal');
  assert.equal((await spaces.entry(owner.principal,current.root,'/方法/认证',current.entry))?.row.status,'verified');
