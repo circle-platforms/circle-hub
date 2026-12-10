@@ -5,6 +5,7 @@ import { badge as designBadge } from 'circle-design/components/badge';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
 import { descriptionList } from 'circle-design/components/description-list';
+import { field as designField } from 'circle-design/components/text-field';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
@@ -51,7 +52,7 @@ export function stat(label: unknown, value: number | string): Html {
 }
 
 export function field(label: string, control: Html, hint?: string, error?: Html): Html {
-  return html`<label class="ch-field"${hint ? html` title="${hint}"` : ''}><span class="ch-field-label">${hint?tooltip(label,hint):label}</span><span class="ch-input">${control}</span>${error??''}</label>`;
+  return fromDesign(designField({ title: hint, label: asChild(hint ? tooltip(label, hint) : label), control: asChild(control), error: asChild(error) }));
 }
 
 export function commandLink(dialog:CommandDialog,label:unknown='查看命令…',cls='ch-btn ch-btn--secondary'):Html{
