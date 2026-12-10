@@ -397,7 +397,7 @@ export interface ExportedJob {
     item: string; verdict: import('../contracts/generated/vocabulary.ts').Verdict;
     qualifier?: { epistemic: import('../contracts/generated/vocabulary.ts').Epistemic; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
     accepted_as_fact?: false; missing_facts?: string[]; missing_fact?: string; next_action?: string;
-    code?: string; judgment_premises?: import('../contracts/src/claim.ts').Claim[];
+    code?: string;
     report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_verdict?: import('../contracts/generated/vocabulary.ts').Verdict; missing_fact?: string; next_action?: string };
     evidence?: { log?: string; sessions?: Record<string, string> };
   }> | null;
