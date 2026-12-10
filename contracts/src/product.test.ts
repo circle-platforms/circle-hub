@@ -82,6 +82,14 @@ test('a command policy declares persistence channels and forbidden combinations 
   assert.ok(!twice.success && twice.error.issues.some((i) => /declared twice/.test(i.message)), 'the problem names the repeated id');
 });
 
+test('a command policy declares the parameters that hold a secret, each parameter of a command once', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const row = { command_prefix: '/commands/demo/login', parameter: 1, source: 'the manual row of demo login: secret is the password of the account' };
+  assert.deepEqual(CommandPolicy.parse({ ...base, credentials: [row, { ...row, parameter: 2 }] }).credentials, [row, { ...row, parameter: 2 }]);
+  for (const bad of [[{ ...row, command_prefix: '/manual/demo' }], [{ ...row, parameter: -1 }], [{ ...row, parameter: 0.5 }], [{ command_prefix: row.command_prefix, parameter: 1 }], [{ ...row, source: 'two\nlines' }], [{ ...row, value: 'x' }], [row, { ...row, source: 'the same parameter again' }]])
+    assert.ok(!CommandPolicy.safeParse({ ...base, credentials: bad }).success, JSON.stringify(bad));
+});
+
 test('a catalog may be limited to the entries of one declared producer', () => {
   const limited = { ...declaration, catalogs: [{ ...declaration.catalogs[0], producer: 'command-tree' }] };
   assert.ok(ProductDeclaration.safeParse(limited).success);

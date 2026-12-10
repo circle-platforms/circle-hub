@@ -23,7 +23,7 @@ import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
-export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[] }
+export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; credentials?: Array<{ command_prefix: string; parameter: number; source: string }> }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
@@ -98,7 +98,9 @@ export function policyOf(value: unknown): BriefPolicy | null {
     .map((rule) => ({ source_prefix: rule.source_prefix as string, inverse_prefix: rule.inverse_prefix as string, ...(typeof rule.leading_parameters === 'number' ? { leading_parameters: rule.leading_parameters } : {}) }));
   const pairs = Array.isArray(value.inverse_alternatives) ? value.inverse_alternatives.filter((pair): pair is string[] => Array.isArray(pair) && pair.every((member) => typeof member === 'string')) : [];
   const levels = Array.isArray(value.configuration_access) ? value.configuration_access.filter((level): level is string => typeof level === 'string') : null;
-  return { inverse_rules: rules, inverse_alternatives: pairs, read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'), ...(levels?.length ? { configuration_access: levels } : {}) };
+  const secrets = (Array.isArray(value.credentials) ? value.credentials : []).filter(isRecord).filter((row) => typeof row.command_prefix === 'string' && typeof row.parameter === 'number' && typeof row.source === 'string')
+    .map((row) => ({ command_prefix: row.command_prefix as string, parameter: row.parameter as number, source: row.source as string }));
+  return { inverse_rules: rules, inverse_alternatives: pairs, read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'), ...(levels?.length ? { configuration_access: levels } : {}), ...(secrets.length ? { credentials: secrets } : {}) };
 }
 
 /** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
@@ -398,6 +400,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   for (const path of commands) {
     const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
+    for (const secret of policy?.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`口令位：这条命令的第 ${secret.parameter + 1} 个参数是产品声明的口令位（依据：${secret.source}），带这个参数的命令不发到设备。`);
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
       : cmd.inverse.kind === 'runner_cleanup' ? `执行器收尾（无需手写 cleanup:true）：${cmd.inverse.detail.replace('不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true', '禁止写入 cleanup:true')}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
