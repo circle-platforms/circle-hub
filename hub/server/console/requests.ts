@@ -77,6 +77,6 @@ export async function awaitingRequests(ctx: PageContext, requests: readonly RunR
       html`${when(group.due)}${group.overdue > 0 ? html` ${chip(`${count(group.overdue)} 条${uiLabelOf('request_status', 'overdue')}`, 'fail')}` : ''}`,
     ];
   }));
-  return html`<section class="ch-section" data-requests>${box({ title: `${uiLabelOf('request_status', 'waiting')}的请求`, meta: `共 ${count(total)} 条，内容相同的归并为 ${count(groups.length)} 类`, hint: '请求的处理在接收人的客户端中完成；本页只显示请求的内容、接收人与期限。内容和后续处理都相同的请求归并为一行。' },
+  return html`<section class="hub-stack" data-requests>${box({ title: `${uiLabelOf('request_status', 'waiting')}的请求`, meta: `共 ${count(total)} 条，内容相同的归并为 ${count(groups.length)} 类`, hint: '请求的处理在接收人的客户端中完成；本页只显示请求的内容、接收人与期限。内容和后续处理都相同的请求归并为一行。' },
     table(['待补充内容', '类型', '数量', ...(showTask ? ['所属任务'] : []), '接收人', '最早期限'], rows, '没有记录', 'requests'), { flush: true, ...(cut ? { foot: cut } : {}) })}</section>`;
 }

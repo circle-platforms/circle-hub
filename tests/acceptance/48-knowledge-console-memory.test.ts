@@ -56,7 +56,7 @@ test('space panels show all four readable scopes and only verified own knowledge
  assert.match(own.body,/已验证<\/span><span class="ch-tip-bubble"|已验证<\/span>[\s\S]{0,40}ch-tip-bubble/);assert.ok(own.body.includes('已逐字核对来源引文与路径，不代表陈述已获事实确认。'));
  {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.match(detail.body,/<p class="ch-meta" data-verified-scope>已逐字核对来源引文与路径，不代表陈述已获事实确认。<\/p>/);}
  assert.match(textOf(parse(own.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(own.body,/上限 1073741824 字节/);
- assert.match(own.body,/<details class="ch-section" id="knowledge-history"><summary[^>]*>知识版本记录<\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>知识版本记录/);
+ assert.match(own.body,/<details class="hub-stack" id="knowledge-history"><summary[^>]*>知识版本记录<\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>知识版本记录/);
  // The label says which version it is, and the hover text gives the full time with its zone (wording table, W37 and W38).
  assert.match(own.body,/<span class="nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
  assert.equal((own.body.match(/href="#grant-knowledge"/g)??[]).length,1);
@@ -183,7 +183,7 @@ test('entry inspectors keep counts with labels and one ordered action row; openi
  const path=space({space:owner.user.id,path:'/方法/认证',root:current.root,entry:current.entry});
  const before=await hub.records.store.watermark!(),reply=await browser.get(path);
  assert.equal(reply.status,200,reply.body);
- assert.match(reply.body,/<h2 class="ch-section-label"[^>]*>来源 · 1<\/h2>/);
+ assert.match(reply.body,/<h2 class="ch-section-title"[^>]*>来源 <span class="ch-section-count">1<\/span><\/h2>/);
  const foot=/<footer class="ch-inspector-actions">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
   assert.match(foot,/ch-btn--ghost[^>]*>知识版本记录<\/a>[\s\S]*ch-btn--danger[^>]*>撤回…<\/a>[\s\S]*ch-btn--secondary[^>]*>分享到公共空间…<\/a>[\s\S]*ch-btn--primary[^>]*>编辑<\/a>/);
  assert.doesNotMatch(foot,/<details|<summary|<form/);

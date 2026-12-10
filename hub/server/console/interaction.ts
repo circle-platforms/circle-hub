@@ -172,7 +172,7 @@ export const INTERACTION_SCRIPT = `(() => {
  };
  const uncertain = form => {
   settleForm(form);form.dataset.liveDirty='true';if(form.querySelector('[data-post-uncertain]'))return;
-  const box=document.createElement('div');box.className='ch-section';box.dataset.postUncertain='';box.setAttribute('role','status');
+  const box=document.createElement('div');box.className='hub-stack';box.dataset.postUncertain='';box.setAttribute('role','status');
   const message=document.createElement('p');message.textContent='未能确认保存结果。输入已保留，请先查看当前内容或记录，确认后再继续编辑；不会自动重发。';box.append(message);
   const current=document.createElement('a');current.href=location.href;current.target='_blank';current.rel='noopener';current.textContent='在新页面核对当前内容';box.append(current);
   const resume=document.createElement('button');resume.type='button';resume.className='ch-btn ch-btn--secondary';resume.dataset.postResume='';resume.textContent='已核对结果，继续编辑';resume.addEventListener('click',()=>{pendingForms.delete(form);form.querySelectorAll('[data-submitter-copy]').forEach(node=>node.remove());box.remove();form.querySelector('input:not([type=hidden]),textarea,select')?.focus();});box.append(resume);form.prepend(box);resume.focus();

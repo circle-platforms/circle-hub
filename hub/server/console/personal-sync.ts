@@ -57,7 +57,7 @@ async function purgeRequestPanel(ctx:PageContext,epoch:string):Promise<Html>{
   const confirm=postForm({action:'/console/knowledge/do/sync-confirm-purge',csrf:ctx.csrf??'',fields:html`<input type="hidden" name="epoch" value="${epoch}"><input type="hidden" name="record" value="${digest}">`,submit:'确认清除',danger:true,extra:` id="${id}-form"`});
   return html`<li><p>${client?.name??UNREPORTED_CLIENT} 请求清除 Hub 副本 · ${timestamp(body.at)}，${timestamp(body.expires_at)} 前有效</p>${technical(html`${facts([['名称来源',client?.origin??'未记录'],['同步请求',body.http_request]])}`)}${actionLink('#'+id,'确认清除…','danger')}${dialog(id,'确认清除 Hub 副本',html`<p>清除 Hub 上的私人知识、原文、记忆和版本记录，文件夹分享随之失效。公共空间副本与客户端设备上的副本保留；恢复清除前的备份会带回旧内容。确认后，该客户端重试同一请求即可得到结果。</p>${purgeFacts(impact)}${runCitationText(impact)}<label class="ch-field"><span><input type="checkbox" name="confirm_purge" value="true" required form="${id}-form">确认清除 Hub 上的私人空间内容</span></label>`,confirm)}</li>`;
  }));
- return html`<section class="ch-section" data-sync-purge-requests><h3>待确认的清除请求</h3><p class="ch-meta">客户端经同步接口请求清除时，只有在这里确认后才会执行。</p><ul class="ch-feed">${rows}</ul></section>`;
+ return html`<section class="hub-stack" data-sync-purge-requests><h3>待确认的清除请求</h3><p class="ch-meta">客户端经同步接口请求清除时，只有在这里确认后才会执行。</p><ul class="ch-feed">${rows}</ul></section>`;
 }
 /** A rendered form cannot restore content from an epoch that has since been purged. */
 export async function checkPersonalFormEpoch(ctx:PageContext,expected:string|undefined|null):Promise<void>{

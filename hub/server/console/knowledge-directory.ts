@@ -42,7 +42,7 @@ export async function knowledgeDirectory(ctx:PageContext,nodes:NodesPage,version
  const blocks:Html[]=[];
  for(const node of nodes.nodes){
   const current=node.path===(ctx.url.searchParams.get('path')??'/'),location={space,root:version.root,path:node.path,scope:ctx.url.searchParams.get('scope')},folder=directoryName(node.path);
-  if(!current&&node.entries.length===0){blocks.push(html`<section class="ch-section" data-empty-child><p>${link('/console/knowledge/space',folder,location)} · 此子文件夹暂无知识</p><p class="ch-meta">进入文件夹查看其子目录${own?'或新建知识':''}。</p></section>`);continue;}
+  if(!current&&node.entries.length===0){blocks.push(html`<section class="hub-stack" data-empty-child><p>${link('/console/knowledge/space',folder,location)} · 此子文件夹暂无知识</p><p class="ch-meta">进入文件夹查看其子目录${own?'或新建知识':''}。</p></section>`);continue;}
   const headers:Array<string|Html>=[...(own?['选择']:[]),'陈述',html`<span title="${ENTRY_KIND.map(kind=>uiLabelOf('entry_kind',kind)).join('、')}">类型</span>`,'分享范围','状态',...(showCitations?['被引用']:[]),...(space==='team'?['提交人','来源','合并时间']:[])];
   const product=version.body.products.some(mount=>containsDirectory(mount.path,node.path));
   const audienceText=node.entries.length?(await currentAudience(ctx,space,node.path,product)).text:'';

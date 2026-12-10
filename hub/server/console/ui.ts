@@ -5,6 +5,7 @@ import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
 import { html, href, icon, asChild, fromDesign, type Html, type ICONS } from './html.ts';
 import { linkButton } from 'circle-design/components/button';
 import { chipLinks } from 'circle-design/components/filter-chip';
+import { sectionHead as designSectionHead } from 'circle-design/components/section';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -31,6 +32,8 @@ export interface CardHead {
   tail?: unknown;
   /** How to read the card: shown on hover over the title, never inline (factual notes stay in meta). */
   hint?: string;
+  /** In the detail pane or a dialog: the 12-pixel label instead of the main area's title. */
+  label?: boolean;
 }
 
 export const card=panel;
@@ -52,7 +55,7 @@ export function callout(tone:'info'|'warn'|'unknown',body:unknown):Html{
  return html`<div class="ch-toast" role="status">${dot(tone==='info'?'info':tone==='warn'?'warn':'unknown')}<span>${body}</span></div>`;
 }
 export function sectionHead(title:unknown,sub?:unknown,extra?:unknown,id?:string,hint?:string):Html{
- return html`<div class="hub-section-head"${id?html` id="${id}"`:''}><h2 class="ch-section-label">${hint?tooltip(title,hint):title}${sub?html` · ${sub}`:''}</h2>${extra??''}</div>`;
+ return fromDesign(designSectionHead({ title: asChild(hint?tooltip(title,hint):title), count: sub ? asChild(sub) : undefined, actions: extra === undefined || extra === null ? undefined : asChild(extra), ...(id ? { id } : {}) }));
 }
 
 /** A link styled as a button. */

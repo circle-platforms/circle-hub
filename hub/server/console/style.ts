@@ -102,6 +102,9 @@ const SHELL_CSS = `
 
 
 .ch-chip[aria-current] { background:var(--surface-pressed);box-shadow:inset 0 0 0 1px var(--focus-ring);color:var(--text-primary); }
+/* A plain column of blocks (the content area, a form, the account in the navigation): the console's own, so that only titled
+   sections carry the library's section class. */
+.hub-stack { display: flex; flex-direction: column; gap: var(--space-2); }
 [data-columns] { display:grid; gap:var(--space-6); align-items:start; }
 [data-columns="2"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
 [data-columns="3"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -131,9 +134,9 @@ const SHELL_CSS = `
 /* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
 .ch-table tbody tr.is-selected:hover td { background: color-mix(in srgb, var(--area) 8%, transparent); }
 .ch-table th { background: var(--surface-1); }
-[data-area-content], [data-area-content] .ch-section { min-width: 0; }
-[data-area-content] .ch-section { margin: 0; }
-[data-area-content] > .ch-section + .ch-section { margin-top: var(--space-6); }
+[data-area-content], [data-area-content] :is(.ch-section, .hub-stack) { min-width: 0; }
+[data-area-content] :is(.ch-section, .hub-stack) { margin: 0; }
+[data-area-content] > :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-6); }
 [data-area-content] pre { max-width: 100%; box-sizing: border-box; overflow: auto; }
 [data-area-content] [data-fields] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 [data-area-content] [data-wide-field] { grid-column: 1 / -1; }
@@ -153,7 +156,7 @@ const SHELL_CSS = `
 .ch-pane:has([data-page-toc]) [id]{scroll-margin-top:160px}
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-row-title { overflow-wrap: anywhere; }
-.ch-inspector [data-area-content] .ch-section + .ch-section { margin-top: var(--space-5); }
+.ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
 [data-technical] > summary,[data-knowledge-guide] > summary { color: var(--text-link); font: 400 12px/18px var(--font-sans); cursor: pointer; }
 .ch-dialog [data-fields] { display: grid; gap: var(--space-3); }
@@ -162,21 +165,16 @@ const SHELL_CSS = `
 .ch-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ch-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
-/* A section's heading line (panel(), sectionHead()): the heading and its count at the left, the actions at the right on the
-   heading's bottom edge, wrapping under it when there is no room. The console's own until its sections take the library's. */
-.hub-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
-.hub-section-head > div:first-child { flex: 1 1 180px; min-width: 0; }
-.hub-section-head > .ch-actions { margin-left: auto; }
 .ch-nav .ch-brand > span { flex: 1; }
 .ch-nav .ch-brand > label, [data-navigation-toggle] { display: none; }
 .ch-nav form { margin: 0; }
 .ch-nav .ch-input { width: 100%; }
-.ch-nav-item > span:last-child, .ch-nav-foot .ch-section > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-nav-item > span:last-child, .ch-nav-foot .hub-stack > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The places stand in named groups; the icon of the current place takes its area's colour where it has one. */
 .ch-nav-list > .ch-nav-label:first-child { margin-top: 0; }
 .ch-nav-item[aria-current]:is(.area-task, .area-knowledge, .area-workflow) > svg { color: var(--area); }
 .ch-nav-sub section { margin: 0; min-width: 0; }
-.ch-inspector > .ch-section { margin: 0; }
+.ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
 /* The folder tree is nested lists of links (accessibility guide, lists); a folder inside a folder is indented. */
 .ch-nav-tree ul { margin: 0; padding: 0; list-style: none; min-width: 0; }
 .ch-nav-tree li { min-width: 0; }
@@ -187,7 +185,7 @@ const SHELL_CSS = `
 .ch-nav-tree a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-nav-foot { flex-wrap: wrap; gap: var(--space-2); }
 .ch-nav-foot > .ch-actions { width: 100%; flex-wrap: nowrap; }
-.ch-nav-foot .ch-section { flex: 1; gap: 0; min-width: 0; }
+.ch-nav-foot .hub-stack { flex: 1; gap: 0; min-width: 0; }
 .ch-nav-foot form { flex: none; }
 /* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
    rule for an option chosen before its script runs, and after it, so it wins. */
@@ -196,7 +194,7 @@ const SHELL_CSS = `
 [data-sign-in][data-wide] { width: min(720px, calc(100% - 32px)); }
 body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--space-6) 0; box-sizing: border-box; background: var(--surface-0); }
 [data-sign-in] .ch-brand { padding: 0; }
-[data-sign-in] .ch-section { gap: var(--space-4); }
+[data-sign-in] :is(.ch-section, .hub-stack) { gap: var(--space-4); }
 [data-sign-in] .ch-field { margin: 0; }
 [data-sign-in] .ch-input { width: 100%; }
 [data-sign-in] form { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; }
@@ -216,7 +214,6 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
  [data-navigation-toggle]:not(:checked) ~ form, [data-navigation-toggle]:not(:checked) ~ .ch-nav-list, [data-navigation-toggle]:not(:checked) ~ .ch-nav-foot { display: none; }
  .ch-nav > form, .ch-nav-list, .ch-nav-foot { margin-top: var(--space-3); }
  .ch-nav-foot { margin-top: var(--space-4); }
- .hub-section-head > .ch-actions { margin-left: 0; width: 100%; }
  [data-sign-in] { padding: var(--space-5); }
 }
 `;
@@ -229,9 +226,9 @@ const HEALTH_CSS = `
 .ch-chart.ch-curve .gapband { fill: var(--surface-hover); }
 .ch-chart.ch-curve .mark { stroke: var(--status-fail); stroke-width: 1; shape-rendering: crispEdges; }
 .ch-chart.ch-curve .dot.pin { fill: var(--status-fail); }
-.ch-section > .ch-stats + .ch-stats { margin-top: var(--space-2); }
+:is(.ch-section, .hub-stack) > .ch-stats + .ch-stats { margin-top: var(--space-2); }
 [data-area-content] > [data-cards] { margin-top: var(--space-4); }
-[data-area-content] > [data-cards] + .ch-section, [data-area-content] > .ch-section + [data-cards] { margin-top: var(--space-5); }
+[data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
 .ch-tool { white-space: nowrap; }
 /* The knowledge folder list: the table fits its box (the statement wraps, the other columns keep their text on one line) instead of
    scrolling inside it; on a narrow screen each entry is a block with its column names beside the values. */
@@ -326,7 +323,7 @@ const AUDIT_CSS = `
   .hub :is(.ch-table, .ch-kv, .ch-crumbs, .ch-meta, .ch-feed, .ch-list, .ch-actions, .ch-card-foot, .ch-card-tail, p, li, dd) > a:not(.ch-btn, .ch-row, .ch-nav-item), .hub .ch-table td a:not(.ch-btn) { padding-block: 4px; }
   /* A short name (one or two characters) is as wide as it is high. */
   .hub .ch-table td a:not(.ch-btn), .hub .ch-crumbs a { display: inline-block; min-width: 24px; }
-  .hub :is(.ch-source-head, .ch-section) > a:not(.ch-btn, .ch-row) { min-height: 24px; align-content: center; }
+  .hub :is(.ch-source-head, .ch-section, .hub-stack) > a:not(.ch-btn, .ch-row) { min-height: 24px; align-content: center; }
   .hub summary { min-height: 24px; align-content: center; }
   .hub :is(input[type="checkbox"], input[type="radio"]) { min-width: 24px; min-height: 24px; }
   .hub :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) { min-height: 32px; }

@@ -19,7 +19,7 @@ test('deletion preview is administrator-only and read-only; tombstone pages expo
   const visible=withoutTechnical(page.body);for(const [label,n]of [['知识',2],['记忆',2],['原文',1],['来源确认',1],['归档的原文',1]])assert.ok(visible.includes('<dt>'+label+'</dt><dd>'+n+'</dd>'),String(label));
   // Issue 236: the consequences come in labelled groups, in the order of who or what they touch, and none is dropped.
   assert.match(visible,/data-deletion-effects/);
-  assert.deepEqual([...visible.matchAll(/<section class="ch-section"><h3>([^<]+)<\/h3><ul class="ch-feed">/g)].map(m=>m[1]),['将清除','将转移','将保留','引用和分享的影响','账户和登录','不可撤销']);
+  assert.deepEqual([...visible.matchAll(/<section class="hub-stack"><h3>([^<]+)<\/h3><ul class="ch-feed">/g)].map(m=>m[1]),['将清除','将转移','将保留','引用和分享的影响','账户和登录','不可撤销']);
   for(const phrase of ['现有私人分享失效','分享不随之转移','团队已取得的独立内容保留','任务引用过的私人知识原文一并清除','旧密码、令牌、会话和同步请求均不能恢复该账户','该成员客户端设备上的本地副本不受影响','此操作不可撤销'])assert.ok(visible.includes(phrase),phrase);
   assert.doesNotMatch(visible,/本机副本/);
   // Owner ruling 4 (issue 141): the dialog names the receiving administrator for private workflows and skills.

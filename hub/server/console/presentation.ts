@@ -7,6 +7,7 @@ import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
 import { descriptionList } from 'circle-design/components/description-list';
 import { field as designField } from 'circle-design/components/text-field';
 import { tip } from 'circle-design/components/tooltip';
+import { section as designSection } from 'circle-design/components/section';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
@@ -22,9 +23,18 @@ export function tooltip(label:unknown,description:string):Html{
  return fromDesign(tip({ start: true, label: asChild(label), text: description }));
 }
 
+/**
+ * A titled part of a page (the library's section): the title with its count, a line of text under it when the meta is not a
+ * count, the tail as its actions, then the body. In the detail pane or a dialog the head asks for the label instead.
+ */
 export function panel(head: CardHead | null, body: unknown, view = ''): Html {
   const counted=typeof head?.meta==='number'||typeof head?.meta==='string'&&/^[\d,]+(?:\s*[个项条人])?$/.test(head.meta);
-  return html`<section class="ch-section"${view ? html` data-view="${view}"` : ''}>${head ? html`<div class="hub-section-head"><div><h2 class="ch-section-label">${head.lead ?? ''}${head.hint?tooltip(head.title,head.hint):head.title}${counted?html` · ${head.meta}`:''}</h2>${head.meta === undefined || counted ? '' : html`<p class="ch-meta">${head.meta}</p>`}</div>${head.tail === undefined ? '' : html`<div class="ch-actions">${head.tail}</div>`}</div>` : ''}${typeof head?.title === 'string' ? nameTables(body, head.title) : body}</section>`;
+  return fromDesign(designSection({
+    head: head ? { title: asChild(html`${head.lead ?? ''}${head.hint?tooltip(head.title,head.hint):head.title}`), count: counted ? asChild(head.meta) : undefined, actions: head.tail === undefined ? undefined : asChild(head.tail), label: head.label } : undefined,
+    text: head?.meta === undefined || counted ? undefined : asChild(head.meta),
+    attrs: view ? { 'data-view': view } : undefined,
+    children: asChild(typeof head?.title === 'string' ? nameTables(body, head.title) : body),
+  }));
 }
 
 export function facts(pairs: readonly (readonly [unknown, unknown])[], options?: { wide?: boolean }): Html {
@@ -37,7 +47,7 @@ export function badge(text: unknown, tone: Tone | 'plain' | null = null): Html {
 }
 
 export function technical(body: unknown, label = '查看技术信息'): Html {
-  return html`<details class="ch-section" data-technical><summary>${label}</summary>${body}</details>`;
+  return html`<details class="hub-stack" data-technical><summary>${label}</summary>${body}</details>`;
 }
 
 /** A technical value behind a disclosure that says what it opens (wording table, W25): never the bare word 查看. */
@@ -45,7 +55,7 @@ export const technicalCode=(value:unknown)=>technical(code(value),'查看编号'
 export const section = titledSection;
 export function areaPage(chrome:PageChrome,content:unknown,inspector?:Html):Html{
   const layout=content instanceof Html?content.layout:{};
-  return page(chrome,pageLayout(html`<div class="ch-section" data-area-content>${content}</div>`,{...layout,...(inspector?{inspector}:{})}));
+  return page(chrome,pageLayout(html`<div class="hub-stack" data-area-content>${content}</div>`,{...layout,...(inspector?{inspector}:{})}));
 }
 
 export function stat(label: unknown, value: number | string): Html {

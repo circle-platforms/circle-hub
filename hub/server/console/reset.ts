@@ -15,7 +15,7 @@ import {
 } from './routes.ts';
 import { postForm, selectControl, submitButton } from './components.ts';
 import { field } from './presentation.ts';
-import { code, html, link, page, type Html } from './html.ts';
+import { code, html, link, page, section, type Html } from './html.ts';
 import { box, callout, card } from './ui.ts';
 import type { PageContext, PageResult } from './context.ts';
 
@@ -99,10 +99,10 @@ function planPanel(context: RebuildConsoleContext): Html {
   if (!plan) return html``;
   const blocked = plan.blocked;
   const counts = plan.counts.map((row) => html`<li>${RESET_SCOPE_LABEL[row.scope]}：保留 ${row.retained}，清除 ${row.cleared === null ? '待定' : row.cleared}</li>`);
-  return html`<section class="ch-section"><h2 class="ch-section-label">预检结果</h2>
+  return section('预检结果', html`
 ${blocked.length ? callout('warn', html`<span>当前不能执行：${blocked.map((row) => `${row.reason} ${row.nextAction}`).join('；')}</span>`) : callout('info', html`<span>预检正确，可以确认执行。</span>`)}
 <ul class="ch-meta">${counts}</ul>
-</section>`;
+`);
 }
 
 function authorizedRebuildBody(context: RebuildConsoleContext): Html {
@@ -124,10 +124,10 @@ function authorizedRebuildBody(context: RebuildConsoleContext): Html {
   return html`${callout('warn', html`<span>${reason}</span>`)}
 ${detail ? html`<p class="ch-meta">${detail}</p>` : ''}
 ${planPanel(context)}
-<section class="ch-section"><h2 class="ch-section-label">可选做法</h2>
+${section('可选做法', html`
 ${card({ title: '归档并初始化' }, html`<p>把当前库改名归档，再建一份空库。完成后按提示做首次设置。</p>${previewForm}${executeForm}${newAction}`)}
 ${card({ title: '用定义文件恢复' }, restoreHint)}
-</section>
+`)}
 <p>${link(overviewPath(), '返回总览')} · ${link(settingsPath() + '?tab=hub#reset-rebuild', '打开设置里的重置和重建')} · ${link(setupPath(), '首次设置')}</p>`;
 }
 

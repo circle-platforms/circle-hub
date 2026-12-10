@@ -88,7 +88,7 @@ ${submitButton('允许连接', { name: 'decision', value: 'approve' })}`,
   return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${steps(request, false)}
 ${error === null ? '' : errorLine(error)}
 <p>以 <b data-evidence>${account.name}</b>（${account.role}）的身份允许 ${clientName(request)} 连接本 Hub。</p>
-<section class="ch-section">${facts(request)}</section>
+<section class="hub-stack">${facts(request)}</section>
 ${redirectNotice(request.redirectUri, account.name)}
 ${!request.device ? '' : callout('warn', html`<span>只在上面的设备码与客户端显示的一致、且连接由本人发起时允许；他人发来的设备码请拒绝。</span>`)}
 ${callout('info', html`<span>确认后，该客户端可以 ${evidence(account.name)} 的身份调用 Hub 的工具，权限与该账号相同。</span>`)}

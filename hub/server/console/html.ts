@@ -17,6 +17,7 @@ import { descriptionList } from 'circle-design/components/description-list';
 import { tip } from 'circle-design/components/tooltip';
 import { crumbs as designCrumbs } from 'circle-design/components/breadcrumb';
 import { pageHead, backLink } from 'circle-design/components/page-header';
+import { section as designSection } from 'circle-design/components/section';
 import {
   botPath,
   connectionsPath,
@@ -153,8 +154,9 @@ export function definitions(pairs: readonly (readonly [string | Html, unknown])[
   return fromDesign(descriptionList({ pairs: pairs.map(([term, value]) => [asChild(term), asChild(value)] as const) }));
 }
 
-export function section(title: string, body: unknown, hint?: string): Html {
-  return html`<section class="ch-section"><h2 class="ch-section-label"${hint === undefined ? '' : html` title="${hint}"`}>${title}</h2>${body}</section>`;
+/** A titled part of a page (the library's section); the hint shows on hover over the title, the count right after it. */
+export function section(title: string, body: unknown, hint?: string, count?: number): Html {
+  return fromDesign(designSection({ head: { title: hint === undefined ? title : tip({ start: true, label: title, text: hint }), ...(count === undefined ? {} : { count: String(count) }) }, children: asChild(body) }));
 }
 
 /**
@@ -328,7 +330,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const actions=layout.actions??chrome.actions;
   const notice=chrome.notice?html`<div class="ch-toast" role="status" data-toast-success tabindex="0">${chrome.notice}</div>`:'';
   const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
-  if (user === null) return htmlDocument(chrome.title, html`<main class="ch-pane" data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="ch-section" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
+  if (user === null) return htmlDocument(chrome.title, html`<main class="ch-pane" data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="hub-stack" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
   const area = areaClass(chrome.active);
   const nav = NAV_GROUPS.map(([group, places]) => html`<div class="ch-nav-label">${group}</div>${places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, glyph]) => html`<a class="ch-nav-item${areaClass(key) ? ' ' + areaClass(key) : ''}" href="${path}"${key === chrome.active ? html` aria-current="page"` : ''}>${icon(glyph)}<span>${label}</span></a>${key === chrome.active ? layout.sidebar ?? scopeNavigation(key) : ''}`)}`);
   const inspector = layout.inspector;
@@ -338,9 +340,9 @@ export function page(chrome: PageChrome, body: unknown): Html {
 <div class="ch-brand">${logo()}<span>circle-hub</span><label class="ch-icon-btn" for="console-navigation-toggle" title="展开导航" aria-label="展开导航">${icon('menu')}</label></div>
 <form role="search" method="get" action="${searchPath()}"><label class="ch-input">${icon('search')}<input id="console-search" type="search" name="q" maxlength="100" placeholder="搜索" aria-label="搜索"><span class="ch-kbd" aria-hidden="true">⌘K</span></label></form>
 <div class="ch-nav-list" id="console-navigation-links">${nav}</div>
-<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...(user.fullName ?? user.name)][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.fullName ?? user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
+<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...(user.fullName ?? user.name)][0] ?? ''}</span><div class="hub-stack"><span data-evidence title="${user.name}">${user.fullName ?? user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
 </nav>
-<main class="ch-pane" id="console-main" tabindex="-1">${top}<div class="ch-section" data-area-content>${content}</div></main>
+<main class="ch-pane" id="console-main" tabindex="-1">${top}<div class="hub-stack" data-area-content>${content}</div></main>
 ${inspector ? html`<aside class="ch-inspector" aria-label="${layout.detail ? '详情' : '概况'}">${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav aria-label="返回列表">${fromDesign(backLink(layout.back))}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}</aside>` : ''}
 </div>`, updates);
 }

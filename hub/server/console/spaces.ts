@@ -51,7 +51,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, mul
     personalEpoch: ctx.personalEpoch,
   });
 }
-const spaceContent = (content: Html) => html `<div class="ch-section" data-area-content>${content}</div>`;
+const spaceContent = (content: Html) => html `<div class="hub-stack" data-area-content>${content}</div>`;
 const spaceLink = (space: string, root?: string, path = '/') => ({ space, ...(root ? { root } : {}), path });
 const bytes = size;
 export async function spaceOverview(ctx: PageContext): Promise<Html> {
@@ -84,7 +84,7 @@ async function editor(ctx: PageContext, space: string, path: string, draft?: Spa
   const hint = space === 'team' ? '仅管理员可导入；条目及来源原文对全体成员可读。可供公共空间读取的来源，或管理员本人的普通上传；本次导入记录上传声明。私人空间原文及私人凭据来源仍受原有共享限制。' : '没有来源的笔记记为待验证；提供来源时逐字核对引文与路径，验证不代表陈述内容已被判为事实。修改会创建新条目并取代旧条目。';
   const back='/console/knowledge/space?'+new URLSearchParams({...spaceLink(space,draft?.root,path),...(draft?{entry:draft.row.entry}:{}),scope:ctx.url.searchParams.get('scope')??(space==='team'?'team':'personal')});
   const ground=(i:number)=>html`<div data-wide-field data-fields>${i===0?picker:''}${field(`来源引用 ${i+1}`,html`<input name="ground_${i}" value="${i===0&&picked?'':grounds[i]?.reference??''}"${space==='team'&&i===0&&choices.length===0?html` required`:''}>`,i===0?'原文、知识条目或记录的引用；从上面选了原文时可留空':undefined)}${field(`逐字引文 ${i+1}`,html`<textarea name="quotation_${i}" rows="2"${space==='team'&&i===0?html` required`:''}>${grounds[i]?.quotation??''}</textarea>`)}</div>`;
-  return html`<section class="ch-section" data-editor-foreground>${card({ title, hint }, form(ctx, 'entry', html `
+  return html`<section class="hub-stack" data-editor-foreground>${card({ title, hint }, form(ctx, 'entry', html `
 <input type="hidden" name="space" value="${space}">
 ${draft ? html `<input type="hidden" name="replaces" value="${draft.row.entry}"><input type="hidden" name="expected_version" value="${draft.root}">` : ''}
 ${field('陈述', html `<textarea name="statement" required maxlength="262144" rows="4">${content?.statement ?? ''}</textarea>`)}
@@ -164,7 +164,7 @@ export async function spacePage(ctx: PageContext): Promise<PageResult> {
     const versionCard=versionLines.length?card({title:'版本记录',meta:versionLines.length},html`<ul class="ch-feed" data-entry-versions>${versionLines.map(line=>html`<li>${line}</li>`)}</ul>`):'';
     const provenanceCard=origin?card({title:'写入来源'},html`${kv(origin.rows.map(([k,v])=>[k,k==='写入时间'?timestamp(String(v)):v]))}${technical(kv(origin.technical))}`):'';
     const signatures=attributions.length?card({title:'来源确认',meta:attributions.length},html`<ul class="ch-feed">${await Promise.all(attributions.map(async row=>{const owner=await ctx.deps.records.principals.get(row.by);return html`<li><span>${uiLabelOf('provenance_type','declared')} · 确认人 ${evidence(await ctx.userName(row.by))}${owner?.disabled&&!owner?.deleted_at?html` · ${chip(uiLabelOf('account_status','disabled'),'plain')}`:''}</span>${timestamp(row.at)}</li>`;}))}</ul>`):'';
-    const details=html`<div class="ch-section" data-area-content data-inspector-content><div class="ch-actions"><span class="ch-tag">${uiLabelOf('entry_kind',entry.body.content.kind)}</span>${knowledgeState(entry.row.status)}</div><h2 class="ch-panel-title">${evidence(entry.body.content.statement)}</h2><p class="ch-meta">${directoryName(path)} · ${timestamp(entry.body.at)}</p>${entry.row.status==='verified'?html`<p class="ch-meta" data-verified-scope>${VERIFIED_SCOPE}</p>`:''}${supersededNotice}${withdrawNotice}
+    const details=html`<div class="hub-stack" data-area-content data-inspector-content><div class="ch-actions"><span class="ch-tag">${uiLabelOf('entry_kind',entry.body.content.kind)}</span>${knowledgeState(entry.row.status)}</div><h2 class="ch-panel-title">${evidence(entry.body.content.statement)}</h2><p class="ch-meta">${directoryName(path)} · ${timestamp(entry.body.at)}</p>${entry.row.status==='verified'?html`<p class="ch-meta" data-verified-scope>${VERIFIED_SCOPE}</p>`:''}${supersededNotice}${withdrawNotice}
 ${card({title:'来源',meta:entry.body.grounds.length},sources.length?html`${sources}`:html`<p class="ch-meta">未提供来源</p>`)}
 ${signatures}${card({title:'分享'},html`${audienceLine}${provenance}`)}
 ${versionCard}${provenanceCard}
@@ -186,7 +186,7 @@ ${canWithdraw?dialog('withdraw-entry','撤回条目',html`<p>撤回后这个条�
   const names=new Map(history.items.map((item,index)=>[item.root,versionName('知识版本',item.body.at,item.body.reason,history.next?undefined:history.items.length-index)]));
   const comparison = !own&&space!=='team'?html`<p class="ch-meta">版本记录仅本人可见</p>`:html`${table(['版本','记录人'],await Promise.all(history.items.map(async (item,index)=>[link('/console/knowledge/space',versionLabel('知识版本',item.body.at,item.body.reason,history.next?undefined:history.items.length-index),spaceLink(space,item.root,path)),item.body.by===null?uiLabelOf('execution_host','hub'):await ctx.userName(item.body.by)])),'没有更早的版本')}${history.next?link('/console/knowledge/space','更早的版本',{...spaceLink(space,undefined,path),history_cursor:history.next}):''}
 ${filterForm('/console/knowledge/space-diff', html`<input type="hidden" name="space" value="${space}"><label>从${selectControl('from', history.items.map((item, index) => ({ value: item.root, label: names.get(item.root), selected: index === Math.min(1, history.items.length - 1) })))}</label><label>到${selectControl('to', history.items.map((item) => ({ value: item.root, label: names.get(item.root) })))}</label>`, '比较知识版本')}`;
-  const collapsedHistory=html`<details class="ch-section" id="knowledge-history"${ctx.url.searchParams.get('history')==='1'?html` open`:''}><summary title="知识版本是空间的版本快照；产品版本是条目的适用条件，两者分别选择">知识版本记录</summary>${comparison}</details>`;
+  const collapsedHistory=html`<details class="hub-stack" id="knowledge-history"${ctx.url.searchParams.get('history')==='1'?html` open`:''}><summary title="知识版本是空间的版本快照；产品版本是条目的适用条件，两者分别选择">知识版本记录</summary>${comparison}</details>`;
   let controls:Html=html``,editors:Html=html``;
   if(own||space==='team'&&ctx.admin){
     controls=html`<div class="ch-actions">${own?button('/console/knowledge/space','导入我的知识',{params:{space,path,import:'1'},hint:'上传本人原文到私人空间，条目单独写入'}):''}${own?actionLink('#grant-knowledge','分享…'):''}${button('/console/knowledge/space','新建文件夹…',{params:{space,path,directory:'1'}})}${own?button('/console/knowledge/space','新建',{primary:true,params:{space,path,edit:'1'}}):button('/console/operations/knowledge','导入公共知识',{primary:true})}</div>`;
@@ -203,7 +203,7 @@ ${filterForm('/console/knowledge/space-diff', html`<input type="hidden" name="sp
   const context=knowledgeContext(ctx,uiLabelOf('knowledge_view','knowledge'),directoryName(path),title);
   const listed=nodes.nodes.reduce((sum,node)=>sum+node.entries.length,0);
   const readable=html`<p class="ch-meta" data-folder-count>${tooltip(`本页当前可读条目 ${number(listed)}`,'只统计本页已加载的当前可读条目；条目记录包含所选版本保留的早期版本及撤回记录，不含子文件夹。')}</p>`;
-  const content=html`${knowledgeTabs(ctx)}<div class="ch-section">${context}${audienceLine}${readable}${own?html`<p>私人空间 ${capacitySummary(capacity!)} · 本文件夹条目记录（含早期版本及撤回）${number(version.body.entries.filter(r=>r.path===path).length)} · 已验证 ${number(version.body.entries.filter(r=>r.path===path&&r.status==='verified').length)} · 已分享 ${number(grants.length)}</p>`:''}${directory}${editors}${originals}${authorization}${collapsedHistory}</div>`;
+  const content=html`${knowledgeTabs(ctx)}<div class="hub-stack">${context}${audienceLine}${readable}${own?html`<p>私人空间 ${capacitySummary(capacity!)} · 本文件夹条目记录（含早期版本及撤回）${number(version.body.entries.filter(r=>r.path===path).length)} · 已验证 ${number(version.body.entries.filter(r=>r.path===path&&r.status==='verified').length)} · 已分享 ${number(grants.length)}</p>`:''}${directory}${editors}${originals}${authorization}${collapsedHistory}</div>`;
   // Decision 151: no side pane repeats the folder. Its one own fact, how many entries the page lists, stands with the other
   // counts; the recent changes are the version record below.
   return {status:200,body:page(chrome,await spaceLayout(ctx,pageLayout(content,{inspector:null,actions:controls})))};

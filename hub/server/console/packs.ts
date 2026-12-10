@@ -137,7 +137,7 @@ async function packList(ctx:PageContext,listings:readonly PackListing[],scope:Kn
     hrefs.push(url);
   }
   const empty={title:`尚无可用的${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}在此列出。`:`发布或获得分配后在此列出。`};
-  return html`<section class="ch-section" id="${place}" aria-label="${noun}" data-area-content>${box(null,table(['名称',...(every?['所属']:[]),'使用范围','发布时间','状态'],rows,empty,'packs',{hrefs}),{flush:true})}</section>`;
+  return html`<section class="hub-stack" id="${place}" aria-label="${noun}" data-area-content>${box(null,table(['名称',...(every?['所属']:[]),'使用范围','发布时间','状态'],rows,empty,'packs',{hrefs}),{flush:true})}</section>`;
 }
 
 /** The tabs of one pack's page: a workflow has all four, every other kind the last two (it declares no acceptance). */
@@ -234,7 +234,7 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
     }
     const d = commands.packMaintainer(pack.id); dialogs.push(d); accessForms.push(html`<p class="ch-meta"><a href="#${d.id}">调整维护人…</a></p>`);
   }
-  const head = html`<section class="ch-section" data-pack-head><p class="ch-meta" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
+  const head = html`<section class="hub-stack" data-pack-head><p class="ch-meta" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
 <div class="ch-toolbar">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div>
 ${accessForms.length === 0 ? '' : html`<div class="ch-stack" data-pack-admin>${accessForms}</div>`}
 </section>`;

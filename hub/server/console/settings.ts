@@ -119,7 +119,7 @@ async function hubState(ctx: PageContext): Promise<Html> {
       : kv([['最近备份', backups.latest_at === null ? '时间未读到' : when(backups.latest_at)], ['份数', `${backups.count} 份`]]);
   const backup = box({ title: '备份',hint:'备份在运行 Hub 的服务器上执行。', ...(ctx.admin ? { tail: commandLink(commands.backup(), '备份命令…', 'ch-btn ch-btn--ghost') } : {}) }, backupState);
   // Decision 151, step 8: four cards, two a row, each with its state at the head. They were four bare columns.
-  return html`<section class="ch-section" data-columns="2" data-hub-state>${service}${certificate}${backup}${database}</section>`;
+  return html`<section class="hub-stack" data-columns="2" data-hub-state>${service}${certificate}${backup}${database}</section>`;
 }
 
 export interface SecretRow {
@@ -283,7 +283,7 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
         : box({ title: '企业微信' }, html`<p class="ch-meta" data-bot-identity-notice>管理员还没有开通企业微信绑定。</p>`);
   // The card follows their binding while the page is open: a code sent to the bot turns it into 已绑定 (member.identity).
   const wecom = liveModule('wecom-binding', ['member.identity'], wecomBox);
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, null, total)}<div class="ch-stack" data-settings-tab="personal"><section class="ch-section" data-columns="2">${info}${wecom}</section></div></div>`;
+  const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, null, total)}<div class="ch-stack" data-settings-tab="personal"><section class="hub-stack" data-columns="2">${info}${wecom}</section></div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '本人的姓名与企业微信绑定' }), pageLayout(body, { inspector: null })) };
 }
 
@@ -579,7 +579,7 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
         })}</div>`,
       )
     : '';
-  const content = hub ? await hubState(ctx) : html`<section class="ch-section" data-columns="2" id="mine">
+  const content = hub ? await hubState(ctx) : html`<section class="hub-stack" data-columns="2" id="mine">
 ${liveModule('my-circles', ['member.connected'], card({ title: ctx.principal.name, lead: html`<span class="ch-avatar" aria-hidden="true">${[...ctx.principal.name][0] ?? ''}</span>`, tail: chip(uiLabelOf('permission_role', ctx.principal.role), 'plain') }, html`${sectionHead('我的客户端', undefined, undefined, undefined, '每台设备上的客户端独立连接；名称和版本照客户端报的写；不再使用的设备可在下方断开')}${table([...CLIENT_COLUMNS,'操作'], rows, { title: '尚无已连接的客户端', text: '按“连接新的客户端”的配置连接后，客户端列在这里。' })}${disconnectControls}`))}
 ${card({ title: '连接新的客户端', meta: 'MCP 标准连接确认',hint:'下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。客户端发起连接后，在浏览器中登录控制台并确认连接。' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}`)}
 </section>`;

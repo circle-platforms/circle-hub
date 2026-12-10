@@ -261,7 +261,7 @@ function partitionGroups(result: ValidationResult, run: RunRecord, renderClaim:t
   for (const group of ['adopted', 'open'] as const) {
     const members = DELIVERY_DISPOSITION.filter((p) => GROUP_OF[p] === group);
     const total = members.reduce((sum, p) => sum + result.partitions[p].length, 0);
-    const parts = members.map((p) => section(`${uiLabelOf('delivery_disposition', p)}（${result.partitions[p].length}）`, itemTable(result.partitions[p], names,renderClaim)));
+    const parts = members.map((p) => section(uiLabelOf('delivery_disposition', p), itemTable(result.partitions[p], names,renderClaim), undefined, result.partitions[p].length));
     groups.push(section(`${GROUP_TITLE[group]}（${members.map((p) => uiLabelOf('delivery_disposition', p)).join('、')}，${total}）`, html`${parts}`));
   }
 
@@ -437,7 +437,7 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
     const results=primary===null?(factOnly?missingProductionResult(detail):html`<p class="empty">还没有校验结果</p>`):renderResult(primary,factOnly?'生产结果记录（start_run 计算）':'校验结果记录');
     const commentary=factOnly&&detail.latest!==null&&detail.latest.record!==primary?.record
       ? section('模型评论（判断）',html`<p class="notice">后续已核对的模型评论，以下判断不替代 start_run 计算的生产结果。</p>${renderResult(detail.latest,'模型评论结果记录',true)}${section('模型处理声明（未经平台验证）', await commentaryHandling(ctx, detail, detail.latest))}`):'';
-    body = html`<div class="ch-section" id="task-evidence">${section(axisUiLabel('delivery_disposition'), results)}
+    body = html`<div class="hub-stack" id="task-evidence">${section(axisUiLabel('delivery_disposition'), results)}
 ${commentary}</div>`;
   } else if (tab === 'requests') {
     body = html`${requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '这个任务下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests)}
@@ -478,10 +478,10 @@ ${section('版本来源', basis)}`;
       typeof value==='string'?[[technicalCode(item.id),code(key),pre(value)]]:[]));
     const projectedFields=stringFields.length===0?'':section('投影字符串字段（只读）',
       html`<details><summary>查看原文（全文，不截断）</summary>${table(['条目','字段','原文'],stringFields)}</details>`);
-    body = html`<div class="ch-section" data-task-record>${box({title:'技术信息',meta:'供排查和对账使用'},html`<div data-technical>${summary}</div>`)}
+    body = html`<div class="hub-stack" data-task-record>${box({title:'技术信息',meta:'供排查和对账使用'},html`<div data-technical>${summary}</div>`)}
 ${await runSharing(ctx,run)}
 ${section('来源', sources)}
-${section(`条目（${run.items.length}）`, items)}
+${section('条目', items, undefined, run.items.length)}
 ${projectedFields}</div>`;
   }
   const who = run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner);
@@ -491,7 +491,7 @@ ${projectedFields}</div>`;
       ctx.chrome(title, { active: 'tasks', crumbs: [{href:href('/console/runs'),label:'任务'}], facts: [...(run.product || run.version || run.build ? [[run.product, run.version, run.build].filter(Boolean).join(' / ')] : []), `执行人 ${who}`, html`开始于 ${when(run.started_at)}`] }),
       pageLayout(html`${liveModule('task', ['task.updated', 'request.updated'], html`${outcome}${notices}`, { run: run.run })}
 ${tabs}
-${liveModule('task-record', ['task.updated', 'request.updated'], html`<div class="ch-section" data-task-tab="${tab}">${body}</div>`, { run: run.run })}`,{inspector:null}),
+${liveModule('task-record', ['task.updated', 'request.updated'], html`<div class="hub-stack" data-task-tab="${tab}">${body}</div>`, { run: run.run })}`,{inspector:null}),
     ),
   };
 }

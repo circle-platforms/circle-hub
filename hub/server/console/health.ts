@@ -130,7 +130,7 @@ function dayCurve(points: readonly CurvePoint[], now: Date, lines: readonly Line
 
 /** A resource: its value now, what it is, the rest of its readings and its curves. The value is the first thing read. */
 function resourceCard(input: { title: string; value: unknown; unit?: string | null; label: unknown; note: unknown; failure?: string | null; figures: Html }): Html {
-  return html`<section class="ch-section ch-resource"><h2 class="ch-section-label">${input.title}</h2><div class="ch-stat"><span class="ch-stat-value">${input.value}${input.unit ? html`<span class="ch-stat-unit"> ${input.unit}</span>` : ''}</span><span class="ch-stat-label">${input.label}</span><span class="ch-stat-note">${input.note}</span>${input.failure ? html`<span class="ch-stat-note">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
+  return html`<section class="hub-stack ch-resource"><h2 class="ch-section-label">${input.title}</h2><div class="ch-stat"><span class="ch-stat-value">${input.value}${input.unit ? html`<span class="ch-stat-unit"> ${input.unit}</span>` : ''}</span><span class="ch-stat-label">${input.label}</span><span class="ch-stat-note">${input.note}</span>${input.failure ? html`<span class="ch-stat-note">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
 }
 
 function resourceCards(summary: HealthSummary | null, points: readonly CurvePoint[], crashes: readonly StoredProcessEvent[], now: Date): Html {
@@ -323,15 +323,15 @@ function crashBody({ event, points, names }: CrashDetail): Html {
       : html`<p class="ch-finding">当时没有在处理的请求。</p>`
     : html`<p class="ch-finding">运行最久的是 ${code(first.name)}（${who}），崩溃时已运行 ${duration(Math.max(0, crashAt - firstAt!))}。${heaps}</p>`;
   const total = (requests?.length ?? 0) + event.requests_omitted;
-  const running = requests === null || total === 0 ? '' : html`<div class="ch-section"><h3 class="ch-figure-title">当时在处理 ${count(total)} 个请求</h3><p class="ch-meta">显示 ${count(Math.min(requests.length, REQUESTS_SHOWN))} / 共 ${count(total)} · 先开始的在前</p>${requestTable(event, names)}</div>`;
-  const report = html`<div class="ch-section"><h3 class="ch-figure-title">崩溃报告</h3>${event.reports === null ? html`<p class="ch-meta">崩溃报告文件夹读不出来，有没有报告：${UNKNOWN}</p>` : event.reports.length === 0 ? html`<p class="ch-meta">没有崩溃报告</p>` : ''}${crashFacts(event, lastSample)}</div>`;
+  const running = requests === null || total === 0 ? '' : html`<div class="hub-stack"><h3 class="ch-figure-title">当时在处理 ${count(total)} 个请求</h3><p class="ch-meta">显示 ${count(Math.min(requests.length, REQUESTS_SHOWN))} / 共 ${count(total)} · 先开始的在前</p>${requestTable(event, names)}</div>`;
+  const report = html`<div class="hub-stack"><h3 class="ch-figure-title">崩溃报告</h3>${event.reports === null ? html`<p class="ch-meta">崩溃报告文件夹读不出来，有没有报告：${UNKNOWN}</p>` : event.reports.length === 0 ? html`<p class="ch-meta">没有崩溃报告</p>` : ''}${crashFacts(event, lastSample)}</div>`;
   const legend = first === undefined ? '' : markedAt !== null ? html`竖线是 ${code(first.name)} 开始的时间（${stamp(firstAt!)}）。` : early ? html`${code(first.name)} 开始于 ${stamp(firstAt!)}，早于这 5 分钟，图上没有它的竖线。` : '';
   const before = points === null
     ? unreadable('崩溃之前的样本')
     : event.boot === null || sampled.length === 0
       ? html`<p class="ch-meta">这个进程崩溃之前 5 分钟没有样本。</p>`
       : html`<p class="ch-meta">${legend}曲线断开的一段没有样本${reportOf(event)?.heap?.used_bytes === null || reportOf(event)?.heap?.used_bytes === undefined ? '' : '；红点是崩溃报告里的值'}。</p>${crashCurves(event, points, markedAt)}`;
-  return html`<div class="ch-event-body">${finding}<div class="ch-event-top">${running}${report}</div><div class="ch-section"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div></div>`;
+  return html`<div class="ch-event-body">${finding}<div class="ch-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div></div>`;
 }
 
 function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Date): Html {
@@ -521,7 +521,7 @@ function alertsPanel(hits: AlertHit[]): Html {
   if (hits.length === 0) {
     return card({ title: '告警' }, html`<p class="ch-meta">当前没有已判定的告警（租约无到期、备份过期、磁盘不足、知识同步失败、需要重建）。读不到的数据不会标成正常。</p>`);
   }
-  return card({ title: `告警 · ${count(hits.length)}` }, table(
+  return card({ title: '告警', meta: count(hits.length) }, table(
     ['编号', '条件', '下一步'],
     hits.map((hit) => [hit.id, hit.text, hit.next]),
     '没有告警',
