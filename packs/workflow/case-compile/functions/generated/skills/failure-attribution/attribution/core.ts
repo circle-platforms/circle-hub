@@ -32,7 +32,10 @@ export const ATTRIBUTION_TO_IEEE1044 = {
 
 export const anomalyCodeForAttribution = (code: Attribution): Ieee1044AnomalyCode => ATTRIBUTION_TO_IEEE1044[code];
 export const LOG_STAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+/;
-export const LEADING_PROMPT = /^([A-Za-z][A-Za-z0-9_.-]{0,20}(?:\([A-Za-z0-9_\- ]+\))?[#>])/;
+// The prompt a typed line begins with, read by its shape and not by any name: a host name, or a bracketed group (a build may
+// write the device's role beside the name, "[name:Standalone Mode]"), then an optional mode in parentheses, then "#" or ">".
+// A reply line that merely holds a "#" (a transfer tool's "(#0)") is no typed line: it does not begin with either form.
+export const LEADING_PROMPT = /^((?:\[[^\]\r\n]{1,48}\]|[A-Za-z][A-Za-z0-9_.-]{0,20})(?:\([A-Za-z0-9_\- ]+\))?[#>])/;
 
 export interface RowAudit { where: string; line: string }
 export interface RunnerAbort { step: number | null }

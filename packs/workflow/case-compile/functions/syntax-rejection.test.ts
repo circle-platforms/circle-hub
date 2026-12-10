@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closeFailed, syntaxRejections, type CaseOutcome } from './delivery.ts';
+import { closeFailed, executionRefusals, syntaxRejections, type CaseOutcome } from './delivery.ts';
+import { sessionCommandCount } from './device-history.ts';
 
 const TYPED_AT_THE_WRONG_PROMPT = ['seat(config)#widget leave', '', 'seat#widget sync to peer-b', '', 'widget sync to peer-b ', '^', '', 'seat#widget sync rollback peer-b', '', 'widget sync rollback peer-b ', '^', 'seat#widget enter', ''].join('\n');
 
@@ -46,4 +47,17 @@ test('a command rejected with a caret carries the long names it holds, and one w
   const [rejected] = syntaxRejections(`seat#widget sync ${name}\n\nwidget sync ${name} \n^\n`);
   assert.deepEqual(rejected, { command: `widget sync ${name}`, token: 'widget', prompt: 'seat#', names: [{ chars: 99, in: 'command', head: 'host-' + 'q'.repeat(11), tail: 'q'.repeat(12) + '-end' }] });
   assert.equal('names' in syntaxRejections(TYPED_AT_THE_WRONG_PROMPT)[0]!, false);
+});
+
+// 2026-12-10: a build wrote its prompt with the device's role beside the host name. The readers below knew a prompt only as a
+// host name and "#": on that build no typed line was a typed line, so a refusal the device printed was listed for no command.
+test('a prompt with the role beside the host name is a prompt: the command typed at it, what the device refused, and the count of typed lines are read as on a plain prompt', () => {
+  const ROLE = '[seat:Standalone Mode]';
+  assert.deepEqual(syntaxRejections(`${ROLE}#widget sync to peer-b\n\nwidget sync to peer-b \n^\n${ROLE}#\n`), [{ command: 'widget sync to peer-b', token: 'widget', prompt: `${ROLE}#` }]);
+  assert.deepEqual(syntaxRejections(`${ROLE}(config)#widget name too long\n\nwidget name too long\n            ^\n`), [{ command: 'widget name too long', token: 'too', prompt: `${ROLE}(config)#` }]);
+  const session = [`${ROLE}(config)#exit`, `${ROLE}#widget fetch "relay://192.0.2.20/a.txt"`, '* Connected to 192.0.2.20 (192.0.2.20) port 22 (#0)', 'Relay transfers are not supported.', 'Failed to execute the command', `${ROLE}#conf ter`, `${ROLE}(config)#`].join('\n');
+  assert.deepEqual(executionRefusals(session, ['Failed to execute the command']), [{ command: 'widget fetch "relay://192.0.2.20/a.txt"', prompt: `${ROLE}#`, reply: ['* Connected to 192.0.2.20 (192.0.2.20) port 22 (#0)', 'Relay transfers are not supported.', 'Failed to execute the command'] }], 'a reply line that holds a # is part of the reply, not a typed line');
+  assert.equal(sessionCommandCount(session), 3, 'exit, the fetch and conf ter; the bare prompt at the end is no command');
+  assert.equal(sessionCommandCount(session.replaceAll(ROLE, 'seat')), 3, 'the same session on a plain prompt counts the same');
+  assert.deepEqual(executionRefusals('[IST_READ_UNTIL_TIMEOUT] expected=\'#\' timeout=120\nFailed to execute the command\n', ['Failed to execute the command']), [], 'a bracketed marker of the runner followed by text is no prompt');
 });

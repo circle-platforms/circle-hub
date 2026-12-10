@@ -60,7 +60,7 @@
     },
     {
       "pack": "failure-attribution",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "module": "attribution"
     }
   ],
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
-      "sha256": "61b064a2cd7371fa2224e23a50eabc1856b47eb678c835f1dc9cf663b41c3e18",
-      "size": 22902
+      "sha256": "5181b5309e4dc0dd3c50d429f65f9e3e87df8148d6e0a20dcdedef0eac513413",
+      "size": 23299
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/index.ts",
