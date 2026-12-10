@@ -256,3 +256,11 @@ test('a command whose declared level is not a configuration level is answered wi
   assert.equal(pooled!.undo.kind, 'inverse_rule', 'a configuration level still owes its inverse');
   assert.equal(verifyCommands(at(unlevelled), ['fetch "x"'])[0]!.undo.kind, 'inverse_rule', 'without configuration_access the level does not matter');
 });
+
+test('a command with a declared credential parameter says so in its lookup, with the position and the product\'s statement', () => {
+  const statement = 'the synthetic manual row of orbit beacon add: the second parameter is the passphrase of the beacon';
+  const declared = sourceOf(fixture, { policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }], credentials: [{ command_prefix: '/commands/orbit/beacon/add', parameter: 1, source: statement }] } });
+  assert.match(lookupParam(declared, 'orbit beacon add'), new RegExp('^# 口令位：这条命令的第 2 个参数是产品声明的口令位（依据：' + statement + '），带这个参数的命令不发到设备。$', 'm'));
+  assert.doesNotMatch(lookupParam(declared, 'orbit link on'), /口令位/);
+  assert.doesNotMatch(lookupParam(source, 'orbit beacon add'), /口令位/);
+});
