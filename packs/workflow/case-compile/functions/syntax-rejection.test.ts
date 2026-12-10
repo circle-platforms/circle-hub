@@ -59,5 +59,5 @@ test('a prompt with the role beside the host name is a prompt: the command typed
   assert.deepEqual(executionRefusals(session, ['Failed to execute the command']), [{ command: 'widget fetch "relay://192.0.2.20/a.txt"', prompt: `${ROLE}#`, reply: ['* Connected to 192.0.2.20 (192.0.2.20) port 22 (#0)', 'Relay transfers are not supported.', 'Failed to execute the command'] }], 'a reply line that holds a # is part of the reply, not a typed line');
   assert.equal(sessionCommandCount(session), 3, 'exit, the fetch and conf ter; the bare prompt at the end is no command');
   assert.equal(sessionCommandCount(session.replaceAll(ROLE, 'seat')), 3, 'the same session on a plain prompt counts the same');
-  assert.deepEqual(executionRefusals('[IST_READ_UNTIL_TIMEOUT] expected=\'#\' timeout=120\nFailed to execute the command\n', ['Failed to execute the command']), [], 'a bracketed marker of the runner followed by text is no prompt');
+  assert.deepEqual(executionRefusals('[RUNNER_READ_TIMEOUT] expected=\'#\' timeout=120\nFailed to execute the command\n', ['Failed to execute the command']), [], 'a bracketed marker of the runner followed by text is no prompt');
 });
