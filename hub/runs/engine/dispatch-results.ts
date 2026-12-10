@@ -31,7 +31,10 @@ async function readProjection(ctx:EngineContext,reader:Principal,job:RunJob):Pro
   const parsed=Projection.safeParse(json);
   return parsed.success&&parsed.data.job===job.job&&parsed.data.sha256===job.sha256&&parsed.data.rows.length===job.items.length&&new Set(parsed.data.rows.map(r=>r.item)).size===job.items.length&&parsed.data.rows.every(r=>job.items.includes(r.item))?parsed.data:null;
 }
-export function exportedJobRow(row:z.infer<typeof Row>):NonNullable<ExportedJob['rows']>[number]{return structuredClone(row);}
+// The stored row repeats every judgment its job was conditional on, so the rows of one job grow with the square of its items: the
+// 27 rows of one job were 24 MB on 2026-12-10, more than a member's tools read in one answer, and his compile never got the device
+// output. A reader of the job list gets the row without that copy; the judgments stay, once, in the stored result the job names.
+export function exportedJobRow(row:z.infer<typeof Row>):NonNullable<ExportedJob['rows']>[number]{const {judgment_premises:_repeated,...own}=row;return structuredClone(own);}
 export async function exportedJobs(ctx:EngineContext,run:string,reader:Principal):Promise<ExportedJob[]>{return (await exportedJobsWithEnd(ctx,run,reader)).map(row=>row.exported);}
 export async function exportedJobsWithEnd(ctx:EngineContext,run:string,reader:Principal,reservations?:RunReservations):Promise<Array<{exported:ExportedJob;ended_at:string|null}>>{
   if(!ctx.deps.dispatch)return [];
