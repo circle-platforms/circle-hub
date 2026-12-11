@@ -91,23 +91,6 @@ const HEALTH_CSS = `
 const AUDIT_CSS = `
 /* html, code blocks: code inside a block keeps the block's size and wrapping, not the inline code's. */
 :where(.hub) pre code { font-size: inherit; overflow-wrap: inherit; }
-/* accessibility, target size (WCAG 2.2, 2.5.8): on a touch screen whatever a finger presses is at least 24px high. With a
-   mouse nothing here applies and the rows stay as dense as they were. */
-@media (pointer: coarse) {
-  .hub :is(.ch-table, .ch-kv, .ch-crumbs, .ch-meta, .hub-lines, .ch-list, .ch-actions, .ch-card-foot, .ch-card-tail, p, li, dd) > a:not(.ch-btn, .ch-row, .ch-nav-item), .hub .ch-table td a:not(.ch-btn) { padding-block: 4px; }
-  /* A short name (one or two characters) is as wide as it is high. */
-  .hub .ch-table td a:not(.ch-btn), .hub .ch-crumbs a { display: inline-block; min-width: 24px; }
-  .hub :is(.ch-source-head, .ch-section, .hub-stack) > a:not(.ch-btn, .ch-row) { min-height: 24px; align-content: center; }
-  .hub summary { min-height: 24px; align-content: center; }
-  /* The library's checkbox and radio rows are their own labels: the whole row is the target. */
-  .hub :is(input[type="checkbox"], input[type="radio"]):not(.ch-check-box > input, .ch-radio > input) { min-width: 24px; min-height: 24px; }
-  .hub :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) { min-height: 32px; }
-  .hub .ch-tip { min-width: 24px; min-height: 24px; }
-}
-/* forms, zoom on focus: a phone's browser zooms the page in when a field whose text is under 16px is tapped. */
-@media (pointer: coarse), (max-width: 760px) {
-  .hub :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) { font-size: 16px; }
-}
 `;
 
 export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
