@@ -88,19 +88,9 @@ const SHELL_CSS = `
 /* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
    rule for an option chosen before its script runs, and after it, so it wins. */
 .ch-seg > button[role="radio"][aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
-[data-sign-in] { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; box-sizing: border-box; width: min(440px, calc(100% - 32px)); margin: auto; background: var(--surface-2); padding: var(--space-6); border-radius: var(--radius-xl); box-shadow: none; }
-[data-sign-in][data-wide] { width: min(720px, calc(100% - 32px)); }
-body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--space-6) 0; box-sizing: border-box; background: var(--surface-0); }
+/* The sections and stacks a page nests in the sign-in panel (the library's signInShell()) stand as far apart as the
+   panel's own blocks. */
 [data-sign-in] :is(.ch-section, .hub-stack) { gap: var(--space-4); }
-[data-sign-in] .ch-field { margin: 0; }
-[data-sign-in] .ch-input { width: 100%; }
-[data-sign-in] form { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; }
-[data-sign-in] .ch-input input { width: 100%; }
-[data-sign-in] footer { justify-content: flex-end; margin-top: var(--space-2); }
-[data-sign-in] .ch-field-error, [data-sign-in] .ch-error-title { overflow-wrap: anywhere; }
-@media (max-width: 760px) {
- [data-sign-in] { padding: var(--space-5); }
-}
 `;
 
 // 运行状况: the resource cards size by their own width, so a narrow window never squeezes a curve; a stretch of a curve with no

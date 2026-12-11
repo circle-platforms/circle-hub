@@ -19,7 +19,7 @@ import { tip } from 'circle-design/components/tooltip';
 import { crumbs as designCrumbs } from 'circle-design/components/breadcrumb';
 import { pageHead, backLink } from 'circle-design/components/page-header';
 import { section as designSection } from 'circle-design/components/section';
-import { appShell } from 'circle-design/components/app-shell';
+import { appShell, signInShell } from 'circle-design/components/app-shell';
 import { inspector as designInspector } from 'circle-design/components/inspector';
 import { toast as designToast } from 'circle-design/components/toast';
 import { navigation as designNavigation, navSub, hubMark } from 'circle-design/components/sidebar';
@@ -386,7 +386,8 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const actions=layout.actions??chrome.actions;
   const notice=chrome.notice?html`<div class="ch-toasts ch-toasts--inline">${fromDesign(designToast({tone:'pass',text:asChild(chrome.notice),attrs:{role:'status','data-toast-success':true,tabindex:'0'}}))}</div>`:'';
   const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
-  if (user === null) return htmlDocument(chrome.title, html`<main data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="hub-stack" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
+  // Nobody is signed in: the library's sign-in panel, without the frame; data-sign-in marks it for the console's script.
+  if (user === null) return htmlDocument(chrome.title, fromDesign(signInShell({ brand: asChild(brand()), head: asChild(top), body: asChild(content), bodyAttrs: { 'data-sign-in-content': true }, foot: asChild(themeSwitch()), wide: chrome.wide, attrs: { 'data-sign-in': true } })));
   const area = areaClass(chrome.active);
   // The library's navigation: its line icons are the console's own glyphs, drawn as the library's icons.
   const glyph = (name: keyof typeof ICONS) => designIcon(`<path d="${ICONS[name]}"/>`, { size: 16 });
