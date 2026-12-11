@@ -5,11 +5,6 @@ import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
 .hub-original-preview{max-height:55vh;overflow:auto}
-/* The library's element rules set block margins to zero; the console's own prose (lists and plain headings written without a
-   library class) keeps the browser's spacing it was laid out with. */
-:where(.hub) :is(ul,ol):is(:not([class*="ch-"]),.ch-meta){margin-block:1em}
-:where(.hub) h2:not([class]){margin-block:.83em}
-:where(.hub) h3:not([class]){margin-block:1em}
 .nowrap{white-space:nowrap}
 .live-module{display:contents}
 `;

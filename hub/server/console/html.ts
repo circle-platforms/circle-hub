@@ -364,12 +364,13 @@ const NAV: readonly Place[] = NAV_GROUPS.flatMap(([, places]) => places);
 /** A place only an administrator's navigation lists; its page answers a member as any other administrators' page does. */
 const ADMIN_PLACES: ReadonlySet<NavKey> = new Set<NavKey>(['health', 'bot']);
 
-// data-notes="small": the console reads its notes and heads at the library's small size, 13px (decision 151).
+// data-notes="small": the console reads its notes and heads at the library's small size, 13px (decision 151); ch-running-text: its
+// own running text (plain lists and headings) keeps the spacing of running text.
 function htmlDocument(title: string, body: Html, script = false): Html {
   return html`<!doctype html>
 <html lang="zh-CN" data-notes="small"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>${title} · circle-hub</title><link rel="icon" type="image/svg+xml" href="/console/favicon.svg">${new Html(THEME_TAGS)}<link rel="stylesheet" href="${CONSOLE_CSS.path}" integrity="${CONSOLE_CSS.integrity}" crossorigin="anonymous"></head>
-<body class="hub">${body}${script ? new Html(LIVE_TAG) : ''}</body></html>`;
+<body class="hub ch-running-text">${body}${script ? new Html(LIVE_TAG) : ''}</body></html>`;
 }
 
 /** A page of the console: the side navigation and the signed-in account, then the title and the body. */
