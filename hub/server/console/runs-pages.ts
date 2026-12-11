@@ -14,6 +14,7 @@ import { INTERFACE_LABELS, NOT_APPLICABLE, cellText, statusText, claimFields, co
 import { countsLine, countsText } from '../text.ts';
 import { asChild, code, definitions, emptyAction, emptyBlock, fromDesign, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
 import { h, icon as designIcon } from 'circle-design/markup';
+import { Check, CircleDashed, Sparkles, X } from 'circle-design/icons';
 import { pendingCount, phaseOf, dispositionOf, taskChip } from './status.ts';
 import { NOT_READ, TASK_RULE, owedOf, runsText, worksOf } from './work.ts';
 import { runStatistics } from '../../runs/api.ts';
@@ -47,17 +48,11 @@ export function ruleWithdrawalNotice(detail:Pick<RunDetail,Extract<ValidityStatu
   return html`${grounds}${purged}${detail.rule_withdrawn?html`${notice(html`<strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列核对结果展示生成时的状态；原摘要、分区和要求项终态保持原样，这是当前读取时的限定。`)}`:html``}`;
 }
 
-// Lucide's check, x, circle-dashed and sparkles, as the library's evidence draws a verdict and a model's claim.
-const VERDICT_MARKS = {
-  tick: '<path d="M20 6 9 17l-5-5"/>',
-  cross: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-  dashed: '<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>',
-} as const;
-const SPARKLES = '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/>';
 
 /**
- * One claim (the library's evidence): its verdict and who produced it, its statement as recorded, and every field folded
- * under 查看主张. The recorded values are data (data-evidence); a digest or a reference stands behind its own disclosure.
+ * One claim (the library's evidence): its verdict (a check, an x or a dashed circle) and who produced it (sparkles for a
+ * model), its statement as recorded, and every field folded under 查看主张. The recorded values are data (data-evidence);
+ * a digest or a reference stands behind its own disclosure.
  */
 function evidenceBlock(claim: Claim, ruleWithdrawn: boolean): Html {
   const verdict = claim.statement.verdict, passed = verdict === VerdictSchema.enum.pass, failed = verdict === VerdictSchema.enum.fail, model = claim.warrant.producer === ProducerKindSchema.enum.model;
@@ -65,8 +60,8 @@ function evidenceBlock(claim: Claim, ruleWithdrawn: boolean): Html {
   // The library colours a passed and a failed claim; any other verdict keeps its neutral rule.
   return fromDesign(h('figure', { class: 'ch-evidence', 'data-verdict': passed || failed ? verdict : undefined },
     h('figcaption', { class: 'ch-evidence-head' },
-      verdict === undefined ? null : h('span', { class: 'ch-evidence-verdict' }, designIcon(passed ? VERDICT_MARKS.tick : failed ? VERDICT_MARKS.cross : VERDICT_MARKS.dashed, { size: 13 }), uiLabelOf('verdict', verdict)),
-      h('span', { class: model ? 'ch-evidence-judge is-model' : 'ch-evidence-judge' }, model ? designIcon(SPARKLES, { size: 12 }) : null, uiLabelOf('producer_kind', claim.warrant.producer))),
+      verdict === undefined ? null : h('span', { class: 'ch-evidence-verdict' }, designIcon((passed ? Check : failed ? X : CircleDashed).inner, { size: 13 }), uiLabelOf('verdict', verdict)),
+      h('span', { class: model ? 'ch-evidence-judge is-model' : 'ch-evidence-judge' }, model ? designIcon(Sparkles.inner, { size: 12 }) : null, uiLabelOf('producer_kind', claim.warrant.producer))),
     claim.statement.text === '' ? null : h('p', { class: 'ch-evidence-why' }, h('b', null, '陈述'), h('span', { 'data-evidence': true }, claim.statement.text)),
     asChild(fields)));
 }

@@ -4,12 +4,13 @@ import { pageTabs } from 'circle-design/components/tabs';
 import { stat as designStat } from 'circle-design/components/stat';
 import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
 import { radioClass, RADIO_PARTS } from 'circle-design/components/radio';
-import { inputClass } from 'circle-design/components/text-field';
+import { selectBox as designSelectBox } from 'circle-design/components/text-field';
 import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
 import { banner as designBanner } from 'circle-design/components/banner';
 import { emptyState } from 'circle-design/components/empty-state';
 import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
 import { h, icon as designIcon } from 'circle-design/markup';
+import { ChevronLeft, ChevronRight, CircleAlert, type Icon } from 'circle-design/icons';
 import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
@@ -37,21 +38,18 @@ export function postForm(input: {
   return html`<form method="post" action="${input.action}"${input.formClass ? html` class="${input.formClass}"` : ''}${input.multipart ? html` enctype="multipart/form-data"` : ''}${input.extra ? new Html(input.extra) : ''}>${csrfField(input.csrf)}${input.personalEpoch === undefined ? '' : html`<input type="hidden" name="personal_epoch" value="${input.personalEpoch}">`}${input.fields}${button}</form>`;
 }
 
-// Lucide's chevron-left and chevron-right, as the library's pager draws them beside the step ({{i chevron-right 14}}).
-const CHEVRON_LEFT = '<path d="m15 18-6-6 6-6"/>';
-const CHEVRON_RIGHT = '<path d="m9 18 6-6-6-6"/>';
-
 /**
- * Paging (the library's pager): what this page shows, then the step back and the step on, each a small secondary button.
- * A step that does not exist is left out, as the console's lists page by cursor and only know whether there is more.
+ * Paging (the library's pager): what this page shows, then the step back and the step on, each a small secondary button
+ * with its chevron. A step that does not exist is left out, as the console's lists page by cursor and only know whether
+ * there is more.
  */
 export function pager(input: { info?: unknown; previous?: { href: string; label: string }; next?: { href: string; label: string } }): Html {
-  const step = (to: { href: string; label: string }, chevron: string, after: boolean) => linkButton({ href: to.href, variant: 'secondary', size: 'sm', children: after ? [to.label, designIcon(chevron, { size: 14 })] : [designIcon(chevron, { size: 14 }), to.label] });
+  const step = (to: { href: string; label: string }, chevron: Icon, after: boolean) => linkButton({ href: to.href, variant: 'secondary', size: 'sm', children: after ? [to.label, designIcon(chevron.inner, { size: 14 })] : [designIcon(chevron.inner, { size: 14 }), to.label] });
   return fromDesign(h('nav', { class: 'ch-pager', 'aria-label': '分页' },
     input.info === undefined ? null : h('span', { class: 'ch-pager-info' }, asChild(input.info)),
     input.previous === undefined && input.next === undefined ? null : h('div', { class: 'ch-pager-pages' },
-      input.previous === undefined ? null : step(input.previous, CHEVRON_LEFT, false),
-      input.next === undefined ? null : step(input.next, CHEVRON_RIGHT, true))));
+      input.previous === undefined ? null : step(input.previous, ChevronLeft, false),
+      input.next === undefined ? null : step(input.next, ChevronRight, true))));
 }
 
 /** The step to the next page of a list read by cursor (the library's pager), with what this page shows when given. */
@@ -120,13 +118,10 @@ export function submitButton(
   }));
 }
 
-// Lucide's circle-alert, as the library's error state draws it before the words ({{i circle-alert 16 ch-error-icon}}).
-const CIRCLE_ALERT = '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>';
-
-/** What could not be done, in one line (the library's error state, inline): the icon, then the fact. */
+/** What could not be done, in one line (the library's error state, inline): the icon (circle-alert), then the fact. */
 export function errorLine(message: unknown): Html {
   return fromDesign(h('div', { class: errorClass({ inline: true }) },
-    designIcon(CIRCLE_ALERT, { size: 16, className: ERROR_PARTS.icon }),
+    designIcon(CircleAlert.inner, { size: 16, className: ERROR_PARTS.icon }),
     h('div', { class: ERROR_PARTS.body }, h('p', { class: ERROR_PARTS.title }, asChild(message)))));
 }
 
@@ -151,15 +146,13 @@ export interface SelectOption {
 }
 
 /**
- * A native select in the text field's select box (the library's custom select draws its arrow with an image the console's
- * content security policy refuses): the box, the select, and the chevron that lets clicks through to it.
+ * A native select in the text field's select box (the library's selectBox(): the box, the select, and the chevron that
+ * lets clicks through to it). The library's own select draws its arrow with an image the console's content security
+ * policy refuses. The class marks the box for field(), which holds it as it is instead of boxing it a second time.
  */
 export class SelectBox extends Html {}
-// Lucide's chevron-down, as the library's text field draws it after a select ({{i chevron-down 14}}). circle-design/icons
-// is not imported: in 0.13.0 it declares four names twice (ArrowDown01, ArrowDown10, ArrowUp01, ArrowUp10) and fails to load.
-const CHEVRON_DOWN = '<path d="m6 9 6 6 6-6"/>';
 export function selectBox(select: Html): SelectBox {
-  return new SelectBox(html`<span class="${inputClass()} ch-input--select">${select}${fromDesign(designIcon(CHEVRON_DOWN, { size: 14 }))}</span>`.text);
+  return new SelectBox(fromDesign(designSelectBox({ select: asChild(select) })).text);
 }
 
 export function selectControl(

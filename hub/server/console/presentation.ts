@@ -9,8 +9,9 @@ import { radioGroupClass } from 'circle-design/components/radio';
 import { source as designSource, sources as designSources } from 'circle-design/components/source-block';
 import { feed as designFeed } from 'circle-design/components/activity-feed';
 import { descriptionList } from 'circle-design/components/description-list';
-import { field as designField, FIELD_PARTS } from 'circle-design/components/text-field';
+import { field as designField } from 'circle-design/components/text-field';
 import { h, icon as designIcon } from 'circle-design/markup';
+import { ChevronRight } from 'circle-design/icons';
 import { techClass, TECH_PARTS } from 'circle-design/components/tech-details';
 import { tip } from 'circle-design/components/tooltip';
 import { section as designSection } from 'circle-design/components/section';
@@ -52,16 +53,13 @@ export function badge(text: unknown, tone: Tone | 'plain' | null = null): Html {
   return fromDesign(designBadge({ tone: kind, children: asChild(text) }));
 }
 
-// Lucide's chevron-right, as the library draws it before the title of what folds ({{i chevron-right 12 ch-tech-chev}}).
-const CHEVRON_RIGHT = '<path d="m9 18 6-6-6-6"/>';
-
 /**
- * What only troubleshooting needs, folded away (the library's technical details): the summary says what it opens, the
- * content is the body. data-technical marks it for the wording checks, which leave such content alone.
+ * What only troubleshooting needs, folded away (the library's technical details): the summary says what it opens after
+ * its chevron, the content is the body. data-technical marks it for the wording checks, which leave such content alone.
  */
 export function technical(body: unknown, label = '查看技术信息'): Html {
   return fromDesign(h('details', { class: techClass(), 'data-technical': true },
-    h('summary', null, designIcon(CHEVRON_RIGHT, { size: 12, className: TECH_PARTS.chev }), asChild(label)),
+    h('summary', null, designIcon(ChevronRight.inner, { size: 12, className: TECH_PARTS.chev }), asChild(label)),
     h('div', { class: TECH_PARTS.body }, asChild(body))));
 }
 
@@ -94,7 +92,7 @@ export function versionList(label: string, items: readonly { href: string; what:
 export function fold(title: unknown, body: unknown, options: { open?: boolean; id?: string; attrs?: Readonly<Record<string, string | true>>; summaryTitle?: string; compact?: boolean } = {}): Html {
   return fromDesign(h('div', { class: options.compact ? 'ch-accordion ch-accordion--sm' : 'ch-accordion' },
     h('details', { class: 'ch-accordion-item', id: options.id, ...options.attrs, open: options.open || undefined },
-      h('summary', { title: options.summaryTitle }, designIcon(CHEVRON_RIGHT, { size: 14, className: 'ch-accordion-chev' }), h('span', { class: 'ch-accordion-title' }, asChild(title))),
+      h('summary', { title: options.summaryTitle }, designIcon(ChevronRight.inner, { size: 14, className: 'ch-accordion-chev' }), h('span', { class: 'ch-accordion-title' }, asChild(title))),
       h('div', { class: 'ch-accordion-body' }, asChild(body)))));
 }
 export const section = titledSection;
@@ -110,8 +108,8 @@ export function stat(label: unknown, value: number | string): Html {
 export function field(label: string, control: Html, hint?: string, error?: Html): Html {
   const name = asChild(hint ? tooltip(label, hint) : label);
   // A select already stands in its own box (selectBox): the field holds that box instead of wrapping it in a second one.
-  if (control instanceof SelectBox) return fromDesign(h('label', { class: FIELD_PARTS.field, title: hint || undefined }, h('span', { class: FIELD_PARTS.label }, name), asChild(control), asChild(error)));
-  return fromDesign(designField({ title: hint, label: name, control: asChild(control), error: asChild(error) }));
+  // The library sees a box by its class, which the console's markup no longer shows it, so the field is told.
+  return fromDesign(designField({ title: hint, label: name, control: asChild(control), error: asChild(error), boxed: control instanceof SelectBox }));
 }
 
 export function commandLink(dialog:CommandDialog,label:unknown='查看命令…',cls='ch-btn ch-btn--secondary'):Html{

@@ -148,6 +148,10 @@ export function csrfField(csrf: string): Html {
   return html`<input type="hidden" name="csrf" value="${csrf}">`;
 }
 
+/**
+ * A table (the library's data table). A column holding a number is a number column; a text cell in it ("未知", "—") stays
+ * text, since the library gives a cell its column's alignment unless the cell says otherwise.
+ */
 export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}): Html {
   if (rows.length === 0) return emptyBlock(empty);
   return fromDesign(designTable({
@@ -157,7 +161,7 @@ export function table(headers: readonly (string|Html)[], rows: readonly unknown[
     rows: rows.map((row, i) => ({
       selected: selection?.selected === i,
       href: selection?.hrefs?.[i],
-      cells: row.map((cell) => (typeof cell === 'number' ? { value: count(cell), num: true } : { value: asChild(cell) })),
+      cells: row.map((cell) => (typeof cell === 'number' ? { value: count(cell), num: true } : { value: asChild(cell), num: false })),
     })),
   }));
 }
