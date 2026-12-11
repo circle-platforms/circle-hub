@@ -55,9 +55,8 @@ const SHELL_CSS = `
 .ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
 .hub-column{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
 /* A task's result beside what still waits for someone (decision 151). */
-/* Filters of a list: the result chips at the start, the other filters at the end. */
+/* The parts of a toolbar row (the result chips, the filters) stand further apart than the library's 8px. */
 .ch-toolbar-row{gap:var(--space-3) var(--space-4)}
-.ch-toolbar-row>*+[data-filters]{margin-left:auto}
 /* A table inside a card reaches the card's edges; its cells keep the card's inset. */
 .ch-card-body[data-flush] .ch-table-wrap{box-shadow:none;border-radius:0;background:transparent}
 /* The first cell of a list of things names the thing: it reads as text and the whole row is the link. */
@@ -80,9 +79,6 @@ const SHELL_CSS = `
 [data-inspector-content] { display:flex;flex-direction:column;gap:var(--space-5);min-width:0;min-height:calc(100dvh - 90px); }
 .ch-inspector-foot .ch-btn { padding-inline:var(--space-2); }
 .ch-stat-label { display:flex;align-items:center;gap:var(--space-2); }
-/* A filter's name stands beside its control in the toolbar group: the library's toolbar names its controls only for
-   assistive technology. */
-[data-filters] label { display:inline-flex;align-items:center;gap:var(--space-2);color:var(--text-secondary);min-width:0; }
 .ch-dialog .ch-code-body { user-select:all; }
 /* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
    confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
@@ -200,7 +196,7 @@ const HEALTH_CSS = `
 // tabs, counts, times). The shared design system is unchanged: both sizes are its own. These rules come last, after the
 // rules of the same weight above that they replace.
 const TYPE_CSS = `
-.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-figure-tableview > summary,[data-filters] label{font-size:13px;line-height:20px}
+.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-figure-tableview > summary{font-size:13px;line-height:20px}
 .ch-table th,.ch-section-label{font-size:13px;line-height:18px}
 `;
 

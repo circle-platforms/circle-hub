@@ -8,13 +8,14 @@ import { CALL_RESULT, uiLabelOf, type CallResult } from '../../../contracts/gene
 import { TOOLS } from '../../../contracts/src/tools.ts';
 import { TRIAL_REPORT_SCHEMA, TrialRecord } from '../../connectors/api.ts';
 import type { CallLogLine, Page } from '../../records/api.ts';
-import { href, html, link, page, pageLayout, table, type Html } from './html.ts';
+import { fromDesign, href, html, link, page, pageLayout, table, type Html } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { callTable, names } from './pages.ts';
 import { TOOL_LABELS, toolName } from './tasks.ts';
 import { param } from './params.ts';
 import { queryCallLog, resolveCallLogFilters } from './record-reads.ts';
-import { errorLine, filterForm, nextPage, segments, selectControl } from './components.ts';
+import { errorLine, filterField, filterForm, nextPage, segments, selectControl } from './components.ts';
+import { dateRangeFields } from 'circle-design/components/date-range';
 import { box, card, count, duration, kpi, when } from './ui.ts';
 import { spaceRecords } from './space-records.ts';
 
@@ -93,9 +94,7 @@ export async function recordsPage(ctx: PageContext, path: '/console/records' | '
     ...(tool !== undefined && !TOOL_LABELS.has(tool) ? [{ value: tool, label: tool, selected: true }] : []),
   ];
   const filters = filterForm(path, html`<input type="hidden" name="days" value="${days}">${tab === 'calls' ? '' : html`<input type="hidden" name="tab" value="${tab}">`}
-${ctx.admin ? html`<label>成员 <input class="ch-control" name="user" value="${user ?? ''}"></label>` : ''}${byCall ? html`<label>工具 ${selectControl('tool', toolOptions, { value: '', label: '全部工具', selected: tool === undefined })}</label>
-<label>任务 <input class="ch-control" name="run" value="${run ?? ''}"></label>` : ''}<label>从 <input class="ch-control" name="from" value="${param(ctx, 'from') ?? ''}" placeholder="2026-11-01"></label>
-<label>到 <input class="ch-control" name="to" value="${param(ctx, 'to') ?? ''}"></label>`);
+${ctx.admin ? filterField('成员', html`<input class="ch-control" name="user" value="${user ?? ''}">`) : ''}${byCall ? html`${filterField('工具', selectControl('tool', toolOptions, { value: '', label: '全部工具', selected: tool === undefined }))}${filterField('任务', html`<input class="ch-control" name="run" value="${run ?? ''}">`)}` : ''}${fromDesign(dateRangeFields({ from: { label: '从', name: 'from', value: param(ctx, 'from') ?? '', placeholder: '2026-11-01' }, to: { label: '到', name: 'to', value: param(ctx, 'to') ?? '' } }))}`);
   const chrome = ctx.chrome('记录', { active: 'records', hint: ctx.admin ? '操作与校验记录仅追加、不可修改，可按成员、工具、任务与时间筛选' : '仅显示与本人相关的调用；记录仅追加、不可修改' });
   if (problems.length > 0 || from === null || to === null) {
     return { status: 400, body: page(chrome, html`${card(null, html`${filters}${errorLine(problems.join('；'))}`)}`) };

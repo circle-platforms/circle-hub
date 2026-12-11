@@ -22,7 +22,7 @@ import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWa
 import { box, chip, pills, when } from './ui.ts';
 import { awaitingRequests, groupRequests, requestTotals, requestsText } from './requests.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { count, emptyLine, errorLine, filterForm, nextPage, notice, pager, segments, selectControl } from './components.ts';
+import { count, emptyLine, errorLine, filterField, filterForm, nextPage, notice, pager, segments, selectControl } from './components.ts';
 import { RUN_ID, SHA256, param } from './params.ts';
 import { runPath, runsPath, taskRunsPath } from './routes.ts';
 
@@ -221,7 +221,7 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const used = new Map<string, string>();
   for (const task of tasks) used.set(packIdOf(task.run.pack), taskTitle(task.run, titles));
   if (pack !== undefined && !used.has(pack)) used.set(pack, pack);
-  const filter = used.size < 2 && !filtering ? html`` : filterForm(runsPath(), html`<label>按${uiLabelOf('pack_kind','workflow')}筛选 ${selectControl('pack', [...used].map(([id, title]) => ({ value: id, label: title, selected: id === pack })), { value: '', label: html`全部${uiLabelOf('pack_kind','workflow')}`, selected: pack === undefined })}</label><input type="hidden" name="view" value="runs">${wanted === undefined ? '' : html`<input type="hidden" name="phase" value="${wanted}">`}`);
+  const filter = used.size < 2 && !filtering ? html`` : filterForm(runsPath(), html`${filterField(`按${uiLabelOf('pack_kind','workflow')}筛选`, selectControl('pack', [...used].map(([id, title]) => ({ value: id, label: title, selected: id === pack })), { value: '', label: html`全部${uiLabelOf('pack_kind','workflow')}`, selected: pack === undefined }))}<input type="hidden" name="view" value="runs">${wanted === undefined ? '' : html`<input type="hidden" name="phase" value="${wanted}">`}`);
   const next = listing.next === null ? html`` : nextPage(runsPath(), { pack, phase: wanted, cursor: listing.next, view: 'runs' });
   const empty = tasks.length === 0 && !filtering;
   const list = empty

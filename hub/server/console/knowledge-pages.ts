@@ -13,7 +13,7 @@ import {knowledgeHome} from './knowledge-home.ts';
 import {sourceArchivePage} from './source-archive.ts';
 import {memoryPage} from './memory.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { emptyLine, filterForm, nextPage, pager, selectControl, toolbar } from './components.ts';
+import { emptyLine, filterField, filterForm, nextPage, pager, selectControl, toolbar } from './components.ts';
 import {
   knowledgeDiffPath,
   knowledgePath,
@@ -117,7 +117,7 @@ export async function knowledgePage(ctx: PageContext): Promise<PageResult> {
     const options = versions;
     const diff = options.length === 0 ? html`` : toolbar(filterForm(
       knowledgeDiffPath(),
-      html`<h3 title="两个版本之间新增、删除与修改的条目">产品版本差异</h3><label>从 ${selectControl('from', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === Math.min(1, options.length - 1) })))}</label><label>到 ${selectControl('to', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === 0 })))}</label>`,
+      html`<h3 title="两个版本之间新增、删除与修改的条目">产品版本差异</h3>${filterField('从', selectControl('from', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === Math.min(1, options.length - 1) }))))}${filterField('到', selectControl('to', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === 0 }))))}`,
       '比较',
       `${line.title}版本差异`,
     ));

@@ -5,7 +5,7 @@ import { stat as designStat } from 'circle-design/components/stat';
 import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
 import { radioClass, RADIO_PARTS } from 'circle-design/components/radio';
 import { selectBox as designSelectBox } from 'circle-design/components/text-field';
-import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
+import { toolbarClass, toolbarField, toolbarFilters, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
 import { banner as designBanner } from 'circle-design/components/banner';
 import { emptyState } from 'circle-design/components/empty-state';
 import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
@@ -67,9 +67,18 @@ export function toolbar(...parts: unknown[]): Html {
   return html`<div class="${toolbarClass()}"><div class="${TOOLBAR_PARTS.row}">${parts}</div></div>`;
 }
 
-/** Filters of a list (the library's toolbar group): each filter with its name beside it, then the button that applies them. */
+/**
+ * The filters of a list a person fills in (the library's toolbar filters, a GET form that needs no script): each filter
+ * with its name beside it (filterField()), then the button that applies them. After the row's other parts it takes the
+ * row's end. data-filters: the console's script reads the result into the page in place.
+ */
 export function filterForm(action: string, fields: unknown, submit = '筛选', label?: string): Html {
-  return html`<form class="${TOOLBAR_PARTS.group}" data-filters method="get" action="${action}"${label === undefined ? '' : html` aria-label="${label}"`}>${fields}${submitButton(submit, { secondary: true })}</form>`;
+  return fromDesign(toolbarFilters({ action, label, attrs: { 'data-filters': true }, children: [asChild(fields), asChild(submitButton(submit, { secondary: true }))] }));
+}
+
+/** One filter with its visible name beside it (the library's toolbar field); grow: it takes the room left in the row. */
+export function filterField(label: unknown, control: Html, options: { grow?: boolean } = {}): Html {
+  return fromDesign(toolbarField({ label: asChild(label), control: asChild(control), grow: options.grow }));
 }
 
 export interface SegmentItem {

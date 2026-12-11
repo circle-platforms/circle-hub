@@ -8,7 +8,7 @@ import type { RunRecord } from '../../../contracts/src/run.ts';
 import { EXIT_NOT_RECORDED, MISSING_NOT_RECORDED, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, coverageText, statusText, terminalKind, terminalText } from '../claims.ts';
 import { countsLine } from '../text.ts';
-import { emptyLine, errorLine, filterForm, nextPage, notice, pager, selectControl, toolbar } from './components.ts';
+import { emptyLine, errorLine, filterField, filterForm, nextPage, notice, pager, selectControl, toolbar } from './components.ts';
 import { code, definitions, href, html, link, page, section, table } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { ruleWithdrawalNotice, claimBlockAtRead, sharedRunNotice, missingProductionResult } from './pages.ts';
@@ -25,7 +25,7 @@ export async function resultsPage(ctx: PageContext): Promise<PageResult> {
   const runs = listing.items.filter((run) => production(run) && (build === undefined || run.build === build));
   const partial=listing.next !== null || param(ctx,'cursor') !== undefined;
   const empty=partial ? `这一页的 ${listing.items.length} 个任务里没有符合筛选的生产结果` : '没有符合筛选的生产结果';
-  const filter = toolbar(filterForm('/console/results', html`<label>工作流 <input class="ch-control" name="pack" value="${pack ?? ''}"></label><label>构建 <input class="ch-control" name="build" value="${build ?? ''}"></label>`));
+  const filter = toolbar(filterForm('/console/results', html`${filterField('工作流', html`<input class="ch-control" name="pack" value="${pack ?? ''}">`)}${filterField('构建', html`<input class="ch-control" name="build" value="${build ?? ''}">`)}`));
   const titles=await packTitles(ctx);
   const next = listing.next === null ? '' : nextPage('/console/results', { pack, build, cursor: listing.next });
   return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link('/console/runs', '任务')], hint: PRODUCTION_RESULT_HINT }), html`${filter}${partial || runs.length !== listing.items.length ? html`${notice(html`${partial?'部分：':''}本页检查了 ${listing.items.length} 个任务，列出 ${runs.length} 个有生产结果且符合筛选的任务${listing.next !== null ? '；继续查看下一页' : ''}`)}` : ''}${table(
@@ -65,11 +65,11 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
       })}${r.claims.map(renderClaim)}</div>`;
     })}`,
   ]);
-  const filter = toolbar(filterForm(`/console/results/${runId}`, html`<label>任一层判定 ${selectControl('verdict', VERDICT.map((value) => ({
+  const filter = toolbar(filterForm(`/console/results/${runId}`, filterField('任一层判定', selectControl('verdict', VERDICT.map((value) => ({
     value,
     label: uiLabelOf('verdict', value),
     selected: value === verdict,
-  })), { value: '', label: '全部', selected: verdict === undefined })}</label>`));
+  })), { value: '', label: '全部', selected: verdict === undefined }))));
   const nav = pager({ previous: offset > 0 ? { href: href(`/console/results/${runId}`, { verdict, offset: Math.max(0, offset - 500) }), label: '上一页' } : undefined, next: offset + 500 < filtered.length ? { href: href(`/console/results/${runId}`, { verdict, offset: offset + 500 }), label: '下一页' } : undefined });
   return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link(`/console/runs/${runId}`, '任务'), html`运行 ${technicalCode(runId)}`], hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${commentary}
 <p><strong>${countsLine(result.acceptance, result.acceptance === 'accepted' ? result.partitions : undefined, INTERFACE_LABELS)}</strong></p>

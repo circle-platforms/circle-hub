@@ -21,7 +21,7 @@ import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
 import {evidence,panel as card,badge as chip,facts as kv,fold,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip,versionList,versionCompare} from './presentation.ts';
-import { emptyLine, errorLine, filterForm, notice, postForm, selectControl, submitButton, toolbar } from './components.ts';
+import { emptyLine, errorLine, filterField, filterForm, notice, postForm, selectControl, submitButton, toolbar } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
 import {entryProvenance,entryClientName} from './client-provenance.ts';
@@ -229,7 +229,7 @@ export async function spaceSearch(ctx: PageContext): Promise<Html> {
   const text = ctx.url.searchParams.get('q') ?? '', requested = ctx.url.searchParams.get('scope') ?? 'all';
   if (!isKnowledgeSearchScope(requested))
     throw new KnowledgeError('搜索范围不正确', { code: 'SPACE_ENTRY_INVALID' });
-  const form = toolbar(filterForm('/console/search', html`<label>关键词<input class="ch-control" name="q" value="${text}" required maxlength="200"></label><label>知识范围${selectControl('scope', KNOWLEDGE_SEARCH_SCOPE.map((scope) => ({ value: scope, label: knowledgeSearchScopeLabel(scope), selected: requested === scope })))}</label>`, '搜索'));
+  const form = toolbar(filterForm('/console/search', html`${filterField('关键词', html`<input class="ch-control" name="q" value="${text}" required maxlength="200">`, { grow: true })}${filterField('知识范围', selectControl('scope', KNOWLEDGE_SEARCH_SCOPE.map((scope) => ({ value: scope, label: knowledgeSearchScopeLabel(scope), selected: requested === scope }))))}`, '搜索'));
   if (!text.trim())
     return card({ title: '知识全文搜索', hint: '搜索陈述、结构化数据与已记录的引文；范围按当前分享权限过滤，结果只作为线索' }, form);
   let found:Awaited<ReturnType<typeof spaces.search>>;
