@@ -217,7 +217,7 @@ function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): H
   });
   const capped = tasks.some((task) => task.capped) ? ` · 超过 ${count(MAX_ROUNDS_READ)} 轮的任务只算最新的 ${count(MAX_ROUNDS_READ)} 轮` : '';
   const share = total === 0 ? '' : ` · 合计 ${count(total)} 行，${TASK_LABEL[top.name]}占 ${percent1(top.db_rows / total)}`;
-  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { fill: true, tight: true, columns: [undefined, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="ch-meta">${basis}</p>`);
+  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { tight: true, columns: [undefined, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="ch-meta">${basis}</p>`);
 }
 
 /** When a process really ended: the report's time. `at` is when the next start found out. */
@@ -251,7 +251,7 @@ function requestTable(event: StoredProcessEvent, names: AccountNames): Html {
     request.user === null ? unknown('请求在认证之前') : names?.get(request.user) ?? UNKNOWN,
     request.trace === null ? unknown('这个请求没有带 traceparent，它的步骤随进程一起丢失') : technicalCode(request.trace),
   ]);
-  return table(['开始', '崩溃时已运行', '入口', '请求', '账号', '追踪'], rows, '当时没有在处理的请求', 'inflight', undefined, { fill: true, tight: true, columns: [undefined, { num: true }] });
+  return table(['开始', '崩溃时已运行', '入口', '请求', '账号', '追踪'], rows, '当时没有在处理的请求', 'inflight', undefined, { tight: true, columns: [undefined, { num: true }] });
 }
 
 function crashFacts(event: StoredProcessEvent, last: CurvePoint | undefined): Html {
@@ -396,7 +396,7 @@ function clientTable(totals: ClientTotals | null, summary: HealthSummary | null,
   const parts: unknown[] = [sessions === null && streams === null ? '连接数未知，调用量和 p95 来自追踪，不受影响' : html`现在 ${shown(sessions, count)} 个 MCP 会话、${shown(streams, count)} 个实时推送流`];
   if (totals.groups > totals.rows.length) parts.push(`显示 ${count(totals.rows.length)} / 共 ${count(totals.groups)}`);
   if (oldest !== null) parts.push(html`近 24 小时的调用超过 ${count(MAX_ROOTS_READ)} 次，只算最新的 ${count(MAX_ROOTS_READ)} 次，从 ${oldest} 起`);
-  return card({ title: '按客户端', meta: html`${parts.map((part, index) => html`${index === 0 ? '' : ' · '}${part}`)}`, hint }, table(['客户端', '平台', '入口', '客户端版本', '现在的连接', '近 24 小时调用', '近 24 小时 p95'], rows, '没有客户端', 'clients', undefined, { fill: true, tight: true, columns: [undefined, undefined, undefined, undefined, { num: true }, { num: true }, { num: true }] }));
+  return card({ title: '按客户端', meta: html`${parts.map((part, index) => html`${index === 0 ? '' : ' · '}${part}`)}`, hint }, table(['客户端', '平台', '入口', '客户端版本', '现在的连接', '近 24 小时调用', '近 24 小时 p95'], rows, '没有客户端', 'clients', undefined, { tight: true, columns: [undefined, undefined, undefined, undefined, { num: true }, { num: true }, { num: true }] }));
 }
 
 interface Runs {
@@ -442,7 +442,7 @@ function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null,
     ];
   });
   const meta = `MCP 调用 · 每次部署运行的最后 24 小时，只算 14 天保留期内${runs.total > listed.length ? ` · 显示 ${count(listed.length)} / 共 ${count(runs.total)}` : ''}`;
-  return card({ title: '按发布', meta, hint }, table(['发布', '运行时段', '调用', 'p95', '比上一个发布', '发布号'], rows, '没有发布', 'releases', undefined, { fill: true, tight: true, columns: [undefined, undefined, { num: true }, { num: true }] }));
+  return card({ title: '按发布', meta, hint }, table(['发布', '运行时段', '调用', 'p95', '比上一个发布', '发布号'], rows, '没有发布', 'releases', undefined, { tight: true, columns: [undefined, undefined, { num: true }, { num: true }] }));
 }
 
 function observation(writer: WriterStats | null, summary: HealthSummary | null, points: readonly CurvePoint[] | null): Html {
