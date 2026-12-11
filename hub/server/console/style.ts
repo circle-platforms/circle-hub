@@ -101,12 +101,12 @@ const HEALTH_CSS = `
 :is(.ch-section, .hub-stack) > .ch-stats + .ch-stats { margin-top: var(--space-2); }
 [data-area-content] > [data-cards] { margin-top: var(--space-4); }
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
-.hub-tool { white-space: nowrap; }
 .hub-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }
 .hub-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
 @media (max-width: 1180px) { .hub-event-top { grid-template-columns: minmax(0, 1fr); } }
+/* A narrow window keeps a background task's name and drops its code name. */
 @media (max-width: 760px) {
- .ch-table[data-view="background"] .hub-tool code { display: none; }
+ .ch-table[data-view="background"] td:first-child > code { display: none; }
 }
 `;
 

@@ -13,6 +13,7 @@
 import { isTraceOrigin, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { KIND_TEXT, MAX_CLIENT_NAMES, RETENTION_MS, type CurvePoint, type HealthReader, type HealthSummary, type NumericField, type ReleaseRun, type ReportSummary, type StoredProcessEvent } from '../../health/api.ts';
 import { BATCH_ROWS, FLUSH_MS, MAX_RELEASE_CALLS_READ, MAX_ROOTS_READ, MAX_ROUNDS_READ, QUEUE_ROWS, TIMED_BACKGROUND_STEPS, type BackgroundStep, type BackgroundTotal, type ClientTotal, type ClientTotals, type ReleaseTotal, type TraceReader, type WriterStats } from '../../telemetry/api.ts';
+import { TABLE_PARTS } from 'circle-design/components/data-table';
 import { curve, type Curve } from './charts.ts';
 import { hoverTime, size } from './format.ts';
 import { code, emptyBlock, href, html, page, table, type Html } from './html.ts';
@@ -208,7 +209,7 @@ function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): H
     const ran = task.rounds > 0;
     const interval = !TIMED.has(task.name) ? '按需' : task.gap_ms !== null ? period(task.gap_ms) : ran ? '只跑过 1 次' : '近 24 小时没有运行';
     return [
-      html`<span class="hub-tool">${TASK_LABEL[task.name]} ${code(task.name)}</span>`,
+      html`${TASK_LABEL[task.name]} ${code(task.name)}`,
       ran ? count(Math.round(task.db_rows / task.rounds)) : '暂无数据',
       ran ? size(task.db_bytes / task.rounds) : '暂无数据',
       interval, duration(task.last_ms), when(task.last_at, now), count(task.db_rows), size(task.db_bytes),
@@ -217,7 +218,7 @@ function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): H
   });
   const capped = tasks.some((task) => task.capped) ? ` · 超过 ${count(MAX_ROUNDS_READ)} 轮的任务只算最新的 ${count(MAX_ROUNDS_READ)} 轮` : '';
   const share = total === 0 ? '' : ` · 合计 ${count(total)} 行，${TASK_LABEL[top.name]}占 ${percent1(top.db_rows / total)}`;
-  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { tight: true, columns: [undefined, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="ch-meta">${basis}</p>`);
+  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { tight: true, columns: [{ nowrap: true }, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="ch-meta">${basis}</p>`);
 }
 
 /** When a process really ended: the report's time. `at` is when the next start found out. */
@@ -433,7 +434,8 @@ function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null,
     const span = running ? html`已运行 ${duration(now.getTime() - first)}` : first <= retained ? html`运行到 ${when(run.last_event, now)}；只算保留期内` : html`运行 ${duration(last - first)}`;
     const deployed = new Date(first);
     return [
-      html`<span class="hub-tool"><time class="ch-when ch-when--mono" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
+      // The deployment's time and 部署 keep to one line (the table's nowrap); 当前 may go under them.
+      html`<span class="${TABLE_PARTS.nowrap}"><time class="ch-when ch-when--mono" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
       span,
       total === undefined ? UNKNOWN : total.capped ? `${count(total.calls)} 以上` : count(total.calls),
       p95 === null ? '无调用' : duration(p95),
