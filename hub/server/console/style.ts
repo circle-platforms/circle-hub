@@ -135,16 +135,10 @@ const HEALTH_CSS = `
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
 .hub-tool { white-space: nowrap; }
 .hub-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }
-.hub-event > summary { list-style: none; cursor: pointer; }
-.hub-event > summary::-webkit-details-marker { display: none; }
-.hub-disclosure::after { content: " ▸"; color: var(--text-tertiary); }
-.hub-event[open] .hub-disclosure::after { content: " ▾"; }
-.hub-event-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-3) var(--space-5) 38px; }
 .hub-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
 @media (max-width: 1180px) { .hub-event-top { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
  .ch-table[data-view="background"] .hub-tool code { display: none; }
- .hub-event-body { padding-left: var(--space-3); padding-right: 0; }
 }
 `;
 

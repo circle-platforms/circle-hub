@@ -21,7 +21,7 @@ import { evidence, facts, technical, technicalCode } from './presentation.ts';
 import { storageFacts, type HubFacts } from './settings.ts';
 import { segments } from './components.ts';
 import { DAY_MS } from './params.ts';
-import { card, chip, clock, count, dot, duration, kpi, rowInside, rowList, when, type Row } from './ui.ts';
+import { card, chip, clock, count, dot, duration, foldedRow, kpi, rowChevron, rowList, when, type Row } from './ui.ts';
 
 /** What the page reads; `serve` gives one. A Hub without it says 未知 everywhere, not 0. */
 export interface HealthPageSources {
@@ -331,18 +331,19 @@ function crashBody({ event, points, names }: CrashDetail): Html {
     : event.boot === null || sampled.length === 0
       ? html`<p class="ch-meta">这个进程崩溃之前 5 分钟没有样本。</p>`
       : html`<p class="ch-meta">${legend}曲线断开的一段没有样本${reportOf(event)?.heap?.used_bytes === null || reportOf(event)?.heap?.used_bytes === undefined ? '' : '；红点是崩溃报告里的值'}。</p>${crashCurves(event, points, markedAt)}`;
-  return html`<div class="hub-event-body">${finding}<div class="hub-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div></div>`;
+  return html`${finding}<div class="hub-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div>`;
 }
 
 function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Date): Row | Html {
   const anchor = `event-${event.seq}`;
   const uptime = event.uptime_ms === null ? undefined : `运行 ${duration(event.uptime_ms)}`;
   if (event.kind !== 'abnormal_exit') return { id: anchor, lead: dot(event.kind === 'start' ? 'ok' : 'idle'), title: KIND_TEXT[event.kind], facts: [uptime], time: when(event.at, now) };
-  // A crash opens in place: its title ends in an arrow, which points down while it is open.
-  const crash: Row = { lead: dot('down'), title: html`${crashTitle(event)}<span class="hub-disclosure" aria-hidden="true"></span>`, facts: [uptime, event.reports?.length === 0 ? '没有崩溃报告' : undefined, runningText(event)], time: when(crashTime(event), now) };
+  // A crash opens in place (the library's fold row): its title ends in an arrow, which turns down while it is open.
+  const crash: Row = { lead: dot('down'), title: crashTitle(event), facts: [uptime, event.reports?.length === 0 ? '没有崩溃报告' : undefined, runningText(event)], time: when(crashTime(event), now) };
   // One crash is open at a time, so the page reads one crash's samples however many the list shows.
-  if (opened?.event.seq === event.seq) return html`<li id="${anchor}"><details class="hub-event" open><summary class="ch-row">${rowInside(crash)}</summary>${crashBody(opened)}</details></li>`;
-  return { ...crash, id: anchor, href: `${href('/console/health', { event: event.seq })}#${anchor}` };
+  if (opened?.event.seq === event.seq) return foldedRow({ ...crash, id: anchor, open: true, more: crashBody(opened) });
+  // The others lead to their own page, where they are open: their titles end in the same arrow.
+  return { ...crash, title: html`${crashTitle(event)}${rowChevron()}`, id: anchor, href: `${href('/console/health', { event: event.seq })}#${anchor}` };
 }
 
 function eventList(events: readonly StoredProcessEvent[] | null, total: number | null, opened: CrashDetail | null, now: Date): Html {

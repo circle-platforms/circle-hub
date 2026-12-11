@@ -7,7 +7,7 @@ import { html, href, icon, asChild, fromDesign, Html, type ICONS } from './html.
 import { linkButton } from 'circle-design/components/button';
 import { chipLinks } from 'circle-design/components/filter-chip';
 import { sectionHead as designSectionHead } from 'circle-design/components/section';
-import { list as designList, listRow as designListRow, rowParts as designRowParts, type ListRowItem } from 'circle-design/components/list-row';
+import { foldRow as designFoldRow, list as designList, listRow as designListRow, rowChev as designRowChev, type ListRowItem } from 'circle-design/components/list-row';
 import { h, icon as designIcon } from 'circle-design/markup';
 import { Check } from 'circle-design/icons';
 
@@ -35,8 +35,14 @@ const designRow = (row: Row): ListRowItem => ({ title: asChild(row.title), href:
 export function rowList(rows: readonly (Row | Html)[], options: { lined?: boolean; label?: string; id?: string } = {}): Html {
   return fromDesign(designList({ ...options, wrap: true, children: rows.map((row) => (row instanceof Html ? asChild(row) : designListRow(designRow(row)))) }));
 }
-/** The inside of a row, for a row the console puts into an element of its own (a disclosure's summary). */
-export const rowInside = (row: Row): Html => fromDesign(designRowParts(designRow(row)));
+/**
+ * A row whose more opens in place under it without script (the library's fold row): the row is the summary, its title
+ * text followed by the arrow that turns down while it is open, the more lined up with the title. open: from the start.
+ */
+export const foldedRow = (row: Omit<Row, 'href'> & { more: unknown; open?: boolean }): Html =>
+  fromDesign(designFoldRow({ ...designRow(row), more: asChild(row.more), open: row.open }));
+/** The arrow after the title of a row that opens (the library's row chevron), for a row that opens on its own page. */
+export const rowChevron = (): Html => fromDesign(designRowChev());
 
 export interface CardHead {
   title: unknown;
