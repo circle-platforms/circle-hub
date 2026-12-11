@@ -2,7 +2,7 @@
 import {Sha256} from '../../../contracts/src/common.ts';
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {html,href,link,code,table,page,pageLayout,type Html} from './html.ts';
-import {actionLink,badge,dialog,evidence,facts,panel,technical,tooltip,field} from './presentation.ts';
+import {actionLink,badge,confirmation,dialog,evidence,facts,panel,technical,tooltip,field} from './presentation.ts';
 import { count, csrfField, fieldGrid, postForm, selectControl, submitButton } from './components.ts';
 import { rowList } from './ui.ts';
 import {attributionBadge,knowledgeSearchScopeLabel,sourceTypeLabel} from './knowledge-display.ts';
@@ -44,7 +44,7 @@ export async function originalInspector(ctx:PageContext,query:OriginalQuery){
  const signer=attribution.by?await ctx.deps.records.principals.get(attribution.by):null;
  const [authorName,signerName]=await Promise.all([ctx.userName(metadata.author.user),attribution.by?ctx.userName(attribution.by):Promise.resolve('')]);
  const save=(space:string,id:string,label:string,consequence:string)=>sourceDialog(ctx,id,label,consequence,'save-source',html`<input type="hidden" name="artifact" value="${query.artifact}"><input type="hidden" name="message" value="${'archive:'+query.artifact}"><input type="hidden" name="space" value="${space}">${space==='team'?teamFolder:personalFolder}`,'确认'+label);
- const confirm=attribution.canAttribute?dialog('attribute-source','确认为团队来源',html`<p>只有上传这份原文的人可以确认。确认后，引用这份原文的知识分享到公共空间时，全体成员可读取所需原文。原文仍保存在我的空间。确认本身不创建公共知识，也不表示内容已经验证。</p><p>公共空间已经取得的副本不会因收回文件夹分享而收回。</p>`,sourceForm(ctx,'attribute-source',html`<input type="hidden" name="source" value="${attribution.source}"><input type="hidden" name="artifact" value="${query.artifact}">`,'确认为团队来源')):'';
+ const confirm=attribution.canAttribute?confirmation('attribute-source','确认为团队来源',html`<p>只有上传这份原文的人可以确认。确认后，引用这份原文的知识分享到公共空间时，全体成员可读取所需原文。原文仍保存在我的空间。确认本身不创建公共知识，也不表示内容已经验证。</p><p>公共空间已经取得的副本不会因收回文件夹分享而收回。</p>`,sourceForm(ctx,'attribute-source',html`<input type="hidden" name="source" value="${attribution.source}"><input type="hidden" name="artifact" value="${query.artifact}">`,'确认为团队来源'),{tone:'share'}):'';
  const windows=view.window,selected=view.selected;
  let preview:Html=source.bytes?html`<p>此原文没有可直接显示的文本，可下载后查看。</p>`:html`<p>原文暂不可读</p>`;
  if(windows){

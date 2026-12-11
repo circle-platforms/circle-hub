@@ -27,7 +27,7 @@ export const INTERACTION_SCRIPT = `(() => {
   if (node && visible(node)) node.focus({preventScroll:true});
  };
  window.circleHubView = {snapshot,restore};
- const announce = (text) => { let node = document.getElementById('interaction-state'); if (!node) { node = document.createElement('p'); node.id = 'interaction-state'; node.className = 'ch-meta'; node.setAttribute('role','status'); (currentDialog()?.querySelector('.ch-dialog-body') || document.querySelector('.ch-page-head') || document.body).append(node); } node.textContent = text; };
+ const announce = (text) => { let node = document.getElementById('interaction-state'); if (!node) { node = document.createElement('p'); node.id = 'interaction-state'; node.className = 'ch-meta'; node.setAttribute('role','status'); (currentDialog()?.querySelector('.ch-dialog-body,.ch-confirm-text') || document.querySelector('.ch-page-head') || document.body).append(node); } node.textContent = text; };
  const closeDialog = () => { const parent = dialogParents.get(location.hash.slice(1));const hash = parent && document.getElementById(parent.slice(1)) ? parent : '#_';location.replace(hash); };
  const syncDialog = () => {
   const next = currentDialog();

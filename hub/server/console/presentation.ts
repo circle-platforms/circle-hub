@@ -5,6 +5,7 @@ import { html, href, link, code, page, pageLayout, nameTables, section as titled
 import { badge as designBadge } from 'circle-design/components/badge';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
+import { confirmDialog } from 'circle-design/components/confirm-dialog';
 import { radioGroupClass } from 'circle-design/components/radio';
 import { source as designSource, sources as designSources } from 'circle-design/components/source-block';
 import { feed as designFeed } from 'circle-design/components/activity-feed';
@@ -170,6 +171,17 @@ export function recordFeed(items: readonly { text: unknown; detail?: unknown; ti
 /** Native fragment dialogs preserve the existing confirmation form without running a write on open. */
 export function dialog(id:string,title:string,body:Html,actions:Html=html``,form?:{action:string;multipart?:boolean}):Html{
  return fromDesign(fragmentDialog({ id, title, body: asChild(body), actions: asChild(actions), close: '关闭', form }));
+}
+
+/**
+ * A confirmation before an action that affects others or cannot be undone, opened by its fragment without script (the
+ * library's confirmation): the tone's icon beside the title, then what will happen (it describes the card), the rest of
+ * the body (facts, a box that must be checked, the checks), and the foot with 关闭 and the action itself. tone: danger for
+ * what cannot be undone or affects others, share for making something readable by everyone, none for the rest. size: sm
+ * (420) by default, md (560) for one that holds its checks.
+ */
+export function confirmation(id:string,title:string,text:Html,actions:Html,options:{body?:Html;tone?:'danger'|'share';size?:'sm'|'md'}={}):Html{
+ return fromDesign(confirmDialog({ id, title, text: asChild(text), body: options.body === undefined ? undefined : asChild(options.body), actions: asChild(actions), close: '关闭', tone: options.tone, size: options.size }));
 }
 export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean}={}):Html{
  return fromDesign(linkButton({ href: url, variant: kind, download: options.download, children: asChild(label) }));

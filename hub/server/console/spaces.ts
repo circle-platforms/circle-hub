@@ -20,7 +20,7 @@ import { code, emptyBlock, href, html, link, page, pageLayout, pre, table, type 
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
-import {evidence,panel as card,badge as chip,facts as kv,fold,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip,versionList,versionCompare} from './presentation.ts';
+import {evidence,panel as card,badge as chip,facts as kv,fold,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip,versionList,versionCompare,confirmation} from './presentation.ts';
 import { emptyLine, errorLine, fieldFold, fieldGrid, filterField, filterForm, notice, postForm, selectControl, submitButton, toolbar, wideField } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
@@ -171,7 +171,7 @@ ${showCitations?stat('被引用次数',entry.cited_count??'暂无数据'):''}
 ${technical(html`${kv([['引用',code(entry.reference)],['作者',await ctx.userName(entry.body.by)]])}${pre(JSON.stringify(entry.body.content.data,null,2))}${pre(JSON.stringify(entry.body.content.applicability??null,null,2))}`)}
 ${share}${canEdit&&ctx.url.searchParams.get('edit')==='1'?await editor(ctx,space,path,entry):''}
 <footer class="ch-inspector-foot">${own||space==='team'&&ctx.admin?actionLink('/console/knowledge/space?'+new URLSearchParams({...spaceLink(space,version.root,path),history:'1'})+'#knowledge-history','知识版本记录','ghost'):''}${canWithdraw?actionLink('#withdraw-entry','撤回…','danger'):''}${own&&entry.row.status==='verified'?actionLink('/console/knowledge/space?'+new URLSearchParams({...spaceLink(space,entry.root,path),entry:digest,share:'1'}),'分享到公共空间…'):''}${canEdit?actionLink('/console/knowledge/space?'+new URLSearchParams({...spaceLink(space,version.root,path),entry:digest,edit:'1'}),'编辑','primary'):''}</footer>
-${canWithdraw?dialog('withdraw-entry','撤回条目',html`<p>撤回后这个条目不能再作为新结果的来源。已经引用它的结果保持原样，并标明“${uiLabelOf('validity_status','grounds_withdrawn')}”；条目的版本记录仍保留，已读内容无法追回。</p>`,form(ctx,'withdraw',html`<input type="hidden" name="entry" value="${digest}"><input type="hidden" name="space" value="${space}"><input type="hidden" name="path" value="${path}">`,'撤回条目')):''}</div>`;
+${canWithdraw?confirmation('withdraw-entry','撤回条目',html`<p>撤回后这个条目不能再作为新结果的来源。已经引用它的结果保持原样，并标明“${uiLabelOf('validity_status','grounds_withdrawn')}”；条目的版本记录仍保留，已读内容无法追回。</p>`,form(ctx,'withdraw',html`<input type="hidden" name="entry" value="${digest}"><input type="hidden" name="space" value="${space}"><input type="hidden" name="path" value="${path}">`,'撤回条目'),{tone:'danger'}):''}</div>`;
     const nodes=await ctx.deps.knowledge.getNodes({root:version.root,paths:[path],depth:1,cursor:ctx.url.searchParams.get('node_cursor')},ctx.principal);
     if(!nodes)return neutralPage(ctx);
     const listing=await knowledgeDirectory(ctx,nodes,version,space,own,showCitations);

@@ -1,7 +1,7 @@
 import {memberDeletionDialog,memberDeletionProgress,deletionDialogId} from './member-deletion.ts';
 import {spaceCapacityDialog} from './space-capacity.ts';
 import {capacitySummary} from './capacity.ts';
-import {dialog,actionLink,tooltip,field,evidence} from './presentation.ts';
+import {confirmation,actionLink,tooltip,field,evidence} from './presentation.ts';
 import {labelOf,uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {MemberExternalIdentityAudit} from '../../../contracts/src/resources.ts';
 import {commands} from './commands.ts';
@@ -245,7 +245,7 @@ export async function teamsPage(ctx: PageContext): Promise<PageResult> {
       const packs = row.pack_count ?? 0;
       const resources = row.resource_count ?? 0;
       const id = `delete-team-${row.id}`;
-      confirmations = html`${confirmations}${dialog(id, '删除团队', html`<p>删除「${row.name}」会一并撤回它名下的分配：工作流 ${count(packs)} 条，业务系统 ${count(resources)} 条。名称可再用，编号不复用。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf: ctx.csrf ?? '', fields: html`<input type="hidden" name="team" value="${row.id}">`, submit: '删除', danger: true }))}`;
+      confirmations = html`${confirmations}${confirmation(id, '删除团队', html`<p>删除「${row.name}」会一并撤回它名下的分配：工作流 ${count(packs)} 条，业务系统 ${count(resources)} 条。名称可再用，编号不复用。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf: ctx.csrf ?? '', fields: html`<input type="hidden" name="team" value="${row.id}">`, submit: '删除', danger: true }), { tone: 'danger' })}`;
     }
   }
   const list = rows.length === 0
@@ -331,10 +331,10 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
     const id = row.body.object, target = environmentName(id), dialogId = `unassign-environment-${index}`;
     const occupancy = await heldOccupancyForEnvironment(ctx, executorById.get(id) ?? { id, target, endpoint: '', enabled: true, resources: [] }, memberIds);
     return {
-      dialog: dialog(dialogId, `撤回测试环境分配：${target}`, html`<p>${commands.executorUnassignConsequence}</p>`, postForm({
+      dialog: confirmation(dialogId, `撤回测试环境分配：${target}`, html`<p>${commands.executorUnassignConsequence}</p>`, postForm({
         action: '/console/admin/do/executor-unassign', csrf: ctx.csrf ?? '', submit: '确认撤回', danger: true,
         fields: html`<input type="hidden" name="executor" value="${id}">${teamFields}${unassignOccupancyFields(occupancy)}`,
-      })),
+      }), { tone: 'danger' }),
       row: [target, when(row.body.decided_at), actionLink(`#${dialogId}`, '撤回…', 'danger')],
     };
   }));
@@ -352,7 +352,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   const resourceCount = assignedBusiness.length;
   const environmentCount = assignedEnvironments.length;
   const deleteId = 'delete-team-detail';
-  const deleteDialog = dialog(deleteId, '删除团队', html`<p>删除「${team.name}」会一并撤回它名下的分配：工作流 ${count(packCount)} 条，业务系统 ${count(resourceCount)} 条${environmentCount ? html`，测试环境 ${count(environmentCount)} 条` : ''}。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf: ctx.csrf ?? '', fields: teamFields, submit: '删除', danger: true }));
+  const deleteDialog = confirmation(deleteId, '删除团队', html`<p>删除「${team.name}」会一并撤回它名下的分配：工作流 ${count(packCount)} 条，业务系统 ${count(resourceCount)} 条${environmentCount ? html`，测试环境 ${count(environmentCount)} 条` : ''}。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf: ctx.csrf ?? '', fields: teamFields, submit: '删除', danger: true }), { tone: 'danger' });
   return {
     status: 200,
     body: page(ctx.chrome(team.name, {

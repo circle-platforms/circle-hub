@@ -6,7 +6,7 @@ import {PROTOCOL_CODES} from '../../../contracts/generated/protocol.ts';
 import type { PageContext } from './context.ts';
 import {html,href,type Html} from './html.ts';
 import { checkbox, count, postForm } from './components.ts';
-import {panel,facts,badge,dialog,actionLink,tooltip,stat,technical} from './presentation.ts';
+import {panel,facts,badge,actionLink,tooltip,stat,technical,confirmation as confirmationDialog} from './presentation.ts';
 import {timestamp,size,number} from './knowledge-display.ts';
 import {tokenClient,UNREPORTED_CLIENT} from './client-provenance.ts';
 export async function personalLocal(ctx:PageContext):Promise<boolean>{return await ctx.deps.records.personalPayloads?.mode(ctx.principal.id)===SyncModeSchema.enum.local;}
@@ -20,12 +20,12 @@ export async function personalSyncNotice(ctx:PageContext):Promise<Html>{
  let confirmation=html``,control:Html;
  if(local){
   const resume=postForm({action:'/console/knowledge/do/sync-resume',csrf:ctx.csrf??'',fields:html`${syncFields}<input type="hidden" name="expected_state" value="${state.state_version}">`,submit:uiLabelOf('sync_mode','hub')});
-  confirmation=dialog('sync-resume',uiLabelOf('sync_mode','hub'),html`<p>重新连接后从客户端设备上的副本同步。同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，先前的分享不会恢复。</p>`,resume);
+  confirmation=confirmationDialog('sync-resume',uiLabelOf('sync_mode','hub'),html`<p>重新连接后从客户端设备上的副本同步。同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，先前的分享不会恢复。</p>`,resume);
   control=actionLink('#sync-resume',uiLabelOf('sync_mode','hub'),'primary');
  }else if(ctx.url.searchParams.get('sync')===SyncModeSchema.enum.local){
   const impact=await sync.modeCheck(ctx.principal,{mode:SyncModeSchema.enum.local});
   const purge=postForm({action:'/console/knowledge/do/sync-mode',csrf:ctx.csrf??'',fields:html`${syncFields}<input type="hidden" name="expected_state" value="${impact.expected_state}"><input type="hidden" name="mode" value="${SyncModeSchema.enum.local}"><input type="hidden" name="check" value="${impact.check}">`,submit:uiLabelOf('sync_mode','local'),danger:true,extra:' id="sync-mode-form"'});
-  confirmation=dialog('sync-mode',uiLabelOf('sync_mode','local'),html`<p>清除 Hub 上的私人知识、原文、记忆和版本记录，文件夹分享随之失效。确认时重新检查待完成的分享到公共空间操作。</p>${purgeFacts(impact)}${runCitationText(impact)}<p>公共空间副本保留，客户端设备上的副本不受影响。恢复清除前的备份会带回旧内容。</p>${checkbox({name:'confirm_purge',value:'true',required:true,form:'sync-mode-form',label:'确认清除 Hub 上的私人空间内容'})}`,purge);
+  confirmation=confirmationDialog('sync-mode',uiLabelOf('sync_mode','local'),html`<p>清除 Hub 上的私人知识、原文、记忆和版本记录，文件夹分享随之失效。确认时重新检查待完成的分享到公共空间操作。</p>`,purge,{tone:'danger',body:html`${purgeFacts(impact)}${runCitationText(impact)}<p>公共空间副本保留，客户端设备上的副本不受影响。恢复清除前的备份会带回旧内容。</p>${checkbox({name:'confirm_purge',value:'true',required:true,form:'sync-mode-form',label:'确认清除 Hub 上的私人空间内容'})}`});
   control=actionLink('#sync-mode','清除 Hub 副本…','danger');
  }else control=actionLink(location(ctx,SyncModeSchema.enum.local)+'#sync-mode',uiLabelOf('sync_mode','local')+'…');
  const conflicts=state.status===SyncStatusSchema.enum.conflicted?await api.transact(ctx.principal,state.epoch,async(scope,tx)=>Number((await api.head(ctx.principal,scope.epoch,tx)).conflicts)):0;
@@ -55,7 +55,7 @@ async function purgeRequestPanel(ctx:PageContext,epoch:string):Promise<Html>{
   const client=await tokenClient(ctx,ctx.principal.id,body.token);
   const id='sync-purge-'+digest.slice(0,12);
   const confirm=postForm({action:'/console/knowledge/do/sync-confirm-purge',csrf:ctx.csrf??'',fields:html`<input type="hidden" name="epoch" value="${epoch}"><input type="hidden" name="record" value="${digest}">`,submit:'确认清除',danger:true,extra:` id="${id}-form"`});
-  return html`<li><p>${client?.name??UNREPORTED_CLIENT} 请求清除 Hub 副本 · ${timestamp(body.at)}，${timestamp(body.expires_at)} 前有效</p>${technical(html`${facts([['名称来源',client?.origin??'未记录'],['同步请求',body.http_request]])}`)}${actionLink('#'+id,'确认清除…','danger')}${dialog(id,'确认清除 Hub 副本',html`<p>清除 Hub 上的私人知识、原文、记忆和版本记录，文件夹分享随之失效。公共空间副本与客户端设备上的副本保留；恢复清除前的备份会带回旧内容。确认后，该客户端重试同一请求即可得到结果。</p>${purgeFacts(impact)}${runCitationText(impact)}${checkbox({name:'confirm_purge',value:'true',required:true,form:`${id}-form`,label:'确认清除 Hub 上的私人空间内容'})}`,confirm)}</li>`;
+  return html`<li><p>${client?.name??UNREPORTED_CLIENT} 请求清除 Hub 副本 · ${timestamp(body.at)}，${timestamp(body.expires_at)} 前有效</p>${technical(html`${facts([['名称来源',client?.origin??'未记录'],['同步请求',body.http_request]])}`)}${actionLink('#'+id,'确认清除…','danger')}${confirmationDialog(id,'确认清除 Hub 副本',html`<p>清除 Hub 上的私人知识、原文、记忆和版本记录，文件夹分享随之失效。公共空间副本与客户端设备上的副本保留；恢复清除前的备份会带回旧内容。确认后，该客户端重试同一请求即可得到结果。</p>`,confirm,{tone:'danger',body:html`${purgeFacts(impact)}${runCitationText(impact)}${checkbox({name:'confirm_purge',value:'true',required:true,form:`${id}-form`,label:'确认清除 Hub 上的私人空间内容'})}`})}</li>`;
  }));
  return html`<section class="hub-stack" data-sync-purge-requests><h3>待确认的清除请求</h3><p class="ch-meta">客户端经同步接口请求清除时，只有在这里确认后才会执行。</p><ul class="hub-lines">${rows}</ul></section>`;
 }

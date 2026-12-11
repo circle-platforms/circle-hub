@@ -21,7 +21,7 @@ import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { box, button, card, type CommandDialog, type Tone } from './ui.ts';
 import { registeredActionForm } from './command-form.ts';
 import { isBundledSkillId } from '../bundled-skills.ts';
-import { dialog } from './presentation.ts';
+import { confirmation, dialog } from './presentation.ts';
 import { field } from './presentation.ts';
 import { notice, selectControl, postForm, segments, submitButton } from './components.ts';
 import { connectionsPath, knowledgePath, knowledgeProductsPath, operationsPackPath } from './routes.ts';
@@ -226,7 +226,7 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
       const uninstallId = 'skill-uninstall';
       const uninstall = installed.state === 'none' ? '' : html`<a class="ch-btn ch-btn--danger" href="#${uninstallId}">卸载…</a>`;
       accessForms.push(html`<div class="ch-actions" data-skill-install>${install}${uninstall}</div>`);
-      if (installed.state !== 'none') confirmations.push(dialog(uninstallId, `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true })));
+      if (installed.state !== 'none') confirmations.push(confirmation(uninstallId, `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true }), { tone: 'danger' }));
     }
     if (pack.kind === 'product' && !pack.withdrawn) {
       accessForms.push(card({ title: pack.active ? '停用产品知识来源' : '启用产品知识来源' },
