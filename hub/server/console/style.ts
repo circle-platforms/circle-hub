@@ -25,11 +25,6 @@ const SHELL_CSS = `
 [data-columns="3"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
 [data-columns="4"] { grid-template-columns:repeat(4,minmax(0,1fr)); }
 [data-inspector-content] { display:flex;flex-direction:column;gap:var(--space-5);min-width:0;min-height:calc(100dvh - 90px); }
-/* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
-   confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
-.hub-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
-.hub-lines li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
-.hub-lines .ch-when { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
 [data-area-content], [data-area-content] :is(.ch-section, .hub-stack) { min-width: 0; }
