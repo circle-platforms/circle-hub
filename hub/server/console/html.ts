@@ -132,11 +132,15 @@ export function link(path: string, text: unknown, params: Record<string, string 
   return html`<a href="${href(path, params)}">${text}</a>`;
 }
 
-/** An empty list: what it is (one fact), one line on what appears here, and at most one primary action. */
+/**
+ * An empty list: what it is (one fact), one line on what appears here, and at most one primary action. On the page it has
+ * its own edge; card: inside a card (box()), whose edge it takes, standing off it by the card's inset (the library's
+ * empty state in a card).
+ */
 export interface EmptyState { title: string; text?: string; action?: Html }
-export function emptyBlock(empty: string | EmptyState): Html {
+export function emptyBlock(empty: string | EmptyState, options: { card?: boolean } = {}): Html {
   const state = typeof empty === 'string' ? { title: empty } : empty;
-  return fromDesign(emptyState({ framed: true, title: state.title, text: state.text, action: state.action ? asChild(state.action) : undefined }));
+  return fromDesign(emptyState({ framed: !options.card, card: options.card, title: state.title, text: state.text, action: state.action ? asChild(state.action) : undefined }));
 }
 
 /** The one primary action of an empty state. */
@@ -159,8 +163,11 @@ export interface TableColumn { num?: boolean; nowrap?: boolean; min?: 'sm' | 'md
  * columns: by position. fill: the table fills its region and long cells wrap (a list read row by row); without it each
  * column is as wide as its text, a long cell wraps at about 40 characters and a wider table scrolls inside its region.
  * fold: below 560px of region each row folds into a card. tight: a table of many columns pads less below 640px of region.
+ * flush: the table is the whole body of a card (box() with flush): the library's flush table, without a frame of its own,
+ * its first and last cells at the card's inset, its first column the row's name (primary, a plain link in it reading as
+ * text until pointed at); an empty one is the empty state in a card.
  */
-export interface TableOptions { columns?: readonly (TableColumn | undefined)[]; fill?: boolean; fold?: boolean; tight?: boolean }
+export interface TableOptions { columns?: readonly (TableColumn | undefined)[]; fill?: boolean; fold?: boolean; tight?: boolean; flush?: boolean }
 
 /**
  * A table (the library's data table). A column holding a number is a number column; a text cell in it ("未知", "—") stays
@@ -168,15 +175,17 @@ export interface TableOptions { columns?: readonly (TableColumn | undefined)[]; 
  * num aligns every cell as a number.
  */
 export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}, options: TableOptions = {}): Html {
-  if (rows.length === 0) return emptyBlock(empty);
+  if (rows.length === 0) return emptyBlock(empty, { card: options.flush });
   const own = (i: number): TableColumn | undefined => options.columns?.[i];
+  const primary = (i: number): boolean | undefined => own(i)?.primary ?? (options.flush && i === 0 && !own(i)?.check ? true : undefined);
   return fromDesign(designTable({
     label: '表格',
     view: cls,
     width: options.fill ? undefined : 'content',
     fold: options.fold,
     tight: options.tight,
-    columns: headers.map((head, i) => ({ ...own(i), head: asChild(head), num: own(i)?.num ?? rows.some((row) => typeof row[i] === 'number') })),
+    flush: options.flush,
+    columns: headers.map((head, i) => ({ ...own(i), head: asChild(head), num: own(i)?.num ?? rows.some((row) => typeof row[i] === 'number'), primary: primary(i) })),
     rows: rows.map((row, i) => ({
       selected: selection?.selected === i,
       href: selection?.hrefs?.[i],

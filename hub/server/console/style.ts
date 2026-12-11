@@ -41,13 +41,6 @@ const SHELL_CSS = `
 [data-editor-foreground]{--form-ground:var(--surface-0)}
 [data-editor-foreground] textarea[name="statement"]{min-height:100px}
 [data-editor-foreground] textarea[name="markdown"]{min-height:160px}
-/* Blocks of the reorganized pages (decision 151): a bordered card, a row of figures, a main column beside a narrower one. */
-.ch-card-body[data-flush]{padding:var(--space-2) 0 var(--space-1)}
-/* An empty list inside a card has the card's edge, not a second one of its own. */
-.ch-card-body .ch-empty{box-shadow:none;padding:var(--space-5)}
-/* A list that fills a card reaches the card's edges; its hairlines stop where the card's text starts. */
-.ch-card-body[data-flush] .ch-row{padding:var(--space-3) var(--space-5);border-radius:0}
-.ch-card-body[data-flush] .ch-list--lined>.ch-row+.ch-row::before{left:var(--space-5);right:var(--space-5)}
 /* The card's head already names the figure; the figure keeps its title for assistive technology. */
 .ch-card-head+.ch-card-body .ch-figure-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
@@ -55,13 +48,6 @@ const SHELL_CSS = `
 /* A task's result beside what still waits for someone (decision 151). */
 /* The parts of a toolbar row (the result chips, the filters) stand further apart than the library's 8px. */
 .ch-toolbar-row{gap:var(--space-3) var(--space-4)}
-/* A table inside a card reaches the card's edges; its cells keep the card's inset. */
-.ch-card-body[data-flush] .ch-table-wrap{box-shadow:none;border-radius:0;background:transparent}
-/* The first cell of a list of things names the thing: it reads as text and the whole row is the link. */
-.ch-card-body[data-flush] .ch-table td:first-child>a{color:var(--text-primary);text-decoration:none}
-.ch-card-body[data-flush] .ch-table td:first-child>a:hover{text-decoration:underline}
-.ch-card-body[data-flush] .ch-table th:first-child,.ch-card-body[data-flush] .ch-table td:first-child{padding-left:var(--space-5)}
-.ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
 .ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
 
@@ -88,7 +74,6 @@ const SHELL_CSS = `
 .ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; }
 /* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
 .ch-table tbody tr.is-selected:hover td { background: color-mix(in srgb, var(--area) 8%, transparent); }
-.ch-table th { background: var(--surface-1); }
 [data-area-content], [data-area-content] :is(.ch-section, .hub-stack) { min-width: 0; }
 [data-area-content] :is(.ch-section, .hub-stack) { margin: 0; }
 [data-area-content] > :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-6); }

@@ -18,8 +18,8 @@ test('the settings page lists the rules in force, what each puts in place of a m
  await masking.set(admin.principal,{name:'api-key',label:'密钥',pattern:'sk-[a-z0-9]{12}',ignore_case:false},'合成密钥规则');
  const listed=await console_.get('/console/settings?tab=secrets');assert.equal(listed.status,200);
  const shown=card(listed.body);
- assert.match(shown,/<td>device-password<\/td><td>\[密码已遮盖 \*\*\*\*\*\]<\/td><td><code>password=\(\?&lt;secret&gt;\\S\+\)<\/code> <span class="ch-meta">不区分大小写<\/span><\/td>/);
- assert.match(shown,/<td>api-key<\/td><td>\[密钥已遮盖 \*\*\*\*\*\]<\/td><td><code>sk-\[a-z0-9\]\{12\}<\/code><\/td>/);
+ assert.match(shown,/<td class="is-primary">device-password<\/td><td>\[密码已遮盖 \*\*\*\*\*\]<\/td><td><code>password=\(\?&lt;secret&gt;\\S\+\)<\/code> <span class="ch-meta">不区分大小写<\/span><\/td>/);
+ assert.match(shown,/<td class="is-primary">api-key<\/td><td>\[密钥已遮盖 \*\*\*\*\*\]<\/td><td><code>sk-\[a-z0-9\]\{12\}<\/code><\/td>/);
  // The page changes nothing itself: each action is a command to run on the server, shown in a dialog.
  assert.ok(listed.body.includes('<pre class="ch-code-body"><code><span class="ch-code-line">circle-hub mask remove device-password &#39;--reason=请填写理由&#39;</span></code></pre>'));
  // Adding a rule: try it on a sample first, then set it; every word that is not a plain identifier is quoted for the shell.

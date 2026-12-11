@@ -203,8 +203,8 @@ ${card({title:'重置密码',hint:'生成仅显示一次的初始密码；下次
   return {href:path,label:TEAM_TAB_LABEL[key],count:counts[key],current:key===tab};
  }),'data-team-tabs'));
  const content=tab==='members'
-  ?html`${capacityLine}${liveModule('members',['member.connected'],box(null,table(['用户名','姓名','角色','状态','所属团队','可用的工作流','客户端'],members,'没有可读的成员',undefined,{selected:users.findIndex(user=>user.id===member),hrefs:users.map(user=>'/console/team/'+user.id)}),{flush:true}))}`
-  :liveModule('member-circles',['member.connected'],box(null,table(CLIENT_COLUMNS,circles,noClients(ctx.admin),undefined,{selected:devices.findIndex(device=>device.id===circleId),hrefs:devices.map(device=>href('/console/team',{circle:device.id}))}),{flush:devices.length>0}));
+  ?html`${capacityLine}${liveModule('members',['member.connected'],box(null,table(['用户名','姓名','角色','状态','所属团队','可用的工作流','客户端'],members,'没有可读的成员',undefined,{selected:users.findIndex(user=>user.id===member),hrefs:users.map(user=>'/console/team/'+user.id)},{flush:true}),{flush:true}))}`
+  :liveModule('member-circles',['member.connected'],box(null,table(CLIENT_COLUMNS,circles,noClients(ctx.admin),undefined,{selected:devices.findIndex(device=>device.id===circleId),hrefs:devices.map(device=>href('/console/team',{circle:device.id}))},{flush:true}),{flush:devices.length>0}));
  return {status:200,body:page(ctx.chrome('团队',{active:'team',hint:'第一个账户是管理员；账户仅由管理员添加，成员权限和工作流分配在此管理。',actions:html`${ctx.admin?'':button(memberCapabilitiesHref(),'我能做的事')}${button('/console/password','修改密码')}${ctx.admin?button('/console/operations/member','添加成员',{primary:true,icon:'plus'}):''}`}),pageLayout(html`<div class="hub-column" data-team>${tabs}<div class="hub-column" data-team-tab="${tab}">${content}</div>${selected||tab!=='members'?'':confirmations}</div>`,{inspector:selected?liveModule('team-inspector',['member.connected'],html`${inspector}${confirmations}${dialogs.map(commandModal)}`):null,detail:selected,back:{href:href('/console/team',tab==='members'?{tab:'members'}:{tab}),label:'返回团队'}}))};
 }
 
@@ -252,7 +252,7 @@ export async function teamsPage(ctx: PageContext): Promise<PageResult> {
     ? emptyBlock({title:'尚无团队',text: ctx.admin ? '新建一个团队后，再把成员、工作流和业务系统分给它。' : '管理员尚未把当前账户加入任何团队。'})
     : box(null, table(columns, tableRows, '尚无团队', undefined, {
         hrefs: rows.map((row) => detailPath(row.id)),
-      }), { flush: true });
+      }, { flush: true }), { flush: true });
   const adminActions = ctx.admin && rows.length > 0
     ? html`<div class="ch-actions">${rows.map((row) => actionLink(`#delete-team-${row.id}`, `删除 ${row.name}…`, 'danger'))}</div>`
     : html``;

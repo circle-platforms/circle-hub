@@ -137,7 +137,7 @@ async function packList(ctx:PageContext,listings:readonly PackListing[],scope:Kn
     hrefs.push(url);
   }
   const empty={title:`尚无可用的${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}在此列出。`:`发布或获得分配后在此列出。`};
-  return html`<section class="hub-stack" id="${place}" aria-label="${noun}" data-area-content>${box(null,table(['名称',...(every?['所属']:[]),'使用范围','发布时间','状态'],rows,empty,'packs',{hrefs}),{flush:true})}</section>`;
+  return html`<section class="hub-stack" id="${place}" aria-label="${noun}" data-area-content>${box(null,table(['名称',...(every?['所属']:[]),'使用范围','发布时间','状态'],rows,empty,'packs',{hrefs},{flush:true}),{flush:true})}</section>`;
 }
 
 /** The tabs of one pack's page: a workflow has all four, every other kind the last two (it declares no acceptance). */
@@ -181,19 +181,19 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
     content = loaded === null ? unreadable : box(null, table(
       ['要求项', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '必需', '检查项'],
       loaded.requirements.map((r) => [html`<b>${r.name}</b>`, r.description, r.layers.map((layer) => uiLabelOf('layer', layer)).join('、'), uiLabelOf('done_rule', r.done_rule), uiLabelOf('accepted_producer', r.accepted_producer), r.required ? '必需' : '可选', r.checks.length === 0 ? '未配置检查' : r.checks.map(id=>loaded?.checks.find(check=>check.id===id)?.title??'检查项').join('、')]),
-      '没有要求项', 'pack-requirements', undefined, { fill: true, columns: [{ nowrap: true }, { min: 'lg' }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { min: 'sm' }] }), { flush: true });
+      '没有要求项', 'pack-requirements', undefined, { fill: true, flush: true, columns: [{ nowrap: true }, { min: 'lg' }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { min: 'sm' }] }), { flush: true });
   } else if (tab === 'checks') {
     content = loaded === null ? unreadable : box(null, table(
       ['检查项', tooltip(axisUiLabel('check_tier'), '阻断项为错误时结果不可用；提示项仅作标记'), axisUiLabel('source_role'), '用于要求项'],
       loaded.checks.map((c) => [html`<b>${c.title ?? '检查项'}</b>`, c.tier === undefined ? '未声明' : chip(uiLabelOf('check_tier', c.tier), c.tier === 'blocking' ? 'fail' : 'plain'), uiLabelOf('source_role', c.judges), loaded?.requirements.filter((r) => r.checks.includes(c.id)).map((r) => r.name).join('、') || '无']),
-      '没有检查项'), { flush: true });
+      '没有检查项', undefined, undefined, { flush: true }), { flush: true });
   } else if (tab === 'versions') {
     // Every listed version with its number: a version is what an administrator installs, assigns or retires.
     const workflow = pack.kind === 'workflow';
     content = box(null, table(
       ['版本', '发布时间', '状态', ...(workflow ? ['样例'] : []), '说明'],
       versions.map((version) => { const versionState = stateOf(version); return [version.version, timestamp(version.published_at), chip(versionState.text, versionState.tone), ...(workflow ? [Object.values(version.samples).reduce((sum,n)=>sum+n,0)] : []), [version === pack ? '当前显示' : '', installed.version === version.version ? '已安装' : ''].filter(Boolean).join(' · ')]; }),
-      '没有版本记录'), { flush: true });
+      '没有版本记录', undefined, undefined, { flush: true }), { flush: true });
   } else {
     // The values a person does not read stand on this tab alone: identifiers, digests and check scripts.
     content = box({ title: '技术信息', meta: '供排查和对账使用' }, html`<div class="hub-column" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}

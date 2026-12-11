@@ -19,6 +19,7 @@ import { sizeText, storageFacts } from './settings.ts';
 import { readsText, systemReads } from './trial.ts';
 import { box, kpi, rowList, tile, when, type Row } from './ui.ts';
 import { count, segments } from './components.ts';
+import { emptyClass } from 'circle-design/components/empty-state';
 import { rebuildNeededBanner } from './reset.ts';
 
 export const PERIODS = [7, 14, 30] as const;
@@ -154,7 +155,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     const resources = ctx.admin ? await ctx.deps.resources.list(ctx.principal) : [];
     return { resources, reads: await systemReads(ctx, resources.slice(0, 6).map((r) => r.id),now-since) };
   });
-  const systems = !ctx.admin ? html`` : box({ title: '业务系统读取', hint: '只读访问，不修改业务数据；'+scope+'的读取次数与耗时', tail: link('/console/connections', '查看全部业务系统') }, resources.length === 0 ? html`<p class="ch-empty-text">尚无业务系统。</p>` : rowList(resources.slice(0, 6).map((r) => ({ lead: dot(r.binding_error ? 'down' : r.enabled ? 'ok' : 'idle'), href: '/console/connections#systems', title: r.name, facts: [r.binding_error ? '配置有误' : r.enabled ? '启用' : '已停用', reads === null ? '暂不可用' : readsText(reads.get(r.id),scope)] })), { lined: true }), { flush: resources.length > 0 });
+  const systems = !ctx.admin ? html`` : box({ title: '业务系统读取', hint: '只读访问，不修改业务数据；'+scope+'的读取次数与耗时', tail: link('/console/connections', '查看全部业务系统') }, resources.length === 0 ? html`<p class="ch-empty-text">尚无业务系统。</p>` : rowList(resources.slice(0, 6).map((r) => ({ lead: dot(r.binding_error ? 'down' : r.enabled ? 'ok' : 'idle'), href: '/console/connections#systems', title: r.name, facts: [r.binding_error ? '配置有误' : r.enabled ? '启用' : '已停用', reads === null ? '暂不可用' : readsText(reads.get(r.id),scope)] })), { lined: true, flush: true }), { flush: resources.length > 0 });
   let state: Html;
   if (ctx.admin) {
     const facts = ctx.hub;
@@ -166,7 +167,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
       { lead: dot('ok'), href: '/console/settings?tab=hub', title: '数据库', facts: [`仅服务器本地连接${storage.database_bytes === null ? '' : ` · ${sizeText(storage.database_bytes)}`}`] },
       { lead: dot(storage.backups !== null && storage.backups.count > 0 ? 'ok' : 'idle'), href: '/console/settings?tab=hub', title: '备份', facts: [backupNote] },
       { lead: dot('info'), href: '/console/records', title: '记录', facts: ['仅追加，不可修改'] },
-    ], { lined: true }), { flush: true });
+    ], { lined: true, flush: true }), { flush: true });
   } else {
     const { lines, current } = await step('read-lines', async () => {
       const lines = await readableLines(ctx);
@@ -188,7 +189,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     // The row opens the run it speaks by, or the list of the task's runs when what it owes lies on another of them.
     return {href:owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run),title:taskTitle(task.run,titles),facts:[html`${who} · ${when(newest.run.started_at)}`,work.rounds.length>1||cut?`${runsText(work.rounds.length,cut)}${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}${cut?`，${NOT_READ}`:''}`:undefined],state:taskChip(task.statistics),owed:owing(work)||undefined} satisfies Row;
   }));
-  const taskList=html`<section class="hub-stack" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它读到的运行里开始得最晚、没有放弃的那次运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?rowList(rows,{lined:true}):html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
+  const taskList=html`<section class="hub-stack" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它读到的运行里开始得最晚、没有放弃的那次运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?rowList(rows,{lined:true,flush:true}):html`<section class="${emptyClass({card:true})}"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
   // One question per page (decision 151): what needs attention. The figures first, the tasks beside their statistics; no
   // folded sections and nothing that is only planned.
   const rebuild = ctx.rebuildNeeded ? rebuildNeededBanner(ctx.rebuildNeeded) : '';

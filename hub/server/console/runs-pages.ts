@@ -111,7 +111,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   const tabs = taskTabs(view, undefined, { tasks: works.length, requests: requestTotals(asked) });
   const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
   if (view === 'requests') {
-    const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
+    const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' }, { card: true })) : await awaitingRequests(ctx, requests, true);
     const unread = cut ? html`<p class="ch-meta" data-list-facts>只列最近 ${TASK_WINDOW} 次运行下发的请求；更早的运行下发的请求在各自任务页的「${TASK_TAB_LABEL.requests}」标签里</p>` : '';
     return { status: 200, body: page(chrome, pageLayout(html`${tabs}${unread}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
   }
@@ -129,8 +129,8 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
     ];
   }));
   const list = works.length === 0
-    ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
-    : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }, { fill: true, columns: [undefined, { nowrap: true }] }), { flush: true });
+    ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }, { card: true }))
+    : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }, { fill: true, flush: true, columns: [undefined, { nowrap: true }] }), { flush: true });
   const facts = works.length === 0 ? '' : html`<p class="ch-meta" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在「全部运行」`}</p>`;
   // Before the first task there is nothing to switch between: the empty list stands alone.
   return { status: 200, body: page(chrome, pageLayout(html`${works.length === 0 ? '' : tabs}${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })) };
@@ -147,7 +147,7 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
   const work = worksOf(tasks).find((entry) => entry.rounds.some((task) => task.run.run === runId));
   if (work === undefined) {
     // Tasks are worked out from the newest runs only; an older run still has its own page, which is where this one leads.
-    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；这次运行自己的页面照常可以打开，更早的运行也在「全部运行」中逐次列出。', action: emptyAction(runPath(runId), '打开这次运行') })), { inspector: null })) };
+    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；这次运行自己的页面照常可以打开，更早的运行也在「全部运行」中逐次列出。', action: emptyAction(runPath(runId), '打开这次运行') }, { card: true })), { inspector: null })) };
   }
   const groups = groupRequests(await waitingRequests(ctx, work.rounds), (ctx.deps.now?.() ?? new Date()).getTime());
   const lead = work.lead.run, line = [lead.product, lead.version, lead.build].filter(Boolean).join(' / ');
@@ -162,7 +162,7 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
     ];
   });
   const facts = html`<p class="ch-meta" data-list-facts>${runsText(work.rounds.length, cut)}${cut ? `，${NOT_READ}` : ''}${work.items === 0 ? '' : ` · 已交付条目 ${count(work.delivered)} / ${count(work.items)}`} · ${tooltip('条目按哪次运行计', TASK_RULE + '。')}</p>`;
-  const list = box(null, table(['开始时间', '条目', '结果', tooltip('计入的条目', '任务按这次运行的结果计的条目数；为 0 时，这次运行的条目都按别的运行计，或者它还没有交回结果。')], rows, '没有运行', 'task-runs', { hrefs: work.rounds.map((task) => runPath(task.run.run)) }), { flush: true });
+  const list = box(null, table(['开始时间', '条目', '结果', tooltip('计入的条目', '任务按这次运行的结果计的条目数；为 0 时，这次运行的条目都按别的运行计，或者它还没有交回结果。')], rows, '没有运行', 'task-runs', { hrefs: work.rounds.map((task) => runPath(task.run.run)) }, { flush: true }), { flush: true });
   return {
     status: 200,
     body: page(ctx.chrome(`${taskTitle(lead, titles)} · 各次运行`, { active: 'tasks', crumbs: [{href:href(runsPath()),label:'任务'}], facts: [`执行人 ${who}`, ...(line ? [line] : [])] }), pageLayout(html`${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })),
@@ -225,8 +225,8 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const next = listing.next === null ? html`` : nextPage(runsPath(), { pack, phase: wanted, cursor: listing.next, view: 'runs' });
   const empty = tasks.length === 0 && !filtering;
   const list = empty
-    ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
-    : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))},{fill:true,columns:[undefined,{nowrap:true}]})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
+    ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }, { card: true }))
+    : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))},{fill:true,flush:true,columns:[undefined,{nowrap:true}]})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
   const tabs = taskTabs('runs', pack);
   const content = empty ? html`<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`
     : html`${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${filters}${filter}</div></div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
@@ -457,7 +457,7 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
         uiLabelOf('done_rule', r.done_rule),
         uiLabelOf('accepted_producer', r.accepted_producer),
         r.repair_rounds,
-      ]), '没有要求项', 'requirements'), { flush: true });
+      ]), '没有要求项', 'requirements', undefined, { flush: true }), { flush: true });
   } else if (tab === 'items') {
     const results=primary===null?(factOnly?missingProductionResult(detail):html`${emptyLine(html`还没有校验结果`)}`):renderResult(primary,factOnly?'生产结果记录（start_run 计算）':'校验结果记录');
     const commentary=factOnly&&detail.latest!==null&&detail.latest.record!==primary?.record
@@ -465,7 +465,7 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
     body = html`<div class="hub-stack" id="task-evidence">${section(axisUiLabel('delivery_disposition'), results)}
 ${commentary}</div>`;
   } else if (tab === 'requests') {
-    body = html`${requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '这个任务下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests)}
+    body = html`${requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '这个任务下发的请求都已回应或已作废。' }, { card: true })) : await awaitingRequests(ctx, requests)}
 ${run.criterion_changes?.length?section('判据变更声明',table(['声明 / 请求','条目 / 判据','原断言','旧值 / 新值','状态 / 复核人 / 理由','接收人 / 期限','下一步'],run.criterion_changes.map(change=>[html`${code(change.declaration)}<br>${code(change.request)}`,html`${code(change.item)}<br>${code(change.criterion)}`,change.assertion,html`${pre(change.old)}${pre(change.new)}`,change.superseded_by?`由后一份提交的同名声明取代：${change.superseded_by}`:change.accepted===true?`已接受；复核人 ${change.reviewer??'未写'}；理由 ${change.reason??'未写'}`:change.accepted===false?`未接受；复核人 ${change.reviewer??'未写'}；理由 ${change.reason??'未写'}`:change.expired?'请求已过期，仍在等待作者以外的账号复核；新修订不带这条声明':'等待作者以外的账号复核中',html`${code(change.audience)}<br>${change.due}`,change.next_action]),'没有判据变更声明')):''}`;
   } else if (tab === 'process') {
     const submissionRows: unknown[][] = [];
@@ -527,7 +527,7 @@ export async function names(ctx: PageContext, lines: readonly CallLogLine[]): Pr
   return new Map(resolved);
 }
 
-export function callTable(lines: readonly CallLogLine[], admin: boolean, users: ReadonlyMap<string, string>,selection?:{path:string;params:Record<string,string>;selected?:string;compact?:boolean}): Html {
+export function callTable(lines: readonly CallLogLine[], admin: boolean, users: ReadonlyMap<string, string>,selection?:{path:string;params:Record<string,string>;selected?:string;compact?:boolean;flush?:boolean}): Html {
   const compact = selection?.compact === true;
   const headers = ['时间', '成员', '工具', axisUiLabel('call_result'), axisUiLabel('acceptance'), '错误码', '耗时（毫秒）', '任务', ...(compact ? [] : ['追踪', '会话', '参数摘要（字节）'])];
   if (admin) headers.push('管理员备注');
@@ -550,5 +550,6 @@ export function callTable(lines: readonly CallLogLine[], admin: boolean, users: 
     }),
     '没有调用',
     'calls',selection?{selected:lines.findIndex(line=>line.digest===selection.selected),hrefs:lines.map(line=>selection.path+'?'+new URLSearchParams({...selection.params,call:line.digest}))}:undefined,
+    { flush: selection?.flush },
   );
 }

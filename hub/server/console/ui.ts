@@ -31,8 +31,11 @@ export function dot(state: DotState): Html {
 export interface Row { title: unknown; href?: string; lead?: unknown; facts?: readonly unknown[]; state?: unknown; owed?: unknown; time?: unknown; selected?: boolean; id?: string; attrs?: Readonly<Record<string, string>> }
 const optional = (value: unknown) => (value === undefined ? undefined : asChild(value));
 const designRow = (row: Row): ListRowItem => ({ title: asChild(row.title), href: row.href, lead: optional(row.lead), facts: row.facts?.map(asChild), state: optional(row.state), owed: optional(row.owed), time: optional(row.time), selected: row.selected, id: row.id, attrs: row.attrs });
-/** A list of rows. The console's titles wrap, never cut; lined: hairlines between the rows, for a list that fills a card. */
-export function rowList(rows: readonly (Row | Html)[], options: { lined?: boolean; label?: string; id?: string } = {}): Html {
+/**
+ * A list of rows. The console's titles wrap, never cut; lined: hairlines between the rows, for a list that fills a card;
+ * flush: the list is the whole body of a card (box() with flush), its rows at the card's inset.
+ */
+export function rowList(rows: readonly (Row | Html)[], options: { lined?: boolean; flush?: boolean; label?: string; id?: string } = {}): Html {
   return fromDesign(designList({ ...options, wrap: true, children: rows.map((row) => (row instanceof Html ? asChild(row) : designListRow(designRow(row)))) }));
 }
 /**

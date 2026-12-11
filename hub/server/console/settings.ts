@@ -201,7 +201,7 @@ async function maskingCard(ctx: PageContext, dialogs: CommandDialog[]): Promise<
     const state = await store.list(ctx.principal);
     const removals = state.rules.map((rule) => commands.maskRemove(rule.name));
     dialogs.push(...removals);
-    body = table(['规则', '替换成', '模式', '操作'], state.rules.map((rule, index) => [rule.name, maskPlaceholder(rule.label), html`${code(rule.pattern)}${rule.ignore_case ? html` <span class="ch-meta">不区分大小写</span>` : ''}`, commandLink(removals[index], '删除…', 'ch-btn ch-btn--sm ch-btn--ghost')]), { title: '还没有遮盖规则', text: '业务系统的内容原样保存。添加规则后，命中的密码、密钥等片段在保存前被替换。' });
+    body = table(['规则', '替换成', '模式', '操作'], state.rules.map((rule, index) => [rule.name, maskPlaceholder(rule.label), html`${code(rule.pattern)}${rule.ignore_case ? html` <span class="ch-meta">不区分大小写</span>` : ''}`, commandLink(removals[index], '删除…', 'ch-btn ch-btn--sm ch-btn--ghost')]), { title: '还没有遮盖规则', text: '业务系统的内容原样保存。添加规则后，命中的密码、密钥等片段在保存前被替换。' }, undefined, undefined, { flush: true });
   } catch {
     body = errorLine('遮盖字典暂不可用');
   }
@@ -427,7 +427,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
       hint: '控制哪些成员可以使用 Bot 能力，并设置 Bot 宿主全局并发上限。',
       tail: chip(scope === 'all' ? '全部成员' : '按成员启用', 'plain'),
     },
-    html`<div class="hub-column">${scopeForm}${limitForm}${table(['成员', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用成员', text: '创建成员后在此控制 Bot 使用权限。' })}</div>`,
+    html`<div class="hub-column">${scopeForm}${limitForm}${table(['成员', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用成员', text: '创建成员后在此控制 Bot 使用权限。' }, undefined, undefined, { flush: true })}</div>`,
     { flush: memberRows.length > 0 },
   );
 
@@ -468,7 +468,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   const changeRows = await Promise.all(changes.map(async (row) => [labelOf('bot_secret_slot', row.slot), labelOf('bot_secret_action', row.action), await ctx.userName(row.by), when(row.at)]));
   const auditBox = box(
     { title: '最近配置变更', hint: '记录每次机器人模型、扫码登录应用与企业微信 API 配置的更改，不含密钥原文。' },
-    table(['配置项', '操作', '操作人', '时间'], changeRows, { title: '尚无配置变更记录', text: '保存、停用或启停机器人配置后，变更记录列在这里。' }),
+    table(['配置项', '操作', '操作人', '时间'], changeRows, { title: '尚无配置变更记录', text: '保存、停用或启停机器人配置后，变更记录列在这里。' }, undefined, undefined, { flush: true }),
     { flush: changeRows.length > 0 },
   );
   return html`${statusBox}${modelCard}${memberCard}${identityCard}${channelCard}${auditBox}`;
@@ -516,11 +516,11 @@ async function adminSettings(ctx: PageContext, run: ((argv: string[]) => Promise
         secret.withdrawn ? chip('已吊销', 'unchecked') : html`<span class="ch-meta">•••••••• 已加密</span>`,
       ];
     });
-    secretBody = table([tooltip('名称', '业务系统与运行环境的凭据加密保存；页面、记录与模型只可见名称。更新与吊销在运行 Hub 的服务器上执行'), '设置人', '更新时间', '内容'], rows, { title: '尚无凭据', text: '接入业务系统时设置。' },undefined,{selected:secrets.rows.findIndex(secret=>secret.name===secretName),hrefs:secrets.rows.map(secret=>'/console/settings?'+new URLSearchParams({secret:secret.name}))});
+    secretBody = table([tooltip('名称', '业务系统与运行环境的凭据加密保存；页面、记录与模型只可见名称。更新与吊销在运行 Hub 的服务器上执行'), '设置人', '更新时间', '内容'], rows, { title: '尚无凭据', text: '接入业务系统时设置。' },undefined,{selected:secrets.rows.findIndex(secret=>secret.name===secretName),hrefs:secrets.rows.map(secret=>'/console/settings?'+new URLSearchParams({secret:secret.name}))},{flush:true});
   } else if (secrets.text === null) {
     secretBody = errorLine('凭据列表暂不可用');
   } else if (secrets.text.code === 0) {
-    secretBody = secrets.text.stdout.length > 0 ? pre(secrets.text.stdout.join('\n')) : html`${emptyLine(html`尚无凭据：接入业务系统时设置`)}`;
+    secretBody = secrets.text.stdout.length > 0 ? pre(secrets.text.stdout.join('\n')) : html`${emptyLine(html`尚无凭据：接入业务系统时设置`, { card: true })}`;
   } else {
     secretBody = html`<pre class="error"><code>${[...secrets.text.stdout, ...secrets.text.stderr].join('\n')}</code></pre>`;
   }

@@ -156,9 +156,9 @@ export function notice(body: unknown, options: { role?: 'status'; attrs?: Readon
   return fromDesign(designBanner({ text: asChild(body), role: options.role, attrs: options.attrs }));
 }
 
-/** Nothing to show in a part of a page (the library's empty state, compact): the one fact. */
-export function emptyLine(title: unknown): Html {
-  return fromDesign(emptyState({ title: asChild(title), compact: true }));
+/** Nothing to show in a part of a page (the library's empty state, compact): the one fact. card: inside a card (box()). */
+export function emptyLine(title: unknown, options: { card?: boolean } = {}): Html {
+  return fromDesign(emptyState({ title: asChild(title), compact: true, card: options.card }));
 }
 
 export interface SelectOption {
