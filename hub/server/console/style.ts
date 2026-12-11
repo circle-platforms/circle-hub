@@ -152,40 +152,18 @@ const SHELL_CSS = `
 .ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
 [data-technical] > summary,[data-knowledge-guide] > summary { color: var(--text-link); font: 400 12px/18px var(--font-sans); cursor: pointer; }
 .ch-dialog [data-fields] { display: grid; gap: var(--space-3); }
-/* The library's frame holds the navigation in place; the navigation scrolls inside it when it is taller than the window. */
-.ch-app-nav > .ch-nav { min-height: 0; box-sizing: border-box; overflow: auto; }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-app-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
-.ch-nav .ch-brand > span { flex: 1; }
-.ch-nav .ch-brand > label, [data-navigation-toggle] { display: none; }
-.ch-nav form { margin: 0; }
-.ch-nav .ch-input { width: 100%; }
-.ch-nav-item > span:last-child, .ch-nav-foot .hub-stack > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The places stand in named groups; the icon of the current place takes its area's colour where it has one. */
-.ch-nav-list > .ch-nav-label:first-child { margin-top: 0; }
-.ch-nav-item[aria-current]:is(.area-task, .area-knowledge, .area-workflow) > svg { color: var(--area); }
-.ch-nav-sub section { margin: 0; min-width: 0; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
-/* The folder tree is nested lists of links (accessibility guide, lists); a folder inside a folder is indented. */
-.ch-nav-tree ul { margin: 0; padding: 0; list-style: none; min-width: 0; }
-.ch-nav-tree li { min-width: 0; }
-.ch-nav-tree ul ul { padding-left: var(--space-3); }
-.ch-nav-owner { display: block; min-width: 0; }
 /* A short list inside a table cell or a card: no marker, no indent. */
 .ch-plain-list { margin: 0; padding: 0; list-style: none; }
-.ch-nav-tree a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-nav-foot { flex-wrap: wrap; gap: var(--space-2); }
-.ch-nav-foot > .ch-actions { width: 100%; flex-wrap: nowrap; }
-.ch-nav-foot .hub-stack { flex: 1; gap: 0; min-width: 0; }
-.ch-nav-foot form { flex: none; }
 /* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
    rule for an option chosen before its script runs, and after it, so it wins. */
 .ch-seg > button[role="radio"][aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
 [data-sign-in] { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; box-sizing: border-box; width: min(440px, calc(100% - 32px)); margin: auto; background: var(--surface-2); padding: var(--space-6); border-radius: var(--radius-xl); box-shadow: none; }
 [data-sign-in][data-wide] { width: min(720px, calc(100% - 32px)); }
 body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--space-6) 0; box-sizing: border-box; background: var(--surface-0); }
-[data-sign-in] .ch-brand { padding: 0; }
 [data-sign-in] :is(.ch-section, .hub-stack) { gap: var(--space-4); }
 [data-sign-in] .ch-field { margin: 0; }
 [data-sign-in] .ch-input { width: 100%; }
@@ -195,16 +173,6 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
 [data-sign-in] .ch-field-error, [data-sign-in] .error { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
  [data-area-content] [data-fields] { grid-template-columns: minmax(0, 1fr); }
- /* The navigation's row scrolls away with the page, so the opened navigation never covers what it opened over. */
- .ch-app-nav { position: static; height: auto; }
- .ch-app-nav > .ch-nav { overflow: visible; display: block; }
- .ch-nav .ch-brand { min-height: var(--control-height); }
- .ch-nav .ch-brand > label { display: inline-grid; }
- [data-navigation-toggle] { display: block; }
- [data-navigation-toggle]:focus-visible + .ch-brand label { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
- [data-navigation-toggle]:not(:checked) ~ form, [data-navigation-toggle]:not(:checked) ~ .ch-nav-list, [data-navigation-toggle]:not(:checked) ~ .ch-nav-foot { display: none; }
- .ch-nav > form, .ch-nav-list, .ch-nav-foot { margin-top: var(--space-3); }
- .ch-nav-foot { margin-top: var(--space-4); }
  [data-sign-in] { padding: var(--space-5); }
 }
 `;

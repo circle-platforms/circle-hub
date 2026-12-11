@@ -9,7 +9,7 @@ export const INTERACTION_SCRIPT = `(() => {
  const details = (root) => [...root.querySelectorAll('details')].map((node,i) => [node.id || (node.querySelector('summary')?.textContent.trim() || '') + ':' + i,node]);
  const fields = (root) => [...root.querySelectorAll('input,textarea,select')].filter(node => node.name && node.type !== 'hidden' && node.type !== 'password' && node.type !== 'file');
  const fieldKey = (node) => (node.form?.getAttribute('action') || '') + ':' + node.name + ':' + (node.type === 'checkbox' || node.type === 'radio' ? node.value : '');
- const scrollNodes = (root) => [...root.querySelectorAll('.ch-app-pane,.ch-nav,.ch-app-side,.ch-table-scroll')];
+ const scrollNodes = (root) => [...root.querySelectorAll('.ch-app-pane,.ch-nav-scroll,.ch-app-side,.ch-table-scroll')];
  const snapshot = (root) => ({
   open: new Map(details(root).map(([key,node]) => [key,node.open])),
   scroll: scrollNodes(root).map(node => [node.scrollLeft,node.scrollTop]),

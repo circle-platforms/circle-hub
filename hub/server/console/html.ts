@@ -11,7 +11,7 @@ import { LIVE_SCRIPT } from './script.ts';
 import { THEME_BOOTSTRAP } from './theme.ts';
 import {CONSOLE_CSS,CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import { count } from './numbers.ts';
-import { raw, toHtml, type Child } from 'circle-design/markup';
+import { raw, toHtml, icon as designIcon, type Child } from 'circle-design/markup';
 import { table as designTable, nameTables as designNameTables } from 'circle-design/components/data-table';
 import { emptyState } from 'circle-design/components/empty-state';
 import { descriptionList } from 'circle-design/components/description-list';
@@ -21,6 +21,7 @@ import { pageHead, backLink } from 'circle-design/components/page-header';
 import { section as designSection } from 'circle-design/components/section';
 import { appShell } from 'circle-design/components/app-shell';
 import { inspector as designInspector } from 'circle-design/components/inspector';
+import { navigation as designNavigation, navSub, hubMark } from 'circle-design/components/sidebar';
 import {
   botPath,
   connectionsPath,
@@ -300,9 +301,6 @@ export const ICONS = {
  * The mark of circle-hub (owner decision 129): the Hub at the centre, the Circles it serves on an orbit around it, in
  * Circle's four colours. The centre and the orbit take the text colour; satellites use the shared brand tokens.
  */
-export function logo(): Html {
-  return html`<svg class="ch-hubmark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><circle cx="32" cy="32" r="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-opacity="0.35"></circle><circle cx="32" cy="32" r="8" fill="currentColor"></circle><circle class="s1" cx="32" cy="12" r="6.5"></circle><circle class="s2" cx="52" cy="32" r="6.5"></circle><circle class="s3" cx="32" cy="52" r="6.5"></circle><circle class="s4" cx="12" cy="32" r="6.5"></circle></svg>`;
-}
 
 /** The same mark as the browser's icon of the console (/console/favicon.svg): its own colours, darker ink on a dark tab bar. */
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><style>.k{fill:#141a20}.o{stroke:#141a20}@media (prefers-color-scheme:dark){.k{fill:#e8edf2}.o{stroke:#e8edf2}}</style><circle class="o" cx="32" cy="32" r="20" fill="none" stroke-width="2.5" stroke-opacity="0.35"/><circle class="k" cx="32" cy="32" r="8"/><circle cx="32" cy="12" r="6.5" fill="#0894ff"/><circle cx="52" cy="32" r="6.5" fill="#c959dd"/><circle cx="32" cy="52" r="6.5" fill="#ff2e54"/><circle cx="12" cy="32" r="6.5" fill="#ff9004"/></svg>
@@ -355,22 +353,25 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
   if (user === null) return htmlDocument(chrome.title, html`<main data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="hub-stack" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
   const area = areaClass(chrome.active);
-  const nav = NAV_GROUPS.map(([group, places]) => html`<div class="ch-nav-label">${group}</div>${places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, glyph]) => html`<a class="ch-nav-item${areaClass(key) ? ' ' + areaClass(key) : ''}" href="${path}"${key === chrome.active ? html` aria-current="page"` : ''}>${icon(glyph)}<span>${label}</span></a>${key === chrome.active ? layout.sidebar ?? scopeNavigation(key) : ''}`)}`);
+  // The library's navigation: its line icons are the console's own glyphs, drawn as the library's icons.
+  const glyph = (name: keyof typeof ICONS) => designIcon(`<path d="${ICONS[name]}"/>`, { size: 16 });
+  const groups = NAV_GROUPS.map(([group, places]) => ({ label: group, places: places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, name]) => ({ href: path, label, icon: glyph(name), area: areaClass(key) || undefined, current: key === chrome.active, sub: key === chrome.active ? asChild(layout.sidebar ?? scopeNavigation(key)) : undefined })) }));
   const inspector = layout.inspector;
-  const navigation = html`<nav class="ch-nav" aria-label="主导航">
-<input class="ch-visually-hidden" type="checkbox" id="console-navigation-toggle" data-navigation-toggle aria-controls="console-navigation-links" aria-label="展开导航">
-<div class="ch-brand">${logo()}<span>circle-hub</span><label class="ch-icon-btn" for="console-navigation-toggle" title="展开导航" aria-label="展开导航">${icon('menu')}</label></div>
-<form role="search" method="get" action="${searchPath()}"><label class="ch-input">${icon('search')}<input id="console-search" type="search" name="q" maxlength="100" placeholder="搜索" aria-label="搜索"><span class="ch-kbd" aria-hidden="true">⌘K</span></label></form>
-<div class="ch-nav-list" id="console-navigation-links">${nav}</div>
-<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...(user.fullName ?? user.name)][0] ?? ''}</span><div class="hub-stack"><span data-evidence title="${user.name}">${user.fullName ?? user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
-</nav>`;
+  const navigation = fromDesign(designNavigation({
+    label: '主导航',
+    menu: { id: 'console-navigation-toggle', label: '展开导航', controls: 'console-navigation-links' },
+    brand: { word: 'circle-hub' },
+    search: { action: searchPath(), label: '搜索', placeholder: '搜索', id: 'console-search', shortcut: '⌘K' },
+    groups,
+    me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn ch-icon-btn--sm" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
+  }));
   // The library's frame: the navigation, the main area and, on a page that has one, the detail column.
   const side = inspector ? { label: layout.detail ? '详情' : '概况', content: designInspector({ children: asChild(html`${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav aria-label="返回列表">${fromDesign(backLink(layout.back))}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}`) }) } : undefined;
   return htmlDocument(chrome.title, html`<a class="ch-skip" href="#console-main">跳到主要内容</a>${fromDesign(appShell({ area: area || undefined, detail: layout.detail, nav: asChild(navigation), main: asChild(html`${top}<div class="hub-stack" data-area-content>${content}</div>`), mainAttrs: { id: 'console-main', tabindex: '-1' }, side }))}`, updates);
 }
 
 function brand(): Html {
-  return html`<div class="ch-brand">${logo()}<span>circle-hub</span></div>`;
+  return html`<div class="ch-brand">${fromDesign(hubMark(22))}<span class="ch-brand-word">circle-hub</span></div>`;
 }
 
 /**
@@ -390,5 +391,5 @@ function scopeNavigation(active: NavKey): Html {
   if (active !== 'knowledge' && active !== 'workflows' && active !== 'skills') return html``;
   const base = active === 'knowledge' ? knowledgePath() : active === 'skills' ? skillsPath() : workflowsPath();
   const values = KnowledgeSearchScopeSchema.enum;
-  return html`<div class="ch-nav-sub" aria-label="空间">${[values.all, values.personal, values.shared, values.team].map((scope) => link(base, uiLabelOf('knowledge_search_scope', scope), {scope}))}</div>`;
+  return fromDesign(navSub({ label: '空间', spaces: [values.all, values.personal, values.shared, values.team].map((scope) => ({ href: href(base, { scope }), label: uiLabelOf('knowledge_search_scope', scope) })) }));
 }
