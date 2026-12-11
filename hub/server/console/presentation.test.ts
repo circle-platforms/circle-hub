@@ -18,7 +18,7 @@ test('technical identifiers require an explicit view while the table retains a n
  assert.doesNotMatch(visible(parse(source)),new RegExp(hash));
  assert.match(visible(parse(source)),/合成知识查看/);
  // The console's tables are as wide as their columns' text unless a page says the table fills its region.
- assert.match(source,/class="ch-table-wrap ch-table-wrap--content"><div class="ch-table-scroll" tabindex="0" role="region" aria-label="表格"><table class="ch-table"><caption class="ch-visually-hidden">表格<\/caption>/);
+ assert.match(source,/class="ch-table-wrap ch-table-wrap--content ch-table-wrap--legible"><div class="ch-table-scroll" tabindex="0" role="region" aria-label="表格"><table class="ch-table"><caption class="ch-visually-hidden">表格<\/caption>/);
  assert.match(source,/class="is-selected" aria-selected="true"/);
  assert.match(source,/data-row-href="\/console\/knowledge\/space\?scope=personal&amp;root=/);
  assert.match(source,/<th scope="col">名称<\/th>/);

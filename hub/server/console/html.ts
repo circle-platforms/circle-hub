@@ -172,7 +172,8 @@ export interface TableOptions { columns?: readonly (TableColumn | undefined)[]; 
 /**
  * A table (the library's data table). A column holding a number is a number column; a text cell in it ("未知", "—") stays
  * text, since the library gives a cell its column's alignment unless the cell says otherwise. A column the caller marks
- * num aligns every cell as a number.
+ * num aligns every cell as a number. Every table is legible: while the console's script loads the next page (the frame
+ * busy) its rows fade to 90 %, so their words keep 4.5:1.
  */
 export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}, options: TableOptions = {}): Html {
   if (rows.length === 0) return emptyBlock(empty, { card: options.flush });
@@ -185,6 +186,7 @@ export function table(headers: readonly (string|Html)[], rows: readonly unknown[
     fold: options.fold,
     tight: options.tight,
     flush: options.flush,
+    legible: true,
     columns: headers.map((head, i) => ({ ...own(i), head: asChild(head), num: own(i)?.num ?? rows.some((row) => typeof row[i] === 'number'), primary: primary(i) })),
     rows: rows.map((row, i) => ({
       selected: selection?.selected === i,

@@ -38,8 +38,6 @@ const SHELL_CSS = `
 [data-editor-foreground] textarea[name="statement"]{min-height:100px}
 [data-editor-foreground] textarea[name="markdown"]{min-height:160px}
 .hub-column{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
-.ch-table td>p.ch-meta{margin:2px 0 0}
-.ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
 
 
 .ch-chip[aria-current] { background:var(--surface-pressed);box-shadow:inset 0 0 0 1px var(--focus-ring);color:var(--text-primary); }
@@ -60,7 +58,6 @@ const SHELL_CSS = `
 .hub-lines .ch-when { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
-.ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; }
 /* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
 .ch-table tbody tr.is-selected:hover td { background: color-mix(in srgb, var(--area) 8%, transparent); }
 [data-area-content], [data-area-content] :is(.ch-section, .hub-stack) { min-width: 0; }
@@ -72,7 +69,9 @@ const SHELL_CSS = `
 [data-knowledge-selection] { min-width: 0; }
 [data-grant-controls] { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
 [data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
-.ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
+/* The console's script makes a table's whole row the link to its page (data-row-href, written by the library's table()):
+   without it only the links in the row lead anywhere, so the pointer over the whole row is the console's. */
+.ch-table tr[data-row-href] { cursor: pointer; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }

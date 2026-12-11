@@ -100,7 +100,7 @@ export const INTERACTION_SCRIPT = `(() => {
   if (!old || url.origin !== location.origin || !url.pathname.startsWith('/console/')) { location.assign(url.href);return; }
   if (request) request.abort();request = new AbortController();const own = ++sequence;
   const saved = snapshot(old),x = scrollX,y = scrollY;
-  old.setAttribute('aria-busy','true');old.querySelectorAll('.ch-figure').forEach(node => node.classList.add('is-loading'));
+  old.setAttribute('aria-busy','true');old.querySelectorAll('.ch-figure').forEach(node => node.classList.add('is-loading'));old.querySelectorAll('.ch-table-wrap').forEach(node => node.setAttribute('aria-busy','true'));
   const waiting = setTimeout(() => announce('正在加载页面'),10000);
   try {
    const answer = await fetch(url.href,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'},signal:request.signal});
@@ -114,7 +114,7 @@ export const INTERACTION_SCRIPT = `(() => {
    if (options.push !== false) { history.pushState({circleHub:true},'',url.pathname + url.search);if(url.hash)location.replace(url.hash);changedHistory = true; }
    lastPath = location.pathname + location.search;scrollTo(x,y);dialogOpener = null;activeDialog = null;initialize();focusSelection();window.circleHubRestartLive?.();
   } catch (error) { if (error.name !== 'AbortError') announce('页面加载未完成，请检查连接后重试。'); }
-  finally { clearTimeout(waiting);if (own === sequence) { const shell = document.querySelector('.ch-app');shell?.removeAttribute('aria-busy');shell?.querySelectorAll('.ch-figure').forEach(node => node.classList.remove('is-loading')); } }
+  finally { clearTimeout(waiting);if (own === sequence) { const shell = document.querySelector('.ch-app');shell?.removeAttribute('aria-busy');shell?.querySelectorAll('.ch-figure').forEach(node => node.classList.remove('is-loading'));shell?.querySelectorAll('.ch-table-wrap[aria-busy]').forEach(node => node.removeAttribute('aria-busy')); } }
  };
  const positionTip=element=>{const trigger=element.closest?.('.ch-tip');if(!trigger)return;const bubble=trigger.querySelector('.ch-tip-bubble');if(!bubble)return;trigger.classList.remove('is-below','is-edge-right');const panel=trigger.closest('.ch-dialog')?.getBoundingClientRect(),bounds=bubble.getBoundingClientRect();trigger.classList.toggle('is-below',bounds.top<Math.max(8,panel?.top+8||8));trigger.classList.toggle('is-edge-right',bounds.right>Math.min(innerWidth-8,panel?.right-8||innerWidth-8));};
  const showChart = (target) => {
