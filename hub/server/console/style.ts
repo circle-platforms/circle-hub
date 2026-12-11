@@ -18,7 +18,6 @@ const BASE_CSS = `
 :where(.hub) :is(ul,ol):is(:not([class*="ch-"]),.ch-meta){margin-block:1em}
 :where(.hub) h2:not([class]){margin-block:.83em}
 :where(.hub) h3:not([class]){margin-block:1em}
-:where(.hub) :focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nowrap{white-space:nowrap}.grow{flex:1;min-width:0}.break{overflow-wrap:anywhere}
 .error{color:var(--status-fail-text)}
@@ -92,14 +91,6 @@ const HEALTH_CSS = `
 
 // Findings of the audit against the modern-web-guidance guides (2026-11-12) that need no design decision.
 const AUDIT_CSS = `
-/* accessibility, skip links: out of sight until the keyboard reaches it, then over the page's corner. */
-#console-main:focus { outline: none; }
-/* html, focus boundaries: a preview that scrolls can be reached and scrolled with the keyboard. */
-.hub-original-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* accessibility, headings: where the list is hidden and the detail stands alone (up to 1180px) the page's title is still
-   its level-one heading, for a screen reader; on a wider screen the list's own heading is shown and this one is absent. */
-.hub-detail-heading { display: none; }
-@media (max-width: 1180px) { .ch-app.is-detail .hub-detail-heading { display: block; } }
 /* html, code blocks: code inside a block keeps the block's size and wrapping, not the inline code's. */
 :where(.hub) pre code { font-size: inherit; overflow-wrap: inherit; }
 /* accessibility, target size (WCAG 2.2, 2.5.8): on a touch screen whatever a finger presses is at least 24px high. With a

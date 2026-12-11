@@ -405,7 +405,9 @@ export function page(chrome: PageChrome, body: unknown): Html {
     me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn ch-icon-btn--sm" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
   }));
   // The library's frame: the navigation, the main area and, on a page that has one, the detail column.
-  const side = inspector ? { label: layout.detail ? '详情' : '概况', content: designInspector({ children: asChild(html`${layout.detail ? html`<h1 class="ch-visually-hidden hub-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav aria-label="返回列表">${fromDesign(backLink(layout.back))}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}`) }) } : undefined;
+  // A detail page keeps its title as the level-one heading where the detail column stands in for the main area (the library's
+  // side.heading, for assistive technology only).
+  const side = inspector ? { label: layout.detail ? '详情' : '概况', heading: layout.detail ? asChild(html`${heading}`) : undefined, content: designInspector({ children: asChild(html`${layout.detail && layout.back ? html`<nav aria-label="返回列表">${fromDesign(backLink(layout.back))}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}`) }) } : undefined;
   return htmlDocument(chrome.title, html`${fromDesign(appShell({ area: area || undefined, detail: layout.detail, skip: '跳到主要内容', nav: asChild(navigation), main: asChild(html`${top}<div class="hub-stack" data-area-content>${content}</div>`), mainAttrs: { id: 'console-main', tabindex: '-1' }, side }))}`, updates);
 }
 
