@@ -14,6 +14,7 @@ import { h, icon as designIcon } from 'circle-design/markup';
 import { ChevronRight } from 'circle-design/icons';
 import { techClass, TECH_PARTS } from 'circle-design/components/tech-details';
 import { tip } from 'circle-design/components/tooltip';
+import { versionHistory, versionCompare as designVersionCompare } from 'circle-design/components/version-history';
 import { section as designSection } from 'circle-design/components/section';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
@@ -72,17 +73,24 @@ export const technicalCode=(value:unknown)=>technical(techText(value),'查看编
 /**
  * Versions from the newest down (the library's version history, without pick boxes): each a dot on the rail, what the
  * version is (a link to it, with its state when given) and who recorded it. The newest of the first page is the current
- * one. older: the link to the earlier versions; compare: what compares two versions, under the list.
+ * one. older: the link to the earlier versions; compare: what compares two versions (versionCompare()), under the list.
  */
 export function versionList(label: string, items: readonly { href: string; what: unknown; state?: unknown; who: unknown }[], options: { current?: boolean; older?: { href: string; label: string }; compare?: Html } = {}): Html {
-  return fromDesign(h('div', { class: 'ch-versions ch-versions--plain' },
-    h('ol', { class: 'ch-versions-list', 'aria-label': label }, items.map((item, index) => h('li', { class: options.current && index === 0 ? 'ch-versions-item is-current' : 'ch-versions-item' },
-      h('span', { class: 'ch-versions-rail', 'aria-hidden': 'true' }, h('span', { class: 'ch-versions-dot' })),
-      h('div', { class: 'ch-versions-body' },
-        h('div', { class: 'ch-versions-head' }, h('a', { class: 'ch-versions-what', href: item.href }, asChild(item.what)), item.state === undefined ? null : asChild(item.state)),
-        h('span', { class: 'ch-versions-who' }, asChild(item.who)))))),
-    options.older === undefined ? null : h('a', { class: 'ch-versions-older', href: options.older.href }, options.older.label),
-    options.compare === undefined ? null : asChild(options.compare)));
+  return fromDesign(versionHistory({
+    label,
+    items: items.map((item, index) => ({ href: item.href, what: asChild(item.what), state: item.state === undefined ? undefined : asChild(item.state), who: asChild(item.who), current: options.current && index === 0 })),
+    older: options.older,
+    compare: options.compare === undefined ? undefined : asChild(options.compare),
+  }));
+}
+
+/**
+ * Comparing two versions without script (the library's version compare): a GET form with the address's own fields, from
+ * and to as two selects named by the words beside them, and the button that compares them; the comparison is the page
+ * the form goes to.
+ */
+export function versionCompare(input: { action: string; hidden: Readonly<Record<string, string>>; from: { label: string; name: string; options: readonly { value: string; label: string; selected?: boolean }[] }; to: { label: string; name: string; options: readonly { value: string; label: string; selected?: boolean }[] }; submit: string }): Html {
+  return fromDesign(designVersionCompare(input));
 }
 
 /**

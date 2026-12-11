@@ -207,7 +207,7 @@ export const INTERACTION_SCRIPT = `(() => {
  };
  document.addEventListener('submit',event => {
   const form = event.target;if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
-  if (form.method.toLowerCase() === 'get' && form.matches('[data-filters],[data-knowledge-selection]')) { event.preventDefault();const url = new URL(form.action,location.href),data = new FormData(form,event.submitter);url.search = '';for(const [key,value] of data)if(typeof value === 'string')url.searchParams.append(key,value);void navigate(url);return; }
+  if (form.method.toLowerCase() === 'get' && form.matches('[data-filters],[data-knowledge-selection],.ch-versions-form')) { event.preventDefault();const url = new URL(form.action,location.href),data = new FormData(form,event.submitter);url.search = '';for(const [key,value] of data)if(typeof value === 'string')url.searchParams.append(key,value);void navigate(url);return; }
   if (form.method.toLowerCase() !== 'post') return;
   if (pendingForms.has(form)) { event.preventDefault();form.querySelector('[data-post-resume]')?.focus();return; }pendingForms.add(form);delete form.dataset.liveDirty;form.setAttribute('aria-busy','true');
   if (event.submitter?.name) { const value = document.createElement('input');value.type='hidden';value.name=event.submitter.name;value.value=event.submitter.value;value.dataset.submitterCopy='';form.append(value); }

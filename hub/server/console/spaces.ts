@@ -20,7 +20,7 @@ import { code, emptyBlock, href, html, link, page, pageLayout, pre, table, type 
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
-import {evidence,panel as card,badge as chip,facts as kv,fold,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip,versionList} from './presentation.ts';
+import {evidence,panel as card,badge as chip,facts as kv,fold,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip,versionList,versionCompare} from './presentation.ts';
 import { emptyLine, errorLine, filterForm, notice, postForm, selectControl, submitButton, toolbar } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
@@ -185,7 +185,7 @@ ${canWithdraw?dialog('withdraw-entry','撤回条目',html`<p>撤回后这个条�
   const history = await spaces.history(ctx.principal, space, ctx.url.searchParams.get('history_cursor'));
   const names=new Map(history.items.map((item,index)=>[item.root,versionName('知识版本',item.body.at,item.body.reason,history.next?undefined:history.items.length-index)]));
   const versions=!own&&space!=='team'?[]:await Promise.all(history.items.map(async (item,index)=>({href:href('/console/knowledge/space',spaceLink(space,item.root,path)),what:versionLabel('知识版本',item.body.at,item.body.reason,history.next?undefined:history.items.length-index),who:html`记录人 ${item.body.by===null?uiLabelOf('execution_host','hub'):await ctx.userName(item.body.by)}`})));
-  const comparison = !own&&space!=='team'?html`<p class="ch-meta">版本记录仅本人可见</p>`:versions.length===0?emptyBlock('没有更早的版本'):versionList('知识版本记录',versions,{current:!ctx.url.searchParams.get('history_cursor'),older:history.next?{href:href('/console/knowledge/space',{...spaceLink(space,undefined,path),history_cursor:history.next}),label:'更早的版本'}:undefined,compare:toolbar(filterForm('/console/knowledge/space-diff', html`<input type="hidden" name="space" value="${space}"><label>从${selectControl('from', history.items.map((item, index) => ({ value: item.root, label: names.get(item.root), selected: index === Math.min(1, history.items.length - 1) })))}</label><label>到${selectControl('to', history.items.map((item) => ({ value: item.root, label: names.get(item.root) })))}</label>`, '比较知识版本'))});
+  const comparison = !own&&space!=='team'?html`<p class="ch-meta">版本记录仅本人可见</p>`:versions.length===0?emptyBlock('没有更早的版本'):versionList('知识版本记录',versions,{current:!ctx.url.searchParams.get('history_cursor'),older:history.next?{href:href('/console/knowledge/space',{...spaceLink(space,undefined,path),history_cursor:history.next}),label:'更早的版本'}:undefined,compare:versionCompare({action:'/console/knowledge/space-diff',hidden:{space},from:{label:'从',name:'from',options:history.items.map((item,index)=>({value:item.root,label:names.get(item.root)!,selected:index===Math.min(1,history.items.length-1)}))},to:{label:'到',name:'to',options:history.items.map((item)=>({value:item.root,label:names.get(item.root)!}))},submit:'比较知识版本'})});
   const collapsedHistory=fold('知识版本记录',comparison,{id:'knowledge-history',open:ctx.url.searchParams.get('history')==='1',summaryTitle:'知识版本是空间的版本快照；产品版本是条目的适用条件，两者分别选择'});
   let controls:Html=html``,editors:Html=html``;
   if(own||space==='team'&&ctx.admin){
