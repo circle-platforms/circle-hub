@@ -21,7 +21,7 @@ import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
 import {evidence,panel as card,badge as chip,facts as kv,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip} from './presentation.ts';
-import { errorLine, filterForm, postForm, selectControl, submitButton, toolbar } from './components.ts';
+import { emptyLine, errorLine, filterForm, notice, postForm, selectControl, submitButton, toolbar } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
 import {entryProvenance,entryClientName} from './client-provenance.ts';
@@ -66,7 +66,7 @@ export async function spaceOverview(ctx: PageContext): Promise<Html> {
   return html `<div class="knowledge-spaces ch-section" data-columns="3">
 ${card({ title: uiLabelOf('knowledge_search_scope', 'personal'), hint: '默认仅本人可读；可按空间或文件夹分享。内容保存在 Hub 的服务器数据库中，并包含在服务器备份中。' }, html `${kv([['知识版本', technical(code(own.version.root),'查看版本编号')], ['私人空间容量', capacitySummary(await spaces.usage(ctx.principal))]])}<div class="ch-actions">${button('/console/knowledge/space', '浏览文件夹', { params: spaceLink(own.space) })}${button('/console/knowledge/submissions', '分享到公共空间记录')}${button('/console/knowledge/space', '新建', { params: { space: own.space, edit: '1' } })}${button('/console/knowledge/space', '导入我的知识', { params: { space: own.space, import: '1' }, hint: '上传本人文件到私人空间，原文仅本人及获分享权限者可读；条目由客户端起草，Hub 不生成内容' })}</div>`)}
 ${card({ title: knowledgeSearchScopeLabel('team'), hint: '公共空间条目全体成员可读；产品文件夹沿用产品线读取权限。由管理员导入或产品知识来源同步写入。' }, html `${kv([['知识版本', technical(code(team.version.root),'查看版本编号')]])}<div class="ch-actions">${button('/console/knowledge/space', '浏览文件夹', { params: spaceLink('team') })}${ctx.admin ? button('/console/operations/knowledge', '导入公共知识', { hint: '从产品知识来源导入公共知识；也可在公共空间文件夹导入有公共空间读取权限的原文的条目' }) : ''}</div>`)}
-${card({ title: knowledgeSearchScopeLabel('shared'), hint: '只列出当前分享给本账户或全体管理员的私人文件夹。收回分享后不能继续读取；已读或已引用的内容无法追回。' }, shared.length ? table(['来自', '可读文件夹'], sharedRows) : html `<p class="empty">没有获分享权限的私人文件夹</p>`)}
+${card({ title: knowledgeSearchScopeLabel('shared'), hint: '只列出当前分享给本账户或全体管理员的私人文件夹。收回分享后不能继续读取；已读或已引用的内容无法追回。' }, shared.length ? table(['来自', '可读文件夹'], sharedRows) : html `${emptyLine(html`没有获分享权限的私人文件夹`)}`)}
 </div>`;
 }
 /** The originals of this folder, by name, for choosing the first source instead of typing its reference (issue 213). */
@@ -145,7 +145,7 @@ export async function spacePage(ctx: PageContext): Promise<PageResult> {
     const canWithdraw=canEdit||space==='team'&&entry.body.by===ctx.principal.id&&entry.body.shared_from!==undefined;
     const shared=entry.body.shared_from;
     const provenance=shared?kv([['提交人',await ctx.userName(entry.body.by)],['提交时间',timestamp(entry.body.at)],['来源',await personalOriginCleared(ctx,shared.root)?clearedPersonalFolder():technical(code('tree:'+shared.root+shared.path+'@'+shared.entry),'查看来源引用')]]):html``;
-    const withdrawNotice=entry.grounds_withdrawn.length||entry.grounds_withdrawn_hidden_count?html`<p class="notice">${uiLabelOf('validity_status','grounds_withdrawn')}${entry.grounds_withdrawn_hidden_count?`；另有 ${entry.grounds_withdrawn_hidden_count} 项来源不可读取`:''}</p>`:html``;
+    const withdrawNotice=entry.grounds_withdrawn.length||entry.grounds_withdrawn_hidden_count?html`${notice(html`${uiLabelOf('validity_status','grounds_withdrawn')}${entry.grounds_withdrawn_hidden_count?`；另有 ${entry.grounds_withdrawn_hidden_count} 项来源不可读取`:''}`)}`:html``;
     let share=html``;
     if(own&&entry.row.status==='verified'){
       const target=ctx.url.searchParams.get('team_path')??path;
@@ -160,7 +160,7 @@ export async function spacePage(ctx: PageContext): Promise<PageResult> {
     // Like the space's own version records, a shared reader does not see the history of the owner's entries.
     const versionLines=own||space==='team'?await entryVersionLines(ctx,spaces,entry):[];
     const replacement=entry.row.status==='superseded'?await replacementOf(ctx,spaces,version,digest):null;
-    const supersededNotice=entry.row.status==='superseded'?html`<p class="notice">${uiLabelOf('knowledge_entry_status','superseded')} · ${replacement?link('/console/knowledge/space','查看取代它的条目',{...spaceLink(space,version.root,replacement.path),entry:replacement.entry,scope:ctx.url.searchParams.get('scope')}):'取代它的条目暂不可读'}</p>`:html``;
+    const supersededNotice=entry.row.status==='superseded'?html`${notice(html`${uiLabelOf('knowledge_entry_status','superseded')} · ${replacement?link('/console/knowledge/space','查看取代它的条目',{...spaceLink(space,version.root,replacement.path),entry:replacement.entry,scope:ctx.url.searchParams.get('scope')}):'取代它的条目暂不可读'}`)}`:html``;
     const versionCard=versionLines.length?card({title:'版本记录',meta:versionLines.length},recordFeed(versionLines,{'data-entry-versions':''})):'';
     const provenanceCard=origin?card({title:'写入来源'},html`${kv(origin.rows.map(([k,v])=>[k,k==='写入时间'?timestamp(String(v)):v]))}${technical(kv(origin.technical))}`):'';
     const signatures=attributions.length?card({title:'来源确认',meta:attributions.length},recordFeed(await Promise.all(attributions.map(async row=>{const owner=await ctx.deps.records.principals.get(row.by);return {text:html`${uiLabelOf('provenance_type','declared')} · 确认人 ${evidence(await ctx.userName(row.by))}${owner?.disabled&&!owner?.deleted_at?html` · ${chip(uiLabelOf('account_status','disabled'),'plain')}`:''}`,time:timestamp(row.at)};})))):'';
@@ -246,9 +246,9 @@ export async function spaceSearch(ctx: PageContext): Promise<Html> {
   }
   catch(error){
     if(!(error instanceof KnowledgeError||error instanceof RecordsError)||error.code!=='SPACE_INDEX_LIMIT')throw error;
-    return card({title:'知识全文搜索'},html`${form}<p class="notice">${error.code}：${error.message}；${error.fix}</p><p>当前知识范围未检索，请调整限额后从第一页重试。</p>`);
+    return card({title:'知识全文搜索'},html`${form}${notice(html`${error.code}：${error.message}；${error.fix}`)}<p>当前知识范围未检索，请调整限额后从第一页重试。</p>`);
   }
-  return card({ title: '知识全文搜索', hint: '先按当前空间权限过滤，再进行分页；搜索结果只是线索，不进入任务判定' }, html `${form}${restarted?html`<p class="notice" role="status">知识或分享范围在翻页期间有变化，已从第一页重新搜索。</p>`:''}${found.warnings?.map(warning=>html`<p class="notice">${warning.code}：${warning.message}；${warning.fix}</p>`)??''}${table(['范围', '类型', '陈述', '状态'], await Promise.all(found.matches.map(async (hit) => [hit.space === 'team' ? knowledgeSpaceKindLabel('team') : hit.space === ctx.principal.id ? knowledgeSpaceKindLabel('personal') : `${knowledgeSearchScopeLabel('shared')}：${await ctx.userName(hit.space)}`, uiLabelOf('entry_kind', hit.kind), link('/console/knowledge/space', [...hit.statement].length > 240 ? [...hit.statement].slice(0, 240).join('') + '…' : hit.statement, { ...spaceLink(hit.space, hit.root, hit.path), entry: hit.entry }), uiLabelOf('knowledge_entry_status', hit.status)])), '没有可读的匹配条目')}${found.next ? link('/console/search', '更多知识', { q: text, scope: requested, knowledge_cursor: found.next }) : ''}`);
+  return card({ title: '知识全文搜索', hint: '先按当前空间权限过滤，再进行分页；搜索结果只是线索，不进入任务判定' }, html `${form}${restarted?html`${notice(html`知识或分享范围在翻页期间有变化，已从第一页重新搜索。`, { role: 'status' })}`:''}${found.warnings?.map(warning=>html`${notice(html`${warning.code}：${warning.message}；${warning.fix}`)}`)??''}${table(['范围', '类型', '陈述', '状态'], await Promise.all(found.matches.map(async (hit) => [hit.space === 'team' ? knowledgeSpaceKindLabel('team') : hit.space === ctx.principal.id ? knowledgeSpaceKindLabel('personal') : `${knowledgeSearchScopeLabel('shared')}：${await ctx.userName(hit.space)}`, uiLabelOf('entry_kind', hit.kind), link('/console/knowledge/space', [...hit.statement].length > 240 ? [...hit.statement].slice(0, 240).join('') + '…' : hit.statement, { ...spaceLink(hit.space, hit.root, hit.path), entry: hit.entry }), uiLabelOf('knowledge_entry_status', hit.status)])), '没有可读的匹配条目')}${found.next ? link('/console/search', '更多知识', { q: text, scope: requested, knowledge_cursor: found.next }) : ''}`);
 }
 /** A successful owner/admin operation returns a local URL for post/redirect/get. */
 export async function performSpaceAction(ctx: PageContext, action: string, values: URLSearchParams | Map<string, string>, upload?: {

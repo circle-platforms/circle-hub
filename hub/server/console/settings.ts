@@ -16,7 +16,7 @@ import { code, href, html, link, liveModule, page, pageLayout, pre, table, theme
 import { circleEntry, componentEntriesNote, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { registeredActionForm } from './command-form.ts';
 import { actionForm } from './manage.ts';
-import { checkbox, errorLine, segments, selectBox } from './components.ts';
+import { checkbox, emptyLine, errorLine, segments, selectBox } from './components.ts';
 import { resetRebuildSection } from './reset.ts';
 import { box, button, card, chip, commandLink, commandModal, duration, kv, sectionHead, when, type CommandDialog } from './ui.ts';
 
@@ -520,7 +520,7 @@ async function adminSettings(ctx: PageContext, run: ((argv: string[]) => Promise
   } else if (secrets.text === null) {
     secretBody = errorLine('凭据列表暂不可用');
   } else if (secrets.text.code === 0) {
-    secretBody = secrets.text.stdout.length > 0 ? pre(secrets.text.stdout.join('\n')) : html`<p class="empty">尚无凭据：接入业务系统时设置</p>`;
+    secretBody = secrets.text.stdout.length > 0 ? pre(secrets.text.stdout.join('\n')) : html`${emptyLine(html`尚无凭据：接入业务系统时设置`)}`;
   } else {
     secretBody = html`<pre class="error"><code>${[...secrets.text.stdout, ...secrets.text.stderr].join('\n')}</code></pre>`;
   }

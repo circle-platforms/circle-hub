@@ -20,7 +20,7 @@ import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWa
 import { box, chip, pills, when } from './ui.ts';
 import { awaitingRequests, groupRequests, requestTotals, requestsText } from './requests.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { count, errorLine, filterForm, nextPage, segments, selectControl } from './components.ts';
+import { count, emptyLine, errorLine, filterForm, nextPage, notice, segments, selectControl } from './components.ts';
 import { RUN_ID, SHA256, param } from './params.ts';
 import { runPath, runsPath, taskRunsPath } from './routes.ts';
 
@@ -36,9 +36,9 @@ function errorsTable(errors: readonly ProtocolError[]): Html {
 }
 
 export function ruleWithdrawalNotice(detail:Pick<RunDetail,Extract<ValidityStatus,'rule_withdrawn'|'grounds_withdrawn'|'grounds_purged'>> & Pick<RunDetail,'grounds_withdrawn_hidden_count'>):Html{
-  const purged=detail.grounds_purged?.length?html`<p class="notice" data-grounds-purged><strong>${uiLabelOf('validity_status','grounds_purged')}</strong>；${PROTOCOL_CODES.GROUNDS_PURGED.when}（${detail.grounds_purged.length} 项来源）。${PROTOCOL_CODES.GROUNDS_PURGED.fix}。</p>${detail.grounds_purged.map(row=>technical(code(row.reference),'查看不可用的引用'))}`:html``;
-  const grounds=detail.grounds_withdrawn?.length||detail.grounds_withdrawn_hidden_count?html`<p class="notice"><strong>${uiLabelOf('validity_status','grounds_withdrawn')}</strong>；来源当前已撤回，原有核对结果保留。${detail.grounds_withdrawn_hidden_count?`另有 ${detail.grounds_withdrawn_hidden_count} 项来源不可读取。`:''}</p>`:html``;
-  return html`${grounds}${purged}${detail.rule_withdrawn?html`<p class="notice"><strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列核对结果展示生成时的状态；原摘要、分区和要求项终态保持原样，这是当前读取时的限定。</p>`:html``}`;
+  const purged=detail.grounds_purged?.length?html`${notice(html`<strong>${uiLabelOf('validity_status','grounds_purged')}</strong>；${PROTOCOL_CODES.GROUNDS_PURGED.when}（${detail.grounds_purged.length} 项来源）。${PROTOCOL_CODES.GROUNDS_PURGED.fix}。`, { attrs: { 'data-grounds-purged': true } })}${detail.grounds_purged.map(row=>technical(code(row.reference),'查看不可用的引用'))}`:html``;
+  const grounds=detail.grounds_withdrawn?.length||detail.grounds_withdrawn_hidden_count?html`${notice(html`<strong>${uiLabelOf('validity_status','grounds_withdrawn')}</strong>；来源当前已撤回，原有核对结果保留。${detail.grounds_withdrawn_hidden_count?`另有 ${detail.grounds_withdrawn_hidden_count} 项来源不可读取。`:''}`)}`:html``;
+  return html`${grounds}${purged}${detail.rule_withdrawn?html`${notice(html`<strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列核对结果展示生成时的状态；原摘要、分区和要求项终态保持原样，这是当前读取时的限定。`)}`:html``}`;
 }
 
 export function claimBlock(claim: Claim): Html {
@@ -277,7 +277,7 @@ async function commentaryHandling(ctx: PageContext, detail: RunDetail, result: N
   const submission = detail.submissions.find(entry => entry.result === result.record);
   const record = submission === undefined ? null : await ctx.deps.records.store.get(submission.record);
   const body = record?.body;
-  if (record?.kind !== 'submission' || !isObject(body) || body.run !== detail.run.run || !Array.isArray(body.items)) return html`<p class="notice">缺少对应的模型提交原件；请刷新本页重读，仍缺请管理员按评论结果记录核对原提交。</p>`;
+  if (record?.kind !== 'submission' || !isObject(body) || body.run !== detail.run.run || !Array.isArray(body.items)) return html`${notice(html`缺少对应的模型提交原件；请刷新本页重读，仍缺请管理员按评论结果记录核对原提交。`)}`;
   return table(['条目', '模型处理声明（未经平台验证）', '声明理由'], body.items.filter(isObject).map(item => [code(String(item.item ?? '')),
     isItemHandling(item.handling) ? `模型声明${uiLabelOf('item_handling', item.handling)} ${String(item.item ?? '')}` : '没有可识别的模型处理声明',
     typeof item.reason === 'string' ? item.reason : '未写明']), '没有模型处理声明');
@@ -293,7 +293,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 async function submissionContent(ctx: PageContext, digest: string, runId: string, whole?: { full: boolean; href: string; received: string }): Promise<Html> {
   const full = whole === undefined || whole.full, limit = full ? SHOWN_SUBMISSION_CHARS : PREVIEW_SUBMISSION_CHARS;
   const record = await ctx.deps.records.store.get(digest);
-  if (record === null) return html`<p class="empty">提交记录不在</p>`;
+  if (record === null) return html`${emptyLine(html`提交记录不在`)}`;
   const body = record.body;
   let text: string;
   let note = record.integrity_note ?? '';
@@ -315,16 +315,16 @@ async function submissionContent(ctx: PageContext, digest: string, runId: string
     if (full) note = [note, `${cut}，全文在记录 ${digest}`].filter(Boolean).join('；');
     else { note = [note, cut].filter(Boolean).join('；'); more = html` <a href="${whole!.href}">查看全文<span class="ch-visually-hidden">（${whole!.received} 的提交）</span></a>`; }
   }
-  return html`<details class="unverified" id="${submissionAnchor(digest)}"${whole?.full ? html` open` : ''}><summary>提交内容（未经平台验证）</summary>${note || more ? html`<p class="notice">${note}${more}</p>` : ''}${pre(shown)}</details>`;
+  return html`<details class="unverified" id="${submissionAnchor(digest)}"${whole?.full ? html` open` : ''}><summary>提交内容（未经平台验证）</summary>${note || more ? html`${notice(html`${note}${more}`)}` : ''}${pre(shown)}</details>`;
 }
 
 export function missingProductionResult(detail:RunDetail):Html {
-  return html`<p class="notice">没有找到 start_run 留下的校验结果记录（缺：submission 等于运行记录摘要的 validation_result）。这次任务开始于 ${detail.run.started_at}；如果任务刚开始，请刷新本页再看。刷新后仍缺，再用同样的输入重新开始一个新任务，使用新的 client_key，避免返回这次的旧任务。</p>
-${detail.latest===null?'':html`<p class="notice">已有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列。这份评论不能补作生产结果。</p>`}`;
+  return html`${notice(html`没有找到 start_run 留下的校验结果记录（缺：submission 等于运行记录摘要的 validation_result）。这次任务开始于 ${detail.run.started_at}；如果任务刚开始，请刷新本页再看。刷新后仍缺，再用同样的输入重新开始一个新任务，使用新的 client_key，避免返回这次的旧任务。`)}
+${detail.latest===null?'':html`${notice(html`已有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列。这份评论不能补作生产结果。`)}`}`;
 }
 
 export function sharedRunNotice(ctx: PageContext, run: RunRecord): Html {
-  return canSeeRun(ctx.principal,run) ? html`` : html`<p class="notice">经管理员分享（只读）</p>`;
+  return canSeeRun(ctx.principal,run) ? html`` : html`${notice(html`经管理员分享（只读）`)}`;
 }
 
 async function runSharing(ctx: PageContext, run: RunRecord): Promise<Html> {
@@ -372,7 +372,7 @@ export async function runPage(ctx: PageContext, runId: string): Promise<PageResu
     [tooltip('边界政策', '这次任务用的是哪一版规定：哪一类对外操作在哪一类环境里允许。'), run.policy ?? '未记录'],
     ['规程内容哈希', technicalCode(run.instructions_digest)],
   ]);
-  const basis = run.target_basis.length === 0 ? html`<p class="empty">没有</p>` : html`${run.target_basis.map(claimBlock)}`;
+  const basis = run.target_basis.length === 0 ? html`${emptyLine(html`没有`)}` : html`${run.target_basis.map(claimBlock)}`;
   const sources = table(
     [axisUiLabel('source_role'), '引用', '输入', '外部对象', '媒体类型', '名称'],
     run.sources.map((s) => [uiLabelOf('source_role', s.role), technicalCode(s.reference), s.slot ?? '', s.external ? technicalCode(s.external) : '', s.media_type ?? '', html`${s.label??''}${s.upload_declaration?html`<p>${tooltip('本次任务可读','这份原文由上传的人绑定为输入：能看到这次任务的人也读得到它（运行者、管理员、任务分享的受众），别人仍读不到。')}</p>`:''}`]),
@@ -394,7 +394,7 @@ ${definitions([
   ['追踪', technicalCode(result.trace)],
 ])}
 ${commentary ? section('逐条模型判断（未采用）', commentaryJudgments(result,renderClaim)) : partitionGroups(result, run,renderClaim)}
-${section('跨条目主张（不计入分区）', result.cross_item.length === 0 ? html`<p class="empty">没有</p>` : html`${result.cross_item.map(renderClaim)}`)}
+${section('跨条目主张（不计入分区）', result.cross_item.length === 0 ? html`${emptyLine(html`没有`)}` : html`${result.cross_item.map(renderClaim)}`)}
 ${section('错误与修正', errorsTable(result.errors))}`;
   };
   const titles = await packTitles(ctx);
@@ -434,9 +434,9 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
         r.repair_rounds,
       ]), '没有要求项', 'requirements'), { flush: true });
   } else if (tab === 'items') {
-    const results=primary===null?(factOnly?missingProductionResult(detail):html`<p class="empty">还没有校验结果</p>`):renderResult(primary,factOnly?'生产结果记录（start_run 计算）':'校验结果记录');
+    const results=primary===null?(factOnly?missingProductionResult(detail):html`${emptyLine(html`还没有校验结果`)}`):renderResult(primary,factOnly?'生产结果记录（start_run 计算）':'校验结果记录');
     const commentary=factOnly&&detail.latest!==null&&detail.latest.record!==primary?.record
-      ? section('模型评论（判断）',html`<p class="notice">后续已核对的模型评论，以下判断不替代 start_run 计算的生产结果。</p>${renderResult(detail.latest,'模型评论结果记录',true)}${section('模型处理声明（未经平台验证）', await commentaryHandling(ctx, detail, detail.latest))}`):'';
+      ? section('模型评论（判断）',html`${notice(html`后续已核对的模型评论，以下判断不替代 start_run 计算的生产结果。`)}${renderResult(detail.latest,'模型评论结果记录',true)}${section('模型处理声明（未经平台验证）', await commentaryHandling(ctx, detail, detail.latest))}`):'';
     body = html`<div class="hub-stack" id="task-evidence">${section(axisUiLabel('delivery_disposition'), results)}
 ${commentary}</div>`;
   } else if (tab === 'requests') {

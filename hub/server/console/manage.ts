@@ -31,7 +31,7 @@ import { code, html, link, liveModule, page, pre, section, table, type Html, typ
 import { circleEntry, componentEntriesNote, originOf } from './context.ts';
 import { callout, card, chip, stepper, when } from './ui.ts';
 import type { PageContext, PageResult } from './context.ts';
-import { errorLine, postForm, selectControl } from './components.ts';
+import { errorLine, notice, postForm, selectControl } from './components.ts';
 import { UploadError, unpackZip } from './upload.ts';
 import { packHome, publication, publishingKind } from './pack-display.ts';
 import { buildRegisteredAction, registeredActionForm, type RegisteredActionName } from './command-form.ts';
@@ -593,9 +593,9 @@ function outputStreams(run: CommandRun, scrub: boolean): Html {
   return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
 }
 
-function runLines(run: CommandRun, notice: string | null): Html {
+function runLines(run: CommandRun, once: string | null): Html {
   return html`<p class="${run.code === 0 ? 'ok' : 'error'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
-${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}${outputStreams(run, true)}`;
+${once !== null && run.code === 0 ? html`${notice(html`${once}`)}` : ''}${outputStreams(run, true)}`;
 }
 
 /** The chrome of a management result: the place of the navigation the action belongs to. */
@@ -647,7 +647,7 @@ export function jobPage(ctx: PageContext, job: Job | undefined): PageResult {
   const chrome = ctx.chrome('后台任务', { active: 'knowledge', facts: [link('/console/operations/knowledge', '导入公共知识'), '后台任务'], hint:'命令结果尚未返回时显示未知；结果返回后更新本页。服务重启后不再列出之前的后台任务，它们写下的记录保留。' });
   if (job === undefined) return { status: 404, body: page(chrome, html`${card(null, html`<p>没有这个任务</p>`)}<p>${link('/console/operations/knowledge', '返回')}</p>`) };
   const state = job.result === null
-    ? html`<p class="notice">尚未收到命令执行结果</p>`
+    ? html`${notice(html`尚未收到命令执行结果`)}`
     : runLines(job.result, null);
   return {
     status: 200,

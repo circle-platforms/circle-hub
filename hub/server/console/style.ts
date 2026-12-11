@@ -20,7 +20,7 @@ const BASE_CSS = `
 :where(.hub) :focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nowrap{white-space:nowrap}.grow{flex:1;min-width:0}.break{overflow-wrap:anywhere}
-.error{color:var(--status-fail-text)}.notice{padding:var(--space-3);border:1px solid var(--line-control);border-radius:var(--radius-lg)}
+.error{color:var(--status-fail-text)}
 .live-module{display:contents}.live-state{color:var(--status-warn-text);font-size:12px}
 .t-pass{color:var(--status-pass-text)}.t-failure{color:var(--status-fail-text)}.t-judgment{color:var(--status-info-text)}.t-incomplete{color:var(--status-warn-text)}.t-unknown{color:var(--text-secondary);font-weight:600}
 .fill-pass{fill:var(--status-pass)}.fill-fail{fill:var(--status-fail)}.fill-judgment{fill:var(--status-info)}
@@ -135,7 +135,7 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
 [data-sign-in] form { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; }
 [data-sign-in] .ch-input input { width: 100%; }
 [data-sign-in] footer { justify-content: flex-end; margin-top: var(--space-2); }
-[data-sign-in] .ch-field-error, [data-sign-in] .error { overflow-wrap: anywhere; }
+[data-sign-in] .ch-field-error, [data-sign-in] .ch-error-title { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
  [data-area-content] [data-fields] { grid-template-columns: minmax(0, 1fr); }
  [data-sign-in] { padding: var(--space-5); }

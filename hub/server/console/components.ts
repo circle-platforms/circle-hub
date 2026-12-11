@@ -6,6 +6,9 @@ import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/c
 import { radioClass, RADIO_PARTS } from 'circle-design/components/radio';
 import { inputClass } from 'circle-design/components/text-field';
 import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
+import { banner as designBanner } from 'circle-design/components/banner';
+import { emptyState } from 'circle-design/components/empty-state';
+import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
 import { h, icon as designIcon } from 'circle-design/markup';
 import { count } from './numbers.ts';
 
@@ -98,8 +101,27 @@ export function submitButton(
   }));
 }
 
+// Lucide's circle-alert, as the library's error state draws it before the words ({{i circle-alert 16 ch-error-icon}}).
+const CIRCLE_ALERT = '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>';
+
+/** What could not be done, in one line (the library's error state, inline): the icon, then the fact. */
 export function errorLine(message: unknown): Html {
-  return html`<p class="error">${message}</p>`;
+  return fromDesign(h('div', { class: errorClass({ inline: true }) },
+    designIcon(CIRCLE_ALERT, { size: 16, className: ERROR_PARTS.icon }),
+    h('div', { class: ERROR_PARTS.body }, h('p', { class: ERROR_PARTS.title }, asChild(message)))));
+}
+
+/**
+ * A line in the page that says what state something is in (the library's banner). It carries no tone: the console's notes
+ * never had one, and the words say what they are. role: only for a line that comes after the page has loaded.
+ */
+export function notice(body: unknown, options: { role?: 'status'; attrs?: Readonly<Record<string, string | true>> } = {}): Html {
+  return fromDesign(designBanner({ text: asChild(body), role: options.role, attrs: options.attrs }));
+}
+
+/** Nothing to show in a part of a page (the library's empty state, compact): the one fact. */
+export function emptyLine(title: unknown): Html {
+  return fromDesign(emptyState({ title: asChild(title), compact: true }));
 }
 
 export interface SelectOption {

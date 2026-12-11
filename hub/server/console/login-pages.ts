@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import { DEFAULT_ADMIN_NAME, LimitError, PASSWORD_POLICY_RULES, passwordPolicyProblem, type PasswordVerifyResult, type Principal } from '../../records/api.ts';
 import { cookiesOf } from '../http.ts';
-import { errorLine, postForm } from './components.ts';
+import { errorLine, notice, postForm } from './components.ts';
 import { tooltip, technical } from './presentation.ts';
 import { code, html, link, page, pre, type Html } from './html.ts';
 import { completeSetup } from './manage.ts';
@@ -51,13 +51,13 @@ async function verifiedPostForm(
 
 export async function loginPage(options: ConsoleOptions, response: ServerResponse, status: number, message: string | null, secure: boolean, ended = false, next: string | null = null): Promise<void> {
   const nonce = options.sessions.issueNonce(secure);
-  const setup = await hasAdmin(options.deps) ? '' : html`<p class="notice">这个 Hub 还没有管理员：${link('/console/setup', '用初始化码创建首位管理员')}</p>`;
+  const setup = await hasAdmin(options.deps) ? '' : html`${notice(html`这个 Hub 还没有管理员：${link('/console/setup', '用初始化码创建首位管理员')}`)}`;
   const scan = await options.deps.records.vault?.has?.('personal-bot.identity')?.catch(() => false)
-    ? html`<p class="notice">${link('/console/identity/login', '扫码登录', next ? { next: safeNext(next) } : {})}</p>`
+    ? html`${notice(html`${link('/console/identity/login', '扫码登录', next ? { next: safeNext(next) } : {})}`)}`
     : '';
   const body = page(
     anonymous('登录'),
-    html`${message === null ? '' : errorLine(message)}${ended ? html`<p class="notice">登录已过期或已退出，请重新登录。</p>` : ''}${setup}${scan}
+    html`${message === null ? '' : errorLine(message)}${ended ? html`${notice(html`登录已过期或已退出，请重新登录。`)}` : ''}${setup}${scan}
 ${postForm({
   action: '/console/login',
   csrf: nonce,
@@ -136,7 +136,7 @@ export async function passwordPage(request: IncomingMessage, response: ServerRes
   if (rest.length > 0) { request.resume(); return sendHtml(response, 404, page(anonymous(NEUTRAL), html``)); }
   const policyList = html`<div class="ch-meta" data-password-policy><p>密码要求：</p><ul>${PASSWORD_POLICY_RULES.map((rule) => html`<li>${rule}</li>`)}</ul></div>`;
   const show = (status: number, message = '') => sendHtml(response, status, page(anonymous('修改密码'), html`
-<p>${principal.name}</p>${mustChange ? html`<p class="notice">首次登录必须修改密码。</p>` : ''}${message ? errorLine(message) : ''}${policyList}
+<p>${principal.name}</p>${mustChange ? html`${notice(html`首次登录必须修改密码。`)}` : ''}${message ? errorLine(message) : ''}${policyList}
 ${postForm({
   action: '/console/password',
   csrf: session.csrf,
@@ -233,8 +233,8 @@ export async function setup(request: IncomingMessage, response: ServerResponse, 
     page(
       { ...anonymous('管理员已创建'), wide: true },
       html`${stepper(SETUP_STEPS, 2)}
-<p>已创建管理员 ${outcome.name}。</p>${outcome.password === null ? '' : html`<p class="notice">初始密码仅显示一次；首次登录必须修改。</p>${pre(outcome.password)}`}
-<p class="notice">下面是这位管理员的访问令牌，只用于连接客户端，不能登录控制台；只显示这一次：现在复制，保存到只有本人能读的地方。离开这页后不再显示；遗失后由管理员重新签发。</p>
+<p>已创建管理员 ${outcome.name}。</p>${outcome.password === null ? '' : html`${notice(html`初始密码仅显示一次；首次登录必须修改。`)}${pre(outcome.password)}`}
+${notice(html`下面是这位管理员的访问令牌，只用于连接客户端，不能登录控制台；只显示这一次：现在复制，保存到只有本人能读的地方。离开这页后不再显示；遗失后由管理员重新签发。`)}
 ${pre(outcome.token)}
 <h2>在客户端中连接这个 Hub</h2>
 <h2 class="ch-section-label">${tooltip('MCP 标准连接确认', '下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。首次连接时登录控制台并确认身份。')}</h2>

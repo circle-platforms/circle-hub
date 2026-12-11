@@ -23,7 +23,7 @@ import { registeredActionForm } from './command-form.ts';
 import { isBundledSkillId } from '../bundled-skills.ts';
 import { dialog } from './presentation.ts';
 import { field } from './presentation.ts';
-import { selectControl, postForm, segments, submitButton } from './components.ts';
+import { notice, selectControl, postForm, segments, submitButton } from './components.ts';
 import { connectionsPath, knowledgePath, knowledgeProductsPath, operationsPackPath } from './routes.ts';
 
 export function stateOf(pack: PackListing): { text: string; tone: Tone | 'plain' } {
@@ -175,7 +175,7 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
     count: counts[key],
     current: key === tab,
   })), 'data-pack-tabs');
-  const unreadable = box(null, html`<p class="notice">该版本的验收要求与检查项暂不可读；版本记录照常显示。</p>`);
+  const unreadable = box(null, html`${notice(html`该版本的验收要求与检查项暂不可读；版本记录照常显示。`)}`);
   let content: Html;
   if (tab === 'requirements') {
     content = loaded === null ? unreadable : box(null, table(
