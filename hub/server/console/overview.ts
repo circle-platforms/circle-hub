@@ -145,12 +145,12 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     return { label: `${d.getMonth() + 1}/${d.getDate()}`, parts: shown.map((phase) => inDay.filter((task) => task.phase === phase).length), all: inDay.length, unread: inDay.filter((task) => task.phase === null).length };
   });
   // The chart counts runs, a day at a time: a task run twice in a day is two of them, and the chart says 运行.
-  const daily=chart('每日运行次数',columns.map((column)=>({label:column.label,values:[column.all]})),[{label:'运行',column:'运行次数',unit:'次运行'}],'bar',scope);
+  const daily=chart('每日运行次数',columns.map((column)=>({label:column.label,values:[column.all]})),[{label:'运行',column:'运行次数',unit:'次运行'}],'bar',scope,undefined,{untitled:true});
   const resultsTable=html`<details class="ch-figure-tableview"><summary>按结果以表格查看</summary>${table(['日期',...shown.map(phase=>uiLabelOf('run_phase',phase)),'结果暂不可用'],columns.map((column)=>[column.label,...column.parts,column.unread]))}</details>`;
   const checks=checkCounts(currentTasks),checkTotal=checks.reduce((sum,item)=>sum+item.value,0);
-  const checkCard=box({title:'检查项结果',meta:`共 ${count(checkTotal)} 项`,hint:scope+'各任务当前结果中的检查项；等待判定中不计入正确，未知与检查未完成单独统计，不计入错误。'},parts(checks.map(item=>({label:item.label,value:item.value,className:item.fill})),'检查项结果分布'));
+  const checkCard=box({title:'检查项结果',meta:`共 ${count(checkTotal)} 项`,hint:scope+'各任务当前结果中的检查项；等待判定中不计入正确，未知与检查未完成单独统计，不计入错误。'},parts(checks.map(item=>({label:item.label,value:item.value,className:item.fill})),'检查项结果分布',{untitled:true}));
   const stuck=blockers(currentTasks);
-  const stuckCard=stuck.length?box({title:'主要阻塞原因',hint:scope+'被退回或未完成的条目，按原因汇总'},comparisons('主要阻塞原因',stuck,undefined,{rows:'原因',column:'条目数',unit:'个条目'})):html``;
+  const stuckCard=stuck.length?box({title:'主要阻塞原因',hint:scope+'被退回或未完成的条目，按原因汇总'},comparisons('主要阻塞原因',stuck,undefined,{rows:'原因',column:'条目数',unit:'个条目'},{untitled:true})):html``;
   const { resources, reads } = await step('read-systems', async () => {
     const resources = ctx.admin ? await ctx.deps.resources.list(ctx.principal) : [];
     return { resources, reads: await systemReads(ctx, resources.slice(0, 6).map((r) => r.id),now-since) };

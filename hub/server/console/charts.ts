@@ -25,9 +25,13 @@ const heading=(title:string,note?:string)=>note?asChild(tooltip(title,note)):tit
 /** A point read alone (issue 240): what it is, then each value with its unit; a title is never used as a unit. */
 export const pointText=(point:Point,series:readonly Series[]):string=>designPointText(point,toDesign(series),count);
 
+/** What a figure needs beyond its data. untitled: it is the body of a card whose head names it already (the library's
+ *  untitled figure): its own title is read and not shown, and with nothing to draw it is the empty state in a card. */
+export interface FigureOptions {untitled?:boolean}
+
 /** Values never come from client calculations; hover targets point to server-rendered readouts and table rows. */
-export function chart(title:string,points:readonly Point[],series:readonly Series[],mode:'bar'|'line'='bar',note?:string,axisLabel='日期'):Html{
- return fromDesign(designChart({kind:mode,title,heading:heading(title,note),level:3,tableLabel:TABLE,legible:true,axisLabel,format:count,points,series:toDesign(series),empty:asChild(emptyBlock('没有可绘制的记录'))}));
+export function chart(title:string,points:readonly Point[],series:readonly Series[],mode:'bar'|'line'='bar',note?:string,axisLabel='日期',options:FigureOptions={}):Html{
+ return fromDesign(designChart({kind:mode,title,heading:heading(title,note),level:3,tableLabel:TABLE,legible:true,untitled:options.untitled,axisLabel,format:count,points,series:toDesign(series),empty:asChild(emptyBlock('没有可绘制的记录',{card:options.untitled}))}));
 }
 
 /**
@@ -35,16 +39,16 @@ export function chart(title:string,points:readonly Point[],series:readonly Serie
  * value is (the head of its column: 耗时（毫秒）, 条目数) and its unit where a row is read alone (毫秒, 个条目).
  */
 export interface Measure {rows:string;column:string;unit:string}
-export function comparisons(title:string,rows:readonly {label:string;value:number}[],note:string|undefined,measure:Measure):Html{
+export function comparisons(title:string,rows:readonly {label:string;value:number}[],note:string|undefined,measure:Measure,options:FigureOptions={}):Html{
  if(rows.length===1){
   if(!Number.isFinite(rows[0].value)||rows[0].value<0)throw new RangeError('Chart values must be finite non-negative observations');
   return fromDesign(designStat({label:heading(rows[0].label,note),value:count(rows[0].value),unit:measure.unit}));
  }
- return chart(title,rows.map(row=>({label:row.label,values:[row.value]})),[{label:measure.column,column:measure.column,unit:measure.unit}],'bar',note,measure.rows);
+ return chart(title,rows.map(row=>({label:row.label,values:[row.value]})),[{label:measure.column,column:measure.column,unit:measure.unit}],'bar',note,measure.rows,options);
 }
 
-export function parts(rows:readonly {label:string;value:number;className:string}[],title:string):Html{
- return fromDesign(designParts({title,level:3,tableLabel:TABLE,legible:true,format:count,head:['状态','数量'],rows:rows.map(row=>({name:row.label,value:row.value,s:colour(row.className)??'muted'}))}));
+export function parts(rows:readonly {label:string;value:number;className:string}[],title:string,options:FigureOptions={}):Html{
+ return fromDesign(designParts({title,level:3,tableLabel:TABLE,legible:true,untitled:options.untitled,format:count,head:['状态','数量'],rows:rows.map(row=>({name:row.label,value:row.value,s:colour(row.className)??'muted'}))}));
 }
 
 /** One line of a curve. A null value is an interval nobody has a reading for: the line breaks there, it is never drawn as 0. */
