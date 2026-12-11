@@ -42,26 +42,15 @@ const SHELL_CSS = `
 [data-editor-foreground] textarea[name="statement"]{min-height:100px}
 [data-editor-foreground] textarea[name="markdown"]{min-height:160px}
 /* Blocks of the reorganized pages (decision 151): a bordered card, a row of figures, a main column beside a narrower one. */
-.ch-card{display:flex;flex-direction:column;min-width:0;box-sizing:border-box;border:1px solid var(--line-hairline);border-radius:var(--radius-lg);background:var(--surface-1);color:inherit}
-.ch-card-head{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1) var(--space-3);padding:var(--space-4) var(--space-5) 0}
-.ch-card-title{margin:0;font:600 15px/22px var(--font-sans);color:var(--text-primary)}
-.ch-card-tail{margin-left:auto;font-size:13px}
-.ch-card-body{min-width:0;padding:var(--space-3) var(--space-5) var(--space-4)}
 .ch-card-body[data-flush]{padding:var(--space-2) 0 var(--space-1)}
 /* An empty list inside a card has the card's edge, not a second one of its own. */
 .ch-card-body .ch-empty{box-shadow:none;padding:var(--space-5)}
 /* A list that fills a card reaches the card's edges; its hairlines stop where the card's text starts. */
 .ch-card-body[data-flush] .ch-row{padding:var(--space-3) var(--space-5);border-radius:0}
 .ch-card-body[data-flush] .ch-list--lined>.ch-row+.ch-row::before{left:var(--space-5);right:var(--space-5)}
-.ch-card-foot{padding:var(--space-3) var(--space-5);box-shadow:inset 0 1px 0 var(--line-hairline);font-size:13px}
 /* The card's head already names the figure; the figure keeps its title for assistive technology. */
 .ch-card-head+.ch-card-body .ch-figure-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
-.ch-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4)}
-.ch-tile{position:relative;padding:var(--space-4) var(--space-5)}
-.ch-tile-link{position:absolute;inset:0;border-radius:inherit}
-.ch-tile-link:hover{box-shadow:inset 0 0 0 1px var(--line-control)}
-.ch-board{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--space-4);align-items:start}
 .ch-stack{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
 /* A task's result beside what still waits for someone (decision 151). */
 .ch-result{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
@@ -85,7 +74,6 @@ const SHELL_CSS = `
 .ch-card-body[data-flush] .ch-table th:first-child,.ch-card-body[data-flush] .ch-table td:first-child{padding-left:var(--space-5)}
 .ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
-@media(max-width:1180px){.ch-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.ch-board{grid-template-columns:minmax(0,1fr)}}
 .ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
 .ch-connection-map{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--space-5)}
 @media(max-width:760px){.ch-connection-map{grid-template-columns:minmax(0,1fr)}}
