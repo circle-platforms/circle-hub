@@ -45,9 +45,6 @@ const SHELL_CSS = `
 .ch-card-head+.ch-card-body .ch-figure-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
 .hub-column{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
-/* A task's result beside what still waits for someone (decision 151). */
-/* The parts of a toolbar row (the result chips, the filters) stand further apart than the library's 8px. */
-.ch-toolbar-row{gap:var(--space-3) var(--space-4)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
 .ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
 
