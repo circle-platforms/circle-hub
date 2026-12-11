@@ -19,9 +19,6 @@ import {currentAudience,spaceLayout} from './space-layout.ts';
 import {checkTable} from './grant-dialog.ts';
 import { warmUsers, type PageContext, type PageResult, neutralPage } from './context.ts';
 
-// A cell that names its column for the narrow layout, where the table becomes a list of rows and the header row is hidden.
-const labelled=(label:string,value:unknown):Html=>html`<span data-label="${label}">${value}</span>`;
-
 export function existingTeamLink(reference:string):Html{
  const ref=parseReference(reference);
  return ref.scheme==='tree'?link('/console/knowledge/space','已有公共空间条目',{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):html``;
@@ -53,10 +50,10 @@ export async function knowledgeDirectory(ctx:PageContext,nodes:NodesPage,version
    const source=shared?await cleared(shared.root)?clearedPersonalFolder():await mayReadShared(shared.space,shared.path)?link('/console/knowledge/space',uiLabelOf('knowledge_origin','personal_entry'),{space:shared.space,root:shared.root,path:shared.path,entry:shared.entry}):uiLabelOf('knowledge_origin','personal_entry'):view?uiLabelOf('knowledge_origin','team_import'):product?uiLabelOf('knowledge_origin','product_source'):'未记录';
    const location={space,path:node.path,root:version.root,entry:entry.entry,scope:ctx.url.searchParams.get('scope'),node_cursor:ctx.url.searchParams.get('node_cursor')};
    rowLinks.push(href('/console/knowledge/space',location));
-   rows.push([...(own?[entry.status==='verified'?html`<input type="checkbox" class="ch-table-checkbox" name="selected_entry" value="${entry.entry}" aria-label="选择条目">`:html`<input type="checkbox" class="ch-table-checkbox" disabled aria-label="无法选择条目" title="只有本人的已验证条目可以分享到公共空间">`]:[]),html`<span data-statement>${link('/console/knowledge/space',evidence(entry.statement),location)}</span>`,labelled('类型',uiLabelOf('entry_kind',entry.kind)),labelled('分享范围',audienceText),labelled('状态',entry.status?knowledgeState(entry.status):'未记录'),...(showCitations?[labelled('被引用',entry.cited_count==null?'暂无数据':number(entry.cited_count))]:[]),...(space==='team'?[labelled('提交人',view?await ctx.userName(view.body.by):'未记录'),labelled('来源',source),labelled('合并时间',view?timestamp(view.body.at):'未记录')]:[])]);
+   rows.push([...(own?[entry.status==='verified'?html`<input type="checkbox" class="ch-table-checkbox" name="selected_entry" value="${entry.entry}" aria-label="选择条目">`:html`<input type="checkbox" class="ch-table-checkbox" disabled aria-label="无法选择条目" title="只有本人的已验证条目可以分享到公共空间">`]:[]),html`<span data-statement>${link('/console/knowledge/space',evidence(entry.statement),location)}</span>`,uiLabelOf('entry_kind',entry.kind),audienceText,entry.status?knowledgeState(entry.status):'未记录',...(showCitations?[entry.cited_count==null?'暂无数据':number(entry.cited_count)]:[]),...(space==='team'?[view?await ctx.userName(view.body.by):'未记录',source,view?timestamp(view.body.at):'未记录']:[])]);
   }
   const selectedIndex=node.entries.findIndex(entry=>entry.entry===ctx.url.searchParams.get('entry'));
-  const listing=table(headers,rows,{title:`${folder} 中还没有知识`,text:own?'可以在此新建笔记；提供来源时需附逐字引文，没有来源的笔记记为待验证。':'此处显示当前账户可读的知识；没有条目不代表其他文件夹也为空。',...(own?{action:emptyAction('/console/knowledge/space','在此新建知识',{...location,edit:'1'})}:{})},'knowledge-entries',{selected:selectedIndex,hrefs:rowLinks});
+  const listing=table(headers,rows,{title:`${folder} 中还没有知识`,text:own?'可以在此新建笔记；提供来源时需附逐字引文，没有来源的笔记记为待验证。':'此处显示当前账户可读的知识；没有条目不代表其他文件夹也为空。',...(own?{action:emptyAction('/console/knowledge/space','在此新建知识',{...location,edit:'1'})}:{})},'knowledge-entries',{selected:selectedIndex,hrefs:rowLinks},{fill:true,fold:true,columns:[...(own?[{check:true}]:[]),{primary:true,min:'md'},{nowrap:true,label:'类型'},{nowrap:true},{nowrap:true},...(showCitations?[{nowrap:true}]:[]),...(space==='team'?[{nowrap:true},{nowrap:true},{nowrap:true}]:[])]});
   const selected=own?html`<form data-knowledge-selection method="get" action="/console/knowledge/share-batch"><input type="hidden" name="root" value="${version.root}"><input type="hidden" name="path" value="${node.path}"><div class="ch-bulkbar"><span data-bulk-count>已选条目</span>${submitButton('分享到公共空间…')}</div>${listing}</form>`:listing;
   blocks.push(html`${current?'':sectionHead(folder)}${node.children.length?table(['子文件夹'],node.children.map(child=>[link('/console/knowledge/space',child.name,{space,root:version.root,path:child.path})])):''}${selected}`);
  }

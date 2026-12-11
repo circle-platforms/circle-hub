@@ -181,7 +181,7 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
     content = loaded === null ? unreadable : box(null, table(
       ['要求项', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '必需', '检查项'],
       loaded.requirements.map((r) => [html`<b>${r.name}</b>`, r.description, r.layers.map((layer) => uiLabelOf('layer', layer)).join('、'), uiLabelOf('done_rule', r.done_rule), uiLabelOf('accepted_producer', r.accepted_producer), r.required ? '必需' : '可选', r.checks.length === 0 ? '未配置检查' : r.checks.map(id=>loaded?.checks.find(check=>check.id===id)?.title??'检查项').join('、')]),
-      '没有要求项', 'pack-requirements'), { flush: true });
+      '没有要求项', 'pack-requirements', undefined, { fill: true, columns: [{ nowrap: true }, { min: 'lg' }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { min: 'sm' }] }), { flush: true });
   } else if (tab === 'checks') {
     content = loaded === null ? unreadable : box(null, table(
       ['检查项', tooltip(axisUiLabel('check_tier'), '阻断项为错误时结果不可用；提示项仅作标记'), axisUiLabel('source_role'), '用于要求项'],

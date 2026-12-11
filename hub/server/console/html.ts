@@ -149,19 +149,38 @@ export function csrfField(csrf: string): Html {
 }
 
 /**
- * A table (the library's data table). A column holding a number is a number column; a text cell in it ("未知", "—") stays
- * text, since the library gives a cell its column's alignment unless the cell says otherwise.
+ * What a column needs beyond its head (the library's table): num, a column of measures written with their unit, right-aligned
+ * like numbers; nowrap, its cells on one line; min, the least width of a long text column (sm 192, md 224, lg 288 px);
+ * primary, the row's main words, whose plain link reads as text until pointed at; check, the selection column; label, the
+ * words a folding table writes before each value, for a head that is not plain text.
  */
-export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}): Html {
+export interface TableColumn { num?: boolean; nowrap?: boolean; min?: 'sm' | 'md' | 'lg'; primary?: boolean; check?: boolean; label?: string }
+/**
+ * columns: by position. fill: the table fills its region and long cells wrap (a list read row by row); without it each
+ * column is as wide as its text, a long cell wraps at about 40 characters and a wider table scrolls inside its region.
+ * fold: below 560px of region each row folds into a card. tight: a table of many columns pads less below 640px of region.
+ */
+export interface TableOptions { columns?: readonly (TableColumn | undefined)[]; fill?: boolean; fold?: boolean; tight?: boolean }
+
+/**
+ * A table (the library's data table). A column holding a number is a number column; a text cell in it ("未知", "—") stays
+ * text, since the library gives a cell its column's alignment unless the cell says otherwise. A column the caller marks
+ * num aligns every cell as a number.
+ */
+export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}, options: TableOptions = {}): Html {
   if (rows.length === 0) return emptyBlock(empty);
+  const own = (i: number): TableColumn | undefined => options.columns?.[i];
   return fromDesign(designTable({
     label: '表格',
     view: cls,
-    columns: headers.map((head, i) => ({ head: asChild(head), num: rows.some((row) => typeof row[i] === 'number') })),
+    width: options.fill ? undefined : 'content',
+    fold: options.fold,
+    tight: options.tight,
+    columns: headers.map((head, i) => ({ ...own(i), head: asChild(head), num: own(i)?.num ?? rows.some((row) => typeof row[i] === 'number') })),
     rows: rows.map((row, i) => ({
       selected: selection?.selected === i,
       href: selection?.hrefs?.[i],
-      cells: row.map((cell) => (typeof cell === 'number' ? { value: count(cell), num: true } : { value: asChild(cell), num: false })),
+      cells: row.map((cell, c) => (typeof cell === 'number' ? { value: count(cell), num: true } : { value: asChild(cell), num: own(c)?.num ? undefined : false })),
     })),
   }));
 }

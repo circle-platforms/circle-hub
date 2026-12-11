@@ -88,8 +88,6 @@ const SHELL_CSS = `
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
 .ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; }
-.ch-table { width: max-content; min-width: 100%; }
-.ch-table td { max-width: 32rem; overflow-wrap: anywhere; }
 /* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
 .ch-table tbody tr.is-selected:hover td { background: color-mix(in srgb, var(--area) 8%, transparent); }
 .ch-table th { background: var(--surface-1); }
@@ -143,38 +141,6 @@ const HEALTH_CSS = `
 [data-area-content] > [data-cards] { margin-top: var(--space-4); }
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
 .hub-tool { white-space: nowrap; }
-/* The knowledge folder list: the table fits its box (the statement wraps, the other columns keep their text on one line) instead of
-   scrolling inside it; on a narrow screen each entry is a block with its column names beside the values. */
-/* A pack's requirement table fills the page: its two long columns wrap, the short ones stay on one line. */
-/* The lists of tasks and of runs fit the pane: the name and the result wrap, who and when stay on one line. */
-.ch-table[data-view="tasks"], .ch-table[data-view="requests"] { width: 100%; }
-.ch-table[data-view="tasks"] td:nth-child(2), .ch-table[data-view="tasks"] td:nth-child(3) time { white-space: nowrap; }
-.ch-table[data-view="pack-requirements"] { width: 100%; }
-.ch-table[data-view="pack-requirements"] td:first-child, .ch-table[data-view="pack-requirements"] td:nth-child(n+3):nth-child(-n+6) { white-space: nowrap; }
-.ch-table[data-view="pack-requirements"] td:nth-child(2) { min-width: 18rem; }
-.ch-table[data-view="pack-requirements"] td:nth-child(7) { min-width: 12rem; }
-.ch-table[data-view="knowledge-entries"] { width: 100%; }
-.ch-table[data-view="knowledge-entries"] td { max-width: none; white-space: nowrap; }
-.ch-table[data-view="knowledge-entries"] td:has([data-statement]) { white-space: normal; min-width: 14rem; }
-/* The statement is the row's main content: neutral text, so it does not compete with the status and the other links in link
-   colour. It carries no line at rest (owner, 2026-11-12, issue 215: a line under every row of a long statement reads heavy);
-   hover and keyboard focus bring the link colour and the underline, and the focus ring stays. */
-.ch-table[data-view="knowledge-entries"] [data-statement] a { color: var(--text-primary); text-decoration: none; text-underline-offset: 3px; }
-.ch-table[data-view="knowledge-entries"] [data-statement] a:is(:hover, :focus-visible) { color: var(--text-link); text-decoration: underline; }
-@media (max-width: 760px) {
- .ch-table[data-view="knowledge-entries"] thead { display: none; }
- .ch-table[data-view="knowledge-entries"], .ch-table[data-view="knowledge-entries"] tbody, .ch-table[data-view="knowledge-entries"] tr, .ch-table[data-view="knowledge-entries"] td { display: block; }
- .ch-table[data-view="knowledge-entries"] tr { position: relative; padding: 10px 14px 10px 44px; box-shadow: inset 0 1px 0 var(--line-hairline); }
- .ch-table[data-view="knowledge-entries"] tr:first-child { box-shadow: none; }
- .ch-table[data-view="knowledge-entries"] td { padding: 2px 0; box-shadow: none; white-space: normal; min-width: 0; }
- .ch-table[data-view="knowledge-entries"] [data-label]::before { content: attr(data-label) "："; color: var(--text-tertiary); }
- .ch-table[data-view="knowledge-entries"] td:has(input[type="checkbox"]) { position: absolute; left: 14px; top: 10px; padding: 0; }
-}
-/* Number columns that hold text with a unit: table() only right-aligns real numbers. */
-:is(.ch-table[data-view="background"] :is(th, td):nth-child(n+2):not(:nth-child(4)):not(:nth-child(6)),
-    .ch-table[data-view="clients"] :is(th, td):nth-child(n+5),
-    .ch-table[data-view="releases"] :is(th, td):nth-child(3), .ch-table[data-view="releases"] :is(th, td):nth-child(4),
-    .ch-table[data-view="inflight"] :is(th, td):nth-child(2)) { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hub-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }
 .hub-event > summary { list-style: none; cursor: pointer; }
 .hub-event > summary::-webkit-details-marker { display: none; }
@@ -184,8 +150,6 @@ const HEALTH_CSS = `
 .hub-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
 @media (max-width: 1180px) { .hub-event-top { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
- .ch-table:is([data-view="background"], [data-view="clients"], [data-view="releases"], [data-view="inflight"]) :is(td, th) { padding-left: 8px; padding-right: 8px; }
- .ch-table:is([data-view="background"], [data-view="clients"], [data-view="releases"], [data-view="inflight"]) th { white-space: normal; vertical-align: bottom; }
  .ch-table[data-view="background"] .hub-tool code { display: none; }
  .hub-event-body { padding-left: var(--space-3); padding-right: 0; }
 }

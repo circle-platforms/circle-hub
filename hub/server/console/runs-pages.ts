@@ -130,7 +130,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   }));
   const list = works.length === 0
     ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
-    : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }), { flush: true });
+    : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }, { fill: true, columns: [undefined, { nowrap: true }] }), { flush: true });
   const facts = works.length === 0 ? '' : html`<p class="ch-meta" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在「全部运行」`}</p>`;
   // Before the first task there is nothing to switch between: the empty list stands alone.
   return { status: 200, body: page(chrome, pageLayout(html`${works.length === 0 ? '' : tabs}${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })) };
@@ -226,7 +226,7 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const empty = tasks.length === 0 && !filtering;
   const list = empty
     ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
-    : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
+    : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))},{fill:true,columns:[undefined,{nowrap:true}]})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
   const tabs = taskTabs('runs', pack);
   const content = empty ? html`<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`
     : html`${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${filters}${filter}</div></div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
