@@ -1,5 +1,6 @@
 // The shared Circle design library's console style sheet (circle-design, pinned in package.json), with composition rules for
 // the server-rendered console.
+import { FONT_CSS } from './fonts.ts';
 import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
@@ -289,4 +290,4 @@ const AUDIT_CSS = `
 }
 `;
 
-export const CSS = `${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
+export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;

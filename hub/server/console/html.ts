@@ -223,6 +223,7 @@ export const LIVE_TAG=`<script type="module" src="${CONSOLE_LIVE.path}" integrit
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "style-src 'self'",
+  "font-src 'self'",
   `script-src 'sha256-${THEME_SCRIPT_HASH}'`,
   "connect-src 'self'",
   "img-src 'self'",
