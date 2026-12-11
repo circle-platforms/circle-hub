@@ -13,7 +13,7 @@ import { readsText, systemReads } from './trial.ts';
 import { packSources } from './pack-sources.ts';
 import { loadReadinessReports, readinessUnknownNotice } from './environment-readiness.ts';
 import { box, button, card, chip, commandLink, commandModal, duration, when, type CommandDialog, type DotState, type Tone } from './ui.ts';
-import { checkbox, count, errorLine, segments, postForm, selectBox } from './components.ts';
+import { checkbox, count, errorLine, fieldGrid, segments, postForm, selectBox } from './components.ts';
 import { field } from './presentation.ts';
 import { byId, shownVersion, teamWorkflowTitles } from './packs.ts';
 import { componentEndpointPath } from '../component-path.ts';
@@ -92,7 +92,7 @@ export function unassignOccupancyFields(occupancy: HeldOccupancy[] | null): Html
   if (occupancy.length === 0) {
     return html`<p class="ch-meta" data-unassign-occupancy="none">当前没有读到该账户或团队成员在此测试环境上的预订。</p>`;
   }
-  return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后将在撤回分配时一并强制释放（本地释放不证明远端已停）。</p><div data-fields>${occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`测试环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true }))}</div></div>`;
+  return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后将在撤回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`测试环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
 }
 
 export type EnvironmentLastCheck = {

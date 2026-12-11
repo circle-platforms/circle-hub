@@ -8,7 +8,7 @@ import { BotModelProtocolSchema, type BotModelProtocol } from '../../../contract
 import type { ConsoleSession } from './session.ts';
 import type { ConsoleOptions } from './console-http.ts';
 import type { PageContext, PageResult } from './context.ts';
-import { errorLine, selectBox } from './components.ts';
+import { errorLine, fieldGrid, selectBox } from './components.ts';
 import { code, html, link, page } from './html.ts';
 import { ACTIONS, actionForm, resultPage, runBuiltSteps, type Form } from './manage.ts';
 import { field } from './presentation.ts';
@@ -91,10 +91,10 @@ export async function botModelStep(ctx: PageContext, options: ConsoleOptions, se
     if (id === null) return refusal(ctx, 429, '请求过多：等待选择的模型列表太多，请 10 分钟后再试。');
     const { models, detail } = parsed.data;
     const said = models.length > 0 ? `服务商列出了 ${models.length} 个模型。` : `服务商没有列出模型${detail ? `（${detail}）` : ''}。`;
-    const fields = html`<input type="hidden" name="choice" value="${id}"><div data-fields>
+    const fields = html`<input type="hidden" name="choice" value="${id}">${fieldGrid(html`
       ${models.length > 0 ? field('模型', selectBox(html`<select name="model">${models.map((model) => html`<option value="${model}">${model}</option>`)}</select>`)) : ''}
       ${field(models.length > 0 ? '列表里没有的模型' : '模型', html`<input name="model_manual" spellcheck="false"${models.length > 0 ? '' : html` required`}>`)}
-    </div>`;
+    `)}`;
     const body = card(null, html`<p>${said}服务地址 ${code(parsed.data.base_url)}。</p>${actionForm('bot-model-save', ctx.csrf ?? '', fields, '保存并测试', { primary: true })}`);
     return { status: 200, body: page(ctx.chrome('选择模型', { active: 'settings' }), html`${body}<p>${link(BACK, '返回')}</p>`) };
   }

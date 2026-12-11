@@ -21,7 +21,7 @@ import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
 import {evidence,panel as card,badge as chip,facts as kv,fold,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip,versionList,versionCompare} from './presentation.ts';
-import { emptyLine, errorLine, filterField, filterForm, notice, postForm, selectControl, submitButton, toolbar } from './components.ts';
+import { emptyLine, errorLine, fieldFold, fieldGrid, filterField, filterForm, notice, postForm, selectControl, submitButton, toolbar, wideField } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
 import {entryProvenance,entryClientName} from './client-provenance.ts';
@@ -33,7 +33,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, mul
     return postForm({
       action: `/console/knowledge/do/${action}`,
       csrf: ctx.csrf ?? '',
-      fields: html`<div data-fields>${fields}</div>`,
+      fields: fieldGrid(fields, { single: true }),
       multipart,
       personalEpoch: ctx.personalEpoch,
       extra: ' data-entry-editor',
@@ -43,7 +43,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, mul
   return postForm({
     action: `/console/knowledge/do/${action}`,
     csrf: ctx.csrf ?? '',
-    fields: html`<div data-fields>${fields}</div>`,
+    fields: fieldGrid(fields),
     submit: label,
     multipart,
     disabled,
@@ -83,18 +83,17 @@ async function editor(ctx: PageContext, space: string, path: string, draft?: Spa
   const title = draft ? (space === 'team' ? '修改公共空间条目' : '修改我的条目') : (space === 'team' ? '导入公共知识条目' : '新建条目');
   const hint = space === 'team' ? '仅管理员可导入；条目及来源原文对全体成员可读。可供公共空间读取的来源，或管理员本人的普通上传；本次导入记录上传声明。私人空间原文及私人凭据来源仍受原有共享限制。' : '没有来源的笔记记为待验证；提供来源时逐字核对引文与路径，验证不代表陈述内容已被判为事实。修改会创建新条目并取代旧条目。';
   const back='/console/knowledge/space?'+new URLSearchParams({...spaceLink(space,draft?.root,path),...(draft?{entry:draft.row.entry}:{}),scope:ctx.url.searchParams.get('scope')??(space==='team'?'team':'personal')});
-  const ground=(i:number)=>html`<div data-wide-field data-fields>${i===0?picker:''}${field(`来源引用 ${i+1}`,html`<input name="ground_${i}" value="${i===0&&picked?'':grounds[i]?.reference??''}"${space==='team'&&i===0&&choices.length===0?html` required`:''}>`,i===0?'原文、知识条目或记录的引用；从上面选了原文时可留空':undefined)}${field(`逐字引文 ${i+1}`,html`<textarea name="quotation_${i}" rows="2"${space==='team'&&i===0?html` required`:''}>${grounds[i]?.quotation??''}</textarea>`)}</div>`;
+  const ground=(i:number)=>wideField(fieldGrid(html`${i===0?picker:''}${field(`来源引用 ${i+1}`,html`<input name="ground_${i}" value="${i===0&&picked?'':grounds[i]?.reference??''}"${space==='team'&&i===0&&choices.length===0?html` required`:''}>`,i===0?'原文、知识条目或记录的引用；从上面选了原文时可留空':undefined)}${field(`逐字引文 ${i+1}`,html`<textarea name="quotation_${i}" rows="2"${space==='team'&&i===0?html` required`:''}>${grounds[i]?.quotation??''}</textarea>`)}`));
   return html`<section class="hub-stack" data-editor-foreground>${card({ title, hint }, form(ctx, 'entry', html `
 <input type="hidden" name="space" value="${space}">
 ${draft ? html `<input type="hidden" name="replaces" value="${draft.row.entry}"><input type="hidden" name="expected_version" value="${draft.root}">` : ''}
 ${field('陈述', html `<textarea name="statement" required maxlength="262144" rows="4">${content?.statement ?? ''}</textarea>`)}
 ${field('类型', selectControl('kind', ENTRY_KIND.map((kind) => ({ value: kind, label: uiLabelOf('entry_kind', kind), selected: kind === (content?.kind ?? 'observation') }))))}
 ${field('文件夹路径', html `<input name="path" value="${path}" required maxlength="2000">`)}
-<details data-editor-advanced data-wide-field${content&&(Object.keys(content.data).length||content.applicability)?html` open`:''}><summary>结构化数据与适用条件</summary><div data-fields>${field(DATA_FIELD.label, html `<textarea name="data" rows="2" placeholder="{}">${content ? JSON.stringify(content.data, null, 2) : ''}</textarea>`, DATA_FIELD.hint)}
-${field(APPLICABILITY_FIELD.label, html `<textarea name="applicability" rows="2" placeholder="留空表示未声明">${content?.applicability ? JSON.stringify(content.applicability, null, 2) : ''}</textarea>`, APPLICABILITY_FIELD.hint)}
-</div></details>
+${fieldFold('结构化数据与适用条件',fieldGrid(html`${field(DATA_FIELD.label, html `<textarea name="data" rows="2" placeholder="{}">${content ? JSON.stringify(content.data, null, 2) : ''}</textarea>`, DATA_FIELD.hint)}
+${field(APPLICABILITY_FIELD.label, html `<textarea name="applicability" rows="2" placeholder="留空表示未声明">${content?.applicability ? JSON.stringify(content.applicability, null, 2) : ''}</textarea>`, APPLICABILITY_FIELD.hint)}`),{open:!!content&&(Object.keys(content.data).length>0||!!content.applicability),attrs:{'data-editor-advanced':true}})}
 ${ground(0)}
-<details data-editor-sources data-wide-field${grounds.length>1?html` open`:''}><summary>更多来源与逐字引文</summary><div data-fields>${Array.from({length:Math.min(100,Math.max(3,grounds.length+1))-1},(_,i)=>ground(i+1))}</div></details>
+${fieldFold('更多来源与逐字引文',fieldGrid(Array.from({length:Math.min(100,Math.max(3,grounds.length+1))-1},(_,i)=>ground(i+1))),{open:grounds.length>1,attrs:{'data-editor-sources':true}})}
 ${draft ? field('修改原因', html `<input name="reason" maxlength="1000" value="修订知识条目" required>`) : html`<input type="hidden" name="reason" value="${space === 'team' ? '公共知识导入' : '我的条目写入'}">`}
 `, draft ? '保存修改' : space === 'team' ? '导入条目' : '保存条目',false,false,back))}</section>`;
 }

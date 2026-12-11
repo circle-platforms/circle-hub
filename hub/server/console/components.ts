@@ -9,6 +9,7 @@ import { toolbarClass, toolbarField, toolbarFilters, TOOLBAR_PARTS } from 'circl
 import { banner as designBanner } from 'circle-design/components/banner';
 import { emptyState } from 'circle-design/components/empty-state';
 import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
+import { formFold, formGrid, formWide } from 'circle-design/components/form';
 import { h, icon as designIcon } from 'circle-design/markup';
 import { ChevronLeft, ChevronRight, CircleAlert, type Icon } from 'circle-design/icons';
 import { count } from './numbers.ts';
@@ -175,15 +176,35 @@ export function selectControl(
 }
 
 /**
+ * The fields of a form (the library's form grid): two to a row where two columns of 240px fit, one to a row otherwise.
+ * single: one to a row whatever the width (an editor read from top to bottom, a dialog). attrs: the page's own.
+ */
+export function fieldGrid(fields: unknown, options: { single?: boolean; attrs?: Readonly<Record<string, string | true>> } = {}): Html {
+  return fromDesign(formGrid({ children: asChild(fields), single: options.single, attrs: options.attrs }));
+}
+
+/** A field, or anything else, across the whole row of the form grid (the library's formWide()). */
+export const wideField = (child: unknown): Html => fromDesign(formWide(asChild(child)));
+
+/**
+ * A part of a form most people skip, folded away (the library's form fold): the arrow and the title, its fields under it
+ * once open, without script. open: from the start, when a field in it holds a value.
+ */
+export function fieldFold(title: string, fields: unknown, options: { open?: boolean; attrs?: Readonly<Record<string, string | true>> } = {}): Html {
+  return fromDesign(formFold({ title, open: options.open, attrs: options.attrs, children: asChild(fields) }));
+}
+
+/**
  * A checkbox row (the library's checkbox): the box with the marks drawn over it, then the words; the whole row is the
- * label. wide: the row spans the form's two columns. A hint under the words says what goes with it.
+ * label. wide: the row spans the form grid's two columns. A hint under the words says what goes with it.
  */
 export function checkbox(input: { name: string; value: string; label: unknown; hint?: unknown; checked?: boolean; required?: boolean; form?: string; wide?: boolean }): Html {
-  return fromDesign(h('label', { class: checkClass(), 'data-wide-field': input.wide || undefined },
+  const row = h('label', { class: checkClass() },
     h('span', { class: CHECK_PARTS.box },
       h('input', { type: 'checkbox', name: input.name, value: input.value, checked: input.checked || undefined, required: input.required || undefined, form: input.form }),
       h('svg', { viewBox: CHECK_MARKS.viewBox, 'aria-hidden': 'true' }, h('path', { class: CHECK_PARTS.tick, d: CHECK_MARKS.tick }), h('path', { class: CHECK_PARTS.dash, d: CHECK_MARKS.dash }))),
-    h('span', { class: CHECK_PARTS.text }, asChild(input.label), input.hint === undefined ? null : h('span', { class: CHECK_PARTS.hint }, asChild(input.hint)))));
+    h('span', { class: CHECK_PARTS.text }, asChild(input.label), input.hint === undefined ? null : h('span', { class: CHECK_PARTS.hint }, asChild(input.hint))));
+  return fromDesign(input.wide ? formWide(row) : row);
 }
 
 /** A radio row (the library's radio): the circle, then the words; the whole row is the label. */

@@ -3,7 +3,7 @@ import {Sha256} from '../../../contracts/src/common.ts';
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {html,href,link,code,table,page,pageLayout,type Html} from './html.ts';
 import {actionLink,badge,dialog,evidence,facts,panel,technical,tooltip,field} from './presentation.ts';
-import { count, csrfField, postForm, selectControl, submitButton } from './components.ts';
+import { count, csrfField, fieldGrid, postForm, selectControl, submitButton } from './components.ts';
 import { rowList } from './ui.ts';
 import {attributionBadge,knowledgeSearchScopeLabel,sourceTypeLabel} from './knowledge-display.ts';
 import {selectedScope,spaceLayout,knowledgeContext,knowledgeTabs} from './space-layout.ts';
@@ -25,7 +25,7 @@ function sourceForm(ctx: PageContext, action: string, fields: Html, label: strin
   });
 }
 function sourceDialog(ctx:PageContext,id:string,title:string,consequence:string,action:string,fields:Html,label:string,multipart=false){
- return dialog(id,title,html`<p>${consequence}</p>${csrfField(ctx.csrf??'')}<div data-fields>${fields}</div>`,submitButton(label),{action:'/console/knowledge/do/'+action,multipart});
+ return dialog(id,title,html`<p>${consequence}</p>${csrfField(ctx.csrf??'')}${fieldGrid(fields)}`,submitButton(label),{action:'/console/knowledge/do/'+action,multipart});
 }
 async function folderField(ctx:PageContext,space:string,selected='/'){
  const current=await ctx.deps.knowledge.spaces!.current(space),paths=(current?.body.directories??['/']).filter(path=>space!=='team'||!withinSpacePath(path,PRODUCTS_PATH));

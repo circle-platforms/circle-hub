@@ -67,8 +67,8 @@ describe('a source is chosen by the name of an original, and an empty list names
     assert.match(picker, new RegExp(`<option value="">不从原文中选</option><option value="src:${source.body.sha256}">合成说明\\.txt</option>`));
     assert.ok(editor.body.indexOf('name="statement"') < editor.body.indexOf('name="source_pick_0"'));
     assert.ok(editor.body.indexOf('name="source_pick_0"') < editor.body.indexOf('name="ground_0"'));
-    assert.match(editor.body, /<details data-editor-advanced data-wide-field><summary>结构化数据与适用条件<\/summary>/);
-    assert.match(editor.body, /<details data-editor-sources data-wide-field><summary>更多来源与逐字引文<\/summary>/);
+    assert.match(editor.body, /<details class="ch-form-fold" data-editor-advanced><summary>.*?<span class="ch-form-fold-title">结构化数据与适用条件<\/span><\/summary>/);
+    assert.match(editor.body, /<details class="ch-form-fold" data-editor-sources><summary>.*?<span class="ch-form-fold-title">更多来源与逐字引文<\/span><\/summary>/);
     const fields = { csrf: csrf(editor.body), space: owner.user.id, path: '/来源', kind: 'observation', statement: '合成条目：来源按名字选', data: '', applicability: '', reason: '我的条目写入', source_pick_0: `src:${source.body.sha256}`, ground_0: '', quotation_0: quoted };
     const saved = await member.post('/console/knowledge/do/entry', fields);
     assert.ok(saved.status === 303 || saved.status === 200, `${saved.status} ${saved.body.slice(0, 300)}`);

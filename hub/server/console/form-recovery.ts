@@ -5,7 +5,7 @@ import {PROTOCOL_CODES} from '../../../contracts/generated/protocol.ts';
 import {KnowledgeError} from '../../knowledge/api.ts';
 import {newId,scanForCredentials} from '../../records/api.ts';
 import {html,link,page,type Html} from './html.ts';
-import { errorLine, postForm, selectControl } from './components.ts';
+import { errorLine, fieldGrid, postForm, selectControl } from './components.ts';
 import {capacityError} from './capacity.ts';
 import {field} from './presentation.ts';
 import type { PageContext, PageResult } from './context.ts';
@@ -57,6 +57,6 @@ export function recoverEditor(ctx:PageContext,action:string,values:Values,error:
  const cleanMessage=(text:string,fallback:string)=>{const scan=scanForCredentials(Buffer.from(text));return scan.inspected&&!scan.truncated&&!scan.findings.length?text:fallback;};
  const message=error instanceof KnowledgeError?cleanMessage(error.message,code?PROTOCOL_CODES[code].when:'条目或表单格式不正确'):invalid.size?`${[...invalid].map(name=>FIELD_NAME[name]??name).join('、')}的格式不正确`:'条目或表单格式不正确',fix=error instanceof KnowledgeError?cleanMessage(error.fix??'',code?PROTOCOL_CODES[code].fix:'请核对输入。'):invalid.size?'请按下面标出的字段旁的说明修改后重新保存。':'请核对必填字段后重新保存。';
  const back=memory?'/console/knowledge?view=memory&scope='+space:'/console/knowledge/space?'+new URLSearchParams({space});
- const form=postForm({action:`/console/knowledge/do/${action}`,csrf:ctx.csrf??'',fields:html`${tokens}<div data-fields>${fields}</div>`,submit:memory?'保存记忆':'保存条目',extra:' aria-describedby="editor-error"'});
+ const form=postForm({action:`/console/knowledge/do/${action}`,csrf:ctx.csrf??'',fields:html`${tokens}${fieldGrid(fields)}`,submit:memory?'保存记忆':'保存条目',extra:' aria-describedby="editor-error"'});
  return {status:400,body:page(ctx.chrome(memory?'记忆未保存':'条目未保存',{active:'knowledge'}),html`<section class="hub-stack"><div role="alert" id="editor-error" tabindex="-1">${errorLine(code?html`${code}：${message}`:message)}${capacityError(error)??''}<p>${fix}</p><p>本次保存已被拒绝；请修正输入。原版本条件保留，版本冲突时请先查看当前版本。</p>${omitted.length?html`<p>部分字段未回填：含疑似凭据或无法安全检查，请移除敏感内容后重新填写。</p>`:''}</div>${form}<p>${link(back,'查看当前内容')}</p></section>`)};
 }

@@ -15,7 +15,7 @@ import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import type { PackStaging } from './staging.ts';
 import { forgetTrialMessage, trialCard, type ForgetOutcome, type TrialOutcome, type VerifyOutcome } from './trial.ts';
 import { card, chip, stepper as steps, when } from './ui.ts';
-import { errorLine, segments, selectControl, submitButton } from './components.ts';
+import { errorLine, fieldGrid, segments, selectControl, submitButton, wideField } from './components.ts';
 import { commandFields } from './command-form.ts';
 import { adminDoPath, knowledgeSpacePath, operationsPackPath, operationsPath } from './routes.ts';
 import { RESOURCE_AUDIENCE, RESOURCE_AUDIENCE_OPTIONS, SYSTEM_ADD_AUDIENCE_HINT } from './team-actions.ts';
@@ -26,15 +26,15 @@ type Operation = (typeof OPERATIONS)[number];
 
 export const isOperation = (value: string): value is Operation => (OPERATIONS as readonly string[]).includes(value);
 
-const field=(label:string,control:Html,options:{hint?:string;full?:boolean}={}):Html=>html`<div${options.full?html` data-wide-field`:''}>${sharedField(label,control,options.hint)}</div>`;
+const field=(label:string,control:Html,options:{hint?:string;full?:boolean}={}):Html=>options.full?wideField(sharedField(label,control,options.hint)):sharedField(label,control,options.hint);
 
 function memberPage(ctx: PageContext): Html {
-  const form = actionForm('member-add', ctx.csrf ?? '', html`<div data-fields>
+  const form = actionForm('member-add', ctx.csrf ?? '', fieldGrid(html`
 ${field('用户名', html`<input name="name" required autocomplete="off" maxlength="200">`, { hint: '在控制台、记录与客户端中显示' })}
 ${field('角色', selectControl('role', PERMISSION_ROLE.map((value) => ({ value, label: uiLabelOf('permission_role', value) }))), { hint: '管理员可管理团队、接入和发布，并查看其有权访问的管理与审计记录。私人内容仍按分享权限控制。' })}
 ${field('连接方式', selectControl('connect', [{ value: 'password', label: '用户名和密码（MCP 标准连接确认）', selected: true }, { value: 'token', label: '访问令牌' }]), { hint: '客户端不支持 MCP 标准连接确认时选访问令牌' })}
 ${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一成员的多个客户端，可留空' })}
-</div>`, '添加成员', { primary: true });
+`), '添加成员', { primary: true });
   return html`${steps(['填写成员', '生成初始密码', '成员确认连接', '等待连接中'], 0)}
 <section class="hub-stack" data-columns="2">
 ${card({ title: '成员信息',hint:'创建成员时生成初始密码，选访问令牌时同时签发令牌；初始密码与令牌只在结果页显示一次，首次登录必须修改密码。' }, html`${form}`)}
@@ -62,7 +62,7 @@ async function systemPage(ctx: PageContext, prefill?: Form, aside?: Html, canFor
   const teamSelect = teams.length === 0
     ? selectControl('team', [{ value: '', label: '尚无团队' }], undefined, { disabled: true })
     : selectControl('team', teams.map((row) => ({ value: row.id, label: row.name, selected: row.id === teamId })), { value: '', label: '选择团队' });
-  const form = actionForm('system-add', ctx.csrf ?? '', html`<div data-fields>
+  const form = actionForm('system-add', ctx.csrf ?? '', fieldGrid(html`
 ${field(uiLabelOf('pack_kind', 'system'), systems.length === 0 ? selectControl('system_pack', [{ value: '', label: '尚无业务系统接入' }], undefined, { required: true, disabled: true }) : selectControl('system_pack', systems.map((id) => ({ value: id, label: id, selected: id === chosen })), undefined, { required: true }), { hint: '业务系统接入声明访问方式与只读接口' })}
 ${field('名称', html`<input name="name" required maxlength="200" value="${prefilled(prefill, 'name')}">`)}
 ${field('环境', selectControl('environment', ENVIRONMENT.map((value) => ({ value, label: uiLabelOf('environment', value), selected: value === prefilled(prefill, 'environment') })), undefined, { required: true }))}
@@ -73,9 +73,9 @@ ${field('访问地址', html`<textarea name="origins" rows="3" required placehol
 ${field('设置', html`<textarea name="settings" rows="2" placeholder="tenant=demo">${prefilled(prefill, 'settings')}</textarea>`, { hint: '每行 键=值，可留空', full: true })}
 ${field('凭据项', html`<textarea name="credentials" rows="2" placeholder="token=DEMO_TOKEN">${prefilled(prefill, 'credentials')}</textarea>`, { hint: '每行 凭据项=凭据名称；需要登录或凭据时须在下面填写内容，或预先在密钥库设置同名密钥，接入前当场验证', full: true })}
 ${secretRows}
-<div data-wide-field>${submitButton('尝试连接', { secondary: true, formaction: adminDoPath('system-test'), formnovalidate: true, title: '只尝试读取接口并记录结果，不保存配置与凭据内容' })} </div>
-${canForget ? html`<div data-wide-field>${submitButton('清除这组凭据的失败记录', { secondary: true, formaction: adminDoPath('system-test-forget'), formnovalidate: true, title: '确认业务系统账户已解锁后，重新填写同一组凭据再清除，不会发送登录或自动重试。' })}</div>` : ''}
-</div>`, '接入', { primary: true });
+${wideField(submitButton('尝试连接', { secondary: true, formaction: adminDoPath('system-test'), formnovalidate: true, title: '只尝试读取接口并记录结果，不保存配置与凭据内容' }))}
+${canForget ? wideField(submitButton('清除这组凭据的失败记录', { secondary: true, formaction: adminDoPath('system-test-forget'), formnovalidate: true, title: '确认业务系统账户已解锁后，重新填写同一组凭据再清除，不会发送登录或自动重试。' })) : ''}
+`), '接入', { primary: true });
   const trialStep = aside === undefined ? 1 : 2;
   return html`${steps(['选择业务系统接入', '访问地址与凭据', '当场验证', '完成'], trialStep)}
 <section class="hub-stack" data-columns="2">
@@ -124,7 +124,7 @@ export async function systemForgetPage(ctx: PageContext, form: Form, outcome: Fo
 
 function packPage(ctx: PageContext, staging: PackStaging): Html {
   const kind=publishingKind(ctx), label=uiLabelOf('pack_kind',kind);
-  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label}或组合包 zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '单个包文件夹压缩成的 zip，或在同一个 zip 内带齐工作流与所依赖的技能/系统/前置工作流包（各自含 pack.json）', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
+  const form = actionForm('pack-stage', ctx.csrf ?? '', fieldGrid(field(`${label}或组合包 zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '单个包文件夹压缩成的 zip，或在同一个 zip 内带齐工作流与所依赖的技能/系统/前置工作流包（各自含 pack.json）', full: true })), '上传并校验', { multipart: true, primary: true, kind });
   const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&((stage.kind??'workflow')===kind||(stage.bundle?.some(item=>item.kind===kind)??false)));
   const waiting = staged.length === 0 ? '' : html`<div>${card({ title: `暂存的${label}`, tail: chip('等待发布中', 'judgment'), hint: '仅暂存人可见，30 分钟内有效' }, html`<div class="hub-stack">${staged.map((stage) => html`<div><p>${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}${stage.bundle ? html` <span class="ch-meta">（组合包 ${stage.bundle.length} 个包）</span>` : ''} <span class="ch-meta">暂存至 ${when(new Date(stage.expires).toISOString())}</span></p>${stage.bundle ? bundleSummaryList(stage.bundle) : ''}${stageForms(stage, ctx.csrf ?? '')}</div>`)}</div>`)}</div>`;
   const kinds = ([['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ...(ctx.admin ? [['system', '接入业务系统'], ['product', '提供产品知识来源']] as const : [])] as const);

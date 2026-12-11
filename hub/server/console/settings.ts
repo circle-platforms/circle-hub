@@ -16,7 +16,7 @@ import { code, href, html, link, liveModule, page, pageLayout, pre, table, theme
 import { circleEntry, componentEntriesNote, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { registeredActionForm } from './command-form.ts';
 import { actionForm } from './manage.ts';
-import { checkbox, emptyLine, errorLine, segments, selectBox } from './components.ts';
+import { checkbox, emptyLine, errorLine, fieldGrid, segments, selectBox, wideField } from './components.ts';
 import { resetRebuildSection } from './reset.ts';
 import { box, button, card, chip, commandLink, commandModal, duration, kv, sectionHead, when, type CommandDialog } from './ui.ts';
 
@@ -305,22 +305,22 @@ async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Pr
 /** The form typed by hand: only when the bot host gives no list of services (decision 231). The name is the model's. */
 function botModelForm(profile: BotProfile | null, csrf: string): Html {
   const id = 'bot';
-  const fields = html`<div data-fields>
+  const fields = fieldGrid(html`
     ${field('接口协议', selectBox(html`<select id="${id}-protocol" name="protocol">${BOT_MODEL_PROTOCOL.map((p) => html`<option value="${p}"${profile?.protocol === p ? html` selected` : ''}>${uiLabelOf('bot_model_protocol', p)}</option>`)}</select>`))}
     ${field('服务地址', html`<input id="${id}-endpoint" name="endpoint" type="url" required spellcheck="false" value="${profile?.endpoint ?? ''}">`, '服务商文档里的 Base URL，以 https:// 开头。')}
     ${field('模型', html`<input id="${id}-model" name="model" required spellcheck="false" value="${profile?.model ?? ''}">`)}
     ${field('密钥', html`<input id="${id}-key" name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
-  </div>`;
+  `);
   return actionForm('bot-set', csrf, fields, '保存', { primary: true });
 }
 
 /** The first step of the model form, as Circle's login asks it (decision 231): a service from the host's list and a key. */
 function botProviderForm(providers: readonly ModelProvider[], csrf: string): Html {
-  const fields = html`<div data-fields>
+  const fields = fieldGrid(html`
     ${field('服务商', selectBox(html`<select name="provider" required><option value="">请选择</option>${providers.map((p) => html`<option value="${p.id}">${p.id === 'custom' ? '自定义' : p.name}</option>`)}</select>`))}
     ${field('服务地址（选「自定义」时填写）', html`<input name="base_url" type="url" spellcheck="false">`)}
     ${field('密钥', html`<input name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
-  </div>`;
+  `);
   return actionForm('bot-models', csrf, fields, '列出模型', { primary: true });
 }
 
@@ -410,14 +410,14 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   const scopeForm = actionForm(
     'bot-scope',
     csrf,
-    html`<div data-fields>${field('启用范围', selectBox(html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部成员默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的成员可用</option></select>`))}</div>`,
+    fieldGrid(field('启用范围', selectBox(html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部成员默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的成员可用</option></select>`))),
     '更新范围',
     { primary: false },
   );
   const limitForm = actionForm(
     'bot-limit',
     csrf,
-    html`<div data-fields>${field('并发任务上限', html`<input name="limit" type="number" min="1" max="64" required value="${String(limit)}">`, '同时在 Bot 宿主运行的最大任务数（1 至 64）。')}</div>`,
+    fieldGrid(field('并发任务上限', html`<input name="limit" type="number" min="1" max="64" required value="${String(limit)}">`, '同时在 Bot 宿主运行的最大任务数（1 至 64）。')),
     '保存并发上限',
     { primary: false },
   );
@@ -431,23 +431,23 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     { flush: memberRows.length > 0 },
   );
 
-  const applicationForm = actionForm('bot-identity', csrf, html`<div data-fields>
+  const applicationForm = actionForm('bot-identity', csrf, fieldGrid(html`
     ${field('租户标识', html`<input name="tenant" id="bot-tenant" required value="${identity?.tenant ?? ''}">`, '填写外部身份平台中的组织或企业租户标识。')}
     ${field('登录应用标识', html`<input name="application" id="bot-app" required value="${identity?.application ?? ''}">`, '填写外部扫码登录应用的应用标识。')}
     ${field('登录应用密钥', html`<input name="value" id="bot-app-secret" type="password" autocomplete="new-password" required>`, '从外部应用管理后台获取密钥；保存时加密写入密钥库，不回显旧密钥。')}
     ${checkbox({ name: 'adminLogin', value: '1', checked: identity?.adminLogin, label: '允许管理员账号用扫码登录控制台', wide: true })}
-    <p class="ch-meta" data-wide-field>默认不允许：管理员账号用账号和密码登录，绑定的外部身份只用于企业微信机器人。勾选并保存后，绑定了外部身份的管理员也可以用扫码登录。</p>
-  </div>`, '保存登录应用', { primary: true });
+    ${wideField(html`<p class="ch-meta">默认不允许：管理员账号用账号和密码登录，绑定的外部身份只用于企业微信机器人。勾选并保存后，绑定了外部身份的管理员也可以用扫码登录。</p>`)}
+  `), '保存登录应用', { primary: true });
   const identityCard = box({
     title: '扫码登录应用',
     hint: '配置外部扫码登录应用参数与回调地址；成员绑定后可用于控制台扫码登录，企业微信机器人也据此认人。',
     tail: chip(identity ? '已配置' : '未配置', identity ? 'pass' : 'unchecked'),
   }, html`<p class="ch-meta">请在外部应用管理后台将回调地址设为 ${code(originOf(ctx) + '/console/identity/callback')}，再填入租户标识、登录应用标识与密钥。</p>${applicationForm}`);
 
-  const channelForm = actionForm('bot-channel', csrf, html`<div data-fields>
+  const channelForm = actionForm('bot-channel', csrf, fieldGrid(html`
     ${field('机器人标识（Bot ID）', html`<input name="bot" id="channel-id" required value="${channel?.bot ?? ''}">`, '企业微信智能机器人详情页上的 Bot ID。')}
     ${field('机器人密钥（Secret）', html`<input name="value" id="channel-secret" type="password" autocomplete="new-password" required>`, '企业微信智能机器人详情页上的 Secret；保存时加密写入密钥库，不回显旧密钥。')}
-  </div>`, '保存', { primary: true });
+  `), '保存', { primary: true });
   // What the adapter says of its connection, asked while the page is drawn (decision 230): the stored flag alone said nothing
   // of whether the Bot ID and the Secret were right.
   const live = channel?.enabled ? await channelStatus(ctx.deps.config.dataDir) : null;

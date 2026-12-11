@@ -6,7 +6,7 @@ import {
   type DynamicChoices,
 } from '../command-parameters.ts';
 import { UsageError } from '../errors.ts';
-import { checkbox, postForm, selectControl, type SelectOption } from './components.ts';
+import { checkbox, fieldGrid, postForm, selectControl, type SelectOption } from './components.ts';
 import { html, type Html } from './html.ts';
 import { field } from './presentation.ts';
 
@@ -110,7 +110,7 @@ export function commandFields(
       parts.push(field('密钥内容', html`<input type="password" name="value" autocomplete="off">`, stdin.description));
     }
   }
-  return html`<div data-fields data-command="${id}">${parts}</div>`;
+  return fieldGrid(parts, { attrs: { 'data-command': id } });
 }
 
 export function registeredActionForm(

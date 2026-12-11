@@ -37,8 +37,6 @@ const SHELL_CSS = `
 .ch-figure-plot.is-loading :is(.ch-bars.is-dim .ch-bars-col,.ch-figure-svg.is-dim .ch-figure-span):not(.is-hot){opacity:1}
 .ch-field-error{display:block}
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
-[data-editor-foreground] form>[data-fields]{grid-template-columns:minmax(0,1fr)}
-[data-editor-foreground] details>div{padding-block:var(--space-3)}
 /* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
 [data-editor-foreground]{--form-ground:var(--surface-0)}
 [data-editor-foreground] textarea[name="statement"]{min-height:100px}
@@ -95,8 +93,6 @@ const SHELL_CSS = `
 [data-area-content] :is(.ch-section, .hub-stack) { margin: 0; }
 [data-area-content] > :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-6); }
 [data-area-content] pre { max-width: 100%; box-sizing: border-box; overflow: auto; }
-[data-area-content] [data-fields] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
-[data-area-content] [data-wide-field] { grid-column: 1 / -1; }
 [data-area-content] .ch-input input, [data-area-content] .ch-input select, [data-area-content] .ch-input textarea { width: 100%; }
 [data-area-content] .ch-dialog-body { min-width: 0; }
 [data-knowledge-selection] { min-width: 0; }
@@ -105,8 +101,6 @@ const SHELL_CSS = `
 [data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
-.ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
-.ch-dialog [data-fields] { display: grid; gap: var(--space-3); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-app-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
@@ -127,7 +121,6 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
 [data-sign-in] footer { justify-content: flex-end; margin-top: var(--space-2); }
 [data-sign-in] .ch-field-error, [data-sign-in] .ch-error-title { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
- [data-area-content] [data-fields] { grid-template-columns: minmax(0, 1fr); }
  [data-sign-in] { padding: var(--space-5); }
 }
 `;
