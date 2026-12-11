@@ -1,4 +1,4 @@
-import {tooltip,technicalCode,technical,sourceBlock} from './presentation.ts';
+import {tooltip,technicalCode,technical,sourceBlock,sourceList} from './presentation.ts';
 import { DELIVERY_DISPOSITION, LAYER, RUN_PHASE, axisUiLabel, isItemHandling, isRunPhase, uiLabelOf, type DeliveryDisposition, type RunPhase, type ValidityStatus } from '../../../contracts/generated/vocabulary.ts';
 import { acceptedProducerHead, doneRuleHead } from './pack-display.ts';
 import type { Claim } from '../../../contracts/src/claim.ts';
@@ -466,7 +466,7 @@ ${section('核对', html`${paging}${submissions}`)}
 ${section('调用日志',html`${callTable(calls.items, ctx.admin, await names(ctx, calls.items))}<p>分页：本页 ${calls.items.length} 条${typeof calls.next==='string'?html`；${link(base,'下一页',{tab:'process',call_cursor:calls.next})}`:''}</p>`)}`;
   } else if (tab === 'sources') {
     const sourcePanels=[];for(const source of run.sources)sourcePanels.push(await sourceBlock(ctx,source.reference));
-    body = html`${box({title:'来源',meta:`${run.sources.length} 个`},sourcePanels.length?html`<div class="ch-stack">${sourcePanels}</div>`:html`<p class="ch-meta">没有来源。</p>`)}
+    body = html`${box({title:'来源',meta:`${run.sources.length} 个`},sourcePanels.length?sourceList(sourcePanels):html`<p class="ch-meta">没有来源。</p>`)}
 ${section('版本来源', basis)}`;
   } else {
     const items = table(

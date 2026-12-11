@@ -170,8 +170,9 @@ export function nameTables<T>(part: T, name: string): T | Html {
   return new Html(designNameTables(part.text, name.trim(), '表格'), part.layout);
 }
 
-export function definitions(pairs: readonly (readonly [string | Html, unknown])[]): Html {
-  return fromDesign(descriptionList({ pairs: pairs.map(([term, value]) => [asChild(term), asChild(value)] as const) }));
+/** wide: the name column as wide as the longest name, so no name breaks onto a second line. */
+export function definitions(pairs: readonly (readonly [string | Html, unknown])[], options: { wide?: boolean } = {}): Html {
+  return fromDesign(descriptionList({ pairs: pairs.map(([term, value]) => [asChild(term), asChild(value)] as const), wide: options.wide }));
 }
 
 /** A titled part of a page (the library's section); the hint shows on hover over the title, the count right after it. */

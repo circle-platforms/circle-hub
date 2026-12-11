@@ -1,9 +1,11 @@
 import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts';
 // Shared component compositions for knowledge and workflow pages. No business decisions or writes.
-import { html, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
+import { html, href, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
 import { badge as designBadge } from 'circle-design/components/badge';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
+import { source as designSource, sources as designSources } from 'circle-design/components/source-block';
+import { feed as designFeed } from 'circle-design/components/activity-feed';
 import { descriptionList } from 'circle-design/components/description-list';
 import { field as designField } from 'circle-design/components/text-field';
 import { tip } from 'circle-design/components/tooltip';
@@ -76,31 +78,41 @@ export function commandModal(dialog:CommandDialog):Html{
   return fromDesign(fragmentDialog({ id: dialog.id, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
 }
 
-/** Resolve only through the existing read boundary; missing and forbidden names remain indistinguishable. */
+/**
+ * One source (the library's source block). Resolve only through the existing read boundary; missing and forbidden names
+ * remain indistinguishable. The source's name and the quotation are data, not interface copy (data-evidence).
+ */
 export async function sourceBlock(ctx: PageContext, reference: string, quotation?: string, capture?:string,location?:{root:string;path:string;entry:string;ground:number}): Promise<Html> {
-  let title = '来源', action: Html | undefined,state:Html|undefined;
+  let name = '来源', at: string | undefined, open: { href: string; label: string } | undefined, state: Html | undefined;
+  const quote = quotation ? asChild(evidence(quotation)) : undefined;
   try {
     const ref = parseReference(reference);
-    if (ref.scheme === 'tree' && await personalOriginCleared(ctx, ref.root)) {
-      return html`<div class="ch-source"><div class="ch-source-head"><span>${clearedPersonalFolder()}</span></div>${quotation ? html`<p class="ch-quote" data-evidence>${quotation}</p>` : ''}</div>`;
-    }
+    if (ref.scheme === 'tree' && await personalOriginCleared(ctx, ref.root)) return fromDesign(designSource({ wrap: true, file: asChild(clearedPersonalFolder()), quote }));
     if (ref.scheme === 'src') {
       const source = await ctx.deps.knowledge.spaces?.source(ctx.principal, ref.sha256,undefined,'model',capture);
       if (source) {
-        title = source.artifact.body.name || '原文';
+        name = source.artifact.body.name || '原文';
         const view=location?await ctx.deps.knowledge.spaces!.original(ctx.principal,{sha256:ref.sha256,artifact:source.artifact.digest,...location}):null;
-        if(view?.status==='resolved'&&view.selected)title+=' · '+(view.parsed?'片段内第':'第')+' '+view.selected.line+' 行';
+        if(view?.status==='resolved'&&view.selected)at=(view.parsed?'片段内第':'第')+' '+view.selected.line+' 行';
         if(view?.status&&view.status!=='resolved')state=badge(uiLabelOf('source_location_status',view.status),view.status==='ambiguous'?'incomplete':'plain');
         const params=new URLSearchParams(Object.entries({sha256:ref.sha256,artifact:source.artifact.digest,...location}).map(([key,value])=>[key,String(value)]));
-        // Several sources on a page carry this link: to a screen reader each says which original it opens.
-        action = link(knowledgeSourcePath()+'?'+params+(view?.status==='resolved'?'#quoted-text':''),html`${view?.status==='ambiguous'?'选择位置':'打开原文'}<span class="ch-visually-hidden">：${title}</span>`);
+        open = { href: knowledgeSourcePath()+'?'+params+(view?.status==='resolved'?'#quoted-text':''), label: view?.status==='ambiguous'?'选择位置':'打开原文' };
       }
     } else if (ref.scheme === 'tree' && ref.entry) {
       const entry = await ctx.deps.knowledge.spaces?.entry(ctx.principal, ref.root, ref.path, ref.entry);
-      if (entry) { title = entry.body.content.statement; action = link(knowledgeSpacePath(), html`查看条目<span class="ch-visually-hidden">：${title}</span>`, { space: entry.body.space, root: ref.root, path: ref.path, entry: ref.entry }); }
+      if (entry) { name = entry.body.content.statement; open = { href: href(knowledgeSpacePath(), { space: entry.body.space, root: ref.root, path: ref.path, entry: ref.entry }), label: '查看条目' }; }
     }
   } catch { /* Reference diagnostics remain behind the explicit technical disclosure. */ }
-  return html`<div class="ch-source"><div class="ch-source-head"><span data-evidence>${title}</span>${state??''}${action ?? html`<span class="ch-meta">无法打开</span>`}</div>${quotation ? html`<p class="ch-quote" data-evidence>${quotation}</p>` : ''}${technical(code(reference), '查看引用')}</div>`;
+  // Several sources on a page carry the same link: to a screen reader each says which source it opens.
+  return fromDesign(designSource({ wrap: true, file: asChild(evidence(name)), at, state: state === undefined ? undefined : asChild(state), open: open && { ...open, name: at === undefined ? name : `${name} · ${at}` }, unavailable: open ? undefined : '无法打开', quote, more: asChild(technical(code(reference), '查看引用')) }));
+}
+
+/** The sources of one thing (the library's source list), one column. */
+export const sourceList = (items: readonly Html[]): Html => fromDesign(designSources({ items: items.map(asChild) }));
+
+/** Who did what and when (the library's activity record), in the detail pane's compact size; the time ends the line. */
+export function recordFeed(items: readonly { text: unknown; detail?: unknown; time?: unknown }[], attrs?: Readonly<Record<string, string>>): Html {
+  return fromDesign(designFeed({ compact: true, attrs, items: items.map((item) => ({ text: asChild(item.text), detail: item.detail === undefined ? undefined : asChild(item.detail), time: item.time === undefined ? undefined : asChild(item.time) })) }));
 }
 
 /** Native fragment dialogs preserve the existing confirmation form without running a write on open. */

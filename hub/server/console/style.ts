@@ -114,8 +114,11 @@ const SHELL_CSS = `
 /* Bare fields retained by read-only comparison forms use the same Input tokens. */
 :where([data-area-content] form input:not([type=hidden]):not([type=checkbox]):not([type=radio]),[data-area-content] form select,[data-area-content] form textarea):not(.ch-input *) { border:1px solid var(--line-control);border-radius:var(--radius-md);background:var(--surface-sunken);color:var(--text-primary);padding:6px 10px;min-height:var(--control-height);font:inherit;max-width:100%; }
 .ch-dialog .ch-quote { user-select:all; }
-.ch-feed li { min-width:0;overflow-wrap:anywhere; }
-.ch-feed time { white-space:nowrap; }
+/* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
+   confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
+.hub-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+.hub-lines li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.hub-lines .ch-time { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
 .ch-app[data-without-inspector] { grid-template-columns: var(--nav-width) minmax(0, 1fr); }
@@ -305,7 +308,7 @@ const AUDIT_CSS = `
 /* accessibility, target size (WCAG 2.2, 2.5.8): on a touch screen whatever a finger presses is at least 24px high. With a
    mouse nothing here applies and the rows stay as dense as they were. */
 @media (pointer: coarse) {
-  .hub :is(.ch-table, .ch-kv, .ch-crumbs, .ch-meta, .ch-feed, .ch-list, .ch-actions, .ch-card-foot, .ch-card-tail, p, li, dd) > a:not(.ch-btn, .ch-row, .ch-nav-item), .hub .ch-table td a:not(.ch-btn) { padding-block: 4px; }
+  .hub :is(.ch-table, .ch-kv, .ch-crumbs, .ch-meta, .hub-lines, .ch-list, .ch-actions, .ch-card-foot, .ch-card-tail, p, li, dd) > a:not(.ch-btn, .ch-row, .ch-nav-item), .hub .ch-table td a:not(.ch-btn) { padding-block: 4px; }
   /* A short name (one or two characters) is as wide as it is high. */
   .hub .ch-table td a:not(.ch-btn), .hub .ch-crumbs a { display: inline-block; min-width: 24px; }
   .hub :is(.ch-source-head, .ch-section, .hub-stack) > a:not(.ch-btn, .ch-row) { min-height: 24px; align-content: center; }

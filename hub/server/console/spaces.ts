@@ -20,7 +20,7 @@ import { code, href, html, link, page, pageLayout, pre, table, type Html } from 
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
-import {evidence,panel as card,badge as chip,facts as kv,technical,sourceBlock,stat,field as inputField,dialog,actionLink,tooltip} from './presentation.ts';
+import {evidence,panel as card,badge as chip,facts as kv,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip} from './presentation.ts';
 import { errorLine, filterForm, postForm, selectControl, submitButton } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
@@ -161,11 +161,11 @@ export async function spacePage(ctx: PageContext): Promise<PageResult> {
     const versionLines=own||space==='team'?await entryVersionLines(ctx,spaces,entry):[];
     const replacement=entry.row.status==='superseded'?await replacementOf(ctx,spaces,version,digest):null;
     const supersededNotice=entry.row.status==='superseded'?html`<p class="notice">${uiLabelOf('knowledge_entry_status','superseded')} · ${replacement?link('/console/knowledge/space','查看取代它的条目',{...spaceLink(space,version.root,replacement.path),entry:replacement.entry,scope:ctx.url.searchParams.get('scope')}):'取代它的条目暂不可读'}</p>`:html``;
-    const versionCard=versionLines.length?card({title:'版本记录',meta:versionLines.length},html`<ul class="ch-feed" data-entry-versions>${versionLines.map(line=>html`<li>${line}</li>`)}</ul>`):'';
+    const versionCard=versionLines.length?card({title:'版本记录',meta:versionLines.length},recordFeed(versionLines,{'data-entry-versions':''})):'';
     const provenanceCard=origin?card({title:'写入来源'},html`${kv(origin.rows.map(([k,v])=>[k,k==='写入时间'?timestamp(String(v)):v]))}${technical(kv(origin.technical))}`):'';
-    const signatures=attributions.length?card({title:'来源确认',meta:attributions.length},html`<ul class="ch-feed">${await Promise.all(attributions.map(async row=>{const owner=await ctx.deps.records.principals.get(row.by);return html`<li><span>${uiLabelOf('provenance_type','declared')} · 确认人 ${evidence(await ctx.userName(row.by))}${owner?.disabled&&!owner?.deleted_at?html` · ${chip(uiLabelOf('account_status','disabled'),'plain')}`:''}</span>${timestamp(row.at)}</li>`;}))}</ul>`):'';
+    const signatures=attributions.length?card({title:'来源确认',meta:attributions.length},recordFeed(await Promise.all(attributions.map(async row=>{const owner=await ctx.deps.records.principals.get(row.by);return {text:html`${uiLabelOf('provenance_type','declared')} · 确认人 ${evidence(await ctx.userName(row.by))}${owner?.disabled&&!owner?.deleted_at?html` · ${chip(uiLabelOf('account_status','disabled'),'plain')}`:''}`,time:timestamp(row.at)};})))):'';
     const details=html`<div class="hub-stack" data-area-content data-inspector-content><div class="ch-actions"><span class="ch-tag">${uiLabelOf('entry_kind',entry.body.content.kind)}</span>${knowledgeState(entry.row.status)}</div><h2 class="ch-panel-title">${evidence(entry.body.content.statement)}</h2><p class="ch-meta">${directoryName(path)} · ${timestamp(entry.body.at)}</p>${entry.row.status==='verified'?html`<p class="ch-meta" data-verified-scope>${VERIFIED_SCOPE}</p>`:''}${supersededNotice}${withdrawNotice}
-${card({title:'来源',meta:entry.body.grounds.length},sources.length?html`${sources}`:html`<p class="ch-meta">未提供来源</p>`)}
+${card({title:'来源',meta:entry.body.grounds.length},sources.length?sourceList(sources):html`<p class="ch-meta">未提供来源</p>`)}
 ${signatures}${card({title:'分享'},html`${audienceLine}${provenance}`)}
 ${versionCard}${provenanceCard}
 ${showCitations?stat('被引用次数',entry.cited_count??'暂无数据'):''}
@@ -332,7 +332,7 @@ const VERSION_LINES=20;
  * One line per version of an entry, newest first, following `replaces` back through the same snapshot: who, which client
  * (as recorded, shown to the writer and administrators like the provenance card), when, and what changed.
  */
-async function entryVersionLines(ctx:PageContext,spaces:NonNullable<PageContext['deps']['knowledge']['spaces']>,entry:SpaceEntryView):Promise<Html[]>{
+async function entryVersionLines(ctx:PageContext,spaces:NonNullable<PageContext['deps']['knowledge']['spaces']>,entry:SpaceEntryView):Promise<{text:Html;time:Html}[]>{
   const chain:SpaceEntryView['body'][]=[entry.body];
   const rows=(await spaces.version(entry.root))?.body.entries??[];
   for(let replaced=entry.body.replaces;replaced&&chain.length<VERSION_LINES;){
@@ -342,7 +342,7 @@ async function entryVersionLines(ctx:PageContext,spaces:NonNullable<PageContext[
   }
   return Promise.all(chain.map(async(body,index)=>{
     const client=body.by===ctx.principal.id||ctx.admin?html` · ${evidence(await entryClientName(ctx,body))}`:html``;
-    return html`<span>${evidence(await ctx.userName(body.by))}${client} · ${timestamp(body.at)} ${changeText(body,chain[index+1]??null)}</span>`;
+    return {text:html`<b>${evidence(await ctx.userName(body.by))}</b>${client} ${changeText(body,chain[index+1]??null)}`,time:timestamp(body.at)};
   }));
 }
 const REPLACEMENT_SCAN=1000;
