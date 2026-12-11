@@ -121,7 +121,6 @@ const SHELL_CSS = `
 .hub-lines .ch-time { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
-.ch-app[data-without-inspector] { grid-template-columns: var(--nav-width) minmax(0, 1fr); }
 .ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; }
 .ch-table { width: max-content; min-width: 100%; }
 .ch-table td { max-width: 32rem; overflow-wrap: anywhere; }
@@ -147,17 +146,17 @@ const SHELL_CSS = `
 .ch-page-toc>div{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4)}
 .ch-page-toc a{display:inline-flex;align-items:center;min-height:32px;color:var(--text-secondary);font:400 13px/20px var(--font-sans);text-decoration:underline;text-underline-offset:5px;overflow-wrap:anywhere}
 .ch-page-toc a[aria-current="location"]{color:var(--text-primary);font-weight:600;text-decoration-thickness:2px}
-.ch-pane:has([data-page-toc]) [id]{scroll-margin-top:160px}
+.ch-app-pane:has([data-page-toc]) [id]{scroll-margin-top:160px}
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
 [data-technical] > summary,[data-knowledge-guide] > summary { color: var(--text-link); font: 400 12px/18px var(--font-sans); cursor: pointer; }
 .ch-dialog [data-fields] { display: grid; gap: var(--space-3); }
-.ch-app { min-width: 0; }
-.ch-app > .ch-nav, .ch-app > .ch-inspector { position: sticky; top: 0; height: 100dvh; min-height: 0; box-sizing: border-box; overflow: auto; align-self: start; }
-.ch-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
-.ch-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
-.ch-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
+/* The library's frame holds the navigation in place; the navigation scrolls inside it when it is taller than the window. */
+.ch-app-nav > .ch-nav { min-height: 0; box-sizing: border-box; overflow: auto; }
+.ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
+.ch-app-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
+.ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
 .ch-nav .ch-brand > span { flex: 1; }
 .ch-nav .ch-brand > label, [data-navigation-toggle] { display: none; }
 .ch-nav form { margin: 0; }
@@ -183,7 +182,7 @@ const SHELL_CSS = `
 /* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
    rule for an option chosen before its script runs, and after it, so it wins. */
 .ch-seg > button[role="radio"][aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
-[data-sign-in] { box-sizing: border-box; width: min(440px, calc(100% - 32px)); margin: auto; background: var(--surface-2); padding: var(--space-6); border-radius: var(--radius-xl); box-shadow: none; }
+[data-sign-in] { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; box-sizing: border-box; width: min(440px, calc(100% - 32px)); margin: auto; background: var(--surface-2); padding: var(--space-6); border-radius: var(--radius-xl); box-shadow: none; }
 [data-sign-in][data-wide] { width: min(720px, calc(100% - 32px)); }
 body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--space-6) 0; box-sizing: border-box; background: var(--surface-0); }
 [data-sign-in] .ch-brand { padding: 0; }
@@ -195,11 +194,10 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
 [data-sign-in] footer { justify-content: flex-end; margin-top: var(--space-2); }
 [data-sign-in] .ch-field-error, [data-sign-in] .error { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
- .ch-app[data-without-inspector] { grid-template-columns: minmax(0, 1fr); }
  [data-area-content] [data-fields] { grid-template-columns: minmax(0, 1fr); }
- .ch-app { grid-template-rows: auto minmax(0, 1fr); }
- .ch-app > .ch-nav { position: static; height: auto; min-height: 0; overflow: visible; display: block; }
- .ch-app > .ch-inspector { position: static; height: auto; }
+ /* The navigation's row scrolls away with the page, so the opened navigation never covers what it opened over. */
+ .ch-app-nav { position: static; height: auto; }
+ .ch-app-nav > .ch-nav { overflow: visible; display: block; }
  .ch-nav .ch-brand { min-height: var(--control-height); }
  .ch-nav .ch-brand > label { display: inline-grid; }
  [data-navigation-toggle] { display: block; }

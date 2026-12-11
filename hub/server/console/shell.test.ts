@@ -24,7 +24,7 @@ test('all nine member areas use one three-column shell and the navigation in fou
     const body = bodyOf(source), all = elements(body);
     const shell = all.find((el) => has(el, 'ch-app'))!;
     assert.equal(elements(shell).filter((el) => has(el, 'ch-nav')).length, 1);
-    assert.equal(elements(shell).filter((el) => has(el, 'ch-pane')).length, 1);
+    assert.equal(elements(shell).filter((el) => has(el, 'ch-app-pane')).length, 1);
     assert.equal(elements(shell).filter((el) => has(el, 'ch-inspector')).length, 1);
     const nav = all.filter((el) => has(el, 'ch-nav-item'));
     assert.deepEqual(nav.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
@@ -92,7 +92,7 @@ test('layout slots keep authorized navigation inside the active area and preserv
   assert.ok(all.some((el) => has(el, 'ch-app') && has(el, 'is-detail')));
   const nav = all.find((el) => has(el, 'ch-nav'))!;
   assert.match(text(nav), /知识库合成已授权文件夹工作流/);
-  const main = all.find((el) => has(el, 'ch-pane'))!;
+  const main = all.find((el) => has(el, 'ch-app-pane'))!;
   const inspector = all.find((el) => has(el, 'ch-inspector'))!;
   assert.match(text(main), /合成列表/); assert.doesNotMatch(text(main), /合成已授权文件夹|合成选中对象/);
   assert.match(text(inspector), /合成选中对象/);
