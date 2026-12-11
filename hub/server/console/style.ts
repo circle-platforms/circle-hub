@@ -53,14 +53,10 @@ const SHELL_CSS = `
 .ch-card-body[data-flush]{padding:var(--space-2) 0 var(--space-1)}
 /* An empty list inside a card has the card's edge, not a second one of its own. */
 .ch-card-body .ch-empty{box-shadow:none;padding:var(--space-5)}
-.ch-card-body[data-flush] .ch-list{gap:0}
-.ch-card-body[data-flush] .ch-row{padding:var(--space-3) var(--space-5);border-radius:0;align-items:start}
-.ch-card-body[data-flush] .ch-row+.ch-row{box-shadow:inset 0 1px 0 var(--line-hairline)}
+/* A list that fills a card reaches the card's edges; its hairlines stop where the card's text starts. */
+.ch-card-body[data-flush] .ch-row{padding:var(--space-3) var(--space-5);border-radius:0}
+.ch-card-body[data-flush] .ch-list--lined>.ch-row+.ch-row::before{left:var(--space-5);right:var(--space-5)}
 .ch-card-foot{padding:var(--space-3) var(--space-5);box-shadow:inset 0 1px 0 var(--line-hairline);font-size:13px}
-/* A row of a card is one link: its name reads as text, not as a link among links, and the row answers the pointer. */
-.ch-card-body[data-flush] a.ch-row{color:inherit;text-decoration:none}
-.ch-card-body[data-flush] a.ch-row b{color:var(--text-primary);font-weight:500}
-.ch-card-body[data-flush] a.ch-row:hover{background:var(--surface-hover)}
 /* The card's head already names the figure; the figure keeps its title for assistive technology. */
 .ch-card-head+.ch-card-body .ch-figure-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ch-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4)}
@@ -91,11 +87,7 @@ const SHELL_CSS = `
 .ch-card-body[data-flush] .ch-table th:first-child,.ch-card-body[data-flush] .ch-table td:first-child{padding-left:var(--space-5)}
 .ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
-.ch-row-end{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-left:auto;flex:none;max-width:50%;text-align:right}
 @media(max-width:1180px){.ch-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.ch-board{grid-template-columns:minmax(0,1fr)}}
-[data-overview-tasks] .ch-row-body{min-width:0}
-[data-overview-tasks] .ch-row-body>b{white-space:normal;overflow-wrap:anywhere}
-[data-overview-tasks] .ch-row{align-items:start}
 .ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
 .ch-connection-map{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--space-5)}
 @media(max-width:760px){.ch-connection-map{grid-template-columns:minmax(0,1fr)}}
@@ -154,7 +146,6 @@ const SHELL_CSS = `
 .ch-page-toc a[aria-current="location"]{color:var(--text-primary);font-weight:600;text-decoration-thickness:2px}
 .ch-pane:has([data-page-toc]) [id]{scroll-margin-top:160px}
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
-.ch-row-title { overflow-wrap: anywhere; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
 [data-technical] > summary,[data-knowledge-guide] > summary { color: var(--text-link); font: 400 12px/18px var(--font-sans); cursor: pointer; }
@@ -264,15 +255,10 @@ const HEALTH_CSS = `
 .ch-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }
 .ch-event > summary { list-style: none; cursor: pointer; }
 .ch-event > summary::-webkit-details-marker { display: none; }
-.ch-event > summary .ch-row-title::after, .ch-event-link .ch-row-title::after { content: " ▸"; color: var(--text-tertiary); }
-.ch-event[open] > summary .ch-row-title::after { content: " ▾"; }
-.ch-event-link { color: inherit; text-decoration: none; }
-.ch-event-link:hover { text-decoration: none; }
-.ch-list > .ch-row > .ch-dot, .ch-event > summary > .ch-dot { margin-top: 8px; }
-.ch-event-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-3) var(--space-5) 30px; }
+.hub-disclosure::after { content: " ▸"; color: var(--text-tertiary); }
+.ch-event[open] .hub-disclosure::after { content: " ▾"; }
+.ch-event-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-3) var(--space-5) 38px; }
 .ch-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
-.ch-events .ch-row-body { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); }
-.ch-events .ch-row-body > .ch-time { margin-left: auto; font-size: 12px; color: var(--text-tertiary); }
 @media (max-width: 1180px) { .ch-event-top { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
  .ch-table:is([data-view="background"], [data-view="clients"], [data-view="releases"], [data-view="inflight"]) :is(td, th) { padding-left: 8px; padding-right: 8px; }

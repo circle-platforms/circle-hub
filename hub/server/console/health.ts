@@ -21,7 +21,7 @@ import { evidence, facts, technical, technicalCode } from './presentation.ts';
 import { storageFacts, type HubFacts } from './settings.ts';
 import { segments } from './components.ts';
 import { DAY_MS } from './params.ts';
-import { card, chip, clock, count, dot, duration, kpi, when } from './ui.ts';
+import { card, chip, clock, count, dot, duration, kpi, rowInside, rowList, when, type Row } from './ui.ts';
 
 /** What the page reads; `serve` gives one. A Hub without it says 未知 everywhere, not 0. */
 export interface HealthPageSources {
@@ -334,15 +334,15 @@ function crashBody({ event, points, names }: CrashDetail): Html {
   return html`<div class="ch-event-body">${finding}<div class="ch-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div></div>`;
 }
 
-function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Date): Html {
+function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Date): Row | Html {
   const anchor = `event-${event.seq}`;
-  if (event.kind !== 'abnormal_exit') {
-    return html`<div class="ch-row" id="${anchor}">${dot(event.kind === 'start' ? 'ok' : 'idle')}<span class="ch-row-body"><span class="ch-row-title">${KIND_TEXT[event.kind]}</span><span class="ch-row-meta">${event.uptime_ms === null ? '' : html`<span>运行 ${duration(event.uptime_ms)}</span>`}</span>${when(event.at, now)}</span></div>`;
-  }
-  const line = html`${dot('down')}<span class="ch-row-body"><span class="ch-row-title">${crashTitle(event)}</span><span class="ch-row-meta">${event.uptime_ms === null ? '' : html`<span>运行 ${duration(event.uptime_ms)}</span>`}${event.reports?.length === 0 ? html`<span>没有崩溃报告</span>` : ''}<span>${runningText(event)}</span></span>${when(crashTime(event), now)}</span>`;
+  const uptime = event.uptime_ms === null ? undefined : `运行 ${duration(event.uptime_ms)}`;
+  if (event.kind !== 'abnormal_exit') return { id: anchor, lead: dot(event.kind === 'start' ? 'ok' : 'idle'), title: KIND_TEXT[event.kind], facts: [uptime], time: when(event.at, now) };
+  // A crash opens in place: its title ends in an arrow, which points down while it is open.
+  const crash: Row = { lead: dot('down'), title: html`${crashTitle(event)}<span class="hub-disclosure" aria-hidden="true"></span>`, facts: [uptime, event.reports?.length === 0 ? '没有崩溃报告' : undefined, runningText(event)], time: when(crashTime(event), now) };
   // One crash is open at a time, so the page reads one crash's samples however many the list shows.
-  if (opened?.event.seq === event.seq) return html`<details class="ch-event" id="${anchor}" open><summary class="ch-row">${line}</summary>${crashBody(opened)}</details>`;
-  return html`<a class="ch-row ch-event-link" id="${anchor}" href="${href('/console/health', { event: event.seq })}#${anchor}">${line}</a>`;
+  if (opened?.event.seq === event.seq) return html`<li id="${anchor}"><details class="ch-event" open><summary class="ch-row">${rowInside(crash)}</summary>${crashBody(opened)}</details></li>`;
+  return { ...crash, id: anchor, href: `${href('/console/health', { event: event.seq })}#${anchor}` };
 }
 
 function eventList(events: readonly StoredProcessEvent[] | null, total: number | null, opened: CrashDetail | null, now: Date): Html {
@@ -350,7 +350,7 @@ function eventList(events: readonly StoredProcessEvent[] | null, total: number |
   if (events === null) return card({ title: '崩溃和重启', hint }, unreadable('进程事件'));
   if (events.length === 0) return card({ title: '崩溃和重启' }, emptyBlock({ title: '还没有进程事件', text: 'Hub 服务启动、正常停止和异常退出都记在这里。异常退出时能看到当时在处理的请求和之前 5 分钟的曲线。' }));
   const all = total === null ? UNKNOWN : total >= EVENTS_COUNTED ? `${count(EVENTS_COUNTED)} 以上` : count(total);
-  return card({ title: '崩溃和重启', meta: html`显示 ${count(events.length)} / 共 ${all} · 新的在前`, hint }, html`<div class="ch-list ch-events" id="crashes">${events.map((event) => eventRow(event, opened, now))}</div>`);
+  return card({ title: '崩溃和重启', meta: html`显示 ${count(events.length)} / 共 ${all} · 新的在前`, hint }, rowList(events.map((event) => eventRow(event, opened, now)), { id: 'crashes' }));
 }
 
 function clientTable(totals: ClientTotals | null, summary: HealthSummary | null, oldest: Html | null): Html {

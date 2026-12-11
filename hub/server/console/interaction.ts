@@ -49,7 +49,7 @@ export const INTERACTION_SCRIPT = `(() => {
  const focusSelection = () => {
   const shell = document.querySelector('.ch-app');
   const heading = shell?.classList.contains('is-detail') && matchMedia('(max-width: 1180px)').matches ? shell.querySelector('.ch-inspector h2') : null;
-  const selected = shell?.querySelector('[aria-selected="true"] a[href],.ch-row[aria-current="true"] a[href]');
+  const selected = shell?.querySelector('[aria-selected="true"] a[href],.ch-row-title[aria-current="true"]');
   const node = heading || selected; if (node) { if (heading) heading.tabIndex = -1; node.focus({preventScroll:true}); }
  };
  const focusOriginal=()=>{const hit=document.getElementById('quoted-text');if(hit&&location.hash==='#quoted-text')requestAnimationFrame(()=>{if(hit.isConnected){hit.scrollIntoView({block:'center',inline:'nearest'});hit.focus({preventScroll:true});}});};

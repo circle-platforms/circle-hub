@@ -66,7 +66,7 @@ test('a re-run that was abandoned leaves the delivered result, its undecided req
   const overview = await pages.overview();
   assert.deepEqual([tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '2', '1']);
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
-  assert.match(attention, new RegExp(`<a class="ch-row" href="/console/runs/${id(1)}">`));
+  assert.match(attention, new RegExp(`<a class="ch-row-title" href="/console/runs/${id(1)}">`));
   assert.match(attention, /共运行 2 次，最近一次已放弃/);
 });
 
@@ -85,7 +85,7 @@ test('what a task owes on an earlier run links to the list of its runs, where ea
   assert.doesNotMatch(row, /2 项请求/);
   const overview = await pages.overview();
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
-  assert.ok(attention.includes(`<a class="ch-row" href="${runs}">`), 'the overview row leads to the runs too');
+  assert.ok(attention.includes(`<a class="ch-row-title" href="${runs}">`), 'the overview row leads to the runs too');
   assert.deepEqual([tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '1']);
 
   // The list of the task's runs, reached by either of them.
@@ -147,7 +147,7 @@ test('a request still waiting on an earlier run stays on the task after a later 
   const overview = await pages.overview();
   assert.deepEqual([tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '0', '1']);
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
-  assert.ok(attention.includes(`<a class="ch-row" href="${runs}">`), 'the row of a task that waits for someone is the first and leads to the runs');
+  assert.ok(attention.includes(`<a class="ch-row-title" href="${runs}">`), 'the row of a task that waits for someone is the first and leads to the runs');
   assert.match(attention, /1 项请求等待回应中/);
 
   // The runs of the task say which run each request waits on.
@@ -300,7 +300,7 @@ test('an administrator looking at another member\'s private run meets only its h
   assert.match(overview, /<span class="ch-stat-value">2<span class="ch-stat-unit"> \/ 2<\/span>/, 'two items in all: those of the run he may read');
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
   for (const run of [privateNow, privateBefore]) {
-    const row = new RegExp(`<a class="ch-row" href="/console/runs/${run}">(.*?)</a>`, 's').exec(attention)?.[1] ?? '';
+    const row = new RegExp(`<a class="ch-row-title" href="/console/runs/${run}">(.*?)</li>`, 's').exec(attention)?.[1] ?? '';
     assert.match(row, /结果暂不可用/, run);
     assert.doesNotMatch(row, /项未决|项请求|条目已交付|共运行/, run);
   }

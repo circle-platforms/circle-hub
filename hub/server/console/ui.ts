@@ -2,10 +2,11 @@
 // dialog and the charts. Nothing here reads data; the pages pass what they show. Charts are SVG whose geometry lives in
 // attributes, because the Content-Security-Policy refuses style attributes; every value is escaped by `html`.
 import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
-import { html, href, icon, asChild, fromDesign, type Html, type ICONS } from './html.ts';
+import { html, href, icon, asChild, fromDesign, Html, type ICONS } from './html.ts';
 import { linkButton } from 'circle-design/components/button';
 import { chipLinks } from 'circle-design/components/filter-chip';
 import { sectionHead as designSectionHead } from 'circle-design/components/section';
+import { list as designList, listRow as designListRow, rowParts as designRowParts, type ListRowItem } from 'circle-design/components/list-row';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -22,6 +23,17 @@ export function dot(state: DotState): Html {
  const kind=state==='ok'?'pass':state==='down'?'fail':state==='warn'?'warn':state==='info'?'info':'pending';
  return html`<span class="ch-dot ch-dot--${kind}" aria-hidden="true"></span>`;
 }
+
+/** A row of a list (the library's list row): what it is about and where it leads, its facts, its state and its time. */
+export interface Row { title: unknown; href?: string; lead?: unknown; facts?: readonly unknown[]; state?: unknown; owed?: unknown; time?: unknown; selected?: boolean; id?: string; attrs?: Readonly<Record<string, string>> }
+const optional = (value: unknown) => (value === undefined ? undefined : asChild(value));
+const designRow = (row: Row): ListRowItem => ({ title: asChild(row.title), href: row.href, lead: optional(row.lead), facts: row.facts?.map(asChild), state: optional(row.state), owed: optional(row.owed), time: optional(row.time), selected: row.selected, id: row.id, attrs: row.attrs });
+/** A list of rows. The console's titles wrap, never cut; lined: hairlines between the rows, for a list that fills a card. */
+export function rowList(rows: readonly (Row | Html)[], options: { lined?: boolean; label?: string; id?: string } = {}): Html {
+  return fromDesign(designList({ ...options, wrap: true, children: rows.map((row) => (row instanceof Html ? asChild(row) : designListRow(designRow(row)))) }));
+}
+/** The inside of a row, for a row the console puts into an element of its own (a disclosure's summary). */
+export const rowInside = (row: Row): Html => fromDesign(designRowParts(designRow(row)));
 
 export interface CardHead {
   title: unknown;

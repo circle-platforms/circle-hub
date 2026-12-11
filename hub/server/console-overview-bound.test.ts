@@ -45,8 +45,8 @@ async function overview(others: number, admin = false, only?: number, rounds = f
 
 test('a business system row keeps its read line under its name: a column of its own squeezed the name to a character per line', async () => {
   const { body } = await overview(0, true);
-  const row = /<a class="ch-row" href="\/console\/connections#systems">.*?<\/a>/s.exec(body)?.[0] ?? '';
-  assert.match(row, /<span class="ch-row-body"><b>合成业务系统<\/b><span class="ch-meta">启用<\/span><span class="ch-meta">[^<]+<\/span><\/span><\/a>$/s, row);
+  const row = /<li class="ch-row">(?:(?!<\/li>).)*?href="\/console\/connections#systems".*?<\/li>/s.exec(body)?.[0] ?? '';
+  assert.match(row, /<div class="ch-row-body"><a class="ch-row-title" href="\/console\/connections#systems">合成业务系统<\/a><div class="ch-row-meta"><span>启用<\/span><span>[^<]+<\/span><\/div><\/div><\/li>$/s, row);
 });
 
 test('the overview reads the requests of the runs it lists, however many requests other runs hold', async () => {

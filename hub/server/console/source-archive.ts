@@ -4,6 +4,7 @@ import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {html,href,link,code,table,page,pageLayout,type Html} from './html.ts';
 import {actionLink,badge,dialog,evidence,facts,panel,technical,tooltip,field} from './presentation.ts';
 import { count, csrfField, postForm, selectControl, submitButton } from './components.ts';
+import { rowList } from './ui.ts';
 import {attributionBadge,knowledgeSearchScopeLabel,sourceTypeLabel} from './knowledge-display.ts';
 import {selectedScope,spaceLayout,knowledgeContext,knowledgeTabs} from './space-layout.ts';
 import {size as bytes,time} from './format.ts';
@@ -66,7 +67,7 @@ export async function originalPage(ctx:PageContext):Promise<PageResult>{
  let origin:Awaited<ReturnType<typeof spaces.entry>>|null=null;
  if(query.root&&query.entry&&query.path!==undefined)try{origin=await spaces.entry(ctx.principal,query.root,query.path,query.entry);}catch{origin=null;}
  const back=origin?{href:href('/console/knowledge/space',{space:origin.body.space,root:query.root,path:query.path,entry:query.entry}),label:'返回条目'}:{href:href('/console/knowledge',{view:'sources',scope:selectedScope(ctx)}),label:'返回原文列表'};
- const listing=html`<ul class="ch-list"><li class="ch-row is-selected" aria-current="true" data-row-href="${ctx.url.pathname+ctx.url.search}"><span class="ch-row-mark" aria-hidden="true"></span><div class="ch-row-body"><a class="ch-row-title" href="${ctx.url.pathname+ctx.url.search}">${evidence(title)}</a><div class="ch-row-meta">${bytes(source.size)} · ${uiLabelOf('provenance_type',source.artifact.body.provenance_type)}</div></div></li></ul>`;
+ const here=ctx.url.pathname+ctx.url.search,listing=rowList([{selected:true,href:here,title:evidence(title),facts:[html`${bytes(source.size)} · ${uiLabelOf('provenance_type',source.artifact.body.provenance_type)}`],attrs:{'data-row-href':here}}]);
  return {status:200,body:page(ctx.chrome('知识原文',{active:'knowledge'}),pageLayout(listing,{inspector,detail:true,back}))};
 }
 export async function sourceArchivePage(ctx:PageContext):Promise<PageResult>{

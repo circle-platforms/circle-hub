@@ -133,7 +133,7 @@ async function packList(ctx:PageContext,listings:readonly PackListing[],scope:Kn
     const pack=shownVersion(versions);
     if(pack.kind!==place||scopeOf(ctx,pack)!==group)continue;
     const state=skillInstallation(pack,installed).label??stateOf(pack),url=href(packPath(pack),{space:pack.space,scope});
-    rows.push([html`<a class="ch-row-title" href="${url}">${pack.title}</a>`,...(every?[html`<span data-pack-scope="${group}">${uiLabelOf('knowledge_search_scope',group)}</span>`]:[]),html`<span data-pack-audience>${await usageAudience(ctx,pack)}</span>`,timestamp(pack.published_at),chip(state.text,state.tone)]);
+    rows.push([html`<a href="${url}">${pack.title}</a>`,...(every?[html`<span data-pack-scope="${group}">${uiLabelOf('knowledge_search_scope',group)}</span>`]:[]),html`<span data-pack-audience>${await usageAudience(ctx,pack)}</span>`,timestamp(pack.published_at),chip(state.text,state.tone)]);
     hrefs.push(url);
   }
   const empty={title:`尚无可用的${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}在此列出。`:`发布或获得分配后在此列出。`};
