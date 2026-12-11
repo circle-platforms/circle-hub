@@ -32,9 +32,6 @@ const BASE_CSS = `
 const SHELL_CSS = `
 [hidden]{display:none!important}
 .ch-toast[hidden]{display:none}
-.ch-bars.is-dim .ch-bars-col:not(.is-hot),.ch-figure-svg.is-dim .ch-figure-span:not(.is-hot){opacity:.9}
-.ch-figure-plot.is-loading{opacity:.9}
-.ch-figure-plot.is-loading :is(.ch-bars.is-dim .ch-bars-col,.ch-figure-svg.is-dim .ch-figure-span):not(.is-hot){opacity:1}
 .ch-field-error{display:block}
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 /* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
