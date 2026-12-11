@@ -404,9 +404,9 @@ ${section('错误与修正', errorsTable(result.errors))}`;
   const groups = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
   const owing = groups.length === 0
     ? html`<p class="ch-meta">没有${uiLabelOf('request_status', 'waiting')}的请求。</p>`
-    : html`<ul class="ch-todo">${groups.slice(0, 3).map((group) => html`<li><span class="ch-todo-count">${count(group.rows.length)}</span> <span><b>${group.missing}</b></span></li>`)}</ul>
+    : html`<ul class="ch-card-owed">${groups.slice(0, 3).map((group) => html`<li><span class="ch-card-owed-count">${count(group.rows.length)}</span> <span><b>${group.missing}</b></span></li>`)}</ul>
 <p class="ch-meta">${groups.length > 3 ? `另有 ${count(groups.length - 3)} 类；` : ''}${link(base, '查看全部请求', { tab: 'requests' })}</p>`;
-  const outcome = html`<section class="ch-card ch-result" data-task-outcome><div><h2 class="ch-card-title">任务结果</h2>
+  const outcome = html`<section class="ch-card ch-card-split" data-task-outcome><div><h2 class="ch-card-title">任务结果</h2>
 <div class="ch-actions">${resultCell({ statistics: runStatistics(detail), pending: pendingCount(detail) })}</div>
 ${primary === null ? html`<p class="ch-meta">${factOnly ? '没有找到生产结果记录，原因见“条目”页签。' : '还没有校验结果。'}</p>` : html`<p><strong>${resultHeadline(primary.result)}</strong></p>`}</div>
 <div><h2 class="ch-card-title">还需处理${requests.length > 0 ? ` · ${count(requests.length)} 条请求${uiLabelOf('request_status', 'waiting')}` : ''}</h2>${owing}</div></section>`;

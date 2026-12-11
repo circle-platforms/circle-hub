@@ -53,15 +53,6 @@ const SHELL_CSS = `
 .ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
 .ch-stack{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
 /* A task's result beside what still waits for someone (decision 151). */
-.ch-result{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
-.ch-result>div{display:flex;flex-direction:column;gap:var(--space-3);min-width:0;padding:var(--space-4) var(--space-5)}
-.ch-result>div+div{box-shadow:inset 1px 0 0 var(--line-hairline)}
-.ch-result p{margin:0}
-.ch-todo{display:flex;flex-direction:column;gap:var(--space-2);margin:0;padding:0;list-style:none}
-.ch-todo li{display:flex;align-items:baseline;gap:var(--space-3);min-width:0}
-.ch-todo b{font-weight:500;overflow-wrap:anywhere}
-.ch-todo-count{flex:none;min-width:48px;padding:0 var(--space-2);border-radius:var(--radius-sm);background:var(--status-warn-bg);color:var(--status-warn-text);font:600 13px/24px var(--font-sans);text-align:center}
-@media(max-width:1180px){.ch-result{grid-template-columns:minmax(0,1fr)}.ch-result>div+div{box-shadow:inset 0 1px 0 var(--line-hairline)}}
 /* Filters of a list: the result chips at the start, the other filters at the end. */
 .ch-toolbar-row{gap:var(--space-3) var(--space-4)}
 .ch-toolbar-row>[data-filters]{margin-left:auto}
@@ -123,12 +114,6 @@ const SHELL_CSS = `
 [data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
 .ch-table-wrap .ch-table [data-technical] { min-width: 4em; }
 .ch-table-wrap .ch-table [data-technical][open] { max-width: 24rem; }
-.ch-page-toc{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-4);padding:var(--space-3) 0;background:var(--surface-1);border-bottom:1px solid var(--line-control)}
-.ch-page-toc-label{font:600 12px/18px var(--font-sans);color:var(--text-secondary)}
-.ch-page-toc>div{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4)}
-.ch-page-toc a{display:inline-flex;align-items:center;min-height:32px;color:var(--text-secondary);font:400 13px/20px var(--font-sans);text-decoration:underline;text-underline-offset:5px;overflow-wrap:anywhere}
-.ch-page-toc a[aria-current="location"]{color:var(--text-primary);font-weight:600;text-decoration-thickness:2px}
-.ch-app-pane:has([data-page-toc]) [id]{scroll-margin-top:160px}
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
