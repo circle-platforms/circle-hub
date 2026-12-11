@@ -93,15 +93,6 @@ const HEALTH_CSS = `
 }
 `;
 
-// Decision 151, step 9: text that is read (notes, table heads, the labels of figures and fields, trails, hints) uses the
-// shared scale's small size, 13px, in the console; its caption size, 12px, stays for labels inside controls (badges, chips,
-// tabs, counts, times). The shared design system is unchanged: both sizes are its own. These rules come last, after the
-// rules of the same weight above that they replace.
-const TYPE_CSS = `
-.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-figure-tableview > summary{font-size:13px;line-height:20px}
-.ch-table th,.ch-section-label{font-size:13px;line-height:18px}
-`;
-
 // Findings of the audit against the modern-web-guidance guides (2026-11-12) that need no design decision.
 const AUDIT_CSS = `
 /* accessibility, skip links: out of sight until the keyboard reaches it, then over the page's corner. */
@@ -133,4 +124,4 @@ const AUDIT_CSS = `
 }
 `;
 
-export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
+export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
