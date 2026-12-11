@@ -6,9 +6,9 @@ import {MemoryShareBody} from '../../../contracts/src/memory.ts';
 import {Sha256} from '../../../contracts/src/common.ts';
 import {KnowledgeError} from '../../knowledge/api.ts';
 import {newId,AccessError} from '../../records/api.ts';
-import {html,href,link,page,pageLayout,pre,table,emptyAction,type Html} from './html.ts';
+import {html,href,link,page,pageLayout,pre,table,emptyAction,emptyBlock,type Html} from './html.ts';
 import {button} from './ui.ts';
-import {evidence,panel as card,field as inputField,actionLink,dialog} from './presentation.ts';
+import {evidence,panel as card,field as inputField,actionLink,dialog,versionList} from './presentation.ts';
 import { postForm, selectControl, submitButton } from './components.ts';
 import {exactSize,memoryState,number,timestamp,versionLabel} from './knowledge-display.ts';
 import { type PageContext, type PageResult, neutralPage } from './context.ts';
@@ -69,7 +69,7 @@ export async function memoryPage(ctx:PageContext):Promise<PageResult>{
   const toggleForm=form(ctx,'write',html`<input type="hidden" name="space" value="${doc.space==='team'?'team':'personal'}"><input type="hidden" name="document" value="${document}"><input type="hidden" name="expected_version" value="${doc.current_version}"><input type="hidden" name="enabled" value="${doc.state==='enabled'?'false':'true'}"><input type="hidden" name="client_key" value="${newId('evt')}">`,actionLabel(doc.state==='enabled'?'disable_memory':'enable_memory'),false,doc.state==='enabled');
   const manage=html`<footer class="ch-inspector-foot">${own||doc.space==='team'&&ctx.admin?actionLink('#memory-versions','版本记录','ghost'):''}${editable?actionLink('#memory-toggle',doc.state==='enabled'?'停用…':'启用…',doc.state==='enabled'?'danger':'secondary'):''}${own?actionLink(location({scope,document,share:'1'}),'分享到公共空间…'):''}${editable?actionLink(location({scope,document,edit:'1'}),'编辑','primary'):''}</footer>${editable?dialog('memory-toggle',doc.state==='enabled'?'停用记忆':'启用记忆',html`<p>${doc.state==='enabled'?'停用后不再用于新会话；已有版本保留。':'启用后可用于符合读取权限的会话。'}</p>`,toggleForm):''}`;
   const history=doc.current_version!==null&&(own||doc.space==='team'&&ctx.admin)?await memory.history(ctx.principal,document,ctx.url.searchParams.get('history_cursor')??undefined):null;
-  const versions=history?card({title:actionLabel('history'),hint:'仅本人或管理员可浏览版本记录；切换版本不修改正文'},html`${table(['版本','标题','状态','大小','更新时间','记录人'],await Promise.all(history.items.map(async (row,index)=>[link(location({scope,document,version:row.version}),versionLabel('记忆版本',row.at,undefined,history.next?undefined:history.items.length-index)),row.title,memoryState(row.state as typeof doc.state),exactSize(row.bytes),timestamp(row.at),await ctx.userName(row.by)])))}${history.next?link(location({scope,document,history_cursor:history.next}),'更早的版本'):''}`):html``;
+  const versions=history?card({title:actionLabel('history'),hint:'仅本人或管理员可浏览版本记录；切换版本不修改正文'},history.items.length===0?emptyBlock('没有记录'):versionList(actionLabel('history'),await Promise.all(history.items.map(async (row,index)=>({href:location({scope,document,version:row.version}),what:versionLabel('记忆版本',row.at,undefined,history.next?undefined:history.items.length-index),state:memoryState(row.state as typeof doc.state),who:html`${row.title} · ${exactSize(row.bytes)} · ${timestamp(row.at)} · 记录人 ${await ctx.userName(row.by)}`}))),{current:!ctx.url.searchParams.get('history_cursor'),older:history.next?{href:location({scope,document,history_cursor:history.next}),label:'更早的版本'}:undefined})):html``;
   let sharing=html``;
   if(own&&ctx.url.searchParams.get('share')==='1'){
    const target=ctx.url.searchParams.get('team_path')??doc.path,key=ctx.url.searchParams.get('client_key')??newId('evt');

@@ -1,5 +1,5 @@
 import {chart,comparisons,parts} from './charts.ts';
-import {technicalCode,facts} from './presentation.ts';
+import {technicalCode,facts,fold} from './presentation.ts';
 // 记录 (the design canvas's Audit board): the append-only call log with its filters, the calls per day and tool, per member
 // and per result over the last 14 days, and the lines themselves. Administrators see every call with the admin notes; a
 // member sees their own calls only (the call log answers so itself). /console/admin/calls is the administrators' path of
@@ -34,7 +34,7 @@ async function trials(ctx: PageContext, path: string, user: string | undefined, 
     const routes = body.routes.map((r) => [r.route, r.tried ? outcome(r.ok) : '未尝试读取', r.status === null ? (r.tried ? '无应答' : '不适用') : `HTTP ${r.status}`, r.code ?? '无', r.ms === null ? (r.tried ? '未记录' : '不适用') : duration(r.ms)]);
     return [when(body.started_at), uiLabelOf('action_kind', body.action), await ctx.userName(body.principal), technicalCode(`${body.system_pack.id}@${body.system_pack.version}`),
       uiLabelOf('environment', body.environment), body.auth.sent ? `${outcome(body.auth.ok)}${body.auth.code === null ? '' : ` · ${body.auth.code}`}` : '未发送登录',
-      html`<details><summary>${body.routes.length} 个接口</summary>${table(['接口', '结果', '状态码', '错误码', '耗时'], routes, '没有接口')}<p class="ch-meta">结束于 ${body.ended_at}</p></details>`,
+      fold(`${body.routes.length} 个接口`, html`${table(['接口', '结果', '状态码', '错误码', '耗时'], routes, '没有接口')}<p class="ch-meta">结束于 ${body.ended_at}</p>`, { compact: true }),
     ];
   }));
   const next = found.next === null ? html`` : nextPage(path, {...Object.fromEntries(ctx.url.searchParams),trial_cursor:found.next,call:null}, '下一页尝试读取记录');

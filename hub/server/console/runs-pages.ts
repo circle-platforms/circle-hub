@@ -1,4 +1,4 @@
-import {tooltip,technicalCode,technical,sourceBlock,sourceList} from './presentation.ts';
+import {fold,tooltip,technicalCode,technical,sourceBlock,sourceList} from './presentation.ts';
 import { DELIVERY_DISPOSITION, LAYER, RUN_PHASE, axisUiLabel, isItemHandling, isRunPhase, uiLabelOf, type DeliveryDisposition, type RunPhase, type ValidityStatus } from '../../../contracts/generated/vocabulary.ts';
 import { acceptedProducerHead, doneRuleHead } from './pack-display.ts';
 import type { Claim } from '../../../contracts/src/claim.ts';
@@ -230,7 +230,7 @@ function itemTable(items: readonly ItemResult[], names: ReadonlyMap<string, stri
     const why = 'code' in item ? code(item.code) : 'reason' in item ? uiLabelOf('reason', item.reason) : '';
     const head = [
       html`${technicalCode(item.item)}<br>${item.label}`,
-      html`${technicalCode(item.location)}${item.replaced_criteria?.map(change=>html`<details><summary>被取代的判据</summary>${definitions([['位置',code(change.criterion)],['旧值',pre(change.old)],['新值',pre(change.new)],['声明',code(change.declaration)],['复核结果',code(change.review)],['复核人',code(change.reviewer)]])}</details>`)??''}${item.carried_over ? html`<br>沿用 ${technicalCode(item.carried_over)}` : ''}`,
+      html`${technicalCode(item.location)}${item.replaced_criteria?.map(change=>fold('被取代的判据',definitions([['位置',code(change.criterion)],['旧值',pre(change.old)],['新值',pre(change.new)],['声明',code(change.declaration)],['复核结果',code(change.review)],['复核人',code(change.reviewer)]]),{compact:true}))??''}${item.carried_over ? html`<br>沿用 ${technicalCode(item.carried_over)}` : ''}`,
       why,
       itemCells(item.requirements),
     ];
@@ -477,7 +477,7 @@ ${section('版本来源', basis)}`;
     const stringFields=run.items.flatMap(item=>Object.entries(item.fields).flatMap(([key,value])=>
       typeof value==='string'?[[technicalCode(item.id),code(key),pre(value)]]:[]));
     const projectedFields=stringFields.length===0?'':section('投影字符串字段（只读）',
-      html`<details><summary>查看原文（全文，不截断）</summary>${table(['条目','字段','原文'],stringFields)}</details>`);
+      technical(table(['条目','字段','原文'],stringFields),'查看原文（全文，不截断）'));
     body = html`<div class="hub-stack" data-task-record>${box({title:'技术信息',meta:'供排查和对账使用'},html`<div data-technical>${summary}</div>`)}
 ${await runSharing(ctx,run)}
 ${section('来源', sources)}
@@ -520,7 +520,7 @@ export function callTable(lines: readonly CallLogLine[], admin: boolean, users: 
         line.run === null ? '' : link(`/console/runs/${line.run}`, html`查看任务<span class="ch-visually-hidden">（${line.at} 的调用）</span>`),
         ...(compact ? [] : [technicalCode(line.trace_id), line.session ?? '', html`${technicalCode(line.args_digest.slice(0, 16))}（${line.args_size}）`]),
       ];
-      if (admin) row.push(line.admin_reasons?.length?html`${line.admin_note??''}<details><summary>完整理由（${line.admin_reasons.length} 条）</summary><ol>${line.admin_reasons.map(reason=>html`<li>${pre(reason)}</li>`)}</ol></details>`:line.admin_note??'');
+      if (admin) row.push(line.admin_reasons?.length?html`${line.admin_note??''}${fold(`完整理由（${line.admin_reasons.length} 条）`,html`<ol>${line.admin_reasons.map(reason=>html`<li>${pre(reason)}</li>`)}</ol>`,{compact:true})}`:line.admin_note??'');
       return row;
     }),
     '没有调用',

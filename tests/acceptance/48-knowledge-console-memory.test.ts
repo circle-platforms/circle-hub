@@ -56,7 +56,7 @@ test('space panels show all four readable scopes and only verified own knowledge
  assert.match(own.body,/已验证<\/span><span class="ch-tip-bubble"|已验证<\/span>[\s\S]{0,40}ch-tip-bubble/);assert.ok(own.body.includes('已逐字核对来源引文与路径，不代表陈述已获事实确认。'));
  {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.match(detail.body,/<p class="ch-meta" data-verified-scope>已逐字核对来源引文与路径，不代表陈述已获事实确认。<\/p>/);}
  assert.match(textOf(parse(own.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(own.body,/上限 1073741824 字节/);
- assert.match(own.body,/<details class="hub-stack" id="knowledge-history"><summary[^>]*>知识版本记录<\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>知识版本记录/);
+ assert.match(own.body,/<details class="ch-accordion-item" id="knowledge-history"><summary[^>]*><svg[^>]*>[\s\S]*?<\/svg><span class="ch-accordion-title">知识版本记录<\/span><\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?<span class="ch-accordion-title">知识版本记录/);
  // The label says which version it is, and the hover text gives the full time with its zone (wording table, W37 and W38).
  assert.match(own.body,/<span class="nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
  assert.equal((own.body.match(/href="#grant-knowledge"/g)??[]).length,1);

@@ -10,7 +10,8 @@ import { source as designSource, sources as designSources } from 'circle-design/
 import { feed as designFeed } from 'circle-design/components/activity-feed';
 import { descriptionList } from 'circle-design/components/description-list';
 import { field as designField, FIELD_PARTS } from 'circle-design/components/text-field';
-import { h } from 'circle-design/markup';
+import { h, icon as designIcon } from 'circle-design/markup';
+import { techClass, TECH_PARTS } from 'circle-design/components/tech-details';
 import { tip } from 'circle-design/components/tooltip';
 import { section as designSection } from 'circle-design/components/section';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
@@ -51,12 +52,51 @@ export function badge(text: unknown, tone: Tone | 'plain' | null = null): Html {
   return fromDesign(designBadge({ tone: kind, children: asChild(text) }));
 }
 
+// Lucide's chevron-right, as the library draws it before the title of what folds ({{i chevron-right 12 ch-tech-chev}}).
+const CHEVRON_RIGHT = '<path d="m9 18 6-6-6-6"/>';
+
+/**
+ * What only troubleshooting needs, folded away (the library's technical details): the summary says what it opens, the
+ * content is the body. data-technical marks it for the wording checks, which leave such content alone.
+ */
 export function technical(body: unknown, label = '查看技术信息'): Html {
-  return html`<details class="hub-stack" data-technical><summary>${label}</summary>${body}</details>`;
+  return fromDesign(h('details', { class: techClass(), 'data-technical': true },
+    h('summary', null, designIcon(CHEVRON_RIGHT, { size: 12, className: TECH_PARTS.chev }), asChild(label)),
+    h('div', { class: TECH_PARTS.body }, asChild(body))));
 }
 
+/** One raw value as the technical details show it: a block of text as it is. */
+export const techText = (value: unknown): Html => fromDesign(h('pre', { class: TECH_PARTS.pre }, asChild(value)));
+
 /** A technical value behind a disclosure that says what it opens (wording table, W25): never the bare word 查看. */
-export const technicalCode=(value:unknown)=>technical(code(value),'查看编号');
+export const technicalCode=(value:unknown)=>technical(techText(value),'查看编号');
+
+/**
+ * Versions from the newest down (the library's version history, without pick boxes): each a dot on the rail, what the
+ * version is (a link to it, with its state when given) and who recorded it. The newest of the first page is the current
+ * one. older: the link to the earlier versions; compare: what compares two versions, under the list.
+ */
+export function versionList(label: string, items: readonly { href: string; what: unknown; state?: unknown; who: unknown }[], options: { current?: boolean; older?: { href: string; label: string }; compare?: Html } = {}): Html {
+  return fromDesign(h('div', { class: 'ch-versions ch-versions--plain' },
+    h('ol', { class: 'ch-versions-list', 'aria-label': label }, items.map((item, index) => h('li', { class: options.current && index === 0 ? 'ch-versions-item is-current' : 'ch-versions-item' },
+      h('span', { class: 'ch-versions-rail', 'aria-hidden': 'true' }, h('span', { class: 'ch-versions-dot' })),
+      h('div', { class: 'ch-versions-body' },
+        h('div', { class: 'ch-versions-head' }, h('a', { class: 'ch-versions-what', href: item.href }, asChild(item.what)), item.state === undefined ? null : asChild(item.state)),
+        h('span', { class: 'ch-versions-who' }, asChild(item.who)))))),
+    options.older === undefined ? null : h('a', { class: 'ch-versions-older', href: options.older.href }, options.older.label),
+    options.compare === undefined ? null : asChild(options.compare)));
+}
+
+/**
+ * A part most readers do not need every time, folded away (the library's accordion, one item): the title with its arrow,
+ * the content under it. compact: the detail pane's or a table cell's size. summaryTitle: a hint on the title.
+ */
+export function fold(title: unknown, body: unknown, options: { open?: boolean; id?: string; attrs?: Readonly<Record<string, string | true>>; summaryTitle?: string; compact?: boolean } = {}): Html {
+  return fromDesign(h('div', { class: options.compact ? 'ch-accordion ch-accordion--sm' : 'ch-accordion' },
+    h('details', { class: 'ch-accordion-item', id: options.id, ...options.attrs, open: options.open || undefined },
+      h('summary', { title: options.summaryTitle }, designIcon(CHEVRON_RIGHT, { size: 14, className: 'ch-accordion-chev' }), h('span', { class: 'ch-accordion-title' }, asChild(title))),
+      h('div', { class: 'ch-accordion-body' }, asChild(body)))));
+}
 export const section = titledSection;
 export function areaPage(chrome:PageChrome,content:unknown,inspector?:Html):Html{
   const layout=content instanceof Html?content.layout:{};
@@ -110,7 +150,7 @@ export async function sourceBlock(ctx: PageContext, reference: string, quotation
     }
   } catch { /* Reference diagnostics remain behind the explicit technical disclosure. */ }
   // Several sources on a page carry the same link: to a screen reader each says which source it opens.
-  return fromDesign(designSource({ wrap: true, file: asChild(evidence(name)), at, state: state === undefined ? undefined : asChild(state), open: open && { ...open, name: at === undefined ? name : `${name} · ${at}` }, unavailable: open ? undefined : '无法打开', quote, more: asChild(technical(code(reference), '查看引用')) }));
+  return fromDesign(designSource({ wrap: true, file: asChild(evidence(name)), at, state: state === undefined ? undefined : asChild(state), open: open && { ...open, name: at === undefined ? name : `${name} · ${at}` }, unavailable: open ? undefined : '无法打开', quote, more: asChild(technical(techText(reference), '查看引用')) }));
 }
 
 /** The sources of one thing (the library's source list), one column. */

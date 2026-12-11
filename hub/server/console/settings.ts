@@ -1,5 +1,5 @@
 import { commandBlock } from './presentation.ts';
-import { evidence, tooltip, field, facts, technicalCode, technical } from './presentation.ts';
+import { evidence, tooltip, field, facts, fold, technicalCode, technical } from './presentation.ts';
 import { X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -47,14 +47,14 @@ export function trustSteps(fingerprint?: string | null): Html {
   const digest = typeof fingerprint === 'string' && fingerprint.length > 0
     ? html`<p>服务器证书 SHA-256 指纹：${technicalCode(fingerprint)}</p>`
     : '';
-  return html`<details open><summary>HTTPS 证书确认说明（无需手动导入，无需重启）</summary>
+  return fold('HTTPS 证书确认说明（无需手动导入，无需重启）',html`
 ${digest}
 <p>${tooltip('内置自签证书','这个 Hub 使用本机签发的自签 HTTPS 证书；首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可，无需导出或安装 ca.crt，也无需重启浏览器、Circle 或电脑。')}</p>
 <ol class="ch-meta">
 <li><b>浏览器首次打开</b>：若提示连接存在证书风险，核对上方的服务器证书 SHA-256 指纹（也可在运行 Hub 的服务器上执行 ${code('circle-hub tls status')} 核对），确认继续访问即可。</li>
 <li><b>Circle 首次连接</b>：直接按下方地址添加或连接，首次连接弹出证书指纹确认时核对后确认信任一次，之后直接连通。</li>
 </ol>
-</details>`;
+`,{open:true});
 }
 
 /**

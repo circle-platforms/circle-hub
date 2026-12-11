@@ -110,12 +110,9 @@ const SHELL_CSS = `
 [data-knowledge-selection]:not(:has(input[name="selected_entry"]:checked)) > .ch-bulkbar { display: none; }
 [data-grant-controls] { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
 [data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
-.ch-table-wrap .ch-table [data-technical] { min-width: 4em; }
-.ch-table-wrap .ch-table [data-technical][open] { max-width: 24rem; }
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-inspector [data-fields] { grid-template-columns: minmax(0, 1fr); }
-[data-technical] > summary,[data-knowledge-guide] > summary { color: var(--text-link); font: 400 12px/18px var(--font-sans); cursor: pointer; }
 .ch-dialog [data-fields] { display: grid; gap: var(--space-3); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-app-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
@@ -204,7 +201,7 @@ const HEALTH_CSS = `
 // tabs, counts, times). The shared design system is unchanged: both sizes are its own. These rules come last, after the
 // rules of the same weight above that they replace.
 const TYPE_CSS = `
-.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-figure-tableview > summary,[data-filters] label,[data-technical] > summary,[data-knowledge-guide] > summary{font-size:13px;line-height:20px}
+.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-figure-tableview > summary,[data-filters] label{font-size:13px;line-height:20px}
 .ch-table th,.ch-section-label{font-size:13px;line-height:18px}
 `;
 
