@@ -4,30 +4,22 @@ import { FONT_CSS } from './fonts.ts';
 import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
-:where(.hub) *,:where(.hub) *::before,:where(.hub) *::after{box-sizing:border-box}
-:where(.hub) b,:where(.hub) strong{font-weight:600}
-:where(.hub) code,:where(.hub) pre,.num,.nowrap,:where(.hub) time{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-:where(.hub) code{font-size:12px;overflow-wrap:anywhere}
+.num,.nowrap,:where(.hub) time{font-family:var(--font-mono)}
 .hub-original-preview{max-height:55vh;overflow:auto}
-:where(.hub) pre{white-space:pre-wrap;overflow:auto;max-width:100%}
-:where(.hub) p{margin:0}
 /* The library's element rules set block margins to zero; the console's own prose (lists and plain headings written without a
    library class) keeps the browser's spacing it was laid out with. */
 :where(.hub) :is(ul,ol):is(:not([class*="ch-"]),.ch-meta){margin-block:1em}
 :where(.hub) h2:not([class]){margin-block:.83em}
 :where(.hub) h3:not([class]){margin-block:1em}
 .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.nowrap{white-space:nowrap}.grow{flex:1;min-width:0}.break{overflow-wrap:anywhere}
+.nowrap{white-space:nowrap}
 .error{color:var(--status-fail-text)}
 .live-module{display:contents}
-.t-pass{color:var(--status-pass-text)}.t-failure{color:var(--status-fail-text)}.t-judgment{color:var(--status-info-text)}.t-incomplete{color:var(--status-warn-text)}.t-unknown{color:var(--text-secondary);font-weight:600}
-.fill-pass{fill:var(--status-pass)}.fill-fail{fill:var(--status-fail)}.fill-judgment{fill:var(--status-info)}
-.fill-incomplete{fill:var(--status-warn)}.fill-unknown,.fill-unchecked{fill:var(--status-muted)}
+.t-unknown{color:var(--text-secondary);font-weight:600}
 `;
 
 // Composition rules adapt the shared components without introducing a second palette.
 const SHELL_CSS = `
-[hidden]{display:none!important}
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 /* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
 [data-editor-foreground]{--form-ground:var(--surface-0)}
@@ -54,15 +46,11 @@ const SHELL_CSS = `
 [data-area-content], [data-area-content] :is(.ch-section, .hub-stack) { min-width: 0; }
 [data-area-content] :is(.ch-section, .hub-stack) { margin: 0; }
 [data-area-content] > :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-6); }
-[data-area-content] pre { max-width: 100%; box-sizing: border-box; overflow: auto; }
-[data-area-content] .ch-input input, [data-area-content] .ch-input select, [data-area-content] .ch-input textarea { width: 100%; }
-[data-area-content] .ch-dialog-body { min-width: 0; }
 [data-knowledge-selection] { min-width: 0; }
 [data-grant-controls] { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
 [data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
-.ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
 /* A short list inside a table cell or a card: no marker, no indent. */
 .hub-plain-list { margin: 0; padding: 0; list-style: none; }
@@ -87,10 +75,4 @@ const HEALTH_CSS = `
 }
 `;
 
-// Findings of the audit against the modern-web-guidance guides (2026-11-12) that need no design decision.
-const AUDIT_CSS = `
-/* html, code blocks: code inside a block keeps the block's size and wrapping, not the inline code's. */
-:where(.hub) pre code { font-size: inherit; overflow-wrap: inherit; }
-`;
-
-export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
+export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n`;
