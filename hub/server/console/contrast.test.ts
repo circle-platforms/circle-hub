@@ -11,7 +11,14 @@ test('both token themes pass text, control, selected-row, badge and chart contra
  assert.equal(contrast([0,0,0,1],[1,1,1,1]),21);assert.deepEqual(composite([1,1,1,.5],[0,0,0,1]),[.5,.5,.5,1]);
  const samples=auditContrast(JSON.parse(readFileSync(createRequire(import.meta.url).resolve('circle-design/tokens.json'),'utf8')));
  const failures=samples.filter(row=>row.ratio<row.required);assert.deepEqual(failures,[],JSON.stringify(failures,null,2));
- assert.ok(samples.length>250);assert.match(CSS,/PR #135/);assert.match(CSS,/\.ch-row-meta[\s\S]+color:var\(--text-secondary\)/);assert.match(CSS,/aria-pressed="true"[\s\S]+var\(--focus-ring\)/);assert.match(CSS,/\.ch-figure--legible \{ --chart-dim: \.9; --chart-loading: \.9; \}/);assert.match(CSS,/\.ch-figure--legible\.is-loading \{ --chart-dim: 1; \}/);assert.match(chart('T',[{label:'a',values:[1]}],[{label:'n'}]).text,/^<figure class="ch-figure ch-figure--legible"/);
+ assert.ok(samples.length>250);assert.match(CSS,/PR #135/);
+ // The states PR #135 asked for are the library's own (decision 292): a pressed or current chip and a checked option keep a
+ // focus-colour line, and a pointed-at or selected list row's facts, owed words and time take the secondary colour.
+ assert.match(DESIGN_CSS,/\.ch-chip\[aria-pressed="true"\], \.ch-chip\[aria-current="true"\], \.ch-chip\.is-active \{[^}]*box-shadow: inset 0 0 0 1px var\(--focus-ring\)/);
+ assert.match(DESIGN_CSS,/\.ch-seg:not\(\.is-ready\) > button:is\(\[aria-checked="true"\], \[aria-pressed="true"\]\) \{[^}]*box-shadow: inset 0 0 0 1px var\(--focus-ring\)/);
+ assert.match(DESIGN_CSS,/\.ch-row:hover \.ch-row-meta, \.ch-row\.is-selected \.ch-row-meta, \.ch-row\.is-checked \.ch-row-meta \{ color: var\(--text-secondary\); \}/);
+ assert.match(DESIGN_CSS,/\.ch-row:hover \.ch-row-time, \.ch-row\.is-selected \.ch-row-time, \.ch-row\.is-checked \.ch-row-time \{ color: var\(--text-secondary\); \}/);
+ assert.ok(samples.some(row=>row.role.endsWith('/surface-hover/quiet'))&&samples.some(row=>row.role.endsWith('/0.12/quiet')));assert.match(CSS,/\.ch-figure--legible \{ --chart-dim: \.9; --chart-loading: \.9; \}/);assert.match(CSS,/\.ch-figure--legible\.is-loading \{ --chart-dim: 1; \}/);assert.match(chart('T',[{label:'a',values:[1]}],[{label:'n'}]).text,/^<figure class="ch-figure ch-figure--legible"/);
  // Decorative hairlines, chart grids, brand marks and disabled controls do not establish a passing sample.
  assert.ok(!samples.some(row=>/hairline|chart-grid|disabled|brand-/.test(row.role)));
  assert.equal(samples.filter(row=>row.role.includes('/source-hit/')).length,12);assert.match(CSS,/\.hub-original-preview \.ch-source-mark\{outline:1px solid var\(--focus-ring\)/);

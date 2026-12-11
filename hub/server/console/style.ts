@@ -39,7 +39,6 @@ const SHELL_CSS = `
 .hub-column{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
 
 
-.ch-chip[aria-current] { background:var(--surface-pressed);box-shadow:inset 0 0 0 1px var(--focus-ring);color:var(--text-primary); }
 /* A plain column of blocks (the content area, a form, the account in the navigation): the console's own, so that only titled
    sections carry the library's section class. */
 .hub-stack { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -55,8 +54,6 @@ const SHELL_CSS = `
 .hub-lines .ch-when { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
-/* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
-.ch-table tbody tr.is-selected:hover td { background: color-mix(in srgb, var(--area) 8%, transparent); }
 [data-area-content], [data-area-content] :is(.ch-section, .hub-stack) { min-width: 0; }
 [data-area-content] :is(.ch-section, .hub-stack) { margin: 0; }
 [data-area-content] > :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-6); }
@@ -75,9 +72,6 @@ const SHELL_CSS = `
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
 /* A short list inside a table cell or a card: no marker, no indent. */
 .hub-plain-list { margin: 0; padding: 0; list-style: none; }
-/* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
-   rule for an option chosen before its script runs, and after it, so it wins. */
-.ch-seg > button[role="radio"][aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
 /* The sections and stacks a page nests in the sign-in panel (the library's signInShell()) stand as far apart as the
    panel's own blocks. */
 [data-sign-in] :is(.ch-section, .hub-stack) { gap: var(--space-4); }
@@ -139,15 +133,4 @@ const AUDIT_CSS = `
 }
 `;
 
-// Hub PR #135: contrast on composed hover, selected and pressed surfaces. These were in the design library's copy of
-// the console's old styles, ahead of the library's rules; the console keeps them as its own, in the same place, now that
-// the copy is gone (decision 265).
-const CONTRAST_CSS = `
-/* PR #135: contrast on composed hover, selected and pressed surfaces. */
-:is(.ch-row:hover,.ch-row.is-selected,.ch-row[aria-current],.ch-table tr:hover,.ch-table tr.is-selected,.ch-table tr[aria-selected="true"],.ch-nav-item:hover,.ch-nav-item[aria-current],.ch-nav-subitem:hover,.ch-nav-subitem[aria-current]) :is(.ch-meta,.ch-row-meta,.ch-time,.ch-nav-count,.ch-section-label,.ch-field-hint,.ch-kv dt,time){color:var(--text-secondary)}
-:is(.ch-row:hover,.ch-row.is-selected,.ch-row[aria-current],.ch-table tr:hover,.ch-table tr.is-selected,.ch-table tr[aria-selected="true"]) a:not(.ch-btn){color:var(--text-primary)}
-:is(.ch-chip[aria-pressed="true"],.ch-chip[aria-current],.ch-seg button[aria-selected="true"],.ch-seg button[aria-checked="true"],.ch-seg a[aria-current]){box-shadow:inset 0 0 0 1px var(--focus-ring)}
-:is(.ch-btn--primary,.ch-btn--secondary,.ch-btn--danger,.ch-btn--ghost,.ch-chip,.ch-seg button,.ch-seg a,.ch-icon-btn):active{box-shadow:inset 0 0 0 1px var(--focus-ring)}
-`;
-
-export const CSS = `${FONT_CSS}\n${CONTRAST_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
+export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
