@@ -1,7 +1,7 @@
 // Fixed, SRI-pinned DOM enhancement. It reads only server-rendered links, forms and chart readouts.
 export const INTERACTION_SCRIPT = `(() => {
  if (!document.querySelector) return;
- let request = null, sequence = 0, changedHistory = false, activeDialog = null, dialogOpener = null, lastPath = location.pathname + location.search;
+ let request = null, sequence = 0, changedHistory = false, activeDialog = null, dialogOpener = null, lastPath = location.pathname + location.search, tipCount = 0;
  const dialogOpeners = new Map(), dialogParents = new Map(), inert = new Map(), pendingForms = new WeakSet(), disabledByUs = new Set(), successful = new WeakSet();
  const controls = 'a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
  const currentDialog = () => { let id;try{id=decodeURIComponent(location.hash.slice(1));}catch{return null;}const node=document.getElementById(id);return node?.matches('.ch-dialog-layer')?node:null; };
@@ -9,7 +9,7 @@ export const INTERACTION_SCRIPT = `(() => {
  const details = (root) => [...root.querySelectorAll('details')].map((node,i) => [node.id || (node.querySelector('summary')?.textContent.trim() || '') + ':' + i,node]);
  const fields = (root) => [...root.querySelectorAll('input,textarea,select')].filter(node => node.name && node.type !== 'hidden' && node.type !== 'password' && node.type !== 'file');
  const fieldKey = (node) => (node.form?.getAttribute('action') || '') + ':' + node.name + ':' + (node.type === 'checkbox' || node.type === 'radio' ? node.value : '');
- const scrollNodes = (root) => [...root.querySelectorAll('.ch-pane,.ch-nav,.ch-inspector,.ch-table-wrap')];
+ const scrollNodes = (root) => [...root.querySelectorAll('.ch-pane,.ch-nav,.ch-inspector,.ch-table-scroll')];
  const snapshot = (root) => ({
   open: new Map(details(root).map(([key,node]) => [key,node.open])),
   scroll: scrollNodes(root).map(node => [node.scrollLeft,node.scrollTop]),
@@ -34,12 +34,15 @@ export const INTERACTION_SCRIPT = `(() => {
   if (next === activeDialog) return;
   for (const [node,value] of inert) if (node.isConnected) node.inert = value;
   inert.clear(); const old = activeDialog; activeDialog = next;
+  // The card is modal only while this script holds the page behind it inert; the markup alone does not say so.
+  old?.querySelector('[role="dialog"]')?.removeAttribute('aria-modal');
   if (!next) { dialogOpener=dialogOpeners.get(old?.id) || dialogOpener;if (dialogOpener?.isConnected && visible(dialogOpener)) dialogOpener.focus({preventScroll:true}); else if (old) { const heading=document.querySelector('.ch-inspector h2,.ch-page-head-title');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});} }dialogOpener=null; return; }
   if (!old && !dialogOpener) dialogOpener = document.activeElement;
   for (let node = next; node.parentElement; node = node.parentElement) {
    for (const sibling of node.parentElement.children) if (sibling !== node && sibling instanceof HTMLElement) { inert.set(sibling,sibling.inert); sibling.inert = true; }
    if (node.parentElement === document.body) break;
   }
+  next.querySelector('[role="dialog"]')?.setAttribute('aria-modal','true');
   const focus=()=>{if(currentDialog()!==next||!next.isConnected)return;const card=next.querySelector('[role="dialog"]')||next;card.tabIndex=-1;card.focus({preventScroll:true});};
   focus();requestAnimationFrame(()=>{if(!next.contains(document.activeElement))focus();});
  };
@@ -50,7 +53,7 @@ export const INTERACTION_SCRIPT = `(() => {
   const node = heading || selected; if (node) { if (heading) heading.tabIndex = -1; node.focus({preventScroll:true}); }
  };
  const focusOriginal=()=>{const hit=document.getElementById('quoted-text');if(hit&&location.hash==='#quoted-text')requestAnimationFrame(()=>{if(hit.isConnected){hit.scrollIntoView({block:'center',inline:'nearest'});hit.focus({preventScroll:true});}});};
- const controlTips=()=>{for(const control of document.querySelectorAll('button[title],a.ch-btn[title]')){if(control.closest('.ch-tip')||control.querySelector('.ch-tip-bubble'))continue;const description=control.getAttribute('title');let host=control;if(control.matches(':disabled,[aria-disabled="true"]')){host=document.createElement('span');control.replaceWith(host);host.append(control);host.tabIndex=0;host.setAttribute('title',description);}if(control.tagName==='BUTTON')control.dataset.actionLabel=control.textContent.trim();host.classList.add('ch-tip');host.setAttribute('aria-description',description);const bubble=document.createElement('span');bubble.className='ch-tip-bubble';bubble.setAttribute('role','tooltip');bubble.setAttribute('aria-hidden','true');bubble.textContent=description;host.append(bubble);}};
+ const controlTips=()=>{for(const control of document.querySelectorAll('button[title],a.ch-btn[title]')){if(control.closest('.ch-tip')||control.querySelector('.ch-tip-bubble'))continue;const description=control.getAttribute('title');let host=control;if(control.matches(':disabled,[aria-disabled="true"]')){host=document.createElement('span');control.replaceWith(host);host.append(control);host.tabIndex=0;}if(control.tagName==='BUTTON')control.dataset.actionLabel=control.textContent.trim();const bubble=document.createElement('span');bubble.id='tip-control-'+(++tipCount);bubble.className='ch-tip-bubble';bubble.setAttribute('role','tooltip');bubble.setAttribute('aria-hidden','true');bubble.textContent=description;host.classList.add('ch-tip');host.setAttribute('aria-describedby',[...(host.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),bubble.id].join(' '));host.append(bubble);}};
  document.addEventListener('invalid',event=>{const node=event.target;if(!node.closest?.('[data-editor-foreground]'))return;for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;},true);
  let tocFrame=null;
  const syncContents=()=>{
@@ -125,9 +128,11 @@ export const INTERACTION_SCRIPT = `(() => {
  };
  const hideChart = (figure) => { figure.querySelector('.ch-chart-tip')?.setAttribute('hidden','');figure.querySelector('.ch-chart')?.classList.remove('is-dim');figure.querySelectorAll('[data-chart-index]').forEach(node => node.classList.remove('is-hot')); };
  document.addEventListener('pointerover',event => { positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
- document.addEventListener('pointerout',event => { const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
+ // A tooltip closed with Esc stays closed until the pointer and focus have both left its trigger.
+ const undismiss = (event) => { const trigger = event.target.closest?.('.ch-tip.is-dismissed');if (trigger && !trigger.contains(event.relatedTarget)) requestAnimationFrame(() => { if (!trigger.matches(':hover') && !trigger.contains(document.activeElement)) trigger.classList.remove('is-dismissed'); }); };
+ document.addEventListener('pointerout',event => { undismiss(event);const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
  document.addEventListener('focusin',event => { positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
- document.addEventListener('focusout',event => { const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
+ document.addEventListener('focusout',event => { undismiss(event);const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
  document.addEventListener('click',event => {
   if (!(event.target instanceof Element) || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest('a[href]');
@@ -151,12 +156,15 @@ export const INTERACTION_SCRIPT = `(() => {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
+  // Esc closes what is nearest first: a tooltip on show, then the dialog, then the detail page.
+  if (event.key === 'Escape') { const shown = [...document.querySelectorAll('.ch-tip:not(.is-dismissed)')].filter(tip => tip.matches(':hover,:focus-within,.is-open') && tip.querySelector(':scope > .ch-tip-bubble')?.getClientRects().length);if (shown.length) { event.preventDefault();for (const tip of shown) tip.classList.add('is-dismissed');return; } }
   const dialog = currentDialog();
   if (dialog) {
    if (event.key === 'Escape') { event.preventDefault();closeDialog();return; }
    if (event.key === 'Tab') { const list = [...dialog.querySelectorAll(controls)].filter(visible),at = list.indexOf(document.activeElement);if (!list.length) { event.preventDefault();(dialog.querySelector('[role="dialog"]')||dialog).focus(); } else if (event.shiftKey && at <= 0) { event.preventDefault();list.at(-1).focus(); } else if (!event.shiftKey && at === list.length-1) { event.preventDefault();list[0].focus(); } }return;
   }
-  if (event.key === 'Escape') { const back = document.querySelector('.ch-app.is-detail [aria-label="返回列表"] a');if(back) { event.preventDefault();void navigate(back.href); }return; }
+  // Not from a field: there Esc belongs to the input method and the field, and leaving would drop what was typed.
+  if (event.key === 'Escape') { if (event.isComposing || target.closest('input,textarea,select,[contenteditable]')) return;const back = document.querySelector('.ch-app.is-detail [aria-label="返回列表"] a');if(back) { event.preventDefault();void navigate(back.href); }return; }
   if (target.closest('input,textarea,select,button,summary,[data-theme-switch]')) return;
   const point = target.closest('[data-chart-index]');
   if (point && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) { const list = [...point.closest('[data-chart]').querySelectorAll('[data-chart-index]')],at = list.indexOf(point),next = list[Math.max(0,Math.min(list.length-1,at+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1)))];event.preventDefault();next.focus();showChart(next);return; }

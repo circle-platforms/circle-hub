@@ -127,8 +127,7 @@ const SHELL_CSS = `
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
 .ch-app[data-without-inspector] { grid-template-columns: var(--nav-width) minmax(0, 1fr); }
-.ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
-.ch-table-wrap:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; }
 .ch-table { width: max-content; min-width: 100%; }
 .ch-table td { max-width: 32rem; overflow-wrap: anywhere; }
 /* PR #135, contrast on a selected row: pointing at it keeps the selection's tint instead of deepening it. */
@@ -310,7 +309,7 @@ const AUDIT_CSS = `
 .ch-original-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A scroll region holds what is placed out of the flow inside it (the text kept for screen readers in a link of a wide
    table): without this that text stood where the table's far column is and made the page itself wider than the screen. */
-.ch-table-wrap { position: relative; }
+.ch-table-scroll { position: relative; }
 /* accessibility, headings: where the list is hidden and the detail stands alone (up to 1180px) the page's title is still
    its level-one heading, for a screen reader; on a wider screen the list's own heading is shown and this one is absent. */
 .ch-detail-heading { display: none; }

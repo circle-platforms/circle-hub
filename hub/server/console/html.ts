@@ -3,6 +3,7 @@
 // Content-Security-Policy. Dynamic values only ever go into element text or double-quoted attributes; links are built
 // from fixed paths and encoded query parameters. Every page of a signed-in account has the side navigation of the design
 // canvas; all pages have the theme script, and only pages with live modules have the live script.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import { KnowledgeSearchScopeSchema, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import type { LiveEventName } from './live.ts';
@@ -33,6 +34,25 @@ import {
   teamPath,
   workflowsPath,
 } from './routes.ts';
+
+// How often each tooltip id has been given in the request being rendered (see tipId).
+const tipIds = new AsyncLocalStorage<Map<string, number>>();
+/** Runs a request with its own count of tooltip ids. */
+export const countingTipIds = <T>(render: () => T): T => tipIds.run(new Map(), render);
+/**
+ * The id of a tooltip's description (the library's tip() describes its trigger by reference), made from its words: a
+ * page rendered again from the same content is the same page, and a part of a later render that a live refresh puts into
+ * the page reuses the ids of the same words, so an id that meets another always stands for the same words. In one request
+ * a second tooltip with the same words takes a number after the id.
+ */
+export const tipId = (text: string): string => {
+  const id = 'tip-' + createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 10);
+  const seen = tipIds.getStore();
+  if (!seen) return id;
+  const n = (seen.get(id) ?? 0) + 1;
+  seen.set(id, n);
+  return n === 1 ? id : `${id}-${n}`;
+};
 
 /** Markup that is already safe: produced by `html` or a constant of this module. */
 export class Html {
@@ -146,7 +166,7 @@ export function table(headers: readonly (string|Html)[], rows: readonly unknown[
  * pattern it rewrites lives in the design library next to the table it matches.
  */
 export function nameTables<T>(part: T, name: string): T | Html {
-  if (!(part instanceof Html) || !part.text.includes('aria-label="表格"><table class="ch-table"') || !name.trim()) return part;
+  if (!(part instanceof Html) || !part.text.includes('<caption class="ch-visually-hidden">表格</caption>') || !name.trim()) return part;
   return new Html(designNameTables(part.text, name.trim(), '表格'), part.layout);
 }
 
@@ -156,7 +176,7 @@ export function definitions(pairs: readonly (readonly [string | Html, unknown])[
 
 /** A titled part of a page (the library's section); the hint shows on hover over the title, the count right after it. */
 export function section(title: string, body: unknown, hint?: string, count?: number): Html {
-  return fromDesign(designSection({ head: { title: hint === undefined ? title : tip({ start: true, label: title, text: hint }), ...(count === undefined ? {} : { count: String(count) }) }, children: asChild(body) }));
+  return fromDesign(designSection({ head: { title: hint === undefined ? title : tip({ start: true, id: tipId(hint), label: title, text: hint }), ...(count === undefined ? {} : { count: String(count) }) }, children: asChild(body) }));
 }
 
 /**

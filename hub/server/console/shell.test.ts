@@ -101,7 +101,9 @@ test('layout slots keep authorized navigation inside the active area and preserv
   assert.equal(attr(elements(inspector, 'a')[0], 'href'), back);
   const hint = all.find((el) => attr(el, 'id') === 'page-hint')!;
   assert.equal(attr(hint, 'role'), 'tooltip');
-  assert.ok(all.some((el) => attr(el, 'aria-describedby') === 'page-hint' && attr(el, 'title') === '合成用法提示'));
+  assert.equal(attr(hint, 'aria-hidden'), 'true');
+  assert.equal(text(hint), '合成用法提示');
+  assert.ok(all.some((el) => attr(el, 'aria-describedby') === 'page-hint' && attr(el, 'title') === undefined));
 });
 
 test('folder navigation stops at three levels without hiding the link that opens deeper folders', () => {

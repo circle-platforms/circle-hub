@@ -40,7 +40,7 @@ test('an original the dictionary replaced says so in its detail: how many places
  for(const artifact of [masked,plain])await spaces.archiveSource(hub.admin.principal,{artifact:artifact.digest,message:'archive:'+artifact.digest,space:'team',path:'/团队原文'});
  const detail=async(sha256:string,artifact:string)=>web.get('/console/knowledge/source?'+new URLSearchParams({sha256,artifact}));
  const shown=await detail(masked.body.sha256,masked.digest);assert.equal(shown.status,200);
- assert.match(shown.body,/<dt><span class="ch-tip[^"]*"[^>]*title="读入时按管理员配置的遮盖字典替换过。这里保存和显示的是替换后的内容，不是业务系统给出的原样内容；被替换的值 Hub 没有保存。"[^>]*>遮盖/);
+ assert.match(shown.body,/<dt><span class="ch-tip[^"]*"[^>]*aria-describedby="(tip-[0-9a-z-]+)">遮盖[^<]*<span class="ch-tip-bubble" id="\1" role="tooltip" aria-hidden="true">读入时按管理员配置的遮盖字典替换过。这里保存和显示的是替换后的内容，不是业务系统给出的原样内容；被替换的值 Hub 没有保存。<\/span>/);
  assert.match(shown.body,/已替换 2 处/);
  assert.ok(shown.body.includes('password=[密码已遮盖 *****]'),'the preview is the replaced text');
  // The rule's name and the dictionary's digest are not on the page: a reader needs to know that, not which.

@@ -136,11 +136,11 @@ try {
     await capture('archive-list', list);
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 1000, deviceScaleFactor: 1, mobile: false });
     await open(list);
-    assert.equal(await evaluate("document.querySelector('.ch-table-wrap').scrollWidth>document.querySelector('.ch-table-wrap').clientWidth"), true);
-    await evaluate("document.querySelector('.ch-table-wrap').scrollLeft=9999");
+    assert.equal(await evaluate("document.querySelector('.ch-table-scroll').scrollWidth>document.querySelector('.ch-table-scroll').clientWidth"), true);
+    await evaluate("document.querySelector('.ch-table-scroll').scrollLeft=9999");
     assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'), false);
     await shot('archive-table-scrolled-light-390');
-    checks.push('390px table scrolls inside ch-table-wrap and the page has no horizontal overflow');
+    checks.push('390px table scrolls inside ch-table-scroll and the page has no horizontal overflow');
     await open(hub.url + '/console/knowledge?' + new URLSearchParams({ view: 'sources', scope: 'personal', space: user.user.id, path: imported.body.path }));
     const selected = await evaluate("[...document.querySelectorAll('tr[data-row-href] a')].find(a=>a.textContent==='synthetic-upload.txt')?.href");
     assert.ok(selected, 'selection comes from the rendered list link');
@@ -236,7 +236,7 @@ try {
     const capacityUser=await hub.createUser('合成容量成员'),capacityOwner=await openConsole(hub,capacityUser.token),legacy=await legacyRootSource(hub.records,capacityUser.principal),capacityMember=hub.url+'/console/team/'+capacityUser.user.id,capacityOwn=hub.url+'/console/knowledge/space?'+new URLSearchParams({space:capacityUser.user.id,path:'/'});
     await capture('capacity-member',capacityMember);
     assert.ok((await evaluate('document.body.innerText')).includes(formatCapacity(legacy.expected)));
-    assert.equal(await evaluate("document.querySelector('.ch-capacity-value').title"),exactBytes(legacy.expected));
+    assert.equal(await evaluate("document.getElementById(document.querySelector('.ch-capacity-value').getAttribute('aria-describedby')).textContent"),exactBytes(legacy.expected));
     await capture('capacity-adjust-dialog',capacityMember+'#adjust-member-capacity');
     await evaluate("document.querySelector('#adjust-member-capacity [name=amount]').value='0.5';document.querySelector('#adjust-member-capacity [name=unit]').value='mb';document.querySelector('#adjust-member-capacity form,form#adjust-member-capacity')?.submit()");
     await wait("location.pathname==='/console/team/"+capacityUser.user.id+"'&&location.hash===''");

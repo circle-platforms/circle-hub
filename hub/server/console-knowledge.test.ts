@@ -10,7 +10,7 @@ function context(deps: unknown, admin = false): PageContext {
 const products = {products:async()=>[],readableProducts:async()=>new Set<string>()};
 test('knowledge removes the retired intake flow card and keeps explanations on the page heading',async()=>{
  const body=String((await knowledgePage(context({products,knowledge:{}}))).body);
- assert.doesNotMatch(body,/知识入库流程|class="knowledge-flow"/);assert.match(body,/title="统一的知识库/);
+ assert.doesNotMatch(body,/知识入库流程|class="knowledge-flow"/);assert.match(body,/aria-describedby="page-hint">知识库<span class="ch-tip-bubble" id="page-hint" role="tooltip" aria-hidden="true">统一的知识库/);
 });
 test('knowledge intake pending items live only in knowledge and an empty list is hidden', async () => {
   const todo = {source:{system:'synthetic',id:'source-1'},missing:'合成缺失内容',next_action:'补充来源',detail:{message:'合成脚本错误'}};

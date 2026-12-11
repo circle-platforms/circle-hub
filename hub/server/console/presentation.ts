@@ -1,6 +1,6 @@
 import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts';
 // Shared component compositions for knowledge and workflow pages. No business decisions or writes.
-import { html, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, type PageChrome } from './html.ts';
+import { html, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
 import { badge as designBadge } from 'circle-design/components/badge';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
@@ -20,7 +20,7 @@ export const evidence=(value:unknown)=>html`<span data-evidence>${value}</span>`
 
 /** The visible label remains the accessible name; the explanation is a focusable description, never raw HTML. */
 export function tooltip(label:unknown,description:string):Html{
- return fromDesign(tip({ start: true, label: asChild(label), text: description }));
+ return fromDesign(tip({ start: true, id: tipId(description), label: asChild(label), text: description }));
 }
 
 /**
@@ -73,7 +73,7 @@ export function commandModal(dialog:CommandDialog):Html{
   const body = dialog.choices !== undefined && dialog.choices.length > 0
     ? html`<p>${dialog.text}</p><fieldset data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<label class="ch-field"><span class="ch-field-label"><input type="radio" name="${dialog.id}-key"${index === 0 ? html` checked` : ''}> ${choice.label}</span><pre class="ch-quote"><code>${choice.command}</code></pre></label>`)}</fieldset>`
     : html`<p>${dialog.text}</p><pre class="ch-quote"><code>${dialog.command}</code></pre>`;
-  return fromDesign(fragmentDialog({ id: dialog.id, label: dialog.title, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
+  return fromDesign(fragmentDialog({ id: dialog.id, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
 }
 
 /** Resolve only through the existing read boundary; missing and forbidden names remain indistinguishable. */
@@ -105,7 +105,7 @@ export async function sourceBlock(ctx: PageContext, reference: string, quotation
 
 /** Native fragment dialogs preserve the existing confirmation form without running a write on open. */
 export function dialog(id:string,title:string,body:Html,actions:Html=html``,form?:{action:string;multipart?:boolean}):Html{
- return fromDesign(fragmentDialog({ id, label: title, title, body: asChild(body), actions: asChild(actions), close: '关闭', form }));
+ return fromDesign(fragmentDialog({ id, title, body: asChild(body), actions: asChild(actions), close: '关闭', form }));
 }
 export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean}={}):Html{
  return fromDesign(linkButton({ href: url, variant: kind, download: options.download, children: asChild(label) }));
