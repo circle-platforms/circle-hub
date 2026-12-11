@@ -342,8 +342,9 @@ export const ICONS = {
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><style>.k{fill:#141a20}.o{stroke:#141a20}@media (prefers-color-scheme:dark){.k{fill:#e8edf2}.o{stroke:#e8edf2}}</style><circle class="o" cx="32" cy="32" r="20" fill="none" stroke-width="2.5" stroke-opacity="0.35"/><circle class="k" cx="32" cy="32" r="8"/><circle cx="32" cy="12" r="6.5" fill="#0894ff"/><circle cx="52" cy="32" r="6.5" fill="#c959dd"/><circle cx="32" cy="52" r="6.5" fill="#ff2e54"/><circle cx="12" cy="32" r="6.5" fill="#ff9004"/></svg>
 `;
 
-export function icon(name: keyof typeof ICONS, cls = 'ico'): Html {
-  return html`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
+/** One of the console's line icons, drawn as the library's icon (ch-i, 16px), as the navigation draws them. */
+export function icon(name: keyof typeof ICONS): Html {
+  return fromDesign(designIcon(`<path d="${ICONS[name]}"/>`, { size: 16 }));
 }
 
 type Place = readonly [NavKey, string, string, keyof typeof ICONS];

@@ -10,7 +10,6 @@ const BASE_CSS = `
 :where(.hub) :is(ul,ol):is(:not([class*="ch-"]),.ch-meta){margin-block:1em}
 :where(.hub) h2:not([class]){margin-block:.83em}
 :where(.hub) h3:not([class]){margin-block:1em}
-.ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nowrap{white-space:nowrap}
 .error{color:var(--status-fail-text)}
 .live-module{display:contents}
