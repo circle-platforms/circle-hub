@@ -12,7 +12,7 @@ export function readinessSatisfiedChip(satisfied: boolean | null): { text: strin
 export function readinessCheckBlock(check: EnvironmentReadinessCheck): Html {
   const state = readinessSatisfiedChip(check.satisfied);
   const disclose = check.satisfied !== true && (check.missing_fact !== undefined || check.next_action !== undefined);
-  return html`<div class="ch-stack" data-readiness-check data-condition="${check.condition}">
+  return html`<div class="hub-column" data-readiness-check data-condition="${check.condition}">
 <div class="ch-actions">${chip(state.text, state.tone)}<span>${check.label}</span><span class="ch-meta" data-condition-id>${check.condition}</span><span class="ch-meta">${when(check.observed_at)}</span></div>
 ${disclose ? html`<p class="ch-meta">缺什么：${check.missing_fact ?? '未说明'}；下一步：${check.next_action ?? '未说明'}</p>` : ''}
 </div>`;
@@ -29,7 +29,7 @@ function occupancyLines(row: EnvironmentReadinessExecutor): Html {
 }
 
 function executorBlock(row: EnvironmentReadinessExecutor): Html {
-  return html`<section class="ch-stack" data-readiness-executor data-ordinal="${row.ordinal}">
+  return html`<section class="hub-column" data-readiness-executor data-ordinal="${row.ordinal}">
 ${row.executor === undefined ? '' : technical(html`${code(row.executor)}`, '查看执行器身份')}
 ${row.checks.map(readinessCheckBlock)}
 ${occupancyLines(row)}

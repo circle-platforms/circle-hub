@@ -130,7 +130,7 @@ function dayCurve(points: readonly CurvePoint[], now: Date, lines: readonly Line
 
 /** A resource: its value now, what it is, the rest of its readings and its curves. The value is the first thing read. */
 function resourceCard(input: { title: string; value: unknown; unit?: string | null; label: unknown; note: unknown; failure?: string | null; figures: Html }): Html {
-  return html`<section class="hub-stack ch-resource"><h2 class="ch-section-label">${input.title}</h2><div class="ch-stat"><span class="ch-stat-value">${input.value}${input.unit ? html`<span class="ch-stat-unit"> ${input.unit}</span>` : ''}</span><span class="ch-stat-label">${input.label}</span><span class="ch-stat-note">${input.note}</span>${input.failure ? html`<span class="ch-stat-note">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
+  return html`<section class="hub-stack hub-resource"><h2 class="ch-section-label">${input.title}</h2><div class="ch-stat"><span class="ch-stat-value">${input.value}${input.unit ? html`<span class="ch-stat-unit"> ${input.unit}</span>` : ''}</span><span class="ch-stat-label">${input.label}</span><span class="ch-stat-note">${input.note}</span>${input.failure ? html`<span class="ch-stat-note">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
 }
 
 function resourceCards(summary: HealthSummary | null, points: readonly CurvePoint[], crashes: readonly StoredProcessEvent[], now: Date): Html {
@@ -208,7 +208,7 @@ function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): H
     const ran = task.rounds > 0;
     const interval = !TIMED.has(task.name) ? '按需' : task.gap_ms !== null ? period(task.gap_ms) : ran ? '只跑过 1 次' : '近 24 小时没有运行';
     return [
-      html`<span class="ch-tool">${TASK_LABEL[task.name]} ${code(task.name)}</span>`,
+      html`<span class="hub-tool">${TASK_LABEL[task.name]} ${code(task.name)}</span>`,
       ran ? count(Math.round(task.db_rows / task.rounds)) : '暂无数据',
       ran ? size(task.db_bytes / task.rounds) : '暂无数据',
       interval, duration(task.last_ms), when(task.last_at, now), count(task.db_rows), size(task.db_bytes),
@@ -319,9 +319,9 @@ function crashBody({ event, points, names }: CrashDetail): Html {
   const who = first?.user === null || first?.user === undefined ? UNKNOWN : names?.get(first.user) ?? UNKNOWN;
   const finding = first === undefined
     ? requests === null
-      ? html`<p class="ch-finding">当时在处理什么：${UNKNOWN}。在途请求日志里没有这个进程，这不等于当时没有请求；服务器重启会清掉这个日志。</p>`
-      : html`<p class="ch-finding">当时没有在处理的请求。</p>`
-    : html`<p class="ch-finding">运行最久的是 ${code(first.name)}（${who}），崩溃时已运行 ${duration(Math.max(0, crashAt - firstAt!))}。${heaps}</p>`;
+      ? html`<p class="hub-finding">当时在处理什么：${UNKNOWN}。在途请求日志里没有这个进程，这不等于当时没有请求；服务器重启会清掉这个日志。</p>`
+      : html`<p class="hub-finding">当时没有在处理的请求。</p>`
+    : html`<p class="hub-finding">运行最久的是 ${code(first.name)}（${who}），崩溃时已运行 ${duration(Math.max(0, crashAt - firstAt!))}。${heaps}</p>`;
   const total = (requests?.length ?? 0) + event.requests_omitted;
   const running = requests === null || total === 0 ? '' : html`<div class="hub-stack"><h3 class="ch-figure-title">当时在处理 ${count(total)} 个请求</h3><p class="ch-meta">显示 ${count(Math.min(requests.length, REQUESTS_SHOWN))} / 共 ${count(total)} · 先开始的在前</p>${requestTable(event, names)}</div>`;
   const report = html`<div class="hub-stack"><h3 class="ch-figure-title">崩溃报告</h3>${event.reports === null ? html`<p class="ch-meta">崩溃报告文件夹读不出来，有没有报告：${UNKNOWN}</p>` : event.reports.length === 0 ? html`<p class="ch-meta">没有崩溃报告</p>` : ''}${crashFacts(event, lastSample)}</div>`;
@@ -331,7 +331,7 @@ function crashBody({ event, points, names }: CrashDetail): Html {
     : event.boot === null || sampled.length === 0
       ? html`<p class="ch-meta">这个进程崩溃之前 5 分钟没有样本。</p>`
       : html`<p class="ch-meta">${legend}曲线断开的一段没有样本${reportOf(event)?.heap?.used_bytes === null || reportOf(event)?.heap?.used_bytes === undefined ? '' : '；红点是崩溃报告里的值'}。</p>${crashCurves(event, points, markedAt)}`;
-  return html`<div class="ch-event-body">${finding}<div class="ch-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div></div>`;
+  return html`<div class="hub-event-body">${finding}<div class="hub-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div></div>`;
 }
 
 function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Date): Row | Html {
@@ -341,7 +341,7 @@ function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Da
   // A crash opens in place: its title ends in an arrow, which points down while it is open.
   const crash: Row = { lead: dot('down'), title: html`${crashTitle(event)}<span class="hub-disclosure" aria-hidden="true"></span>`, facts: [uptime, event.reports?.length === 0 ? '没有崩溃报告' : undefined, runningText(event)], time: when(crashTime(event), now) };
   // One crash is open at a time, so the page reads one crash's samples however many the list shows.
-  if (opened?.event.seq === event.seq) return html`<li id="${anchor}"><details class="ch-event" open><summary class="ch-row">${rowInside(crash)}</summary>${crashBody(opened)}</details></li>`;
+  if (opened?.event.seq === event.seq) return html`<li id="${anchor}"><details class="hub-event" open><summary class="ch-row">${rowInside(crash)}</summary>${crashBody(opened)}</details></li>`;
   return { ...crash, id: anchor, href: `${href('/console/health', { event: event.seq })}#${anchor}` };
 }
 
@@ -432,7 +432,7 @@ function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null,
     const span = running ? html`已运行 ${duration(now.getTime() - first)}` : first <= retained ? html`运行到 ${when(run.last_event, now)}；只算保留期内` : html`运行 ${duration(last - first)}`;
     const deployed = new Date(first);
     return [
-      html`<span class="ch-tool"><time class="ch-time" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
+      html`<span class="hub-tool"><time class="ch-time" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
       span,
       total === undefined ? UNKNOWN : total.capped ? `${count(total.calls)} 以上` : count(total.calls),
       p95 === null ? '无调用' : duration(p95),
@@ -599,6 +599,6 @@ ${SLOW_QUERIES}`;
     label: HEALTH_TAB_LABEL[key],
     current: key === tab,
   })), 'data-health-tabs');
-  const body = html`<div class="ch-stack" data-health>${tabs}<div data-health-tab="${tab}">${content}</div></div>`;
+  const body = html`<div class="hub-column" data-health>${tabs}<div data-health-tab="${tab}">${content}</div></div>`;
   return { status: 200, body: page(ctx.chrome('运行状况', { active: 'health', hint: HINT, facts }), body) };
 }

@@ -8,8 +8,8 @@ const BASE_CSS = `
 :where(.hub) b,:where(.hub) strong{font-weight:600}
 :where(.hub) code,:where(.hub) pre,.num,.nowrap,:where(.hub) time{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 :where(.hub) code{font-size:12px;overflow-wrap:anywhere}
-.ch-original-preview{max-height:55vh;overflow:auto}
-.ch-source-hit{color:var(--text-primary);background:var(--surface-pressed);outline:1px solid var(--focus-ring);scroll-margin-block:var(--space-4)}
+.hub-original-preview{max-height:55vh;overflow:auto}
+.hub-source-hit{color:var(--text-primary);background:var(--surface-pressed);outline:1px solid var(--focus-ring);scroll-margin-block:var(--space-4)}
 :where(.hub) pre{white-space:pre-wrap;overflow:auto;max-width:100%}
 :where(.hub) p{margin:0}
 /* The library's element rules set block margins to zero; the console's own prose (lists and plain headings written without a
@@ -38,7 +38,7 @@ const SHELL_CSS = `
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 [data-editor-foreground] form>[data-fields]{grid-template-columns:minmax(0,1fr)}
 [data-editor-foreground] details>div{padding-block:var(--space-3)}
-.ch-editor-actions{position:sticky;bottom:0;z-index:2;background:var(--surface-0);border-top:1px solid var(--line-hairline);padding-block:var(--space-4);flex-wrap:wrap}
+.hub-editor-actions{position:sticky;bottom:0;z-index:2;background:var(--surface-0);border-top:1px solid var(--line-hairline);padding-block:var(--space-4);flex-wrap:wrap}
 [data-editor-foreground] textarea[name="statement"]{min-height:100px}
 [data-editor-foreground] textarea[name="markdown"]{min-height:160px}
 /* Blocks of the reorganized pages (decision 151): a bordered card, a row of figures, a main column beside a narrower one. */
@@ -51,7 +51,7 @@ const SHELL_CSS = `
 /* The card's head already names the figure; the figure keeps its title for assistive technology. */
 .ch-card-head+.ch-card-body .ch-figure-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
-.ch-stack{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
+.hub-column{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
 /* A task's result beside what still waits for someone (decision 151). */
 /* Filters of a list: the result chips at the start, the other filters at the end. */
 .ch-toolbar-row{gap:var(--space-3) var(--space-4)}
@@ -66,8 +66,8 @@ const SHELL_CSS = `
 .ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
 .ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
-.ch-connection-map{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--space-5)}
-@media(max-width:760px){.ch-connection-map{grid-template-columns:minmax(0,1fr)}}
+.hub-connection-map{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--space-5)}
+@media(max-width:760px){.hub-connection-map{grid-template-columns:minmax(0,1fr)}}
 
 
 .ch-chip[aria-current] { background:var(--surface-pressed);box-shadow:inset 0 0 0 1px var(--focus-ring);color:var(--text-primary); }
@@ -124,7 +124,7 @@ const SHELL_CSS = `
 .ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
 /* A short list inside a table cell or a card: no marker, no indent. */
-.ch-plain-list { margin: 0; padding: 0; list-style: none; }
+.hub-plain-list { margin: 0; padding: 0; list-style: none; }
 /* The chosen option keeps the focus colour's line (PR #135, contrast of a selected state); as specific as the design library's
    rule for an option chosen before its script runs, and after it, so it wins. */
 .ch-seg > button[role="radio"][aria-checked="true"] { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--focus-ring); }
@@ -148,11 +148,11 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
 // reading is a band named 未知; a crash opens in place.
 const HEALTH_CSS = `
 [data-cards] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--space-6); align-items: start; }
-.ch-resource { min-width: 0; }
+.hub-resource { min-width: 0; }
 :is(.ch-section, .hub-stack) > .ch-stats + .ch-stats { margin-top: var(--space-2); }
 [data-area-content] > [data-cards] { margin-top: var(--space-4); }
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
-.ch-tool { white-space: nowrap; }
+.hub-tool { white-space: nowrap; }
 /* The knowledge folder list: the table fits its box (the statement wraps, the other columns keep their text on one line) instead of
    scrolling inside it; on a narrow screen each entry is a block with its column names beside the values. */
 /* A pack's requirement table fills the page: its two long columns wrap, the short ones stay on one line. */
@@ -185,19 +185,19 @@ const HEALTH_CSS = `
     .ch-table[data-view="clients"] :is(th, td):nth-child(n+5),
     .ch-table[data-view="releases"] :is(th, td):nth-child(3), .ch-table[data-view="releases"] :is(th, td):nth-child(4),
     .ch-table[data-view="inflight"] :is(th, td):nth-child(2)) { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ch-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }
-.ch-event > summary { list-style: none; cursor: pointer; }
-.ch-event > summary::-webkit-details-marker { display: none; }
+.hub-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }
+.hub-event > summary { list-style: none; cursor: pointer; }
+.hub-event > summary::-webkit-details-marker { display: none; }
 .hub-disclosure::after { content: " ▸"; color: var(--text-tertiary); }
-.ch-event[open] .hub-disclosure::after { content: " ▾"; }
-.ch-event-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-3) var(--space-5) 38px; }
-.ch-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
-@media (max-width: 1180px) { .ch-event-top { grid-template-columns: minmax(0, 1fr); } }
+.hub-event[open] .hub-disclosure::after { content: " ▾"; }
+.hub-event-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-3) var(--space-5) 38px; }
+.hub-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+@media (max-width: 1180px) { .hub-event-top { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
  .ch-table:is([data-view="background"], [data-view="clients"], [data-view="releases"], [data-view="inflight"]) :is(td, th) { padding-left: 8px; padding-right: 8px; }
  .ch-table:is([data-view="background"], [data-view="clients"], [data-view="releases"], [data-view="inflight"]) th { white-space: normal; vertical-align: bottom; }
- .ch-table[data-view="background"] .ch-tool code { display: none; }
- .ch-event-body { padding-left: var(--space-3); padding-right: 0; }
+ .ch-table[data-view="background"] .hub-tool code { display: none; }
+ .hub-event-body { padding-left: var(--space-3); padding-right: 0; }
 }
 `;
 
@@ -213,8 +213,6 @@ const TYPE_CSS = `
 // Findings of the audit against the modern-web-guidance guides (2026-11-12) that need no design decision.
 const AUDIT_CSS = `
 /* accessibility, skip links: out of sight until the keyboard reaches it, then over the page's corner. */
-.ch-skip { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 1000; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-link); font: 500 13px/20px var(--font-sans); outline: 2px solid var(--focus-ring); outline-offset: 2px; transform: translateY(-300%); }
-.ch-skip:focus { transform: none; }
 #console-main:focus { outline: none; }
 /* color, forced colors: a ring drawn with box-shadow or a border colour is removed there, so the field gets an outline. */
 @media (forced-colors: active) {
@@ -225,14 +223,14 @@ const AUDIT_CSS = `
    a 64-character digest in a task's 技术信息 made the page 198px wider than a 390px screen. */
 .ch-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* html, focus boundaries: a preview that scrolls can be reached and scrolled with the keyboard. */
-.ch-original-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.hub-original-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A scroll region holds what is placed out of the flow inside it (the text kept for screen readers in a link of a wide
    table): without this that text stood where the table's far column is and made the page itself wider than the screen. */
 .ch-table-scroll { position: relative; }
 /* accessibility, headings: where the list is hidden and the detail stands alone (up to 1180px) the page's title is still
    its level-one heading, for a screen reader; on a wider screen the list's own heading is shown and this one is absent. */
-.ch-detail-heading { display: none; }
-@media (max-width: 1180px) { .ch-app.is-detail .ch-detail-heading { display: block; } }
+.hub-detail-heading { display: none; }
+@media (max-width: 1180px) { .ch-app.is-detail .hub-detail-heading { display: block; } }
 /* html, code blocks: code inside a block keeps the block's size and wrapping, not the inline code's. */
 :where(.hub) pre code { font-size: inherit; overflow-wrap: inherit; }
 /* accessibility, target size (WCAG 2.2, 2.5.8): on a touch screen whatever a finger presses is at least 24px high. With a

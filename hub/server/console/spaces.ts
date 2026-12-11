@@ -37,7 +37,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, mul
       multipart,
       personalEpoch: ctx.personalEpoch,
       extra: ' data-entry-editor',
-      actions: html`<div class="ch-editor-actions ch-actions">${submitButton(label, { danger, disabled })}${actionLink(back, '取消并返回')}</div>`,
+      actions: html`<div class="hub-editor-actions ch-actions">${submitButton(label, { danger, disabled })}${actionLink(back, '取消并返回')}</div>`,
     });
   }
   return postForm({

@@ -82,7 +82,7 @@ try {
             else if(name.startsWith('capacity-'))assert.match(body,/已用/);
             if (name === 'archive-selected') {
                 assert.equal(await evaluate("document.querySelector('[data-inspector-content] h2')?.textContent"), 'synthetic-upload.txt');
-                assert.equal(await evaluate("document.querySelector('.ch-original-preview')?.textContent"), '合成浏览器导入原文：保留两份。');
+                assert.equal(await evaluate("document.querySelector('.hub-original-preview')?.textContent"), '合成浏览器导入原文：保留两份。');
                 assert.equal(await evaluate("document.querySelector('a[href=\"#save-original\"],#save-original')===null"), true, 'an archived own capture has no duplicate save action');
             }
             if(name.startsWith('member-'))assert.equal(await evaluate("document.querySelector('[data-inspector-content] h2')?.textContent"),user.user.name);

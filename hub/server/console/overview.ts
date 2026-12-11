@@ -194,8 +194,8 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
   const rebuild = ctx.rebuildNeeded ? rebuildNeededBanner(ctx.rebuildNeeded) : '';
   const body = html`${rebuild}${liveModule('overview-kpis', ['task.updated', 'request.updated'], kpis)}
 <div class="ch-board">${liveModule('overview-priority', ['task.updated','request.updated'],taskList)}
-<div class="ch-stack" data-overview-side>${liveModule('overview-results', ['task.updated'], html`<div class="ch-stack">${checkCard}${box({title:'每日运行',meta:scope},html`${daily}${resultsTable}`)}${stuckCard}</div>`)}
-${liveModule('overview-state', ['task.updated', 'system.added', 'system.status', 'knowledge.published'], html`<div class="ch-stack">${systems}${state}</div>`)}</div></div>`;
+<div class="hub-column" data-overview-side>${liveModule('overview-results', ['task.updated'], html`<div class="hub-column">${checkCard}${box({title:'每日运行',meta:scope},html`${daily}${resultsTable}`)}${stuckCard}</div>`)}
+${liveModule('overview-state', ['task.updated', 'system.added', 'system.status', 'knowledge.published'], html`<div class="hub-column">${systems}${state}</div>`)}</div></div>`;
   return {
     status: 200,
     body: page(ctx.chrome('总览', {

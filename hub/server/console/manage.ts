@@ -710,7 +710,7 @@ export interface PublishStageResult {
 
 /** Renders an ordered pack list when staging or checking a multi-pack bundle. */
 export function bundleSummaryList(items: readonly StagedBundleItem[]): Html {
-  return html`<ul class="ch-plain-list">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
+  return html`<ul class="hub-plain-list">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
 }
 
 /**

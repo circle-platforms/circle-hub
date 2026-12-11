@@ -196,7 +196,7 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
       '没有版本记录'), { flush: true });
   } else {
     // The values a person does not read stand on this tab alone: identifiers, digests and check scripts.
-    content = box({ title: '技术信息', meta: '供排查和对账使用' }, html`<div class="ch-stack" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}
+    content = box({ title: '技术信息', meta: '供排查和对账使用' }, html`<div class="hub-column" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}
 ${loaded === null ? '' : html`${table(['要求项', '键'], loaded.requirements.map((r) => [r.name, code(r.key)]), '没有要求项')}
 ${table(['检查项', '标识', '检查脚本'], loaded.checks.map((c) => [c.title ?? '检查项', code(c.id), c.function ? html`${code(c.function.module)} · ${code(c.function.export ?? 'default')}` : code(c.interpreter ?? '未声明')]), '没有检查项')}`}
 ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_at), code(pack.version), code(pack.digest)]], '没有版本记录')}</div>`);
@@ -236,11 +236,11 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
   }
   const head = html`<section class="hub-stack" data-pack-head><p class="ch-meta" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
 <div class="ch-toolbar"><div class="ch-toolbar-row">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div></div>
-${accessForms.length === 0 ? '' : html`<div class="ch-stack" data-pack-admin>${accessForms}</div>`}
+${accessForms.length === 0 ? '' : html`<div class="hub-column" data-pack-admin>${accessForms}</div>`}
 </section>`;
   // Publishing a new version is the page's primary action except on a skill that waits to be installed: there installing is.
   const actions = html`${personalControls.actions}${ctx.admin&&!pack.space?button(operationsPackPath(),'发布新版本…',{primary:installed.state===null||installed.state==='installed'||installed.state==='bundled',params:{kind:pack.kind}}):''}`;
-  const body = html`<div class="ch-stack" data-pack-page>${head}${tabs}<div data-pack-tab="${tab}">${content}</div>${dialogs.map(commandModal)}${confirmations}</div>`;
+  const body = html`<div class="hub-column" data-pack-page>${head}${tabs}<div data-pack-tab="${tab}">${content}</div>${dialogs.map(commandModal)}${confirmations}</div>`;
   // Where the kind is listed: a section of the knowledge page, a tab of the connections page, or a place of its own.
   const home = pack.kind === 'product' ? {active:'knowledge' as const,title:'知识库',path:knowledgePath(),list:knowledgeProductsPath()}
     : pack.kind === 'system' ? {active:'connections' as const,title:'连接',path:connectionsPath(),list:connectionsPath()+'?tab=packs'}

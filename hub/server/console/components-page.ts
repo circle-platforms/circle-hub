@@ -209,7 +209,7 @@ async function componentBox(ctx: PageContext, row: ComponentRow, shared: { origi
       ? `没有启动，Hub 的其余部分照常服务。原因记在管理员日志里，找带「第 ${row.place} 个托管组件没有启动」的那一行。`
       : html`没有启动，Hub 的其余部分照常服务。原因记在管理员日志里，那一行是：${code(row.log)}`;
   const own = served ? await readFacts(row.component!, ctx.principal, shared.log) : undefined;
-  const body = html`<div class="ch-stack">
+  const body = html`<div class="hub-column">
 ${facts([['编号', row.id === null ? UNKNOWN : code(row.id)], ['入口地址', address], ['状态', state]], { wide: true })}
 ${own === undefined ? '' : ownFactsSection(own)}
 ${served ? await toolsSection(ctx, row, shared.since, shared.log) : ''}
@@ -236,5 +236,5 @@ export async function componentsPage(ctx: PageContext, log: (line: string) => vo
   }
   const boxes: Html[] = [];
   for (const row of rows) boxes.push(await componentBox(ctx, row, shared));
-  return { status: 200, body: page(chrome, html`<div class="ch-stack" data-components>${tabs}${boxes}</div>`) };
+  return { status: 200, body: page(chrome, html`<div class="hub-column" data-components>${tabs}${boxes}</div>`) };
 }

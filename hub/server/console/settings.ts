@@ -273,18 +273,18 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
   const current = bindings === null || ways === null ? null : bindings.filter((binding) => ways.issuer === null || binding.issuer === ways.issuer);
   const latest = current?.at(-1);
   const unbound = ways !== null && (ways.code || ways.scan)
-    ? html`<div class="ch-stack">${ways.code ? html`<p class="ch-meta">在企业微信里给机器人发一句话，它会回你一个绑定码。</p><form method="post" action="/console/settings/identity-code" class="ch-actions" data-bind-code-form><input type="hidden" name="csrf" value="${csrf}"><input name="code" aria-label="绑定码" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required><button class="ch-btn ch-btn--primary" type="submit">绑定</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div>`
+    ? html`<div class="hub-column">${ways.code ? html`<p class="ch-meta">在企业微信里给机器人发一句话，它会回你一个绑定码。</p><form method="post" action="/console/settings/identity-code" class="ch-actions" data-bind-code-form><input type="hidden" name="csrf" value="${csrf}"><input name="code" aria-label="绑定码" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required><button class="ch-btn ch-btn--primary" type="submit">绑定</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div>`
     : null;
   const wecomBox = current === null
     ? box({ title: '企业微信' }, errorLine('绑定状态暂不可读'))
     : latest !== undefined
-      ? box({ title: '企业微信', tail: chip('已绑定', 'pass') }, html`<div class="ch-stack">${kv([['绑定时间', when(latest.bound_at)]])}<form method="post" action="/console/settings/identity-unbind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn ch-btn--secondary" type="submit">解除绑定</button></form></div>`)
+      ? box({ title: '企业微信', tail: chip('已绑定', 'pass') }, html`<div class="hub-column">${kv([['绑定时间', when(latest.bound_at)]])}<form method="post" action="/console/settings/identity-unbind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn ch-btn--secondary" type="submit">解除绑定</button></form></div>`)
       : unbound !== null
         ? box({ title: '企业微信', tail: chip('未绑定', 'unchecked') }, unbound)
         : box({ title: '企业微信' }, html`<p class="ch-meta" data-bot-identity-notice>管理员还没有开通企业微信绑定。</p>`);
   // The card follows their binding while the page is open: a code sent to the bot turns it into 已绑定 (member.identity).
   const wecom = liveModule('wecom-binding', ['member.identity'], wecomBox);
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, null, total)}<div class="ch-stack" data-settings-tab="personal"><section class="hub-stack" data-columns="2">${info}${wecom}</section></div></div>`;
+  const body = html`<div class="hub-column" data-settings>${settingsTabs(ctx.admin, null, total)}<div class="hub-column" data-settings-tab="personal"><section class="hub-stack" data-columns="2">${info}${wecom}</section></div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '本人的姓名与企业微信绑定' }), pageLayout(body, { inspector: null })) };
 }
 
@@ -298,7 +298,7 @@ async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Pr
     { title: '主题', hint: '跟随系统时，控制台随操作系统的浅色或深色显示。' },
     html`<div class="ch-actions">${themeSwitch()}</div><p class="ch-meta">主题保存在这个浏览器里，换浏览器或设备后需要重新选择，不影响其他成员。</p>`,
   );
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, TAB_APPEARANCE, total)}<div class="ch-stack" data-settings-tab="appearance">${theme}</div></div>`;
+  const body = html`<div class="hub-column" data-settings>${settingsTabs(ctx.admin, TAB_APPEARANCE, total)}<div class="hub-column" data-settings-tab="appearance">${theme}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '控制台在这个浏览器里的显示方式' }), pageLayout(body, { inspector: null })) };
 }
 
@@ -385,7 +385,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     title: '机器人模型',
     hint: '机器人回答问题用的大模型；密钥只写不回显。',
     tail: chip(profile ? '已配置' : '未配置', profile ? 'pass' : 'unchecked'),
-  }, html`<div class="ch-stack">${currentModel}${providers !== null ? botProviderForm(providers, csrf) : html`<p class="ch-meta">机器人宿主没有回答，只能手填。</p>${botModelForm(profile, csrf)}`}</div>`);
+  }, html`<div class="hub-column">${currentModel}${providers !== null ? botProviderForm(providers, csrf) : html`<p class="ch-meta">机器人宿主没有回答，只能手填。</p>${botModelForm(profile, csrf)}`}</div>`);
 
   const scope = botSettings?.enabled_scope ?? 'all';
   const limit = botSettings?.concurrency_limit ?? 4;
@@ -427,7 +427,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
       hint: '控制哪些成员可以使用 Bot 能力，并设置 Bot 宿主全局并发上限。',
       tail: chip(scope === 'all' ? '全部成员' : '按成员启用', 'plain'),
     },
-    html`<div class="ch-stack">${scopeForm}${limitForm}${table(['成员', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用成员', text: '创建成员后在此控制 Bot 使用权限。' })}</div>`,
+    html`<div class="hub-column">${scopeForm}${limitForm}${table(['成员', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用成员', text: '创建成员后在此控制 Bot 使用权限。' })}</div>`,
     { flush: memberRows.length > 0 },
   );
 
@@ -481,7 +481,7 @@ export async function botPage(ctx: PageContext, _run: ((argv: string[]) => Promi
       status: 200,
       body: page(
         ctx.chrome('Bot 管理', { active: 'bot', hint: '配置机器人模型、成员启用权限、并发上限、扫码登录应用与企业微信 API' }),
-        pageLayout(html`<div class="ch-stack" data-bot-management>${cards}</div>`, { inspector: null }),
+        pageLayout(html`<div class="hub-column" data-bot-management>${cards}</div>`, { inspector: null }),
       ),
     };
   });
@@ -490,7 +490,7 @@ export async function botPage(ctx: PageContext, _run: ((argv: string[]) => Promi
 async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
   const secrets = await secretsOf(ctx, run);
   const cards = await renderBotManagementCards(ctx);
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs(true, TAB_BOT, secrets.rows?.length)}<div class="ch-stack" data-settings-tab="bot">${cards}</div></div>`;
+  const body = html`<div class="hub-column" data-settings>${settingsTabs(true, TAB_BOT, secrets.rows?.length)}<div class="hub-column" data-settings-tab="bot">${cards}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '配置机器人模型、扫码登录应用、企业微信 API 与运行状态' }), pageLayout(body, { inspector: null })) };
 }
 
@@ -538,7 +538,7 @@ async function adminSettings(ctx: PageContext, run: ((argv: string[]) => Promise
 ${box({title:'服务器上的操作',hint:'控制台不执行这些操作；在运行 Hub 的服务器上执行。部署与回滚在运行 Hub 的服务器上通过 circle-hub deploy 和 circle-hub rollback 执行。'}, html`<div class="ch-actions">${stopping.map((dialog) => commandLink(dialog, dialog.title))}</div>`)}
 ${resetRebuildSection(ctx)}`
     : html`<section id="secrets">${box(null, secretBody, { flush: secrets.rows !== null })}</section>${setSecret}${masking ?? ''}`;
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs(true, hub ? TAB_HUB : TAB_SECRETS, secrets.rows?.length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'secrets'}">${content}</div>
+  const body = html`<div class="hub-column" data-settings>${settingsTabs(true, hub ? TAB_HUB : TAB_SECRETS, secrets.rows?.length)}<div class="hub-column" data-settings-tab="${hub ? 'hub' : 'secrets'}">${content}</div>
 ${liveModule('dialogs', ['member.connected'], dialogs.filter(dialog=>!selectedSecret||!dialog.id.startsWith('cmd-secret')).map(commandModal))}</div>`;
   const inspectorFacts: Array<readonly [string, string | Html]> = selectedSecret ? [
     ['内容', selectedSecret.withdrawn ? '已吊销' : '已加密'],
@@ -574,9 +574,9 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
   const disconnectControls = formsFor.length > 0
     ? card(
         { title: '断开已连接的客户端' },
-        html`<div class="ch-stack">${formsFor.map(client => {
+        html`<div class="hub-column">${formsFor.map(client => {
           const label = clientLabel(client);
-          return html`<form method="post" action="/console/settings/disconnect" class="ch-inline"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${disconnectRef(client.token.id)}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
+          return html`<form method="post" action="/console/settings/disconnect"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${disconnectRef(client.token.id)}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
         })}</div>`,
       )
     : '';
@@ -584,7 +584,7 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
 ${liveModule('my-circles', ['member.connected'], card({ title: ctx.principal.name, lead: html`<span class="ch-avatar" aria-hidden="true">${[...ctx.principal.name][0] ?? ''}</span>`, tail: chip(uiLabelOf('permission_role', ctx.principal.role), 'plain') }, html`${sectionHead('我的客户端', undefined, undefined, undefined, '每台设备上的客户端独立连接；名称和版本照客户端报的写；不再使用的设备可在下方断开')}${table([...CLIENT_COLUMNS,'操作'], rows, { title: '尚无已连接的客户端', text: '按“连接新的客户端”的配置连接后，客户端列在这里。' })}${disconnectControls}`))}
 ${card({ title: '连接新的客户端', meta: 'MCP 标准连接确认',hint:'下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。客户端发起连接后，在浏览器中登录控制台并确认连接。' }, html`${commandBlock(circleEntry(originOf(ctx), false))}${componentEntriesNote(ctx.deps, originOf(ctx))}`)}
 </section>`;
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs(false, hub ? TAB_HUB : TAB_CLIENTS, tokens.filter(token => token.revoked_at === null).length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'mine'}">${content}</div></div>`;
+  const body = html`<div class="hub-column" data-settings>${settingsTabs(false, hub ? TAB_HUB : TAB_CLIENTS, tokens.filter(token => token.revoked_at === null).length)}<div class="hub-column" data-settings-tab="${hub ? 'hub' : 'mine'}">${content}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '我的客户端与 Hub 状态',  }),pageLayout(body,{inspector:null})) };
 }
 

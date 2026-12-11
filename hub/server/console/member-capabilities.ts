@@ -90,7 +90,7 @@ export function renderMemberCapabilities(
   const heading = options.viewingOther
     ? html`<p class="ch-meta">管理员按 ${view.member.name} 的视角查看。</p>`
     : html``;
-  return html`<div class="ch-stack" data-member-capabilities>
+  return html`<div class="hub-column" data-member-capabilities>
 ${heading}
 ${card({ title: '账户' }, definitions([['用户名', view.member.name], ['姓名', options.fullName === undefined ? '未填写' : evidence(options.fullName)], ['状态', status]]))}
 ${card({ title: '团队' }, teamsBody)}

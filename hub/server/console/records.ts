@@ -122,6 +122,6 @@ ${ctx.admin ? html`<label>成员 <input name="user" value="${user ?? ''}"></labe
     : await trials(ctx,path,userId,rangeFrom,rangeTo);
   return {
     status: 200,
-    body: page(chrome,pageLayout(html`<div class="ch-stack" data-records>${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${period}${filters}</div></div><div class="ch-stack" data-record-tab="${tab}">${content}</div></div>`,{inspector,detail:!!selected,back:{href:href(path,Object.fromEntries([...ctx.url.searchParams].filter(([key])=>key!=='call'))),label:'返回记录'}})),
+    body: page(chrome,pageLayout(html`<div class="hub-column" data-records>${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${period}${filters}</div></div><div class="hub-column" data-record-tab="${tab}">${content}</div></div>`,{inspector,detail:!!selected,back:{href:href(path,Object.fromEntries([...ctx.url.searchParams].filter(([key])=>key!=='call'))),label:'返回记录'}})),
   };
 }

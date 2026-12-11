@@ -179,7 +179,7 @@ export async function teamPage(ctx:PageContext,member?:string):Promise<PageResul
   const enableConsequence='启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。未吊销且未过期的客户端访问令牌恢复可用；已关闭的控制台会话需要重新登录。';
   const disableConsequence='停用后，该成员无法访问 Hub，私人空间冻结，已分享的私人内容暂停访问。团队已取得的内容保留。重新启用后恢复仍有效的分享；不会清除内容或停止远程客户端。';
   const boundIssuers=ctx.admin&&typeof ctx.deps.records.principals.externalIdentities==='function'?await ctx.deps.records.principals.externalIdentities(user.id):[];
-  const memberOps=ctx.admin?html`<div class="ch-stack" data-member-ops>
+  const memberOps=ctx.admin?html`<div class="hub-column" data-member-ops>
 ${card({title:'修改角色',hint:'改后从下一次请求生效；不吊销现有会话和客户端令牌。'},registeredActionForm('user-set-role',csrf,'保存角色',{values:{user:user.id,role:user.role},primary:false}))}
 ${card({title:user.disabled?'启用账户':'停用账户',meta:user.disabled?enableConsequence:disableConsequence},registeredActionForm(user.disabled?'user-enable':'user-disable',csrf,user.disabled?'启用':'停用',{values:{user:user.id},primary:!!user.disabled}))}
 ${boundIssuers.length>0?card({title:'外部扫码身份',meta:`已绑定 ${boundIssuers.length} 项外部身份，解除后原外部身份可立即重新绑定其他账户。`},actionForm('bot-identity-unbind',csrf,html`<input type="hidden" name="user" value="${user.id}">`,'解除外部身份绑定')):''}
@@ -205,7 +205,7 @@ ${card({title:'重置密码',hint:'生成仅显示一次的初始密码；下次
  const content=tab==='members'
   ?html`${capacityLine}${liveModule('members',['member.connected'],box(null,table(['用户名','姓名','角色','状态','所属团队','可用的工作流','客户端'],members,'没有可读的成员',undefined,{selected:users.findIndex(user=>user.id===member),hrefs:users.map(user=>'/console/team/'+user.id)}),{flush:true}))}`
   :liveModule('member-circles',['member.connected'],box(null,table(CLIENT_COLUMNS,circles,noClients(ctx.admin),undefined,{selected:devices.findIndex(device=>device.id===circleId),hrefs:devices.map(device=>href('/console/team',{circle:device.id}))}),{flush:devices.length>0}));
- return {status:200,body:page(ctx.chrome('团队',{active:'team',hint:'第一个账户是管理员；账户仅由管理员添加，成员权限和工作流分配在此管理。',actions:html`${ctx.admin?'':button(memberCapabilitiesHref(),'我能做的事')}${button('/console/password','修改密码')}${ctx.admin?button('/console/operations/member','添加成员',{primary:true,icon:'plus'}):''}`}),pageLayout(html`<div class="ch-stack" data-team>${tabs}<div class="ch-stack" data-team-tab="${tab}">${content}</div>${selected||tab!=='members'?'':confirmations}</div>`,{inspector:selected?liveModule('team-inspector',['member.connected'],html`${inspector}${confirmations}${dialogs.map(commandModal)}`):null,detail:selected,back:{href:href('/console/team',tab==='members'?{tab:'members'}:{tab}),label:'返回团队'}}))};
+ return {status:200,body:page(ctx.chrome('团队',{active:'team',hint:'第一个账户是管理员；账户仅由管理员添加，成员权限和工作流分配在此管理。',actions:html`${ctx.admin?'':button(memberCapabilitiesHref(),'我能做的事')}${button('/console/password','修改密码')}${ctx.admin?button('/console/operations/member','添加成员',{primary:true,icon:'plus'}):''}`}),pageLayout(html`<div class="hub-column" data-team>${tabs}<div class="hub-column" data-team-tab="${tab}">${content}</div>${selected||tab!=='members'?'':confirmations}</div>`,{inspector:selected?liveModule('team-inspector',['member.connected'],html`${inspector}${confirmations}${dialogs.map(commandModal)}`):null,detail:selected,back:{href:href('/console/team',tab==='members'?{tab:'members'}:{tab}),label:'返回团队'}}))};
 }
 
 function countCell(value: number | undefined): string {
@@ -270,7 +270,7 @@ export async function teamsPage(ctx: PageContext): Promise<PageResult> {
         ? '管理员新建团队、加减成员、分配工作流与业务系统；删除时撤回该团队名下的分配。'
         : '只显示当前账户所属团队的名字。',
       actions: html`${button('/console/password', '修改密码')}${ctx.admin ? button('/console/operations/member', '添加成员', { primary: true, icon: 'plus' }) : ''}`,
-    }), pageLayout(html`<div class="ch-stack" data-teams>${tabs}${capacityLine}${list}${adminActions}${create}${confirmations}</div>`, {})),
+    }), pageLayout(html`<div class="hub-column" data-teams>${tabs}${capacityLine}${list}${adminActions}${create}${confirmations}</div>`, {})),
   };
 }
 
@@ -284,7 +284,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
     return {
       status: 200,
       body: page(ctx.chrome(team.name, { active: 'team', hint: '普通成员只看到自己所属团队的名字。', actions: button('/console/team', '返回团队') }),
-        pageLayout(html`<div class="ch-stack" data-team-detail>${card({ title: team.name }, definitions([['名称', team.name]]))}</div>`, { back: {href:href('/console/team'),label:'返回团队'} })),
+        pageLayout(html`<div class="hub-column" data-team-detail>${card({ title: team.name }, definitions([['名称', team.name]]))}</div>`, { back: {href:href('/console/team'),label:'返回团队'} })),
     };
   }
   const [members, assignments, packs, resources, users] = await Promise.all([
@@ -359,7 +359,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
       active: 'team',
       hint: '成员继承所在团队的工作流分配；业务系统按团队或全体分配，没有分配不开放。测试环境分配在本页单独列出。',
       actions: html`${button('/console/team', '返回团队')}${actionLink(`#${deleteId}`, '删除团队…', 'danger')}`,
-    }), pageLayout(html`<div class="ch-stack" data-team-detail>
+    }), pageLayout(html`<div class="hub-column" data-team-detail>
 ${card({ title: '概况' }, definitions([['名称', team.name], ['成员', count(members.length)], [uiLabelOf('pack_kind', 'workflow'), count(packCount)], ['业务系统', count(resourceCount)], ['测试环境', count(environmentCount)], ['创建时间', when(team.created_at)]]))}
 ${card({ title: '成员' }, table(['用户名', '姓名', '角色', '状态', '加入时间', ''], memberRows, '没有成员'))}
 ${addMember}
