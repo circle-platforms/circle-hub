@@ -57,8 +57,8 @@ const TIMED: ReadonlySet<string> = new Set(TIMED_BACKGROUND_STEPS);
 /** Node's own words for a fatal error; anything else is shown as it stands. */
 const CRASH_REASON: ReadonlyMap<string, string> = new Map([['Allocation failed - JavaScript heap out of memory', 'JavaScript 堆耗尽']]);
 
-const UNKNOWN = html`<span class="t-unknown">未知</span>`;
-const unknown = (hint?: string): Html => (hint === undefined ? UNKNOWN : html`<span class="t-unknown" title="${hint}">未知</span>`);
+const UNKNOWN = html`<span class="ch-unknown">未知</span>`;
+const unknown = (hint?: string): Html => (hint === undefined ? UNKNOWN : html`<span class="ch-unknown" title="${hint}">未知</span>`);
 const shown = <T>(value: number | null | undefined, format: (value: number) => T): T | Html => (value === null || value === undefined ? UNKNOWN : format(value));
 const percent = (ratio: number): string => `${Math.round(ratio * 100)}%`;
 const percent1 = (ratio: number): string => `${(ratio * 100).toFixed(1)}%`;

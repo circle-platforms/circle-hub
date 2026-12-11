@@ -115,7 +115,7 @@ function checkPresentation(check: EnvironmentLastCheck): { text: string; tone: T
 export function environmentCheckCell(view: ExecutorView): Html {
   const check = environmentLastCheck(view);
   if (check === undefined) return html`<span class="ch-meta">尚无核对</span>`;
-  if (check === null) return html`<span class="t-unknown">未知</span>`;
+  if (check === null) return html`<span class="ch-unknown">未知</span>`;
   const { text, tone } = checkPresentation(check);
   const failed = check.items.filter((item) => item.ok === false).length;
   const note = failed > 0 ? `${failed} 项错误` : check.items.some((item) => item.ok === null) ? '含未知项' : '各项正确';
@@ -125,7 +125,7 @@ export function environmentCheckCell(view: ExecutorView): Html {
 export function environmentCheckFacts(view: ExecutorView): Array<[string, unknown]> {
   const check = environmentLastCheck(view);
   if (check === undefined) return [['最近核对', '尚无核对']];
-  if (check === null) return [['最近核对', html`<span class="t-unknown">未知</span>`]];
+  if (check === null) return [['最近核对', html`<span class="ch-unknown">未知</span>`]];
   const { text, tone } = checkPresentation(check);
   const rows: Array<[string, unknown]> = [
     ['最近核对', html`${when(check.at)} ${chip(text, tone)}`],
@@ -200,11 +200,11 @@ const bySlot = ([a]: readonly [string, string], [b]: readonly [string, string]):
  */
 export function executorRegistrationFacts(view: ExecutorView): Array<[string, unknown]> {
   const documents = view.documents === undefined
-    ? html`<span class="t-unknown">未知</span>`
+    ? html`<span class="ch-unknown">未知</span>`
     : Object.keys(view.documents).length === 0
       ? '没有登记'
       : html`${Object.entries(view.documents).sort(bySlot).map(([slot, name]) => html`<div>${slot}：${evidence(name)}</div>`)}`;
-  const warrant = view.warrant === undefined ? html`<span class="t-unknown">未知</span>` : view.warrant === null ? '没有指定' : code(view.warrant);
+  const warrant = view.warrant === undefined ? html`<span class="ch-unknown">未知</span>` : view.warrant === null ? '没有指定' : code(view.warrant);
   return [['输入槽文档', documents], ['指定的核验函数', warrant]];
 }
 
@@ -327,7 +327,7 @@ export function hostedComponentsCard(ctx: PageContext): Html {
       rows.map((row) => [
         row.title ?? `第 ${row.place} 个托管组件`,
         row.component === null ? chip('没有启动', 'fail') : chip('由本 Hub 提供', 'judgment'),
-        row.id === null ? html`<span class="t-unknown">未知</span>` : code(componentEndpointPath(row.id)),
+        row.id === null ? html`<span class="ch-unknown">未知</span>` : code(componentEndpointPath(row.id)),
         row.component === null ? '没有启动，原因记在管理员日志里。' : 'Circle 用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目自动出现；其他客户端把入口地址加成一个 MCP 条目，登录方式与 Hub 的条目相同。',
       ]),
     ),

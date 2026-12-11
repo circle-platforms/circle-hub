@@ -13,7 +13,6 @@ const BASE_CSS = `
 .nowrap{white-space:nowrap}
 .error{color:var(--status-fail-text)}
 .live-module{display:contents}
-.t-unknown{color:var(--text-secondary);font-weight:600}
 `;
 
 // Composition rules adapt the shared components without introducing a second palette.

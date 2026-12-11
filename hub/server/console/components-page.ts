@@ -30,8 +30,8 @@ const DESCRIPTION_CHARACTERS = 600;
 /** The key of a tool's own declaration that its calls ask the person first (Circle's convention; MCP has no annotation for it). */
 export const ASKS_FIRST = 'circle/requiresUserInteraction';
 
-const UNKNOWN = html`<span class="t-unknown">未知</span>`;
-const unknown = (why: string): Html => html`<span class="t-unknown" title="${why}">未知</span>`;
+const UNKNOWN = html`<span class="ch-unknown">未知</span>`;
+const unknown = (why: string): Html => html`<span class="ch-unknown" title="${why}">未知</span>`;
 
 /** One component of the page: where it stands in the assembly's list, what is known of its name, and the component itself when it is served. */
 export interface ComponentRow {
