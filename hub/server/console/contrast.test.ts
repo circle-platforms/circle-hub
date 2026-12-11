@@ -13,5 +13,5 @@ test('both token themes pass text, control, selected-row, badge and chart contra
  assert.ok(samples.length>250);assert.match(CSS,/PR #135/);assert.match(CSS,/\.ch-row-meta[\s\S]+color:var\(--text-secondary\)/);assert.match(CSS,/aria-pressed="true"[\s\S]+var\(--focus-ring\)/);assert.match(CSS,/\.ch-bars\.is-dim \.ch-bars-col:not\(\.is-hot\),\.ch-figure-svg\.is-dim \.ch-figure-span:not\(\.is-hot\)\{opacity:\.9\}/);
  // Decorative hairlines, chart grids, brand marks and disabled controls do not establish a passing sample.
  assert.ok(!samples.some(row=>/hairline|chart-grid|disabled|brand-/.test(row.role)));
- assert.equal(samples.filter(row=>row.role.includes('/source-hit/')).length,12);assert.match(CSS,/\.hub-source-hit\{color:var\(--text-primary\);background:var\(--surface-pressed\);outline:1px solid var\(--focus-ring\)/);
+ assert.equal(samples.filter(row=>row.role.includes('/source-hit/')).length,12);assert.match(CSS,/\.hub-original-preview \.ch-source-mark\{outline:1px solid var\(--focus-ring\)/);
 });

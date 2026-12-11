@@ -9,7 +9,8 @@ const BASE_CSS = `
 :where(.hub) code,:where(.hub) pre,.num,.nowrap,:where(.hub) time{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 :where(.hub) code{font-size:12px;overflow-wrap:anywhere}
 .hub-original-preview{max-height:55vh;overflow:auto}
-.hub-source-hit{color:var(--text-primary);background:var(--surface-pressed);outline:1px solid var(--focus-ring);scroll-margin-block:var(--space-4)}
+/* The quoted text an address points to in the original (the library's source mark) keeps an edge to be found by (PR #135). */
+.hub-original-preview .ch-source-mark{outline:1px solid var(--focus-ring);scroll-margin-block:var(--space-4)}
 :where(.hub) pre{white-space:pre-wrap;overflow:auto;max-width:100%}
 :where(.hub) p{margin:0}
 /* The library's element rules set block margins to zero; the console's own prose (lists and plain headings written without a
@@ -66,8 +67,6 @@ const SHELL_CSS = `
 .ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
 .ch-app[aria-busy="true"] .ch-table tbody{opacity:.9}
-.hub-connection-map{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--space-5)}
-@media(max-width:760px){.hub-connection-map{grid-template-columns:minmax(0,1fr)}}
 
 
 .ch-chip[aria-current] { background:var(--surface-pressed);box-shadow:inset 0 0 0 1px var(--focus-ring);color:var(--text-primary); }
