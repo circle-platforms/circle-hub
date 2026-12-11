@@ -18,12 +18,13 @@ export function relativeTime(iso:string|null|undefined,now=new Date()):string{
  const yesterday=new Date(today);yesterday.setDate(yesterday.getDate()-1);if(date.getTime()===yesterday.getTime())return '昨天';
  return d.getFullYear()===now.getFullYear()?`${pad(d.getMonth()+1)}-${pad(d.getDate())}`:`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 }
-export function time(iso:string|null|undefined,now=new Date()):Html{return html`<time class="nowrap ch-time"${iso?html` datetime="${iso}" title="${hoverTime(iso)}"`:''}>${relativeTime(iso,now)}</time>`;}
+/** A time as the library's time component writes it in a list or a table (ch-when--mono): compact, the full time on hover. */
+export function time(iso:string|null|undefined,now=new Date()):Html{return html`<time class="ch-when ch-when--mono"${iso?html` datetime="${iso}" title="${hoverTime(iso)}"`:''}>${relativeTime(iso,now)}</time>`;}
 export function localMinute(iso:string|null|undefined):Html{
  if(!iso)return html`未记录`;
  const d=new Date(iso);if(!Number.isFinite(d.getTime()))return html`${iso}`;
  const fallback=`${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
- return html`<time class="nowrap ch-time" datetime="${iso}" data-local-minute title="${hoverTime(iso)}">${fallback}</time>`;
+ return html`<time class="ch-when ch-when--mono" datetime="${iso}" data-local-minute title="${hoverTime(iso)}">${fallback}</time>`;
 }
 export function size(bytes:number):string{
  if(!Number.isFinite(bytes)||bytes<0)return '未知';const units=['B','KB','MB','GB','TB'];let n=bytes,unit=0;

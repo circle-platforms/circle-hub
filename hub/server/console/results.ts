@@ -8,8 +8,8 @@ import type { RunRecord } from '../../../contracts/src/run.ts';
 import { EXIT_NOT_RECORDED, MISSING_NOT_RECORDED, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, coverageText, statusText, terminalKind, terminalText } from '../claims.ts';
 import { countsLine } from '../text.ts';
-import { emptyLine, errorLine, filterForm, nextPage, notice, selectControl, toolbar } from './components.ts';
-import { code, definitions, html, link, page, section, table } from './html.ts';
+import { emptyLine, errorLine, filterForm, nextPage, notice, pager, selectControl, toolbar } from './components.ts';
+import { code, definitions, href, html, link, page, section, table } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { ruleWithdrawalNotice, claimBlockAtRead, sharedRunNotice, missingProductionResult } from './pages.ts';
 import { RUN_ID, param } from './params.ts';
@@ -70,7 +70,7 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
     label: uiLabelOf('verdict', value),
     selected: value === verdict,
   })), { value: '', label: '全部', selected: verdict === undefined })}</label>`));
-  const nav = html`<p>${offset > 0 ? link(`/console/results/${runId}`, '上一页', { verdict, offset: Math.max(0, offset - 500) }) : ''} ${offset + 500 < filtered.length ? link(`/console/results/${runId}`, '下一页', { verdict, offset: offset + 500 }) : ''}</p>`;
+  const nav = pager({ previous: offset > 0 ? { href: href(`/console/results/${runId}`, { verdict, offset: Math.max(0, offset - 500) }), label: '上一页' } : undefined, next: offset + 500 < filtered.length ? { href: href(`/console/results/${runId}`, { verdict, offset: offset + 500 }), label: '下一页' } : undefined });
   return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link(`/console/runs/${runId}`, '任务'), html`运行 ${technicalCode(runId)}`], hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${commentary}
 <p><strong>${countsLine(result.acceptance, result.acceptance === 'accepted' ? result.partitions : undefined, INTERFACE_LABELS)}</strong></p>
 ${definitions([['覆盖', coverageText(result.coverage) ?? '未记录'], ['生产结果记录（start_run 计算）', technicalCode(detail.production.record)]])}

@@ -9,7 +9,7 @@ import type {NodesPage} from '../../ports.ts';
 import {KnowledgeError} from '../../knowledge/api.ts';
 import {parseReference} from '../../refs/api.ts';
 import {html,href,link,page,table,emptyAction,type Html} from './html.ts';
-import { postForm, submitButton } from './components.ts';
+import { nextPage, postForm, submitButton } from './components.ts';
 import {shareFeedback} from './feedback.ts';
 import {sectionHead} from './ui.ts';
 import {evidence,panel as card} from './presentation.ts';
@@ -60,7 +60,7 @@ export async function knowledgeDirectory(ctx:PageContext,nodes:NodesPage,version
   const selected=own?html`<form data-knowledge-selection method="get" action="/console/knowledge/share-batch"><input type="hidden" name="root" value="${version.root}"><input type="hidden" name="path" value="${node.path}"><div class="ch-bulkbar"><span data-bulk-count>已选条目</span>${submitButton('分享到公共空间…')}</div>${listing}</form>`:listing;
   blocks.push(html`${current?'':sectionHead(folder)}${node.children.length?table(['子文件夹'],node.children.map(child=>[link('/console/knowledge/space',child.name,{space,root:version.root,path:child.path})])):''}${selected}`);
  }
- return card({title:'知识',tail:actions,hint:own?'只有本人的已验证条目可以选择；每条独立预检并在确认时重新检查':'按当前权限显示文件夹、条目和合并来源'},html`${blocks}${nodes.next?link('/console/knowledge/space','下一页',{space,root:version.root,path:ctx.url.searchParams.get('path')??'/',node_cursor:nodes.next}):''}`,'knowledge-directory');
+ return card({title:'知识',tail:actions,hint:own?'只有本人的已验证条目可以选择；每条独立预检并在确认时重新检查':'按当前权限显示文件夹、条目和合并来源'},html`${blocks}${nodes.next?nextPage('/console/knowledge/space',{space,root:version.root,path:ctx.url.searchParams.get('path')??'/',node_cursor:nodes.next}):''}`,'knowledge-directory');
 }
 
 const Batch=z.strictObject({root:Sha256,path:TreePath,entries:z.array(Sha256).min(1).max(100),team_path:TreePath.optional()});

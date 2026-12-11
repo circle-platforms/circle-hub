@@ -1,5 +1,5 @@
 import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, type EmptyState } from './html.ts';
-import { button as designButton } from 'circle-design/components/button';
+import { button as designButton, linkButton } from 'circle-design/components/button';
 import { pageTabs } from 'circle-design/components/tabs';
 import { stat as designStat } from 'circle-design/components/stat';
 import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
@@ -37,12 +37,31 @@ export function postForm(input: {
   return html`<form method="post" action="${input.action}"${input.formClass ? html` class="${input.formClass}"` : ''}${input.multipart ? html` enctype="multipart/form-data"` : ''}${input.extra ? new Html(input.extra) : ''}>${csrfField(input.csrf)}${input.personalEpoch === undefined ? '' : html`<input type="hidden" name="personal_epoch" value="${input.personalEpoch}">`}${input.fields}${button}</form>`;
 }
 
+// Lucide's chevron-left and chevron-right, as the library's pager draws them beside the step ({{i chevron-right 14}}).
+const CHEVRON_LEFT = '<path d="m15 18-6-6 6-6"/>';
+const CHEVRON_RIGHT = '<path d="m9 18 6-6-6-6"/>';
+
+/**
+ * Paging (the library's pager): what this page shows, then the step back and the step on, each a small secondary button.
+ * A step that does not exist is left out, as the console's lists page by cursor and only know whether there is more.
+ */
+export function pager(input: { info?: unknown; previous?: { href: string; label: string }; next?: { href: string; label: string } }): Html {
+  const step = (to: { href: string; label: string }, chevron: string, after: boolean) => linkButton({ href: to.href, variant: 'secondary', size: 'sm', children: after ? [to.label, designIcon(chevron, { size: 14 })] : [designIcon(chevron, { size: 14 }), to.label] });
+  return fromDesign(h('nav', { class: 'ch-pager', 'aria-label': '分页' },
+    input.info === undefined ? null : h('span', { class: 'ch-pager-info' }, asChild(input.info)),
+    input.previous === undefined && input.next === undefined ? null : h('div', { class: 'ch-pager-pages' },
+      input.previous === undefined ? null : step(input.previous, CHEVRON_LEFT, false),
+      input.next === undefined ? null : step(input.next, CHEVRON_RIGHT, true))));
+}
+
+/** The step to the next page of a list read by cursor (the library's pager), with what this page shows when given. */
 export function nextPage(
   path: string,
   params: Record<string, string | number | null | undefined> = {},
   label = '下一页',
+  info?: unknown,
 ): Html {
-  return html`<p>${link(path, label, params)}</p>`;
+  return pager({ info, next: { href: href(path, params), label } });
 }
 
 /** The row of a list's filters (the library's toolbar) for a page that has nothing else in that row. */

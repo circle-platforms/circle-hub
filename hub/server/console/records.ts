@@ -14,7 +14,7 @@ import { callTable, names } from './pages.ts';
 import { TOOL_LABELS, toolName } from './tasks.ts';
 import { param } from './params.ts';
 import { queryCallLog, resolveCallLogFilters } from './record-reads.ts';
-import { errorLine, filterForm, segments, selectControl } from './components.ts';
+import { errorLine, filterForm, nextPage, segments, selectControl } from './components.ts';
 import { box, card, count, duration, kpi, when } from './ui.ts';
 import { spaceRecords } from './space-records.ts';
 
@@ -37,7 +37,7 @@ async function trials(ctx: PageContext, path: string, user: string | undefined, 
       html`<details><summary>${body.routes.length} 个接口</summary>${table(['接口', '结果', '状态码', '错误码', '耗时'], routes, '没有接口')}<p class="ch-meta">结束于 ${body.ended_at}</p></details>`,
     ];
   }));
-  const next = found.next === null ? html`` : link(path, '下一页尝试读取记录', {...Object.fromEntries(ctx.url.searchParams),trial_cursor:found.next,call:null});
+  const next = found.next === null ? html`` : nextPage(path, {...Object.fromEntries(ctx.url.searchParams),trial_cursor:found.next,call:null}, '下一页尝试读取记录');
   return card({ title: `${uiLabelOf('action_kind', 'trial')}记录`, meta: '仅管理员可见 · 新的在前' },
     html`${table(['开始时间', '操作', '成员', uiLabelOf('pack_kind', 'system'), '环境', '登录', '接口结果'], rows, '本页没有尝试读取记录')}${next}`);
 }
@@ -101,7 +101,7 @@ ${ctx.admin ? html`<label>成员 <input class="ch-control" name="user" value="${
     return { status: 400, body: page(chrome, html`${card(null, html`${filters}${errorLine(problems.join('；'))}`)}`) };
   }
   const lines = tab !== 'calls' ? { items: [], next: null } : await queryCallLog(ctx, ready);
-  const next = lines.next === null ? html`` : html`<p>${link(path, '下一页', { ...kept, days, cursor: lines.next })}</p>`;
+  const next = lines.next === null ? html`` : nextPage(path, { ...kept, days, cursor: lines.next });
   const selected=selectedDigest?lines.items.find(line=>line.digest===selectedDigest):undefined;
   if(selectedDigest&&!selected)return neutralPage(ctx);
   const inspector=selected?html`<div data-inspector-content><span class="ch-tag">调用记录</span><h2 class="ch-inspector-title">${toolName(selected.tool)}</h2>${facts([['时间',when(selected.at)],['成员',await ctx.userName(selected.user)],['调用结果',uiLabelOf('call_result',selected.call_result)],['核对结果',selected.acceptance?uiLabelOf('acceptance',selected.acceptance):'不适用'],['错误码',selected.error_code??'无'],['耗时',duration(selected.duration_ms)],['任务',selected.run?link('/console/runs/'+selected.run,'查看任务'):'无']])}${ctx.admin&&selected.admin_note?card({title:'管理员备注'},html`<p>${selected.admin_note}</p>${selected.admin_reasons?.length ? html`<ol>${selected.admin_reasons.map(reason => html`<li><pre>${reason}</pre></li>`)}</ol>` : ''}`):''}${technicalCode(JSON.stringify(selected,null,2))}</div>`:null;

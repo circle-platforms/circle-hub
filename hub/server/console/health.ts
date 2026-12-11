@@ -65,7 +65,7 @@ const gb = (value: number): string => (value === 0 ? '0' : (value / GB).toFixed(
 const two = (n: number): string => String(n).padStart(2, '0');
 const stamp = (at: string | number): Html => {
   const iso = typeof at === 'number' ? new Date(at).toISOString() : at;
-  return html`<time class="nowrap ch-time" datetime="${iso}" title="${hoverTime(iso)}">${clock(iso)}</time>`;
+  return html`<time class="ch-when ch-when--mono" datetime="${iso}" title="${hoverTime(iso)}">${clock(iso)}</time>`;
 };
 /** A period as the table says it: one unit, since it is an observed median and not a setting. */
 function period(ms: number): string {
@@ -432,7 +432,7 @@ function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null,
     const span = running ? html`已运行 ${duration(now.getTime() - first)}` : first <= retained ? html`运行到 ${when(run.last_event, now)}；只算保留期内` : html`运行 ${duration(last - first)}`;
     const deployed = new Date(first);
     return [
-      html`<span class="hub-tool"><time class="ch-time" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
+      html`<span class="hub-tool"><time class="ch-when ch-when--mono" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
       span,
       total === undefined ? UNKNOWN : total.capped ? `${count(total.calls)} 以上` : count(total.calls),
       p95 === null ? '无调用' : duration(p95),

@@ -21,7 +21,7 @@ const BASE_CSS = `
 .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nowrap{white-space:nowrap}.grow{flex:1;min-width:0}.break{overflow-wrap:anywhere}
 .error{color:var(--status-fail-text)}
-.live-module{display:contents}.live-state{color:var(--status-warn-text);font-size:12px}
+.live-module{display:contents}
 .t-pass{color:var(--status-pass-text)}.t-failure{color:var(--status-fail-text)}.t-judgment{color:var(--status-info-text)}.t-incomplete{color:var(--status-warn-text)}.t-unknown{color:var(--text-secondary);font-weight:600}
 .fill-pass{fill:var(--status-pass)}.fill-fail{fill:var(--status-fail)}.fill-judgment{fill:var(--status-info)}
 .fill-incomplete{fill:var(--status-warn)}.fill-unknown,.fill-unchecked{fill:var(--status-muted)}
@@ -89,7 +89,7 @@ const SHELL_CSS = `
    confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
 .hub-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
 .hub-lines li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
-.hub-lines .ch-time { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
+.hub-lines .ch-when { margin-left: auto; font: 400 11px/16px var(--font-mono); color: var(--text-tertiary); white-space: nowrap; }
 @media(max-width:1180px){[data-columns="3"],[data-columns="4"]{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:760px){[data-columns]{grid-template-columns:minmax(0,1fr);} [data-inspector-content]{min-height:calc(100dvh - 120px);}}
 .ch-table-wrap { min-width: 0; width: 100%; max-width: 100%; }

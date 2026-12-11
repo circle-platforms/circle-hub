@@ -20,7 +20,7 @@ import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWa
 import { box, chip, pills, when } from './ui.ts';
 import { awaitingRequests, groupRequests, requestTotals, requestsText } from './requests.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { count, emptyLine, errorLine, filterForm, nextPage, notice, segments, selectControl } from './components.ts';
+import { count, emptyLine, errorLine, filterForm, nextPage, notice, pager, segments, selectControl } from './components.ts';
 import { RUN_ID, SHA256, param } from './params.ts';
 import { runPath, runsPath, taskRunsPath } from './routes.ts';
 
@@ -463,7 +463,7 @@ ${run.criterion_changes?.length?section('判据变更声明',table(['声明 / �
     const process = await taskWaterfall(ctx, detail, param(ctx, 'call_cursor') === undefined ? calls.items : undefined);
     body = html`${process}
 ${section('核对', html`${paging}${submissions}`)}
-${section('调用日志',html`${callTable(calls.items, ctx.admin, await names(ctx, calls.items))}<p>分页：本页 ${calls.items.length} 条${typeof calls.next==='string'?html`；${link(base,'下一页',{tab:'process',call_cursor:calls.next})}`:''}</p>`)}`;
+${section('调用日志',html`${callTable(calls.items, ctx.admin, await names(ctx, calls.items))}${pager({ info: html`分页：本页 ${calls.items.length} 条`, next: typeof calls.next==='string' ? { href: href(base,{tab:'process',call_cursor:calls.next}), label: '下一页' } : undefined })}`)}`;
   } else if (tab === 'sources') {
     const sourcePanels=[];for(const source of run.sources)sourcePanels.push(await sourceBlock(ctx,source.reference));
     body = html`${box({title:'来源',meta:`${run.sources.length} 个`},sourcePanels.length?sourceList(sourcePanels):html`<p class="ch-meta">没有来源。</p>`)}

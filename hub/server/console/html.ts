@@ -344,7 +344,8 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const content = nameTables(html`${body}`, chrome.title) as Html;
   // Escaped text can never hold this attribute: only liveModule() writes it.
   const updates = user !== null && [content, layout.inspector, layout.sidebar].some((part) => part?.text.includes(' data-live="'));
-  const state = updates ? html`<p class="live-state" id="live-state" role="status" hidden></p>` : '';
+  // The library's live indicator, shown by the live script only while the connection is down (data-state reconnecting).
+  const state = updates ? html`<span class="ch-live" id="live-state" data-state="live" role="status" hidden><span class="ch-live-dot" aria-hidden="true"></span><span class="ch-live-text"><span class="ch-live-word"></span></span></span>` : '';
   const current = NAV.find(([key]) => key === chrome.active);
   const heading = chrome.heading ?? chrome.title;
   const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [{ href: current[2], label: current[1] }] : undefined);

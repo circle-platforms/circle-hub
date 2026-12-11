@@ -13,7 +13,7 @@ import {knowledgeHome} from './knowledge-home.ts';
 import {sourceArchivePage} from './source-archive.ts';
 import {memoryPage} from './memory.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { emptyLine, filterForm, nextPage, selectControl, toolbar } from './components.ts';
+import { emptyLine, filterForm, nextPage, pager, selectControl, toolbar } from './components.ts';
 import {
   knowledgeDiffPath,
   knowledgePath,
@@ -171,7 +171,7 @@ export async function productPage(ctx: PageContext): Promise<PageResult> {
     b.released_at ?? '未发布',
     b.root === null ? '尚未产出' : link(knowledgeRootPath(), '查看知识版本', { root: b.root }),
   ]);
-  const more = html`<p>分页：本页 ${shown.length?listing.start+1:0} 至 ${listing.start+shown.length}，共 ${builds.length} 个${listing.next?html`；${link(knowledgeProductPath(),'下一页',{id:line.id,line:versionLine,cursor:listing.next})}`:''}</p>`;
+  const more = pager({ info: html`分页：本页 ${shown.length?listing.start+1:0} 至 ${listing.start+shown.length}，共 ${builds.length} 个`, next: listing.next ? { href: href(knowledgeProductPath(),{id:line.id,line:versionLine,cursor:listing.next}), label: '下一页' } : undefined });
   return {
     status: 200,
     body: knowledgeShell(
@@ -268,7 +268,7 @@ export async function diffPage(ctx: PageContext): Promise<PageResult> {
     const parameters:Record<string,string>={from,to};
     for(const [name] of lists){const value=param(ctx,`${name}_cursor`);if(value!==undefined)parameters[`${name}_cursor`]=value;}
     if(listing.next)parameters[`${key}_cursor`]=listing.next;
-    return html`${table(['路径'],listing.items.map(p=>[link(knowledgeTreePath(),p,{root,path:p})]),'没有')}<p>分页：本页 ${listing.items.length} 条，共 ${paths.length} 条${listing.next?html`；${link(knowledgeDiffPath(),'下一页',parameters)}`:''}</p>`;
+    return html`${table(['路径'],listing.items.map(p=>[link(knowledgeTreePath(),p,{root,path:p})]),'没有')}${pager({ info: html`分页：本页 ${listing.items.length} 条，共 ${paths.length} 条`, next: listing.next ? { href: href(knowledgeDiffPath(),parameters), label: '下一页' } : undefined })}`;
   };
   return {
     status: 200,

@@ -8,6 +8,7 @@ import { linkButton } from 'circle-design/components/button';
 import { chipLinks } from 'circle-design/components/filter-chip';
 import { sectionHead as designSectionHead } from 'circle-design/components/section';
 import { list as designList, listRow as designListRow, rowParts as designRowParts, type ListRowItem } from 'circle-design/components/list-row';
+import { h, icon as designIcon } from 'circle-design/markup';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -97,12 +98,20 @@ export function pills(items: readonly Pill[], label: string): Html {
   return fromDesign(chipLinks({ label, items: items.map((p) => ({ href: href(p.path, p.params), label: asChild(p.label), count: p.count === undefined ? undefined : count(p.count), current: p.on })) }));
 }
 
-/** The steps of an operation, the current one marked; a step the backend does not have yet is marked as planned. */
+// Lucide's check, as the library's stepper draws a step that is done ({{i check 12}}).
+const CHECK = '<path d="M20 6 9 17l-5-5"/>';
+
+/**
+ * The steps of an operation (the library's stepper): an ordered list, the steps before the current one done (a tick), the
+ * current one marked, the rest numbered; a step the backend does not have yet is marked as planned.
+ */
 export function stepper(names: readonly (string | readonly [string, true])[], current: number): Html {
-  return html`<div class="ch-actions" role="list" aria-label="步骤">${names.map((step, i) => {
+  return fromDesign(h('ol', { class: 'ch-steps', 'aria-label': '步骤' }, names.map((step, i) => {
     const [name, later] = typeof step === 'string' ? [step, false] : step;
-    return html`<span role="listitem" class="ch-badge ${i < current ? 'ch-badge--pass' : i === current ? 'ch-badge--info' : 'ch-badge--pending'}"${i === current ? html` aria-current="step"` : ''}><span class="ch-count">${i + 1}</span>${name}${later ? html` ${planned()}` : ''}</span>`;
-  })}</div>`;
+    return h('li', { class: 'ch-steps-item', 'data-state': i < current ? 'done' : i === current ? 'current' : 'pending', 'aria-current': i === current ? 'step' : undefined },
+      h('span', { class: 'ch-steps-mark' }, i < current ? designIcon(CHECK, { size: 12 }) : String(i + 1)),
+      h('span', { class: 'ch-steps-text' }, h('span', { class: 'ch-steps-title' }, name, later ? [' ', asChild(planned())] : null)));
+  })));
 }
 
 // ---------------------------------------------------------------- the command dialog

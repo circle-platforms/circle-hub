@@ -236,7 +236,7 @@ try {
     const capacityUser=await hub.createUser('合成容量成员'),capacityOwner=await openConsole(hub,capacityUser.token),legacy=await legacyRootSource(hub.records,capacityUser.principal),capacityMember=hub.url+'/console/team/'+capacityUser.user.id,capacityOwn=hub.url+'/console/knowledge/space?'+new URLSearchParams({space:capacityUser.user.id,path:'/'});
     await capture('capacity-member',capacityMember);
     assert.ok((await evaluate('document.body.innerText')).includes(formatCapacity(legacy.expected)));
-    assert.equal(await evaluate("document.getElementById(document.querySelector('.ch-capacity-value').getAttribute('aria-describedby')).textContent"),exactBytes(legacy.expected));
+    assert.equal(await evaluate("document.getElementById(document.querySelector('.hub-capacity-value').getAttribute('aria-describedby')).textContent"),exactBytes(legacy.expected));
     await capture('capacity-adjust-dialog',capacityMember+'#adjust-member-capacity');
     await evaluate("document.querySelector('#adjust-member-capacity [name=amount]').value='0.5';document.querySelector('#adjust-member-capacity [name=unit]').value='mb';document.querySelector('#adjust-member-capacity form,form#adjust-member-capacity')?.submit()");
     await wait("location.pathname==='/console/team/"+capacityUser.user.id+"'&&location.hash===''");
