@@ -52,7 +52,6 @@ const SHELL_CSS = `
 [data-columns="4"] { grid-template-columns:repeat(4,minmax(0,1fr)); }
 [data-inspector-content] { display:flex;flex-direction:column;gap:var(--space-5);min-width:0;min-height:calc(100dvh - 90px); }
 .ch-inspector-foot .ch-btn { padding-inline:var(--space-2); }
-.ch-stat-label { display:flex;align-items:center;gap:var(--space-2); }
 .ch-dialog .ch-code-body { user-select:all; }
 /* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
    confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
@@ -93,7 +92,6 @@ const SHELL_CSS = `
 const HEALTH_CSS = `
 [data-cards] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--space-6); align-items: start; }
 .hub-resource { min-width: 0; }
-:is(.ch-section, .hub-stack) > .ch-stats + .ch-stats { margin-top: var(--space-2); }
 [data-area-content] > [data-cards] { margin-top: var(--space-4); }
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
 .hub-finding { font-size: 14px; line-height: 22px; color: var(--text-primary); max-width: 62ch; }

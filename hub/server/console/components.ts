@@ -234,7 +234,8 @@ export function figure(
 ): Html {
   const named = options.hint && options.tip ? options.tip(label, options.hint) : label;
   const shown = typeof value === 'number' ? count(value) : value;
-  return fromDesign(designStat({ label: [asChild(options.lead ?? ''), asChild(named)], value: asChild(shown), unit: options.unit ? asChild(options.unit) : undefined, note: options.note ? asChild(options.note) : undefined }));
+  // A lead (a state's dot) goes before the name, which the library then lines up with it.
+  return fromDesign(designStat({ lead: options.lead === undefined ? undefined : asChild(options.lead), label: asChild(named), value: asChild(shown), unit: options.unit ? asChild(options.unit) : undefined, note: options.note ? asChild(options.note) : undefined }));
 }
 
 export function actionHref(path: string, params: Record<string, string | number | null | undefined> = {}): string {
