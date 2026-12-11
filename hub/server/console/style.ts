@@ -4,7 +4,6 @@ import { FONT_CSS } from './fonts.ts';
 import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
-.num,.nowrap,:where(.hub) time{font-family:var(--font-mono)}
 .hub-original-preview{max-height:55vh;overflow:auto}
 /* The library's element rules set block margins to zero; the console's own prose (lists and plain headings written without a
    library class) keeps the browser's spacing it was laid out with. */
