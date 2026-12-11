@@ -31,7 +31,6 @@ const BASE_CSS = `
 // Composition rules adapt the shared components without introducing a second palette.
 const SHELL_CSS = `
 [hidden]{display:none!important}
-.ch-toast[hidden]{display:none}
 .ch-field-error{display:block}
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 /* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
@@ -80,7 +79,6 @@ const SHELL_CSS = `
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
-.ch-app-pane .tablewrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .ch-app-pane pre, .ch-inspector pre { overflow-wrap: anywhere; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
 /* A short list inside a table cell or a card: no marker, no indent. */
@@ -123,19 +121,8 @@ const TYPE_CSS = `
 const AUDIT_CSS = `
 /* accessibility, skip links: out of sight until the keyboard reaches it, then over the page's corner. */
 #console-main:focus { outline: none; }
-/* color, forced colors: a ring drawn with box-shadow or a border colour is removed there, so the field gets an outline. */
-@media (forced-colors: active) {
-  .ch-input:focus-within { outline: 2px solid Highlight; outline-offset: 1px; }
-  .ch-seg button[aria-checked="true"], .ch-nav-item[aria-current] { outline: 1px solid Highlight; outline-offset: -1px; }
-}
-/* A value with no place to break (a digest, a run id, a reference) wraps inside its cell instead of widening the page:
-   a 64-character digest in a task's 技术信息 made the page 198px wider than a 390px screen. */
-.ch-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* html, focus boundaries: a preview that scrolls can be reached and scrolled with the keyboard. */
 .hub-original-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* A scroll region holds what is placed out of the flow inside it (the text kept for screen readers in a link of a wide
-   table): without this that text stood where the table's far column is and made the page itself wider than the screen. */
-.ch-table-scroll { position: relative; }
 /* accessibility, headings: where the list is hidden and the detail stands alone (up to 1180px) the page's title is still
    its level-one heading, for a screen reader; on a wider screen the list's own heading is shown and this one is absent. */
 .hub-detail-heading { display: none; }
