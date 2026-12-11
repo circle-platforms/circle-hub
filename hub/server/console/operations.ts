@@ -143,7 +143,7 @@ async function knowledgePage(ctx: PageContext, jobs: JobStore): Promise<Html> {
   // What each enabled product's source imports, by the titles its own producers declare (issue 238): the page says it per
   // product, beside the choice, instead of assuming builds, manuals or command trees of every import.
   const declared = (await ctx.deps.products?.products?.() ?? []).filter((handle) => products.includes(handle.product.id));
-  const materials = declared.length === 0 ? '' : html`<div data-product-materials><p class="ch-meta">各产品来源导入的内容，由产品包自己声明：</p>${table(['产品', '导入的内容'], declared.map((handle) => [html`<b>${handle.product.title}</b> ${code(handle.product.id)}`, handle.product.producers.length === 0 ? '未声明' : html`<ul class="hub-plain-list">${handle.product.producers.map((producer) => html`<li>${producer.title}</li>`)}</ul>`]))}</div>`;
+  const materials = declared.length === 0 ? '' : html`<div data-product-materials><p class="ch-meta">各产品来源导入的内容，由产品包自己声明：</p>${table(['产品', '导入的内容'], declared.map((handle) => [html`<b>${handle.product.title}</b> ${code(handle.product.id)}`, handle.product.producers.length === 0 ? '未声明' : html`<ul class="ch-list ch-list--plain">${handle.product.producers.map((producer) => html`<li>${producer.title}</li>`)}</ul>`]))}</div>`;
   return html`${steps(['选择来源', '试运行', '导入', '发布新版本'], 0)}
 <section class="hub-stack" data-columns="2">
 ${card({ title: '按产品来源导入', hint: '从所选产品已配置的知识来源，在后台只读导入公共知识，每条附来源；Hub 重启时需重新发起，已导入的内容保留。' }, html`${form}${materials}`)}

@@ -117,7 +117,7 @@ describe('the administrator\'s entries say what they are for (issues 219, 220, 2
     assert.equal(page.status, 200);
     const materials = /<div data-product-materials>(.*?)<\/div><\/div>/s.exec(page.body)?.[0] ?? '';
     assert.match(materials, /各产品来源导入的内容，由产品包自己声明：/);
-    const rows = [...materials.matchAll(/<tr[^>]*><td><b>([^<]+)<\/b> <code>([^<]+)<\/code><\/td><td><ul class="hub-plain-list">((?:<li>[^<]+<\/li>)+)<\/ul><\/td><\/tr>/g)];
+    const rows = [...materials.matchAll(/<tr[^>]*><td><b>([^<]+)<\/b> <code>([^<]+)<\/code><\/td><td><ul class="ch-list ch-list--plain">((?:<li>[^<]+<\/li>)+)<\/ul><\/td><\/tr>/g)];
     assert.ok(rows.length > 0, materials.slice(0, 400));
     const offered = [...(/<select name="product">(.*?)<\/select>/s.exec(page.body)?.[1] ?? '').matchAll(/<option value="([^"]+)">/g)].map((option) => option[1]).filter((value) => value.length > 0);
     assert.deepEqual(rows.map((row) => row[2]).sort(), [...offered].sort());

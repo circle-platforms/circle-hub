@@ -36,8 +36,6 @@ const SHELL_CSS = `
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
-/* A short list inside a table cell or a card: no marker, no indent. */
-.hub-plain-list { margin: 0; padding: 0; list-style: none; }
 /* The sections and stacks a page nests in the sign-in panel (the library's signInShell()) stand as far apart as the
    panel's own blocks. */
 [data-sign-in] :is(.ch-section, .hub-stack) { gap: var(--space-4); }
