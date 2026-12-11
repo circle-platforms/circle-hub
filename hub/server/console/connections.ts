@@ -13,7 +13,7 @@ import { readsText, systemReads } from './trial.ts';
 import { packSources } from './pack-sources.ts';
 import { loadReadinessReports, readinessUnknownNotice } from './environment-readiness.ts';
 import { box, button, card, chip, commandLink, commandModal, duration, when, type CommandDialog, type DotState, type Tone } from './ui.ts';
-import { count, errorLine, segments, postForm } from './components.ts';
+import { checkbox, count, errorLine, segments, postForm, selectBox } from './components.ts';
 import { field } from './presentation.ts';
 import { byId, shownVersion, teamWorkflowTitles } from './packs.ts';
 import { componentEndpointPath } from '../component-path.ts';
@@ -92,7 +92,7 @@ export function unassignOccupancyFields(occupancy: HeldOccupancy[] | null): Html
   if (occupancy.length === 0) {
     return html`<p class="ch-meta" data-unassign-occupancy="none">当前没有读到该账户或团队成员在此测试环境上的预订。</p>`;
   }
-  return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后将在撤回分配时一并强制释放（本地释放不证明远端已停）。</p><div data-fields>${occupancy.map((row) => html`<label class="check" data-wide-field><input type="checkbox" name="force_release" value="${row.key}"> 测试环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}</label>`)}</div></div>`;
+  return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后将在撤回分配时一并强制释放（本地释放不证明远端已停）。</p><div data-fields>${occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`测试环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true }))}</div></div>`;
 }
 
 export type EnvironmentLastCheck = {
@@ -248,13 +248,13 @@ function targetAssignForm(
   if (teamChoices.length === 0 && userChoices.length === 0) {
     return html`<p class="ch-meta">尚无团队或启用账户，无法分配。</p>`;
   }
-  const boxes = rows.map((row) => html`<label class="check" data-wide-field><input type="checkbox" name="executors" value="${row.id}" checked> ${technicalCode(row.id)}${row.enabled ? '' : html` <span class="ch-meta">已停用</span>`}</label>`);
+  const boxes = rows.map((row) => checkbox({ name: 'executors', value: row.id, checked: true, label: technicalCode(row.id), hint: row.enabled ? undefined : '已停用', wide: true }));
   const teamField = teamChoices.length === 0
     ? html``
-    : field('团队', html`<select name="team"><option value="">（不填）</option>${teamChoices.map((row) => html`<option value="${row.value}">${row.label}</option>`)}</select>`, '与账户互斥');
+    : field('团队', selectBox(html`<select name="team"><option value="">（不填）</option>${teamChoices.map((row) => html`<option value="${row.value}">${row.label}</option>`)}</select>`), '与账户互斥');
   const userField = userChoices.length === 0
     ? html``
-    : field('账户', html`<select name="user"><option value="">（不填）</option>${userChoices.map((row) => html`<option value="${row.value}">${row.label}</option>`)}</select>`, '与团队互斥');
+    : field('账户', selectBox(html`<select name="user"><option value="">（不填）</option>${userChoices.map((row) => html`<option value="${row.value}">${row.label}</option>`)}</select>`), '与团队互斥');
   return postForm({
     action: '/console/admin/do/executor-assign',
     csrf,

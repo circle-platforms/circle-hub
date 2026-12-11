@@ -38,7 +38,8 @@ const SHELL_CSS = `
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 [data-editor-foreground] form>[data-fields]{grid-template-columns:minmax(0,1fr)}
 [data-editor-foreground] details>div{padding-block:var(--space-3)}
-.hub-editor-actions{position:sticky;bottom:0;z-index:2;background:var(--surface-0);border-top:1px solid var(--line-hairline);padding-block:var(--space-4);flex-wrap:wrap}
+/* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
+[data-editor-foreground]{--form-ground:var(--surface-0)}
 [data-editor-foreground] textarea[name="statement"]{min-height:100px}
 [data-editor-foreground] textarea[name="markdown"]{min-height:160px}
 /* Blocks of the reorganized pages (decision 151): a bordered card, a row of figures, a main column beside a narrower one. */
@@ -55,13 +56,12 @@ const SHELL_CSS = `
 /* A task's result beside what still waits for someone (decision 151). */
 /* Filters of a list: the result chips at the start, the other filters at the end. */
 .ch-toolbar-row{gap:var(--space-3) var(--space-4)}
-.ch-toolbar-row>[data-filters]{margin-left:auto}
+.ch-toolbar-row>*+[data-filters]{margin-left:auto}
 /* A table inside a card reaches the card's edges; its cells keep the card's inset. */
 .ch-card-body[data-flush] .ch-table-wrap{box-shadow:none;border-radius:0;background:transparent}
 /* The first cell of a list of things names the thing: it reads as text and the whole row is the link. */
 .ch-card-body[data-flush] .ch-table td:first-child>a{color:var(--text-primary);text-decoration:none}
 .ch-card-body[data-flush] .ch-table td:first-child>a:hover{text-decoration:underline}
-.ch-toolbar [data-filters] label{display:inline-flex;flex-direction:row;align-items:center;gap:var(--space-2)}
 .ch-card-body[data-flush] .ch-table th:first-child,.ch-card-body[data-flush] .ch-table td:first-child{padding-left:var(--space-5)}
 .ch-card-body[data-flush] .ch-table th:last-child,.ch-card-body[data-flush] .ch-table td:last-child{padding-right:var(--space-5)}
 .ch-table td>p.ch-meta{margin:2px 0 0}
@@ -81,11 +81,9 @@ const SHELL_CSS = `
 [data-inspector-content] { display:flex;flex-direction:column;gap:var(--space-5);min-width:0;min-height:calc(100dvh - 90px); }
 .ch-inspector-foot .ch-btn { padding-inline:var(--space-2); }
 .ch-stat-label { display:flex;align-items:center;gap:var(--space-2); }
-[data-filters] { display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:end; }
-[data-filters] label { display:flex;flex-direction:column;gap:var(--space-2);font-size:12px;color:var(--text-secondary);min-width:0; }
-[data-filters] input,[data-filters] select { max-width:100%;min-width:0; }
-/* Bare fields retained by read-only comparison forms use the same Input tokens. */
-:where([data-area-content] form input:not([type=hidden]):not([type=checkbox]):not([type=radio]),[data-area-content] form select,[data-area-content] form textarea):not(.ch-input *) { border:1px solid var(--line-control);border-radius:var(--radius-md);background:var(--surface-sunken);color:var(--text-primary);padding:6px 10px;min-height:var(--control-height);font:inherit;max-width:100%; }
+/* A filter's name stands beside its control in the toolbar group: the library's toolbar names its controls only for
+   assistive technology. */
+[data-filters] label { display:inline-flex;align-items:center;gap:var(--space-2);color:var(--text-secondary);min-width:0; }
 .ch-dialog .ch-code-body { user-select:all; }
 /* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
    confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
@@ -241,7 +239,8 @@ const AUDIT_CSS = `
   .hub .ch-table td a:not(.ch-btn), .hub .ch-crumbs a { display: inline-block; min-width: 24px; }
   .hub :is(.ch-source-head, .ch-section, .hub-stack) > a:not(.ch-btn, .ch-row) { min-height: 24px; align-content: center; }
   .hub summary { min-height: 24px; align-content: center; }
-  .hub :is(input[type="checkbox"], input[type="radio"]) { min-width: 24px; min-height: 24px; }
+  /* The library's checkbox and radio rows are their own labels: the whole row is the target. */
+  .hub :is(input[type="checkbox"], input[type="radio"]):not(.ch-check-box > input, .ch-radio > input) { min-width: 24px; min-height: 24px; }
   .hub :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) { min-height: 32px; }
   .hub .ch-tip { min-width: 24px; min-height: 24px; }
 }

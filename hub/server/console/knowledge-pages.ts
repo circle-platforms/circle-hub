@@ -13,7 +13,7 @@ import {knowledgeHome} from './knowledge-home.ts';
 import {sourceArchivePage} from './source-archive.ts';
 import {memoryPage} from './memory.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { filterForm, nextPage, selectControl } from './components.ts';
+import { filterForm, nextPage, selectControl, toolbar } from './components.ts';
 import {
   knowledgeDiffPath,
   knowledgePath,
@@ -115,12 +115,12 @@ export async function knowledgePage(ctx: PageContext): Promise<PageResult> {
     const versions = builds.filter(build => build.root !== null).map(build => ({root: build.root!, label: `${build.line} / ${build.name}`}));
     if (unversioned !== null) versions.push({root: unversioned.root, label: '不分版本'});
     const options = versions;
-    const diff = options.length === 0 ? html`` : filterForm(
+    const diff = options.length === 0 ? html`` : toolbar(filterForm(
       knowledgeDiffPath(),
       html`<h3 title="两个版本之间新增、删除与修改的条目">产品版本差异</h3><label>从 ${selectControl('from', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === Math.min(1, options.length - 1) })))}</label><label>到 ${selectControl('to', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === 0 })))}</label>`,
       '比较',
       `${line.title}版本差异`,
-    );
+    ));
     blocks.push(
       knowledgePanel(
         { title: line.title, meta: html`名称：${line.names.length > 0 ? line.names.join('、') : '未声明'}`, hint: '当前版本为该版本线最新产出的知识；内容变化后内容哈希随之改变。' },

@@ -13,7 +13,7 @@ import {
   settingsPath,
   setupPath,
 } from './routes.ts';
-import { postForm, selectControl, submitButton } from './components.ts';
+import { checkbox, postForm, selectControl, submitButton } from './components.ts';
 import { field } from './presentation.ts';
 import { code, html, link, page, section, type Html } from './html.ts';
 import { box, callout, card } from './ui.ts';
@@ -56,7 +56,7 @@ export function resetRebuildSection(ctx: PageContext): Html {
   const selected = ctx.url.searchParams.get('reset_scope') ?? 'history';
   const keepOn = ctx.url.searchParams.get('keep_config') === '1' || ctx.url.searchParams.get('keep-config') === '1';
   const fields = html`${field('范围', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: row.label, selected: row.value === selected })), undefined, { required: true }), '只清所选范围；全部初始化会回到空库。')}
-<label class="check" data-wide-field><input type="checkbox" name="keep_config" value="1"${keepOn ? html` checked` : ''}> 保留配置重建</label>
+${checkbox({ name: 'keep_config', value: '1', checked: keepOn, label: '保留配置重建', wide: true })}
 <p class="ch-meta">${KEEP_CONFIG_NOTE}</p>
 ${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `请输入「${RESET_CONFIRM_WORD}」再预检。`)}
 <p class="ch-meta">${ARCHIVE_NOTE}</p>

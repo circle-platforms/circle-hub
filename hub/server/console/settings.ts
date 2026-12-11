@@ -16,7 +16,7 @@ import { code, href, html, link, liveModule, page, pageLayout, pre, table, theme
 import { circleEntry, componentEntriesNote, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { registeredActionForm } from './command-form.ts';
 import { actionForm } from './manage.ts';
-import { errorLine, segments } from './components.ts';
+import { checkbox, errorLine, segments, selectBox } from './components.ts';
 import { resetRebuildSection } from './reset.ts';
 import { box, button, card, chip, commandLink, commandModal, duration, kv, sectionHead, when, type CommandDialog } from './ui.ts';
 
@@ -261,7 +261,7 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
   // A full name that could not be read is not offered for editing: saving the empty field would erase it.
   const nameCell = names === null
     ? errorLine('姓名暂不可读')
-    : html`<form method="post" action="/console/settings/full-name" class="ch-actions" data-full-name-form><input type="hidden" name="csrf" value="${csrf}"><input id="full-name" name="full_name" aria-label="姓名" maxlength="${String(FULL_NAME_MAX)}" autocomplete="name" value="${names.get(ctx.principal.id) ?? ''}"><button class="ch-btn ch-btn--sm ch-btn--primary" type="submit">保存</button></form>`;
+    : html`<form method="post" action="/console/settings/full-name" class="ch-actions" data-full-name-form><input type="hidden" name="csrf" value="${csrf}"><input class="ch-control" id="full-name" name="full_name" aria-label="姓名" maxlength="${String(FULL_NAME_MAX)}" autocomplete="name" value="${names.get(ctx.principal.id) ?? ''}"><button class="ch-btn ch-btn--sm ch-btn--primary" type="submit">保存</button></form>`;
   const info = box({ title: '个人信息', tail: button('/console/password', '修改密码') }, kv([
     ['用户名', evidence(ctx.principal.name)],
     ['姓名', nameCell],
@@ -273,7 +273,7 @@ async function personalSettings(ctx: PageContext, run: ((argv: string[]) => Prom
   const current = bindings === null || ways === null ? null : bindings.filter((binding) => ways.issuer === null || binding.issuer === ways.issuer);
   const latest = current?.at(-1);
   const unbound = ways !== null && (ways.code || ways.scan)
-    ? html`<div class="hub-column">${ways.code ? html`<p class="ch-meta">在企业微信里给机器人发一句话，它会回你一个绑定码。</p><form method="post" action="/console/settings/identity-code" class="ch-actions" data-bind-code-form><input type="hidden" name="csrf" value="${csrf}"><input name="code" aria-label="绑定码" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required><button class="ch-btn ch-btn--primary" type="submit">绑定</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div>`
+    ? html`<div class="hub-column">${ways.code ? html`<p class="ch-meta">在企业微信里给机器人发一句话，它会回你一个绑定码。</p><form method="post" action="/console/settings/identity-code" class="ch-actions" data-bind-code-form><input type="hidden" name="csrf" value="${csrf}"><input class="ch-control" name="code" aria-label="绑定码" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required><button class="ch-btn ch-btn--primary" type="submit">绑定</button></form>` : ''}${ways.scan ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${csrf}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>` : ''}</div>`
     : null;
   const wecomBox = current === null
     ? box({ title: '企业微信' }, errorLine('绑定状态暂不可读'))
@@ -306,7 +306,7 @@ async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Pr
 function botModelForm(profile: BotProfile | null, csrf: string): Html {
   const id = 'bot';
   const fields = html`<div data-fields>
-    ${field('接口协议', html`<select id="${id}-protocol" name="protocol">${BOT_MODEL_PROTOCOL.map((p) => html`<option value="${p}"${profile?.protocol === p ? html` selected` : ''}>${uiLabelOf('bot_model_protocol', p)}</option>`)}</select>`)}
+    ${field('接口协议', selectBox(html`<select id="${id}-protocol" name="protocol">${BOT_MODEL_PROTOCOL.map((p) => html`<option value="${p}"${profile?.protocol === p ? html` selected` : ''}>${uiLabelOf('bot_model_protocol', p)}</option>`)}</select>`))}
     ${field('服务地址', html`<input id="${id}-endpoint" name="endpoint" type="url" required spellcheck="false" value="${profile?.endpoint ?? ''}">`, '服务商文档里的 Base URL，以 https:// 开头。')}
     ${field('模型', html`<input id="${id}-model" name="model" required spellcheck="false" value="${profile?.model ?? ''}">`)}
     ${field('密钥', html`<input id="${id}-key" name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
@@ -317,7 +317,7 @@ function botModelForm(profile: BotProfile | null, csrf: string): Html {
 /** The first step of the model form, as Circle's login asks it (decision 231): a service from the host's list and a key. */
 function botProviderForm(providers: readonly ModelProvider[], csrf: string): Html {
   const fields = html`<div data-fields>
-    ${field('服务商', html`<select name="provider" required><option value="">请选择</option>${providers.map((p) => html`<option value="${p.id}">${p.id === 'custom' ? '自定义' : p.name}</option>`)}</select>`)}
+    ${field('服务商', selectBox(html`<select name="provider" required><option value="">请选择</option>${providers.map((p) => html`<option value="${p.id}">${p.id === 'custom' ? '自定义' : p.name}</option>`)}</select>`))}
     ${field('服务地址（选「自定义」时填写）', html`<input name="base_url" type="url" spellcheck="false">`)}
     ${field('密钥', html`<input name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
   </div>`;
@@ -410,7 +410,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   const scopeForm = actionForm(
     'bot-scope',
     csrf,
-    html`<div data-fields>${field('启用范围', html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部成员默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的成员可用</option></select>`)}</div>`,
+    html`<div data-fields>${field('启用范围', selectBox(html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部成员默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的成员可用</option></select>`))}</div>`,
     '更新范围',
     { primary: false },
   );
@@ -435,7 +435,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
     ${field('租户标识', html`<input name="tenant" id="bot-tenant" required value="${identity?.tenant ?? ''}">`, '填写外部身份平台中的组织或企业租户标识。')}
     ${field('登录应用标识', html`<input name="application" id="bot-app" required value="${identity?.application ?? ''}">`, '填写外部扫码登录应用的应用标识。')}
     ${field('登录应用密钥', html`<input name="value" id="bot-app-secret" type="password" autocomplete="new-password" required>`, '从外部应用管理后台获取密钥；保存时加密写入密钥库，不回显旧密钥。')}
-    <label class="check" data-wide-field><input type="checkbox" name="adminLogin" value="1"${identity?.adminLogin ? html` checked` : ''}> 允许管理员账号用扫码登录控制台</label>
+    ${checkbox({ name: 'adminLogin', value: '1', checked: identity?.adminLogin, label: '允许管理员账号用扫码登录控制台', wide: true })}
     <p class="ch-meta" data-wide-field>默认不允许：管理员账号用账号和密码登录，绑定的外部身份只用于企业微信机器人。勾选并保存后，绑定了外部身份的管理员也可以用扫码登录。</p>
   </div>`, '保存登录应用', { primary: true });
   const identityCard = box({

@@ -12,7 +12,7 @@ import {CLIENT_COLUMNS,clientRow,clientInspector,noClients,heldOccupancyForEnvir
 import type { ExecutorView } from '../api.ts';
 import {code,definitions,html,href,link,liveModule,page,pageLayout,table,type Html} from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { count, emptyBlock, postForm, segments, selectControl } from './components.ts';
+import { checkbox, count, emptyBlock, postForm, segments, selectControl } from './components.ts';
 import {box,button,card,chip,commandLink,commandModal,when,type CommandDialog} from './ui.ts';
 import { registeredActionForm } from './command-form.ts';
 import {actionForm} from './manage.ts';
@@ -347,7 +347,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
     { required: true, disabled: addCandidates.length === 0 },
   ))}`, '加入'));
   const unassignedBusiness = resources.filter((row) => !assignedBusinessIds.has(row.id));
-  const assignResource = card({ title: '批量分配业务系统', hint: '可一次勾选多个业务系统分给本团队。' }, actionForm('resource-assign', ctx.csrf ?? '', html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${unassignedBusiness.length === 0 ? html`<p class="ch-meta">没有未分配的业务系统。</p>` : html`<div data-fields>${unassignedBusiness.map((row) => html`<label class="check" data-wide-field><input type="checkbox" name="resources" value="${row.id}"> ${row.name}</label>`)}</div>`}`, '分配选中的业务系统', { primary: true }));
+  const assignResource = card({ title: '批量分配业务系统', hint: '可一次勾选多个业务系统分给本团队。' }, actionForm('resource-assign', ctx.csrf ?? '', html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${unassignedBusiness.length === 0 ? html`<p class="ch-meta">没有未分配的业务系统。</p>` : html`<div data-fields>${unassignedBusiness.map((row) => checkbox({ name: 'resources', value: row.id, label: row.name, wide: true }))}</div>`}`, '分配选中的业务系统', { primary: true }));
   const packCount = assignedPacks.size;
   const resourceCount = assignedBusiness.length;
   const environmentCount = assignedEnvironments.length;
@@ -364,7 +364,7 @@ ${card({ title: '概况' }, definitions([['名称', team.name], ['成员', count
 ${card({ title: '成员' }, table(['用户名', '姓名', '角色', '状态', '加入时间', ''], memberRows, '没有成员'))}
 ${addMember}
 ${card({ title: '工作流分配' }, table([uiLabelOf('pack_kind', 'workflow'), '状态', ''], packRows, '尚无工作流'))}
-${card({ title: '批量分配工作流', hint: '可一次勾选多个工作流分给本团队。' }, actionForm('pack-assign-team', ctx.csrf ?? '', html`${teamFields}${workflows.filter((pack) => !assignedPacks.has(pack.id)).length === 0 ? html`<p class="ch-meta">没有未分配的工作流。</p>` : html`<div data-fields>${workflows.filter((pack) => !assignedPacks.has(pack.id)).map((pack) => html`<label class="check" data-wide-field><input type="checkbox" name="packs" value="${pack.id}"> ${pack.title}</label>`)}</div>`}`, '分配选中的工作流', { primary: true }))}
+${card({ title: '批量分配工作流', hint: '可一次勾选多个工作流分给本团队。' }, actionForm('pack-assign-team', ctx.csrf ?? '', html`${teamFields}${workflows.filter((pack) => !assignedPacks.has(pack.id)).length === 0 ? html`<p class="ch-meta">没有未分配的工作流。</p>` : html`<div data-fields>${workflows.filter((pack) => !assignedPacks.has(pack.id)).map((pack) => checkbox({ name: 'packs', value: pack.id, label: pack.title, wide: true }))}</div>`}`, '分配选中的工作流', { primary: true }))}
 ${card({ title: '业务系统分配' }, table(['名称', '分配时间', ''], resourceRows, '尚未分配业务系统'))}
 ${assignResource}
 ${card({ title: '测试环境分配', hint: '测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。' }, table(['目标', '分配时间', ''], environmentRows, '尚未分配测试环境'))}

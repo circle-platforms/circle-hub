@@ -5,17 +5,19 @@ import { html, href, link, code, page, pageLayout, nameTables, section as titled
 import { badge as designBadge } from 'circle-design/components/badge';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
+import { radioGroupClass } from 'circle-design/components/radio';
 import { source as designSource, sources as designSources } from 'circle-design/components/source-block';
 import { feed as designFeed } from 'circle-design/components/activity-feed';
 import { descriptionList } from 'circle-design/components/description-list';
-import { field as designField } from 'circle-design/components/text-field';
+import { field as designField, FIELD_PARTS } from 'circle-design/components/text-field';
+import { h } from 'circle-design/markup';
 import { tip } from 'circle-design/components/tooltip';
 import { section as designSection } from 'circle-design/components/section';
 import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
-import { figure } from './components.ts';
+import { figure, radio, SelectBox } from './components.ts';
 import { knowledgeSourcePath, knowledgeSpacePath } from './routes.ts';
 
 /** Original names, quotations and returned diagnostics are data, not editable interface copy. */
@@ -66,7 +68,10 @@ export function stat(label: unknown, value: number | string): Html {
 }
 
 export function field(label: string, control: Html, hint?: string, error?: Html): Html {
-  return fromDesign(designField({ title: hint, label: asChild(hint ? tooltip(label, hint) : label), control: asChild(control), error: asChild(error) }));
+  const name = asChild(hint ? tooltip(label, hint) : label);
+  // A select already stands in its own box (selectBox): the field holds that box instead of wrapping it in a second one.
+  if (control instanceof SelectBox) return fromDesign(h('label', { class: FIELD_PARTS.field, title: hint || undefined }, h('span', { class: FIELD_PARTS.label }, name), asChild(control), asChild(error)));
+  return fromDesign(designField({ title: hint, label: name, control: asChild(control), error: asChild(error) }));
 }
 
 export function commandLink(dialog:CommandDialog,label:unknown='查看命令…',cls='ch-btn ch-btn--secondary'):Html{
@@ -74,7 +79,7 @@ export function commandLink(dialog:CommandDialog,label:unknown='查看命令…'
 }
 export function commandModal(dialog:CommandDialog):Html{
   const body = dialog.choices !== undefined && dialog.choices.length > 0
-    ? html`<p>${dialog.text}</p><fieldset data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<label class="ch-field"><span class="ch-field-label"><input type="radio" name="${dialog.id}-key"${index === 0 ? html` checked` : ''}> ${choice.label}</span>${commandBlock(choice.command)}</label>`)}</fieldset>`
+    ? html`<p>${dialog.text}</p><fieldset class="${radioGroupClass()}" data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<div class="hub-stack">${radio({ name: `${dialog.id}-key`, label: choice.label, checked: index === 0 })}${commandBlock(choice.command)}</div>`)}</fieldset>`
     : html`<p>${dialog.text}</p>${commandBlock(dialog.command)}`;
   return fromDesign(fragmentDialog({ id: dialog.id, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
 }

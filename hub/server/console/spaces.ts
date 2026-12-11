@@ -21,7 +21,7 @@ import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { treePage } from './pages.ts';
 import {button,sectionHead} from './ui.ts';
 import {evidence,panel as card,badge as chip,facts as kv,technical,sourceBlock,sourceList,recordFeed,stat,field as inputField,dialog,actionLink,tooltip} from './presentation.ts';
-import { errorLine, filterForm, postForm, selectControl, submitButton } from './components.ts';
+import { errorLine, filterForm, postForm, selectControl, submitButton, toolbar } from './components.ts';
 import {VERIFIED_SCOPE,knowledgeSearchScopeLabel,knowledgeSpaceKindLabel,knowledgeState,number,size,timestamp,versionName,versionLabel} from './knowledge-display.ts';
 import {sharingRows} from './sharing-history.ts';
 import {entryProvenance,entryClientName} from './client-provenance.ts';
@@ -37,7 +37,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, mul
       multipart,
       personalEpoch: ctx.personalEpoch,
       extra: ' data-entry-editor',
-      actions: html`<div class="hub-editor-actions ch-actions">${submitButton(label, { danger, disabled })}${actionLink(back, '取消并返回')}</div>`,
+      actions: html`<div class="ch-form-actions">${actionLink(back, '取消并返回')}${submitButton(label, { danger, disabled })}</div>`,
     });
   }
   return postForm({
@@ -151,7 +151,7 @@ export async function spacePage(ctx: PageContext): Promise<PageResult> {
       const target=ctx.url.searchParams.get('team_path')??path;
       const preview=ctx.url.searchParams.get('share')==='1'?await spaces.precheckShare(ctx.principal,{root:entry.root,path,entry:digest,team_path:target}):null;
       const destination=preview?preview.target_path??'':target;
-      share=preview?card({title:'分享到公共空间预检',hint:'分享到公共空间是提交一份独立的公共空间副本，不是开放我的条目的访问权限。我的原条目与分享保留；公共空间条目标明提交人，本人和管理员可撤回，撤回不能追回已读内容。确认时重新执行全部检查。'},html`<p>我的：保留不变 · ${audience.text}</p><p>公共空间：新写入一条 · ${uiLabelOf('audience_scope','team')}</p><form method="get" action="/console/knowledge/space"><input type="hidden" name="space" value="${space}"><input type="hidden" name="root" value="${entry.root}"><input type="hidden" name="path" value="${path}"><input type="hidden" name="entry" value="${digest}"><input type="hidden" name="share" value="1"><label>公共空间文件夹<input name="team_path" value="${destination}"></label>${submitButton('重新预检', { secondary: true })}</form>${checkTable(preview.checks)}${preview.duplicate?existingTeamLink(preview.duplicate):''}${form(ctx,'share',html`<input type="hidden" name="root" value="${entry.root}"><input type="hidden" name="path" value="${path}"><input type="hidden" name="entry" value="${digest}"><input type="hidden" name="team_path" value="${destination}">`,'确认分享到公共空间',false,!preview.ok)}`):html``;
+      share=preview?card({title:'分享到公共空间预检',hint:'分享到公共空间是提交一份独立的公共空间副本，不是开放我的条目的访问权限。我的原条目与分享保留；公共空间条目标明提交人，本人和管理员可撤回，撤回不能追回已读内容。确认时重新执行全部检查。'},html`<p>我的：保留不变 · ${audience.text}</p><p>公共空间：新写入一条 · ${uiLabelOf('audience_scope','team')}</p><form method="get" action="/console/knowledge/space"><input type="hidden" name="space" value="${space}"><input type="hidden" name="root" value="${entry.root}"><input type="hidden" name="path" value="${path}"><input type="hidden" name="entry" value="${digest}"><input type="hidden" name="share" value="1"><label>公共空间文件夹<input class="ch-control" name="team_path" value="${destination}"></label>${submitButton('重新预检', { secondary: true })}</form>${checkTable(preview.checks)}${preview.duplicate?existingTeamLink(preview.duplicate):''}${form(ctx,'share',html`<input type="hidden" name="root" value="${entry.root}"><input type="hidden" name="path" value="${path}"><input type="hidden" name="entry" value="${digest}"><input type="hidden" name="team_path" value="${destination}">`,'确认分享到公共空间',false,!preview.ok)}`):html``;
     }
     const attributions=await spaces.entryAttributions(ctx.principal,entry.root,path,digest);
     const sources:Html[]=[];for(const [groundIndex,ground] of entry.body.grounds.entries()){const pinned=attributions.find(row=>ground.reference==='src:'+row.sha256);sources.push(await sourceBlock(ctx,ground.reference,ground.quotation,pinned?.artifact,{root:entry.root,path,entry:digest,ground:groundIndex}));}
@@ -229,7 +229,7 @@ export async function spaceSearch(ctx: PageContext): Promise<Html> {
   const text = ctx.url.searchParams.get('q') ?? '', requested = ctx.url.searchParams.get('scope') ?? 'all';
   if (!isKnowledgeSearchScope(requested))
     throw new KnowledgeError('搜索范围不正确', { code: 'SPACE_ENTRY_INVALID' });
-  const form = filterForm('/console/search', html`<label>关键词<input name="q" value="${text}" required maxlength="200"></label><label>知识范围${selectControl('scope', KNOWLEDGE_SEARCH_SCOPE.map((scope) => ({ value: scope, label: knowledgeSearchScopeLabel(scope), selected: requested === scope })))}</label>`, '搜索');
+  const form = toolbar(filterForm('/console/search', html`<label>关键词<input class="ch-control" name="q" value="${text}" required maxlength="200"></label><label>知识范围${selectControl('scope', KNOWLEDGE_SEARCH_SCOPE.map((scope) => ({ value: scope, label: knowledgeSearchScopeLabel(scope), selected: requested === scope })))}</label>`, '搜索'));
   if (!text.trim())
     return card({ title: '知识全文搜索', hint: '搜索陈述、结构化数据与已记录的引文；范围按当前分享权限过滤，结果只作为线索' }, form);
   let found:Awaited<ReturnType<typeof spaces.search>>;

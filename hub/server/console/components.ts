@@ -2,6 +2,11 @@ import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, typ
 import { button as designButton } from 'circle-design/components/button';
 import { pageTabs } from 'circle-design/components/tabs';
 import { stat as designStat } from 'circle-design/components/stat';
+import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
+import { radioClass, RADIO_PARTS } from 'circle-design/components/radio';
+import { inputClass } from 'circle-design/components/text-field';
+import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
+import { h, icon as designIcon } from 'circle-design/markup';
 import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
@@ -37,8 +42,14 @@ export function nextPage(
   return html`<p>${link(path, label, params)}</p>`;
 }
 
+/** The row of a list's filters (the library's toolbar) for a page that has nothing else in that row. */
+export function toolbar(...parts: unknown[]): Html {
+  return html`<div class="${toolbarClass()}"><div class="${TOOLBAR_PARTS.row}">${parts}</div></div>`;
+}
+
+/** Filters of a list (the library's toolbar group): each filter with its name beside it, then the button that applies them. */
 export function filterForm(action: string, fields: unknown, submit = '筛选', label?: string): Html {
-  return html`<form class="ch-actions" data-filters method="get" action="${action}"${label === undefined ? '' : html` aria-label="${label}"`}>${fields}${submitButton(submit, { secondary: true })}</form>`;
+  return html`<form class="${TOOLBAR_PARTS.group}" data-filters method="get" action="${action}"${label === undefined ? '' : html` aria-label="${label}"`}>${fields}${submitButton(submit, { secondary: true })}</form>`;
 }
 
 export interface SegmentItem {
@@ -98,14 +109,45 @@ export interface SelectOption {
   evidence?: boolean;
 }
 
+/**
+ * A native select in the text field's select box (the library's custom select draws its arrow with an image the console's
+ * content security policy refuses): the box, the select, and the chevron that lets clicks through to it.
+ */
+export class SelectBox extends Html {}
+// Lucide's chevron-down, as the library's text field draws it after a select ({{i chevron-down 14}}). circle-design/icons
+// is not imported: in 0.13.0 it declares four names twice (ArrowDown01, ArrowDown10, ArrowUp01, ArrowUp10) and fails to load.
+const CHEVRON_DOWN = '<path d="m6 9 6 6 6-6"/>';
+export function selectBox(select: Html): SelectBox {
+  return new SelectBox(html`<span class="${inputClass()} ch-input--select">${select}${fromDesign(designIcon(CHEVRON_DOWN, { size: 14 }))}</span>`.text);
+}
+
 export function selectControl(
   name: string,
   options: readonly SelectOption[],
   blank?: SelectOption,
   attrs?: { required?: boolean; disabled?: boolean },
-): Html {
+): SelectBox {
   const list = blank === undefined ? options : [blank, ...options];
-  return html`<select name="${name}"${attrs?.required ? html` required` : ''}${attrs?.disabled ? html` disabled` : ''}>${list.map((option) => html`<option value="${option.value}"${option.selected ? html` selected` : ''}${option.evidence ? html` data-evidence` : ''}>${option.label}</option>`)}</select>`;
+  return selectBox(html`<select name="${name}"${attrs?.required ? html` required` : ''}${attrs?.disabled ? html` disabled` : ''}>${list.map((option) => html`<option value="${option.value}"${option.selected ? html` selected` : ''}${option.evidence ? html` data-evidence` : ''}>${option.label}</option>`)}</select>`);
+}
+
+/**
+ * A checkbox row (the library's checkbox): the box with the marks drawn over it, then the words; the whole row is the
+ * label. wide: the row spans the form's two columns. A hint under the words says what goes with it.
+ */
+export function checkbox(input: { name: string; value: string; label: unknown; hint?: unknown; checked?: boolean; required?: boolean; form?: string; wide?: boolean }): Html {
+  return fromDesign(h('label', { class: checkClass(), 'data-wide-field': input.wide || undefined },
+    h('span', { class: CHECK_PARTS.box },
+      h('input', { type: 'checkbox', name: input.name, value: input.value, checked: input.checked || undefined, required: input.required || undefined, form: input.form }),
+      h('svg', { viewBox: CHECK_MARKS.viewBox, 'aria-hidden': 'true' }, h('path', { class: CHECK_PARTS.tick, d: CHECK_MARKS.tick }), h('path', { class: CHECK_PARTS.dash, d: CHECK_MARKS.dash }))),
+    h('span', { class: CHECK_PARTS.text }, asChild(input.label), input.hint === undefined ? null : h('span', { class: CHECK_PARTS.hint }, asChild(input.hint)))));
+}
+
+/** A radio row (the library's radio): the circle, then the words; the whole row is the label. */
+export function radio(input: { name: string; value?: string; label: unknown; checked?: boolean }): Html {
+  return fromDesign(h('label', { class: radioClass() },
+    h('input', { type: 'radio', name: input.name, value: input.value, checked: input.checked || undefined }),
+    h('span', { class: RADIO_PARTS.text }, asChild(input.label))));
 }
 
 export function figure(

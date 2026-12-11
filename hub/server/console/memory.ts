@@ -27,7 +27,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, dis
       fields,
       personalEpoch: ctx.personalEpoch,
       extra: ' data-memory-editor',
-      actions: html`<div class="hub-editor-actions ch-actions">${submitButton(label, { danger: isDanger, disabled })}${actionLink(back, '取消并返回')}</div>`,
+      actions: html`<div class="ch-form-actions">${actionLink(back, '取消并返回')}${submitButton(label, { danger: isDanger, disabled })}</div>`,
     });
   }
   return postForm({

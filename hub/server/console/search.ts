@@ -15,7 +15,7 @@ import { warmUsers, type PageContext, type PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { RUN_ID, USER_ID } from './params.ts';
 import { TOOL_LABELS, packTitles, taskTitle } from './tasks.ts';
-import { filterForm } from './components.ts';
+import { filterForm, toolbar } from './components.ts';
 import { card, sectionHead, when } from './ui.ts';
 
 export const SEARCH_MAX_QUERY = 100;
@@ -170,7 +170,7 @@ export async function searchPage(ctx: PageContext): Promise<PageResult> {
     searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) }),
   ]);
   const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { facts: [`“${results.q}”的查找结果`] });
-  const form = filterForm('/console/search', html`<label>关键词 <input name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required></label>`, '搜索');
+  const form = toolbar(filterForm('/console/search', html`<label>关键词 <input class="ch-control" name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required></label>`, '搜索'));
   if (results.q === '') return { status: 200, body: page(chrome, html`${spaceKnowledge}${card(null, html`${form}`)}`) };
   const partial = (yes: boolean, what: string) => (yes ? html`<p class="ch-meta">${what}</p>` : '');
   const knowledgeRow = (hit: KnowledgeHit) => {
