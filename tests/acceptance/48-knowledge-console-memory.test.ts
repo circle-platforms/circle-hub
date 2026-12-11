@@ -58,7 +58,7 @@ test('space panels show all four readable scopes and only verified own knowledge
  assert.match(textOf(parse(own.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(own.body,/上限 1073741824 字节/);
  assert.match(own.body,/<details class="ch-accordion-item" id="knowledge-history"><summary[^>]*><svg[^>]*>[\s\S]*?<\/svg><span class="ch-accordion-title">知识版本记录<\/span><\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?<span class="ch-accordion-title">知识版本记录/);
  // The label says which version it is, and the hover text gives the full time with its zone (wording table, W37 and W38).
- assert.match(own.body,/<span class="nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
+ assert.match(own.body,/<span class="ch-nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
  assert.equal((own.body.match(/href="#grant-knowledge"/g)??[]).length,1);
  const checked=await browser.post('/console/knowledge/do/grant',{csrf:csrf(own.body),path:verified.path,audience:'administrators',member:reader.user.name,preview_grant:'1'});
  assert.equal(checked.status,303);const checkedPage=await browser.get(String(checked.headers.location));
@@ -139,7 +139,7 @@ test('memory modes remain private, reject evidence binding and accept independen
  assert.equal((await other.call('get_nodes',{memory:{document:memoryDocument}})).isError,true);
  const own=await browser.get(memory({scope:'personal'}));assert.match(own.body,/memory-grants/);
  // Issue 244: a memory's size reads in the console's unit style with the exact count in its tooltip, not as "N 字节".
- assert.match(own.body,/<span class="nowrap" title="[\d,]+ 字节">[\d.,]+ (?:B|KB|MB)<\/span>/);assert.doesNotMatch(own.body,/<span class="nowrap">[\d,]+ 字节<\/span>/);
+ assert.match(own.body,/<span class="ch-nowrap" title="[\d,]+ 字节">[\d.,]+ (?:B|KB|MB)<\/span>/);assert.doesNotMatch(own.body,/<span class="ch-nowrap">[\d,]+ 字节<\/span>/);
  assert.equal((await browser.post('/console/knowledge/do/memory-grant',{csrf:csrf(own.body),path:'/偏好',audience:'member',member:reader.user.name})).status,303);
  const browsed=await other.call('get_nodes',{memory:{document:memoryDocument}});assert.equal(browsed.isError,false,browsed.text);assert.equal(browsed.out.memory_document?.auto_load_allowed,false);
  assert.equal((await other.call('get_nodes',{memory:{document:memoryDocument,version:memoryVersion,for_session:true}})).isError,true);

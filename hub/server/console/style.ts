@@ -5,7 +5,6 @@ import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
 .hub-original-preview{max-height:55vh;overflow:auto}
-.nowrap{white-space:nowrap}
 .live-module{display:contents}
 `;
 
