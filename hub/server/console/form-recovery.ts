@@ -41,7 +41,7 @@ export function recoverEditor(ctx:PageContext,action:string,values:Values,error:
  const inline=(name:string)=>invalid.has(name)?html`<span class="ch-field-error" id="editor-${name}-error" data-field-error>${FIELD_PROBLEM[name]??'请核对此字段的格式、大小和填写要求。'}</span>`:html``;
  const hidden=(name:string,value:string)=>html`<input type="hidden" name="${name}" value="${value}">`;
  const input=(label:string,name:string,value:string,required=false)=>field(label,html`<input name="${name}" value="${value}"${required?html` required`:''}${described(name)}>`,undefined,inline(name));
- const area=(label:string,name:string,value:string,required=false,hint?:string)=>field(label,html`<textarea name="${name}" rows="${name==='markdown'?14:4}"${required?html` required`:''}${described(name)}>${value}</textarea>`,hint,inline(name));
+ const area=(label:string,name:string,value:string,required=false,hint?:string)=>field(label,html`<textarea name="${name}" rows="4"${required?html` required`:''}${described(name)}>${value}</textarea>`,hint,inline(name));
  const identity=(name:string)=>Sha256.safeParse(values.get(name)).success?values.get(name)!:'';
  const space=memory?values.get('space')==='team'?'team':'personal':values.get('space')==='team'?'team':ctx.principal.id;
  const tokens=html`${hidden('space',space)}${hidden('personal_epoch',safe('personal_epoch'))}${hidden('expected_version',identity('expected_version'))}${memory?html`${hidden('document',identity('document'))}${hidden('client_key',newId('evt'))}`:hidden('replaces',identity('replaces'))}`;

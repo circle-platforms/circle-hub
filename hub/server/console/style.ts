@@ -21,8 +21,6 @@ const SHELL_CSS = `
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 /* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
 [data-editor-foreground]{--form-ground:var(--surface-0)}
-[data-editor-foreground] textarea[name="statement"]{min-height:100px}
-[data-editor-foreground] textarea[name="markdown"]{min-height:160px}
 .hub-column{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
 
 

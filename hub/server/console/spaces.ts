@@ -87,7 +87,7 @@ async function editor(ctx: PageContext, space: string, path: string, draft?: Spa
   return html`<section class="hub-stack" data-editor-foreground>${card({ title, hint }, form(ctx, 'entry', html `
 <input type="hidden" name="space" value="${space}">
 ${draft ? html `<input type="hidden" name="replaces" value="${draft.row.entry}"><input type="hidden" name="expected_version" value="${draft.root}">` : ''}
-${field('陈述', html `<textarea name="statement" required maxlength="262144" rows="4">${content?.statement ?? ''}</textarea>`)}
+${field('陈述', html `<textarea name="statement" required maxlength="262144" rows="5">${content?.statement ?? ''}</textarea>`)}
 ${field('类型', selectControl('kind', ENTRY_KIND.map((kind) => ({ value: kind, label: uiLabelOf('entry_kind', kind), selected: kind === (content?.kind ?? 'observation') }))))}
 ${field('文件夹路径', html `<input name="path" value="${path}" required maxlength="2000">`)}
 ${fieldFold('结构化数据与适用条件',fieldGrid(html`${field(DATA_FIELD.label, html `<textarea name="data" rows="2" placeholder="{}">${content ? JSON.stringify(content.data, null, 2) : ''}</textarea>`, DATA_FIELD.hint)}
