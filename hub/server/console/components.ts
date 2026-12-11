@@ -7,6 +7,7 @@ import { radioClass, RADIO_PARTS } from 'circle-design/components/radio';
 import { selectBox as designSelectBox } from 'circle-design/components/text-field';
 import { toolbarClass, toolbarField, toolbarFilters, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
 import { banner as designBanner } from 'circle-design/components/banner';
+import { bulkBar } from 'circle-design/components/bulk-bar';
 import { emptyState } from 'circle-design/components/empty-state';
 import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
 import { formFold, formGrid, formWide } from 'circle-design/components/form';
@@ -112,12 +113,15 @@ export function submitButton(
     title?: string;
     formaction?: string;
     formnovalidate?: boolean;
+    /** The small button (30px), for a bar of actions. */
+    small?: boolean;
   } = {},
 ): Html {
   const variant = options.danger ? 'danger' : options.secondary || options.primary === false ? 'secondary' : 'primary';
   return fromDesign(designButton({
     type: options.type ?? 'submit',
     variant,
+    size: options.small ? 'sm' : undefined,
     name: options.name || undefined,
     value: options.value,
     title: options.title || undefined,
@@ -126,6 +130,15 @@ export function submitButton(
     disabled: options.disabled,
     children: asChild(label),
   }));
+}
+
+/**
+ * The bar of a list's checked rows (the library's bulk bar, in its form without script): what is checked, then the
+ * actions at its end. It stands above the list in the form that holds the list's checkboxes and shows only while one of
+ * them is checked.
+ */
+export function checkedBar(count: unknown, actions: unknown): Html {
+  return fromDesign(bulkBar({ auto: true, count: asChild(count), actions: asChild(actions) }));
 }
 
 /** What could not be done, in one line (the library's error state, inline): the icon (circle-alert), then the fact. */

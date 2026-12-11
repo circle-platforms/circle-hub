@@ -96,7 +96,6 @@ const SHELL_CSS = `
 [data-area-content] .ch-input input, [data-area-content] .ch-input select, [data-area-content] .ch-input textarea { width: 100%; }
 [data-area-content] .ch-dialog-body { min-width: 0; }
 [data-knowledge-selection] { min-width: 0; }
-[data-knowledge-selection]:not(:has(input[name="selected_entry"]:checked)) > .ch-bulkbar { display: none; }
 [data-grant-controls] { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
 [data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
 .ch-row[data-row-href], .ch-table tr[data-row-href] { cursor: pointer; }

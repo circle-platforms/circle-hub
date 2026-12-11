@@ -9,7 +9,7 @@ import type {NodesPage} from '../../ports.ts';
 import {KnowledgeError} from '../../knowledge/api.ts';
 import {parseReference} from '../../refs/api.ts';
 import {html,href,link,page,table,emptyAction,type Html} from './html.ts';
-import { nextPage, postForm, submitButton } from './components.ts';
+import { checkedBar, nextPage, postForm, submitButton } from './components.ts';
 import {shareFeedback} from './feedback.ts';
 import {sectionHead} from './ui.ts';
 import {evidence,panel as card} from './presentation.ts';
@@ -54,7 +54,7 @@ export async function knowledgeDirectory(ctx:PageContext,nodes:NodesPage,version
   }
   const selectedIndex=node.entries.findIndex(entry=>entry.entry===ctx.url.searchParams.get('entry'));
   const listing=table(headers,rows,{title:`${folder} 中还没有知识`,text:own?'可以在此新建笔记；提供来源时需附逐字引文，没有来源的笔记记为待验证。':'此处显示当前账户可读的知识；没有条目不代表其他文件夹也为空。',...(own?{action:emptyAction('/console/knowledge/space','在此新建知识',{...location,edit:'1'})}:{})},'knowledge-entries',{selected:selectedIndex,hrefs:rowLinks},{fill:true,fold:true,columns:[...(own?[{check:true}]:[]),{primary:true,min:'md'},{nowrap:true,label:'类型'},{nowrap:true},{nowrap:true},...(showCitations?[{nowrap:true}]:[]),...(space==='team'?[{nowrap:true},{nowrap:true},{nowrap:true}]:[])]});
-  const selected=own?html`<form data-knowledge-selection method="get" action="/console/knowledge/share-batch"><input type="hidden" name="root" value="${version.root}"><input type="hidden" name="path" value="${node.path}"><div class="ch-bulkbar"><span data-bulk-count>已选条目</span>${submitButton('分享到公共空间…')}</div>${listing}</form>`:listing;
+  const selected=own?html`<form data-knowledge-selection method="get" action="/console/knowledge/share-batch"><input type="hidden" name="root" value="${version.root}"><input type="hidden" name="path" value="${node.path}">${checkedBar(html`<span data-bulk-count>已选条目</span>`,submitButton('分享到公共空间…',{small:true}))}${listing}</form>`:listing;
   blocks.push(html`${current?'':sectionHead(folder)}${node.children.length?table(['子文件夹'],node.children.map(child=>[link('/console/knowledge/space',child.name,{space,root:version.root,path:child.path})])):''}${selected}`);
  }
  return card({title:'知识',tail:actions,hint:own?'只有本人的已验证条目可以选择；每条独立预检并在确认时重新检查':'按当前权限显示文件夹、条目和合并来源'},html`${blocks}${nodes.next?nextPage('/console/knowledge/space',{space,root:version.root,path:ctx.url.searchParams.get('path')??'/',node_cursor:nodes.next}):''}`,'knowledge-directory');
