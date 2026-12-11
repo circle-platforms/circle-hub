@@ -590,11 +590,11 @@ export async function displayCommandLine(ctx: PageContext, argv: readonly string
 function outputStreams(run: CommandRun, scrub: boolean): Html {
   const stdout = scrub ? scrubInternalIds(run.stdout.join('\n')) : run.stdout.join('\n');
   const stderr = scrub ? scrubInternalIds(run.stderr.join('\n')) : run.stderr.join('\n');
-  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="ch-failed"><code>${stderr}</code></pre>` : ''}`;
 }
 
 function runLines(run: CommandRun, once: string | null): Html {
-  return html`<p class="${run.code === 0 ? 'ok' : 'error'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
+  return html`<p class="${run.code === 0 ? 'ok' : 'ch-failed'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
 ${once !== null && run.code === 0 ? html`${notice(html`${once}`)}` : ''}${outputStreams(run, true)}`;
 }
 

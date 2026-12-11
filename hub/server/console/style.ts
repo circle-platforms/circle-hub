@@ -11,7 +11,6 @@ const BASE_CSS = `
 :where(.hub) h2:not([class]){margin-block:.83em}
 :where(.hub) h3:not([class]){margin-block:1em}
 .nowrap{white-space:nowrap}
-.error{color:var(--status-fail-text)}
 .live-module{display:contents}
 `;
 

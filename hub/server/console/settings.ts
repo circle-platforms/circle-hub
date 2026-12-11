@@ -522,7 +522,7 @@ async function adminSettings(ctx: PageContext, run: ((argv: string[]) => Promise
   } else if (secrets.text.code === 0) {
     secretBody = secrets.text.stdout.length > 0 ? pre(secrets.text.stdout.join('\n')) : html`${emptyLine(html`尚无凭据：接入业务系统时设置`, { card: true })}`;
   } else {
-    secretBody = html`<pre class="error"><code>${[...secrets.text.stdout, ...secrets.text.stderr].join('\n')}</code></pre>`;
+    secretBody = html`<pre class="ch-failed"><code>${[...secrets.text.stdout, ...secrets.text.stderr].join('\n')}</code></pre>`;
   }
   // The masking dictionary stands under the credentials (B02 R[11]): what the Hub replaces in a business system's answer.
   const masking = hub ? null : await maskingCard(ctx, dialogs);
