@@ -126,8 +126,8 @@ export function commandLink(dialog:CommandDialog,label:unknown='查看命令…'
 }
 export function commandModal(dialog:CommandDialog):Html{
   const body = dialog.choices !== undefined && dialog.choices.length > 0
-    ? html`<p>${dialog.text}</p><fieldset class="${radioGroupClass()}" data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<div class="hub-stack">${radio({ name: `${dialog.id}-key`, label: choice.label, checked: index === 0 })}${commandBlock(choice.command)}</div>`)}</fieldset>`
-    : html`<p>${dialog.text}</p>${commandBlock(dialog.command)}`;
+    ? html`<p>${dialog.text}</p><fieldset class="${radioGroupClass()}" data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<div class="hub-stack">${radio({ name: `${dialog.id}-key`, label: choice.label, checked: index === 0 })}${commandBlock(choice.command, { selectAll: true })}</div>`)}</fieldset>`
+    : html`<p>${dialog.text}</p>${commandBlock(dialog.command, { selectAll: true })}`;
   return fromDesign(fragmentDialog({ id: dialog.id, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
 }
 
@@ -188,5 +188,5 @@ export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secon
 }
 
 /** Text a person copies as it is (a command, a configuration entry), as the design library writes a code block; a long line
- * wraps, so the whole command is read before it is run. */
-export function commandBlock(code:string):Html{return fromDesign(designCodeBlock({code,wrap:true}));}
+ * wraps, so the whole command is read before it is run. selectAll: a command in a dialog, which one click selects whole. */
+export function commandBlock(code:string,options:{selectAll?:boolean}={}):Html{return fromDesign(designCodeBlock({code,wrap:true,selectAll:options.selectAll}));}

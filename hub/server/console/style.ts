@@ -31,7 +31,6 @@ const BASE_CSS = `
 // Composition rules adapt the shared components without introducing a second palette.
 const SHELL_CSS = `
 [hidden]{display:none!important}
-.ch-field-error{display:block}
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 /* The editor's form actions (the library's ch-form-actions) stay in reach over the page's own ground. */
 [data-editor-foreground]{--form-ground:var(--surface-0)}
@@ -49,8 +48,6 @@ const SHELL_CSS = `
 [data-columns="3"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
 [data-columns="4"] { grid-template-columns:repeat(4,minmax(0,1fr)); }
 [data-inspector-content] { display:flex;flex-direction:column;gap:var(--space-5);min-width:0;min-height:calc(100dvh - 90px); }
-.ch-inspector-foot .ch-btn { padding-inline:var(--space-2); }
-.ch-dialog .ch-code-body { user-select:all; }
 /* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
    confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
 .hub-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
