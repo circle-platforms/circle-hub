@@ -204,7 +204,7 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
     : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
   const tabs = taskTabs('runs', pack);
   const content = empty ? html`<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`
-    : html`${tabs}<div class="ch-toolbar">${filters}${filter}</div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
+    : html`${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${filters}${filter}</div></div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
   return {
     status: 200,
     body: page(ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT }), pageLayout(content,{inspector:null})),

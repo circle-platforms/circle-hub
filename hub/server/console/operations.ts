@@ -1,3 +1,4 @@
+import { commandBlock } from './presentation.ts';
 import {field as sharedField,technicalCode} from './presentation.ts';
 // The four management operations the console runs (proposal decision 6 of 2026-10-31), as step-by-step pages in the design
 // canvas's Operations board: adding a member, connecting a business system, publishing a task pack and importing knowledge.
@@ -130,7 +131,7 @@ function packPage(ctx: PageContext, staging: PackStaging): Html {
   return html`<section class="hub-stack" aria-label="选择发布用途"><p>${packPurpose(kind)}</p>${segments('发布用途', kinds.map(([value, text]) => ({ href: href(operationsPackPath(), { kind: value }), label: text, current: value === kind })))}<p class="ch-meta">选择的是发布入口；上传内容的类型仍由 pack.json 声明并按原规则校验。</p></section>${steps(['上传', '发布校验', '发布', '完成'], 0)}
 <section class="hub-stack" data-columns="2">
 ${card({ title: `上传${label}`, hint: '上传人需为维护人；先校验包依赖闭包与结构/样例/来源（支持单包 zip 或一次带齐依赖的组合包 zip），检查正确后暂存 30 分钟，确认发布时按拓扑顺序逐一发布，相同内容不重复发布。' }, html`${form}`)}
-${card({ title: '在运行 Hub 的服务器上发布',hint:'维护人在运行 Hub 的服务器上先检查再发布，检查与记录和控制台相同。' }, html`<pre class="ch-quote"><code>${'circle-hub pack publish <文件夹> --dry-run\ncircle-hub pack publish <文件夹>'}</code></pre><p>${link(packHome(kind).path,'查看已发布版本')}</p>`)}
+${card({ title: '在运行 Hub 的服务器上发布',hint:'维护人在运行 Hub 的服务器上先检查再发布，检查与记录和控制台相同。' }, html`${commandBlock('circle-hub pack publish <文件夹> --dry-run\ncircle-hub pack publish <文件夹>')}<p>${link(packHome(kind).path,'查看已发布版本')}</p>`)}
 </section>${waiting}`;
 }
 

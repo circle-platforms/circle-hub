@@ -18,7 +18,7 @@ export const LIVE_SCRIPT = `(() => {
    if (fetching) { for (const id of ids) due.add(id);return; }
    const wanted = [...ids].map(id => document.getElementById(id)).filter(Boolean);
    if (!wanted.length) return;fetching = true;
-   for (const m of wanted) m.querySelectorAll('.ch-plot').forEach(plot => plot.classList.add('is-loading'));
+   for (const m of wanted) m.querySelectorAll('.ch-figure-plot').forEach(plot => plot.classList.add('is-loading'));
    try {
     const answer = await fetch(location.href,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html','circle-hub-refresh':'live'},signal:pending.signal});
     if (answer.redirected && new URL(answer.url).pathname === '/console/login') { location.assign(answer.url);return; }
@@ -39,7 +39,7 @@ export const LIVE_SCRIPT = `(() => {
    } catch { /* Keep the last observation and the user's selection when a read fails. */ }
    finally {
     fetching = false;
-    for (const m of modules()) m.querySelectorAll('.ch-plot').forEach(plot => plot.classList.remove('is-loading'));
+    for (const m of modules()) m.querySelectorAll('.ch-figure-plot').forEach(plot => plot.classList.remove('is-loading'));
     if (due.size && !lifetime.signal.aborted) schedule();
    }
   };

@@ -100,7 +100,7 @@ export const INTERACTION_SCRIPT = `(() => {
   if (!old || url.origin !== location.origin || !url.pathname.startsWith('/console/')) { location.assign(url.href);return; }
   if (request) request.abort();request = new AbortController();const own = ++sequence;
   const saved = snapshot(old),x = scrollX,y = scrollY;
-  old.setAttribute('aria-busy','true');old.querySelectorAll('.ch-plot').forEach(node => node.classList.add('is-loading'));
+  old.setAttribute('aria-busy','true');old.querySelectorAll('.ch-figure-plot').forEach(node => node.classList.add('is-loading'));
   const waiting = setTimeout(() => announce('正在加载页面'),10000);
   try {
    const answer = await fetch(url.href,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'},signal:request.signal});
@@ -114,19 +114,19 @@ export const INTERACTION_SCRIPT = `(() => {
    if (options.push !== false) { history.pushState({circleHub:true},'',url.pathname + url.search);if(url.hash)location.replace(url.hash);changedHistory = true; }
    lastPath = location.pathname + location.search;scrollTo(x,y);dialogOpener = null;activeDialog = null;initialize();focusSelection();window.circleHubRestartLive?.();
   } catch (error) { if (error.name !== 'AbortError') announce('页面加载未完成，请检查连接后重试。'); }
-  finally { clearTimeout(waiting);if (own === sequence) { const shell = document.querySelector('.ch-app');shell?.removeAttribute('aria-busy');shell?.querySelectorAll('.ch-plot').forEach(node => node.classList.remove('is-loading')); } }
+  finally { clearTimeout(waiting);if (own === sequence) { const shell = document.querySelector('.ch-app');shell?.removeAttribute('aria-busy');shell?.querySelectorAll('.ch-figure-plot').forEach(node => node.classList.remove('is-loading')); } }
  };
  const positionTip=element=>{const trigger=element.closest?.('.ch-tip');if(!trigger)return;const bubble=trigger.querySelector('.ch-tip-bubble');if(!bubble)return;trigger.classList.remove('is-below','is-edge-right');const panel=trigger.closest('.ch-dialog')?.getBoundingClientRect(),bounds=bubble.getBoundingClientRect();trigger.classList.toggle('is-below',bounds.top<Math.max(8,panel?.top+8||8));trigger.classList.toggle('is-edge-right',bounds.right>Math.min(innerWidth-8,panel?.right-8||innerWidth-8));};
  const showChart = (target) => {
   const figure = target.closest('[data-chart]');if (!figure) return;
   const index = target.dataset.chartIndex;
   figure.querySelectorAll('[data-chart-tip]').forEach(node => { node.hidden = node.dataset.chartTip !== index; });
-  const tip = figure.querySelector('.ch-chart-tip');if (tip) tip.hidden = false;
-  figure.querySelector('.ch-chart')?.classList.add('is-dim');
+  const tip = figure.querySelector('.ch-charttip');if (tip) tip.hidden = false;
+  figure.querySelectorAll('.ch-figure-svg,.ch-bars').forEach(node => node.classList.add('is-dim'));
   figure.querySelectorAll('[data-chart-mark]').forEach(node => node.classList.toggle('is-hot',node.dataset.chartMark === index));
   figure.querySelectorAll('[data-chart-index]').forEach(node => {node.classList.toggle('is-hot',node === target);node.tabIndex = node === target ? 0 : -1;});
  };
- const hideChart = (figure) => { figure.querySelector('.ch-chart-tip')?.setAttribute('hidden','');figure.querySelector('.ch-chart')?.classList.remove('is-dim');figure.querySelectorAll('[data-chart-index]').forEach(node => node.classList.remove('is-hot')); };
+ const hideChart = (figure) => { figure.querySelector('.ch-charttip')?.setAttribute('hidden','');figure.querySelectorAll('.ch-figure-svg,.ch-bars').forEach(node => node.classList.remove('is-dim'));figure.querySelectorAll('[data-chart-index]').forEach(node => node.classList.remove('is-hot')); };
  document.addEventListener('pointerover',event => { positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
  // A tooltip closed with Esc stays closed until the pointer and focus have both left its trigger.
  const undismiss = (event) => { const trigger = event.target.closest?.('.ch-tip.is-dismissed');if (trigger && !trigger.contains(event.relatedTarget)) requestAnimationFrame(() => { if (!trigger.matches(':hover') && !trigger.contains(document.activeElement)) trigger.classList.remove('is-dismissed'); }); };

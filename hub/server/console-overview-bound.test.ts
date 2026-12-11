@@ -70,7 +70,7 @@ test('runs of one member and one workflow on the same items are one task: its fi
   assert.match(list, new RegExp(`共运行 ${RECENT} 次`));
   assert.match(list, /1 项，共 12 条请求等待回应中/, 'the same request on twelve runs is one kind of request, and twelve requests to answer');
   const tiles = body.slice(body.indexOf('data-overview-kpis'), body.indexOf('data-overview-tasks'));
-  assert.match(tiles, new RegExp(`任务[\\s\\S]*?<span class="ch-stat-value">1<span class="ch-stat-unit"> 个</span></span><span class="ch-stat-note">最近 7 天共运行 ${RECENT} 次`));
+  assert.match(tiles, new RegExp(`任务[\\s\\S]*?<span class="ch-stat-value">1 <span class="ch-stat-unit">个</span></span><span class="ch-stat-note">最近 7 天共运行 ${RECENT} 次`));
   assert.match(tiles, new RegExp(`等待回应中的请求[\\s\\S]*?共 ${RECENT} 条，内容相同的合并计`), 'the twelve requests are merged into one, and the tile says so');
 });
 
@@ -84,7 +84,7 @@ test('the attention list puts the task that waits for someone first and says wha
   const first = list.slice(list.indexOf(id(7)), list.indexOf(id(0)));
   assert.match(first, /1 项请求等待回应中/, 'the row says how many requests wait');
   assert.doesNotMatch(list.slice(list.indexOf(id(0))), /项请求等待回应中/, 'and only that row does');
-  assert.match(body, /等待回应中的请求[\s\S]*?<span class="ch-stat-value">1<span class="ch-stat-unit"> 项<\/span>/, 'the figure counts the one thing asked');
+  assert.match(body, /等待回应中的请求[\s\S]*?<span class="ch-stat-value">1 <span class="ch-stat-unit">项<\/span>/, 'the figure counts the one thing asked');
 });
 
 test('overview and runs pages use batch statistics, waiting-request batching, hasRoot, and latestAtByRun when provided', async () => {

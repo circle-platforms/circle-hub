@@ -184,7 +184,7 @@ test('entry inspectors keep counts with labels and one ordered action row; openi
  const before=await hub.records.store.watermark!(),reply=await browser.get(path);
  assert.equal(reply.status,200,reply.body);
  assert.match(reply.body,/<h2 class="ch-section-title"[^>]*>来源 <span class="ch-section-count">1<\/span><\/h2>/);
- const foot=/<footer class="ch-inspector-actions">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
+ const foot=/<footer class="ch-inspector-foot">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
   assert.match(foot,/ch-btn--ghost[^>]*>知识版本记录<\/a>[\s\S]*ch-btn--danger[^>]*>撤回…<\/a>[\s\S]*ch-btn--secondary[^>]*>分享到公共空间…<\/a>[\s\S]*ch-btn--primary[^>]*>编辑<\/a>/);
  assert.doesNotMatch(foot,/<details|<summary|<form/);
  assert.match(reply.body,/<div class="ch-dialog-layer" id="withdraw-entry">[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);

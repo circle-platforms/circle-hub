@@ -42,7 +42,7 @@ function hub(rounds: readonly Round[], options: { next?: string | null; admin?: 
   };
 }
 const rowOf = (body: string): string => /<tbody>(.*?)<\/tbody>/s.exec(body)?.[1] ?? '';
-const tile = (body: string, name: string): string => new RegExp(name + '[\\s\\S]*?<span class="ch-stat-value">([^<]*)<').exec(body.slice(body.indexOf('data-overview-kpis')))?.[1] ?? '';
+const tile = (body: string, name: string): string => new RegExp(name + '[\\s\\S]*?<span class="ch-stat-value">([^<]*?) ?<').exec(body.slice(body.indexOf('data-overview-kpis')))?.[1] ?? '';
 
 test('a re-run that was abandoned leaves the delivered result, its undecided requirements and its waiting requests in the figures', async () => {
   const pages = hub([
@@ -297,7 +297,7 @@ test('an administrator looking at another member\'s private run meets only its h
   const overview = await pages.overview();
   assert.deepEqual([tile(overview, '任务'), tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['3', '2', '1', '1']);
   assert.match(overview, /最近 7 天共运行 3 次/);
-  assert.match(overview, /<span class="ch-stat-value">2<span class="ch-stat-unit"> \/ 2<\/span>/, 'two items in all: those of the run he may read');
+  assert.match(overview, /<span class="ch-stat-value">2 <span class="ch-stat-unit">\/ 2<\/span>/, 'two items in all: those of the run he may read');
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
   for (const run of [privateNow, privateBefore]) {
     const row = new RegExp(`<a class="ch-row-title" href="/console/runs/${run}">(.*?)</li>`, 's').exec(attention)?.[1] ?? '';

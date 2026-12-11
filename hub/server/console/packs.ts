@@ -235,7 +235,7 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
     const d = commands.packMaintainer(pack.id); dialogs.push(d); accessForms.push(html`<p class="ch-meta"><a href="#${d.id}">调整维护人…</a></p>`);
   }
   const head = html`<section class="hub-stack" data-pack-head><p class="ch-meta" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
-<div class="ch-toolbar">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div>
+<div class="ch-toolbar"><div class="ch-toolbar-row">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div></div>
 ${accessForms.length === 0 ? '' : html`<div class="ch-stack" data-pack-admin>${accessForms}</div>`}
 </section>`;
   // Publishing a new version is the page's primary action except on a skill that waits to be installed: there installing is.

@@ -1,3 +1,4 @@
+import { commandBlock } from './presentation.ts';
 import type { MemberCapabilities, MemberEnvironmentCapability } from '../../records/api.ts';
 import { AccessError } from '../../records/api.ts';
 import { uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
@@ -36,7 +37,7 @@ function connectClientSection(ctx: PageContext): Html {
 <li>在客户端发起连接；它会在浏览器中打开本 Hub。用设备码连接的客户端还会显示一串设备码，用授权码连接的客户端不显示。</li>
 <li>浏览器尚未登录时先用用户名和密码登录控制台，再输入客户端显示的设备码并确认连接；客户端没有显示设备码时，登录后直接在确认页确认。</li>
 </ol>
-<pre class="ch-quote"><code>${entry}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}
+${commandBlock(entry)}${componentEntriesNote(ctx.deps, originOf(ctx))}
 <p class="ch-meta">忘记密码时由管理员在团队页重置。</p>`,
   );
 }

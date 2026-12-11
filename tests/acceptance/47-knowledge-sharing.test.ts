@@ -119,7 +119,7 @@ test('console owner stages and publishes a generic skill, controls grants and ca
   assert.equal(staged.status,303,staged.body);const waiting=await ownConsole.get('/console/workflows/-/publish'),stage=/stage=([^"&]+)/.exec(waiting.body)?.[1];assert.ok(stage,waiting.body);
   assert.doesNotMatch(waiting.body.slice(waiting.body.indexOf('<table')),/<tr[^>]*>[^<]*<form/);
   const selectedStage=await ownConsole.get('/console/workflows/-/publish?stage='+stage);assert.match(selectedStage.body,/name="stage" value="[^"]+"/);
-  assert.match(waiting.body,/<div class="ch-toast" role="status" data-toast-success/);assert.doesNotMatch(selectedStage.body,/<div class="ch-toast" role="status" data-toast-success/,'confirmation is consumed once, never inferred from a URL');
+  assert.match(waiting.body,/<div class="ch-toast" data-tone="pass" role="status" data-toast-success/);assert.doesNotMatch(selectedStage.body,/<div class="ch-toast" data-tone="pass" role="status" data-toast-success/,'confirmation is consumed once, never inferred from a URL');
   const outsider=await otherConsole.get('/console/workflows/-/publish');assert.equal((await otherConsole.post('/console/workflows/do/publish',{csrf:csrf(outsider.body),stage})).status,400);
   assert.equal((await ownConsole.post('/console/workflows/do/publish',{csrf:nonce,stage})).status,303);
   const detailUrl='/console/skills/'+spec.id+'?space='+owner.user.id;const detail=await ownConsole.get(detailUrl);assert.equal(detail.status,200,detail.body);assert.match(detail.body,/id="grant-pack"/);assert.match(detail.body,/>分享…<\/a>/);assert.match(detail.body,/分享到公共空间/);

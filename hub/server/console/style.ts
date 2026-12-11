@@ -12,6 +12,11 @@ const BASE_CSS = `
 .ch-source-hit{color:var(--text-primary);background:var(--surface-pressed);outline:1px solid var(--focus-ring);scroll-margin-block:var(--space-4)}
 :where(.hub) pre{white-space:pre-wrap;overflow:auto;max-width:100%}
 :where(.hub) p{margin:0}
+/* The library's element rules set block margins to zero; the console's own prose (lists and plain headings written without a
+   library class) keeps the browser's spacing it was laid out with. */
+:where(.hub) :is(ul,ol):is(:not([class*="ch-"]),.ch-meta){margin-block:1em}
+:where(.hub) h2:not([class]){margin-block:.83em}
+:where(.hub) h3:not([class]){margin-block:1em}
 :where(.hub) :focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nowrap{white-space:nowrap}.grow{flex:1;min-width:0}.break{overflow-wrap:anywhere}
@@ -26,18 +31,9 @@ const BASE_CSS = `
 const SHELL_CSS = `
 [hidden]{display:none!important}
 .ch-toast[hidden]{display:none}
-.ch-plot{max-width:480px}
-.ch-plot:has([data-timeline]){max-width:680px;overflow-x:auto}
-.ch-chart[data-timeline]{min-width:600px}
-.ch-chart.is-dim .bar:not(.is-hot){opacity:.9}
-.ch-plot.is-loading{opacity:.9}
-.ch-plot.is-loading .ch-chart.is-dim .bar:not(.is-hot){opacity:1}
-.ch-chart-tip{top:var(--space-2);right:var(--space-2);max-width:calc(100% - 16px)}
-.ch-chart-tip p,.ch-chart-tip .when{overflow-wrap:anywhere}
-.ch-chart [data-chart-index].is-hot .crosshair{visibility:visible}
-.ch-chart [data-chart-index]:focus-visible{outline:none}
-.ch-chart [data-chart-index]:focus-visible .hit{stroke:var(--focus-ring);stroke-width:2}
-.ch-chart [data-row-href] .hit{cursor:pointer}
+.ch-bars.is-dim .ch-bars-col:not(.is-hot),.ch-figure-svg.is-dim .ch-figure-span:not(.is-hot){opacity:.9}
+.ch-figure-plot.is-loading{opacity:.9}
+.ch-figure-plot.is-loading :is(.ch-bars.is-dim .ch-bars-col,.ch-figure-svg.is-dim .ch-figure-span):not(.is-hot){opacity:1}
 .ch-field-error{display:block}
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
 [data-editor-foreground] form>[data-fields]{grid-template-columns:minmax(0,1fr)}
@@ -60,6 +56,7 @@ const SHELL_CSS = `
 .ch-card-foot{padding:var(--space-3) var(--space-5);box-shadow:inset 0 1px 0 var(--line-hairline);font-size:13px}
 /* The card's head already names the figure; the figure keeps its title for assistive technology. */
 .ch-card-head+.ch-card-body .ch-figure-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ch-card-head+.ch-card-body .ch-figure-head{min-height:0}
 .ch-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4)}
 .ch-tile{position:relative;padding:var(--space-4) var(--space-5)}
 .ch-tile-link{position:absolute;inset:0;border-radius:inherit}
@@ -77,8 +74,8 @@ const SHELL_CSS = `
 .ch-todo-count{flex:none;min-width:48px;padding:0 var(--space-2);border-radius:var(--radius-sm);background:var(--status-warn-bg);color:var(--status-warn-text);font:600 13px/24px var(--font-sans);text-align:center}
 @media(max-width:1180px){.ch-result{grid-template-columns:minmax(0,1fr)}.ch-result>div+div{box-shadow:inset 0 1px 0 var(--line-hairline)}}
 /* Filters of a list: the result chips at the start, the other filters at the end. */
-.ch-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3) var(--space-4)}
-.ch-toolbar>[data-filters]{margin-left:auto}
+.ch-toolbar-row{gap:var(--space-3) var(--space-4)}
+.ch-toolbar-row>[data-filters]{margin-left:auto}
 /* A table inside a card reaches the card's edges; its cells keep the card's inset. */
 .ch-card-body[data-flush] .ch-table-wrap{box-shadow:none;border-radius:0;background:transparent}
 /* The first cell of a list of things names the thing: it reads as text and the whole row is the link. */
@@ -103,18 +100,14 @@ const SHELL_CSS = `
 [data-columns="3"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
 [data-columns="4"] { grid-template-columns:repeat(4,minmax(0,1fr)); }
 [data-inspector-content] { display:flex;flex-direction:column;gap:var(--space-5);min-width:0;min-height:calc(100dvh - 90px); }
-[data-inspector-content] .ch-inspector-actions { margin-top:auto;flex-wrap:wrap; }
-.ch-inspector-actions .ch-btn { padding-inline:var(--space-2); }
-.ch-stat-unit { font:400 12px/18px var(--font-sans); color:var(--text-secondary); }
+.ch-inspector-foot .ch-btn { padding-inline:var(--space-2); }
 .ch-stat-label { display:flex;align-items:center;gap:var(--space-2); }
-.ch-legend .fill-pass{--s:var(--status-pass)}.ch-legend .fill-fail{--s:var(--status-fail)}.ch-legend .fill-judgment{--s:var(--status-info)}.ch-legend .fill-incomplete{--s:var(--status-warn)}.ch-legend .fill-unknown,.ch-legend .fill-unchecked{--s:var(--status-muted)}
-.ch-parts { width:100%;height:8px;display:block;border-radius:4px;overflow:hidden; }
 [data-filters] { display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:end; }
 [data-filters] label { display:flex;flex-direction:column;gap:var(--space-2);font-size:12px;color:var(--text-secondary);min-width:0; }
 [data-filters] input,[data-filters] select { max-width:100%;min-width:0; }
 /* Bare fields retained by read-only comparison forms use the same Input tokens. */
 :where([data-area-content] form input:not([type=hidden]):not([type=checkbox]):not([type=radio]),[data-area-content] form select,[data-area-content] form textarea):not(.ch-input *) { border:1px solid var(--line-control);border-radius:var(--radius-md);background:var(--surface-sunken);color:var(--text-primary);padding:6px 10px;min-height:var(--control-height);font:inherit;max-width:100%; }
-.ch-dialog .ch-quote { user-select:all; }
+.ch-dialog .ch-code-body { user-select:all; }
 /* A plain list of short lines (what a deletion does, the product lines of the detail pane, requests waiting for a
    confirmation): no bullets, a gap between the lines, a time at the end. Records of who did what are the library's feed. */
 .hub-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
@@ -183,9 +176,6 @@ body:has(> [data-sign-in]) { display: flex; min-height: 100vh; padding: var(--sp
 const HEALTH_CSS = `
 [data-cards] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--space-6); align-items: start; }
 .ch-resource { min-width: 0; }
-.ch-chart.ch-curve .gapband { fill: var(--surface-hover); }
-.ch-chart.ch-curve .mark { stroke: var(--status-fail); stroke-width: 1; shape-rendering: crispEdges; }
-.ch-chart.ch-curve .dot.pin { fill: var(--status-fail); }
 :is(.ch-section, .hub-stack) > .ch-stats + .ch-stats { margin-top: var(--space-2); }
 [data-area-content] > [data-cards] { margin-top: var(--space-4); }
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
@@ -243,7 +233,7 @@ const HEALTH_CSS = `
 // tabs, counts, times). The shared design system is unchanged: both sizes are its own. These rules come last, after the
 // rules of the same weight above that they replace.
 const TYPE_CSS = `
-.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-tableview summary,[data-filters] label,[data-technical] > summary,[data-knowledge-guide] > summary{font-size:13px;line-height:20px}
+.ch-meta,.ch-row-meta,.ch-crumbs,.ch-stat-label,.ch-stat-note,.ch-stat-unit,.ch-figure-note,.ch-field-label,.ch-field-hint,.ch-field-error,.ch-tip-bubble,.ch-legend,.ch-figure-tableview > summary,[data-filters] label,[data-technical] > summary,[data-knowledge-guide] > summary{font-size:13px;line-height:20px}
 .ch-table th,.ch-section-label{font-size:13px;line-height:18px}
 `;
 
@@ -290,4 +280,15 @@ const AUDIT_CSS = `
 }
 `;
 
-export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;
+// Hub PR #135: contrast on composed hover, selected and pressed surfaces. These were in the design library's copy of
+// the console's old styles, ahead of the library's rules; the console keeps them as its own, in the same place, now that
+// the copy is gone (decision 265).
+const CONTRAST_CSS = `
+/* PR #135: contrast on composed hover, selected and pressed surfaces. */
+:is(.ch-row:hover,.ch-row.is-selected,.ch-row[aria-current],.ch-table tr:hover,.ch-table tr.is-selected,.ch-table tr[aria-selected="true"],.ch-nav-item:hover,.ch-nav-item[aria-current],.ch-nav-subitem:hover,.ch-nav-subitem[aria-current]) :is(.ch-meta,.ch-row-meta,.ch-time,.ch-nav-count,.ch-section-label,.ch-field-hint,.ch-kv dt,time){color:var(--text-secondary)}
+:is(.ch-row:hover,.ch-row.is-selected,.ch-row[aria-current],.ch-table tr:hover,.ch-table tr.is-selected,.ch-table tr[aria-selected="true"]) a:not(.ch-btn){color:var(--text-primary)}
+:is(.ch-chip[aria-pressed="true"],.ch-chip[aria-current],.ch-seg button[aria-selected="true"],.ch-seg button[aria-checked="true"],.ch-seg a[aria-current]){box-shadow:inset 0 0 0 1px var(--focus-ring)}
+:is(.ch-btn--primary,.ch-btn--secondary,.ch-btn--danger,.ch-btn--ghost,.ch-chip,.ch-seg button,.ch-seg a,.ch-icon-btn):active{box-shadow:inset 0 0 0 1px var(--focus-ring)}
+`;
+
+export const CSS = `${FONT_CSS}\n${CONTRAST_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n${TYPE_CSS}\n${AUDIT_CSS}\n[data-theme-switch][hidden]{display:none}\n`;

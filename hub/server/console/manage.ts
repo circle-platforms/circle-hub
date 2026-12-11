@@ -1,3 +1,4 @@
+import { commandBlock } from './presentation.ts';
 import {UNREPORTED_CLIENT} from './client-provenance.ts';
 import {technicalCode} from './presentation.ts';
 // The console's management (owner decision 122): administrators manage users and tokens, task packs, resources, secrets and
@@ -615,8 +616,8 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
   const afterMember = last.code !== 0 || action !== ACTIONS['member-add'] || form === undefined
     ? ''
     : form.get('connect') === 'token'
-      ? card({ title: '写入成员的客户端',hint:'把令牌保存为成员客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx))}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
-      : card({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时，成员在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
+      ? card({ title: '写入成员的客户端',hint:'把令牌保存为成员客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`${commandBlock(circleEntry(originOf(ctx)))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
+      : card({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时，成员在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`${commandBlock(circleEntry(originOf(ctx), false))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
   const afterSystem = last.code === 0 && action === ACTIONS['system-add'] && form !== undefined && (form.get('audience') === 'none' || form.get('audience') === '')
     ? card({ title: '使用对象' }, html`<p>还没有分配，暂时谁都不能使用。可在连接页或团队页再分配。</p>`)
     : '';

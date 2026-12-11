@@ -20,7 +20,7 @@ const bodyOf = (source: string) => elements(parse(source), 'body')[0];
 test('all nine member areas use one three-column shell and the navigation in four named groups, each place with its icon', () => {
   const areas: NavKey[] = ['overview', 'tasks', 'knowledge', 'workflows', 'skills', 'connections', 'team', 'records', 'settings'];
   for (const active of areas) {
-    const source = page({ title: '合成页面', active, user: member, csrf: 'synthetic-csrf', actions: html`${button('/secondary', '查看')}${button('/primary', '新建', { primary: true })}` }, pageLayout(html`<p>合成内容</p>`, { inspector: html`<h2 class="ch-panel-title">合成概况</h2><p>知识 3 条</p>` })).text;
+    const source = page({ title: '合成页面', active, user: member, csrf: 'synthetic-csrf', actions: html`${button('/secondary', '查看')}${button('/primary', '新建', { primary: true })}` }, pageLayout(html`<p>合成内容</p>`, { inspector: html`<h2 class="ch-inspector-title">合成概况</h2><p>知识 3 条</p>` })).text;
     const body = bodyOf(source), all = elements(body);
     const shell = all.find((el) => has(el, 'ch-app'))!;
     assert.equal(elements(shell).filter((el) => has(el, 'ch-nav')).length, 1);
@@ -86,7 +86,7 @@ test('pre-sign-in pages are single panels without navigation, account content or
 
 test('layout slots keep authorized navigation inside the active area and preserve explicit detail and return URLs', () => {
   const back = href('/console/knowledge', { scope: 'personal', q: '合成筛选', page: 2 });
-  const content = pageLayout(html`<p>合成列表</p>`, { sidebar: html`<div class="ch-nav-sub">合成已授权文件夹</div>`, inspector: liveModule('synthetic-detail',['task.updated'],html`<h2 class="ch-panel-title">合成选中对象</h2>`), detail: true, back: { href: back, label: '返回列表' } });
+  const content = pageLayout(html`<p>合成列表</p>`, { sidebar: html`<div class="ch-nav-sub">合成已授权文件夹</div>`, inspector: liveModule('synthetic-detail',['task.updated'],html`<h2 class="ch-inspector-title">合成选中对象</h2>`), detail: true, back: { href: back, label: '返回列表' } });
   const source = page({ title: '合成页面', active: 'knowledge', user: member, csrf: null, facts: ['12 条知识'], hint: '合成用法提示' }, content).text;
   const all = elements(bodyOf(source));
   assert.ok(all.some((el) => has(el, 'ch-app') && has(el, 'is-detail')));

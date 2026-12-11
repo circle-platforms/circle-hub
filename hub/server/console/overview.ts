@@ -145,7 +145,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
   });
   // The chart counts runs, a day at a time: a task run twice in a day is two of them, and the chart says 运行.
   const daily=chart('每日运行次数',columns.map((column)=>({label:column.label,values:[column.all]})),[{label:'运行',column:'运行次数',unit:'次运行'}],'bar',scope);
-  const resultsTable=html`<details class="ch-tableview"><summary>按结果以表格查看</summary>${table(['日期',...shown.map(phase=>uiLabelOf('run_phase',phase)),'结果暂不可用'],columns.map((column)=>[column.label,...column.parts,column.unread]))}</details>`;
+  const resultsTable=html`<details class="ch-figure-tableview"><summary>按结果以表格查看</summary>${table(['日期',...shown.map(phase=>uiLabelOf('run_phase',phase)),'结果暂不可用'],columns.map((column)=>[column.label,...column.parts,column.unread]))}</details>`;
   const checks=checkCounts(currentTasks),checkTotal=checks.reduce((sum,item)=>sum+item.value,0);
   const checkCard=box({title:'检查项结果',meta:`共 ${count(checkTotal)} 项`,hint:scope+'各任务当前结果中的检查项；等待判定中不计入正确，未知与检查未完成单独统计，不计入错误。'},parts(checks.map(item=>({label:item.label,value:item.value,className:item.fill})),'检查项结果分布'));
   const stuck=blockers(currentTasks);
@@ -173,7 +173,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
       const rooted = await Promise.all(lines.map((line) => ctx.deps.knowledge.hasRoot ? ctx.deps.knowledge.hasRoot(line.id) : ctx.deps.knowledge.builds(line.id).then((builds) => builds.some((build) => build.root !== null))));
       return { lines, current: rooted.filter(Boolean).length };
     });
-    state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
+    state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats ch-stats--plain">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
   }
   const periods = segments('时间范围', PERIODS.map((n) => ({ href: `/console/overview?days=${n}`, label: `${n} 天`, current: n === days })));
   // One row a task, by the run it speaks by. First what waits for someone (a request or an undecided requirement), then

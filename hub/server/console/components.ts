@@ -1,6 +1,7 @@
 import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, type EmptyState } from './html.ts';
 import { button as designButton } from 'circle-design/components/button';
 import { pageTabs } from 'circle-design/components/tabs';
+import { stat as designStat } from 'circle-design/components/stat';
 import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
@@ -114,7 +115,7 @@ export function figure(
 ): Html {
   const named = options.hint && options.tip ? options.tip(label, options.hint) : label;
   const shown = typeof value === 'number' ? count(value) : value;
-  return html`<div class="ch-stat"><span class="ch-stat-label">${options.lead ?? ''}${named}</span><span class="ch-stat-value">${shown}${options.unit ? html`<span class="ch-stat-unit"> ${options.unit}</span>` : ''}</span>${options.note ? html`<span class="ch-stat-note">${options.note}</span>` : ''}</div>`;
+  return fromDesign(designStat({ label: [asChild(options.lead ?? ''), asChild(named)], value: asChild(shown), unit: options.unit ? asChild(options.unit) : undefined, note: options.note ? asChild(options.note) : undefined }));
 }
 
 export function actionHref(path: string, params: Record<string, string | number | null | undefined> = {}): string {

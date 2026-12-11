@@ -21,9 +21,9 @@ test('the settings page lists the rules in force, what each puts in place of a m
  assert.match(shown,/<td>device-password<\/td><td>\[密码已遮盖 \*\*\*\*\*\]<\/td><td><code>password=\(\?&lt;secret&gt;\\S\+\)<\/code> <span class="ch-meta">不区分大小写<\/span><\/td>/);
  assert.match(shown,/<td>api-key<\/td><td>\[密钥已遮盖 \*\*\*\*\*\]<\/td><td><code>sk-\[a-z0-9\]\{12\}<\/code><\/td>/);
  // The page changes nothing itself: each action is a command to run on the server, shown in a dialog.
- assert.ok(listed.body.includes('<pre class="ch-quote"><code>circle-hub mask remove device-password &#39;--reason=请填写理由&#39;</code></pre>'));
+ assert.ok(listed.body.includes('<pre class="ch-code-body"><code><span class="ch-code-line">circle-hub mask remove device-password &#39;--reason=请填写理由&#39;</span></code></pre>'));
  // Adding a rule: try it on a sample first, then set it; every word that is not a plain identifier is quoted for the shell.
- assert.ok(listed.body.includes('<code>circle-hub mask test &#39;--pattern=password=(?&lt;secret&gt;\\S+)&#39; &#39;--label=密码&#39; &#39;--file=样本文件&#39;\ncircle-hub mask set &#39;规则名&#39; &#39;--label=密码&#39; &#39;--pattern=password=(?&lt;secret&gt;\\S+)&#39; &#39;--reason=请填写理由&#39;</code>'));
+ assert.ok(listed.body.includes('<code><span class="ch-code-line">circle-hub mask test &#39;--pattern=password=(?&lt;secret&gt;\\S+)&#39; &#39;--label=密码&#39; &#39;--file=样本文件&#39;</span>\n<span class="ch-code-line">circle-hub mask set &#39;规则名&#39; &#39;--label=密码&#39; &#39;--pattern=password=(?&lt;secret&gt;\\S+)&#39; &#39;--reason=请填写理由&#39;</span></code>'));
  assert.doesNotMatch(listed.body,/<form[^>]*mask/,'no form writes the dictionary');
  // A member's settings carry nothing of the dictionary; the Hub tab of the administrator does not repeat it.
  const own=await (await openConsole(hub,member.token)).get('/console/settings');assert.equal(own.status,200);assert.doesNotMatch(own.body,/遮盖字典|device-password/);

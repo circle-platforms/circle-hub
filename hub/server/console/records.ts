@@ -49,7 +49,7 @@ const RESULT_FILL: Readonly<Record<CallResult, string>> = { ok: 'fill-pass', err
 async function statistics(ctx:PageContext,now:number,daysCount:number,query:Parameters<PageContext['deps']['records']['callLog']['query']>[1]):Promise<{figures:Html;charts:Html}>{
  let found:Page<CallLogLine>;try{found=query?.userId===''?{items:[],next:null}:await ctx.deps.records.callLog.query(ctx.principal,{...query,limit:STATS_LIMIT,cursor:null});}catch{return {figures:card({title:'统计'},errorLine('统计暂不可用')),charts:html``};}
  const items=found.items,scope=found.next?`所选时段最近 ${STATS_LIMIT} 次调用`:'所选时段',errors=items.filter(line=>line.call_result!=='ok').length,refused=items.filter(line=>line.acceptance==='not_accepted').length;
- const kpis=html`<section class="ch-stats">${kpi('工具调用',items.length,{note:scope})}${kpi('核对',items.filter(line=>line.tool==='submit_result').length,{note:'其中核对有错误 '+refused+' 次'})}${kpi('调用出错',errors)}${kpi(ctx.admin?'成员':'本人',new Set(items.map(line=>line.user).filter(Boolean)).size)}</section>`;
+ const kpis=html`<section class="ch-stats ch-stats--plain">${kpi('工具调用',items.length,{note:scope})}${kpi('核对',items.filter(line=>line.tool==='submit_result').length,{note:'其中核对有错误 '+refused+' 次'})}${kpi('调用出错',errors)}${kpi(ctx.admin?'成员':'本人',new Set(items.map(line=>line.user).filter(Boolean)).size)}</section>`;
  const end=query?.to?Date.parse(query.to):now,start=query?.from?Date.parse(query.from):end-daysCount*86400000;
  const first=new Date(start);first.setHours(0,0,0,0);const dayCount=Math.max(1,Math.ceil((end-first.getTime())/86400000)),long=dayCount>31,n=long?31:dayCount;
  const tools=TOOLS.map(tool=>tool.name);
@@ -104,7 +104,7 @@ ${ctx.admin ? html`<label>成员 <input name="user" value="${user ?? ''}"></labe
   const next = lines.next === null ? html`` : html`<p>${link(path, '下一页', { ...kept, days, cursor: lines.next })}</p>`;
   const selected=selectedDigest?lines.items.find(line=>line.digest===selectedDigest):undefined;
   if(selectedDigest&&!selected)return neutralPage(ctx);
-  const inspector=selected?html`<div data-inspector-content><span class="ch-tag">调用记录</span><h2 class="ch-panel-title">${toolName(selected.tool)}</h2>${facts([['时间',when(selected.at)],['成员',await ctx.userName(selected.user)],['调用结果',uiLabelOf('call_result',selected.call_result)],['核对结果',selected.acceptance?uiLabelOf('acceptance',selected.acceptance):'不适用'],['错误码',selected.error_code??'无'],['耗时',duration(selected.duration_ms)],['任务',selected.run?link('/console/runs/'+selected.run,'查看任务'):'无']])}${ctx.admin&&selected.admin_note?card({title:'管理员备注'},html`<p>${selected.admin_note}</p>${selected.admin_reasons?.length ? html`<ol>${selected.admin_reasons.map(reason => html`<li><pre>${reason}</pre></li>`)}</ol>` : ''}`):''}${technicalCode(JSON.stringify(selected,null,2))}</div>`:null;
+  const inspector=selected?html`<div data-inspector-content><span class="ch-tag">调用记录</span><h2 class="ch-inspector-title">${toolName(selected.tool)}</h2>${facts([['时间',when(selected.at)],['成员',await ctx.userName(selected.user)],['调用结果',uiLabelOf('call_result',selected.call_result)],['核对结果',selected.acceptance?uiLabelOf('acceptance',selected.acceptance):'不适用'],['错误码',selected.error_code??'无'],['耗时',duration(selected.duration_ms)],['任务',selected.run?link('/console/runs/'+selected.run,'查看任务'):'无']])}${ctx.admin&&selected.admin_note?card({title:'管理员备注'},html`<p>${selected.admin_note}</p>${selected.admin_reasons?.length ? html`<ol>${selected.admin_reasons.map(reason => html`<li><pre>${reason}</pre></li>`)}</ol>` : ''}`):''}${technicalCode(JSON.stringify(selected,null,2))}</div>`:null;
   const tabs = segments('记录内容', tabsOf.map((key) => ({
     href: href(path, { ...kept, ...(key === 'calls' || key === 'stats' ? {} : { tool: undefined, run: undefined }), ...(days === 14 ? {} : { days }), ...(key === 'calls' ? {} : { tab: key }) }),
     label: RECORD_TAB_LABEL[key],
@@ -122,6 +122,6 @@ ${ctx.admin ? html`<label>成员 <input name="user" value="${user ?? ''}"></labe
     : await trials(ctx,path,userId,rangeFrom,rangeTo);
   return {
     status: 200,
-    body: page(chrome,pageLayout(html`<div class="ch-stack" data-records>${tabs}<div class="ch-toolbar">${period}${filters}</div><div class="ch-stack" data-record-tab="${tab}">${content}</div></div>`,{inspector,detail:!!selected,back:{href:href(path,Object.fromEntries([...ctx.url.searchParams].filter(([key])=>key!=='call'))),label:'返回记录'}})),
+    body: page(chrome,pageLayout(html`<div class="ch-stack" data-records>${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${period}${filters}</div></div><div class="ch-stack" data-record-tab="${tab}">${content}</div></div>`,{inspector,detail:!!selected,back:{href:href(path,Object.fromEntries([...ctx.url.searchParams].filter(([key])=>key!=='call'))),label:'返回记录'}})),
   };
 }

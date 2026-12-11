@@ -1,6 +1,7 @@
 // Building blocks of the console pages in the design canvas's vocabulary of classes: chips, cards, figures, the command
 // dialog and the charts. Nothing here reads data; the pages pass what they show. Charts are SVG whose geometry lives in
 // attributes, because the Content-Security-Policy refuses style attributes; every value is escaped by `html`.
+import {banner as designBanner} from 'circle-design/components/banner';
 import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
 import { html, href, icon, asChild, fromDesign, Html, type ICONS } from './html.ts';
 import { linkButton } from 'circle-design/components/button';
@@ -64,7 +65,7 @@ export function kpi(label:unknown,value:unknown,options:{unit?:unknown;note?:unk
  return figure(label,value,{unit:options.unit,note:options.note,hint:options.hint,lead:options.state?dot(options.state):undefined,tip:tooltip});
 }
 export function callout(tone:'info'|'warn'|'unknown',body:unknown):Html{
- return html`<div class="ch-toast" role="status">${dot(tone==='info'?'info':tone==='warn'?'warn':'unknown')}<span>${body}</span></div>`;
+ return fromDesign(designBanner({tone:tone==='unknown'?'neutral':tone,text:asChild(body),role:'status'}));
 }
 export function sectionHead(title:unknown,sub?:unknown,extra?:unknown,id?:string,hint?:string):Html{
  return fromDesign(designSectionHead({ title: asChild(hint?tooltip(title,hint):title), count: sub ? asChild(sub) : undefined, actions: extra === undefined || extra === null ? undefined : asChild(extra), ...(id ? { id } : {}) }));

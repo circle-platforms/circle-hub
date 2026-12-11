@@ -1,3 +1,4 @@
+import {codeBlock as designCodeBlock} from 'circle-design/components/code-block';
 import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts';
 // Shared component compositions for knowledge and workflow pages. No business decisions or writes.
 import { html, href, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
@@ -73,8 +74,8 @@ export function commandLink(dialog:CommandDialog,label:unknown='查看命令…'
 }
 export function commandModal(dialog:CommandDialog):Html{
   const body = dialog.choices !== undefined && dialog.choices.length > 0
-    ? html`<p>${dialog.text}</p><fieldset data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<label class="ch-field"><span class="ch-field-label"><input type="radio" name="${dialog.id}-key"${index === 0 ? html` checked` : ''}> ${choice.label}</span><pre class="ch-quote"><code>${choice.command}</code></pre></label>`)}</fieldset>`
-    : html`<p>${dialog.text}</p><pre class="ch-quote"><code>${dialog.command}</code></pre>`;
+    ? html`<p>${dialog.text}</p><fieldset data-command-choices><legend>持有的键</legend>${dialog.choices.map((choice, index) => html`<label class="ch-field"><span class="ch-field-label"><input type="radio" name="${dialog.id}-key"${index === 0 ? html` checked` : ''}> ${choice.label}</span>${commandBlock(choice.command)}</label>`)}</fieldset>`
+    : html`<p>${dialog.text}</p>${commandBlock(dialog.command)}`;
   return fromDesign(fragmentDialog({ id: dialog.id, level: 3, title: asChild(tooltip(dialog.title,'请在运行 Hub 的服务器上执行下面的命令。')), body: asChild(body), close: '关闭' }));
 }
 
@@ -122,3 +123,7 @@ export function dialog(id:string,title:string,body:Html,actions:Html=html``,form
 export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean}={}):Html{
  return fromDesign(linkButton({ href: url, variant: kind, download: options.download, children: asChild(label) }));
 }
+
+/** Text a person copies as it is (a command, a configuration entry), as the design library writes a code block; a long line
+ * wraps, so the whole command is read before it is run. */
+export function commandBlock(code:string):Html{return fromDesign(designCodeBlock({code,wrap:true}));}

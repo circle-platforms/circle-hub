@@ -30,9 +30,9 @@ export async function personalSyncNotice(ctx:PageContext):Promise<Html>{
  }else control=actionLink(location(ctx,SyncModeSchema.enum.local)+'#sync-mode',uiLabelOf('sync_mode','local')+'…');
  const conflicts=state.status===SyncStatusSchema.enum.conflicted?await api.transact(ctx.principal,state.epoch,async(scope,tx)=>Number((await api.head(ctx.principal,scope.epoch,tx)).conflicts)):0;
  const details=html`${facts([[uiLabelOf('sync_field','last_synced_at'),state.last_synced_at?timestamp(state.last_synced_at):'尚未同步']])}${conflicts?html`${stat(uiLabelOf('sync_status','conflicted'),conflicts)}<p class="ch-meta">冲突版本保留，等待客户端选择后同步；未解决的记忆不用于新会话。</p>`:''}${local?html`<p>Hub 上的当前私人空间为空；客户端设备上的副本与公共空间副本保留，任务引用过的私人原文已一并清除。</p>`:html`<p class="ch-meta">${tooltip('知识与记忆共用同步方式','同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，仅本人及当前获分享权限者可读。')}</p>`}`;
- const actions=html`<footer class="ch-inspector-actions">${control}</footer>`;
+ const actions=html`<footer class="ch-inspector-foot">${control}</footer>`;
  const pending=local?html``:await purgeRequestPanel(ctx,state.epoch);
- if(selected)return html`<div data-sync-settings data-inspector-content><div class="ch-actions"><span class="ch-tag">${axisUiLabel('sync_mode')}</span>${status}</div><h2 class="ch-panel-title">${uiLabelOf('sync_mode',state.mode)}</h2>${pending}${details}${actions}${confirmation}</div>`;
+ if(selected)return html`<div data-sync-settings data-inspector-content><div class="ch-actions"><span class="ch-tag">${axisUiLabel('sync_mode')}</span>${status}</div><h2 class="ch-inspector-title">${uiLabelOf('sync_mode',state.mode)}</h2>${pending}${details}${actions}${confirmation}</div>`;
  // Decision 151: on the list page the setting is one line of facts with the way to change it; the controls, the
  // confirmation and the explanation are in the pane that 更改… opens. What needs attention stays visible: a pending purge,
  // unresolved conflicts, and that the Hub copy is empty, with the one action that state has (sync to the Hub again).

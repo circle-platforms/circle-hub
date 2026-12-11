@@ -21,6 +21,7 @@ import { pageHead, backLink } from 'circle-design/components/page-header';
 import { section as designSection } from 'circle-design/components/section';
 import { appShell } from 'circle-design/components/app-shell';
 import { inspector as designInspector } from 'circle-design/components/inspector';
+import { toast as designToast } from 'circle-design/components/toast';
 import { navigation as designNavigation, navSub, hubMark } from 'circle-design/components/sidebar';
 import {
   botPath,
@@ -350,7 +351,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const crumbs = above === undefined || above.length === 0 ? undefined : trail(above, heading);
   const title = chrome.hint === undefined ? heading : fromDesign(tip({ start: true, id: 'page-hint', label: asChild(heading), text: chrome.hint }));
   const actions=layout.actions??chrome.actions;
-  const notice=chrome.notice?html`<div class="ch-toast" role="status" data-toast-success tabindex="0">${chrome.notice}</div>`:'';
+  const notice=chrome.notice?html`<div class="ch-toasts ch-toasts--inline">${fromDesign(designToast({tone:'pass',text:asChild(chrome.notice),attrs:{role:'status','data-toast-success':true,tabindex:'0'}}))}</div>`:'';
   const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
   if (user === null) return htmlDocument(chrome.title, html`<main data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="hub-stack" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
   const area = areaClass(chrome.active);
