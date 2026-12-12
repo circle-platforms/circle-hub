@@ -1650,22 +1650,24 @@ receipt with no pending item, so a caller is never told to read again what the s
 capture the read would feed, not at the bytes. `sourceLines` answers a question and writes nothing to the feeding log, and
 `prepare` needs a row of the pack's projection, which no pack here makes of an observation.
 
-## Frozen feeding cuts
+## Frozen and live feeding cuts
 
 For a frozen append position, the feeding reader pages the product, retraction, source-head, binding and usage indexes in bounded batches. Index values and insertion order are retained, so a record indexed under multiple objects is still associated with each matching object. Product-wide notes and all other records in the frozen cut remain included. Each record and original is still checked against the reader's current permissions and read tier. This changes query layout only, not historical records or their frozen horizon.
 
-A frozen cut, a `get_nodes` page and a run's usages (the `feeding_objects` of every tool reply on a run) evaluate those
-checks as one group (perf-n-plus-one): every check of the per-record path is still made for every record, in the same
-order and with the same answer per record; only the reads are grouped. A record reads its bound digests in order up to the
+A cut, a `get_nodes` page and a run's usages (the `feeding_objects` of every tool reply on a run) evaluate those
+checks as one group (perf-n-plus-one). Each record still goes through the same checks in the same
+order. A record reads its bound digests in order up to the
 first capture of its own source bytes, one batched query per position, so no record reads a record its sequential check
 would not. Decisions whose inputs do not depend on the record are made once per call: the reader's account, the reader and
 one product, the reader and one capture (the source record a record pins by digest, its bytes and effective read tier),
 the reader and one run. Such a decision applies only to records that cite that same product, capture or run; nothing is
 shared across captures, readers or calls, and the call runs inside the request that captured its permissions, so a
-revocation is seen by the next request. The per-record path stays in place where the store has no batched index scan and
-for live cuts (`cut` without a frozen offset). `feeding-visibility-batch.test.ts` compares the grouped answers with that
-path (cuts, node pages, run usages, and the bytes of facet and index views) for two readers, after a credential
-acceptance is revoked, after the product is revoked and after the account is disabled, and bounds the single-key lookups
+revocation is seen by the next request. A live cut (`offset: null`) uses the existing request permission snapshot or,
+for a standalone read such as the administrator's CLI export, takes one for this call. The cut still reads the complete
+product history, appends no offset and returns a null offset. The per-record path remains for stores without batched
+index scans and for live cuts without permission snapshot support. `feeding-visibility-batch.test.ts` compares the grouped
+answers with that path for members and an administrator, including after product access is revoked, the account is
+disabled, and projections are retracted by record, object or run. It compares view bytes and bounds single-key lookups
 over a fourfold history; on the previous code that bound fails (a frozen cut's lookups grow 720 → 2,880). Synthetic
 measurement (`node tools/feeding-perf.ts`, a seedling root with 35,772 compiled cases and 4,040 fed records from 10
 documents read in 4 runs, a non-admin reader through the real pack registry): a quality-board start_run took 195,035 SQL

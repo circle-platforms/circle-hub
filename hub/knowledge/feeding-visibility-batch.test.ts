@@ -1,5 +1,5 @@
 import {TEST_KNOWLEDGE_READ_PORTS} from './testing/read-ports.ts';
-// Batched feeding visibility (perf-n-plus-one). A frozen cut, a node page, a run's usages and the views over them must answer
+// Batched feeding visibility (perf-n-plus-one). Live and frozen cuts, a node page, a run's usages and the views over them must answer
 // exactly what the per-record checks answer: the reference is the same feeding layer over a store without the batched index
 // scan, which takes the record-by-record path. The single-key lookups must not grow with the feeding history.
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import { runRecord } from '../../contracts/src/fixtures.ts';
 import { RunRecord } from '../../contracts/src/run.ts';
-import { newId, type Principal, type RecordStore } from '../records/api.ts';
+import { newId, withRequestPermissions, type Principal, type RecordStore } from '../records/api.ts';
 import { putRun } from '../runs/engine/store.ts';
 import { createKnowledge, createKnowledgeReader, FeedingLayer } from './api.ts';
 import type { FeedingCut } from './feeding-types.ts';
@@ -49,11 +49,11 @@ async function readAll(w: World, runner: Principal, documents: ReadonlyArray<Awa
   return run;
 }
 
-/** The same feeding layer over a store without the batched index scan: every record is read and checked on its own. */
-function recordByRecord(w: World): FeedingLayer {
+/** Remove one capability from the real records kit to exercise the record-by-record path. */
+function recordByRecord(w: World, missing: 'findIndexed' | 'capturePermissionSnapshot' = 'findIndexed'): FeedingLayer {
   const context = w.knowledge.__context;
-  const plain = new Proxy(context.records.store, { get(target, key) { if (key === 'findIndexed') return undefined; const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value; } }) as RecordStore;
-  const records = { ...context.records, store: plain };
+  const without = <T extends object>(port: T) => new Proxy(port, { get(target, key) { if (key === missing) return undefined; const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value; } });
+  const records = { ...context.records, ...(missing === 'findIndexed' ? { store: without(context.records.store) } : { artifacts: without(context.records.artifacts) }) };
   const legacy = { ...context, records };
   return new FeedingLayer(legacy, new TreeReading(legacy));
 }
@@ -105,8 +105,10 @@ test('a frozen cut, a node page and run usages answer what the record-by-record 
 
   const same = async (reader: Principal, what: string) => {
     const batched = await layer.cut('famx', frozen.offset, reader), expected = await legacy.cut('famx', frozen.offset, reader);
+    const live = await layer.cut('famx', null, reader);
     assert.deepEqual(contents(batched), contents(expected), `${what}: frozen cut`);
-    assert.deepEqual(contents(batched), contents(await layer.cut('famx', null, reader)), `${what}: frozen and live cut`);
+    assert.deepEqual(contents(batched), contents(live), `${what}: frozen and live cut`);
+    if (live) assert.equal(live.offset, null);
     assert.deepEqual(await layer.entriesAtNodes(reader, 'famx', w.root.root, ['/'], frozen.offset), (await legacy.entries(reader, 'famx', frozen.offset)).filter(row => atRoot(w.root.root)(row.body)), `${what}: node page`);
     for (const run of [first, theirs]) assert.deepEqual(await layer.usages(reader, run), await legacy.usages(reader, run), `${what}: usages of ${run}`);
     return batched;
@@ -124,7 +126,10 @@ test('a frozen cut, a node page and run usages answer what the record-by-record 
   w.packs.readers.delete(other.id);
   assert.equal(await same(other, 'after the product is revoked'), null);
   assert.deepEqual(await layer.entriesAtNodes(other, 'famx', w.root.root, ['/'], frozen.offset), []);
-  await w.kit.principals.setDisabled(w.admin, w.user.id, true);
+  await withRequestPermissions(w.kit.artifacts, w.user, async () => {
+    await w.kit.principals.setDisabled(w.admin, w.user.id, true);
+    assert.deepEqual(contents(await layer.cut('famx', null, w.user)), contents(mine), 'the enclosing request keeps the permissions it captured');
+  });
   assert.equal(await same(w.user, 'after the account is disabled'), null);
 });
 
@@ -135,9 +140,11 @@ test('facet and index views read through the batched cut are byte-identical to t
   const w = await world(postgres, false, undefined, TREE);
   close = async () => { await w.knowledge.feeding!.drain(); await w.close(); };
   const documents = [await document(w, 0, [w.user.id]), await document(w, 1, [w.user.id]), await document(w, 2, [w.user.id])];
-  for (let r = 0; r < 3; r++) await readAll(w, w.user, documents);
+  const runs: string[] = [];
+  for (let r = 0; r < 3; r++) runs.push(await readAll(w, w.user, documents));
   const frozen = await w.knowledge.feeding!.freeze(w.user, newId('run'), null);
-  const reference = createKnowledge({...TEST_KNOWLEDGE_READ_PORTS, records: w.kit, parsers: w.knowledge.__context.parsers, packs: w.packs, external: w.external, sandbox: { requireOsIsolation: w.knowledge.__context.sandbox.requireOsIsolation }, admin: w.admin, feeding: recordByRecord(w) });
+  const layer = w.knowledge.feeding!, legacy = recordByRecord(w);
+  const reference = createKnowledge({...TEST_KNOWLEDGE_READ_PORTS, records: w.kit, parsers: w.knowledge.__context.parsers, packs: w.packs, external: w.external, sandbox: { requireOsIsolation: w.knowledge.__context.sandbox.requireOsIsolation }, admin: w.admin, feeding: legacy });
   for (const id of [
     `knowledge:facets:famx:${BUILD}?kind=case&by=line,module,has_expected,negative,test_type_status`,
     `knowledge:facets:famx:${BUILD}?kind=case&by=line,module,tags,resource_empty,tag_valid`,
@@ -153,9 +160,39 @@ test('facet and index views read through the batched cut are byte-identical to t
     const view = JSON.parse(Buffer.from((await w.kit.artifacts.trustedBytes(bytes(read)!))!).toString('utf8'));
     assert.ok((view.total ?? view.total_entries) >= 120, `${id}: the fed cases are counted`);
   }
+
+  const before = await layer.cut('famx', null, w.admin);
+  assert.ok(before && before.objects.size >= 120);
+  const [object, entryObject] = before.objects.keys();
+  const entries = (await layer.entries(w.admin, 'famx')).filter(row => row.body.object === entryObject);
+  assert.equal(entries.length, runs.length);
+  const note = { schema: 'retraction@1', by: w.admin.id, at: new Date().toISOString(), reason: 'Synthetic withdrawal' };
+  await layer.retract(w.admin, { ...note, objects: [object] });
+  await layer.retract(w.admin, { ...note, entries: entries.map(row => row.record) });
+  await layer.retract(w.admin, { ...note, runs: [runs[0]] });
+  const live = await layer.cut('famx', null, w.admin), expected = await legacy.cut('famx', null, w.admin);
+  assert.ok(live && expected);
+  assert.deepEqual(live, expected);
+  assert.deepEqual([...live.objects.keys()], [...expected.objects.keys()]);
+  assert.deepEqual(live.retracted, new Set([object, entryObject]));
+  assert.equal(live.objects.size, before.objects.size - 2, 'the other objects also have non-retracted projections');
+  const id = `knowledge:index:famx:${BUILD}?kind=case&key=case_location&fields=document,node`;
+  const context = { principal: w.admin, run: null, purpose: 'administrator view export' };
+  const actual = await createKnowledgeReader(w.knowledge).read(id, context);
+  const control = await createKnowledgeReader(reference).read(id, context);
+  assert.ok(actual.ok && control.ok);
+  const sha = (answer: typeof actual) => answer.artifacts.find(a => a.name === 'original')!.artifact.body.sha256;
+  assert.equal(sha(actual), sha(control));
+  assert.equal(actual.revision, control.revision);
+  await layer.retract(w.admin, { ...note, runs: runs.slice(1) });
+  const withdrawn = await layer.cut('famx', null, w.admin);
+  assert.deepEqual(withdrawn, await legacy.cut('famx', null, w.admin));
+  assert.ok(withdrawn && !withdrawn.objects.size && !withdrawn.bindings.size && !withdrawn.usages.length);
+  assert.deepEqual(withdrawn.retracted, new Set(before.objects.keys()));
+  assert.deepEqual(contents(await layer.cut('famx', frozen.offset, w.admin)), contents(before));
 });
 
-test('the single-key lookups of a frozen cut, a node page, run usages and a view read do not grow with the feeding history', { timeout: 300_000 }, async t => {
+test('the single-key lookups of frozen and live cuts, a node page, run usages and views do not grow with the feeding history', { timeout: 300_000 }, async t => {
   const postgres = await startPostgres();
   let close = async (): Promise<void> => {};
   t.after(async () => { await close(); await postgres.stop(); });
@@ -167,17 +204,29 @@ test('the single-key lookups of a frozen cut, a node page, run usages and a view
   const measure = async () => {
     const frozen = await layer.freeze(w.user, newId('run'), w.root.root);
     const cut = await counted(() => layer.cut('famx', frozen.offset, w.user));
+    const position = await layer.offset();
+    const live = await counted(() => layer.cut('famx', null, w.admin));
+    assert.equal(live.value?.offset, null);
+    assert.equal(await layer.offset(), position, 'a live read appends no freeze or other record');
+    const index = await counted(() => createKnowledgeReader(w.knowledge).read(`knowledge:index:famx:${BUILD}?kind=case&key=case_location&fields=document,node`, { principal: w.admin, run: null, purpose: 'administrator view export' }));
+    assert.ok(index.value.ok, index.value.ok ? '' : index.value.reason);
     const page = await counted(() => layer.entriesAtNodes(w.user, 'famx', w.root.root, ['/'], frozen.offset));
     const usages = await counted(() => layer.usages(w.user, runs[0]));
     const view = await counted(() => createKnowledgeReader(w.knowledge).read(`knowledge:facets:famx:${BUILD}?kind=case&by=line,module,has_expected,negative,test_type_status`, { principal: w.user, run: null, feeding_offset: frozen, purpose: 'Synthetic lookup bound' }));
     assert.ok(view.value.ok, view.value.ok ? '' : view.value.reason);
-    return { records: cut.value!.usages.length, cut, page, usages, view };
+    return { records: cut.value!.usages.length, cut, live, index, page, usages, view };
   };
   const small = await measure();
+  const fallback = await counted(() => recordByRecord(w, 'capturePermissionSnapshot').cut('famx', null, w.admin));
+  assert.deepEqual(fallback.value, small.live.value);
+  assert.ok(fallback.single > small.live.single, 'without a permission snapshot live checks still read records individually');
   for (let r = 0; r < 3; r++) runs.push(await readAll(w, w.user, documents));
   const large = await measure();
   assert.equal(large.records, 4 * small.records, 'the history holds four times the records');
-  for (const name of ['cut', 'page', 'usages', 'view'] as const) {
+  for (const name of ['live', 'index'] as const) {
+    t.diagnostic(`${name} (${small.records} -> ${large.records} usages): single-key lookups ${small[name].single} -> ${large[name].single}, SQL executions ${small[name].total} -> ${large[name].total}`);
+  }
+  for (const name of ['cut', 'page', 'usages', 'view', 'live', 'index'] as const) {
     assert.equal(large[name].single, small[name].single, `${name}: single-key lookups ${small[name].single} -> ${large[name].single}`);
     assert.ok(large[name].total <= small[name].total + 2, `${name}: SQL executions ${small[name].total} -> ${large[name].total}`);
   }
