@@ -15,10 +15,12 @@ import { parseRuntimeContract, runtimeMethod, scopeAllows } from '../../../packs
 import { identityKey, identityOf } from '../../../packs/workflow/case-compile/functions/typed-contract.ts';
 import { parseManifest } from '../../../packs/workflow/case-compile/functions/manifest.ts';
 import { bookingProblem, parseProfile, templateProblem } from '../../../packs/workflow/case-compile/functions/profile.ts';
+import { runtimeBlocks } from '../../../packs/workflow/case-compile/functions/block-runtime.ts';
 import { cellMethod, cellSelectionPolicy } from '../../../packs/workflow/case-compile/functions/cell-method.ts';
 import { executionContextsOf, sameContext, type ExecutionContext } from '../../../packs/workflow/case-compile/functions/execution-context.ts';
 import { accessRefusal, deviceMethodRefusal } from '../../../packs/workflow/case-compile/functions/plan-commands.ts';
 import { readSourceManifest } from '../../../packs/workflow/case-compile/functions/source-materials.ts';
+import { canonicalJson } from '../../../packs/workflow/case-compile/functions/canonical-json.ts';
 import { isRecord } from '../../../packs/workflow/case-compile/functions/text.ts';
 
 type Row = Record<string, unknown>;
@@ -92,17 +94,24 @@ function environment(run: Row, contractValue: unknown, inventory: unknown, profi
   const profile = read.profile;
   const device = profile.allowed.filter(c => Object.values(c.parameters).includes('device_cli') &&
     profile.seats.some(s => s.object === c.object) && runtimeMethod(contract, c.object, c.method)?.authority && !deviceMethodRefusal(contract, profile, c.object, c.method));
-  let cellCandidates = 0, cellOpen = 0;
+  const cellDeclarations = runtimeBlocks(contract)?.cell_methods;
+  let cellCandidates = 0, cellOpen = 0, cellUnclassified = 0, cellConflicts = 0;
   if (profile.block_model) for (const { object, method } of contract.enabled) {
     const call = cellMethod(contract, object, method);
     if (!call || !cellSelectionPolicy(contract, object, method) || !profile.seats.some(s => s.object === object)) continue;
-    if (profile.allowed.some(a => a.object === object && a.method === method &&
-        Object.entries(call.parameters).every(([name, role]) => a.parameters[name] === role))) cellOpen++;
-    else if (Array.isArray(profileValue.unopened) && profileValue.unopened.some(a => a.object === object && a.method === method)) cellCandidates++;
+    const allowed = profile.allowed.find(a => a.object === object && a.method === method);
+    const unopened = Array.isArray(profileValue.unopened) && profileValue.unopened.some(a => isRecord(a) && a.object === object && a.method === method);
+    if (allowed) {
+      if (unopened || !Object.entries(call.parameters).every(([name, role]) => allowed.parameters[name] === role)) cellConflicts++;
+      else cellOpen++;
+    } else if (unopened) cellCandidates++;
+    else cellUnclassified++;
   }
   return { contract, profile, device, summary: { synthetic: profile.synthetic, seats: profile.seats.length,
     enabled_methods: contract.enabled.length, allowed_methods: profile.allowed.length, device_methods: device.length,
-    managed_sessions: profile.execution_contexts?.length ?? 0, cell_methods_open: cellOpen, cell_methods_unopened_candidates: cellCandidates } };
+    managed_sessions: profile.execution_contexts?.length ?? 0, cell_method_declarations: Array.isArray(cellDeclarations) ? cellDeclarations.length : null,
+    cell_methods_open: cellOpen, cell_methods_unopened_candidates: cellCandidates,
+    cell_methods_unclassified_candidates: cellUnclassified, cell_method_conflicts: cellConflicts } };
 }
 
 async function load(dir: string) {
@@ -134,17 +143,20 @@ async function load(dir: string) {
   let knowledge: string | null = null, knowledgeFile: string | null = null;
   if ((await readdir(dir)).includes('knowledge')) {
     const index = json(await bytes(dir, 'knowledge/index.json')), nodes = await bytes(dir, 'knowledge/nodes.jsonl');
-    check(isRecord(index) && hash(nodes) === index.sha256);
-    knowledgeFile = hash(nodes);
+    check(isRecord(index) && digest(index.sha256) && hash(nodes) === index.sha256);
+    knowledgeFile = index.sha256;
     const lines = new TextDecoder('utf-8', { fatal: true }).decode(nodes).split(/\r?\n/).filter(Boolean);
     tree = directory(lines.map(line => JSON.parse(line)), run, index);
     knowledge = hash(lines.slice(1).join('\n'));
   }
   const policy = readCommandPolicy(run.command_policy);
-  const bindings = { workflow_sha256: digest(run.pack_digest) ? run.pack_digest : null, product_sha256: hash(run.product), version_sha256: hash(run.version), build_sha256: hash(run.build), root: run.root,
+  const declared = isRecord(run.parameters) ? run.parameters.case_rule : undefined;
+  check(declared === undefined || declared === 'tagged' || declared === 'marked');
+  const rule = declared ?? 'marked';
+  const bindings = { case_rule_sha256: hash(rule), workflow_sha256: digest(run.pack_digest) ? run.pack_digest : null, product_sha256: hash(run.product), version_sha256: hash(run.version), build_sha256: hash(run.build), root: run.root,
     composition: tree?.composition ?? null, knowledge_body_sha256: knowledge, contract_sha256: contract.digest, inventory_sha256: inventory.digest, profile_sha256: profile.digest,
     runtime_identity: env?.contract.pinned.identity ?? null, policy_sha256: policy && hash(JSON.stringify(policy)) };
-  return { run, runDigest: hash(raw), knowledgeFile, subject, tree, env, policy, bindings };
+  return { run, runDigest: hash(raw), knowledgeFile, subject, tree, env, policy, rule, bindings } as const;
 }
 
 type Snapshot = Awaited<ReturnType<typeof load>>;
@@ -176,7 +188,80 @@ function include(group: ReturnType<typeof bucket>, id: string | null, counts: Co
   add(group.counts, counts);
   if (id) group.ids.add(id);
 }
-function summarize(snapshot: Snapshot, selected: Set<string>, docs: Map<string, Uint8Array>) {
+interface OriginalId {
+  documents: Set<string>; locations: Set<string>; forms: Set<string>; modules: Set<string>;
+  missingModule: boolean; conflictingModule: boolean; valid: boolean; profileUnknown: boolean;
+  duplicateInDocument: boolean; eligible: boolean; selected: boolean;
+}
+
+function productInventory() {
+  return { subjects: new Set<string>(), documents: new Set<string>(), locations: new Map<string, string | null>(),
+    ids: new Map<string, OriginalId>(), directories: 0, snapshotCases: 0 };
+}
+type ProductInventory = ReturnType<typeof productInventory>;
+
+// A source can be locked by many runs. A changed path or authored subtree for one autoid
+// is a different observed form, not a second case or a claim that two tests mean the same thing.
+function recordId(product: ProductInventory, id: string, source: string, location: string, form: string,
+  counts: Counts, module: string | null, conflictingModule: boolean, valid: boolean | null, eligible: boolean) {
+  const seen = product.ids.get(id) ?? {
+    documents: new Set<string>(), locations: new Set<string>(), forms: new Set<string>(), modules: new Set<string>(),
+    missingModule: false, conflictingModule: false, valid: false, profileUnknown: false,
+    duplicateInDocument: false, eligible: false, selected: false,
+  };
+  seen.documents.add(source);
+  seen.locations.add(location);
+  seen.forms.add(form);
+  if (module !== null) seen.modules.add(module);
+  else if (conflictingModule) seen.conflictingModule = true;
+  else seen.missingModule = true;
+  seen.valid ||= valid === true;
+  seen.profileUnknown ||= valid === null;
+  seen.duplicateInDocument ||= counts.duplicate_autoid > 0;
+  seen.eligible ||= eligible;
+  seen.selected ||= valid === true && counts.selected > 0;
+  product.ids.set(id, seen);
+}
+
+function productSummary(product_sha256: string, product: ProductInventory) {
+  const ids = [...product.ids.values()];
+  const valid = ids.filter(row => row.valid);
+  const unambiguous = valid.filter(row => row.forms.size === 1 && !row.duplicateInDocument);
+  const modules = new Map<string, number>();
+  let missing = 0, conflicts = 0;
+  for (const row of valid) {
+    if (row.conflictingModule || row.modules.size > 1) conflicts++;
+    else if (row.missingModule || row.modules.size === 0) missing++;
+    else {
+      const [id] = row.modules;
+      modules.set(id, (modules.get(id) ?? 0) + 1);
+    }
+  }
+  // A ceiling on the supplied, decoded input. It says nothing about execution or delivery.
+  const undetermined = ids.filter(row => !row.valid && row.profileUnknown).length;
+  const upper = Math.min(100, valid.length + undetermined);
+  const mapped = [...product.locations.values()].filter(module => module !== null).length;
+  return { product_sha256, input_directories: product.directories, distinct_subjects: product.subjects.size,
+    repeated_subjects: product.directories - product.subjects.size, distinct_documents: product.documents.size,
+    distinct_case_locations: product.locations.size, repeated_snapshot_cases: product.snapshotCases - product.locations.size,
+    case_locations_with_module: mapped, case_locations_without_unique_module: product.locations.size - mapped,
+    distinct_autoids: ids.length, autoids_in_multiple_documents: ids.filter(row => row.documents.size > 1).length,
+    duplicate_autoids_within_document: ids.filter(row => row.duplicateInDocument).length,
+    repeated_autoids: ids.filter(row => row.locations.size > 1).length,
+    conflicting_autoids: ids.filter(row => row.forms.size > 1).length,
+    valid_unique_autoids: valid.length, unknown_autoid_validity: undetermined,
+    valid_autoids_without_conflicts: unambiguous.length,
+    valid_selected_autoids: valid.filter(row => row.selected).length,
+    unambiguous_eligible_autoids: unambiguous.filter(row => row.eligible).length,
+    target_100_input_upper_bound: upper, target_100_input_shortfall: 100 - upper,
+    target_100_known_valid_ceiling: Math.min(100, valid.length),
+    valid_autoids_with_module: valid.length - missing - conflicts,
+    valid_autoids_missing_module: missing, valid_autoids_conflicting_module: conflicts,
+    modules: [...modules].map(([module_sha256, unique_cases]) => ({ module_sha256, unique_cases }))
+      .sort((a, b) => a.module_sha256.localeCompare(b.module_sha256)) };
+}
+
+function summarize(snapshot: Snapshot, selected: Set<string>, docs: Map<string, Uint8Array>, product: ProductInventory) {
   const { tree, env } = snapshot;
   const total = bucket(), modules = new Map<string, ReturnType<typeof bucket>>(), paths = new Map<string, ReturnType<typeof bucket>>();
   const unresolved = new Set(tree?.cases.keys()), matchedPaths = new Set<string>();
@@ -185,13 +270,20 @@ function summarize(snapshot: Snapshot, selected: Set<string>, docs: Map<string, 
     let model, report;
     try {
       model = kityminderParser.parse(bytes).model;
-      report = readMindmapCases({ model, sha256: sha, autoid_pattern: env?.profile.workbook.autoid_pattern });
+      report = readMindmapCases({ model, sha256: sha, rule: snapshot.rule, autoid_pattern: env?.profile.workbook.autoid_pattern });
     } catch { unreadableMaps++; continue; }
+    product.documents.add(sha);
+    const inRule = new Set(report.cases.map(row => row.node));
     const contextOf = executionContextsOf(model);
+    const subtree = (i: number): unknown => {
+      const node = model.nodes[i];
+      return [node.data, node.extra, node.children.map(subtree)];
+    };
     unclassified += report.problems.filter(row => row.code === 'leaf_unclassified').length;
     const duplicates = new Set(report.duplicate_autoids), malformed = new Set(report.malformed_autoids.map(row => row.selector));
     for (const c of report.structure.cases) {
       const n = counters(), id = c.autoid, location = 'src:' + sha + '/kityminder@1/' + c.selector;
+      product.snapshotCases++;
       const indexed = tree?.cases.get(location);
       const context = contextOf(c.node);
       n.cases++;
@@ -223,17 +315,27 @@ function summarize(snapshot: Snapshot, selected: Set<string>, docs: Map<string, 
       const pathGroup = paths.get(path) ?? bucket();
       paths.set(path, pathGroup);
       include(pathGroup, id, n);
+      let moduleDigest: string | null = null, moduleConflict = false;
       if (indexed && (!id || indexed.ids.size !== 1 || !indexed.ids.has(id))) mismatchedIndex++;
       else if (indexed) {
         unresolved.delete(location);
         const [module] = indexed.modules;
-        if (indexed.modules.size !== 1) conflictingModule++;
+        if (indexed.modules.size !== 1) { conflictingModule++; moduleConflict = true; }
         else if (module) {
+          moduleDigest = hash(module);
           const group = modules.get(module) ?? bucket();
           modules.set(module, group);
           include(group, id, n);
         } else missingModule++;
       } else missingModule++;
+      const previous = product.locations.get(location);
+      product.locations.set(location, previous !== undefined && previous !== moduleDigest ? null : moduleDigest);
+      if (id) {
+        const selectable = inRule.has(c.node) && !c.excluded.length && !duplicates.has(id) && report.imprecise_autoids.length === 0;
+        const valid = !selectable ? false : env ? !malformed.has(c.selector) : null;
+        const form = hash(canonicalJson([ancestors, context, subtree(c.node)]));
+        recordId(product, id, sha, location, form, n, moduleDigest, moduleConflict, valid, valid === true && c.eligible);
+      }
       include(total, id, n);
     }
   }
@@ -264,6 +366,7 @@ export async function compileCapabilities(dirs: string[], maps: string[] = []) {
     }
   }
   const groups = new Map<string, { snapshot: Snapshot; docs: Map<string, Uint8Array>; selected: Set<string>; runs: Set<string>; knowledgeFiles: Set<string> }>();
+  const products = new Map<string, ProductInventory>();
   let invalid = 0, withheld = 0;
   for (const dir of dirs) {
     try {
@@ -275,6 +378,10 @@ export async function compileCapabilities(dirs: string[], maps: string[] = []) {
         check(named(row.location) && isRecord(row.fields) && named(row.fields.autoid));
         return JSON.stringify([row.location, row.fields.autoid]);
       });
+      const product = products.get(snapshot.bindings.product_sha256) ?? productInventory();
+      product.directories++;
+      product.subjects.add(subject.digest);
+      products.set(snapshot.bindings.product_sha256, product);
       if (!subject.content) withheld++;
       else group.docs.set(subject.digest, subject.content);
       for (const id of items) group.selected.add(id);
@@ -296,10 +403,12 @@ export async function compileCapabilities(dirs: string[], maps: string[] = []) {
         linked.add(c.source);
       }
     }
-    snapshots.push({ run_sha256: [...runs].sort(), knowledge_sha256: [...knowledgeFiles].sort(), ...summarize(snapshot, selected, docs) });
+    snapshots.push({ run_sha256: [...runs].sort(), knowledge_sha256: [...knowledgeFiles].sort(), ...summarize(snapshot, selected, docs, products.get(snapshot.bindings.product_sha256)!) });
   }
   return { input_directories: dirs.length, invalid_directories: invalid, withheld_subjects: withheld,
-    unlinked_maps: originals.size - linked.size, snapshots };
+    unlinked_maps: originals.size - linked.size, snapshots,
+    products: [...products].map(([product, inventory]) => productSummary(product, inventory))
+      .sort((a, b) => a.product_sha256.localeCompare(b.product_sha256)) };
 }
 
 if (import.meta.main) {
