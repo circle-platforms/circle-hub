@@ -521,7 +521,7 @@ async function inputsNow() {
   const selection = ['scope', 'exclude', 'spec', 'autoid'].filter(k => root[k] !== undefined).map(k => ' --' + k + ' ' + q(root[k])).join('')
   const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(root.state) + ' ' + HUB + ' --open ' + q(root.open) + selection + ' ' + ONE(), '核对资料有没有更新'), value = lastJson(ran.output)
   if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) return value
-  if (ctx.part && ran.code !== EX.OK) throw toolStop(ran, 'pipeline.ts inputs', again)
+  if (ctx.part) throw toolStop(ran, 'pipeline.ts inputs', again)
   return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '核对的工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
 }
 

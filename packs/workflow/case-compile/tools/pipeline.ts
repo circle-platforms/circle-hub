@@ -1197,6 +1197,29 @@ export async function compileInputs(input: { statePath: string; openPath: string
   const open = await readJson(input.openPath).catch(() => null), state = await readJson(input.statePath).catch(() => null);
   const runs = [...new Set([isRecord(open) ? open.recompose_run : null, isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null].filter((run): run is string => typeof run === 'string' && RUN_ID.test(run)))];
   const origin = parseHubOrigin(input.hub), out: CompileInputs = { schema: 'compile-inputs@1', changed: [], unknown: [] };
+  // Check access to every completed scope, including its producing run. A local receipt alone
+  // cannot establish that the reader can still access that run.
+  const index = isRecord(open) && open.selection ? await readSchedule(input.openPath) : null;
+  if (index) {
+    const ids = new Set<string>(runs);
+    for (const row of index.scopes) if (row.delivery !== undefined) {
+      ids.add(row.recompose_run!);
+      ids.add(row.plan_run!);
+    }
+    const part = scopePaths(index, {open: input.openPath, state: input.statePath, planDir: '', recomposeDir: ''});
+    if (existsSync(part.open)) {
+      const current = await readJson(part.open);
+      if (isRecord(current)) { ids.add(String(current.plan_run)); ids.add(String(current.recompose_run)); }
+    }
+    for (const id of ids) {
+      if (!RUN_ID.test(id)) throw new CallFailure('invalid_parameters', '编译范围里的运行编号不完整', '核对本次编译的原件、范围和交付记录');
+      const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${id}/run`, input.token, retry)));
+      if (!isRecord(value) || !isRecord(value.run) || value.run.run !== id || value.run.product !== index.product || value.run.build !== index.build ||
+          !Array.isArray(value.run.sources) || !value.run.sources.some(s => isRecord(s) && s.slot === 'subject' && s.reference === index.source)) {
+        throw new CallFailure('invalid_parameters', '运行记录与本次编译的范围或原件不一致', '核对本次编译的原件、范围和交付记录');
+      }
+    }
+  }
   for (const run of runs) {
     let answer: unknown;
     try { answer = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/inputs`, input.token, retry))); }

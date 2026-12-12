@@ -45,3 +45,18 @@ test('both frozen scopes must name the selected source and all its cases in orde
   assert.throws(() => verifyScopeSource(opened, p, { ...r, sources: moved }, selection.cases), CallFailure);
   assert.throws(() => verifyScopeSource(opened, p, r, selection.cases.toReversed()), CallFailure);
 });
+
+test('a resumed schedule preserves the original ranges, unique directory slots and the recorded delivery of each range', () => {
+  const create = () => initialSchedule(open, structuredClone(selection));
+  const swap = create();
+  [swap.scopes[0].slot,swap.scopes[1].slot] = [swap.scopes[1].slot,swap.scopes[0].slot];
+  const crossing = create();
+  crossing.scopes[0].cases.push(crossing.scopes[1].cases.shift()!);
+  const reuse = create();
+  for (const row of reuse.scopes.slice(0,2)) Object.assign(row,{delivery:'delivery-1',plan_run:'p'+row.slot,recompose_run:'r'+row.slot,sha256:'d'.repeat(64)});
+  const oversized = create();
+  oversized.scopes[2].slot=Number.MAX_SAFE_INTEGER;
+  const unwritten=create();
+  Object.assign(unwritten.scopes[0],{delivery:null,unwritten:true,sha256:null,plan_run:'p',recompose_run:'r'});
+  for (const invalid of [swap,crossing,reuse,oversized,unwritten]) assert.throws(()=>validateSchedule(invalid,open),CallFailure);
+});

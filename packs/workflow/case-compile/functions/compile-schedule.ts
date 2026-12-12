@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { failCall, isRecord } from './text.ts';
 
@@ -38,21 +38,49 @@ export function validateSchedule(index: Schedule, root: Row): void {
       index.subject !== root.subject || index.product !== root.product || index.build !== root.build || index.booking !== root.booking ||
       index.request !== frozen.request || index.source !== frozen.source || index.words !== frozen.words ||
       !equal(index.cases, frozen.cases) || !equal(index.excluded, frozen.excluded) || !Array.isArray(index.scopes) ||
-      !index.scopes.length || !equal(index.scopes.flatMap(row => row.cases), index.cases)) mismatch(INDEX);
+      !index.scopes.length || !equal(index.scopes.flatMap(row => row.cases), index.cases)) return mismatch(INDEX);
   const members = new Set(index.cases);
   if (members.size !== index.cases.length || index.excluded.some(id => members.has(id))) mismatch(INDEX);
-  const slots = new Set<number>();
+  if (!Array.isArray(frozen.groups) || !equal(frozen.groups.flat(), index.cases)) return mismatch(INDEX);
+  const slots = new Set<number>(), folders = new Set<string>();
+  const original = new Map<string, number>();
+  for (const [i, group] of frozen.groups.entries()) {
+    if (!Array.isArray(group) || !group.length) mismatch(INDEX);
+    for (const id of group) original.set(id, i);
+  }
   let pending = false;
   for (const row of index.scopes) {
     if (!Number.isSafeInteger(row.slot) || row.slot < 0 || slots.has(row.slot) || !Array.isArray(row.cases) || !row.cases.length) mismatch(INDEX);
+    const group = original.get(row.cases[0]);
+    if (group === undefined || row.cases.some(id => original.get(id) !== group) ||
+        !Number.isSafeInteger(row.slot * index.cases.length + row.cases.length) ||
+        (row.slot < frozen.groups.length ? row.slot !== group || !equal(row.cases, frozen.groups[group]) :
+          row.cases.length >= frozen.groups[group].length)) mismatch(INDEX);
     slots.add(row.slot);
+    if (typeof row.delivery === 'string') {
+      if (folders.has(row.delivery) || row.unwritten || !/^[a-f0-9]{64}$/.test(row.sha256 ?? '')) mismatch(INDEX);
+      folders.add(row.delivery);
+    }
+    if (row.delivery === null && (row.sha256 !== null || !Array.isArray(row.reasons) ||
+        row.reasons.length !== row.cases.length || row.reasons.some(reason => typeof reason !== 'string' || !reason))) mismatch(INDEX);
     if (row.delivery === undefined) pending = true;
     else if (pending || !row.plan_run || !row.recompose_run || (row.delivery === null ? !row.unwritten : !/^delivery-[1-9][0-9]*$/.test(row.delivery) || !row.sha256)) mismatch(INDEX);
   }
   if (index.complete !== !pending) mismatch(INDEX);
 }
 
+async function directory(path: string) {
+  const stat = await lstat(path).catch((err: NodeJS.ErrnoException) => { if (err.code !== 'ENOENT') throw err; });
+  if (stat && !stat.isDirectory()) mismatch(path);
+}
+
+async function readRegular(path: string) {
+  if (!(await lstat(path)).isFile()) mismatch(path);
+  return readFile(path);
+}
+
 export async function saveSchedule(index: Schedule): Promise<void> {
+  await directory(SCOPES);
   await mkdir(SCOPES, { recursive: true, mode: 0o700 });
   const temp = join(SCOPES, randomUUID() + '.tmp');
   await writeFile(temp, JSON.stringify(index, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
@@ -64,6 +92,7 @@ export async function readSchedule(rootOpen: string): Promise<Schedule | null> {
   const root: unknown = JSON.parse(await readFile(rootOpen, 'utf8'));
   if (!isRecord(root) || !isRecord(root.selection)) return null;
   const selection = root.selection as Selection;
+  await directory(SCOPES);
   if (!existsSync(INDEX)) {
     if (selection.groups.length <= 1) return null;
     if (existsSync(SCOPES)) mismatch(INDEX);
@@ -71,8 +100,10 @@ export async function readSchedule(rootOpen: string): Promise<Schedule | null> {
     validateSchedule(fresh, root);
     return fresh;
   }
-  const index = JSON.parse(await readFile(INDEX, 'utf8')) as Schedule;
+  const index = JSON.parse((await readRegular(INDEX)).toString('utf8')) as Schedule;
   validateSchedule(index, root);
+  const { dir } = activeScope(index);
+  if (dir) await directory(dir);
   return index;
 }
 
@@ -116,7 +147,8 @@ export async function readScopeReceipt(index: Schedule, row: Entry) {
   if (row.delivery === undefined) return mismatch(INDEX);
   if (row.delivery === null) return row.cases.map((autoid, n) => ({ autoid, status: 'unrun', verdict: 'none', cause: row.reasons?.[n] }));
   const path = join(row.delivery, 'delivery.json');
-  const bytes = await readFile(path);
+  await directory(row.delivery);
+  const bytes = await readRegular(path);
   if (digest(bytes) !== row.sha256) mismatch(path);
   const receipt = JSON.parse(bytes.toString('utf8'));
   if (receipt.schema !== 'case-delivery@1' || receipt.incomplete !== false || receipt.build !== index.build ||
@@ -128,7 +160,7 @@ export async function readScopeReceipt(index: Schedule, row: Entry) {
     if (!/^case(?:-[1-9][0-9]*)?\.xlsx$/.test(volume.file) || volume.dispatched === false ||
         !receipt.dispatches.some((d: Row) => d.run === volume.run && d.job === volume.job && d.plan_run === volume.plan_run &&
           d.sha256 === volume.sha256 && equal(d.items, volume.items)) ||
-        digest(await readFile(join(row.delivery, volume.file))) !== volume.sha256 ||
+        digest(await readRegular(join(row.delivery, volume.file))) !== volume.sha256 ||
         !volume.items.every((id: string) => passed.delete(id))) mismatch(path);
   }
   if (passed.size) mismatch(path);
