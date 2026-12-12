@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { INDEX } from '../../hub/runs/engine/store.ts';
+import { newId, sha256Hex, type ActionBody } from '../../hub/records/api.ts';
+import type { JobBinding } from '../../hub/dispatch/journal.ts';
 import { openBed, type Bed } from './support/hub.ts';
 import { type McpClient } from './support/mcp.ts';
 
@@ -142,6 +144,103 @@ export default function project(_input: unknown): unknown {
     await rm(packRoot, { recursive: true, force: true });
     await leases && undefined;
     await postgres?.stop();
+  });
+
+  test('lease ownership reads fresh complete job histories through small verified projections', async t => {
+    const service = bed.hub.hub.dispatch!, journal = service.journal, store = journal.records.store;
+    const project = store.findManyProjected;
+    assert.ok(project);
+    const read = project.bind(store);
+    const [left, right, outside] = ['meadow/job-a', 'meadow/job-b', 'meadow/job-c'];
+    const keys = [right, left, left];
+    const binding = (resources: string[]): JobBinding => ({
+      job: sha256Hex(newId('job')), executor: newId('exe'), executor_digest: sha256Hex('synthetic executor'),
+      initiated_by: bed.hub.admin.principal.id, user: bed.reviewer.principal.id, target_key: sha256Hex('synthetic target'),
+      input: null, resources, context: { content: 'synthetic'.repeat(16384) },
+    });
+    const a = binding([right, left]), b = binding([left]), readOnly = binding([right]), separate = binding([outside]);
+    const reserve = (job: JobBinding, readOnly = false) =>
+      journal.append(job, 'reservation', 'validate', 'completed', { binding: job, read_only: readOnly });
+    const first = await reserve(a);
+    await reserve({ ...a, resources: [left] }, true);
+    await reserve(b);
+    await reserve(readOnly, true);
+    await reserve(readOnly);
+    await reserve(separate);
+    const both = [a.job, b.job].sort().map(job => ({ key: left, job })).concat({ key: right, job: a.job });
+    const onlyB = [{ key: left, job: b.job }];
+    const active = () => service.activeLeaseJobs(keys);
+    const full = await journal.targets(keys);
+    const histories = await journal.histories([a.job, b.job, readOnly.job]);
+    const fullBytes = Buffer.byteLength(JSON.stringify([...full, ...[...histories.values()].flat()]));
+    const calls: string[] = [], projectors = new Set<unknown>();
+    let bytes = 0, afterDiscovery: (() => Promise<void>) | undefined;
+    store.findManyProjected = async (query, projector) => {
+      const texts = await read(query, projector);
+      projectors.add(projector);
+      calls.push(query.key);
+      for (const text of texts) {
+        bytes += Buffer.byteLength(text);
+        assert.ok(![a.user, a.initiated_by, a.executor, left, right, 'synthetic'].some(raw => text.includes(raw)));
+      }
+      if (query.key === 'dispatch.resource' && afterDiscovery) await afterDiscovery();
+      return texts;
+    };
+    t.after(() => { store.findManyProjected = project; });
+    assert.deepEqual(await active(), both);
+    bytes = 0;
+    assert.deepEqual(await active(), both);
+    assert.deepEqual(calls, ['dispatch.resource', 'dispatch.job', 'dispatch.resource', 'dispatch.job']);
+    assert.equal(projectors.size, 1);
+    assert.ok(bytes > 0 && bytes * 100 < fullBytes);
+    assert.deepEqual(await service.activeLeaseJobs([outside]), [{ key: outside, job: separate.job }]);
+
+    // Some observations are indexed only by job. Commit the terminal one between
+    // the resource and history queries to make a stale or phase-filtered read observable.
+    const append = (job: string, detail: Record<string, unknown>) => store.put<ActionBody>({
+      kind: 'action', schema: 'action@1', provenance: 'observed',
+      body: { ...first.body, detail: { job, phase: 'observation', event: newId('evt'), ...detail } },
+      index: [{ key: 'dispatch.job', value: job }],
+    });
+    afterDiscovery = async () => { afterDiscovery = undefined; await append(a.job, { done: true }); };
+    assert.deepEqual(await active(), onlyB);
+    await append(a.job, { uncertain: true });
+    await append(a.job, { unfreeze: true, answers: [] });
+    assert.deepEqual(await active(), both);
+    await append(a.job, { unfreeze: true });
+    assert.deepEqual(await active(), onlyB);
+    const request = await append(a.job, { uncertain: true, question_sha256: sha256Hex('question') });
+    await append(a.job, { unfreeze: true });
+    await append(b.job, { unfreeze: true, answers: ['rec:' + request.digest] });
+    assert.deepEqual(await active(), both);
+    await append(a.job, { unfreeze: true, answers: ['rec:' + request.digest] });
+    assert.deepEqual(await active(), onlyB);
+    await append(a.job, { uncertain: true, answers: [] });
+    await append(b.job, { done: true });
+    assert.deepEqual(await active(), []);
+    const orphan = binding([right]);
+    await journal.append(orphan, 'complete', 'validate', 'completed', { done: true });
+    await assert.rejects(active());
+    await reserve(orphan);
+    assert.deepEqual(await active(), []);
+
+    // The second history batch also contains an active reservation.
+    const key = 'meadow/many', jobs = [];
+    for (let i = 0; i < 129; i++) {
+      const next = { ...binding([key]), context: {} };
+      await reserve(next);
+      jobs.push(next.job);
+    }
+    calls.length = 0;
+    assert.deepEqual(await service.activeLeaseJobs([key]), jobs.sort().map(job => ({ key, job })));
+    assert.deepEqual(calls, ['dispatch.resource', 'dispatch.job', 'dispatch.job']);
+
+    // A non-digest legacy job must retain its original lookup, never enter the projection.
+    const legacy = { ...binding([right]), job: 'synthetic-legacy' };
+    await reserve(legacy);
+    assert.deepEqual(await active(), [{ key: right, job: legacy.job }]);
+    store.findManyProjected = undefined;
+    assert.deepEqual(await active(), [{ key: right, job: legacy.job }]);
   });
 
   test('the first start acquires the lease and freezes it in the run record', async () => {
