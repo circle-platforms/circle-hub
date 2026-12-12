@@ -409,6 +409,17 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   const badAgent = await makeWorld({ cases: 3, ends: () => false }), rBad = await badAgent.run(startArgs());
   assert.deepEqual([rBad.status, badAgent.pauses], ['stopped', [60, 120, 180, 240, 300]]);
 
+  const seen: Array<[string, string | undefined, number | undefined]> = [];
+  const recovery = await makeWorld({ cases: 1, ends: (label, turn, options) => {
+    seen.push([label, options.model, options.maxDurationMs]);
+    return !label.startsWith('编写') || turn === 3;
+  } });
+  const recovered = await recovery.run(startArgs({ agent_timeout_seconds: 73, retry_models: ['alternate-a', 'alternate-b'] }));
+  assert.equal(recovered.status, 'done');
+  assert.deepEqual(seen.filter(([label]) => label.startsWith('编写')).map(([,model, limit]) => [model, limit]), [[undefined,73000],['alternate-a',73000],['alternate-b',73000]]);
+  assert.ok(seen.filter(([label]) => !label.startsWith('编写')).every(([,model]) => model === undefined));
+  assert.equal(recovery.merges.size, 1);
+
   let dlCalls = 0;
   const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);

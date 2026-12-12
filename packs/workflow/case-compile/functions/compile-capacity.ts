@@ -145,7 +145,7 @@ function waitSeconds(slots: PlanSlots, contract: RuntimeContract, profile: Runti
 // renderWorkbookXlsx writes a description and a closing row per volume and one separator per case.
 export function workbookScopes(input: PlanLimits & { ready: Ready[]; contract: RuntimeContract; profile: RuntimeProfile }): string[][] {
   const { contract, profile, ready, maxWaitSeconds } = input;
-  if (maxWaitSeconds !== undefined && (!Number.isSafeInteger(maxWaitSeconds) || maxWaitSeconds < 0)) invalid('maxWaitSeconds', maxWaitSeconds, '每卷等待秒数应为非负整数');
+  if (maxWaitSeconds !== undefined && (!Number.isSafeInteger(maxWaitSeconds) || maxWaitSeconds < 0)) invalid('maxWaitSeconds', maxWaitSeconds, '每批等待秒数应为非负整数');
   const template = readTemplate(profile.workbook);
   const rows = Math.min(FORMAT.max_rows, template.lastRow - template.headerRow) - 2 - (profile.preparation?.length ?? 0);
   const sizes = new Map<string, Size>();

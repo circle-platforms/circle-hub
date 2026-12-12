@@ -30,7 +30,7 @@ export interface Options {
   cleanupProbe?: { device: string; bed?: string; command: string }; plumbReady?: () => boolean;
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
-  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number) => boolean;
+  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { model?: string; maxDurationMs?: number }) => boolean;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number }) => unknown;
@@ -248,7 +248,7 @@ export async function makeWorld(options: Options = {}) {
     } finally { inCommand = false; }
   };
 
-  const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object }): Promise<unknown> => {
+  const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object; model?: string; maxDurationMs?: number }): Promise<unknown> => {
     const label = opts.label!;
     const refusal = options.refuses?.(opts.agentType ?? '', label);
     if (refusal !== undefined) throw new Error(refusal);
@@ -263,7 +263,7 @@ export async function makeWorld(options: Options = {}) {
     const start = started.filter((name) => name === label).length;
     working++; most = Math.max(most, working);
     await new Promise((done) => setTimeout(done, 1));
-    if (!(options.ends?.(label, start) ?? true)) { working--; return null; }
+    if (!(options.ends?.(label, start, opts) ?? true)) { working--; return null; }
     if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
     const index = indexOf(Number(k));
     if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', index + '.json'), '{}'); }
