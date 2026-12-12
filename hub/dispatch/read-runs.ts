@@ -39,10 +39,14 @@ export async function dispatchedRuns(records:Pick<RecordsKit,'store'>,jobs:reado
 /** A reservation's binding as written. It is checked when a run's jobs are read, so a bad record spoils its own run only. */
 interface ReservationBinding {job?:unknown;run?:unknown;executor?:unknown;input?:{run?:unknown;plan_run?:unknown}|null}
 export type RunReservations=ReadonlyMap<string,readonly ReservationBinding[]>;
+
+function reservationRuns(binding: ReservationBinding): string[] {
+  const names = binding.input ? [binding.input.run, binding.input.plan_run] : [binding.run];
+  return [...new Set(names)].filter((name): name is string => typeof name === 'string');
+}
+
 /**
- * Every reservation by the runs it names. Reservations are indexed by phase, not by run, so one run's jobs cost a reading of
- * them all: a pass over many runs reads this once and hands it to readRunJobs. They are only appended, so an older reading
- * misses at most the newest, which the next pass sees.
+ * Every reservation by the runs it names. A pass over many runs reads this once and hands it to readRunJobs.
  */
 export async function runReservations(records:{store:Pick<RecordStore,'find'>}, tx?: Transaction):Promise<RunReservations>{
   const runs=new Map<string,ReservationBinding[]>();let cursor:string|null=null;
@@ -51,11 +55,41 @@ export async function runReservations(records:{store:Pick<RecordStore,'find'>}, 
     for(const record of page.items){
       const binding=record.body.detail.binding as ReservationBinding|undefined;
       if(!binding)continue;
-      for(const run of new Set(binding.input?[binding.input.run,binding.input.plan_run]:[binding.run]))if(typeof run==='string'){const named=runs.get(run);if(named)named.push(binding);else runs.set(run,[binding]);}
+      for(const run of reservationRuns(binding)){const named=runs.get(run);if(named)named.push(binding);else runs.set(run,[binding]);}
     }
     cursor=page.next;
   }while(cursor!==null);
   return runs;
+}
+
+// Keep only the record digest and valid run ids. A malformed input may still name a run that must reject it.
+function projectReservation(record: StoredRecord<ActionBody>): string {
+  const binding = record.body.detail.binding as ReservationBinding | undefined;
+  const runs = binding ? reservationRuns(binding).filter(name => RunId.safeParse(name).success) : [];
+  return JSON.stringify([record.digest, ...runs]);
+}
+
+async function bindingsForRun({ store }: Pick<RecordsKit, 'store'>, run: string, reservations?: RunReservations): Promise<readonly ReservationBinding[]> {
+  if (reservations || !store.findManyProjected) return (reservations ?? await runReservations({ store })).get(run) ?? [];
+  // Recheck the entire visible phase index on each read, including late entries on older records.
+  const rows = await store.findManyProjected<ActionBody>({ kind: 'action', key: 'dispatch.phase', values: ['reservation'] }, projectReservation);
+  const digests: string[] = [];
+  for (const row of rows) {
+    const [digest, ...names] = JSON.parse(row) as string[];
+    if (names.includes(run)) digests.push(digest);
+  }
+  const bindings: ReservationBinding[] = [];
+  for (let offset = 0; offset < digests.length; offset += 128) {
+    const batch = digests.slice(offset, offset + 128);
+    const records = await store.getMany<ActionBody>(batch);
+    for (const digest of batch) {
+      const record = records.get(digest);
+      const binding = record?.body.detail.binding as ReservationBinding | undefined;
+      if (record?.digest !== digest || !binding || !reservationRuns(binding).includes(run)) throw new IntegrityError('派发预订记录缺少运行绑定');
+      bindings.push(binding);
+    }
+  }
+  return bindings;
 }
 
 /** Runs whose bound dispatch jobs have not finished or still hold an open uncertain disposition request. */
@@ -178,7 +212,7 @@ export async function activeDispatchJobsForUser(
 export async function readRunJobs(records:Pick<RecordsKit,'store'>,dispatch:Pick<DispatchService,'status'>,by:Principal,run:string,options:{unbound?:boolean;reservations?:RunReservations}={}):Promise<RunJob[]>{
   RunId.parse(run);
   const jobs=new Map<string,z.infer<typeof Input>|null>();const executors=new Map<string,string>();
-  for(const binding of (options.reservations??await runReservations(records)).get(run)??[]){
+  for(const binding of await bindingsForRun(records,run,options.reservations)){
     if(!binding.input){if(options.unbound){const job=Sha256.safeParse(binding.job);if(job.success&&!jobs.has(job.data))jobs.set(job.data,null);}continue;}
     const input=Input.safeParse(binding.input),job=Sha256.safeParse(binding.job);
     if(!input.success||!job.success)throw new IntegrityError('派发预订记录缺少运行绑定');
