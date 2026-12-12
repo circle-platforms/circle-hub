@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Skip repeated release diagnostics for unrelated manifests after confirming a matching executor. Retry rejected quotations with verified file and line selections and trace rejected commands to the frozen recomposition.
+
 - Point writers to every repeated device rejection during local checks of revised plans.
 
 - Let failure analysts cite lines from a verified device log and keep completed notes when a sibling agent cannot start. Allow structured workflow results in the local ops profile.
