@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-12（未发布）运行者和管理员按原有权限请求 `/run-export/<运行>/jobs?version=2` 时，Hub 返回 `run-jobs@2`。每个作业新增 `ended_at`，取自该作业结束时的记录。作业未结束、状态未知或记录没有可核对的结束时间时，该值为 `null`。不带查询参数的 `/jobs` 保持 `run-jobs@1`。
+
 - 2026-12-12（未发布） 环境管理组件的 `bed/match` 继续用 `beds[].eligible` 表示设备能力。按用例匹配时，`own_bookings[].eligible` 还核对本人已有预订能否用于编译。只有租约、没有预订运行的占用仍保留，不能直接用于编译。`case-compile` 对 KityMinder 脑图按单个节点解码后的正文逐字核对规格书绑定引文。
 
 - 2026-12-12（未发布） `case-compile` 3.30.24、`recompose` 1.3.11、`recompose-authority` 和 `recompose-adjudication` 1.1.27、`case-fidelity` 1.0.2、`failure-attribution` 1.0.5。分批上机时，`delivery.json` 用 `pass_volumes` 列出多份通过的工作簿，每份保留自己的用例、作业和 SHA-256。`pass_volume` 只对应 `case.xlsx`。未分批的补编若产生新的合并文件，`pass_volume.dispatched` 为 `false`，`runs` 指向组成它的各次验证，不再把其中一次的作业号当成合并文件的作业号。单份直接上机的工作簿沿用原格式。

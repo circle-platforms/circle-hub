@@ -90,8 +90,25 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
 
     const jobs = await fetch(`${bed.hub.url}/run-export/${second.run}/jobs`, { headers: { authorization: `Bearer ${writer.token}` } });
     assert.equal(jobs.status, 200, await jobs.clone().text());
-    const exported = await jobs.json() as { jobs: Array<{ job: string; outcome: string; rows: Array<{ item: string; verdict: string }> }> };
+    const exported = await jobs.json() as { schema: string; jobs: Array<{ job: string; outcome: string; rows: Array<{ item: string; verdict: string }> }> };
     assert.deepEqual(exported.jobs.map((row) => [row.job, row.outcome, row.rows.map((r) => [r.item, r.verdict])]), [[secondJob, 'effective', items(second).map((item) => [item, 'pass'])]]);
+    assert.ok(exported.jobs.every(row => !Object.hasOwn(row, 'ended_at')));
+    assert.equal(exported.schema, 'run-jobs@1');
+    const timed = (id: string, token: string, query = '?version=2') => fetch(`${bed.hub.url}/run-export/${id}/jobs${query}`, { headers: { authorization: `Bearer ${token}` } });
+    const response = await timed(second.run, writer.token);
+    assert.equal(response.status, 200);
+    const payload = Buffer.from(await response.arrayBuffer());
+    assert.equal(response.headers.get('content-digest'), `sha-256=:${createHash('sha256').update(payload).digest('base64')}:`);
+    assert.deepEqual(payload, Buffer.from(canonicalBytes({
+      ...exported, schema: 'run-jobs@2', jobs: [{ ...exported.jobs[0], ended_at: '2026-11-19T03:00:00.000Z' }],
+    })));
+    assert.equal((await timed(second.run, bed.hub.admin.token)).status, 200);
+    assert.equal((await timed(second.run, other.token)).status, 404);
+    assert.equal((await timed(second.run, 'not-a-token')).status, 401);
+    assert.equal((await timed(second.run, writer.token, '?version=2&version=1')).status, 404);
+    assert.equal((await timed(second.run, writer.token, '?version=3')).status, 404);
+    const unfinished = await timed(running.run, writer.token);
+    assert.equal(((await unfinished.json()) as { jobs: { ended_at: unknown }[] }).jobs[0].ended_at, null);
 
     const others = RunHistoryExport.parse(await (await history((await review(otherClient, SUBJECT)).run, other.token)).json());
     assert.deepEqual(others.runs.map((run) => run.run), [theirs.run]);
