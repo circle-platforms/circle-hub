@@ -8,7 +8,7 @@ import { requireBearerToken } from '../functions/hub-retry.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
-import { compileScopes } from '../functions/compile-capacity.ts';
+import { compileScopes, pendingScopes } from '../functions/compile-capacity.ts';
 import { SCOPES, activeScope, initialSchedule, readSchedule, requestKey, saveSchedule, type Selection } from '../functions/compile-schedule.ts';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 
@@ -590,15 +590,24 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[]; selection?: Selection; part?: { source: string; cases: string[]; offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
+export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[]; selection?: Selection; scheduleReport?: unknown; part?: { source: string; cases: string[]; offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : async () => null);
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined }) as OpenOptions;
   const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   if (input.part) Object.assign(record, { scope_source: input.part.source, scope_cases: input.part.cases, scope_offset: input.part.offset });
-  if (input.selection) Object.assign(record, { selection: input.selection });
+  let selection = input.selection;
+  if (selection && input.scheduleReport && selection.groups.slice(1).some(group => group.length > 1)) {
+    const digest = /^doc:doc:[a-z][a-z0-9-]{0,63}@([0-9a-f]{64})$/.exec(opened.documents.profile)?.[1];
+    if (digest && RUN_ID.test(opened.planRun)) {
+      // Older Hubs may not export the profile. The mandatory measurement at collect still runs in that case.
+      const bytes = await hubGet(`${origin}/run-export/${opened.planRun}/sources/${digest}`, input.bearer).catch(() => null);
+      if (bytes) selection = { ...selection, groups: pendingScopes(selection.groups, input.scheduleReport, digest, bytes) };
+    }
+  }
+  if (selection) Object.assign(record, { selection });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  if (input.selection && input.selection.groups.length > 1) await saveSchedule(initialSchedule(record, input.selection));
+  if (selection && selection.groups.length > 1) await saveSchedule(initialSchedule(record, selection));
   return { opened, record, judge };
 }
 
@@ -851,7 +860,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
         const maxItems = args['max-items'] === undefined ? 12 : Number(args['max-items']);
         const { source, cases, scopes } = compileScopes({ report, scope, exclude, words, maxItems });
         const selection = { source, cases, words, excluded: exclude ?? [], groups: scopes.map(s => s.cases), request };
-        scheduled = { selection, part: { source, cases: scopes[0]!.cases, offset: 0 }, ...(scopes.length > 1 ? { scope: scopes[0]!, exclude: undefined } : {}) };
+        scheduled = { selection, scheduleReport: report, part: { source, cases: scopes[0]!.cases, offset: 0 }, ...(scopes.length > 1 ? { scope: scopes[0]!, exclude: undefined } : {}) };
       } else {
         const index = await readSchedule(args.schedule);
         if (!index || index.complete || index.request !== request) throw new NotReady('编译范围与开运行记录不一致', SYSEXITS.EX_DATAERR);

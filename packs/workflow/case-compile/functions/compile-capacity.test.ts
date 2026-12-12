@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compileScopes, workbookScopes } from './compile-capacity.ts';
+import { compileScopes, pendingScopes, workbookScopes } from './compile-capacity.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { PROFILE_DOC } from './test-support.ts';
 import { generateWorkbookSet, GenerationError } from './generate.ts';
 import { readWorkbook } from './workbook.ts';
 import { generationFixture } from '../testing/workbook.ts';
@@ -54,6 +56,43 @@ test('overlapping groups never split or reorder intervening cases, even at a bat
   assert.deepEqual(compileScopes(input).scopes.map(s => s.cases), [cases.slice(0, 2), cases.slice(2, 6), cases.slice(6)]);
   assert.throws(() => compileScopes({ ...input, maxItems: 3 }), CallFailure);
   assert.throws(() => compileScopes({ ...input, exclude: [cases[5]] }), CallFailure);
+});
+
+test('only unopened scopes use the original profile rows, preparation and authored actions for their initial budget', () => {
+  const cases = ids(100), report = read(cases);
+  const groups = compileScopes({ report, words: '全部', maxItems: 12 }).scopes.map(s => s.cases);
+  const preparation = [{ object: 'widget-seat', method: 'configure', args: ['widget reset stored'] }, { object: 'widget-seat', method: 'configure', args: ['widget save'] }];
+  const bytes = Buffer.from(JSON.stringify({ ...PROFILE_DOC, preparation }));
+  const sized = pendingScopes(groups, report, sha256(bytes), bytes);
+  assert.deepEqual(sized[0], groups[0]);
+  assert.deepEqual(sized.flat(), cases);
+  assert.deepEqual(sized.map(part => part.length), [12, 11, 11, 11, 11, 11, 11, 11, 11]);
+  const plain = Buffer.from(JSON.stringify(PROFILE_DOC));
+  assert.deepEqual(pendingScopes(groups, report, sha256(plain), plain), groups);
+  const smaller = compileScopes({ report, words: '全部', maxItems: 3 }).scopes.map(s => s.cases);
+  assert.deepEqual(pendingScopes(smaller, report, sha256(bytes), bytes), smaller);
+  const action = report.cases[12].atoms.find(atom => atom.kind === 'action')!;
+  report.cases[12].atoms.push(action, action, action);
+  const varied = pendingScopes(groups, report, sha256(bytes), bytes);
+  assert.equal(varied[1].length, 10);
+  assert.deepEqual(varied.flat(), cases);
+  const together = [cases.slice(20, 24)];
+  const linked = pendingScopes(groups, report, sha256(bytes), bytes, together);
+  assert.deepEqual(linked[1], cases.slice(12, 20));
+  assert.deepEqual(linked[2].slice(0, 4), together[0]);
+  assert.deepEqual(linked.flat(), cases);
+});
+
+test('an unreadable or unverified profile leaves the initial groups alone and a tentative overrun never drops a case', () => {
+  const cases = ids(9), report = read(cases), groups = [cases.slice(0, 3), cases.slice(3, 6), cases.slice(6)];
+  const book = PROFILE_DOC.workbook;
+  const template = templateDocument(book, 'synthetic', 'a'.repeat(64), 8, 15);
+  const bytes = Buffer.from(JSON.stringify({ ...PROFILE_DOC, workbook: { ...book, template } }));
+  assert.deepEqual(pendingScopes(groups, report, sha256(bytes), bytes), [groups[0], ...cases.slice(3).map(id => [id])]);
+  assert.deepEqual(pendingScopes(groups, report, '0'.repeat(64), bytes), groups);
+  for (const damaged of ['{', '{}', '{"schema":"runtime-profile@1","workbook":{}}']) {
+    assert.deepEqual(pendingScopes(groups, report, sha256(damaged), Buffer.from(damaged)), groups);
+  }
 });
 
 test('100 ready plans fit the actual worksheet in order and every resulting workbook reads back', () => {
