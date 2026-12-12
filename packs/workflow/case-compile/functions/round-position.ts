@@ -35,7 +35,7 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
-  schema: string; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
+  schema: string; recompose_run: string; plan_run: string; plan_dir: string; open?: string; width?: number; judge?: 'model' | 'jev';
   volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; cases: CaseView[];
 }
 
@@ -63,7 +63,7 @@ export interface Position {
   downloads: { recompose: boolean; plan: boolean };
   checkpoint?: Record<string, unknown>;
   state: null | {
-    judge: 'plumb' | 'jev' | 'model';
+    judge: 'plumb' | 'jev' | 'model'; width?: number;
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
     limits: { device_rounds: number; volumes: number };
     volume: { n: number; result?: 'passed' | 'failed' } | null;
@@ -396,6 +396,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     ...base,
     state: {
       judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
+      ...(state.width !== undefined && Number.isSafeInteger(state.width) && state.width >= 1 && state.width <= 20 ? { width: state.width } : {}),
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       volume: state.volume ? { ...state.volume } : null,

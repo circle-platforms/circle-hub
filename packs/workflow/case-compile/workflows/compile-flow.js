@@ -94,6 +94,9 @@ function text(name, required = false, path = false) {
 }
 function parameters() {
   if (given.max_items !== undefined && (!Number.isSafeInteger(given.max_items) || given.max_items < 1)) throw failure(WORD.invalid, 'args.max_items 收到 ' + String(given.max_items), '写正整数或省略')
+  const width = given.width, retryDelay = given.retry_delay_seconds === undefined ? 0 : given.retry_delay_seconds
+  if (width !== undefined && (!Number.isSafeInteger(width) || width < 1 || width > 20)) throw failure(WORD.invalid, 'args.width 收到 ' + String(width) + '，允许 1 到 20 的整数', null)
+  if (!Number.isSafeInteger(retryDelay) || retryDelay < 0 || retryDelay > 300) throw failure(WORD.invalid, 'args.retry_delay_seconds 收到 ' + String(retryDelay) + '，允许 0 到 300 的整数', null)
   const duration = given.agent_timeout_seconds ?? 1800
   if (!Number.isSafeInteger(duration) || duration < 1 || duration > 86400) throw failure(WORD.invalid, 'args.agent_timeout_seconds 收到 ' + String(duration) + '，允许 1 到 86400 的整数', again)
   const retries = given.retry_models ?? []
@@ -108,7 +111,7 @@ function parameters() {
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    agentLimit: duration * 1000, retries, maxItems: given.max_items, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    agentLimit: duration * 1000, retries, width, retryDelay, maxItems: given.max_items, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
@@ -217,15 +220,25 @@ async function writeLoop(judge) {
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
   // When a call is refused or retries are exhausted, stop assigning work. Finish recording the calls already
   // in flight so a restart only needs the outstanding assignments.
-  const composed = new Set()
-  const launch = (action, retry = 0) => running.set(action.label, agent(action.description, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
-    const byItself = v !== null && v !== undefined
-    if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
-    return { action, byItself, retry }
-  }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
+  const composed = new Set(), delayed = new Map()
+  const launch = (action, retry = 0) => {
+    if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
+    running.set(action.label, agent(action.description, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+      const byItself = v !== null && v !== undefined
+      if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
+      return { action, byItself, retry }
+    }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
+  }
   let interrupted, unmade
-  const start = (step) => {
-    if (!interrupted && !unmade) for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action)
+  const start = (step, afterPause = false) => {
+    if (!interrupted && !unmade && (!delayed.size || afterPause)) {
+      for (const action of step.actions ?? []) {
+        if (running.has(action.label) || (afterPause && !step.running.includes(action.label))) continue
+        const pending = delayed.get(action.label)
+        const same = pending && pending.action.description === action.description && pending.action.subagent_type === action.subagent_type
+        launch(action, same ? pending.retry : 0)
+      }
+    }
     return step
   }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0
@@ -238,8 +251,8 @@ async function writeLoop(judge) {
         if (interrupted || unmade) { running.delete(label); continue }
         // Only an explicit same-endpoint model list can change the model of a failed assignment.
         if (retry < ctx.retries.length) {
-          log(label + ' 没有交回结果，使用 ' + ctx.retries[retry] + ' 重试')
-          launch(action, retry + 1)
+          if (ctx.retryDelay) { running.delete(label); delayed.set(label, { action, retry: retry + 1 }) }
+          else launch(action, retry + 1)
           continue
         }
         // Preserve the pending assignment. Another launch resumes this scope without spending a case attempt on a service failure.
@@ -259,6 +272,13 @@ async function writeLoop(judge) {
       pauses = 0; continue
     }
     if (interrupted || unmade) break
+    // resume reads the state before sleeping and saves it afterwards. Drain every in-flight result through next
+    // first, then wait once for the group and launch only the assignments still returned by the pipeline.
+    if (delayed.size) {
+      step = start(await run('resume ' + stateArg + ' --pause ' + ctx.retryDelay, 'resume'), true)
+      delayed.clear()
+      continue
+    }
     const waiting = (step.waiting ?? []).length
     if ((!waiting && !(step.running ?? []).length) || ++pauses > 40) break
     step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))
@@ -446,15 +466,24 @@ async function analyze(g, s, rows) {
       tasks.push({ row: r, prompt: made.output.trim() })
     }
     let unmade
-    const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
+    const analyzeOne = async ({ row: r, prompt }) => {
       const earlier = told.get(r.index), choices = selections.get(r.index)
       const handBack = choices
         ? '上次的设备引文与原文不符。交回 judged、cause、remedy，evidence 用 {source, first_line, last_line}。在 ' + (r.returns_dir ?? s.returns.done) + ' 里读本条的一个文件，source 选下列相对路径，按换行符 LF 从 1 起选连续行，含首尾两行，所选原文最多 4000 字符。\n' + choices.map(c => c.source + '（' + c.lines + ' 行）').join('\n')
         : HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。')
       try { return await agent(prompt + '\n\n' + handBack, { maxDurationMs: ctx.agentLimit, ...(earlier && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes, choices) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
+    }
+    // Without the option keep the original fan-out. On resume the pipeline's saved width takes precedence.
+    const width = ctx.width === undefined ? tasks.length : s.width ?? ctx.width, answers = []
+    let next = 0
+    await Promise.all(tasks.slice(0, width).map(async () => {
+      while (!unmade && next < tasks.length) {
+        const index = next++
+        answers[index] = await analyzeOne(tasks[index])
+      }
     }))
-    for (const [n, { row: r }] of tasks.entries()) {
-      const answer = answers[n]
+    for (const [index, answer] of answers.entries()) {
+      const r = tasks[index].row
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
       const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns_dir ?? s.returns.done) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
       if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
@@ -624,7 +653,8 @@ async function compile() {
       if (r === null || typeof r.recompose_run !== 'string' || typeof r.plan_run !== 'string') throw failure(WORD.invalid, ctx.open + ' 读不出 open-compile.ts 写的记录', '核对这个文件，不手改；它不是这次编译的就另给一个 args.open 名字后' + again)
       if (!g.pos.downloads.recompose) { const ran = await runTransient('node ' + q(ctx.recompose + '/tools/download-run.ts') + ' ' + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' ' + ONE(), '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
       if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' ' + ONE(), '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
-      await pipeline('init --recompose-run ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' --plan-run ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
+      // Only initialization chooses the width. A restart uses the assignments and width in the saved state.
+      await pipeline('init --recompose-run ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' --plan-run ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state) + (ctx.width === undefined ? '' : ' --width ' + ctx.width), '开流水线')
       g.cp.idempotency[idemKey(r.plan_run, 'init', '1')] = ctx.state; g.dirty = true; return { event: 'initialized' }
     },
     async route_round(g) {
