@@ -15,7 +15,7 @@ import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { runnerLoggedCommands, rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd } from './workspace-path.ts';
 import { runCheckPlan } from './check-plan.ts';
@@ -29,7 +29,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { reworkConflicts } from '../functions/rework-conflicts.ts';
-import { CLOSING, culprits, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { CLOSING, LEADING_PROMPT, LOG_STAMP, syntaxRejections, culprits, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { assessPlannedScopes } from '../functions/compile-capacity.ts';
 import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, digest, previousExclusions, capacityReason, type RetainedPlan, type ExclusionSource, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, indexBatchReturns, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
@@ -1478,23 +1478,92 @@ async function lineChoices(dir: string, autoid: string, index: unknown, files: M
   return choices;
 }
 
+// A literal always gets the first check. Only a rejected literal can be a serialized line selection.
+function encodedSelection(raw: string, choices: LineChoice[]) {
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return; }
+  // These three fields have no whitespace in their values. A second spelling (duplicate key, escape,
+  // decimal rounded to an integer, etc.) cannot round-trip through this restricted representation.
+  if (!isRecord(value) || Object.keys(value).length !== 3 || JSON.stringify(value) !== raw.replace(/[ \t\r\n]/g, '')) return;
+  const { source, first_line: first, last_line: last } = value;
+  const choice = choices.find(c => c.source === source);
+  if (!choice || typeof first !== 'number' || !Number.isSafeInteger(first) || first < 1 ||
+      typeof last !== 'number' || !Number.isSafeInteger(last) || last < first || last > choice.lines) return;
+  return { source: choice.source, first, last };
+}
+
+function sessionRefusal(text: string, prompt: string, command: string, reply: string[]): boolean {
+  const lines = text.split('\n');
+  return lines.some((line, i) => {
+    if (LEADING_PROMPT.exec(line)?.[1] !== prompt || line.slice(prompt.length).trim() !== command) return false;
+    let at = i + 1;
+    return reply.every(part => {
+      while (at < lines.length && !lines[at].trim()) at++;
+      const next = lines[at++];
+      return next !== undefined && !LEADING_PROMPT.test(next) && next.trim() === part;
+    });
+  });
+}
+
+function loggedRefusal(text: string, command: string, reply: string[]): boolean {
+  const lines = text.split('\n').map(line => LOG_STAMP.test(line) ? line.replace(LOG_STAMP, '').trimEnd() : null);
+  return lines.some((sent, i) => !!sent && sent.endsWith(': ' + command) && runnerLoggedCommands(sent)[0] === command &&
+    /^####\s+Fail Num\s+\d+\s*:/.test(lines[i + 1] ?? '') && lines[i + 2] === command && lines[i + 3] === '' &&
+    reply.every((line, n) => lines[i + 4 + n] === line));
+}
+
+function coversRejection(row: Record<string, unknown>, source: string, quote: string, choices: LineChoice[], files: Map<string, Buffer>): boolean {
+  const log = source === row.log, review = isRecord(row.pass_review) ? row.pass_review.line : undefined;
+  if (log && typeof review === 'string' && review && quote.split('\n').some(line => line.trim() === review)) return true;
+  const sessions = isRecord(row.sessions) ? row.sessions : {};
+  if (!log && Array.isArray(row.syntax_rejected) && quote.split('\n').every(line => !line.trimEnd().includes('\r'))) {
+    const parsed = syntaxRejections(quote);
+    for (const r of row.syntax_rejected) if (isRecord(r) && typeof r.session === 'string' && sessions[r.session] === source &&
+      parsed.some(p => p.command === r.command && p.prompt === r.prompt && p.token === r.token)) return true;
+  }
+  if (!Array.isArray(row.execution_refused)) return false;
+  for (const r of row.execution_refused) {
+    if (!isRecord(r) || r.echo_cut || typeof r.command !== 'string' || !r.command || typeof r.prompt !== 'string' ||
+        typeof r.session !== 'string' || !Array.isArray(r.reply) || !r.reply.length || !r.reply.every(line => typeof line === 'string' && line)) continue;
+    const session = sessions[r.session];
+    if (session === source && sessionRefusal(quote, r.prompt, r.command, r.reply)) return true;
+    if (log && typeof session === 'string' && choices.some(c => c.source === session) &&
+        loggedRefusal(quote, r.command, r.reply) && sessionRefusal(decodeOutput(files.get(session)!), r.prompt, r.command, r.reply)) return true;
+  }
+  return false;
+}
+
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
   if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次上机验证是这条用例的第几轮');
   if (!isRecord(input.result)) throw new CallFailure('invalid_parameters', '失败分析的结论不是一个对象', '按交付说明的字段交回：judged、remedy，可带 cause、evidence、attribution、defect_candidate、author_conflict');
   const raw = input.result.evidence;
   const selected = raw !== undefined && typeof raw !== 'string' ? await noteEvidence(raw, input.returns, input.autoid) : null;
-  const note = readNotes({ cases: { [input.autoid]: { ...input.result, ...(selected ? { evidence: selected.quote } : {}), round: input.round } } }, [input.autoid]).cases[input.autoid]!;
+  const result = input.result;
+  const checked = (evidence: unknown) => readNotes({ cases: { [input.autoid]: { ...result, evidence, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
+  let note = checked(selected ? selected.quote : raw);
   if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不写进去');
   if (input.returns !== undefined) {
     const literal = selected ? null : await noteFiles(input.returns, input.autoid);
     const texts = selected ? [selected.text] : [...literal!.files.values()].map(bytes => bytes.toString('utf8'));
     const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: texts });
+    let recovered: CaseNote | undefined;
     if (problems.length && typeof raw === 'string' && literal && resolve(input.returns) === resolve(literal.entry.dir)) {
       const sources = await lineChoices(literal.entry.dir, input.autoid, literal.entry.index, literal.files);
-      if (sources.length) throw new EvidenceMismatch(problems.join('；'), input, sources);
+      const range = encodedSelection(raw, sources);
+      if (range) {
+        const text = decodeOutput(literal.files.get(range.source)!);
+        const quote = evidenceLines(text, range.first, range.last);
+        try {
+          const proposed = checked(quote);
+          if (!evidenceProblems({ cases: { [input.autoid]: proposed } }, { [input.autoid]: [text] }).length &&
+              coversRejection(literal.entry.row, range.source, quote, sources, literal.files)) recovered = proposed;
+        } catch (error) { if (!(error instanceof CallFailure)) throw error; }
+      }
+      if (!recovered && sources.length) throw new EvidenceMismatch(problems.join('；'), input, sources);
     }
-    if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
+    if (recovered) note = recovered;
+    else if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
   }
   await mkdir(input.dir, { recursive: true });
   const file = join(input.dir, `${input.index}.json`);

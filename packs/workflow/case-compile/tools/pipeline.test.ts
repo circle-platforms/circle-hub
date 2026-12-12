@@ -1888,6 +1888,75 @@ test('note resolves an inclusive line selection from one verified output of the 
   await denied('合成命令');
 });
 
+test('a stringified line choice must fail literal matching and cover an indexed refusal in the verified bytes', async t => {
+  const cwd = process.cwd(), scratch = await mkdtemp(join(tmpdir(), 'encoded-note-'));
+  process.chdir(scratch);
+  t.after(async () => { process.chdir(cwd); await rm(scratch, { recursive: true, force: true }); });
+  const dir = 'returns-1', autoid = stateAutoid(0), run = 'run_01' + 'a'.repeat(24), job = 'c'.repeat(64);
+  const base = join(job.slice(0, 12), 'cases', autoid), log = join(base, 'log.txt'), session = join(base, 'dut.txt');
+  await mkdir(join(dir, base), { recursive: true });
+  const select = (source: string, first_line: number, last_line: number) => JSON.stringify({ source, first_line, last_line });
+  const command = 'widget configure example', prompt = 'seat(config)#', reply = ['Synthetic reply.', 'Synthetic refusal.'];
+  const literal = select(session, 1, 5), stamp = '2026-01-02 03:04:05 ';
+  const logLines = ['192.0.2.7 - sends command in enable: ' + command, '#### Fail Num 1: fail to find example in:', command, '', ...reply].map(s => stamp + s);
+  const logText = [...logLines, literal, 'Exact reviewed line', command, '', ...reply].join('\r\n');
+  const sessionText = [prompt + command, '', ...reply, 'seat#', 'seat#widget wrong', '  ^', 'seat#'].join('\r\n');
+  const row = {
+    item: autoid, log, sessions: { dut: session }, verdict: 'inconc', runner_verdict: 'pass', pass_review: { where: '运行日志', line: 'Exact reviewed line' },
+    execution_refused: [{ session: 'dut', command, prompt, reply }],
+    syntax_rejected: [{ session: 'dut', command: 'widget wrong', prompt: 'seat#' }],
+  };
+  const ref = (s: string) => 'src:' + createHash('sha256').update(s).digest('hex'), hash = 'd'.repeat(64);
+  const bound = { job, plan_run: 'run_01' + 'b'.repeat(24), outcome: 'effective', ended: 'done' };
+  const writeIndex = (patch: object = {}) => writeFile(join(dir, 'index.json'), JSON.stringify({
+    schema: 'device-returns@1', format: 3, run, jobs: [{ ...bound, workbook_sha256: hash, rows: [{ ...row, ...patch }] }],
+  }));
+  await writeIndex();
+  await writeFile(join(dir, 'jobs.json'), JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{
+    ...bound, verification_run: run, items: [autoid], sha256: hash, frozen: false,
+    rows: [{ item: autoid, verdict: 'pass', evidence: { log: ref(logText), sessions: { dut: ref(sessionText) } } }],
+  }] }));
+  await writeFile(join(dir, log), logText);
+  await writeFile(join(dir, session), sessionText);
+  const invoke = async (evidence: string) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', dir, '--result',
+    Buffer.from(JSON.stringify({ judged: '合成判断', remedy: '合成处理', evidence })).toString('base64')], []);
+  const kept = async (raw: string, expected: string) => {
+    const result = await invoke(raw);
+    assert.equal(result.code, 0, result.err);
+    assert.equal(JSON.parse(readFileSync('notes/00.json', 'utf8')).cases[autoid].evidence, expected);
+  };
+  const refused = async (raw: string) => {
+    const result = await invoke(raw);
+    assert.equal(result.code, 65, raw);
+    assert.equal(JSON.parse(result.out).path, '/evidence');
+  };
+  await kept(literal, literal);
+  await kept(select(session, 1, 4), [prompt + command, '', ...reply].join('\n'));
+  await kept(select(session, 6, 7), 'seat#widget wrong\n  ^');
+  await kept(select(log, 1, 6), logLines.join('\n'));
+  await kept(JSON.stringify({ last_line: 8, first_line: 8, source: log }, null, 2), 'Exact reviewed line');
+  const valid = select(log, 1, 6);
+  for (const raw of [
+    select(session, 3, 4), select(session, 1, 3), select(session, 6, 6), select(log, 3, 6), select(log, 9, 12), select(log, 1, 5),
+    valid.replace('{', '{"source":"other",'), valid.replace('{', '{"first_line":2,'), valid.replace('{', '{"extra":1,'),
+    valid.replace('source', 's\\u006furce'), valid.replace('cases', 'c\\u0061ses'), valid.replace('":1,', '":"1",'),
+    valid.replace('":1,', '":1.00000000000000001,'), valid.replace('":1,', '":1e0,'), valid + '!', JSON.stringify(valid),
+  ]) await refused(raw);
+  await writeIndex({ execution_refused: [{ ...row.execution_refused[0], echo_cut: true }] });
+  await refused(valid);
+  await writeIndex({ execution_refused: [{ ...row.execution_refused[0], session: 'other' }] });
+  await refused(valid);
+  await writeIndex({ execution_refused: [{ ...row.execution_refused[0], reply: [reply[1]] }] });
+  await refused(valid);
+  await writeIndex({ syntax_rejected: [{ ...row.syntax_rejected[0], command: 'widget' }], pass_review: { where: '运行日志', line: 'reviewed line' } });
+  await refused(select(session, 6, 7));
+  await refused(select(log, 8, 8));
+  await writeIndex();
+  await writeFile(join(dir, session), sessionText + '\nchanged');
+  await refused(valid);
+  await kept(literal, literal);
+});
+
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
   const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'fail' }]);
   await assert.rejects(rework(structuredClone(state), { ...OPENED, autoid: stateAutoid(0), scope: { words: 'x', cases: [stateAutoid(0)] } }, 'returns-1', undefined, gates(t.run)), /autoid 不能和 scope 或 exclude/);
