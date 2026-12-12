@@ -205,7 +205,12 @@ async function writeLoop(judge) {
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
   // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
   // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
-  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
+  const composed = new Set()
+  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+    const byItself = v !== null && v !== undefined
+    if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
+    return { action, byItself }
+  }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
   const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
   for (let pauses = 0; ; ) {
@@ -218,8 +223,13 @@ async function writeLoop(judge) {
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
         running.delete(label); launch(action); continue
       }
-      broken = 0; running.delete(label)
-      step = start(await run('next ' + stateArg + ' --finished ' + q(label), '处理 ' + label + ' 的结果'))
+      // Snapshot only normal completions already observed. Never wait for another agent or consume a label twice.
+      broken = 0
+      const finished = composed.has(action) ? [...composed] : [action]
+      for (const [i, done] of finished.entries()) {
+        composed.delete(done); running.delete(done.label)
+        step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
+      }
       pauses = 0; continue
     }
     const waiting = (step.waiting ?? []).length
