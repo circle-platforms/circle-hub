@@ -16,6 +16,9 @@ import { IntegrityError, LimitError, MigrationError, RecordsError } from './erro
 import { newId } from './ids.ts';
 import { MIGRATIONS, migrate, migrationChecksum } from './migrations.ts';
 import { openRecords } from './index.ts';
+import { installTraceSink, startTrace, type Usage } from './trace-usage.ts';
+import { recordIntegrityNotes } from './integrity-notes.ts';
+import type { StoredRecord } from './api.ts';
 
 let postgres: TemporaryPostgres;
 before(async () => {
@@ -370,6 +373,82 @@ test('batched record reads retain integrity checks, insertion order and complete
   await tamper(kit.database, 'UPDATE records SET body=$1 WHERE digest=$2', ['{"synthetic":3}', a.digest]);
   await assert.rejects(kit.store.getMany([a.digest]),IntegrityError);
   await assert.rejects(kit.store.findMany({key:'batch.test',values:['one']}),IntegrityError);
+});
+
+test('indexed projections re-read the index in one query and transfer only cold bodies, including late commits and later index bindings', async t => {
+  const { store } = await openKit(t);
+  const key = 'projection.items', query = { key, kind: 'action' as const, values: ['b', 'a', 'a', 'absent'] };
+  const padding = 's'.repeat(128 * 1024);
+  const entry = (n: number, ...values: string[]) => ({
+    kind: query.kind, schema: 'action@1', provenance: 'observed' as const, body: { n, padding }, index: values.map(value => ({ key, value })),
+  });
+  const early = await store.put(entry(1));
+  await store.put({ ...entry(2, 'a'), kind: 'claim', schema: 'claim@1' });
+  await store.put(entry(3, 'a', 'b'));
+  type Body = { n: number; padding: string };
+  const project = (row: StoredRecord<Body>) => String(row.body.n);
+  const read = async (fn = project) => {
+    let usage: Usage = {};
+    const remove = installTraceSink({ push(row) { if (row.is_root) usage = row.usage; } });
+    try {
+      const values = await startTrace({ name: 'start_run', origin: 'mcp' }, () => store.findManyProjected!(query, fn));
+      assert.equal(usage['db.queries'], 1);
+      assert.deepEqual(values, (await store.findMany<Body>(query)).map(fn));
+      return { values, bytes: usage['db.bytes']! };
+    } finally { remove(); }
+  };
+  assert.ok((await read()).bytes >= padding.length);
+  assert.ok((await read()).bytes < padding.length);
+  const other = await read(row => 'another-' + row.body.n);
+  assert.deepEqual(other.values, ['another-3']);
+  assert.ok(other.bytes >= padding.length);
+  assert.ok((await read()).bytes < padding.length);
+  const large = (row: StoredRecord<Body>) => row.body.padding.slice(0, 8192);
+  assert.ok((await read(large)).bytes >= padding.length);
+  assert.ok((await read(large)).bytes >= padding.length);
+  await store.withTransaction(async tx => {
+    await store.put(entry(4, 'b'), tx);
+    await store.put(entry(5, 'a', 'b'));
+    const seen = await read();
+    assert.deepEqual(seen.values, ['3', '5']);
+    assert.ok(seen.bytes >= padding.length && seen.bytes < 2 * padding.length);
+  });
+  assert.deepEqual((await read()).values, ['3', '4', '5']);
+  await store.addIndex!(early.digest, [{ key, value: 'b' }]);
+  const added = await read();
+  assert.deepEqual(added.values, ['1', '3', '4', '5']);
+  assert.ok(added.bytes >= padding.length && added.bytes < 2 * padding.length);
+  assert.ok((await read()).bytes < padding.length);
+});
+
+test('indexed projections cannot hide a changed id, noncanonical text, altered bytes or changed metadata under the same digest', async t => {
+  const { store, database } = await openKit(t);
+  const query = { key: 'projection.integrity', values: ['x'], kind: 'action' as const };
+  const first = await store.put({ kind: query.kind, schema: 'action@1', provenance: 'observed', body: { n: 1 }, index: [{ key: query.key, value: 'x' }] });
+  const project = (r: StoredRecord) => JSON.stringify([r.id, r.integrity_note]);
+  const read = () => store.findManyProjected!(query, project);
+  const full = async () => (await store.findMany(query)).map(project);
+  const change = (text: string) => tamper(database, 'UPDATE records SET body=$1 WHERE digest=$2', [text, first.digest]);
+  assert.deepEqual(await read(), await full());
+  const changed = newId('rcd');
+  await tamper(database, 'UPDATE records SET id=$1 WHERE digest=$2', [changed, first.digest]);
+  assert.deepEqual(await read(), await full());
+  assert.deepEqual(await read(), await full());
+  await change('{ "n" : 1 }');
+  const readings = recordIntegrityNotes().readings;
+  assert.deepEqual(await read(), await full());
+  assert.deepEqual(await read(), await full());
+  assert.equal(recordIntegrityNotes().readings - readings, 4);
+  await change('{"n":1}');
+  assert.deepEqual(await read(), await full());
+  await change('{"n":2}');
+  await assert.rejects(read(), IntegrityError);
+  await assert.rejects(full(), IntegrityError);
+  await change('{"n":1}');
+  assert.deepEqual(await read(), await full());
+  await tamper(database, 'UPDATE records SET provenance=$1 WHERE digest=$2', ['declared', first.digest]);
+  await assert.rejects(read(), IntegrityError);
+  await assert.rejects(full(), IntegrityError);
 });
 
 test('batch first matches equal oldest per-value reads, including duplicates, missing values and damaged records', async t => {

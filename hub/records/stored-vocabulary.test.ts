@@ -7,7 +7,7 @@ import { openTestRecords } from '../testing/records.ts';
 import { canonicalize } from './canonical.ts';
 import { createPool, Database } from './db.ts';
 import { IntegrityError } from './errors.ts';
-import { recordDigest } from './digest.ts';
+import { digestOf, recordDigest } from './digest.ts';
 import { newId } from './ids.ts';
 
 // Decision 206 (2026-11-29): a record the older Hub wrote is read in the current vocabulary, and nothing about it is written.
@@ -64,6 +64,12 @@ test('records of the older vocabulary are read in the current one by every read 
   assert.deepEqual(plain(listed.items[0].body), plain(expected('validation_result', 'validation@1', old.accepted)), 'a page of records is converted');
   const byId = await h.kit.store.getById((await h.kit.store.get(written.claim.digest))!.id);
   assert.ok(byId?.stored_body, 'and the read by id');
+  const query = { key: 'synthetic.round', values: ['one'], kind: 'action' as const };
+  await h.kit.store.addIndex!(written.round.digest, [{ key: query.key, value: 'one' }]);
+  const project = (r: { body: unknown; stored_body?: unknown }) => digestOf([r.body, r.stored_body]);
+  const projected = (await h.kit.store.findMany(query)).map(project);
+  assert.deepEqual(await h.kit.store.findManyProjected!(query, project), projected);
+  assert.deepEqual(await h.kit.store.findManyProjected!(query, project), projected);
   assert.deepEqual(await h.rows(), before, 'the rows are the same, byte for byte: reading wrote nothing and rewrote nothing');
 });
 
