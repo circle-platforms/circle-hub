@@ -34,6 +34,8 @@ test('T7-4 positive and negative publish samples run before publication; only th
  const priorOwnerBlocked=await bed.attempt(bed.alice,workflowPack({id,version:'1.0.2'}));assert.equal(priorOwnerBlocked.ok,false);if(!priorOwnerBlocked.ok)assert.ok(priorOwnerBlocked.problems.some(problem=>problem.rule==='publish.not_owner'));
  await bed.registry.transferOwner(bed.admin,id,bed.alice.id,'交还维护人');
  assert.equal(await bed.kit.authorizations.ownerOf(id),bed.alice.id);
+ const transferred=await Promise.all([bed.registry.latestVersion(id),bed.registry.resolve(id+'@1.0.1')]);
+ for(const active of transferred)assert.equal(active?.owner,bed.alice.id);
  const next=await bed.publish(bed.alice,workflowPack({id,version:'1.0.2'}));assert.equal(next.version.owner,bed.alice.id);
  assert.equal(await bed.registry.resolve(id+'@1.0.1'),null,'overwritten version cannot be resolved');
  await assert.rejects(bed.registry.assign(bed.alice,bed.carol.id,id),AccessError);

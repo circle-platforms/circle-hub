@@ -299,12 +299,7 @@ class Registry implements PackRegistry {
     return [...new Set(records.map((r) => r.body.pack))].sort();
   }
 
-  /**
-   * Every version of a pack id by the owner's publish decisions, in one query: the first grant of `id@x.y.z` names its
-   * content, the latest decision says whether it still stands (the rule of Authorizations.isPublished: the owner's latest
-   * decision, not revoked, not expired, bound to that content). Selecting a version for use asks isPublished again.
-   * The query holds every pack of the owner, so whatever reads several packs does it in a read scope, which answers it once.
-   */
+  /** The active decision for a pack id. Selecting a version for use checks isPublished again. */
   #publications(packId: string): Promise<Map<string, Publication>> {
     return memoReadValue(this, ['publications', packId], () => this.#readPublications(packId));
   }
@@ -317,9 +312,9 @@ class Registry implements PackRegistry {
     if (decision === null || decision.body.bound === null) return out;
     const ref = parsePackRef(decision.body.object);
     if (ref === null || ref.id !== packId || ref.version === null) return out;
-    const owner = (await authorizations.ownerOf(packId)) ?? decision.body.subject;
+    // currentPublication follows the same latest publication (including transfers) as ownerOf.
     out.set(ref.version, {
-      owner,
+      owner: decision.body.subject,
       digest: decision.body.bound,
       grant: decision,
       withdrawn: false,
