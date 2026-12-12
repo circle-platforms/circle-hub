@@ -299,6 +299,17 @@ test('PreToolUse schema, case-insensitive/custom mcpServers key, agent_id subage
       assertPreDenied(callPre({ tool_name: 'mcp__hubx__start_run', tool_input: {} }), /不在这个配置放行的工具里/, `${profile}: mcp__hubx__ deny`);
       assertPreDenied(callPre({ tool_name: 'hub_start_run', tool_input: {} }), /ALLOWED\.md/, `${profile}: flat hub_start_run deny`);
 
+      const analysis = {
+        agent_id: 'sub_agent_01', agent_type: 'failure-attribution:failure-attributor',
+        tool_input: { judged: '合成结论', cause: '合成原因', remedy: '合成处理', evidence: '合成原文' },
+      };
+      const handback = callPre({ ...analysis, tool_name: 'structured_output' });
+      if (profile === 'ops') assertPreAllowed(handback, 'the workflow agent returns its analysis');
+      else assert.equal(handback.hookSpecificOutput?.permissionDecision, 'deny');
+      for (const tool_name of ['structured_output_fake', 'mcp__Hub__structured_output']) {
+        assert.equal(callPre({ ...analysis, tool_name }).hookSpecificOutput?.permissionDecision, 'deny', tool_name);
+      }
+
       const emptyAgentRes = callPre({ tool_name: 'question', tool_input: { questions: [] }, agent_id: '' });
       const subAgentRes = callPre({ tool_name: 'question', tool_input: { questions: [] }, agent_id: 'sub_agent_01' });
       if (profile === 'ops') {
