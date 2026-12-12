@@ -113,6 +113,15 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity, undefined, 'nothing merged so far');
 
   await writeFile(await w.verdictPath(), JSON.stringify(VERDICT));
+  const file = JSON.parse((await w.runBrief()).stdout).briefs[0].brief;
+  const original = JSON.parse(await readFile(file, 'utf8'));
+  const altered = fidelityBrief('doc-1:c-1', RECORD, { steps: [{ method: 'other' }] })!;
+  for (const saved of [{ ...original, intent: 'unscoped' }, { ...original, author_steps: [] }, { ...original, blocks: [] }, { brief_sha256: original.brief_sha256 }, altered]) {
+    await writeFile(file, JSON.stringify(saved));
+    const refused = JSON.parse((await w.runApply()).stdout);
+    assert.deepEqual([refused.ready, refused.merged.length, (await w.planOf()).slots.plan[0].data.fidelity], [false, 0, undefined]);
+  }
+  await writeFile(file, JSON.stringify(original));
   const done = JSON.parse((await w.runApply()).stdout);
   assert.deepEqual([done.ready, done.merged, done.attention], [true, [{ file: '00.json', preserved: 1, changed: 0, unrealized: 0 }], []]);
   const plan = await w.planOf(), data = plan.slots.plan[0].data, { fidelity, ...rest } = data;
