@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-13（未发布）`case-compile` 3.31.2 的失败分析可继续提交原文，也可用 `evidence: {source, first_line, last_line}` 指定本轮日志或会话行。行号从 1 开始，包含首尾。引用行号需要同批的 `index.json` 和 `jobs.json`。程序核实作业、用例与文件摘要后仍保存原文。隔离验收的 `ops` 配置放行 Circle 工作流子代理的 `structured_output`，已有验收目录需在会话停止后更新并核验本地守卫。
+
 - 2026-12-13（未发布）`command-tools` 1.1.9 和 `case-compile` 3.31.2 按冻结命令树核对仍需清理的配置。原计划里已经撤销的配置无需额外生成逆操作。检查结果的 `cleanup_origin` 可指出自动生成块对应的原始块及文件位置。`recompose` 1.4.1、`recompose-authority` 和 `recompose-adjudication` 1.1.29 保留旧版本记录的读法。环境预检在缺少健康状态或已装版本时显示未知。`records verify --vault` 增加命名密钥的认证元数据核验，缺失或不一致时退出码为 1。
 
 - 2026-12-12（未发布）`case-compile` 3.31.1 在重分范围时保留先前排除的用例和来源。运行目录可增加 `capacity_check`、`scope_exclusions` 和范围内的 `exclusions`，单条计划放不进模板时记录 `oversized`、已保存计划的摘要、所需和可用行数。已有上机效果或无法核实历史的范围不会重分。新版可继续读取未带这些字段的目录。
