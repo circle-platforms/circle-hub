@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-13 (unreleased) `case-compile` 3.31.5 checks literal quotations first. A rejected string can carry an encoded line selection. The selected bytes must be verified and contain evidence of the indexed refusal or review marker for the same case. Otherwise the analyst must select again.
+
 - 2026-12-13 (unreleased) `case-compile` 3.31.4 can return verified files and line counts for the affected case after a quotation mismatch. The second analysis requests a file and a line range only with verified sources for that case and round. Older directories still accept literal passages. Rework tasks identify matching commands in the frozen recomposition.
 
 - 2026-12-13 (unreleased) `case-compile` 3.31.3 identifies repeated device refusals at the corresponding positions in a revised plan. The local check uses the summary only when the working directory, frozen run, item and target file match. The pipeline still checks the returned plan if the summary is absent. CLI arguments are unchanged.

@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Verify a line selection returned as text against the original file and recorded device refusal before asking an analyst to repeat the work.
+
 - Skip repeated release diagnostics for unrelated manifests after confirming a matching executor. Retry rejected quotations with verified file and line selections and trace rejected commands to the frozen recomposition.
 
 - Point writers to every repeated device rejection during local checks of revised plans.
