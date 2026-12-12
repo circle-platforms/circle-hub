@@ -5,6 +5,7 @@ export const LOCAL_UNIT_SECONDS: Readonly<Record<string, number>> = {
 };
 
 export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
+  'tests/story/step-12-compile.test.ts': 893.983525,
   'tests/story/step-12-scopes.test.ts': 258,
   'tests/acceptance/compile-delivery-report.test.ts': 62,
   'tests/acceptance/26-review-report.test.ts': 146.689060,
