@@ -258,6 +258,12 @@ export class ExecutorRegistry {
       return (await this.records.objects.put(canonicalBytes(entries),'application/json')).sha256;
     }
     async bookingDocuments(by: Principal, booking: RunRecord, workflow: string, leases: Pick<LeaseService, 'holderSnapshot'>, now: Date, adminNote: (note: string) => void): Promise<BookingDocumentLookup> {
+      const found = await this.bookingExecutors(by, booking, workflow, leases, now, adminNote);
+      if (!Array.isArray(found)) return found;
+      return [...new Map(found.map(({ documents }) => [canonicalize(documents), documents])).values()];
+    }
+    /** The caller's live booking selects the executor. Only its document bindings leave this package. */
+    async bookingExecutors(by: Principal, booking: RunRecord, workflow: string, leases: Pick<LeaseService, 'holderSnapshot'>, now: Date, adminNote: (note: string) => void): Promise<Array<{ documents: BookingDocuments; executor: RegisteredExecutor }> | ProtocolError> {
       const noLease: ProtocolError = {code:'SOURCE_ABSENT', path:'/booking/run', message:'这次预订没有当前账户持有的有效租约', fix:'请重新预订测试环境'};
       if (booking.runner !== by.id) return noLease;
       const grants = new Map((booking.leases ?? []).flatMap(grant =>
@@ -267,20 +273,21 @@ export class ExecutorRegistry {
       const keys = new Set(holders.filter(h => !h.released && h.user === by.id && h.run === booking.run
         && h.lease === grants.get(h.key) && (h.expires_at === null || Date.parse(h.expires_at) > now.getTime())).map(h => h.key));
       if (!keys.size) return noLease;
-      const configurations = new Map<string, BookingDocuments>();
+      const candidates: Array<{ documents: BookingDocuments; executor: RegisteredExecutor }> = [];
       let unresolved = false;
       for (const entry of await this.internalSources()) {
         const source = entry.source;
         if (!source.enabled || source.proof.package !== workflow || !source.resources.length || !source.resources.every(key => keys.has(key))) continue;
-        let definition: ExecutorDefinition;
+        let resolved: Awaited<ReturnType<typeof resolveExecutor>>;
         try {
-          ({ definition } = await resolveExecutor(this.records, source));
+          resolved = await resolveExecutor(this.records, source);
         } catch (error) {
           unresolved = true;
           const variables = referencesIn(source).filter(ref => ref.kind === 'var').map(ref => ref.name+'（'+ref.at+'）');
           adminNote(`执行器 ${entry.id} 缺少可用的解析后定义：${error instanceof Error ? error.message : '解析失败'}${variables.length ? '；引用的普通变量 '+[...new Set(variables)].join('、') : ''}`);
           continue;
         }
+        const { definition } = resolved;
         const originals = new Set(booking.sources.flatMap(bound => {
           const doc = bound.external ? parseDocId(bound.external) : null;
           return doc?.sha256 && doc.sha256 === definition.manifest_sha256 && bound.reference === 'src:' + doc.sha256 ? [bound.external!] : [];
@@ -290,11 +297,11 @@ export class ExecutorRegistry {
           const head = await this.records.pointers.get(docPointerName(name));
           inputs[slot] = 'doc:doc:' + name + (head ? '@' + head.target : '');
         }
-        const row = { inputs, manifest: originals.size === 1 ? [...originals][0]! : null };
-        configurations.set(canonicalize(row), row);
+        const identity = definition.precheck_context.document_identity;
+        const documents = { inputs, manifest: originals.size === 1 ? [...originals][0]! : null, ...(identity ? { document_identity: { slot: identity.slot } } : {}) };
+        candidates.push({ documents, executor: { ...entry, ...resolved, resolved_digest: sha256Hex(canonicalBytes(definition)) } });
       }
-      const candidates = [...configurations.values()];
-      const matching = candidates.filter(row => row.manifest !== null);
+      const matching = candidates.filter(row => row.documents.manifest !== null);
       if (!matching.length && unresolved) return {code:'SOURCE_READ_FAILED',path:'/booking/run',message:'本次预订没有可用的执行器登记',fix:'请管理员核对执行器登记'};
       return matching.length ? matching : candidates;
     }

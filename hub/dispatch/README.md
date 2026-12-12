@@ -82,6 +82,25 @@
 
 `conformance: {expected_stage, payloads}` 只保留为历史定义的兼容字段。当前采证只读，不外发探测字节；完整前提认证须由管理员登记受限审计证据，见下文 P11 与一致性采证。
 
+## 核对执行器使用的规则身份
+
+执行器可以在 `precheck_context.document_identity` 指定一份已登记输入文档里的接口身份，和网关在只读预检中独立报告的身份。以下声明使用附加读取的第一项，字段名仅供合成示例。
+
+```json
+{
+  "slot": "contract",
+  "expected": "/original/interface_sha256",
+  "observed": "/runtime/interface_sha256",
+  "read_index": 1
+}
+```
+
+`slot` 必须是 `input_documents` 的输入槽，不能是待核验产物槽。`expected` 和 `observed` 分别是文档和预检答复内的 JSON 指针。`read_index` 缺省或 0 选 `calls.precheck`，1 到附加读取总数依次选 `precheck_reads`。网关须从自己实际使用的规则中取得接口身份。两个值都须为 64 个小写十六进制字符。文档文件摘要只用于核对原件。
+
+`list_task_packs` 只列出要核对的槽位。预订人可用 `GET /run-export/<预订运行>/inputs?workflow=<工作流>` 让 Hub 按该预订在目标租约下问一次网关。调用者须能用这个工作流，预订仍覆盖执行器的资源且清单一致。Hub 通过命名文档读取规则按预订人的权限读原件，记录两份依据。`document_identity.matched` 为 true 表示两个身份相同，false 表示不同，null 表示缺少核对依据。未声明此项的执行器保持原行为。
+
+实际派发时 Hub 在该作业的预检中重新核对，文档取核验运行冻结的修订。已声明核对而身份不同或缺失时不提交作业。即使预检时两个身份相同，运行对原文档和产物的核验仍然照常进行。
+
 ## 逐座位只读探测
 
 探测只由执行器定义声明，Hub 发出。形状如下，工具名、命令和字段均为合成示例：

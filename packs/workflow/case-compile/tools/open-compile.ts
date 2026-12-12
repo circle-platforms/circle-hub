@@ -37,11 +37,12 @@ export class OpenWait extends NotReady {
 export interface ToolAnswer { failed: boolean; text: string; envelope: Record<string, unknown> | null }
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
+type ReadInputs = (runId: string, workflow?: string) => Promise<Record<string, unknown> | null>;
 export type PlumbStatus = (url: string, key: string) => Promise<unknown>;
 export interface PlumbJudge { url: string; key: string; status: PlumbStatus }
 export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[];
   /** What the Hub answers about the booking now (/run-export/<booking>/inputs): its devices read at this moment. Absent, or answering nothing, the build is the one the Hub kept from the booking. */
-  inputsNow?: ReadRun }
+  inputsNow?: ReadInputs }
 /**
  * A specification bound to the recomposition of a compile (decision 229): the manual-store file, the requirement number that ties it to
  * the mind map, and one verbatim line of each that carries that number. The model proposes it; open-compile checks the quotes against
@@ -135,9 +136,10 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
   };
 }
 /** The Hub's answer about a run's inputs as they are now; null where the Hub has no such answer, the run is not the caller's, or it cannot be asked. */
-export function hubInputsReader(origin: string, bearer: string): ReadRun {
-  return async (runId) => {
-    try { const parsed = JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(runId)}/inputs`, bearer)).toString('utf8')); return isRecord(parsed) && parsed.schema === 'run-inputs@1' ? parsed : null; }
+export function hubInputsReader(origin: string, bearer: string): ReadInputs {
+  return async (runId, workflow) => {
+    const query = workflow === undefined ? '' : '?workflow=' + encodeURIComponent(workflow);
+    try { const parsed = JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(runId)}/inputs${query}`, bearer)).toString('utf8')); return isRecord(parsed) && parsed.schema === 'run-inputs@1' && parsed.run === runId ? parsed : null; }
     catch { return null; }
   };
 }
@@ -438,7 +440,22 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   await checkReadiness(packs, skillsRoot, plumb, jev);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const needsRun = options.build === undefined || (options.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
-  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]), build = options.build ?? buildReadNow(await options.inputsNow?.(booking) ?? null) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  const bookingRun = needsRun ? await readRun(booking) : null;
+  const bindings = listedAnswer.envelope?.booking_documents;
+  const documents = bookingDocuments(bindings, options, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]);
+  const identity = Array.isArray(bindings) ? bindings[0]?.document_identity : undefined;
+  const current = identity !== undefined || options.build === undefined
+    ? await options.inputsNow?.(booking, identity === undefined ? undefined : 'case-compile') ?? null : null;
+  if (identity !== undefined) {
+    const reading = current?.document_identity;
+    if (!isRecord(identity) || typeof identity.slot !== 'string' || !Object.hasOwn(documents, identity.slot)
+        || !isRecord(reading) || reading.slot !== identity.slot || reading.document !== documents[identity.slot as keyof CompileDocuments]
+        || typeof reading.matched !== 'boolean' || typeof reading.reference !== 'string' || !/^src:[0-9a-f]{64}$/.test(reading.reference)) {
+      throw new NotReady('未取得本次预订和绑定文档的执行器规则身份核对结果，未开编译');
+    }
+    if (!reading.matched) throw new NotReady('执行器报告的规则身份与本次预订绑定的文档不一致，未开编译', SYSEXITS.EX_DATAERR);
+  }
+  const build = options.build ?? buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }

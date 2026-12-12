@@ -12,7 +12,7 @@ import { definition } from '../../hub/dispatch/testing/definition.ts';
 import { startEndpoint } from '../../hub/dispatch/testing/server.ts';
 import { CONTRACT_DOC as BASE_CONTRACT, PROFILE_DOC as BASE_PROFILE, MANIFEST_DOC as BASE_MANIFEST, goodData } from '../../packs/workflow/case-compile/functions/test-support.ts';
 import { templateDocument } from '../../packs/workflow/case-compile/testing/template.ts';
-import { runtimeDigest, stripAdditions, contractCanonical } from '../../packs/workflow/case-compile/functions/runtime-contract.ts';
+import { runtimeDigest, stripAdditions, contractCanonical, interfaceDigest } from '../../packs/workflow/case-compile/functions/runtime-contract.ts';
 import {compileGrammar, commandIdentity} from '../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/grammar.ts';
 import { entry } from '../../packs/workflow/case-compile/testing/runtime.ts';
 import { satisfiedRecipe } from '../../packs/workflow/case-compile/tools/generate-workbook.ts';
@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stage } from '../../packs/workflow/case-compile/pack-files.ts';
 import { CallFailure } from '../../packs/workflow/case-compile/functions/text.ts';
-import { hubTools, openCompile } from '../../packs/workflow/case-compile/tools/open-compile.ts';
+import { hubInputsReader, hubTools, NotReady, openCompile } from '../../packs/workflow/case-compile/tools/open-compile.ts';
 import { stageRecompose } from '../../packs/workflow/case-compile/testing/stage-recompose.ts';
 import { attachRecompositionFields } from '../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
 import { recordFor } from '../../packs/workflow/case-compile/recompose/tools/submit-records.ts';
@@ -64,6 +64,7 @@ let opened: TestHub | undefined;
 let executor: string;
 const itemIds = new Map<string, string>();
 let lose = false; let mismatch = false; let aliasEcho = false; let submissions = 0; let releases = 0;
+let reportedIdentity: string | undefined;
 let latest: { request:string; key: string; digest: string; ids: string[]; submitted: string; payload: Buffer };
 const dispatch = () => { assert.ok(bed.hub.hub.dispatch); return bed.hub.hub.dispatch; };
 const startInputs = () => ({ subject: { reference: subject }, contract: { external: 'doc:doc:runner-contract' }, profile: { external: 'doc:doc:runtime-profile' }, inventory: { external: 'doc:doc:bed-topology' } });
@@ -126,7 +127,7 @@ async function plan(booked: string, index = 0, repair = false) {
   const payload = await readFile(output); assert.equal(receipt.sha256, sha256Hex(payload));
   return { input, run, recipe, sent, payload };
 }
-async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = false, beforeSubmit: () => void = () => {}) {
+async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = false, beforeSubmit: () => void | Promise<void> = () => {}) {
   const payload = Buffer.from(p.payload);
   if (changed) { const at = payload.indexOf('pool-a'); assert.ok(at >= 0); payload[at + 5] = 'b'.charCodeAt(0); assert.equal(payload.filter((v, i) => v !== p.payload[i]).length, 1); }
   if (changed) {
@@ -137,7 +138,7 @@ async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = 
   const ref = await client.upload(payload, 'synthetic.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   const input = { ...p.input, predecessor: p.run, parameters: { autoid: ids[index], plan_run: p.run }, inputs: { ...startInputs(), workbook: { reference: ref } } };
   const second = await start(input);
-  beforeSubmit();
+  await beforeSubmit();
   const sent = submission(second.run!.run, index);
   const result = (await client.call('submit_result', sent)).out;
   return { run: second.run!.run, result, ref, sent };
@@ -189,10 +190,11 @@ before(async () => {
   client = await connect(bed.hub, bed.reviewer.token);
   for (const [id, value] of [['runner-contract', CONTRACT_DOC], ['runtime-profile', PROFILE_DOC], ['bed-topology', MANIFEST_DOC]] as const) await bed.hub.hub.docs.put(bed.hub.admin.principal, id, bytes(value), { fileName: `${id}.json` });
   subject = await client.upload(original, 'synthetic-cases.json');
-  endpoint = await startEndpoint([...definition('x').allowed_tools,'inspect_seat'], async (name, args, response) => {
+  endpoint = await startEndpoint([...definition('x').allowed_tools,'inspect_seat','inspect_rules'], async (name, args, response) => {
     if (name === 'open_slot' || name === 'touch_slot') return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 };
     if (name === 'close_slot') { releases++; return { ok: true }; }
-    if (name === 'inspect_slot') return { build: bed.site.RELEASED, seats: mismatch ? 1 : PROFILE_DOC.device_count, reachable: true };
+    if (name === 'inspect_slot') return { build: bed.site.RELEASED, seats: mismatch ? 1 : PROFILE_DOC.device_count, reachable: true, interface_sha256: reportedIdentity };
+    if (name === 'inspect_rules') return { ready: true, runtime: { pin: reportedIdentity } };
     if(name==='inspect_seat'){const device=MANIFEST_DOC.beds[0].devices[Number(args.seat)];assert.ok(device);return {output:args.command==='inspect version'?`version: ${aliasEcho ? bed.site.ALIAS : bed.site.RELEASED}`:device.interfaces.map(address=>`address: ${address}`).join('\n')};}
     if (name === 'send_blob') {
       submissions++; const payload = Buffer.from(String(args.blob), 'base64');
@@ -225,6 +227,101 @@ after(async () => { await client?.close(); await endpoint?.close(); await opened
 beforeEach(async () => { aliasEcho = false; if (!skip && bed) { const keys = (await bed.hub.leases.view('bed/')).entries.map(e => e.key); if (keys.length) await bed.hub.leases.forceRelease({ keys, by: bed.hub.admin.principal.id, reason: '合成测试失败后的隔离清理' }); } });
 
 describe('scenario 28: published documents to real Hub workbook dispatch and release', { skip }, () => {
+  test('a primary precheck compares the reported interface with the registered input document, independent of the build digest', async t => {
+    const admin = bed.hub.admin.principal, registry = dispatch().registry;
+    const original = await registry.readSource(executor);
+    assert.ok(original);
+    const digest = interfaceDigest(stripAdditions(CONTRACT_DOC)!);
+    assert.notEqual(digest, CONTRACT_DOC.original.contract_sha256);
+    const contract = { ...CONTRACT_DOC, original: { ...CONTRACT_DOC.original, interface_sha256: digest } };
+    contract.contract_sha256 = runtimeDigest(contract);
+    await bed.hub.hub.docs.put(admin, 'demo-rules', bytes(contract), { fileName: 'demo-rules.json' });
+    await registry.update(admin, executor, {
+      ...original.source, input_documents: { ...original.source.input_documents, contract: 'demo-rules' },
+      precheck_context: { ...original.source.precheck_context, document_identity: { slot: 'contract', expected: '/original/interface_sha256', observed: '/interface_sha256' } },
+    });
+    t.after(async () => { reportedIdentity = undefined; await registry.update(admin, executor, original.source); });
+    const held = await booking(), read = hubInputsReader(bed.hub.url, bed.reviewer.token);
+    const check = async () => (await read(held, 'case-compile'))?.document_identity as { matched: boolean | null; reference: string };
+    reportedIdentity = CONTRACT_DOC.original.contract_sha256;
+    assert.equal((await check()).matched, false);
+    reportedIdentity = digest;
+    const checked = await check();
+    assert.equal(checked.matched, true);
+    assert.match(checked.reference, /^src:[0-9a-f]{64}$/);
+    await release(held);
+  });
+
+  test('a booking reads the declared rule identity before a compile and again before dispatch under the same booking', async t => {
+    const admin = bed.hub.admin.principal, registry = dispatch().registry;
+    const original = await registry.readSource(executor);
+    assert.ok(original && endpoint);
+    const calls = endpoint.calls;
+    const reads = () => calls.filter(c => c.method === 'tools/call' && c.params.name === 'inspect_rules');
+    const rule = { slot: 'contract', expected: '/original/contract_sha256', observed: '/runtime/pin', read_index: 1 };
+    const precheck = { tool: 'inspect_rules', arguments: { ticket: { $value: 'lease_id' } }, conditions: [{ pointer: '/ready', equals: true }] };
+    await registry.update(admin, executor, {
+      ...original.source, allowed_tools: [...original.source.allowed_tools, precheck.tool], precheck_reads: [precheck],
+      precheck_context: { ...original.source.precheck_context, document_identity: rule },
+    });
+    t.after(async () => { reportedIdentity = undefined; await registry.update(admin, executor, original.source); });
+    const held = await booking();
+    const declared = await client.call('list_task_packs', { booking: { run: held, workflow: 'case-compile' } });
+    const documents = declared.out.booking_documents![0]!;
+    assert.deepEqual(documents.document_identity, { slot: 'contract' });
+    const origin = new URL(bed.hub.url).origin;
+    const read = hubInputsReader(origin, bed.reviewer.token);
+    const other = await bed.hub.createUser('合成规则读取者');
+    await bed.hub.assignPack(other.principal, 'case-compile');
+    assert.equal(await hubInputsReader(origin, other.token)(held, 'case-compile'), null);
+    assert.equal(await read(held, 'unassigned-workflow'), null);
+    assert.equal(reads().length, 0, 'listing, a different member and an unavailable workflow made no precheck call');
+
+    const call = hubTools(origin, bed.reviewer.token);
+    let opened = 0;
+    const options = { subject, product: bed.product.names[0], build: bed.site.RELEASED, booking: held, inputsNow: read };
+    const begin = () => openCompile(async (name, args) => {
+      if (name === 'start_run') opened++;
+      return call(name, args);
+    }, options, staged);
+    const incomplete = (await read(held, 'case-compile'))?.document_identity as { matched: boolean | null } | undefined;
+    assert.equal(incomplete?.matched, null);
+    await assert.rejects(begin(), NotReady);
+    reportedIdentity = 'e'.repeat(64);
+    await assert.rejects(begin(), NotReady);
+    assert.equal(opened, 0, 'neither a missing reading nor a mismatch started the recomposition or plan');
+
+    reportedIdentity = CONTRACT_DOC.original.contract_sha256;
+    const ready = await begin();
+    assert.equal(ready.documents.contract, documents.inputs.contract);
+    assert.equal(opened, 2);
+    assert.deepEqual(reads().map(c => c.params.arguments), Array(4).fill({ ticket: 'synthetic-ticket' }), 'the gateway did not receive the expected value');
+    const before = submissions;
+    const good = await settled(await verify(await plan(held, 1), 1));
+    assert.equal(good.outcome, 'effective');
+    assert.equal(submissions, before + 1);
+    const p = await plan(held);
+    // The document moves together with the gateway after the run was sealed. They agree now, but this workbook belongs to the previous revision.
+    t.after(async () => { await bed.hub.hub.docs.put(admin, 'runner-contract', bytes(CONTRACT_DOC), { fileName: 'runner-contract.json' }); });
+    const verification = await verify(p, 0, false, async () => {
+      const replacement = { ...stripAdditions(CONTRACT_DOC)!, revision: 2, contract_sha256: '' };
+      replacement.contract_sha256 = runtimeDigest(replacement);
+      reportedIdentity = replacement.contract_sha256;
+      const newer = { ...CONTRACT_DOC, revision: 2, original: { contract_sha256: reportedIdentity, sha256: sha256Hex(contractCanonical(replacement)) } };
+      newer.contract_sha256 = runtimeDigest(newer);
+      await bed.hub.hub.docs.put(admin, 'runner-contract', bytes(newer), { fileName: 'runner-contract.json' });
+    });
+    const job = await settled(verification);
+    assert.equal(job.outcome, 'not_dispatched');
+    assert.equal(submissions, before + 1, 'the gateway changed its pin after the compile started');
+    const proof = (await dispatch().journal.events(job.job)).find(event => event.body.detail.document_identity);
+    assert.ok(proof && proof.body.inputs.includes('src:' + documents.inputs.contract!.split('@')[1]));
+    assert.equal((proof.body.detail.document_identity as { matched: boolean }).matched, false);
+    assert.ok(proof.body.inputs.includes((proof.body.detail.document_identity as { reference: string }).reference));
+    await release(held);
+    assert.equal(await read(held, 'case-compile'), null);
+    assert.equal(reads().length, 6);
+  });
   test('booking lookup skips an unreadable registration, records its reason privately and refuses when none can be resolved', async t => {
     const admin = bed.hub.admin.principal, registry = dispatch().registry;
     const held = await booking(), args = {booking:{run:held,workflow:'case-compile'}};
