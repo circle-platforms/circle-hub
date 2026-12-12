@@ -17,7 +17,7 @@ import {probes} from './probes.ts';
 let cluster:Promise<TemporaryPostgres>|undefined;
 after(async()=>{if(cluster)await cluster.then(pg=>pg.stop()).catch(()=>{});});
 
-export async function setup(options: { mode?: string; alter?: (name: string, value: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>; onSubmit?: () => Promise<void>; timeout?: number; ttl?: number; extraTools?: string[]; serverVersion?:()=>string; delay?: Record<string,number>; lockedBuild?: string; items?: string[] } = {}) {
+export async function setup(options: { payload?: Uint8Array; mode?: string; alter?: (name: string, value: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>; onSubmit?: () => Promise<void>; timeout?: number; ttl?: number; extraTools?: string[]; serverVersion?:()=>string; delay?: Record<string,number>; lockedBuild?: string; items?: string[] } = {}) {
   const items = options.items ?? ['synthetic-case'];
   const runItems = items.length === 1 ? ['synthetic-item'] : items.map((_, k) => `synthetic-item-${k + 1}`);
   const clock = { ms: Date.parse('2026-10-23T00:00:00.000Z') };
@@ -30,7 +30,7 @@ export async function setup(options: { mode?: string; alter?: (name: string, val
   const admin = (await kit.principals.bootstrapAdmin('合成管理员')).user;
   const owner = await kit.principals.createUser(admin, '合成运行者');
   const run = newId('run'); const plan = newId('run');
-  const payload = await kit.artifacts.ingest({ bytes: new TextEncoder().encode('synthetic verified bytes'), mediaType: 'application/octet-stream', origin: { upload: { session: 'synthetic' } }, author: { user: owner.id }, provenanceType: 'declared', visibility: { readers: [owner.id], admins: true, packs: [], shareable: false } });
+  const payload = await kit.artifacts.ingest({ bytes: options.payload ?? new TextEncoder().encode('synthetic verified bytes'), mediaType: 'application/octet-stream', origin: { upload: { session: 'synthetic' } }, author: { user: owner.id }, provenanceType: 'declared', visibility: { readers: [owner.id], admins: true, packs: [], shareable: false } });
   const manifest = await kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-bed', resources: definition('x').resources,devices:[1,2].map(n=>({interfaces:[{address:`192.0.2.${n}/24`}]})) }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: owner.id }, provenanceType: 'declared', visibility: { readers: [owner.id], admins: true, packs: [], shareable: false } });
   let failedSubmit=false;let failedRead = false; let stateReads = 0; let sawIntentAtSubmit = false;
   const calls: string[] = [];
