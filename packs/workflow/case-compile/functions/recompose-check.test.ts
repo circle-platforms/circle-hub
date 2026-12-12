@@ -55,7 +55,24 @@ test('conflict between two signed sources fails completion without choosing a si
   assert.ok(outcomes(f).some(o => o.verdict === 'fail' && o.data?.status === 'fail'));
 });
 
+test('a second copy of one action cannot stand in for another original action', () => {
+  const f = fixture(), { traceability, preconditions, test_inputs } = f.record;
+  const text = '限定合成区域';
+  const atom = { ...f.entry.atoms[0]!, id: 'a3', text, content: text, selector: 'n/area', node_id: 'area', reference: f.subject.fields.source_ref + '/kityminder@1/n/area', end: text.length };
+  f.subject.fields.atoms.push(atom);
+  traceability.source_atoms.push({ id: atom.id, kind: atom.kind, text: atom.text, quote_ref: atom.reference, span: [0, atom.end] });
+  traceability.coverage.author_atoms.push(atom.id);
+  traceability.coverage.mapped[atom.id] = ['e1'];
+  preconditions.push({ ...preconditions[0], id: 'pre-a3', atom_id: atom.id, adjudicated_by: null, source_refs: [atom.reference] });
+  test_inputs.actions.unshift({ atom_id: atom.id, text: atom.text, quote_ref: atom.reference, parameter_bindings: [] });
+  assert.deepEqual(outcomes(f).map(o => o.verdict), ['pass']);
+  test_inputs.actions[0] = structuredClone(test_inputs.actions[1]);
+  syncReview(f);
+  assert.ok(outcomes(f).some(o => o.code === 'recompose.quote_not_verbatim'));
+});
+
 for (const [name, mutate, code] of [
+  ['atom kind', (f: any) => { atom0(f).kind = 'intent'; syncReview(f); }, 'quote_not_verbatim'],
   ['quote', (f: any) => f.record.expected_results.statement.text = '非原文', 'quote_not_verbatim'],
   ['missing', (f: any) => { f.record.expected_results.method.kind = 'missing'; f.record.open_issues = []; }, 'missing_without_exit'],
   ['candidate', (f: any) => f.record.traceability.candidates = [{ ref: 'src:' + '0'.repeat(64), found_by: 'search', signing_authority: true }], 'candidate_signed'],
