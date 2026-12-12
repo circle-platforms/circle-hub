@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-13 (unreleased) `command-tools` 1.1.10 accepts up to eight mixed or repeated `--param` and `--heads` queries. Single lookups keep their original format. Multiple lookups return ordered summaries or a JSON array with omissions marked. Verification remains separate. `case-compile` 3.31.7, `recompose` 1.4.2, `recompose-authority` and `recompose-adjudication` 1.1.30 retain support for earlier records.
+
 - 2026-12-13 (unreleased) `case-compile` 3.31.6 adds optional workflow arguments `width` and `retry_delay_seconds`. New pipelines use 1 to 20 concurrent cases, defaulting to 6. Resumed pipelines keep the stored limit. Passing the option explicitly also limits failure analysis. Recomposition, writing and auditing can wait 0 to 300 seconds before a fallback model retry. The default is 0.
 
 - 2026-12-13 (unreleased) `case-compile` 3.31.5 checks literal quotations first. A rejected string can carry an encoded line selection. The selected bytes must be verified and contain evidence of the indexed refusal or review marker for the same case. Otherwise the analyst must select again.

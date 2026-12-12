@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.31.6",
+  "version": "3.31.7",
   "kind": "workflow",
   "dependencies": [
     {
@@ -40,12 +40,12 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.9",
+      "version": "1.1.10",
       "module": "command-check"
     },
     {
       "pack": "command-tools",
-      "version": "1.1.9",
+      "version": "1.1.10",
       "module": "plan-lowering"
     },
     {
@@ -649,8 +649,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "18022d35325fcaa345f4357e9b9140fb4d505fba035d5fca794b359e5ebb52ff",
-      "size": 5377
+      "sha256": "24bf8b1ea18352fbb69682f548380a07f4c22bb3d33a30c6e8f8490e41a08245",
+      "size": 5394
     },
     {
       "path": "functions/recomposition.ts",
@@ -749,8 +749,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "bf255ee26634305918494b268e80c8bd822d4700ecafc863fbdd23649c18e8f4",
-      "size": 41831
+      "sha256": "9158845deda78417e2cd5c896517785f58832cb599e2b2cc71b465f90ed9bc6f",
+      "size": 41828
     },
     {
       "path": "functions/subject.ts",
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "f8652fa0b7f637f8311b1cb4a6497f2264e75afe84ce11c46013157b080991f8",
+      "sha256": "c7fad65f3ecf946ba72e28b0ab6efc7722ec461b5944343f70c5f56a6babd0cd",
       "size": 196519
     },
     {
@@ -924,7 +924,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "b59240ead9e2c164490255bb27b911235e758d3527729e99b5962d8be0f15c3b",
+      "sha256": "62e06637d6f39ccb28926f675bd12cbc7cd0b639fcc0a48b7674c802bbb92de2",
       "size": 196523
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "df3b89c35a0bce1aeddf3135b79f47423ea626cf95481f26015f9ce889115388",
+      "sha256": "7c4214c63e3df4a2f7329b9657b1c6cd60cbada69b630288180c53e6ec85fb49",
       "size": 196472
     },
     {
@@ -1059,7 +1059,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "7adba1d89e16d123f3e8b47ddd78e3853badb61f742fa307c4d978ca2aabf904",
+      "sha256": "4d2868fdfe815e0fff053eba1445f8e024d833a65c79e445b65530e963aaacb8",
       "size": 196476
     },
     {
@@ -1159,7 +1159,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "ce2a7a1b21210c12fa08b4d1a8318b4cae00171ff87ce17267c437899b21dad3",
+      "sha256": "c76de054126ce7b224bb99fbf5fd50a7107bfc91e8587fc3fb194ebfd52ec997",
       "size": 553
     },
     {

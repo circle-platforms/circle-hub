@@ -323,5 +323,5 @@ test('oversized results leave intact entries in the correct positions and the re
       assert.ok(batch.text.includes('[1/2 --param]') && batch.text.includes('[2/2 --heads]') && batch.text.includes('orbit link on'));
     }
   }
-  assert.throws(() => lookupBatch(source, Array(LOOKUP_BOUNDS.signatures + 1).fill(small)));
+  assert.throws(() => lookupBatch(source, Array(LOOKUP_BOUNDS.queries + 1).fill(small)));
 });

@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Read one frozen command catalog for up to eight parameter or prefix queries, with ordered results and explicit omissions.
+
 - Allow workflow callers to set case concurrency and wait before retrying incomplete agent calls with an alternate model.
 
 - Verify a line selection returned as text against the original file and recorded device refusal before asking an analyst to repeat the work.

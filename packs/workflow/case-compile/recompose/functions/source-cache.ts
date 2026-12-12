@@ -36,6 +36,8 @@ async function readRegular(path: string, limit: number): Promise<Buffer | null> 
   } finally { await handle.close(); }
 }
 
+export { readRegular as readOwnedRegularFile };
+
 export async function writeOwnedRegularFile(file: string, bytes: string | Uint8Array): Promise<boolean> {
   const info = await lstat(file).catch(() => null);
   if (info) {

@@ -24,6 +24,7 @@ export const LOOKUP_BOUNDS = {
   permutations: 8,
   syntaxChars: 400,
   signatures: 8,
+  queries: 8,
 } as const;
 
 export interface LookupRun { run: string; root: string; version?: string; product?: string; command_policy?: unknown; value_domains?: unknown }
@@ -823,7 +824,7 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
 /** Reserve space for a visible result or refusal for every argument. Never split a reference or a JSON record. */
 export function lookupBatch(source: LookupSource, requests: readonly LookupRequest[], json = false): { text: string; failed: boolean } {
   const count = requests.length, limit = LOOKUP_BOUNDS.windowChars;
-  if (!count || count > LOOKUP_BOUNDS.signatures) throw new CallFailure('invalid_parameters', `收到 ${count} 项查询，每批允许 1 到 ${LOOKUP_BOUNDS.signatures} 项`, '同一行使用 --param 或 --heads');
+  if (!count || count > LOOKUP_BOUNDS.queries) throw new CallFailure('invalid_parameters', `收到 ${count} 项查询，每批允许 1 到 ${LOOKUP_BOUNDS.queries} 项`, '同一行使用 --param 或 --heads');
   if (count === 1) {
     const one = lookupCommandQa(source, requests[0]!);
     return { text: json ? JSON.stringify(one, null, 2) + '\n' : one.text, failed: false };
