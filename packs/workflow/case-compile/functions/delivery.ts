@@ -54,7 +54,7 @@ export function unsentOf(run: string, jobs: readonly ExportedJob[]): Unsent {
   return { run, job: last.job, plan_run: last.plan_run, sha256: last.sha256, items: [...last.items], missing_facts: structuredClone(last.missing_facts ?? []), ...(last.member_missing_facts !== undefined ? { member_missing_facts: structuredClone(last.member_missing_facts) } : {}), ...(last.next_action ? { next_action: last.next_action } : {}) };
 }
 const reportFacts = (u: Unsent) => u.member_missing_facts ?? u.missing_facts;
-export interface Dispatch { run: string; job: string; plan_run: string; sha256: string; items: string[]; rows: JobRow[] }
+export interface Dispatch { batch?: number; historyOnly?: true; run: string; job: string; plan_run: string; sha256: string; items: string[]; rows: JobRow[] }
 export interface Original { title: string; lines: Array<{ text: string; expected: string[] }> }
 
 const SHA = /^[0-9a-f]{64}$/;
@@ -136,11 +136,18 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '原始用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的上机验证记录');
   if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次上机验证', '请提供同一文档范围内、互不重复的上机验证记录');
   for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `上机验证包含不在这份原始用例清单里的原始用例 ${item}`, '请提供同一文档范围内、互不重复的上机验证记录');
-  const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.verdict === 'pass');
+  const passedWhole = (d: Dispatch) => !d.historyOnly && d.rows.length > 0 && d.rows.every((r) => r.verdict === 'pass');
   const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.verdict === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
   let passRuns: Dispatch[] | undefined;
-  if (options?.combineDisjointPasses) {
+  if (at >= 0 && dispatches[at].batch !== undefined) {
+    // Only whole verified workbooks from one plan. A later pass of the same batch replaces its earlier copy.
+    const latest = new Map<number, Dispatch>();
+    for (const [k, d] of dispatches.entries()) {
+      if (d.plan_run === dispatches[at].plan_run && d.batch !== undefined && passedWhole(d) && holds(k)) latest.set(d.batch, d);
+    }
+    if (latest.size > 1) passRuns = dispatches.filter(d => d.batch !== undefined && latest.get(d.batch) === d);
+  } else if (options?.combineDisjointPasses) {
     const contributingIndices: number[] = [];
     let allPopulationPassed = true;
     for (const autoid of population) {
@@ -160,7 +167,7 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
     if (allPopulationPassed && distinctIndices.length > 1) passRuns = distinctIndices.map((idx) => dispatches[idx]!);
   }
   const pass = passRuns ? passRuns.at(-1)! : (at < 0 ? null : dispatches[at]);
-  const accepted = new Set(passRuns ? population : (pass?.items ?? []));
+  const accepted = new Set(passRuns ? passRuns.flatMap(d => d.items) : (pass?.items ?? []));
   const cases: CaseOutcome[] = population.map((autoid) => {
     const skipped: NonNullable<CaseOutcome['not_executed']> = [];
     const history = dispatches.flatMap((d, k) => d.rows.filter((r) => r.item === autoid).flatMap((r) => {
@@ -415,6 +422,16 @@ export function repeatsLine(name: string, repeats: Repeats): string {
   const when = repeats.startedAt === null ? 'Hub 没有记下那次上机验证的开始时间' : `最近一次上机验证开始于 ${localMinute(new Date(repeats.startedAt))}`;
   return `这次没有再上机验证：${name} 沿用 ${repeats.delivery} 的上机验证结果，${when}。`;
 }
+/** One file per verified dispatch. An unnumbered supplement produces a new, unverified workbook. */
+export function verifiedVolumes({ pass, passRuns }: Assembly) {
+  if (!pass || (passRuns && pass.batch === undefined)) return [];
+  return (passRuns ?? [pass]).map(d => ({
+    file: d.run === pass.run ? 'case.xlsx' : `case-${d.batch}.xlsx`,
+    run: d.run, job: d.job, plan_run: d.plan_run, sha256: d.sha256, items: d.items,
+    ...(d.batch === undefined ? {} : { batch: d.batch }),
+  }));
+}
+
 export interface ReportInput {
   name: string; generatedAt: string; build: string | null;
   judge?: JudgeMode;
@@ -535,14 +552,17 @@ export function resultLine(input: ReportInput): string {
     : `原始脑图共 ${cases} 条用例：${counts}。`;
 }
 function head(input: ReportInput): string[] {
-  const { pass, passRuns, unsuccessful } = input.assembly;
-  const passCount = passRuns ? new Set(passRuns.flatMap((d) => d.items)).size : (pass?.items.length ?? 0);
+  const { pass, unsuccessful } = input.assembly;
+  const volumes = verifiedVolumes(input.assembly);
+  const passed = !pass || !input.files.pass ? ['没有上机验证通过的自动化用例 Excel。']
+    : volumes.length ? volumes.map(v => `自动化用例 Excel ${v.file}：${v.items.length} 条原始用例，这份 Excel 已上机验证，全部通过。`)
+    : [`自动化用例 Excel case.xlsx 汇总了 ${input.assembly.totals.accepted} 条分别上机验证通过的用例，合并后的文件没有上机验证。`];
   const lines = [
     resultLine(input),
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    pass && input.files.pass ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。` : '没有上机验证通过的自动化用例 Excel。',
+    ...passed,
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
