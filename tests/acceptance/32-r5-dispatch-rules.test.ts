@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DispatchService } from '../../hub/dispatch/service.ts';
+import { setupJournal } from '../../hub/dispatch/testing/journal.ts';
 import { setup } from '../../hub/dispatch/testing/context.ts';
 
 test('a lost submit receipt stays frozen until an administrator reconciles the original request', async (t) => {
@@ -71,4 +72,63 @@ test('restarting the dispatch service keeps the stored result and continues a la
   const report = JSON.parse(Buffer.from(source.bytes).toString()) as { rows: Array<{ verdict: string }> };
   assert.equal(report.rows[0]?.verdict, 'pass');
   assert.equal(c.calls.filter((name) => name === 'send_blob').length, 1);
+});
+
+test('an uncertified precheck rejection waits for matching request journal evidence and never resubmits', async t => {
+  const c = await setupJournal({ rejected: true, deadlinePrecheck: true, uncertified: true });
+  t.after(() => c.close());
+  const initial = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(initial.outcome, 'unknown');
+  assert.ok(initial.frozen);
+  const observed = await c.service.resume(c.admin, initial.job);
+  assert.equal(observed.outcome, 'unknown');
+  assert.ok(observed.frozen);
+  const history = await c.service.journal.events(initial.job);
+  const receipt = history.find(e => e.body.detail.phase === 'submit.response')!;
+  assert.equal(receipt.body.detail.http_status, 200);
+  assert.equal(receipt.body.detail.complete, true);
+  const proof = { version: '1', evidence: ['src:' + c.proof.body.sha256] };
+  await assert.rejects(c.registry.update(c.owner, c.executor.id, { ...c.registered.definition, premises: { request_journal: proof } }));
+  await c.registry.update(c.admin, c.executor.id, { ...c.registered.definition, premises: { result_ownership: proof } });
+  assert.equal((await c.service.resume(c.admin, initial.job)).outcome, 'unknown');
+  await c.registry.update(c.admin, c.executor.id, { ...c.registered.definition, premises: { request_journal: proof } });
+  const confirmed = await c.service.resume(c.admin, initial.job);
+  assert.equal(confirmed.outcome, 'target_rejected');
+  assert.equal(confirmed.rejection_stage, 'precheck');
+  assert.equal(confirmed.frozen, false);
+  assert.equal(confirmed.request_id, initial.request_id);
+  assert.equal(confirmed.requests?.length, 0);
+  const resolved = await c.service.journal.events(initial.job);
+  assert.deepEqual(resolved.slice(0, history.length).map(e => e.digest), history.map(e => e.digest));
+  const certified = resolved.filter(e => e.body.detail.premise === 'request_journal' && e.body.detail.certified === true);
+  assert.deepEqual(certified.map(e => e.body.detail.delivery_session), [false, true]);
+  assert.ok(certified.every(e => e.body.inputs.includes(proof.evidence[0])));
+  assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
+});
+
+test('a certified direct rejection can omit the payload fields but cannot contradict them', async () => {
+  for (const refusalFields of [undefined, { digest: 'a'.repeat(64) }, { ids: ['other-case'] }]) {
+    const c = await setupJournal({ rejected: true, deadlinePrecheck: true, refusalFields });
+    try {
+      const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+      assert.equal(state.outcome, refusalFields ? 'unknown' : 'target_rejected');
+      assert.equal(state.frozen, !!refusalFields);
+      assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
+    } finally { await c.close(); }
+  }
+});
+
+test('a rejection cannot unfreeze a request after its protocol support is withdrawn during submission', async t => {
+  const c = await setupJournal({ rejected: true, onSubmit: async () => {
+    const d = c.registered.definition;
+    await c.registry.update(c.admin, c.executor.id, { ...d, reconciliation: { ...d.reconciliation, protocol_versions: [] } });
+  } });
+  t.after(() => c.close());
+  const first = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(first.outcome, 'unknown');
+  assert.ok(first.frozen);
+  const read = await c.service.resume(c.admin, first.job);
+  assert.equal(read.outcome, 'unknown');
+  assert.ok(read.frozen);
+  assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
 });

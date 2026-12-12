@@ -715,7 +715,10 @@ export class DispatchService {
       } finally { process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP',ignore); }
       const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
       const remoteId = at(answer.value, d.receipt.id);
-      if (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id) {
+      // A direct refusal need not echo the payload. A contradictory echo cannot discharge this intent.
+      const digest = at(answer.value, d.receipt.sha256), items = at(answer.value, d.receipt.items);
+      const contradiction = !accepted && ((digest !== undefined && digest !== input.sha256) || (items !== undefined && !same(items, dispatchItems)));
+      if (contradiction || (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id)) {
         await this.unknown(binding, '回执请求身份与意图不符；须按原请求记录核对，不能重交', [answer.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
       }
       if(requestSnapshot.request_identity && !sameRequestIdentity(requestSnapshot.request_identity,requestIdentity(answer.value,d.receipt.identity,d.reconciliation?.time_scale_ms))) {
@@ -728,8 +731,8 @@ export class DispatchService {
       if ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || (typeof remoteId === 'number' && !Number.isSafeInteger(remoteId)) || !String(remoteId) || String(remoteId).length > 512 || String(remoteId).includes('[已隐藏]')) {
         await this.unknown(binding, '已受理但缺少可用的远端作业身份；请管理员从审计找出编号', [answer.source]); return await this.status(by, binding.job);
       }
-      if (at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), dispatchItems)) {
-        await this.unknown(binding, '已受理但回执内容不符；请管理员核对原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: at(answer.value, d.receipt.sha256) !== input.sha256, items: !same(at(answer.value, d.receipt.items), dispatchItems) } });
+      if (digest !== input.sha256 || !same(items, dispatchItems)) {
+        await this.unknown(binding, '已受理但回执内容不符；请管理员核对原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: digest !== input.sha256, items: !same(items, dispatchItems) } });
         return await this.status(by, binding.job);
       }
       await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued' }, [answer.source]);
@@ -1048,7 +1051,8 @@ export class DispatchService {
     if (!current || current.definition.target !== d.target || current.definition.endpoint !== d.endpoint || current.definition.ca !== d.ca) return reject('本次认证绑定的目标或连接声明已经改变','联系管理员核对当前目标声明与认证，再只读核对原作业；不要重新发送');
     const proof = current.definition.premises[premise];
     const version=delivery?delivery.version:client.serverVersion;
-    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || delivery && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员核对本次目标版本及前提认证，再只读核对原作业；不要重新发送');
+    const requiresProtocol = delivery !== undefined || (premise === 'request_journal' && d.reconciliation !== undefined);
+    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || requiresProtocol && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员核对本次目标版本及前提认证，再只读核对原作业；不要重新发送');
     const by = await this.options.records.principals.get(binding.acting_by ?? binding.initiated_by);
     if (!by || by.disabled) return reject('本次认证证据缺少有效的读取主体','联系管理员恢复合法的证据读取主体后只读核对原作业；不要重新发送');
     for (const ref of proof.evidence) {
