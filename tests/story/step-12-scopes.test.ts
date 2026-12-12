@@ -102,6 +102,10 @@ test('S12 两份独立范围的第一份先交付，第二份提交后断开，�
   assert.deepEqual(await bed.held(), []);
   const position = () => bed.inFolder(folder, 'pipeline.ts', ['position', '--state', 'pipeline.json', '--open', 'open-compile.json']);
   assert.deepEqual(JSON.parse((await position()).stdout).schedule.summary.totals, done.totals);
+  const inspect = (as: typeof bed.member) => bed.inFolder(folder, 'pipeline.ts', ['inputs','--state','pipeline.json','--open','open-compile.json','--hub','%HUB_URL%'], as);
+  const owner = await inspect(bed.member);
+  assert.equal(owner.code, 0, owner.stderr);
+  assert.notEqual((await inspect(bed.other)).code, 0);
   const file = join(folder, index.scopes[0].delivery!, 'case.xlsx');
   await writeFile(file, 'tampered');
   assert.notEqual((await position()).code, 0, 'a changed delivered workbook no longer proves a pass');

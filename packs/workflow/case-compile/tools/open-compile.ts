@@ -567,7 +567,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
         const cases = slice.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean);
         return { batch: idx + 1, total: totalBatches, count, cases };
       });
-  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches };
+  return { booking, product: str(frozen.product) ?? product, build: str(frozen.build) ?? build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches };
 }
 
 export function scopeFrom(path: string | undefined): OpenOptions['scope'] {
