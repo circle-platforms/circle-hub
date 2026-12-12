@@ -5,7 +5,7 @@
     { "name": "run", "required": true, "kind": "string", "multiple": false, "placeholder": "<运行目录>", "type": "path" },
     { "name": "param", "required": false, "kind": "string", "multiple": true, "placeholder": "<命令词，可带参数>", "type": "text" },
     { "name": "heads", "required": false, "kind": "string", "multiple": true, "placeholder": "<命令词前缀>", "type": "text" },
-    { "name": "check", "required": false, "kind": "string", "multiple": false, "placeholder": "<待核验命令>", "type": "text" },
+    { "name": "check", "required": false, "kind": "string", "multiple": true, "placeholder": "<待核验命令>", "type": "text" },
     { "name": "commands-file", "required": false, "kind": "string", "multiple": false, "placeholder": "<命令列表JSON>", "type": "path" },
     { "name": "json", "required": false, "kind": "boolean", "multiple": false, "placeholder": null, "type": "text" }
   ],

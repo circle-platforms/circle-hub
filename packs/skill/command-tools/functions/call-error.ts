@@ -50,7 +50,8 @@ export function parseCliOptions<K extends string>(argv: readonly string[], optio
       flags.add(key); i += 1; continue;
     }
     const val = argv[i + 1];
-    if (val === undefined || val.startsWith('--') || (!options[key].multiple && (!val || Object.hasOwn(values, key)))) throw new CallFailure('invalid_parameters', `选项 --${key} 必须只写一次且紧跟一个值`, `请按 ${usage} 重试`);
+    if (val === undefined || val.startsWith('--')) throw new CallFailure('invalid_parameters', `第 ${i + 1} 个参数 --${key} 后缺少值`, `每个 --${key} 后须紧跟一个不以 -- 开头的值`);
+    if (!options[key].multiple && (!val || Object.hasOwn(values, key))) throw new CallFailure('invalid_parameters', `选项 --${key} 必须只写一次且紧跟一个值`, `请按 ${usage} 重试`);
     if (options[key].multiple) repeated.push({ key, value: val });
     values[key] = val; i += 2;
   }
