@@ -1,3 +1,4 @@
+import { recordSha256 } from './recomposition.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -13,6 +14,7 @@ import {
   findRepeatedDeviceRejection,
   repeatedDeviceCommands,
   rejectionDigest,
+  rejectedAdaptations,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
   MISSING_STEP_TRUNCATION_MSG,
@@ -862,4 +864,22 @@ test('the writer sees every repeated command at its authored block argument, exc
   const recorded = new Map(['widget first', 'widget second', 'widget third', 'widget fourth'].map((line, i) => [rejectionDigest(line), i + 1]));
   const found = repeatedDeviceCommands({ slots: { plan: [{ data: { blocks } }] } }, recorded);
   assert.deepEqual(found.map(v => [v.pointer, v.hit]), [['/blocks/0/call/args/0', 1], ['/blocks/1/call/args/0', 2], ['/blocks/4/call/args/0', 1]]);
+});
+
+test('rejected adaptation positions are confined to the same frozen record and full commands', () => {
+  const record = { status: 'pass', test_case_identifier: { id: 'case-1', source_ref: 'subject' },
+    test_inputs: { actions: [{ text: 'widget bad cmd' }, { adaptation: { commands: [
+      'widget bad cmd', 'widget bad cmd more', 'widget other', 'widget "bad" cmd',
+    ] } }] } };
+  const proof = { run: 'r', source: 'subject', record, record_sha256: recordSha256(record) };
+  const rejected = { command: 'widget bad cmd', normalized_command: 'widget bad cmd', source: 'syntax_rejected' as const, device_reply: 'reply', round: 1, author_step_refs: [] };
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-1', [rejected]), [
+    { pointer: '/record/test_inputs/actions/1/adaptation/commands/0', round: 1 },
+    { pointer: '/record/test_inputs/actions/1/adaptation/commands/3', round: 1 },
+  ]);
+  for (const altered of [null, { ...proof, run: 'other' }, { ...proof, source: 'other' }, { ...proof, record_sha256: '0'.repeat(64) }]) {
+    assert.deepEqual(rejectedAdaptations(altered, 'r', 'case-1', [rejected]), []);
+  }
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-2', [rejected]), []);
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-1', [{ ...rejected, echo_cut: true }]), []);
 });

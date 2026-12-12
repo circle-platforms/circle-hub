@@ -15,7 +15,7 @@ import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd } from './workspace-path.ts';
 import { runCheckPlan } from './check-plan.ts';
@@ -263,7 +263,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const audits = join('cases', c.k, 'audit');
   if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
   c.stage = 'writing'; c.attempts.write += 1; note = noteFor(c, note); delete c.pending; c.audits = 0;
-  note = [note, await siblingReference(state, c)].filter(Boolean).join('；') || undefined;
+  note = [note, await writerReferences(state, c)].filter(Boolean).join('；') || undefined;
   note = [note, await deviceReadReference(state, c, gates).catch(() => undefined)].filter(Boolean).join('；') || undefined;
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.every((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes!).join(',')] : [])] : [];
@@ -301,21 +301,28 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   }
   return deviceReadNote(reads.device, have, coming);
 }
-async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
+async function writerReferences(state: PipelineState, c: CaseState): Promise<string | undefined> {
   const text = (path: string) => readFile(path, 'utf8').catch(() => null);
   const brief = await text(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`));
   if (brief === null) return undefined;
   let record: unknown = null;
   try { record = JSON.parse((await text(join(state.plan_dir, 'records', `${runIndex(c)}.json`))) ?? 'null'); } catch { record = null; }
+  const prior = c.prior?.at(-1);
+  const origins = prior && prior.attribution !== 'target_side' && c.prior_rejections?.length
+    ? rejectedAdaptations(record, state.recompose_run, c.autoid, c.prior_rejections) : [];
+  const conflict = origins.length
+    ? '重组记录 ' + join(state.plan_dir, 'records', runIndex(c) + '.json') + ' 中有 ' + origins.length + ' 处与设备拒收记录匹配：' +
+      origins.slice(0, 10).map(o => o.pointer + '（第 ' + o.round + ' 轮）').join('、') + (origins.length > 10 ? '（仅列前 10 处）' : '')
+    : undefined;
   const needed = neededShapes(brief, record);
-  if (needed.size === 0) return undefined;
+  if (needed.size === 0) return conflict;
   const siblings: SiblingPlan[] = [];
   for (const other of state.cases) {
     if (other === c || other.stage !== 'ready') continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
     try { siblings.push({ path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
-  return siblingNote(chooseSiblings(needed, siblings));
+  return [conflict, siblingNote(chooseSiblings(needed, siblings))].filter(Boolean).join('；') || undefined;
 }
 const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `停下前最后一次没有通过：${c.carry}` : '');
