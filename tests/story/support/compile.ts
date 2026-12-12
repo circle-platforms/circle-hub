@@ -10,7 +10,7 @@
 // synthetic: loopback listeners, addresses of 192.0.2.0/24, invented names, scripted answers. No model is called.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -486,6 +486,8 @@ export interface CompileBed {
   continueAfterRepair(compile: Compile): Promise<{ compile: Compile; verification: Verification }>;
   /** Builds the workbook of the accepted plans, uploads it, opens the verification run and hands the plans in again: the Hub then dispatches. */
   verify(compile: Compile): Promise<Verification>;
+  /** Runs the pack's merge tool for each batch of a whole plan run, then reads each job from the Hub. */
+  verifyBatches(compile: Compile): Promise<Job[]>;
   /** Hands the verification in again (what Circle does to read the progress of a job). */
   progress(verification: Verification, as?: TestUser): Promise<SubmitAnswer>;
   /** The jobs of a run, as the member reads them. */
@@ -576,8 +578,8 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 let opening: Promise<CompileBed> | null = null;
 
 /** The one compile bed of this test file; opened on first use, closed by closeCompileBed. */
-export function openCompileBed(): Promise<CompileBed> {
-  opening ??= buildBed();
+export function openCompileBed(options: { batchSize?: number } = {}): Promise<CompileBed> {
+  opening ??= buildBed(options.batchSize);
   return opening;
 }
 
@@ -587,7 +589,7 @@ export async function closeCompileBed(): Promise<void> {
   if (open !== null) await (await open.catch(() => null))?.close();
 }
 
-async function buildBed(): Promise<CompileBed> {
+async function buildBed(batchSize?: number): Promise<CompileBed> {
   const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
   const product = await twoNameProduct();
   const site = await productSite();
@@ -597,6 +599,18 @@ async function buildBed(): Promise<CompileBed> {
   const xml = Buffer.from(files[treeKey].body).toString('latin1');
   files[treeKey] = { ...files[treeKey], body: Buffer.from(xml.replace('</scope>', () => inverse + '</scope>'), 'latin1') };
   const compilePack = await stage(join(staged, 'case-compile'));
+  if (batchSize !== undefined) {
+    // Publish a smaller dispatch limit in this scratch Hub so a few scripted cases reach the real batch boundary.
+    const manifestFile = join(compilePack, 'pack.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8')) as typeof CASE_COMPILE_PACK;
+    const policyFile = manifest.files.find((row) => row.path === 'policies/dispatch.json')!;
+    const file = join(compilePack, policyFile.path);
+    const policy = bytes({ ...JSON.parse(await readFile(file, 'utf8')), max_items: batchSize });
+    policyFile.sha256 = sha256Hex(policy);
+    policyFile.size = policy.length;
+    await writeFile(file, policy);
+    await writeFile(manifestFile, bytes(manifest));
+  }
   const world = await openWorld({
     repositoryPacks: ['famx', 'build-site', 'test-bed', 'source-read', 'manual-store'],
     packs: [compilePack, await stageRecompose('recompose', join(staged, 'recompose'))],
@@ -869,6 +883,37 @@ async function buildBed(): Promise<CompileBed> {
         const job = submitted.dispatch?.find((note) => note.job !== undefined)?.job;
         verified.push({ run, as: compile.member });
         return { run, started: started.out, submitted, sent, workbook, ...(job === undefined ? {} : { job }) };
+      },
+      async verifyBatches(compile) {
+        const folder = await mkdtemp(join(staged, 'merge-batches-'));
+        const { member: owner, planRun, recomposition } = compile;
+        assert.ok(recomposition);
+        const reply = await requestHttp(hub.port, '/run-export/' + planRun + '/run', { headers: { authorization: 'Bearer ' + owner.token } });
+        assert.equal(reply.status, 200);
+        const { batches } = JSON.parse(reply.body).run.groups[0] as { batches: Array<{ batch: number; cases: string[] }> };
+        const plans = submission(compile, planRun, compile.started);
+        await mkdir(join(folder, 'plans-1'));
+        for (const [index, item] of plans.items.entries()) await writeFile(join(folder, 'plans-1', String(index).padStart(3, '0') + '.json'), bytes(item));
+        await writeFile(join(folder, 'open-compile.json'), bytes({
+          schema: 'open-compile@1', ready: true, subject: compile.subject, product: product.names[0], build: site.RELEASED, booking: compile.booking, booking_acquired: true,
+          plan_run: planRun, recompose_run: recomposition.run, recompose_record: recomposition.runRef, items: plans.items.length, batches,
+        }));
+        const jobs: Job[] = [];
+        for (const { batch } of batches) {
+          const out = batch === 1 ? 'merge-1' : 'merge-1-b' + batch;
+          const args = ['--hub', '%HUB_URL%', '--open', 'open-compile.json', '--plans', 'plans-1', '--model', plans.model, '--out', out, '--batch', String(batch)];
+          for (;;) {
+            const ran = await open.inFolder(folder, 'open-merge.ts', args, owner);
+            assert.equal(ran.code, 0, 'batch ' + batch + ': ' + (ran.stderr + ran.stdout).slice(0, 800));
+            const op = JSON.parse(ran.stdout);
+            if (!op.done) continue;
+            const run: string = op.response.merge_run;
+            verified.push({ run, as: owner });
+            jobs.push(await open.settle({ run }, owner));
+            break;
+          }
+        }
+        return jobs;
       },
       async progress(verification, as = member) {
         return (await (await clientOf(as)).call('submit_result', verification.sent)).out;
