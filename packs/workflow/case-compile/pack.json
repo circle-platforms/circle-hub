@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "613f752ba8168f261b3659dba608d4e66fe8ab4443624008ed3810568143c4dc",
-      "size": 8615
+      "sha256": "4cb8c380b63710b1f50cd1d174f6fd878d6b18bfaf2266a1a3f040d4724638af",
+      "size": 8581
     },
     {
       "path": "agents/compile-writer.md",
@@ -749,8 +749,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "b86f020b61ae5fd1c7d14fcb6be039690045207fc570cd07e8736becfc55a2b8",
-      "size": 41867
+      "sha256": "bf255ee26634305918494b268e80c8bd822d4700ecafc863fbdd23649c18e8f4",
+      "size": 41831
     },
     {
       "path": "functions/subject.ts",
