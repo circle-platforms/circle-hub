@@ -149,7 +149,8 @@ export function buildCaseIdSet(caseRef: string, item?: unknown): Set<string> {
   if (isRecord(item)) {
     if (typeof item.id === 'string' && item.id.trim()) ids.add(item.id.trim());
     if (isRecord(item.fields)) {
-      if (typeof item.fields.autoid === 'string' && item.fields.autoid.trim()) ids.add(item.fields.autoid.trim());
+      const autoid = item.fields.autoid ?? item.fields.case_id;
+      if (typeof autoid === 'string' && autoid.trim()) ids.add(autoid.trim());
       const rec = recompositionRecordOf(item);
       if (rec && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' && rec.test_case_identifier.id.trim()) ids.add(rec.test_case_identifier.id.trim());
     }

@@ -39,6 +39,38 @@
               "node"
             ]
           },
+          "execution_context": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "segment": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Non-secret segment identifier quoted from the path."
+              },
+              "identity": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Non-secret execution identity label quoted from the path. Never supply credentials."
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Zero-based index in the frozen case path, starting at the root."
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entire unmodified path component at this index. This model claim cannot grant access."
+              }
+            },
+            "required": [
+              "segment",
+              "identity",
+              "depth",
+              "quote"
+            ]
+          },
           "test_objective": {
             "type": "object",
             "additionalProperties": false,

@@ -14,6 +14,12 @@ const postcondition = obj({ action_atom_id: str, policy_expectation: choice(T.po
 const record = obj({
   schema: { const: T.record },
   test_case_identifier: obj({ id: str, source_ref: str, source_path: str, node: str }, ['id', 'source_ref', 'node']),
+  execution_context: obj({
+    segment: { ...str, description: 'Non-secret segment identifier quoted from the path.' },
+    identity: { ...str, description: 'Non-secret execution identity label quoted from the path. Never supply credentials.' },
+    depth: { type: 'integer', minimum: 0, description: 'Zero-based index in the frozen case path, starting at the root.' },
+    quote: { ...str, description: 'The entire unmodified path component at this index. This model claim cannot grant access.' },
+  }),
   test_objective: obj({ text: str, quote_ref: str, verbatim: { const: true } }),
   traceability: obj({
     source_atoms: array(authorAtom),

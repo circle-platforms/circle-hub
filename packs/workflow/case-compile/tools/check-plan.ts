@@ -32,7 +32,7 @@ import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
-import { fidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
+import { fidelityScope, fidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
 import { refusalText } from '../functions/refusal-form.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
@@ -228,7 +228,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     problems.push(...boundary.problems);
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
-      const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored);
+      const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
       if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs 写的是 "${ref.value}"，本条作者步骤的编号是 ${brief.author_steps.map((step) => step.n).join('、')}；改成它实现的那条作者步骤的编号，说不清对应哪条作者步骤的不写 author_step_refs` });
     }
     coverage = boundary.coverage;
