@@ -60,3 +60,44 @@ test('a resumed schedule preserves the original ranges, unique directory slots a
   Object.assign(unwritten.scopes[0],{delivery:null,unwritten:true,sha256:null,plan_run:'p',recompose_run:'r'});
   for (const invalid of [swap,crossing,reuse,oversized,unwritten]) assert.throws(()=>validateSchedule(invalid,open),CallFailure);
 });
+
+test('one measured overflow sizes the remaining unopened ranges without crossing their frozen boundaries', () => {
+  const cases = Array.from({ length: 100 }, (_, i) => String(i + 1));
+  const groups = Array.from({ length: 9 }, (_, i) => cases.slice(i * 12, i * 12 + 12));
+  const root = { ...open, selection: { ...selection, excluded: [], cases, groups } };
+  const index = initialSchedule(root, root.selection);
+  splitScope(index, [cases.slice(0, 11), cases.slice(11, 12)]);
+  assert.deepEqual(index.scopes.map(row => row.cases.length), [11, 1, ...Array(14).fill(6), 4]);
+  assert.deepEqual(index.scopes.flatMap(row => row.cases), cases);
+  assert.equal(index.scopes.at(-1)!.slot, 8);
+  const restored = JSON.parse(JSON.stringify(index)) as typeof index;
+  validateSchedule(restored, root);
+  assert.deepEqual(activeScope(restored), activeScope(index));
+  assert.equal(new Set(index.scopes.map(row => row.slot)).size, index.scopes.length);
+  for (const row of index.scopes) assert.ok(groups.some(g => row.cases.every(id => g.includes(id))));
+  const tampered = structuredClone(index);
+  tampered.scopes[1].cases.push(tampered.scopes[2].cases.shift()!);
+  assert.throws(() => validateSchedule(tampered, root), CallFailure);
+});
+
+test('only unopened peers receive the measured limit, and a later check can still split a new range', () => {
+  const groups = Array.from({ length: 5 }, (_, i) => Array.from({ length: 7 }, (_, j) => String(100 + i * 7 + j)));
+  const root = { ...open, selection: { ...selection, cases: groups.flat(), groups } };
+  const index = initialSchedule(root, root.selection);
+  Object.assign(index.scopes[0], { delivery: 'delivery-1', sha256: 'a'.repeat(64), plan_run: 'p', recompose_run: 'r' });
+  index.scopes[2].plan_run = 'opened';
+  const before = structuredClone(index.scopes);
+  const occupied = new Set(['4', '6']);
+  splitScope(index, [groups[1].slice(0, 3), groups[1].slice(3, 6), groups[1].slice(6)], groups.length, occupied);
+  validateSchedule(index, root);
+  assert.deepEqual(index.scopes.map(row => row.cases.length), [7, 3, 3, 1, 7, 7, 3, 2, 2]);
+  assert.deepEqual([index.scopes[0], index.scopes[4], index.scopes[5]], [before[0], before[2], before[3]]);
+  assert.equal(index.scopes[1].slot, 6, 'an existing directory is never assigned to a new scope');
+  for (const row of index.scopes.filter(row => row.slot >= groups.length)) assert.deepEqual(Object.keys(row).sort(), ['cases', 'slot']);
+  const saved = structuredClone(index.scopes.slice(2));
+  const current = index.scopes[1].cases;
+  splitScope(index, [current.slice(0, 1), current.slice(1)], groups.length, occupied);
+  validateSchedule(index, root);
+  assert.deepEqual(index.scopes.slice(3), saved);
+  assert.deepEqual(index.scopes.flatMap(row => row.cases), root.selection.cases);
+});
