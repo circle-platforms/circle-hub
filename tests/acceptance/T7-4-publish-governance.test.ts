@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {startPostgres} from '../../hub/testing/postgres.ts';
 import {openPackTestbed} from '../../hub/runs/packs/testing/setup.ts';
-import {workflowPack,editJson} from '../../hub/runs/packs/testing/builder.ts';
-import {AccessError} from '../../hub/records/api.ts';
+import {workflowPack,editJson,productPack,corruptByte} from '../../hub/runs/packs/testing/builder.ts';
+import {AccessError,withReadScope} from '../../hub/records/api.ts';
 import {DOCUMENTS} from '../fixtures/agile/index.ts';
 import {openBed} from './support/hub.ts';
 import {openConsole} from './support/console.ts';
@@ -86,4 +86,54 @@ test('T7-4 author-only sample marks and withdrawn-rule labels remain visible wit
  const projected=(await bed.hub.deps.runs.getRun(bed.reviewer.principal,productionRun.run))!;
  assert.equal(projected.rule_withdrawn,true);assert.equal(projected.production!.record,productionRecord);assert.equal(JSON.stringify(projected.production!.result),productionBytes);
  const productionPage=await consoleClient.get('/console/results/'+productionRun.run);assert.equal(productionPage.status,200);assert.ok(productionPage.body.includes('规则已撤回（版本已退役）'));
+});
+
+test('whole-Hub listings batch publication reads but refresh ownership, withdrawals and extracted bytes', async t => {
+  const postgres = await startPostgres();
+  t.after(() => postgres.stop());
+  const bed = await openPackTestbed({ postgres });
+  t.after(() => bed.close());
+  const { registry, kit, alice, bob, admin } = bed;
+  const products = ['first-product', 'second-product'];
+  for (const id of products) {
+    await bed.publish(alice, productPack({ id, names: [id] }));
+    await registry.activate(admin, id);
+  }
+  const skills = ['first-skill', 'second-skill', 'third-skill', 'fourth-skill'];
+  for (const id of skills) {
+    await bed.publish(alice, { id, version: '1.0.0', kind: 'skill', title: '合成技能', description: '合成规程',
+      files: { 'SKILL.md': '# 合成技能\n', 'skill.json': { schema: 'skill@1', parsers: [] } } });
+    await registry.install(admin, id + '@1.0.0');
+  }
+
+  const find = kit.store.find.bind(kit.store), batch = kit.store.findBatch!.bind(kit.store);
+  let reads = 0;
+  kit.store.find = async (...args) => { reads++; return find(...args); };
+  kit.store.findBatch = async (...args) => { reads++; return batch(...args); };
+  try {
+    assert.deepEqual((await registry.activeProducts()).map(p => p.info.id), products);
+    assert.ok(reads <= 3, 'assignment list, publications, current decisions: ' + reads);
+    reads = 0;
+    assert.deepEqual((await registry.installedSkills()).map(p => p.info.id), [...skills].sort());
+    assert.ok(reads <= 4, 'the pins and their publications are read once per listing: ' + reads);
+  } finally {
+    kit.store.find = find;
+    kit.store.findBatch = batch;
+  }
+
+  // A caller reading several lists must not pin the first one's permissions or extracted files.
+  await withReadScope(async () => {
+    const [opened] = await registry.installedSkills();
+    await corruptByte(opened.handle.directory, 'SKILL.md');
+    await registry.transferOwner(admin, opened.info.id, bob.id);
+    const [transferred] = await registry.installedSkills();
+    assert.equal(transferred.info.owner, bob.id);
+    assert.equal(bed.tamper.length, 1);
+    assert.equal(transferred.info.digest, opened.info.digest);
+    await kit.authorizations.revoke(admin, { permission: 'publish', subject: bob.id, object: opened.info.id + '@1.0.0' });
+    await registry.uninstall(admin, skills[1]);
+    assert.deepEqual((await registry.installedSkills()).map(p => p.info.id), skills.slice(2).sort());
+    await registry.deactivate(admin, products[0]);
+    assert.deepEqual((await registry.activeProducts()).map(p => p.info.id), products.slice(1));
+  });
 });
