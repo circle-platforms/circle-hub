@@ -1,7 +1,7 @@
 // R5 synthetic dispatch rules. Addresses stay in 192.0.2.0/24. No live device, key file, or environment file.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DispatchService } from '../../hub/dispatch/service.ts';
+import { DispatchService, TargetOccupiedError } from '../../hub/dispatch/service.ts';
 import { receiptOf } from '../../hub/dispatch/journal.ts';
 import { setupJournal } from '../../hub/dispatch/testing/journal.ts';
 import { setup } from '../../hub/dispatch/testing/context.ts';
@@ -84,6 +84,9 @@ test('an uncertified precheck rejection waits for matching request journal evide
   const observed = await c.service.resume(c.admin, initial.job);
   assert.equal(observed.outcome, 'unknown');
   assert.ok(observed.frozen);
+  // An unresolved job still owns the target. A fresh probe cannot certify this request.
+  await assert.rejects(c.service.conformance(c.admin, c.executor.id), error =>
+    error instanceof TargetOccupiedError && error.jobs.includes(initial.job));
   const history = await c.service.journal.events(initial.job);
   const receipt = history.find(e => e.body.detail.phase === 'submit.response')!;
   assert.equal(receipt.body.detail.http_status, 200);

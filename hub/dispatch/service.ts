@@ -1004,7 +1004,7 @@ export class DispatchService {
     if(found===false) missing.push('原请求查空不证明未执行；可能仍有在途请求或已回收记录，需原请求明确未启动的事实');
     if(!queryCertified)missing.push('当前查询会话版本的请求记录前提未认证');
     if(!deliveryCertified)missing.push('发送会话版本的请求记录前提未认证，或协议支持已撤销');
-    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请核对状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、原日志和发送会话版本；不得重交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 运行 circle-hub job conformance --executor ${binding.executor} 采证并登记目标版本，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 核对本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不得重交`});
+    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请核对状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、原日志和发送会话版本；不得重交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 按目标版本和受限审计证据核对执行器 ${binding.executor} 的协议支持与请求记录认证，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 核对本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不得重交`});
     return this.status(by,binding.job);
   }
 
