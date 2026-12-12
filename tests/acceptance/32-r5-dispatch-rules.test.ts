@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DispatchService } from '../../hub/dispatch/service.ts';
+import { receiptOf } from '../../hub/dispatch/journal.ts';
 import { setupJournal } from '../../hub/dispatch/testing/journal.ts';
 import { setup } from '../../hub/dispatch/testing/context.ts';
 
@@ -131,4 +132,94 @@ test('a rejection cannot unfreeze a request after its protocol support is withdr
   assert.equal(read.outcome, 'unknown');
   assert.ok(read.frozen);
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
+});
+
+async function repeated() {
+  const options: NonNullable<Parameters<typeof setupJournal>[0]> = {};
+  const c = await setupJournal(options);
+  c.detail.run.requirements = [{
+    key: 'workbook_verified', name: '合成核验', description: '合成', layers: ['dynamic'], done_rule: 'gating',
+    accepted_producer: 'fact', repair_rounds: 0, rules: [], run_interpreters: [],
+    repetition: { count: 2, aggregation: 'all', basis: 'explicit', declared: { count: true, aggregation: true, k: false } },
+  }];
+  return { c, options };
+}
+
+test('each round checks its own request before submission and binds its own receipt', async t => {
+  const { c, options } = await repeated();
+  t.after(() => c.close());
+  c.service.options.beforeRound = async () => { options.receiptChange = true; };
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  const events = await c.service.journal.events(state.job);
+  const intents = events.filter(e => e.body.detail.phase === 'intent');
+  assert.equal(intents.length, 2);
+  assert.notEqual(intents[0].body.detail.request_id, intents[1].body.detail.request_id);
+  for (const intent of intents) {
+    assert.equal(intent.body.detail.request_protocol_verified, true);
+    const lookup = events.slice(0, events.indexOf(intent)).findLast(e => e.body.detail.phase === 'query.response');
+    assert.ok(lookup?.body.inputs.length && lookup.body.inputs.some(ref => intent.body.inputs.includes(ref)));
+  }
+  assert.equal(state.outcome, 'unknown');
+  assert.ok(state.frozen);
+  assert.equal(events.filter(e => e.body.detail.phase === 'receipt').length, 1);
+  assert.equal(receiptOf(events), undefined, 'the first receipt cannot be used for the second request');
+  const recovered = await c.service.resume(c.admin, state.job);
+  assert.equal(recovered.outcome, 'effective');
+  assert.deepEqual(recovered.rounds?.map(r => r.round), [1, 2]);
+  assert.equal(c.calls.filter(name => name === 'send_blob').length, 2);
+});
+
+test('a missing journal identity prevents the next round without losing the executed one', async t => {
+  const { c, options } = await repeated();
+  t.after(() => c.close());
+  c.service.options.beforeRound = async () => { options.identityChange = 'missing'; };
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
+  const events = await c.service.journal.events(state.job);
+  assert.equal(events.filter(e => e.body.detail.phase === 'intent').length, 1);
+  assert.equal(state.outcome, 'effective');
+  assert.ok(state.result);
+  assert.equal(state.rounds?.[1].verdict, 'none');
+  assert.equal(state.frozen, false);
+});
+
+test('a verified rejection in a later round never makes an executed round eligible for another send', async t => {
+  const { c, options } = await repeated();
+  t.after(() => c.close());
+  c.service.options.beforeRound = async () => { options.rejected = true; };
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  const confirmed = await c.service.resume(c.admin, state.job);
+  assert.equal(confirmed.outcome, 'target_rejected');
+  assert.equal(confirmed.frozen, false);
+  assert.equal(c.submitted.length, 2);
+  const intents = async (job: string) => (await c.service.journal.events(job)).filter(e => e.body.detail.phase === 'intent');
+  const original = await intents(state.job);
+  options.rejected = false;
+  const retried = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  const attempt = await intents(retried.job);
+  assert.deepEqual(attempt.map(e => [e.body.detail.round, e.body.detail.attempt]), [[2, 2]]);
+  assert.equal(attempt[0].body.detail.intent_key, original[1].body.detail.intent_key);
+  assert.equal(c.submitted.length, 3);
+});
+
+test('an admitted round whose window expired before sending does not need a remote receipt', async t => {
+  const { c } = await repeated();
+  t.after(() => c.close());
+  const append = c.service.journal.append.bind(c.service.journal);
+  c.service.journal.append = async (...args) => {
+    const stored = await append(...args);
+    if (stored.body.detail.phase === 'intent' && stored.body.detail.round === 2) {
+      c.clock.ms = Date.parse(String(stored.body.detail.not_after));
+    }
+    return stored;
+  };
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(c.submitted.length, 1);
+  const events = await c.service.journal.events(state.job);
+  assert.equal(events.filter(e => e.body.detail.phase === 'intent').length, 2);
+  assert.equal(receiptOf(events), undefined);
+  assert.equal(state.frozen, false);
+  assert.equal(state.outcome, 'effective');
+  assert.equal(state.rounds?.[1].verdict, 'none');
+  assert.ok(state.result);
 });
