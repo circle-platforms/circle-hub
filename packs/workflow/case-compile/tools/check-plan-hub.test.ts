@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {checkPlanObject} from './check-plan.ts';
+import {attachCleanupOrigins,checkPlanObject} from './check-plan.ts';
 import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
@@ -90,7 +90,7 @@ test('a responder output that is a saved name is refused here with the observati
 test('automatic cleanup failures identify their source IR blocks while keeping the original code and generated location', () => {
   const f = fixture(), cg = caseGroup({ contract: f.contractDoc, profile: f.profileDoc, manifest: f.inventory });
   const item = { id: 'synthetic-case', fields: f.fields };
-  const policy = { ...f.catalog.policy, inverse_alternatives: [], inverse_rules: [{ source_prefix: '/commands/demo', inverse_prefix: '/commands/no/demo', leading_parameters: 2 }] };
+  const policy = { ...f.catalog.policy, inverse_alternatives: [], inverse_rules: [{ source_prefix: '/commands/demo', inverse_prefix: '/commands/no/demo', leading_parameters: 1 }] };
   const run = frozenRun({ groups: [cg.group], sources: cg.sources, items: [item], root: f.catalog.root, command_policy: policy });
   // Only two of the four inverses exceed the narrower range of the cleanup method.
   const integer = f.catalog.entries[1].signatures[0].params[0] as Record<string, unknown>;
@@ -109,7 +109,26 @@ test('automatic cleanup failures identify their source IR blocks while keeping t
   const ir = { schema: 'plan-ir@1', item: item.id, handling: 'handled', blocks, block_context, obligations };
   for (const complete of [true, false]) {
     const catalog = { ...f.catalog, complete };
-    const result = check(ir, run, catalog, cg.objects);
+    // A new compile refuses an invalid inverse at its source, before emitting any cleanup.
+    const blocked = check(ir, run, catalog, cg.objects);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.counts, null);
+    assert.deepEqual(blocked.problems.map(p => [p.code, p.pointer]), [
+      ['cleanup_inverse_unknown', '/blocks/14'], ['cleanup_inverse_unknown', '/blocks/5'],
+    ]);
+
+    // Recheck an existing 20-block plan against the narrower grammar. Its generated blocks
+    // still need the original locations even though a new compile would no longer emit them.
+    const prior = structuredClone(catalog);
+    prior.entries[2].signatures[0].params = [{ ...integer }];
+    const accepted = check(ir, run, prior, cg.objects);
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.counts?.blocks, 20);
+    assert.equal(accepted.counts?.cleanup_steps, 4);
+    const lowered = lowerPlanIrRecord(ir, { run, item, catalog: lockedTreeOf(prior), objects: cg.objects });
+    assert.ok(lowered.ok);
+    const result = check(lowered.value, run, catalog, cg.objects);
+    attachCleanupOrigins(ir, lowered.value.slots!.plan[0].data, result.problems);
     assert.equal(result.ok, false);
     assert.equal(result.counts?.blocks, 20);
     assert.equal(result.counts?.cleanup_steps, 4);
@@ -119,8 +138,6 @@ test('automatic cleanup failures identify their source IR blocks while keeping t
         return { pointer, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc',
           cleanup_origin: { source_block_id: writes.get(source), source_pointer: `/blocks/${source}/call/args/0`, generated_pointer: pointer } };
       }));
-    const lowered = lowerPlanIrRecord(ir, { run, item, catalog: lockedTreeOf(catalog), objects: cg.objects });
-    assert.ok(lowered.ok);
     const direct = check(lowered.value, run, catalog, cg.objects);
     assert.deepEqual(result.problems.map(({ cleanup_origin, ...problem }) => problem), direct.problems);
   }
