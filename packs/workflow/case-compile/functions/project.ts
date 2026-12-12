@@ -293,8 +293,7 @@ export function projectItems(input: unknown): unknown {
   const batchSize = DISPATCH.max_items;
   const totalBatches = batchesMeta.length;
   const batches = batchesMeta;
-  const estimatedMinutes = Math.max(1, Math.ceil(fullSelectedCount * 0.5));
-  const batchNote = totalBatches > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${totalBatches} 批（每批至多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
+  const batchNote = totalBatches > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${totalBatches} 批（每批至多 ${batchSize} 条）` : '';
   const scopeNote = frozenScope ? `（按开运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
   const message = `文档 ${documentId} 选出 ${items.length} 个用例（${read.rule_summary}）${scopeNote}${skipped}${batchNote}。配置声明决定核对依据：${profileRead.profile.synthetic ? '按合成合约核对' : '按发布的运行器合约核对'}，身份 ${contractRead.contract.pinned.identity.slice(0, 12)}；不证明在真实设备上跑得通。`;
   const docRef = (slot: Slot, fallback: string): string => {
@@ -322,7 +321,6 @@ export function projectItems(input: unknown): unknown {
         workbook: workbook ? { model: compactModel(readWorkbookModel(workbook.model)!), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
         plan_set: planSet,
-        estimated_minutes: estimatedMinutes,
         batches,
         leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [] },
         case_rule: rule,

@@ -229,14 +229,15 @@ test('two block-plan cases that both capture into baseline verify, and a registe
   assert.ok(!moved.ok && moved.problems.some((problem) => problem.rule === 'register' && /寄存器未先捕获/.test(problem.message)), JSON.stringify(moved));
 });
 
-test('more cases than one dispatch takes run as automatic plan batches with an estimate, while a bound workbook still refuses above max_items (Batch 3 09-6)', () => {
+test('more cases than one dispatch takes run as automatic plan batches without an unmeasured estimate, while a bound workbook still refuses above max_items (Batch 3 09-6)', () => {
   const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: String(990000000000000100n + BigInt(k)) })));
-  const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number }>; estimated_minutes: number }> };
+  const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number; cases: string[] }>; estimated_minutes?: number }> };
   assert.equal(large.error, undefined, JSON.stringify(large.error));
   assert.equal(large.items.length, 100);
   assert.deepEqual(large.groups[0].batches.map((b) => [b.batch, b.count]), [[1, DISPATCH.max_items], [2, 100 - DISPATCH.max_items]]);
-  assert.ok(large.groups[0].estimated_minutes >= 1);
-  assert.match(large.groups[0].message, /自动分 2 批.*预计共约/);
+  assert.equal(large.groups[0].estimated_minutes, undefined);
+  assert.match(large.groups[0].message, /自动分 2 批/);
+  assert.deepEqual(large.groups[0].batches.flatMap(b => b.cases), Array.from({ length: 100 }, (_, k) => String(990000000000000100n + BigInt(k))));
 
   const workbook = { slot: 'workbook', parser: 'xlsx@1', sha256: 'b'.repeat(64), model: coreModel(generateWorkbook(generationFixture())) };
   const over = project(recomposedStartInput(cases(DISPATCH.max_items + 1), { plan_run: 'run_plan' }, [workbook])).error;

@@ -1180,14 +1180,19 @@ test('S09-7 脑图很大，有上百条原始用例：自动分批，不用使�
   }
 });
 
-// The estimate comes with the answer to the start of the compile, and the start of the compile is the start tool of the compile workflow:
-// it says how many cases it found, how long the whole will take and, when they do not fit one run, how many batches they are cut into.
-test('S09-7 脑图很大，有上百条原始用例：开始前先给出预计时间', { ...T, timeout: 290_000 }, async () => {
-  const booked = await bed.book();
+// Under decision 217 this replaces the numeric timing story. The integration decision of 2026-12-12
+// keeps the batch counts and requires unknown elapsed time when no measurement is available.
+test('S09-7 上百条原始用例开编译时给出完整批次，没有耗时依据时保留未知', { ...T, timeout: 290_000 }, async () => {
+  const ids = autoids(100), booked = await bed.book();
   try {
-    const opened = await bed.openByTool({ cases: standardCases(autoids(100)), booking: booked.run });
-    assert.equal(opened.code, 0, '开始编译这一步没有成功，预计时间也就没有给出。开始工具的原话：' + (opened.stdout + opened.stderr).slice(0, 600));
-    assert.match(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/, '开始前的答复里要写预计要多久：\n' + opened.stdout.slice(0, 600));
+    const opened = await bed.openByTool({ cases: standardCases(ids), booking: booked.run });
+    assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 600));
+    assert.equal(opened.record?.items, ids.length);
+    assert.deepEqual(opened.record?.batches?.flatMap(b => b.cases), ids);
+    assert.deepEqual(opened.record?.batches?.map(b => b.count), [64, 36]);
+    assert.equal(opened.record?.estimated_minutes, undefined);
+    assert.match(opened.stdout, /预计时长未知/);
+    assert.doesNotMatch(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/);
   } finally {
     await bed.release(booked.run);
   }
