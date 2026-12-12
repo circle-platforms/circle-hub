@@ -34,7 +34,8 @@
     "checkpoint": [],
     "stop": [
       "%HUB_TOKEN%"
-    ]
+    ],
+    "finish-scope": []
   },
   "options": [
     {
@@ -259,6 +260,30 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<nothing_delivered|not_opened>",
+      "type": "text"
+    },
+    {
+      "name": "scope",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<范围文件>",
+      "type": "path"
+    },
+    {
+      "name": "spec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<规格书绑定 JSON 文件>",
+      "type": "path"
+    },
+    {
+      "name": "exclude",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid,...>",
       "type": "text"
     }
   ]

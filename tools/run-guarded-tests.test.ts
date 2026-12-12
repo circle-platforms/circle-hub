@@ -104,8 +104,9 @@ test('the Linux shards together run every selected file once', () => {
 test('the two Linux slices of each kind stay balanced, and every measured file is in the Linux run', () => {
   const linux = guardedTestFiles('linux');
   for (const kind of ['unit', 'acceptance'] as const) {
+    const acceptance = new Set(acceptanceFiles());
     for (const file of Object.keys(GUARDED_MEASURED_SECONDS)) {
-      if (file.startsWith('tests/acceptance/') === (kind === 'acceptance')) assert.ok(linux[kind].includes(file), `${file} is a Linux ${kind} file`);
+      if (acceptance.has(file) === (kind === 'acceptance')) assert.ok(linux[kind].includes(file), `${file} is a Linux ${kind} file`);
     }
     const loads = [1, 2].map((index) => guardedShardFiles('linux', kind, { index, total: 2 }).reduce((sum, file) => sum + guardedSeconds(kind, file), 0));
     assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.2, `balanced ${kind} slices: ${loads.join(', ')}`);

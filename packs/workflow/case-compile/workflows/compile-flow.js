@@ -7,6 +7,7 @@ export const meta = {
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
+    'node */tools/pipeline.ts finish-scope *',
     'node */tools/pipeline.ts set-aside *',
     'node */tools/pipeline.ts inputs *',
     'node */tools/pipeline.ts checkpoint *',
@@ -92,6 +93,7 @@ function text(name, required = false, path = false) {
   return value
 }
 function parameters() {
+  if (given.max_items !== undefined && (!Number.isSafeInteger(given.max_items) || given.max_items < 1)) throw failure(WORD.invalid, 'args.max_items 收到 ' + String(given.max_items), '写正整数或省略')
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
   const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb', answer = text('answer')
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
@@ -99,7 +101,7 @@ function parameters() {
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    maxItems: given.max_items, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
@@ -107,7 +109,7 @@ function parameters() {
     judge: answer === 'jev' || answer === 'model' ? answer : judge, answer,
   }
 }
-let ctx
+let ctx, root
 
 const nodeCmd = (name) => 'node ' + q(ctx.skill + '/tools/' + name)
 const stdinKeys = (keys) => windows()
@@ -161,8 +163,10 @@ async function pipeline(words, label, judge) {
   return value
 }
 async function readPosition() {
-  const value = await pipeline('position --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR), '读状态')
+  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR), '读状态')
   if (value.schema !== 'compile-position@1') throw failure(WORD.unavailable, 'pipeline.ts position 的答复不是 compile-position@1', again)
+  const part = value.schedule
+  ctx = part ? { ...root, part, state: part.state, open: part.open, keepBooking: root.keepBooking || part.number < part.total } : root
   return value
 }
 
@@ -187,6 +191,7 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
     const out = await handler(state)
     // Each extra batch visits merge and wait separately, each preceded by load and route, in each allowed device round.
     const s = state.pos?.state
+    if (state.pos?.schedule) limit = Math.max(limit, maxSteps * state.pos.schedule.total)
     if (s?.batches?.length) limit = Math.max(limit, maxSteps + 6 * (s.batches.length - 1) * (s.limits.device_rounds + s.limits.volumes))
     if (out && out.terminal !== undefined) {
       if (onTransition) await onTransition(state, node, 'done', null)
@@ -219,6 +224,8 @@ async function writeLoop(judge) {
       const label = action.label
       if (refused !== undefined) { unmade = { action, refused }; break }
       if (!byItself) {
+        // Preserve the pending assignment. Another launch resumes this scope without spending a case attempt on a service failure.
+        if (ctx.part) { interrupted = '子代理没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
         running.delete(label); launch(action); continue
@@ -256,6 +263,7 @@ async function openCompile() {
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
     ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
+    ...(ctx.autoid || ctx.recomposeRun ? [] : ['--schedule ' + q(root.open), ...(ctx.maxItems ? ['--max-items ' + q(ctx.maxItems)] : [])]),
     ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
@@ -286,7 +294,7 @@ async function openCompile() {
   }
   // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
   // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.
-  const closed = ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
+  const closed = !ctx.part && ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
   if (closed === null) throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
   throw toolStop(ran, 'open-compile.ts', closed.environment_released === true ? REBOOK_NEXT : '处理这一行说的问题后' + again, closed.lines.join(''))
 }
@@ -424,7 +432,7 @@ async function deliver(pos) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       log(String(value.message ?? '交付目录已组好'))
       return {
-        status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
+        status: 'done', delivery: value.out, ...(ctx.part ? { receipt: value.files?.['delivery.json'] } : {}), reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
         ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}),
         ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}),
         ...(typeof rec?.estimated_minutes === 'number' ? { estimated_minutes: rec.estimated_minutes } : {}),
@@ -483,22 +491,24 @@ const EDGES = {
   set_aside: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
   route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: NEXT_SELF,
 }
 
-const setAsideWords = () => 'set-aside --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
+const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
 
 // Decision 232. A compile is made from what its runs sealed when they were opened: the mind map and the specification as they read then, the manuals and the command tree of the
 // build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same; where it would
 // not, the folder's compile is set aside whole and this launch compiles from the start, as a member who asks again after any of these was updated expects. What the Hub cannot tell
 // now is not taken for changed: the compile goes on. The bed's documents are not asked about: a compile keeps the revisions it was opened with.
-const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', devices: '设备上的构建', evidence: '规格书' }
+const INPUT_WORDS = { scope: '编译范围', pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('source:') ? (INPUT_WORDS[String(what).slice(7)] ?? '绑定的资料（' + String(what).slice(7) + '）') : String(what))
 async function inputsNow() {
-  const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(ctx.state) + ' ' + HUB + ' --open ' + q(ctx.open) + ' ' + ONE(), '核对资料有没有更新'), value = lastJson(ran.output)
+  const selection = ['scope', 'exclude', 'spec', 'autoid'].filter(k => root[k] !== undefined).map(k => ' --' + k + ' ' + q(root[k])).join('')
+  const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(root.state) + ' ' + HUB + ' --open ' + q(root.open) + selection + ' ' + ONE(), '核对资料有没有更新'), value = lastJson(ran.output)
   if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) return value
+  if (ctx.part && ran.code !== EX.OK) throw toolStop(ran, 'pipeline.ts inputs', again)
   return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '核对的工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
 }
 
@@ -513,8 +523,7 @@ async function compile() {
       if (!g.pos.scope_card) throw failure(WORD.missing, '工作目录里没有 scope.md（使用者的范围原话）', '请主会话先写好 scope.md（首行 # 使用者原话，由主会话记录，正文逐字抄录范围）后' + again)
       const first = !g.inputsAsked
       g.inputsAsked = true
-      if (!g.pos.opened.exists) return { event: 'need_open' }
-      if (first) {
+      if (first && (g.pos.opened.exists || ctx.part)) {
         // Every launch asks, a compile that waits for the devices too (decision 236): one left waiting when its pack was replaced went on with the old round at each launch and could not compile again.
         // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked.
         const opened = g.pos.opened.record ?? {}
@@ -523,6 +532,8 @@ async function compile() {
         if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
+      if (ctx.part?.summary) return { terminal: { status: 'done', ...ctx.part.summary } }
+      if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
       const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.batches, s.returns, s.volume, s.notes, s.stopped, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
@@ -532,16 +543,16 @@ async function compile() {
     async set_aside(g) {
       const moved = await pipeline(setAsideWords(), '收起上一次的编译')
       log('这个目录里上一次编译用的资料已经更新（' + [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、') + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
-      g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
+      ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
       return { event: 'next' }
     },
     async open_compile(g) { await openCompile(); g.cp.idempotency[idemKey('compile', 'open_compile', '1')] = ctx.open; g.dirty = true; return { event: 'opened' } },
     async download_and_init(g) {
       const r = g.pos.opened.record
       if (r === null || typeof r.recompose_run !== 'string' || typeof r.plan_run !== 'string') throw failure(WORD.invalid, ctx.open + ' 读不出 open-compile.ts 写的记录', '核对这个文件，不手改；它不是这次编译的就另给一个 args.open 名字后' + again)
-      if (!g.pos.downloads.recompose) { const ran = await runTransient('node ' + q(ctx.recompose + '/tools/download-run.ts') + ' ' + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(RECOMPOSE_DIR) + ' ' + ONE(), '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
-      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(PLAN_DIR) + ' ' + ONE(), '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
-      await pipeline('init --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
+      if (!g.pos.downloads.recompose) { const ran = await runTransient('node ' + q(ctx.recompose + '/tools/download-run.ts') + ' ' + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' ' + ONE(), '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' ' + ONE(), '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      await pipeline('init --recompose-run ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' --plan-run ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
       g.cp.idempotency[idemKey(r.plan_run, 'init', '1')] = ctx.state; g.dirty = true; return { event: 'initialized' }
     },
     async route_round(g) {
@@ -576,7 +587,11 @@ async function compile() {
     async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },
     async merge_step(g) {
       const s = g.pos.state, batch = pendingBatch(s), resume = s.merge.in_progress && resubmittable(s), plansDir = resume ? s.plans.latest : s.plans.dir
-      if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
+      if (!resume) {
+        const gathered = await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir) + (g.pos.opened.record?.scope_source ? ' --open ' + q(root.open) : ''), '收拢就绪的计划')
+        if (gathered.split) { g.cpSynced = false; g.dirty = false; g.lastMark = ''; return { event: 'next' } }
+        g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true
+      }
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) { await countRefusal(g, refusedFile, refused.line); return { event: 'next' } }
@@ -648,10 +663,17 @@ async function compile() {
     },
     async deliver(g) {
       const s = g.pos.state
-      if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: await nothingDelivered(g.pos) }
-      const result = await deliver(g.pos)
-      g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
-      return { terminal: result }
+      const empty = s.counts.ready === 0 && s.merge_runs.length === 0
+      const result = empty ? await nothingDelivered(g.pos) : await deliver(g.pos)
+      if (!empty) {
+        g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
+      }
+      if (!ctx.part) return { terminal: result }
+      const finished = await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '登记分批交付')
+      if (finished.complete) return { terminal: { status: 'done', ...finished.summary, booking: result.booking, bookings: result.bookings, judge: result.judge } }
+      log(result.reply)
+      g.cpSynced = false; g.dirty = false; g.lastMark = ''
+      return { event: 'next' }
     },
   }
   return runStateGraph({
@@ -660,5 +682,8 @@ async function compile() {
   })
 }
 
-try { ctx = parameters(); return await compile() }
-catch (error) { return error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) } }
+try { root = parameters(); ctx = root; return await compile() }
+catch (error) {
+  const result = error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) }
+  return ctx?.part?.number > 1 ? { ...result, completed_scopes: ctx.part.number - 1, partial_delivery: 'compile-scopes/index.json' } : result
+}
