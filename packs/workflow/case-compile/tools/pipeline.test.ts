@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -1781,6 +1781,86 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
 });
 
 function stateAutoid(n: number) { return '99000000000000' + String(1000 + n); }
+
+test('note resolves an inclusive line selection from one verified output of the current batch and stores only the quotation', async t => {
+  const before = process.cwd(), scratch = await mkdtemp(join(tmpdir(), 'note-lines-'));
+  process.chdir(scratch);
+  t.after(async () => { process.chdir(before); await rm(scratch, { recursive: true, force: true }); });
+  const dir = 'returns-2-b2', autoid = stateAutoid(0), other = stateAutoid(1);
+  const run = 'run_01' + 'a'.repeat(24), plan_run = 'run_01' + 'b'.repeat(24), job = 'c'.repeat(64), sha256 = 'd'.repeat(64);
+  const folder = join(job.slice(0, 12), 'cases', autoid), log = join(folder, 'log.txt'), session = join(folder, 'session-1.txt');
+  const otherLog = join(job.slice(0, 12), 'cases', other, 'log.txt');
+  const lines = Array.from({ length: 14 }, (_, n) => '观察 ' + n + '\t返回 ' + n);
+  lines[3] = 'progress 10%\rprogress 100%'; lines[4] = ''; lines[7] += '\r';
+  const logText = '前文\n' + lines.join('\r\n') + '\n后文\n', sessionText = '合成命令\r\n拒绝执行';
+  const ref = (v: string | Buffer) => 'src:' + createHash('sha256').update(v).digest('hex');
+  const sessionName = '../not-a-path';
+  const indexed = { item: autoid, verdict: 'fail', log, sessions: { [sessionName]: session } };
+  const index = { schema: 'device-returns@1', format: 3, run, jobs: [{ job, plan_run, workbook_sha256: sha256, outcome: 'effective', ended: 'done', rows: [
+    indexed, { item: other, verdict: 'fail', log: otherLog, sessions: {} },
+  ] }] };
+  const jobs = { schema: 'run-jobs@1', run, jobs: [{ job, verification_run: run, plan_run, sha256, items: [autoid, other], outcome: 'effective', ended: 'done', frozen: false, rows: [
+    { item: autoid, verdict: 'fail', evidence: { log: ref(logText), sessions: { [sessionName]: ref(sessionText) } } },
+    { item: other, verdict: 'fail', evidence: { log: ref(logText) } },
+  ] }] };
+  const save = async (key: string, value: unknown) => writeFile(join(dir, key), JSON.stringify(value));
+  await mkdir(join(dir, folder), { recursive: true });
+  await mkdir(join(dir, job.slice(0, 12), 'cases', other), { recursive: true });
+  await writeFile(join(dir, log), logText);
+  await writeFile(join(dir, session), sessionText);
+  await writeFile(join(dir, otherLog), logText);
+  await save('index.json', index); await save('jobs.json', jobs);
+  const select = { source: log, first_line: 2, last_line: 15 };
+  const result = (evidence: unknown) => ({ judged: '无结论', remedy: '复核合成输出', evidence });
+  const invoke = (evidence: unknown, returns = dir) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '01', '--round', '2',
+    ...(returns ? ['--returns', returns] : []), '--result', Buffer.from(JSON.stringify(result(evidence))).toString('base64')], []);
+  const kept = await invoke(select);
+  assert.equal(kept.code, 0, kept.err);
+  const path = join('notes', '01.json'), saved = readFileSync(path, 'utf8');
+  const expected = lines.join('\r\n').replace(/(?<!\r)\r\n/g, '\n');
+  assert.deepEqual(JSON.parse(saved), { round: 2, cases: { [autoid]: { ...result(expected), round: 2 } } });
+  const extract = async (evidence: unknown) => (await recordNote({ dir: 'notes', autoid, index: '00', round: 2, returns: dir, result: result(evidence) })).note.evidence;
+  assert.equal(await extract({ source: session, first_line: 1, last_line: 2 }), '合成命令\n拒绝执行');
+  assert.equal(await extract({ source: session, first_line: 2, last_line: 2 }), '拒绝执行');
+  assert.equal(await extract({ source: log, first_line: 5, last_line: 5 }), lines[3]);
+  assert.equal(await extract({ source: log, first_line: 16, last_line: 16 }), '后文');
+
+  const denied = async (evidence: unknown, returns = dir) => {
+    const bad = await invoke(evidence, returns);
+    assert.equal(bad.code, 65, JSON.stringify(evidence));
+    assert.doesNotMatch(bad.err, /前文|拒绝执行|合成命令|秘密内容|进程凭证/);
+    assert.equal(readFileSync(path, 'utf8'), saved, 'a refusal does not replace the previous note');
+    return bad.err;
+  };
+  for (const first_line of [-1, 0, 1.5, '1', null, undefined, Number.MAX_SAFE_INTEGER + 1]) await denied({ ...select, first_line });
+  for (const last_line of [1, 17, null, 2.5, '3', undefined]) await denied({ ...select, last_line });
+  assert.match(await denied({ ...select, last_line: 17 }), /last_line.*17.*16/);
+  for (const source of ['', null, undefined, sessionName, otherLog, 'log.txt', '/' + log, '../' + log, dir + '/' + log, './' + log, log + '\0']) await denied({ ...select, source });
+  for (const evidence of [null, [], false, { ...select, extra: '秘密内容' }, { ...select, first_line: 6, last_line: 6 }]) await denied(evidence);
+  await denied(select, '');
+  await denied(select, 'returns-2');
+  await save('index.json', { ...index, jobs: [{ ...index.jobs[0], rows: [indexed, indexed] }] });
+  await denied(select);
+  await save('index.json', { ...index, jobs: [{ ...index.jobs[0], rows: [{ ...indexed, sessions: { x: log } }] }] });
+  await denied(select);
+  await save('index.json', { ...index, jobs: [{ ...index.jobs[0], rows: [{ ...indexed, log: otherLog }] }] });
+  await denied({ ...select, source: otherLog });
+  await save('index.json', index);
+  for (const patch of [{ frozen: true }, { ended: 'unknown' }, { outcome: 'not_dispatched' }, { plan_run: run }, { verification_run: plan_run }, { sha256: job }, { rows: [jobs.jobs[0].rows[0], jobs.jobs[0].rows[0]] }]) {
+    await save('jobs.json', { ...jobs, jobs: [{ ...jobs.jobs[0], ...patch }] });
+    await denied(select);
+  }
+  await rm(join(dir, 'jobs.json')); await denied(select);
+  await save('jobs.json', jobs);
+  await writeFile(join(dir, log), '进程凭证\n' + logText); await denied(select);
+  await rm(join(dir, log)); await denied(select);
+  await symlink(join(scratch, dir, otherLog), join(dir, log)); await denied(select);
+  await rm(join(dir, log));
+  const invalid = Buffer.from([0xff, 0x0a]);
+  jobs.jobs[0].rows[0].evidence.log = ref(invalid);
+  await save('jobs.json', jobs); await writeFile(join(dir, log), invalid);
+  await denied({ ...select, first_line: 1, last_line: 1 });
+});
 
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
   const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'fail' }]);
