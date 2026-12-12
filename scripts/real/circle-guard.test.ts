@@ -615,7 +615,7 @@ test('a compile that Plumb does not judge: its commands keep the three standard 
       h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\n%JEV_API_KEY%\nEOF`), /声明依次读 3 行/);
       h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n12345\nEOF`), /here-doc 写了 "12345"，每行只能写允许的客户端占位符/);
 
-      for (const command of ["resume --state 'pipeline.json'", "next --state 'pipeline.json' --finished '编写 00'"]) h.assertAllowed(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${three}`), `${profile}: ${command.split(' ')[0]} without --plumb`);
+      for (const command of ["resume --state 'pipeline.json'", "next --state 'pipeline.json' --finished '编写 00'", "next --state 'pipeline.json' --finished '重组 00' --defer yes"]) h.assertAllowed(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${three}`), `${profile}: ${command.split(' ')[0]} without --plumb`);
       h.assertAllowed(h.exec(`node ${pipeline} rework --state 'pipeline.json' --open open-compile.json --returns returns-1 --hub %HUB_URL% ${three}`), `${profile}: rework without --plumb`);
       h.assertAllowed(h.exec(`node ${pipeline} reopen --state 'pipeline.json' --open open-compile.json --hub %HUB_URL% ${three}`), `${profile}: reopen without --plumb`);
       h.assertRefused3(h.exec(`node ${pipeline} resume --state 'pipeline.json' --hub %HUB_URL% <<'EOF'\n%HUB_TOKEN%\nEOF`), declared);
