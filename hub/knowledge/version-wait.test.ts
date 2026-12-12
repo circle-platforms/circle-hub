@@ -20,19 +20,22 @@ after(async () => {
 });
 
 /** A reader whose reads all wait until the gate is opened, and that counts them. */
-function gated(inner: ExternalReaderPort): { external: ExternalReaderPort; open: () => void; reads: () => number } {
+function gated(inner: ExternalReaderPort): { external: ExternalReaderPort; open: () => void; reads: () => number; started: Promise<void> } {
   let open!: () => void;
   const gate = new Promise<void>((resolve) => { open = resolve; });
+  let signal!: () => void;
+  const started = new Promise<void>((resolve) => { signal = resolve; });
   let reads = 0;
   const external: ExternalReaderPort = {
     accepts: (id, ctx) => inner.accepts(id, ctx),
     read: async (id: string, ctx: ExternalReadContext): Promise<ExternalRead> => {
       reads++;
+      if (reads === 1) signal();
       await gate;
       return inner.read(id, ctx);
     },
   };
-  return { external, open, reads: () => reads };
+  return { external, open, reads: () => reads, started };
 }
 
 test('a call waits a bounded time for a version that is being read, a later call joins that reading, and the root is there when it has ended', { timeout: 120_000 }, async (t) => {
@@ -53,7 +56,8 @@ test('a call waits a bounded time for a version that is being read, a later call
   });
   const product = w.product.product.id, target = { build: 'Rel_ACME_1_2_15' };
 
-  const first = await k.ensureVersionReady!(product, target, w.user);
+  // The caller can time out during preparation. Observe the first source read while the gate is still closed.
+  const [first] = await Promise.all([k.ensureVersionReady!(product, target, w.user), slow.started]);
   assert.equal(first.ok, false);
   assert.equal(first.root, null);
   assert.ok(first.pending, 'the call was told that the version is still being read');
