@@ -94,6 +94,75 @@ describe('scenario 13: idempotence of start_run and submit_result', () => {
     assert.equal(actionsAfter,actionsBefore+2,'each actual recheck has its own validation action');
   });
 
+  test('the same submission recovers its pending receipt once after the HTTP caller disconnects', { timeout: 180_000 }, async (t) => {
+    const run = await startReview(client, {
+      product: bed.product.names[0], version: bed.site.LINE,
+      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
+    });
+    const args = draft(run);
+    const runs = bed.hub.deps.runs;
+    const submit = runs.submitResult;
+    const entered = Promise.withResolvers<void>(), completed = Promise.withResolvers<void>();
+    runs.submitResult = async (who, submitted, call) => {
+      runs.submitResult = submit;
+      const signal = call.signal;
+      assert.ok(signal);
+      entered.resolve();
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      try { return await submit.call(runs, who, submitted, call); }
+      finally { completed.resolve(); }
+    };
+    t.after(() => { runs.submitResult = submit; });
+    const leaving = new AbortController();
+    const left = fetch(bed.hub.mcpUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bed.reviewer.token}`, 'circle-session-id': 'sess-s13-idemp' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'submit_result', arguments: args } }),
+      signal: leaving.signal,
+    });
+    await entered.promise;
+    leaving.abort();
+    await assert.rejects(left, { name: 'AbortError' });
+    await completed.promise;
+    const stored = (await runs.getRun(bed.reviewer.principal, run.run))!.latest!;
+    const results = () => bed.hub.records.store.find({ key: 'runs.result.run', value: run.run });
+    const missed = await runs.submitResult(bed.reviewer.principal, args, {
+      traceId: '2'.repeat(32), sessionId: 'sess-s13-idemp', signal: AbortSignal.abort(),
+    });
+    assert.equal(missed.result?.trace, stored.result.trace, 'a second disconnect leaves the same result recoverable');
+    const read = await client.call('submit_result', args);
+    assert.equal(read.out.acceptance, 'accepted', read.text);
+    assert.equal(read.out.record, 'rec:' + stored.record);
+    assert.deepEqual(read.out.result, stored.result);
+    assert.equal((await results()).items.length, 1);
+    const again = await client.call('submit_result', args);
+    assert.equal(again.out.acceptance, 'accepted', again.text);
+    assert.notEqual(again.out.result?.trace, stored.result.trace);
+    assert.deepEqual(again.out.result?.rounds, stored.result.rounds);
+    assert.equal((await results()).items.length, 2);
+  });
+
+  test('a newer validation for a different observer prevents an old receipt from being returned', async () => {
+    const run = await startReview(client, {
+      product: bed.product.names[0], version: bed.site.LINE,
+      inputs: { subject: { external: `agile:mindmap:${DOCUMENTS.review}` } },
+    });
+    const args = draft(run);
+    const original = await bed.hub.hub.runs.submitResult(bed.reviewer.principal, args, {
+      traceId: '3'.repeat(32), sessionId: 'sess-s13-idemp', signal: AbortSignal.abort(),
+    });
+    assert.equal(original.acceptance, 'accepted');
+    const other = await bed.connect(bed.reviewer, 'sess-s13-other');
+    const newer = await other.call('submit_result', args);
+    assert.equal(newer.out.acceptance, 'accepted');
+    assert.notEqual(newer.out.result?.trace, original.result?.trace);
+    const current = await client.call('submit_result', args);
+    assert.equal(current.out.acceptance, 'accepted');
+    assert.notEqual(current.out.result?.trace, original.result?.trace);
+    assert.notEqual(current.out.result?.trace, newer.out.result?.trace);
+    assert.deepEqual(current.out.result?.rounds, original.result?.rounds);
+  });
+
   test('an expired client_key starts a new run', async () => {
     // Advance simulated time past the 24h client_key expiration window
     simulatedNow = new Date(simulatedNow.getTime() + 25 * 60 * 60 * 1000);

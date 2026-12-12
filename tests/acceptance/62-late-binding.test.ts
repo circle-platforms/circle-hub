@@ -98,3 +98,23 @@ test('a consumer run binds a stage run after the start and follows its accepted 
   assert.equal(none.status, 404);
   assert.match(await none.text(), /运行没有开运行后再绑定的输入/);
 });
+
+test('new late input takes precedence over a pending receipt after a disconnect', { skip }, async () => {
+  const cases = await client.upload(casesBytes(), 'synthetic-cases.json');
+  const stage = await client.call('start_run', { pack: 'toy-stage', inputs: { cases: { reference: cases } } });
+  const stageRun = stage.out.run!.run;
+  const consume = await client.call('start_run', { pack: 'toy-consume', inputs: { cases: { reference: cases }, stage: { run: stageRun } } });
+  const run = consume.out.run!.run, args = consumeSubmission(run);
+  const first = await client.call('submit_result', stageSubmission(stageRun, [ITEM.one]));
+  const lost = await hub.hub.runs.submitResult(writer.principal, args, {
+    traceId: '1'.repeat(32), sessionId: 'sess-late-62', signal: AbortSignal.abort(),
+  });
+  assert.equal(lost.result?.locks.late?.inputs[0].reference, first.out.record);
+  assert.equal(plan(lost.result!, ITEM.two).status, 'pending');
+  const second = await client.call('submit_result', stageSubmission(stageRun, [ITEM.one, ITEM.two]));
+  const recovered = await client.call('submit_result', args);
+  assert.notEqual(second.out.record, first.out.record);
+  assert.equal(recovered.out.result?.locks.late?.inputs[0].reference, second.out.record);
+  assert.equal(plan(recovered.out.result!, ITEM.two).status, 'satisfied');
+  assert.equal(recovered.out.result?.rounds.used, 0);
+});

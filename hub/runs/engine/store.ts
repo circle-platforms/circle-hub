@@ -374,6 +374,8 @@ export interface ValidateDetail {
   /** Digest of the validation_result record, when one was written. */
   result: string | null;
   production?: boolean;
+  /** Account whose connection was already gone at validation time. */
+  disconnected_submitter?: string;
   [key: string]: unknown;
 }
 
