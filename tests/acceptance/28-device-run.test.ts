@@ -517,6 +517,32 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal(submissions, before);
     await release(partial);
   });
+  test('recovering a disconnected receipt reports an unsent job without retrying it until the next explicit submission', async () => {
+    const partial = (await start({ pack: 'test-bed', inputs: { inventory: startInputs().inventory }, parameters: { action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'load-balancer', count: 1 }] } } })).run!.run;
+    const before = submissions, runs = bed.hub.deps.runs, submit = runs.submitResult;
+    try {
+      const verified = await verify(await plan(partial), 0, false, () => {
+        runs.submitResult = (who, args, context) => {
+          runs.submitResult = submit;
+          return submit.call(runs, who, args, { ...context, signal: AbortSignal.abort() });
+        };
+      });
+      const first = verified.result!.dispatch?.[0];
+      assert.ok(first?.job);
+      const read = await client.call('submit_result', verified.sent!);
+      assert.equal(read.out.record, verified.result!.record);
+      assert.deepEqual(read.out.dispatch?.map(note => note.job), [first.job]);
+      const retried = await client.call('submit_result', verified.sent!);
+      const jobs = retried.out.dispatch?.map(note => note.job);
+      assert.equal(jobs?.length, 2);
+      assert.equal(jobs?.[0], first.job);
+      assert.ok(jobs?.[1] && jobs[1] !== first.job);
+      assert.equal(submissions, before);
+    } finally {
+      runs.submitResult = submit;
+      await release(partial);
+    }
+  });
   test('a frozen workflow without its allowed effect row cannot submit a verified workbook',async()=>{
     const booked=await booking(),p=await plan(booked),before=submissions;
     const workflows=dispatch().options.workflows,read=workflows.byDigest.bind(workflows);

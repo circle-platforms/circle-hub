@@ -494,7 +494,7 @@ real temporary records, including the bytes actually delivered to the sandboxed 
 Checks that use the same pure subject builder previously started another isolated process for each check, even when
 its function and JSON input were identical. The bounded sandbox pool then spent slots rebuilding the same item or run
 subject. The run-keyed submission lock remains unchanged: different runs enter independently, and identical submissions
-of one run return an existing settled receipt without another validation action. Transitional receipts are rechecked.
+of one run return an existing settled receipt without another validation action. Transitional receipts are rechecked after any interrupted call has recovered its receipt.
 
 Each evaluation of one submission and locked pack version now creates a separate subject-builder scope for the whole run
 and a short-lived scope for each item. A scope keys by function identity and SHA-256 of the exact JSON input bytes. It
@@ -517,7 +517,7 @@ Transient check-function and subject-builder attempts run through the sandbox's 
 store their retry_attempts, including the first transient failure and the recovery or final failure, with a generated action_kind operation and component@version,
 module and item where applicable, generated reasons, durations and 50/100 ms backoff. Successful first calls do not enlarge this
 retry log. Production start actions and submitted-result actions both retain it. The per-evaluation subject cache
-shares successful construction and exhausted transient failures, and replay of a completed identical submission creates no new attempt or action.
+shares successful construction and exhausted transient failures, and replay of a completed identical submission creates no new validation attempt.
 Exhausted sandbox errors now use the named exits and durable requests described below.
 
 Bound check sources are re-read at most three times after unavailable/failed reads, with 50/100 ms backoff; the validation
@@ -773,7 +773,14 @@ merging. Pack functions still must declare their own missing fact and do not rec
 
 Run-level unknown facts also enter errors with their cross-item path and remaining rounds, and produce B07 requests;
 there is no `data.missing` alias. Shared request storage is exposed by `hub/requests/api.ts` for the dependent tasks.
-Only settled results are cached: a repeated transitional submission is checked again and can resolve against new facts.
+Only settled results stay cached. A repeated transitional submission is checked again and can resolve against new facts.
+If an accepted validation observed a disconnected caller before it wrote its action, it records `disconnected_submitter`.
+Under the per-run lock, the same account, submission digest, session and model can read that result back once if it is
+still the newest validation of the run and the late inputs still match. Current read permissions apply. The receipt
+names the original result and reports existing jobs without dispatching. A call still connected when the engine
+records this read appends a `read_back` action. This observes the connection at that point only. It cannot show that
+the client received the bytes. The next submission follows the usual recheck and dispatch rules. The start key
+window and the submission due date are unchanged.
 Legacy missing exits are reported as “出口未写”, with separate named repair requests; re-evaluation appends a new result.
 
 Administrative abandonment is permanent for that run: new submissions are kept verbatim and refused with
