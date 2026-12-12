@@ -78,6 +78,7 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
     }
     return {response,refused,failedSource};
   };
+  let stopped = false;
   probeLoop: for(const seat of spec.seats) {
     for(const [key,check] of Object.entries({version:seat.version,interfaces:seat.interfaces})) {
       const judge=(response:Exchange|undefined,refused:boolean)=>{
@@ -107,16 +108,24 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
       assessments.push(`src:${artifact.body.sha256}`);
       await journal.append(binding,'device_probe','validate','completed',{seat:seat.seat,check:key,matched,...(unjudged?{judged:false}:{}),...(reuse&&replayed?{reused_booking_run:replayed.run,reused_observed_at:replayed.observed_at}:{}),lease_digest:sha256Hex(canonicalBytes([context.lease_id,context.lease_token])),...(!matched?{missing_fact:`座位 ${seat.seat} 的 ${key}：${reason}`,next_action:key==='version'?(unjudged?'管理员读取该座位受限原件，核对版本提取声明只取出一个构建值后再采证':'管理员读取该座位受限原件，按锁定构建及已核实别名核对设备版本，恢复正确构建或修正提取声明后再采证'):'管理员读取该座位受限原件，逐一核对清单接口全集与实际接口，恢复缺少的接口事实或修正提取声明后再采证'}:{})},[`src:${artifact.body.sha256}`,...refs]);
       verified=verified && matched;
-      if(refused)break probeLoop;
+      if(refused){stopped=true;break probeLoop;}
     }
+    if(locked===null && !await assessResidue(seat, cleanSeat))break;
+  }
+  // A later seat can have changed build. Finish checking all identities before cleaning even the first seat.
+  if(locked!==null && !stopped) {
+    const clean = verified ? cleanSeat : undefined;
+    for(const seat of spec.seats) if(!await assessResidue(seat, clean))break;
+  }
+  async function assessResidue(seat: typeof spec.seats[number], cleanup: typeof cleanSeat): Promise<boolean> {
     for(const [position,probe] of (seat.residue??[]).entries()) {
       const key=`residue-${position+1}`;
       let {response,refused,failedSource}=await readSeat(seat,key,probe.command);
       let reading:ResidueReading=response?judgeResidue(at(response.value,spec.output),probe):{state:'unread',why:refused?'refused':'unavailable'};
       let autoCleanAttempted=false;
-      if(reading.state==='residue'&&cleanSeat){
+      if(reading.state==='residue'&&cleanup){
         autoCleanAttempted=true;
-        await cleanSeat(seat);
+        await cleanup(seat);
         const reread=await readSeat(seat,key,probe.command);
         response=reread.response;refused=reread.refused;failedSource=reread.failedSource;
         reading=response?judgeResidue(at(response.value,spec.output),probe):{state:'unread',why:refused?'refused':'unavailable'};
@@ -127,8 +136,9 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
       assessments.push(`src:${artifact.body.sha256}`);
       await journal.append(binding,'device_probe','validate','completed',{seat:seat.seat,check:key,state:reading.state,matched:clean,...(autoCleanAttempted?{auto_cleaned:clean,auto_clean_attempted:true}:{}),lease_digest:sha256Hex(canonicalBytes([context.lease_id,context.lease_token])),...(reading.state!=='clean'?{missing_fact:residueFact(seat.seat,probe.command,reading),next_action:residueNext(reading)}:{})},[`src:${artifact.body.sha256}`,...refs]);
       verified=verified && clean;
-      if(refused)break probeLoop;
+      if(refused)return false;
     }
+    return true;
   }
   const report=await records.artifacts.ingest({bytes:canonicalBytes({verified,assessments,...(reused.length?{reused_booking_versions:reused}:{}),...(unprobed.length?{unprobed_non_targets:unprobed}:{})}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:assessments}},author:{user:null},provenanceType:'projected',visibility:{readers:[binding.user],admins:true,packs:[],shareable:false}});
   await journal.append(binding,'result','read_back','completed',{reference:`src:${report.body.sha256}`,probe_assessments:assessments.length,...(unprobed.length?{unprobed_non_targets:unprobed,note:`${unprobed.length} 台清单设备未探测（非派发目标，按声明的类型闭集判定）；它们只按清单身份参与拓扑与地址绑定，不派发命令`}:{})},assessments);

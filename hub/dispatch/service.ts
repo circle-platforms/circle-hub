@@ -598,7 +598,7 @@ export class DispatchService {
       let probeError: unknown;
       let deviceIdentity = false;
       try {
-        deviceIdentity = await this.probeSeats(binding,d,session,context,true);
+        deviceIdentity = await this.probeSeats(binding,d,session,context,precheckOk && extraOk);
       } catch (error) {
         probeError = error;
         const failure = precheckFailure(error, 'probe');
@@ -1322,7 +1322,8 @@ export class DispatchService {
     return assessProbes(this.options.records,this.options.knowledge,binding,d,client,context,this.journal,this.sleep,observed,await this.bookingReplay(binding,d),cleanSeat);
   }
   private async bookingReplay(binding: JobBinding, d: ExecutorDefinition): Promise<{ ancestors: readonly string[]; leases: string } | undefined> {
-    if (!binding.input) return undefined;
+    // A held lease does not prevent a build change outside the Hub. Check a locked build on the devices for this job.
+    if (!binding.input || binding.input.build !== undefined) return undefined;
     try {
       const rows = await this.options.leases.holderSnapshot(d.resources);
       return leasesLive(rows, this.now().getTime()) ? { ancestors: binding.input.ancestors, leases: leaseGeneration(rows) } : undefined;

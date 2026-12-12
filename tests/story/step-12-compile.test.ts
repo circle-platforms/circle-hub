@@ -515,6 +515,28 @@ test('S12-20 续 设备上的构建换过了，他只说重新编译：开编时
   }
 });
 
+test('S12-20 续 同一份预订下交计划后第二台设备换了构建：不派发，也不清理第一台设备', T, async () => {
+  const lines = ['peer-x 192.0.2.99'];
+  const { booked } = await leftover('member', lines);
+  const [id] = autoids(1);
+  try {
+    const compile = await bed.startCompile({ cases: standardCases([id]), booking: booked.run, autoid: id });
+    await bed.handIn(compile);
+    const { send, clean } = bed.gateway.calls;
+    bed.gateway.behaviour.versionBySeat = { 1: 'Rel_FAMX_10_6_1_58' };
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'not_dispatched');
+    assert.equal(bed.gateway.calls.send, send);
+    assert.equal(bed.gateway.calls.clean, clean);
+    assert.deepEqual(bed.gateway.behaviour.residue.get(0), lines);
+    assert.ok((await bed.held()).some((row) => row.run === booked.run));
+  } finally {
+    bed.gateway.reset();
+    await bed.release(booked.run);
+  }
+});
+
 test('S12-21 交付的文件写在 Circle 的项目文件夹里，交付的工作簿就是 Hub 里验证过并留有记录的那一份', T, async () => {
   const m = await mixed();
   assert.ok(m.delivery.files.includes('case.xlsx') && m.delivery.files.includes('delivery_report.md') && m.delivery.files.includes('delivery.json'), '交付目录里的文件：' + m.delivery.files.join('、'));
