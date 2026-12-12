@@ -222,7 +222,7 @@ function cellInputs(change?: (entry: Record<string, any>) => void) {
 test('a reviewed cell entry is proposed separately and only it moves from unopened to allowed', () => {
   const { f, contract, profile } = cellInputs();
   const original = structuredClone(profile);
-  assert.deepEqual(cellProfile(profile, f.inventory, contract), { count: 1, candidate: null });
+  assert.deepEqual(cellProfile(profile, f.inventory, contract), { count: 1, allowed: 0, unopened: 1, unclassified: 0, candidate: null });
   for (const refused of [[], [approved, approved], [{ ...approved, reviewed: false }], [{ ...approved, method: 'command' }], [{ ...approved, object: 'other' }], [{ ...approved, parameters: {} }]]) {
     assert.throws(() => cellProfile(profile, f.inventory, contract, refused));
   }
@@ -248,5 +248,46 @@ test('approval cannot invent cell type, effect, or value authority', () => {
     const { f, contract, profile } = cellInputs(mutate);
     assert.equal(cellProfile(profile, f.inventory, contract).count, 0);
     assert.throws(() => cellProfile(profile, f.inventory, contract, [approved]));
+  }
+});
+
+test('an older profile can keep both new selectors closed or approve just one, without modifying the input', () => {
+  const { f, contract, profile } = cellInputs();
+  const second = { ...approved, object: 'device1' };
+  const doc = structuredClone(contract);
+  doc.objects.push({ e: second.object, status: 'enabled' });
+  doc.entries.push({ ...doc.entries.find((e: Record<string, unknown>) => e.f === second.method), e: second.object });
+  doc.runtime.block_model.cell_methods.push({ object: second.object, method: second.method });
+  doc.runtime.block_model.output_methods.push({ object: second.object, method: second.method, output: 'cell_text' });
+  const both = signTypedRuntime(doc);
+  profile.workbook.template = profileDocument(both).workbook.template;
+  profile.seats.push({ object: second.object, device: 'dut1', ordinal: 1 });
+  profile.unopened = [];
+  const before = structuredClone(profile);
+  assert.throws(() => checkProfile(profile, f.inventory, both));
+  assert.deepEqual(cellProfile(profile, f.inventory, both), { count: 2, allowed: 0, unopened: 0, unclassified: 2, candidate: null });
+  const { candidate } = cellProfile(profile, f.inventory, both, [second]);
+  assert.ok(candidate);
+  assert.deepEqual(profile, before);
+  assert.deepEqual(candidate.allowed.slice(0, -1), profile.allowed);
+  assert.deepEqual(candidate.allowed.at(-1), { ...f.profileDoc.allowed.at(-1), object: second.object });
+  assert.equal(candidate.unopened.length, 1);
+  assert.equal(candidate.unopened[0].object, approved.object);
+  assert.deepEqual(cellProfile(candidate, f.inventory, both), { count: 1, allowed: 1, unopened: 1, unclassified: 0, candidate: null });
+  assert.throws(() => cellProfile(candidate, f.inventory, both, [second]));
+  const complete = cellProfile(candidate, f.inventory, both, [approved]);
+  assert.ok(complete.candidate);
+  assert.deepEqual(cellProfile(complete.candidate, f.inventory, both), { count: 0, allowed: 2, unopened: 0, unclassified: 0, candidate: null });
+});
+
+test('a selector migration does not fill non-selector, undeclared or unseated gaps or waive the existing review', () => {
+  const { f, contract, profile } = cellInputs();
+  profile.unopened = [];
+  const incomplete = cellInputs(e => { delete e.cell_effect.value_policy; });
+  for (const review of [undefined, [approved]]) {
+    assert.throws(() => cellProfile({ ...profile, allowed: profile.allowed.slice(1) }, f.inventory, contract, review));
+    assert.throws(() => cellProfile({ ...profile, pending: [{}] }, f.inventory, contract, review));
+    assert.throws(() => cellProfile({ ...profile, seats: [] }, f.inventory, contract, review));
+    assert.throws(() => cellProfile({ ...incomplete.profile, unopened: [] }, incomplete.f.inventory, incomplete.contract, review));
   }
 });
