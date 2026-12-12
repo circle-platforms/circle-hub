@@ -880,6 +880,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "document_identity": {
+                "description": "The executor requires a fresh comparison of this document with its own precheck reading",
+                "type": "object",
+                "properties": {
+                  "slot": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slot"
+                ],
+                "additionalProperties": {}
               }
             },
             "required": [

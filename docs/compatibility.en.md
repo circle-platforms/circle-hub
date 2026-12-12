@@ -55,6 +55,7 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 ## History
 
 - 2026-12-12 (unreleased) Runners and administrators can request `/run-export/<run>/jobs?version=2` under the existing access rules. The `run-jobs@2` response adds `ended_at` to each job from its completion record. The value is `null` for an unfinished job, an unknown state or a missing completion time. The default `/jobs` still returns `run-jobs@1`.
+- 2026-12-12 (unreleased) An `executor@1` can declare the document and gateway identity fields in `precheck_context.document_identity`. When declared, `booking_documents[]` in `list_task_packs` names the `document_identity.slot`. Before starting, `case-compile` checks the gateway's independent reading via `GET /run-export/<booking>/inputs?workflow=case-compile`. The Hub checks again against the run's frozen revision before dispatch. Existing executors without this declaration keep their behavior. Have the gateway report its identity and update the Hub and compile tools before enabling this check.
 
 - 2026-12-12 (unreleased) The environment component keeps reporting device capability in `beds[].eligible` of `bed/match`. When matching cases, `own_bookings[].eligible` also checks whether a booking can be used for compilation. A lease without a booking run still holds the environment but cannot start a compile. For KityMinder, `case-compile` checks the quoted requirement passage against the decoded text of a single node.
 

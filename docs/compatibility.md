@@ -54,6 +54,7 @@
 ## 历史
 
 - 2026-12-12（未发布）运行者和管理员按原有权限请求 `/run-export/<运行>/jobs?version=2` 时，Hub 返回 `run-jobs@2`。每个作业新增 `ended_at`，取自该作业结束时的记录。作业未结束、状态未知或记录没有可核对的结束时间时，该值为 `null`。不带查询参数的 `/jobs` 保持 `run-jobs@1`。
+- 2026-12-12（未发布） `executor@1` 可在 `precheck_context.document_identity` 登记输入文档和网关预检的身份字段。声明后，`list_task_packs` 的 `booking_documents[]` 标出 `document_identity.slot`，`case-compile` 在开编前通过 `GET /run-export/<预订运行>/inputs?workflow=case-compile` 核对网关自报的身份，Hub 在派发前按运行冻结的文档重核。执行器未声明时沿用原行为。先让网关独立报告身份、更新 Hub 和编译工具，再登记此项。
 
 - 2026-12-12（未发布） 环境管理组件的 `bed/match` 继续用 `beds[].eligible` 表示设备能力。按用例匹配时，`own_bookings[].eligible` 还核对本人已有预订能否用于编译。只有租约、没有预订运行的占用仍保留，不能直接用于编译。`case-compile` 对 KityMinder 脑图按单个节点解码后的正文逐字核对规格书绑定引文。
 

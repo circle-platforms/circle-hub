@@ -5,6 +5,8 @@ import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
 import * as baselineOperations from './baselines.ts';
 import { environmentOf, runBound } from './precheck-context.ts';
+import { identityDocument, recordIdentity, type DocumentIdentityReading } from './document-identity.ts';
+import type { RunRecord } from '../../contracts/src/run.ts';
 import { parseDeviceDown, reportOutcome, runStop, type DeviceDown, type RunStop } from './report-outcome.ts';
 import { REPORT_READ_ATTEMPTS, REPORT_READ_WINDOW_MS, reportPending, reportReadDelay, trustedStatus } from './report-read.ts';
 import { releaseDigest, releaseField, releaseFailure, type ReleaseCheck } from './release-diagnostics.ts';
@@ -386,7 +388,7 @@ export class DispatchService {
       stop = this.heartbeat(binding, d, client, lease).stop;
       const context = { ...this.context(binding), lease_id: lease.id, lease_token: lease.token };
       stage='precheck';
-      try { const response = await this.retryRead(binding, client, 'precheck', context, Infinity); verified = await this.assessConditions(binding,d.conditions,response,context,'precheck.evaluated'); } catch(error) { verified = false;const failure=precheckFailure(error,stage);publicReason=failure.missing_fact;await this.journal.append(binding,'precheck.failure','validate','completed',{step:stage,...failure}); }
+      try { const response = await this.retryRead(binding, client, 'precheck', context, Infinity); verified = await this.assessPrecheck(binding,d,response,context); } catch(error) { verified = false;const failure=precheckFailure(error,stage);publicReason=failure.missing_fact;await this.journal.append(binding,'precheck.failure','validate','completed',{step:stage,...failure}); }
       const extra = await this.extraPrechecks(binding, d, client, context, true);
       stage='probe';const probed = await this.probeSeats(binding,d,client,context);
       verified = verified && extra && probed;
@@ -591,7 +593,7 @@ export class DispatchService {
       let precheckOk = false;
       try {
         const precheck = await this.retryRead(binding, session, 'precheck', context, Infinity);
-        precheckOk = await this.assessConditions(binding,d.conditions,precheck,context,'precheck.evaluated');
+        precheckOk = await this.assessPrecheck(binding,d,precheck,context);
       } catch (error) {
         precheckError = error;
         const failure = precheckFailure(error, 'precheck');
@@ -1273,6 +1275,15 @@ export class DispatchService {
     await this.journal.append(binding, 'acquire', 'lease', 'completed', { op:'acquire' satisfies LeaseOp,remote_lease: lease }, [response.source]);this.#leaseClocks.set(lease,{...started,ttl:lease.ttl}); return lease;
   }
   private opaque(value: unknown): boolean { return (typeof value === 'string' && !/[\x00-\x1f\x7f-\x9f]/.test(value) && value.length > 0 && value.length <= 4096 && !value.includes('[已隐藏]')) || (typeof value === 'number' && Number.isSafeInteger(value)); }
+  private async assessPrecheck(binding: JobBinding, d: ExecutorDefinition, response: Exchange, context: Record<string, unknown>, index = 0): Promise<boolean> {
+    const conditions = index ? d.precheck_reads[index - 1]!.conditions : d.conditions;
+    const ok = await this.assessConditions(binding, conditions, response, context, index ? `precheck.${index}` : 'precheck.evaluated');
+    const rule = d.precheck_context.document_identity;
+    if (!rule || (rule.read_index ?? 0) !== index) return ok;
+    const original = await identityDocument(this.options.records, binding, d.input_documents![rule.slot]!);
+    const reading = await recordIdentity(this.journal, binding, rule, original, response);
+    return ok && reading.matched === true;
+  }
   private async assessConditions(binding:JobBinding,conditions:ExecutorDefinition['conditions'],response:Exchange,context:Record<string,unknown>,phase:string):Promise<boolean> {
     const checks=conditions.map(c=>{
       const operator=Object.hasOwn(c,'equals')?'equals':c.at_least!==undefined?'at_least':'sha256';
@@ -1388,6 +1399,45 @@ export class DispatchService {
 
   /** What the devices under test of one environment show now, read through the enabled executor that covers it (decision 223); null when they could not be read. */
   async readTarget(by: Principal, target: string): Promise<deviceOperations.SeatReading[] | null> { return deviceOperations.readTarget.call(this.deviceContext(), by, target); }
+  /** A booking can ask only its own executor, under the same resource grants used to select its documents. */
+  async bookingIdentity(by: Principal, booking: RunRecord, workflow: string, read: (document: string) => Promise<Uint8Array | null>): Promise<DocumentIdentityReading | null> {
+    const log = (detail: string) => this.options.adminLog?.({ traceId: null, run: booking.run, what: 'booking precheck', detail: this.redactor.maskText(detail).slice(0, 1000) });
+    const lookup = async () => {
+      const found = await this.registry.bookingExecutors(by, booking, workflow, this.options.leases, this.now(), log);
+      return Array.isArray(found) && found.length === 1 && found[0]!.documents.manifest !== null ? found[0]! : null;
+    };
+    const selected = await lookup();
+    if (!selected) return null;
+    const { executor, documents } = selected;
+    const d = executor.definition, rule = d.precheck_context.document_identity;
+    if (!rule) return null;
+    const document = documents.inputs[rule.slot];
+    if (!document) return null;
+    const unknown = { slot: rule.slot, document, matched: null };
+    try {
+      const bytes = await read(document);
+      if (!bytes) return unknown;
+      return await this.queued(executor.id, async () => {
+        const current = await lookup();
+        if (current?.executor.resolved_digest !== executor.resolved_digest || current.documents.inputs[rule.slot] !== document) return null;
+        if ((await this.activeLeaseJobs(d.resources)).length) return null;
+        await this.assertNoSecrets(d);
+        await this.options.records.objects.put(canonicalBytes(d), 'application/json');
+        const binding = { ...deviceOperations.probeBinding(by, executor), run: booking.run };
+        return deviceOperations.withLease(this.deviceContext(), binding, d, async (client, leased) => {
+          const context = await leased();
+          const reply = rule.read_index ? await this.extraRead(binding, client, context, rule.read_index - 1)
+            : await this.retryRead(binding, client, 'precheck', context, Infinity);
+          const after = await lookup();
+          if (after?.executor.resolved_digest !== executor.resolved_digest || after.documents.inputs[rule.slot] !== document) return null;
+          return recordIdentity(this.journal, binding, rule, { document, bytes }, reply);
+        });
+      });
+    } catch (error) {
+      log(error instanceof Error ? error.name : 'identity unavailable');
+      return unknown;
+    }
+  }
 
   private async observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: NonNullable<ExecutorDefinition['probes']>['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> { return deviceOperations.observeSeats.call(this.deviceContext(), by, run, registered, seats, targets); }
   async askDevices(by: Principal, run: string, targets: ReadonlyArray<DeviceHelpTarget>): Promise<DeviceHelpResult[]> { return deviceOperations.askDevices.call(this.deviceContext(), by, run, targets); }
@@ -1454,18 +1504,24 @@ export class DispatchService {
 
   /** Post-terminal snapshot. Pass/fail stays as reported; only the shared-bed limit moves. */
   private async finishBed(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string, unknown>): Promise<BedReport | null> { return bedOperations.finishBed.call(this.bedContext(), binding, d, client, context); }
+  private async extraRead(binding: JobBinding, client: RpcClient, context: Record<string, unknown>, index: number): Promise<Exchange> {
+    for (let attempt = 1; ; attempt++) {
+      try { return await client.precheckRead(index, context); }
+      catch (error) {
+        const retry = canRetryRead(error, client.definition, context) && attempt < 3;
+        await this.journal.append(binding, `precheck.${index + 1}.retry`, 'read', 'error', { attempt, next_action: retry ? '自动重读该来源，未提交' : '修复读取声明、权限或存储后重跑预检，未提交' });
+        if (!retry) throw error;
+        await this.sleep(client.definition.poll_ms);
+      }
+    }
+  }
   private async extraPrechecks(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string, unknown>, collectAll: boolean): Promise<boolean> {
     let verified = true;
     for (const [index, check] of d.precheck_reads.entries()) {
       let ok = false;
       try {
-        let reply: Exchange | undefined;
-        for(let attempt=1;attempt<=3;attempt++) {
-          try{reply=await client.precheckRead(index,context);break;}
-          catch(error){const retry=canRetryRead(error,d,context);await this.journal.append(binding,`precheck.${index+1}.retry`,'read','error',{attempt,next_action:retry && attempt<3?'自动重读该来源，未提交':'修复读取声明、权限或存储后重跑预检，未提交'});if(!retry)break;if(attempt<3)await this.sleep(d.poll_ms);}
-        }
-        if(!reply)throw new Error('只读来源连续三次读取失败');
-        ok = await this.assessConditions(binding,check.conditions,reply,context,`precheck.${index+1}`);
+        const reply = await this.extraRead(binding, client, context, index);
+        ok = await this.assessPrecheck(binding, d, reply, context, index + 1);
         await this.journal.append(binding, `precheck.${index + 1}`, 'validate', 'completed', { matched: check.conditions.length ? ok : null, ...(check.conditions.length ? {} : { missing_fact: '只读原件已取得，但尚未登记期望条件；请转换核对后 update' }), started_at: reply.started_at, ended_at: reply.received_at }, [reply.source]);
       } catch { await this.journal.append(binding, `precheck.${index + 1}`, 'read', 'error', {step:`precheck.${index+1}`,missing_fact:`第 ${index+1} 个附加读取没有完整且可保存的应答或期望输入`,next_action:'管理员核对该附加来源的受限原件、权限、读取参数及本地存储，恢复缺失应答并登记期望条件后再采证'}); }
       verified = verified && ok;
@@ -1712,7 +1768,7 @@ export class DispatchService {
     const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token };
     try {
       const precheck = await this.retryRead(binding, client, 'precheck', context, Infinity);
-      if (!await this.assessConditions(binding, d.conditions, precheck, context, 'precheck.evaluated')) return false;
+      if (!await this.assessPrecheck(binding, d, precheck, context)) return false;
       if (!await this.extraPrechecks(binding, d, client, context, false)) return false;
       return await this.probeSeats(binding, d, client, context);
     } catch { return false; }

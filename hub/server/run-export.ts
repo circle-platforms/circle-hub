@@ -2,7 +2,7 @@
 // submission as stored (runner and administrators only); GET /run-export/<run>/sources/<sha256> answers the original bytes of one
 import { performance } from 'node:perf_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { RunId } from '../../contracts/src/common.ts';
+import { PackId, RunId } from '../../contracts/src/common.ts';
 import { RUN_HISTORY_MAX_RUNS } from '../../contracts/src/run.ts';
 import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
@@ -81,7 +81,7 @@ async function lockedKnowledge(deps: ServerDeps, principal: Principal, run: { ru
 
 export async function handleRunExport(request: IncomingMessage, response: ServerResponse, deps: ServerDeps, log: (line: string) => void): Promise<void> {
   const started = performance.now(); const raw = (request.url ?? '').replace(/^http:\/\/[^/]+/i, '');
-  const queried = /^([^?#]*\/history)\?(.*)$/.exec(raw);
+  const queried = /^([^?#]*\/(?:history|inputs))\?(.*)$/.exec(raw);
   const timedJobs = /^([^?#]+\/jobs)\?version=2$/.exec(raw);
   const path = queried ? queried[1] : timedJobs ? timedJobs[1] : raw;
   const limit = queried ? (/^limit=([1-8])$/.exec(queried[2])?.[1] ?? null) : undefined;
@@ -94,6 +94,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
   const lateOnly = parts.length === 2 && parts[1] === 'late';
   const historyOnly = parts.length === 2 && parts[1] === 'history';
   const inputsOnly = parts.length === 2 && parts[1] === 'inputs';
+  const workflow = inputsOnly && queried ? /^workflow=([^&]+)$/.exec(queried[2])?.[1] ?? '' : undefined;
   let principal: Principal | null = null; let status = 500; let bytes: Buffer = Buffer.from('Hub 内部错误\n'); let note = '内部错误';
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
@@ -114,8 +115,10 @@ export async function handleRunExport(request: IncomingMessage, response: Server
     else if (inputsOnly) {
       // Decision 232: what the run sealed beside what a run opened now would seal, for a client that is about to go on with it.
       status = 404; bytes = ABSENT; note = '运行不可见';
-      const answer = await deps.runs.exportInputs?.(principal, run) ?? null;
-      if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(answer)); note = '运行的输入现在是否相同'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+      const identity = workflow === undefined ? undefined : PackId.safeParse(workflow).success
+        ? await deps.dispatch?.bookingIdentity?.(principal, run, workflow) ?? null : null;
+      const answer = identity === null ? null : await deps.runs.exportInputs?.(principal, run) ?? null;
+      if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(identity ? { ...answer, document_identity: identity } : answer)); note = '运行的输入现在是否相同'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
     }
     else if (lateOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';
