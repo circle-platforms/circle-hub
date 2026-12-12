@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compileScopes, pendingScopes, workbookScopes } from './compile-capacity.ts';
+import { assessWorkbookScopes, compileScopes, pendingScopes, workbookScopes } from './compile-capacity.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { PROFILE_DOC } from './test-support.ts';
 import { generateWorkbookSet, GenerationError } from './generate.ts';
@@ -128,4 +128,49 @@ test('preparation and closing rows count once per workbook, explicit waits count
   profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 19);
   assert.deepEqual(workbookScopes(input), cases.map(id => [id]));
   assert.throws(() => generateWorkbookSet(pair), GenerationError);
+});
+
+test('one oversized plan is a non-dispatchable singleton, with exact row counts and no effect on either neighbour', () => {
+  const recipe = generationFixture(), { contract } = recipe, profile = structuredClone(recipe.profile);
+  profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 18);
+  const cases = ids(6), ready = cases.map(autoid => ({ autoid, slots: structuredClone(recipe.slots) }));
+  const extraWaits = (index: number, count: number) => ready[index].slots.steps.push(...Array.from({ length: count }, () => structuredClone(recipe.slots.steps[2])));
+  extraWaits(1, 6);
+  extraWaits(4, 5);
+  extraWaits(5, 7);
+  const input = { contract, profile, ready };
+  const result = assessWorkbookScopes(input);
+  assert.deepEqual(result.groups, [[cases[0]], [cases[1]], cases.slice(2, 4), [cases[4]], [cases[5]]]);
+  assert.deepEqual(result.groups.flat(), cases);
+  assert.deepEqual(result.oversized, [
+    { autoid: cases[1], required_rows: 11, available_rows: 10 },
+    { autoid: cases[5], required_rows: 12, available_rows: 10 },
+  ]);
+  const one = (index: number) => ({ ...recipe, profile, slots: ready[index].slots, fields: { ...recipe.fields, autoid: cases[index] } });
+  assert.throws(() => generateWorkbookSet([one(1)]), (error: unknown) => error instanceof GenerationError && error.pointer === '/profile/workbook/template');
+  assert.ok(readWorkbook(coreModel(generateWorkbookSet([one(4)])), one(4)).ok);
+  assert.deepEqual(assessWorkbookScopes({ ...input, ready: [ready[1]] }), { groups: [[cases[1]]], oversized: result.oversized.slice(0, 1) });
+  assert.throws(() => workbookScopes(input), CallFailure);
+});
+
+test('a group constraint, a missing fact or malformed data cannot be reported as a single oversized plan', () => {
+  const recipe = generationFixture(), { contract } = recipe, profile = structuredClone(recipe.profile), [first, second] = ids(2);
+  profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 18);
+  const large = structuredClone(recipe.slots);
+  large.steps.push(...Array.from({ length: 6 }, () => structuredClone(recipe.slots.steps[2])));
+  const input = { contract, profile, ready: [{ autoid: first, slots: large }, { autoid: second, slots: recipe.slots }] };
+  assert.throws(() => assessWorkbookScopes({ ...input, together: [[first, second]] }), CallFailure);
+  assert.throws(() => assessWorkbookScopes({ ...input, together: [[first, 'missing']] }), CallFailure);
+  assert.throws(() => assessWorkbookScopes({ ...input, maxWaitSeconds: 2 }), CallFailure);
+  assert.throws(() => assessWorkbookScopes({ ...input, ready: [input.ready[0], input.ready[0]] }), CallFailure);
+  for (const slots of [undefined, {}, { ...large, steps: null }, { ...large, expects: [] },
+    { ...large, expects: [{ ...large.expects[0], after: large.steps.length + 1 }] },
+    { ...large, bucket: 'different-bed' }]) {
+    assert.throws(() => assessWorkbookScopes({ ...input, ready: [input.ready[0], { autoid: second, slots }] }), CallFailure);
+  }
+  const damaged = structuredClone(profile);
+  damaged.workbook.template!.xlsx_base64 = '';
+  assert.throws(() => assessWorkbookScopes({ ...input, profile: damaged }), CallFailure);
+  delete damaged.workbook.template;
+  assert.throws(() => assessWorkbookScopes({ ...input, profile: damaged }), CallFailure);
 });
