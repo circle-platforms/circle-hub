@@ -16,7 +16,7 @@ import type { RunRecord } from '../../../contracts/src/run.ts';
 import { createEngineContext, type EngineContext, type RunsEngineDeps } from './deps.ts';
 import { unavailableError } from './errors.ts';
 import { previewReference, type ResolveAnswer } from './preview.ts';
-import { getResult, getRun, getRunStatistics, getRunStatisticsBatch, getRunSummary, listRuns, runHeader, runsFor, resultState, runVisible, type StoredResult } from './queries.ts';
+import { getResult, getRun, getRunStatistics, getRunStatisticsBatch, getRunSummary, listRuns, runHeader, runsFor, resultState, runView, runVisible, visibleRun, type StoredResult } from './queries.ts';
 import { runById, submissionByDigest, successorsOf } from './store.ts';
 import { latestSubmittedResult } from './predecessor-defaults.ts';
 import { resultReadableBy, runReadableBy } from './grounds.ts';
@@ -163,15 +163,13 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     },
     exportRun(user, run) {
       return withRequestPermissions(ctx.deps.records.artifacts, user, () => withQueryReads(ctx, async current => {
-        const detail = await getRun(current, user, run);
-        if (!detail || !mayExport(user, detail.run)) return null;
-        const stored = await runById(current.deps.records.store, run);
-        if (stored === null) return null;
+        const stored = await visibleRun(current, user, run);
+        if (!stored || !mayExport(user, stored.body)) return null;
         const selected = await latestSubmittedResult(current, stored);
         const readable = selected !== null && await resultReadableBy(current, stored.body, selected.body, user);
         const result = readable ? selected.body : null;
         const submission = result ? (await submissionByDigest(current.deps.records.store, run, result.submission))?.body ?? null : null;
-        return { run: detail.run, run_reference: recReference(stored.digest), accepted_result_reference: readable ? recReference(selected.digest) : null, result, submission };
+        return { run: await runView(current, stored.body), run_reference: recReference(stored.digest), accepted_result_reference: readable ? recReference(selected.digest) : null, result, submission };
       }));
     },
     exportLate(user, run) {

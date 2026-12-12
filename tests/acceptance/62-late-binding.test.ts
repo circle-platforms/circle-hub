@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -13,6 +13,9 @@ import { writePack } from '../../hub/runs/engine/testing/packs.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { connect, type McpClient } from './support/mcp.ts';
+import { fetchExportBytes, readExportMember } from '../../packs/workflow/case-compile/functions/export-bytes.ts';
+import { MAX_BYTES } from '../../packs/workflow/case-compile/functions/hub-retry.ts';
+import { CallFailure } from '../../packs/workflow/case-compile/functions/text.ts';
 
 const skip = await sandboxSkip();
 let postgres: TemporaryPostgres;
@@ -117,4 +120,58 @@ test('new late input takes precedence over a pending receipt after a disconnect'
   assert.equal(recovered.out.result?.locks.late?.inputs[0].reference, second.out.record);
   assert.equal(plan(recovered.out.result!, ITEM.two).status, 'satisfied');
   assert.equal(recovered.out.result?.rounds.used, 0);
+});
+
+test('large run exports authorize each range and never combine two accepted results', { skip, timeout: 180_000 }, async () => {
+  const cases = await client.upload(casesBytes(), 'synthetic-cases.json');
+  const started = await client.call('start_run', { pack: 'toy-stage', inputs: { cases: { reference: cases } } });
+  const run = started.out.run!.run, url = `${hub.url}/run-export/${run}`;
+  const first = stageSubmission(run, [ITEM.one, ITEM.two]);
+  // Both the submission and the validation record hold the text. Each fits in one record, the export of both does not.
+  first.items[0].slots.record[0].text = '文'.repeat(4 * 1024 * 1024);
+  const submitted = await hub.hub.runs.submitResult(writer.principal, first, { traceId: '2'.repeat(32), sessionId: 'sess-late-62' });
+  assert.equal(submitted.acceptance, 'accepted', JSON.stringify(submitted.errors));
+  const get = (token: string, extra: Record<string, string> = {}) => fetch(url, { headers: { authorization: `Bearer ${token}`, ...extra } });
+  const whole = await get(writer.token);
+  assert.equal(whole.status, 200);
+  const original = Buffer.from(await whole.arrayBuffer());
+  assert.ok(original.length > MAX_BYTES);
+  const hash = createHash('sha256').update(original).digest('hex');
+  const ranges: string[] = [];
+  const read = await fetchExportBytes(hub.url, writer.token, run, { fetch: async (address, init) => {
+    const response = await fetch(address, init);
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('etag'), `"${hash}"`);
+    if (ranges.length) assert.equal(new Headers(init?.headers).get('if-match'), `"${hash}"`);
+    ranges.push(response.headers.get('content-range')!);
+    return response;
+  } });
+  assert.deepEqual(ranges, [`bytes 0-${MAX_BYTES - 1}/${original.length}`, `bytes ${MAX_BYTES}-${original.length - 1}/${original.length}`]);
+  assert.ok(original.equals(read));
+  const path = join(packRoot, 'large-export.json');
+  await writeFile(path, read);
+  assert.ok(original.equals(await readExportMember(path, 'result', hash)));
+  await assert.rejects(readExportMember(path, 'result'), CallFailure);
+  await assert.rejects(readExportMember(path, 'result', '0'.repeat(64)), CallFailure);
+  const more = { range: `bytes=${MAX_BYTES}-`, 'if-match': `"${hash}"` };
+  const outsider = await hub.createUser('无关用户');
+  const refused = await get(outsider.token, more);
+  assert.equal(refused.status, 404);
+  assert.equal(refused.headers.get('content-range'), null);
+  assert.equal(refused.headers.get('etag'), null);
+  const different = await client.call('submit_result', stageSubmission(run, [ITEM.one, ITEM.two], '新的重组记录'));
+  assert.equal(different.out.acceptance, 'accepted');
+  assert.equal((await get(writer.token, more)).status, 412);
+  assert.equal((await get(writer.token, { range: more.range })).status, 416);
+  const legacy = await fetchExportBytes(hub.url, writer.token, run, { fetch: () => get(writer.token) });
+  assert.equal(JSON.parse(new TextDecoder().decode(legacy)).accepted_result_reference, different.out.record);
+  for (const header of ['content-range', 'content-digest', 'repr-digest', 'etag']) {
+    await assert.rejects(fetchExportBytes(hub.url, writer.token, run, { fetch: async (address, init) => {
+      const reply = await fetch(address, init);
+      const headers = new Headers(reply.headers);
+      headers.delete(header);
+      return new Response(reply.body, { status: reply.status, headers });
+    } }), CallFailure);
+  }
 });

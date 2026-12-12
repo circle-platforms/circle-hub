@@ -206,7 +206,7 @@ export async function openMergeStep(
         throw new MergeRefused(`--plans ${options.plans} 与本批绑定的计划 ${state.plan_result} 不一致`);
       }
     }
-    await generateWorkbook({ runDir: fetched, resultPath: join(fetched, 'result.json'), submissionPath: join(fetched, 'submission.json'), outPath: xlsx, ...(resolvedBatch.cases?.length ? { casesFilter: resolvedBatch.cases } : {}) });
+    await generateWorkbook({ runDir: fetched, resultPath: join(fetched, 'result.json'), submissionPath: join(fetched, 'submission.json'), outPath: xlsx, downloaded: receipt.files, ...(resolvedBatch.cases?.length ? { casesFilter: resolvedBatch.cases } : {}) });
     const bytes = await readFile(xlsx), digest = sha256(bytes);
     const uploaded = await call('upload_file', { file_path: bytes.toString('base64'), name: 'case.xlsx', media_type: XLSX, provenance_type: 'declared' });
     const reference = typeof uploaded.envelope?.reference === 'string' ? uploaded.envelope.reference : '';
