@@ -48,7 +48,7 @@ export { maskPlaceholder, isMaskableMediaType, compileMasking, MASKING_DICTIONAR
 export type { NamedVersion, VariableSnapshot, SecretWrite, SecretMaterial, PreparedSecrets } from './variables.ts';
 export { recordIntegrityNotes, noteRecordIntegrity, type RecordIntegrityNote } from './integrity-notes.ts';
 export { createRecordStore, verifiedBodyDigest, type StoreOptions } from './store.ts';
-export { currentExecutorDefinition, currentProjection, vocabularyRefusal } from './stored-shapes.ts';
+export { currentExecutorDefinition, currentProjection, storedProjectionRows, vocabularyRefusal } from './stored-shapes.ts';
 export { parseStrictJson } from './strict-json.ts';
 export { decodeCursor } from './db.ts';
 export { canonicalize, canonicalBytes, canonicalByteLength, createCanonicalEncoder, CanonicalizationError } from './canonical.ts';
