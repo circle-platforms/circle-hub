@@ -82,7 +82,27 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
     else if (!holds(quote, text)) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
   };
   check(binding.spec_quote, texts.spec, 'spec_quote', `规格书 ${binding.file} `);
-  check(binding.subject_quote, texts.subject, 'subject_quote', '脑图');
+  // The Hub can return KityMinder JSON with escaped node text. Check a passage within its
+  // own node so neither escape digits nor neighbouring nodes can complete a requirement.
+  let subject = texts.subject;
+  if (subject !== null) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(subject); } catch { /* The source can also be plain text. */ }
+    if (isRecord(parsed) && isRecord(parsed.root)) {
+      const pending = [parsed.root];
+      subject = '';
+      while (pending.length) {
+        const node = pending.pop()!;
+        const text = isRecord(node.data) ? node.data.text : undefined;
+        if (typeof text === 'string' && text.includes(binding.subject_quote)) {
+          subject = text;
+          if (holds(binding.subject_quote, text)) break;
+        }
+        if (Array.isArray(node.children)) for (const child of node.children) if (isRecord(child)) pending.push(child);
+      }
+    }
+  }
+  check(binding.subject_quote, subject, 'subject_quote', '脑图');
   return out;
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
