@@ -118,12 +118,31 @@ export function activeScope(index: Schedule) {
   };
 }
 
-export function splitScope(index: Schedule, groups: string[][]): void {
+export function splitScope(index: Schedule, groups: string[][], originalCount = index.scopes.length, occupied: ReadonlySet<string> = new Set()): void {
   const i = index.scopes.findIndex(row => row.delivery === undefined);
   const current = index.scopes[i];
   if (!current || groups.length < 2 || groups.some(group => !group.length) || !equal(groups.flat(), current.cases)) mismatch(INDEX);
-  const slot = Math.max(...index.scopes.map(row => row.slot)) + 1;
-  index.scopes.splice(i, 1, ...groups.map((cases, n) => ({ slot: slot + n, cases })));
+  let next = index.scopes.reduce((n, row) => Math.max(n, row.slot + 1), originalCount);
+  const fresh = (cases: string[]): Entry => {
+    while (occupied.has(String(next + 1))) next++;
+    return { slot: next++, cases };
+  };
+  // Keep the measured partition. For equally sized original ranges yet to open, the largest part that fit
+  // is only a planning limit. Each new range still goes through the template check with its own ready plans.
+  const limit = Math.max(...groups.map(group => group.length));
+  index.scopes = index.scopes.flatMap((row, n) => {
+    if (n === i) return groups.map(fresh);
+    if (n < i || row.slot >= originalCount || row.cases.length !== current.cases.length ||
+        occupied.has(String(row.slot + 1)) || Object.keys(row).some(key => key !== 'slot' && key !== 'cases')) return [row];
+    const parts: Entry[] = [];
+    let start = 0;
+    for (let remaining = Math.ceil(row.cases.length / limit); remaining > 0; remaining--) {
+      const end = start + Math.ceil((row.cases.length - start) / remaining);
+      parts.push(fresh(row.cases.slice(start, end)));
+      start = end;
+    }
+    return parts;
+  });
 }
 
 export function verifyScopeSource(open: Row, run: unknown, recompose: unknown, cases: string[]): void {

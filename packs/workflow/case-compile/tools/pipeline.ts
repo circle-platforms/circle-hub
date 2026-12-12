@@ -29,7 +29,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { reworkConflicts } from '../functions/rework-conflicts.ts';
 import { CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { plannedScopes } from '../functions/compile-capacity.ts';
-import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
+import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -1535,8 +1535,11 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
           const root = await readJson(a.open);
           if (!isRecord(root) || !isRecord(root.selection) || state.plan_history?.length ||
               (await readdir(workRoot(state))).some(name => name.startsWith('merge-'))) throw new CallFailure('invalid_parameters', '这份计划已经进入合并或返工，不能重分范围', '核对已提交的计划和上机记录');
-          const index = await readSchedule(a.open) ?? initialSchedule(root, root.selection as Selection);
-          splitScope(index, groups);
+          const selection = root.selection as Selection;
+          const index = await readSchedule(a.open) ?? initialSchedule(root, selection);
+          const occupied = new Set(existsSync(SCOPES) ? await readdir(SCOPES) : []);
+          splitScope(index, groups, selection.groups.length, occupied);
+          validateSchedule(index, root);
           await saveSchedule(index);
           Object.assign(collected, { split: true });
         }
