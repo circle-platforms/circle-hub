@@ -4,6 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Deliver consecutive mind map scopes independently and verify prior deliveries on resume. Bind scoped operations to registered execution identities, workbook bytes and per-row receipts.
+- Verify an executor’s document identity before writing and dispatch. Support conditional range downloads, shared judgment premises and optional job completion timestamps for delivery counts.
+
 - Match each completed booking to its run before recommending it for a compile. Read specification quotes in decoded mind map nodes so JSON escapes cannot be mistaken for digits of the requirement number.
 
 - Compile against the frozen dispatch limit, reuse the accepted plan for later batches and resume each batch from its own jobs. Delivery checks each workbook against the bytes sent and retains the separate verified files. Rework uses the evidence of the matching batch and sets aside a documented conflict for review only after checking the source quotes and device output. Recomposition checks every original action and statement type.

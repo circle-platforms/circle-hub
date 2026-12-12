@@ -53,6 +53,9 @@
 
 ## 历史
 
+- 2026-12-12（未发布）`case-compile` 3.31.0、`recompose` 1.4.0、`recompose-authority` 和 `recompose-adjudication` 1.1.28、`case-fidelity` 1.1.0、`mindmap-format` 1.0.30、`command-tools` 1.1.8。新编译按原件顺序分范围交付，默认每份 12 条。新版 Circle 工作流支持为每次代理调用设置 `maxDurationMs`。旧目录仍可续跑。KityMinder 节点可声明 `data.execution_context`。需要指定身份和分区时，运行环境的 `execution_contexts`、执行器的 `premises.execution_contexts` 和 `result.execution_contexts` 共同限定可用的执行方法和回执。先登记已核实的网关版本和证据，才可启用对应方法。
+- 2026-12-12（未发布）Hub 按原有读取权限支持分段下载，客户端用 `If-Match` 固定版本。新作业报告用摘要和 `$ref` 引用同一份 `judgment_premises`，新版能读取此前逐行保存的报告。先升级 Hub，再启用新任务包。旧版无法解释新引用，回滚至旧版时数据库和文件需与旧程序配套。
+
 - 2026-12-12（未发布）运行者和管理员按原有权限请求 `/run-export/<运行>/jobs?version=2` 时，Hub 返回 `run-jobs@2`。每个作业新增 `ended_at`，取自该作业结束时的记录。作业未结束、状态未知或记录没有可核对的结束时间时，该值为 `null`。不带查询参数的 `/jobs` 保持 `run-jobs@1`。
 - 2026-12-12（未发布） `executor@1` 可在 `precheck_context.document_identity` 登记输入文档和网关预检的身份字段。声明后，`list_task_packs` 的 `booking_documents[]` 标出 `document_identity.slot`，`case-compile` 在开编前通过 `GET /run-export/<预订运行>/inputs?workflow=case-compile` 核对网关自报的身份，Hub 在派发前按运行冻结的文档重核。执行器未声明时沿用原行为。先让网关独立报告身份、更新 Hub 和编译工具，再登记此项。
 
