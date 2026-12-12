@@ -7,11 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
 import { authoredWords, citedStatements, planOriginal } from '../functions/rework-conflicts.ts';
-import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { DELIVERY_PREFIX, latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
+import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { DELIVERY_PREFIX, latestReturns, readBatchReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, downloadRetryControl, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
@@ -75,16 +74,15 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const state = raw as unknown as StateView;
   const record = typeof state.open === 'string' ? await readJsonOrNull(state.open) : null;
   const left = isRecord(record) && Array.isArray(record.exclude) ? record.exclude.filter((value): value is string => typeof value === 'string') : [];
-  const index = input.returns === undefined ? null : await readJsonOrNull(join(input.returns, 'index.json'));
-  if (input.returns !== undefined) checkReturnsFormat(index, join(input.returns, 'index.json'));
-  const rows = input.returns === undefined ? null : ranRows(index);
-  const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
+  const byCase: Awaited<ReturnType<typeof readBatchReturns>> = input.returns ? await readBatchReturns(input.returns, state.plan_run) : new Map();
   const members = state.cases.filter((c) => c.stage === 'ready');
-  const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');
+  const whole = members.length > 0 && members.every((c) => byCase.get(c.autoid)?.row.verdict === 'pass');
   const accepted = whole ? members.map((c) => c.autoid) : [];
   const dropped = new Set(input.drop ?? []);
   const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
   const rounds = roundDirectories(state).reverse();
+  const plans = new Map([...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].map(p => [dirname(p.dir), p.run]));
+  const past = new Map<string, Awaited<ReturnType<typeof readBatchReturns>>>();
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
@@ -99,13 +97,18 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。', remedy: '由使用者决定什么时候补编。' } }); continue; }
     let texts: string[] = [];
     for (const round of rounds) {
-      const returned = await latestReturns(round);
-      if (!returned) continue;
-      texts = await deviceOutputs(returned.dir, autoid);
+      if (!past.has(round)) {
+        const plan = plans.get(round);
+        const returned = await latestReturns(round, plan);
+        past.set(round, returned ? await readBatchReturns(returned.dir, plan, returned.index) : new Map());
+      }
+      const evidence = past.get(round)?.get(autoid);
+      if (!evidence) continue;
+      texts = await deviceOutputs(evidence.dir, autoid);
       if (texts.length) break;
     }
     if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: neverRanNote(c) }); continue; }
-    const passed = byCase.get(autoid)?.verdict === 'pass';
+    const passed = byCase.get(autoid)?.row.verdict === 'pass';
     const evidence = lastOwnLine(texts);
     candidates.push({
       autoid, source: 'pipeline',
