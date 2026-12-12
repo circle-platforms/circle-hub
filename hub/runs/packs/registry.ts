@@ -1,4 +1,4 @@
-import {scopedRecordStore,memoReadPort,memoReadValue} from '../../records/api.ts';
+import {scopedRecordStore,memoReadPort,memoReadValue,withReadScope} from '../../records/api.ts';
 import {defaultParsers} from '../../refs/api.ts';
 import { PersonalPacks } from './personal.ts';
 import { embeddedProblems, type EmbeddedSkill } from './embedded.ts';
@@ -169,6 +169,7 @@ export interface PackRegistry {
 }
 
 const PRODUCTS_LOCK = '#products';
+const LIST_BATCH = 64;
 const DECLARATION_FILES: Readonly<Record<PackKind, readonly string[]>> = {
   workflow: ['workflow.json', 'requirements.json', 'checks.json', 'slots.schema.json', 'knowledge.json', 'SKILL.md'],
   product: ['product.json'],
@@ -487,12 +488,25 @@ class Registry implements PackRegistry {
     return out;
   }
 
+  // Each listing has its own read scope. Parallel indexed lookups share database round trips,
+  // while the authorization service still resolves each assignment and publication.
+  async #assignedVersions(resolve: (id: string) => Promise<PackVersionInfo | null>): Promise<PackVersionInfo[]> {
+    return withReadScope(async () => {
+      const ids = await this.#records.authorizations.packsFor(WHOLE_HUB);
+      const out: PackVersionInfo[] = [];
+      for (let i = 0; i < ids.length; i += LIST_BATCH) {
+        const infos = await Promise.all(ids.slice(i, i + LIST_BATCH).map(resolve));
+        for (const info of infos) if (info) out.push(info);
+      }
+      return out;
+    }, { isolated: true });
+  }
+
   async activeProducts(): Promise<ActiveProduct[]> {
-    const ids = await this.#records.authorizations.packsFor(WHOLE_HUB);
+    const versions = await this.#assignedVersions(id => this.latestVersion(id));
     const out: ActiveProduct[] = [];
-    for (const id of ids) {
-      const info = await this.latestVersion(id);
-      if (info === null || info.kind !== 'product') continue;
+    for (const info of versions) {
+      if (info.kind !== 'product') continue;
       const declarations = await this.declarations(info.digest);
       if (declarations?.kind === 'product') out.push({ info, product: declarations.product });
     }
@@ -612,13 +626,15 @@ class Registry implements PackRegistry {
   }
 
   async installedSkills(): Promise<OpenedPack[]> {
-    const out:OpenedPack[]=[];
-    for(const id of await this.#records.authorizations.packsFor(WHOLE_HUB)){
-      const decision=await this.#records.authorizations.latest('assign',WHOLE_HUB,id);
-      if(!decision||decision.body.revoked||!decision.body.bound)continue;
-      const info=await this.byDigest(decision.body.bound);
-      if(!info||info.kind!=='skill'||info.withdrawn)continue;
-      const opened=await this.open(info.digest);if(opened)out.push(opened);
+    const versions = await this.#assignedVersions(async id => {
+      const decision = await this.#records.authorizations.latest('assign', WHOLE_HUB, id);
+      if (!decision || decision.body.revoked || !decision.body.bound) return null;
+      return this.byDigest(decision.body.bound);
+    });
+    const out: OpenedPack[] = [];
+    for (const info of versions) {
+      if (info.kind !== 'skill' || info.withdrawn) continue;
+      out.push(await this.#openVersion(info));
     }
     return out;
   }
@@ -733,7 +749,11 @@ class Registry implements PackRegistry {
 
   async open(digest: string): Promise<OpenedPack | null> {
     const info = await this.byDigest(digest);
-    if (info === null) return null;
+    return info === null ? null : this.#openVersion(info);
+  }
+
+  async #openVersion(info: PackVersionInfo): Promise<OpenedPack> {
+    const { digest } = info;
     const record = (await this.#recordByDigest(digest)) as StoredRecord<PackVersionBody>;
     const extraction = await this.#extraction(record);
     const declarations = (await this.declarations(digest)) as PackDeclarations;
