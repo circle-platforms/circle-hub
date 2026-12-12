@@ -590,6 +590,88 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     aliasEcho = false;
     await release(booked);
   });
+  test('accepted dispatch skips only provably unrelated manifests after a release and retains ordered refusals', async t => {
+    const service = dispatch(), registry = service.registry, admin = bed.hub.admin.principal;
+    const original = await registry.readSource(executor);
+    assert.ok(original);
+    const added: string[] = [], before = submissions;
+    const add = async (manifest: string | null, warrant = original.source.proof.warrant_id) => {
+      const entry = await registry.add(admin, { ...original.source, manifest_sha256: manifest, proof: { ...original.source.proof, warrant_id: warrant } });
+      added.push(entry.id);
+      return entry.id;
+    };
+    t.after(async () => {
+      for (const id of added) await registry.disable(admin, id);
+      await registry.update(admin, executor, original.source);
+    });
+    const held = await booking();
+    const writing = await plan(held);
+    const duplicate = await add(sha256Hex(bytes(MANIFEST_DOC)));
+    const v = await verify(writing);
+    assert.equal(v.result?.acceptance, 'accepted');
+    assert.equal(submissions, before);
+    const inspect = async () => {
+      const get = service.options.runs.getRun;
+      let reads = 0;
+      service.options.runs.getRun = async (...args) => {
+        reads++;
+        return get.apply(service.options.runs, args);
+      };
+      try {
+        const result = await service.dispatchAccepted(v.run);
+        return { result, reads };
+      } finally { service.options.runs.getRun = get; }
+    };
+
+    // Both valid executors must still be counted. An extra mismatching manifest cannot authorize a third.
+    const pair = await inspect();
+    assert.equal(pair.result.started, false);
+    assert.equal(pair.result.executor, undefined);
+    const unrelated = await add('b'.repeat(64));
+    await add('c'.repeat(64));
+    const many = await inspect();
+    assert.deepEqual(many.result, pair.result);
+    assert.equal(many.reads, pair.reads, 'unrelated manifests add no run or lineage reads');
+    const missing = await add(null);
+    const withMissing = await inspect();
+    assert.ok(withMissing.reads > pair.reads, 'no digest leaves the full checks in place');
+    const noWarrant = await add('d'.repeat(64), null);
+    assert.ok((await inspect()).reads > withMissing.reads, 'no designated proof still takes the diagnostic path');
+    await registry.disable(admin, missing);
+    await registry.disable(admin, noWarrant);
+    await registry.disable(admin, duplicate);
+
+    // The registration that no longer matches its listing must be inspected again.
+    const list = registry.list.bind(registry);
+    registry.list = async by => {
+      const entries = await list(by);
+      await registry.update(admin, unrelated, original.source);
+      return entries;
+    };
+    try { assert.deepEqual((await inspect()).result, pair.result); }
+    finally { registry.list = list; }
+    assert.equal(submissions, before);
+    await registry.update(admin, unrelated, { ...original.source, manifest_sha256: 'b'.repeat(64) });
+
+    // With no release, all the diagnostics remain, including the first executor among equal ranks.
+    await registry.update(admin, executor, { ...original.source, manifest_sha256: 'e'.repeat(64) });
+    const first = (await list(admin)).find(row => row.definition.enabled && row.definition.proof.package === 'case-compile')!;
+    const declined = await inspect();
+    assert.equal(declined.result.started, false);
+    assert.equal(declined.result.executor, first.id);
+    assert.ok(declined.reads > pair.reads);
+    const explanation = await service.explainRelease(admin, v.run, first.id);
+    assert.deepEqual(declined.result.checks, [...explanation.checks, ...explanation.rows.filter(row => row.applicable).flatMap(row => row.checks)]);
+    assert.equal(submissions, before);
+    await registry.update(admin, executor, original.source);
+    const sent = await service.dispatchAccepted(v.run);
+    assert.equal(sent.started, true);
+    assert.equal(sent.executor, executor);
+    assert.equal(sent.status?.outcome, 'effective');
+    assert.equal(submissions, before + 1);
+    await release(held);
+  });
+
   test('a booking of part of the bed dispatches nothing and the runner is told why', async () => {
     const partial = (await start({ pack: 'test-bed', inputs: { inventory: startInputs().inventory }, parameters: { action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'load-balancer', count: 1 }] } } })).run!.run;
     assert.ok((await bed.hub.leases.view('bed/')).entries.length > 0);
