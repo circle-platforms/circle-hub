@@ -6,9 +6,43 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { sha256Hex } from '../../hub/records/api.ts';
-import { moduleDigests, reportDeliveries } from '../../scripts/real/accept/compile-delivery-report.ts';
+import { maximumInDay, moduleDigests, reportDeliveries } from '../../scripts/real/accept/compile-delivery-report.ts';
 import { autoids, closeCompileBed, COMPILE_SKIP, openCompileBed, standardCases } from '../story/support/compile.ts';
 import { requestHttp } from './support/console.ts';
+
+test('one UTC day contains both the device completion and delivery of each distinct item', () => {
+  const day = 86_400_000;
+  const base = Date.parse('2026-01-01T12:00:00.000Z');
+  const volume = (ended: number, delivered: number, ...items: string[]) => ({ ended: base + ended, delivered: base + delivered, items });
+  const empty = { unique_cases: 0, from_inclusive_utc: null, until_exclusive_utc: null };
+  assert.deepEqual(maximumInDay(base, base + 2 * day, [volume(0, day, 'a'), volume(-1, 2, 'b'), volume(day, 2 * day, 'c')]), empty);
+  const earlier = volume(0, 1, 'a', 'b');
+  const later = volume(day - 1, day, 'c', 'd');
+  const inside = volume(13, 22, 'b', 'c');
+  assert.deepEqual(maximumInDay(base, base + 2 * day, [later, earlier, inside]), {
+    unique_cases: 3, from_inclusive_utc: new Date(base).toISOString(), until_exclusive_utc: new Date(base + day).toISOString(),
+  });
+  const repeated = volume(day - 2, day + 1, 'b', 'e');
+  const best = maximumInDay(base, base + 2 * day, [earlier, later, inside, repeated, repeated]);
+  assert.deepEqual(best, {
+    unique_cases: 4, from_inclusive_utc: new Date(base + 2).toISOString(), until_exclusive_utc: new Date(base + day + 2).toISOString(),
+  });
+  assert.deepEqual(maximumInDay(base, base + 2 * day, [repeated, inside, later, earlier]), best);
+  assert.deepEqual(maximumInDay(base, base + 10, [earlier, later]), {
+    unique_cases: 2, from_inclusive_utc: new Date(base).toISOString(), until_exclusive_utc: new Date(base + 10).toISOString(),
+  });
+  assert.throws(() => maximumInDay(base, base + day, [volume(2, 1, 'a')]));
+});
+
+test('distinct IDs spread across days cannot inflate the number delivered within a day', () => {
+  const day = 86_400_000;
+  const ids = autoids(100);
+  const first = { items: ids.slice(0, 64), ended: 0, delivered: 1 };
+  const next = { items: ids.slice(64), ended: day, delivered: day + 2 };
+  assert.equal(maximumInDay(0, day * 3, [first, next]).unique_cases, 64);
+  const independent = { items: first.items, ended: day + 1, delivered: day + 4 };
+  assert.equal(maximumInDay(0, day * 3, [first, next, independent]).unique_cases, 100);
+});
 
 test('the module must belong to the exact source, item and knowledge root and be unambiguous', () => {
   const subject = 'a'.repeat(64), location = 'src:' + subject + '/kityminder@1/n/synthetic';
@@ -39,6 +73,10 @@ test('count a delivered pass once only after checking the actual dispatch and th
   assert.equal(counted.missing.module, 3);
   assert.equal(counted.receipts.length, 2);
   assert.equal(counted.excluded.duplicate_workbook, 2);
+  assert.equal(counted.maximum_in_24h.synthetic.unique_cases, 3);
+  assert.equal(counted.maximum_in_24h.operator_declared_device.unique_cases, 0);
+  assert.equal(counted.maximum_in_24h.device_unconfirmed.unique_cases, 0);
+  assert.deepEqual(counted.maximum_in_24h.operator_declared_device_modules, []);
   assert.equal(counted.legacy_history_reads, 0);
   for (const secret of [...ids, token, delivery.dir, bed.world.hub.mcpUrl, compile.planRun, bed.product.line, ...jobs.map(j => j.job)]) assert.equal(JSON.stringify(counted).includes(secret), false);
   const forbidden = await reportDeliveries(options, bed.other.token);
@@ -65,6 +103,7 @@ test('count a delivered pass once only after checking the actual dispatch and th
   assert.equal(response.stderr, '');
   const indexed = JSON.parse(response.stdout);
   assert.equal(indexed.synthetic_pass, 3);
+  assert.deepEqual(indexed.maximum_in_24h, counted.maximum_in_24h);
   assert.deepEqual(indexed.indexes, [{ index_sha256: sha256Hex(JSON.stringify(scoped)), complete: false, selected: 5, excluded: 1, unwritten: 1, pending: 1 }]);
   await writeFile(index, JSON.stringify({ ...scoped, cases: [...scoped.cases, ids[0]] }));
   assert.equal((await reportDeliveries({ ...options, directories: [], indexes: [index] }, token)).missing.index, 1);
@@ -107,6 +146,7 @@ test('count a delivered pass once only after checking the actual dispatch and th
   const matched = await reportDeliveries({ ...options, devices }, token);
   assert.equal(matched.synthetic_pass, 3);
   assert.equal(matched.operator_declared_device_pass, 0);
+  assert.equal(matched.maximum_in_24h.operator_declared_device.unique_cases, 0);
   // An old Hub has no version query. Forward every supported read unchanged to the real temporary Hub.
   let status = 404, legacyJobs = 0;
   const proxy = createServer(async (req, res) => {
@@ -136,4 +176,5 @@ test('count a delivered pass once only after checking the actual dispatch and th
   const tampered = await reportDeliveries(options, token);
   assert.equal(tampered.missing.delivery, 1);
   assert.equal(tampered.synthetic_pass, 0);
+  assert.equal(tampered.maximum_in_24h.synthetic.unique_cases, 0);
 });
