@@ -4,6 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Compile against the frozen dispatch limit, reuse the accepted plan for later batches and resume each batch from its own jobs. Delivery checks each workbook against the bytes sent and retains the separate verified files. Rework uses the evidence of the matching batch and sets aside a documented conflict for review only after checking the source quotes and device output. Recomposition checks every original action and statement type.
+- Check a locked build on every seat before dispatch or automatic cleanup. An authorized submitter can read back a current result recorded after disconnection without dispatching the same job again.
+
 ## 0.5.16 - 2026-12-11
 
 - Deliver a compile that left a case unwritten (decision 237; `case-compile` 3.30.23). A case the writer declares skipped is stopped by the pipeline, tried once more and left out of the plan run, so no plan of it reaches the Hub. The delivery tool closed a case that never ran only on what the Hub recorded about its plan, or on a conflict with the manual quoted word for word; for such a case it had neither, so it reported the delivery as incomplete and the workflow stopped with the booking kept, after the verified cases and the reports were written. The first real compile that reached delivery with such a case did so on 2026-12-11. A case the pipeline's state records as left out is now delivered as not written, with the pipeline's record of the reason, and does not hold the delivery back; the sentence that sent the reader to the Hub for a named exit is not printed for it. In `delivery.json` such a case is `quarantined`, not `pending`.

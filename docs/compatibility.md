@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-12（未发布） `case-compile` 3.30.24、`recompose` 1.3.11、`recompose-authority` 和 `recompose-adjudication` 1.1.27、`case-fidelity` 1.0.2、`failure-attribution` 1.0.5。分批上机时，`delivery.json` 用 `pass_volumes` 列出多份通过的工作簿，每份保留自己的用例、作业和 SHA-256。`pass_volume` 只对应 `case.xlsx`。未分批的补编若产生新的合并文件，`pass_volume.dispatched` 为 `false`，`runs` 指向组成它的各次验证，不再把其中一次的作业号当成合并文件的作业号。单份直接上机的工作簿沿用原格式。
+
 - 2026-12-11 发布 Hub v0.5.16（决定 237；没有新的记录种类、协议码、MCP 工具或数据库迁移，Hub 核心没有改）：`case-compile` 3.30.23。被流水线排除、没有写成的原始用例不再让交付停在「交付目录还缺 N 项」：交付照常收尾，这条用例按没有写成列出，原因取自流水线的记录。`delivery.json` 里这类用例的处置由 `pending` 改为 `quarantined`。
 - 2026-12-11 发布 Hub v0.5.15（决定 236；没有新的记录种类、协议码、MCP 工具或数据库迁移，通用模型版本不变）：`/run-export/<运行>/jobs` 的答复（`run-jobs@1`）里，各行不再带 `judgment_premises`；判断前提仍在作业指名的结果原件（`result`）里，只此一份。此前每一行都重复整份作业的全部判断前提，27 条用例的作业答复超过 20 MB，超出成员工具一次读取的 16 MiB 上限。工作流包的工具不读行里的这一份，更早版本的工具照常可用。`case-compile` 3.30.22：启动时一律用 `/run-export/<运行>/inputs` 问 Hub，正在等上机验证回传的编译也问（修订决定 232 的「三处不问」）。
 - 2026-12-11 发布 Hub v0.5.14（决定 235；没有新的记录种类、协议码、MCP 工具或数据库迁移，通用模型版本不变）：产品包 `product@1` 的 `command_policy`（`command-policy@1`）加可选字段 `credentials`：存放口令或其他密钥的参数（命令前缀、参数在签名里从 0 起的位置、产品文档的依据）。计划里带这种参数的命令在计划核对时判错误，写明位置和依据，不重复取值；可选的口令参数没有写时，同一条命令不受影响。不声明这个字段的产品包行为不变。`command-tools` 1.1.7、`case-compile` 3.30.21、`recompose` 1.3.10、`recompose-authority` 与 `recompose-adjudication` 1.1.26（后两者更新可接受的 `recompose` 版本）。命令规则随知识根冻结，发布声明了这个字段的产品包以后要重新生成各构建的手册和命令树。先升级 Hub 再发布这样的产品包：更早的 Hub，以及 `case-compile` 3.30.20 和更早版本的编译工具，读不了带这个字段的命令规则。
