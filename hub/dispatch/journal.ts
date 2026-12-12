@@ -2,11 +2,66 @@ import {EffectRecord} from '../../contracts/src/resources.ts';
 import {isEffectOutcome} from '../../contracts/generated/vocabulary.ts';
 import type { ActionBody, Principal, RecordsKit, StoredRecord, Transaction } from '../records/api.ts';
 import type { ActionKind, ActionResult } from '../../contracts/generated/vocabulary.ts';
-import { newId, sha256Hex, canonicalBytes } from '../records/api.ts';
+import { newId, sha256Hex, canonicalBytes, isSha256 } from '../records/api.ts';
 import type { HolderSnapshot } from '../leases/api.ts';
 import type { VerifiedInput } from './proof.ts';
 export interface JobBinding { run?:string; job: string; initiated_by: string; acting_by?: string; executor: string; executor_digest: string; executor_source_digest?:string; variables?:import('../../contracts/src/variables.ts').OrdinaryVariableUse[]; target_key: string; scope?: {target:string;origin:string}; input: VerifiedInput | null; user: string; resources: string[]; fences?: HolderSnapshot[]; context?: Record<string, unknown>; }
 export type Event = StoredRecord<ActionBody>;
+
+interface LeaseEvent {
+  job: string;
+  reservation?: string[];
+  readOnly?: true;
+  done?: true;
+  request?: string;
+  question?: true;
+  unfreeze?: true;
+  answers?: string[];
+}
+interface LeaseHistory {
+  job: string;
+  history: readonly (Event | LeaseEvent)[];
+  binding?: Pick<JobBinding, 'resources'>;
+  readOnly: boolean;
+}
+
+// The same request facts drive both the full journal and the lease projection. An explicit
+// empty answer list must remain distinct from an old, unaddressed unfreeze.
+function requestFacts(event: Event | LeaseEvent) {
+  if (!('body' in event)) return event;
+  const d = event.body.detail;
+  const facts: Pick<LeaseEvent, 'request' | 'question' | 'unfreeze' | 'answers'> = {};
+  if (d.uncertain === true && !Array.isArray(d.answers)) {
+    facts.request = event.digest;
+    if (d.question_sha256) facts.question = true;
+  }
+  if (d.unfreeze === true) {
+    facts.unfreeze = true;
+    if (Array.isArray(d.answers)) facts.answers = d.answers.flatMap(ref =>
+      typeof ref === 'string' && ref.startsWith('rec:') ? [ref.slice(4)] : []);
+  }
+  return facts;
+}
+
+// A stable projector for both indexes. Only digests and control flags may leave the verified row.
+function projectLeaseEvent(event: Event): string {
+  const d = event.body?.detail;
+  if (!d || !isSha256(d.job) || typeof d.phase !== 'string' ||
+      [d.done, d.uncertain, d.unfreeze, d.read_only].some(v => v !== undefined && typeof v !== 'boolean') ||
+      d.question_sha256 !== undefined && !isSha256(d.question_sha256) ||
+      d.answers !== undefined && (!Array.isArray(d.answers) || d.answers.some(ref =>
+        typeof ref !== 'string' || !ref.startsWith('rec:') || !isSha256(ref.slice(4))))) return 'null';
+  const row: LeaseEvent = { job: d.job, ...requestFacts(event) };
+  if (d.done === true) row.done = true;
+  if (d.phase === 'reservation') {
+    const binding = d.binding as JobBinding | undefined;
+    if (binding?.job !== d.job || !Array.isArray(binding.resources) || !binding.resources.every(key => typeof key === 'string')) return 'null';
+    row.reservation = binding.resources.map(key => sha256Hex(key));
+    if (d.read_only === true) row.readOnly = true;
+  }
+  return JSON.stringify(row);
+}
+
 export class Journal {
   readonly records: RecordsKit;
   readonly now: () => Date;
@@ -25,6 +80,43 @@ export class Journal {
   }
   async events(job: string,tx?:Transaction): Promise<Event[]> { return this.records.store.findMany<ActionBody>({ key: 'dispatch.job', values: [job], kind: 'action' },tx); }
   async targets(resources: readonly string[]): Promise<Event[]> { return this.records.store.findMany<ActionBody>({ key: 'dispatch.resource', values: resources.map(r => sha256Hex(r)), kind: 'action' }); }
+  async leaseHistories(keys: readonly string[]): Promise<LeaseHistory[]> {
+    const projected = await this.projectedLeaseHistories(keys);
+    if (projected) return projected;
+    const targets = await this.targets(keys);
+    const jobs = [...new Set(targets.map(e => String(e.body.detail.job)))].sort();
+    const histories = await this.histories(jobs);
+    return jobs.map(job => {
+      const history = histories.get(job) ?? [];
+      const reservation = history.find(e => e.body.detail.phase === 'reservation')?.body.detail;
+      return { job, history, binding: reservation?.binding as JobBinding | undefined, readOnly: reservation?.read_only === true };
+    });
+  }
+  private async projectedLeaseHistories(keys: readonly string[]): Promise<LeaseHistory[] | undefined> {
+    const store = this.records.store;
+    if (!store.findManyProjected) return;
+    const resources = new Map(keys.map(key => [sha256Hex(key), key]));
+    const targets = await store.findManyProjected<ActionBody>({ kind: 'action', key: 'dispatch.resource', values: [...resources.keys()] }, projectLeaseEvent);
+    if (targets.includes('null')) return;
+    const jobs = [...new Set(targets.map(text => (JSON.parse(text) as LeaseEvent).job))].sort();
+    // Resource membership discovers jobs only. Read all their events afresh, including
+    // later requests and answers without a resource index. Integrity errors must propagate.
+    const histories = new Map(jobs.map(job => [job, [] as LeaseEvent[]]));
+    for (let offset = 0; offset < jobs.length; offset += 128) {
+      const events = await store.findManyProjected<ActionBody>({ kind: 'action', key: 'dispatch.job', values: jobs.slice(offset, offset + 128) }, projectLeaseEvent);
+      for (const text of events) {
+        const event = JSON.parse(text) as LeaseEvent | null;
+        if (!event || !histories.has(event.job)) return;
+        histories.get(event.job)!.push(event);
+      }
+    }
+    return jobs.map(job => {
+      const history = histories.get(job)!;
+      const first = history.find(event => event.reservation);
+      const binding = first?.reservation && { resources: first.reservation.flatMap(hash => resources.has(hash) ? [resources.get(hash)!] : []) };
+      return { job, history, binding, readOnly: first?.readOnly === true };
+    });
+  }
   async blockers(executor:string,target:string,origin:string,resources:readonly string[]):Promise<string[]> {
     // Discover legacy reservations too, then inspect complete histories in bounded batches. A phase allow-list
     // drops terminal/refreeze/answer records and cannot establish whether a physical reservation still owns anything.
@@ -93,19 +185,19 @@ export class Journal {
   }
 }
 export const newJob = () => sha256Hex(newId('job'));
-export function openRequests(events:readonly Event[]):Event[] {
-  const pending=new Map<string,Event>();
+export function openRequests<T extends Event | LeaseEvent>(events:readonly T[]):T[] {
+  const pending=new Map<string,T>();
   for(const event of events) {
-    const d=event.body.detail;
-    if(d.uncertain===true && !Array.isArray(d.answers))pending.set(event.digest,event);
-    if(d.unfreeze===true) {
-      if(Array.isArray(d.answers)){for(const ref of d.answers)if(typeof ref==='string' && ref.startsWith('rec:'))pending.delete(ref.slice(4));}
-      else for(const [key,request] of pending)if(!request.body.detail.question_sha256)pending.delete(key);
+    const d=requestFacts(event);
+    if(d.request!==undefined)pending.set(d.request,event);
+    if(d.unfreeze) {
+      if(d.answers){for(const digest of d.answers)pending.delete(digest);}
+      else for(const [key,request] of pending)if(!requestFacts(request).question)pending.delete(key);
     }
   }
   return [...pending.values()];
 }
-export function isFrozen(events:readonly Event[]):boolean{return openRequests(events).length>0;}
+export function isFrozen(events:readonly (Event | LeaseEvent)[]):boolean{return openRequests(events).length>0;}
 /** Terminal no-send evidence frees occupancy; active reservations and unresolved effects remain exclusive. */
 export function holdsPhysicalTarget(events:readonly Event[]):boolean{
  if(isFrozen(events))return true;
@@ -122,7 +214,7 @@ export function holdsPhysicalTarget(events:readonly Event[]):boolean{
  if(end.outcome==='not_dispatched')return !(end.submit_invoked===false||end.phase==='boundary_refused'||lastIntent<0);
  return false;
 }
-export const isDone = (events: readonly Event[]) => events.some(e => e.body.detail.done === true);
+export const isDone = (events: readonly (Event | LeaseEvent)[]) => events.some(e => ('body' in e ? e.body.detail.done : e.done) === true);
 export const eventOf = (events: readonly Event[], phase: string) => [...events].reverse().find(e => e.body.detail.phase === phase);
 export const digestOfValue = (value: unknown) => sha256Hex(canonicalBytes(value));
 

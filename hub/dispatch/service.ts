@@ -276,15 +276,11 @@ export class DispatchService {
   /** Trusted lease boundary: unresolved effects block local release even after a terminal observation. */
   async activeLeaseJobs(keys: readonly string[]): Promise<Array<{key:string;job:string}>> {
     if (!keys.length) return [];
-    const keysSet=new Set(keys);const events=await this.journal.targets(keys);
-    const jobs=[...new Set(events.map(e=>String(e.body.detail.job)))].sort(),histories=await this.journal.histories(jobs);
+    const keysSet=new Set(keys);
     const rows:Array<{key:string;job:string}>=[];
-    for(const job of jobs){
-      const history=histories.get(job)??[];
-      const reservation=history.find(e=>e.body.detail.phase==='reservation');
-      const binding=reservation?.body.detail.binding as JobBinding|undefined;
+    for(const {job,history,binding,readOnly} of await this.journal.leaseHistories(keys)){
       if(!binding)throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
-      if(reservation?.body.detail.read_only===true || isDone(history) && !isFrozen(history))continue;
+      if(readOnly || isDone(history) && !isFrozen(history))continue;
       for(const key of binding.resources)if(keysSet.has(key))rows.push({key,job});
     }
     return rows.sort((a,b)=>a.key.localeCompare(b.key)||a.job.localeCompare(b.job));
