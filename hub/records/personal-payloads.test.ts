@@ -24,9 +24,13 @@ test('new personal bodies stay indirect, preserve their logical digest and are p
  const raw=(await db.query('SELECT body FROM records WHERE digest=$1',[record.digest])).rows[0].body;
  assert.ok(!String(raw).includes('synthetic-private'));
  assert.equal((await kit.personalPayloads!.inspect(record.digest))?.cleared,false);
+ const projected=()=> 'visible';
+ const visible=()=>kit.store.findManyProjected!({key:'synthetic.personal',kind:'memory_version',values:[owner.id]},projected);
+ assert.deepEqual(await visible(),['visible']);
  const independent=await kit.store.put({kind:'memory_version',schema:'memory-version@1',provenance:'declared',body:{...body,space:'team'}});
  const otherRecord=await kit.store.put({kind:'memory_version',schema:'memory-version@1',provenance:'declared',body:{...body,space:other.id}});
  await kit.personalPayloads!.purge(owner,INITIAL_PERSONAL_EPOCH);
+ assert.deepEqual(await visible(),[]);
  assert.equal(await kit.store.get(record.digest),null);
  assert.equal(await kit.store.getById(record.id),null);
  assert.equal(await kit.store.getByKey('memory_version','synthetic.personal'),null);
