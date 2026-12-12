@@ -37,6 +37,7 @@ import { syncProduct, type SyncOptions, type SyncReport } from './sync.ts';
 import { LinkReading } from './links.ts';
 import { KnowledgeViews } from './views.ts';
 import { withReadCache } from './read-cache.ts';
+import { mapLimited } from './concurrency.ts';
 
 
 function withoutEmptyConditions(page: NodesPage | null): NodesPage | null {
@@ -378,7 +379,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     if (product === null) return { ok: false, root: null, searched: [], query, reason: `没有已安装的产品包 ${productId}` };
 
     // The product pack as published is part of what is read: a pack published since is another reading.
-    const key = [product.product.id, product.digest, target.build ?? '', target.line ?? ''].join('\n');
+    const key = JSON.stringify([product.product.id, product.digest, target.build ?? null, target.line ?? null]);
     const clock = (): number => context.now().getTime();
     let reading: VersionReading | undefined;
     let previous: VersionPrevious | null = null;
@@ -477,15 +478,10 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
         const cachedArtifacts = new Map<string, { sha256: string; size: number; media_type: string; revision_id: string | null }>();
         const changedUris: string[] = [];
 
-        for (const orig of manifest.originals) {
-          if (orig.system === 'cache' || !orig.external_id) continue;
-          cachedArtifacts.set(orig.external_id, {
-            sha256: orig.sha256,
-            size: orig.size,
-            media_type: orig.media_type,
-            revision_id: orig.revision.revision_id ?? null,
-          });
-          const res = await context.external.read(orig.external_id, {
+        const originals = manifest.originals.filter((orig): orig is typeof orig & { external_id: string } =>
+          orig.system !== 'cache' && !!orig.external_id);
+        const checks = await mapLimited(originals, context.limits.listReadConcurrency, orig =>
+          context.external.read(orig.external_id, {
             principal: admin,
             run: null,
             purpose: 'knowledge cache revalidate',
@@ -495,6 +491,14 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
               last_modified: orig.revision.last_modified ?? null,
               content_length: orig.revision.content_length ?? orig.size,
             },
+          }));
+        for (const [i, orig] of originals.entries()) {
+          const res = checks[i];
+          cachedArtifacts.set(orig.external_id, {
+            sha256: orig.sha256,
+            size: orig.size,
+            media_type: orig.media_type,
+            revision_id: orig.revision.revision_id ?? null,
           });
           if (!res.ok) {
             searched.push({ kind: orig.system, location: orig.external_id, outcome: 'unavailable', detail: res.reason });
