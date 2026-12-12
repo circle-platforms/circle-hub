@@ -19,6 +19,7 @@ import { envelopeDigest, isSha256 } from './digest.ts';
 import { IntegrityError, LimitError } from './errors.ts';
 import { newId } from './ids.ts';
 import { vocabularyRefusal } from './stored-shapes.ts';
+import { ProjectedReads, fingerprint } from './projected-reads.ts';
 
 /** Dedicated two-key namespace for typed business identities, separate from all other records locks. */
 const BUSINESS_LOCK_SPACE = 730_160;
@@ -42,6 +43,7 @@ export class PgRecordStore implements RecordStore {
   readonly #db: Database;
   readonly personalPayloads:PgPersonalPayloads;
   readonly #options: StoreOptions;
+  readonly #projections = new ProjectedReads();
 
   constructor(db: Database, options: StoreOptions) {
     this.#db = db;
@@ -141,16 +143,53 @@ export class PgRecordStore implements RecordStore {
   }
 
   async findMany<B = unknown>(query: {key:string;values:readonly string[];kind?: import('./api.ts').RecordKind}, tx?: Transaction): Promise<StoredRecord<B>[]> {
+    const rows = await this.#findManyRows(query, tx);
+    return rows.map(row => verifiedRecord<B>(row, tx));
+  }
+
+  async #findManyRows(query: {key:string;values:readonly string[];kind?: import('./api.ts').RecordKind}, tx?: Transaction, known?: string[]): Promise<Row[]> {
     if (!INDEX_KEY.test(query.key)) throw new TypeError('invalid index key');
     if (query.kind !== undefined && !RecordKindSchema.safeParse(query.kind).success) throw new TypeError('unknown record kind');
     const values = [...new Set(query.values.filter(isIndexValue))];
     if (!values.length) return [];
+    const args: unknown[] = query.kind === undefined ? [query.key, values] : [query.key, values, query.kind];
+    // Both paths use exactly the same visibility gate and index at one statement snapshot.
+    if (known) args.push(known);
+    const join = known ? `LEFT JOIN unnest($${args.length}::text[]) AS held(digest) ON held.digest=r.digest` : '';
+    const body = known ? `CASE WHEN held.digest IS NULL THEN r.body END AS body,
+      CASE WHEN held.digest IS NOT NULL THEN encode(sha256(convert_to(r.body,'UTF8')),'hex') END AS body_hash,
+      NOT EXISTS (SELECT 1 FROM personal_record_bindings p WHERE p.record=r.digest) AS retainable` : 'r.body';
     const result = await this.#db.query(
       // A record that matches several values comes back once: chosen by digest, since DISTINCT would compare every body.
-      `SELECT r.seq,r.id,r.digest,r.kind,r.schema,r.provenance,r.created_at,r.body FROM hub_read_records() r
+      `SELECT r.seq,r.id,r.digest,r.kind,r.schema,r.provenance,r.created_at,${body} FROM hub_read_records() r ${join}
        WHERE r.digest IN (SELECT i.digest FROM record_index i WHERE i.key=$1 AND i.value=ANY($2::text[])) ${query.kind === undefined ? '' : 'AND r.kind=$3'} ORDER BY r.seq`,
-      query.kind === undefined ? [query.key,values] : [query.key,values,query.kind],tx);
-    return result.rows.map(row => verifiedRecord<B>(row,tx));
+      args, tx);
+    return result.rows;
+  }
+
+  async findManyProjected<B = unknown>(query: { key: string; values: readonly string[]; kind: import('./api.ts').RecordKind }, project: (record: StoredRecord<B>) => string): Promise<string[]> {
+    const input = { key: query.key, values: [...query.values], kind: query.kind };
+    const group = this.#projections.group(project);
+    const rows = await this.#findManyRows(input, undefined, [...group.keys()]);
+    const verified: Array<StoredRecord<B> | string> = [];
+    for (const row of rows) {
+      if (row.body !== null) {
+        verified.push(verifiedRecord<B>(row));
+        continue;
+      }
+      const cached = group.get(String(row.digest));
+      if (!cached || !row.retainable || !isSha256(row.body_hash) || cached.fingerprint !== fingerprint(row, row.body_hash)) {
+        if (cached) this.#projections.remove(cached);
+        // A changed row or concurrent eviction needs a full verified read. Never mix results from different snapshots.
+        return (await this.findMany<B>(input)).map(record => project(record));
+      }
+      verified.push(cached.value);
+    }
+    const results = verified.map(record => typeof record === 'string' ? record : project(record));
+    for (const [i, record] of verified.entries()) {
+      if (typeof record !== 'string' && !record.integrity_note && rows[i].retainable) this.#projections.remember(group, rows[i], results[i]);
+    }
+    return results;
   }
 
   async findUnsettled<B = unknown>(query: { kind: import('./api.ts').RecordKind; key?: string; values?: readonly string[]; closing: string; closingKind?: import('./api.ts').RecordKind; settled: string }, tx?: Transaction): Promise<StoredRecord<B>[]> {
