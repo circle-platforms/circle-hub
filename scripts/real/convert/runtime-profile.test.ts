@@ -3,6 +3,8 @@ import DISPATCH from '../../../packs/workflow/case-compile/tables/dispatch-roles
 import assert from 'node:assert/strict';
 import { runtimeDocument, entry, signRuntime, profileDocument } from '../../../packs/workflow/case-compile/testing/runtime.ts';
 import { parseRuntimeContract } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
+import { cellProfile } from './cell-profile.ts';
+import { cellFixture, cellPlan } from '../../../packs/workflow/case-compile/testing/blocks.ts';
 import { checkCoverage, checkProfile, draftProfile, reviewNotes } from './runtime-profile.ts';
 import { runtimeDigest } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
 import { promptContract } from '../../../packs/workflow/case-compile/testing/confirmations.ts';
@@ -198,4 +200,53 @@ test('the review list names typed options never supplied, one runner method open
   profile.allowed[4] = { ...profile.allowed[4], parameters: { line: 'device_cli', prompt: 'runner_option' }, unsupplied: undefined };
   assert.deepEqual(reviewNotes(profile, signed).filter(note => note.kind !== 'untyped_allowed'), []);
   assert.deepEqual(reviewNotes(profile, { schema: 'runtime-contract@2' }), []);
+});
+
+const approved = { object: 'device0', method: 'table_cell', reviewed: true };
+function cellInputs(change?: (entry: Record<string, any>) => void) {
+  const f = cellFixture(), doc = structuredClone(f.contractDoc);
+  const method = doc.entries.find((e: Record<string, unknown>) => e.f === approved.method);
+  method.signature.parameters[0].kind = 'positional_or_keyword';
+  method.cell_effect = { roles: ['cell_source','cell_selection'], budget: 256, device_calls: false,
+    value_policy: { schema: 'ascii-cell-value@1', characters: 'abc.-0123456789', min_length: 1, max_length: 128 } };
+  change?.(method);
+  const contract = signTypedRuntime(doc), profile = structuredClone(f.profileDoc);
+  profile.workbook.template = profileDocument(contract).workbook.template;
+  profile.synthetic = false;
+  profile.pending = [];
+  profile.allowed = profile.allowed.filter((call: Record<string, unknown>) => call.method !== approved.method);
+  profile.unopened = [{ object: approved.object, method: approved.method, parameters: [{ name: 'output', missing: '合成', reason: '合成', next: '合成' }] }];
+  return { f, contract, profile };
+}
+
+test('a reviewed cell entry is proposed separately and only it moves from unopened to allowed', () => {
+  const { f, contract, profile } = cellInputs();
+  const original = structuredClone(profile);
+  assert.deepEqual(cellProfile(profile, f.inventory, contract), { count: 1, candidate: null });
+  for (const refused of [[], [approved, approved], [{ ...approved, reviewed: false }], [{ ...approved, method: 'command' }], [{ ...approved, object: 'other' }], [{ ...approved, parameters: {} }]]) {
+    assert.throws(() => cellProfile(profile, f.inventory, contract, refused));
+  }
+  const { candidate } = cellProfile(profile, f.inventory, contract, [approved]);
+  assert.ok(candidate);
+  assert.deepEqual(candidate.unopened, []);
+  assert.deepEqual(candidate.allowed.slice(0, -1), profile.allowed);
+  assert.deepEqual(candidate.allowed.at(-1), f.profileDoc.allowed.at(-1));
+  assert.deepEqual(profile, original);
+  const check = (p: unknown) => checkContractShape(f.subject(cellPlan(), { contract, profile: p })).every(row => row.verdict === 'pass');
+  assert.equal(check(profile), false);
+  assert.equal(check(candidate), true);
+});
+
+test('approval cannot invent cell type, effect, or value authority', () => {
+  for (const mutate of [
+    (e: Record<string, any>) => { e.typed_authority.parameters.column.type = 'text'; },
+    (e: Record<string, any>) => { e.typed_authority.parameters.output.role = 'cell_selection'; },
+    (e: Record<string, any>) => { e.cell_effect.device_calls = true; },
+    (e: Record<string, any>) => { delete e.cell_effect.value_policy; },
+    (e: Record<string, any>) => { e.cell_effect.value_policy.min_length = 0; },
+  ]) {
+    const { f, contract, profile } = cellInputs(mutate);
+    assert.equal(cellProfile(profile, f.inventory, contract).count, 0);
+    assert.throws(() => cellProfile(profile, f.inventory, contract, [approved]));
+  }
 });

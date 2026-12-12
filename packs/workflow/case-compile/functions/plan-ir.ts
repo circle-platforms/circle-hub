@@ -7,6 +7,7 @@ import {
 } from './generated/skills/command-tools/plan-lowering/index.ts';
 import { readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
+import { commandTemplate } from './cell-commands.ts';
 import { commandDefinitions } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -62,13 +63,13 @@ function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Rec
 
 /** Whether a device line writes configuration, when the product declares its configuration access levels: the line is parsed against the
  * locked catalog and its signature's declared level decides. A line the catalog cannot place counts as writing. */
-export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): ((line: string) => boolean) | undefined {
+export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): PlanLoweringContext['configures'] {
   if (!policy?.configuration_access || !catalog) return undefined;
-  return (line) => {
+  return (line, register) => {
     const selected = selectedCatalog(catalog, { base: '/commands', lines: [line] });
     if (!('entries' in selected)) return true;
     const definitions = commandDefinitions({ root: catalog.root, entries: selected.entries });
-    const identity = commandIdentity(compileGrammar(definitions), line);
+    const identity = register ? commandTemplate(definitions, line, register) : commandIdentity(compileGrammar(definitions), line);
     if (!identity) return true;
     const signatures = definitions.filter((definition) => definition.path === identity.path).flatMap((definition) => definition.signatures);
     return writesConfiguration(policy, identity.path, signatureAccess(signatures, String(identity.signature)));
