@@ -107,7 +107,7 @@ test('eight queries keep each single result in order, including duplicates, with
     const a = await run(['--run', runDir, flag, first], dir);
     const one = files();
     assert.equal(one.filter(file => file === 'run.json').length, 1);
-    for (const file of ['sources.json', 'contract.json', 'profile.json', 'inventory.json']) assert.ok(one.includes(file));
+    for (const file of ['sources.json', 'contract.json', 'profile.json', 'inventory.json']) assert.equal(one.filter(name => name === file).length, 1);
     const b = await run(['--run', runDir, flag, second], dir);
     assert.equal(a.code, 0); assert.equal(b.code, 0);
     opens.mock.resetCalls(); reads.mock.resetCalls();

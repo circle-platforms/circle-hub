@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { lookupBlock, lookupMethod, lookupMethods, methodSourceOf, type BlockExample, type BlockSource, type MethodSource, type SourceFile } from '../functions/contract-lookup.ts';
-import { readSourceBytes, readSourceManifest, type SourceMaterial } from '../functions/source-materials.ts';
+import { readManifestSlots, readSourceBytes } from '../functions/source-materials.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
@@ -28,13 +28,13 @@ async function readRun(directory: string): Promise<{ [key: string]: unknown }> {
 export async function readMethodSource(directory: string): Promise<MethodSource> {
   await readRun(directory);
   const info = await lstat(join(directory, 'sources.json')).catch((e: NodeJS.ErrnoException) => (missing(e) ? null : Promise.reject(e)));
-  let manifest: SourceMaterial[] | null = null;
+  const slots = ['contract', 'profile', 'inventory'];
   const documents: { [slot: string]: unknown } = {}, files: { [slot: string]: SourceFile } = {};
   try {
-    if (info !== null) manifest = await readSourceManifest(directory);
-    for (const slot of ['contract', 'profile', 'inventory']) {
-      const row = manifest?.find((c) => c.slot === slot);
-      documents[slot] = parseJson(await readSourceBytes(directory, slot), `来源 ${slot}`);
+    const verified = info === null ? null : await readManifestSlots(directory, slots);
+    for (const slot of slots) {
+      const row = verified?.get(slot);
+      documents[slot] = parseJson(row?.bytes ?? await readSourceBytes(directory, slot), `来源 ${slot}`);
       files[slot] = { file: row?.file ?? `${slot}.json`, reference: row?.reference ?? null };
     }
   } catch (e) {
