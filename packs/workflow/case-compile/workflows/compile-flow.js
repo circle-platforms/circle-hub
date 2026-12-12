@@ -215,22 +215,27 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
 async function writeLoop(judge) {
   phase('编写')
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
-  // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
-  // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
+  // When a call is refused or retries are exhausted, stop assigning work. Finish recording the calls already
+  // in flight so a restart only needs the outstanding assignments.
   const composed = new Set()
   const launch = (action, retry = 0) => running.set(action.label, agent(action.description, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
     const byItself = v !== null && v !== undefined
     if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
     return { action, byItself, retry }
   }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
-  const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
-  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
+  let interrupted, unmade
+  const start = (step) => {
+    if (!interrupted && !unmade) for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action)
+    return step
+  }
+  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0
   for (let pauses = 0; ; ) {
     if (running.size) {
       const { action, byItself, refused, retry } = await Promise.race([...running.values()])
       const label = action.label
-      if (refused !== undefined) { unmade = { action, refused }; break }
+      if (refused !== undefined) { unmade ??= { action, refused }; running.delete(label); continue }
       if (!byItself) {
+        if (interrupted || unmade) { running.delete(label); continue }
         // Only an explicit same-endpoint model list can change the model of a failed assignment.
         if (retry < ctx.retries.length) {
           log(label + ' 没有交回结果，使用 ' + ctx.retries[retry] + ' 重试')
@@ -238,8 +243,9 @@ async function writeLoop(judge) {
           continue
         }
         // Preserve the pending assignment. Another launch resumes this scope without spending a case attempt on a service failure.
-        if (ctx.part || retry) { interrupted = '子代理没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
-        if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
+        if (ctx.part || retry) interrupted = '子代理没有跑成（模型服务出错，或被停下），没有一条用例为此耗次数'
+        else if (++broken >= 6) interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），没有一条用例为此耗次数'
+        if (interrupted) { running.delete(label); continue }
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
         running.delete(label); launch(action); continue
       }
@@ -252,6 +258,7 @@ async function writeLoop(judge) {
       }
       pauses = 0; continue
     }
+    if (interrupted || unmade) break
     const waiting = (step.waiting ?? []).length
     if ((!waiting && !(step.running ?? []).length) || ++pauses > 40) break
     step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))

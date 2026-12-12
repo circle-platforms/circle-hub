@@ -40,7 +40,10 @@ test('S12 两份独立范围的第一份先交付，第二份提交后断开，�
     const ran = await bed.inFolder(folder, tool[1] === 'recompose' ? '../../recompose/tools/' + tool[2] : tool[2], args, bed.member);
     return { code: ran.code, output: ran.stderr + ran.stdout };
   };
+  let outage = true, siblingCalls = 0;
   const agent = async (_text: string, options: { agentType: string; label: string }) => {
+    if (options.label === '重组 00' && outage) { outage = false; return null; }
+    if (options.label === '重组 01') siblingCalls++;
     const state: PipelineState = await json(stateFile);
     const c = state.cases.find(row => row.k === options.label.split(' ')[1])!;
     if (options.agentType === 'case-compile:compile-recomposer') {
@@ -75,7 +78,14 @@ test('S12 两份独立范围的第一份先交付，第二份提交后断开，�
   const flow = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
   const args = { skill: '/case-compile', subject, booking, booking_acquired: true, product: bed.product.names[0], build: bed.site.RELEASED, judge: 'model', model: 'synthetic-scripted-model', max_items: 2 };
   const launch = () => flow(agent, execute, args, () => {}, () => {});
+  const lost = await launch();
+  assert.equal(lost.status, 'stopped');
+  assert.equal(bed.gateway.submissions.length, 0);
+  const interrupted: PipelineState = await json(stateFile);
+  assert.equal(interrupted.cases[0].stage, 'recomposing');
+  assert.equal(interrupted.cases[1].record_accepted, true, 'a concurrent completed assignment must survive an unrelated model outage');
   const first = await launch();
+  assert.equal(siblingCalls, 1, 'resume must not repeat the completed sibling');
   assert.equal(first.status, 'stopped', JSON.stringify(first).slice(0, 600));
   assert.equal(first.completed_scopes, 1, first.reason);
   const partial: Schedule = await json(first.partial_delivery);
