@@ -692,6 +692,8 @@ export interface VaultVerification {
   failed: number;
   /** No entry could be verified or a required verification fact was unavailable. */
   unknown: boolean;
+  /** Separate counts per named secret, when the scan encountered named ciphertext or metadata. */
+  named?: { matched: number; failed: number };
 }
 
 export type VaultSecretMetadata = import('../../contracts/src/variables.ts').SecretRecord;
