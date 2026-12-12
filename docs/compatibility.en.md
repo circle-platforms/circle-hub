@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-13 (unreleased) `case-compile` 3.31.9 inspects the first three execution refusals per case during download. The optional `execution_evidence` field in the return index lists the file and one-based LF line spans for complete command echoes and replies that can be quoted. Selection still verifies the job, case, path and file digest. Older indexes and literal quotations remain supported.
+
 - 2026-12-13 (unreleased) `case-compile` 3.31.8 can recover a line selection encoded as text after a literal quote fails verification. For a failed host assertion, it checks the job, case, file digest, both failure reports and the complete five-line log entry before extracting the selected passage. The device verdict stays unchanged.
 
 - 2026-12-13 (unreleased) `command-tools` 1.1.10 accepts up to eight mixed or repeated `--param` and `--heads` queries. Single lookups keep their original format. Multiple lookups return ordered summaries or a JSON array with omissions marked. Verification remains separate. `case-compile` 3.31.7, `recompose` 1.4.2, `recompose-authority` and `recompose-adjudication` 1.1.30 retain support for earlier records.

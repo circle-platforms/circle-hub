@@ -4,6 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Identify complete refusal passages in downloaded sessions by their original line numbers.
+- Batch permission checks for live knowledge views within each request.
+
 - Verify selected lines of failed host assertions against both device reports before requesting another analysis.
 - Recheck visible records and their contents when reusing compact job histories for lease checks.
 
