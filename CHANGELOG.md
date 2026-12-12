@@ -4,6 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Verify selected lines of failed host assertions against both device reports before requesting another analysis.
+- Recheck visible records and their contents when reusing compact job histories for lease checks.
+
 - Read one frozen command catalog for up to eight parameter or prefix queries, with ordered results and explicit omissions.
 
 - Allow workflow callers to set case concurrency and wait before retrying incomplete agent calls with an alternate model.
