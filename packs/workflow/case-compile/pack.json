@@ -289,7 +289,7 @@
     },
     {
       "path": "functions/compile-capacity.ts",
-      "sha256": "1ff268cd710ca4797f35a708d2ca09dd62b48229316f221b73e9bfabddca0c9d",
+      "sha256": "4c75a4da0d0617246a47f6cc30168e18999a683a44ae40e210bb3c9f0f9ea0bd",
       "size": 11911
     },
     {
@@ -444,8 +444,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "0c81202018b65684024605de27a384421082d5845f70331f12ec56bf7d42f95d",
-      "size": 34910
+      "sha256": "9bd1ab5b33d020b1c89db5dc5f66466200b081fa6b767e577748c322a5ee1e6b",
+      "size": 37470
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -1349,8 +1349,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "54aac84f1a185b25661ed3cfc4e7bce5fbec070a644fab10f901f7939ca3376d",
-      "size": 60185
+      "sha256": "3378de106fd7f6ed9dce95ca25f8c3a08752c0a092e1892f0aca25fa533afe43",
+      "size": 61507
     }
   ]
 }

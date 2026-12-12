@@ -25,7 +25,8 @@ export interface LoweringIface { family: AddressFamily; address: string; value: 
 export interface LoweringDevice { name: string; type: string; ipv4: LoweringIface[]; ipv6: LoweringIface[] }
 export interface LoweringBed { name: string; devices: LoweringDevice[]; services: Array<{ host: string; ip: string; proto: string; port: number }> }
 export interface LoweringLease { key: string; until: string | null; mine?: boolean }
-export interface LoweringProfile { block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
+interface Session { id: string; object: string; method: string; segment: string; identity: string }
+export interface LoweringProfile { execution_contexts?: readonly Session[]; block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
 export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }> } }
 export interface PlanLoweringContext {
   knowledgeRoot: string; profileBed: string; profile?: LoweringProfile; bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; knowledgeTexts: ReadonlyMap<string, string>;
@@ -311,13 +312,41 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => { if (!isRecord(obj[key])) return undefined; const q = resolveQuoteLocator(obj[key] as QuoteLocator, ctx, `${ptr}/${key}`, problems); addQuote(q); return q; };
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
-  type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string };
+  // The frozen profile ties a session id to its own method. A different inverse method can have its own id for the same identity.
+  const sessions = (object: string, method: string) => {
+    const allowed = ctx.profile?.allowed.find(a => a.object === object && a.method === method);
+    if (allowed?.parameters.context !== 'execution_context') return undefined;
+    if (allowed.unsupplied?.includes('context') || !isCliCall(object, method)) return [];
+    return ctx.profile?.execution_contexts?.filter(s => s.object === object && s.method === method) ?? [];
+  };
+  const sourceSession = (call: Record<string, unknown>, pointer: string) => {
+    const object = String(call.object), method = String(call.method);
+    const id = isRecord(call.keywords) ? call.keywords.context : undefined;
+    const available = sessions(object, method);
+    if (id === undefined && !available) return undefined;
+    const found = (available ?? []).filter(s => s.id === id);
+    if (found.length === 1) return found[0];
+    problems.push({ code: 'invalid_ir', pointer: pointer + '/keywords/context', message: `收到 context=${JSON.stringify(id)}，${object}.${method} 允许的执行上下文为 ${JSON.stringify((available ?? []).map(s => s.id))}` });
+  };
+  type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session };
+  const cleanupKeywords = (c: Cleanup) => c.session ? { context: c.session.id } : {};
   const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>) => {
     const out: Cleanup[] = [];
     if (cleanupMode === 'manual') {
-      for (const m of ir.manual_cleanup_blocks ?? []) {
-        const call = sub(m.call, '/manual_cleanup_blocks');
-        out.push({ id: m.step_or_block_id, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs });
+      for (const [i, m] of (ir.manual_cleanup_blocks ?? []).entries()) {
+        const ptr = `/manual_cleanup_blocks/${i}/call`, call = sub(m.call, ptr);
+        const targets = entries.filter(e => e.id === m.step_or_block_id), source = targets[0]?.session;
+        const choices = sessions(call.object, call.method);
+        let session: Session | undefined;
+        if (source || choices || call.keywords?.context !== undefined) {
+          const same = (choices ?? []).filter(s => source && s.object === source.object && s.segment === source.segment && s.identity === source.identity);
+          if (targets.length !== 1 || same.length !== 1 || (call.keywords?.context !== undefined && call.keywords.context !== same[0].id)) {
+            problems.push({ code: 'manual_cleanup_not_allowed', pointer: ptr + '/keywords/context', message: `收到 context=${JSON.stringify(call.keywords?.context)}，与原操作同一设备、分区和身份的执行上下文为 ${JSON.stringify(same.map(s => s.id))}` });
+            continue;
+          }
+          session = same[0];
+        }
+        out.push({ id: `cleanup_${m.step_or_block_id}`, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs, session });
         review_flags.push({ block_id: m.step_or_block_id, code: 'manual_inverse_unverified', status: '未确认', reason: m.reason });
       }
       return out;
@@ -327,7 +356,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line, e.input_register) === false) continue;
       const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
       if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
-      if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs,
+      if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs, session: e.session,
         ...(e.input_register && (inv.command.includes('{}') || inv.command.includes('{0}')) ? { input_register: e.input_register } : {}) });
       else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id}（${e.line}）缺声明逆操作且未被运行器清理覆盖；请在产品规则声明或改用 cleanup_mode: "manual"` });
     }
@@ -346,27 +375,27 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const q = takeLoc(next, 'locator', `/blocks/${bi}`);
       if (q || isRecord(next.locator)) { delete next.locator; next.quote = q ?? { reference: '', text: '' }; }
       if ((next.kind === 'CONFIG' || (next.kind === 'STEP' && next.output === undefined)) && isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {
-        cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
+        cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], session: sourceSession(next.call, `/blocks/${bi}/call`), input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
       }
       return next;
     });
-    for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: {} }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
+    for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c) }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
     if (ir.block_context) {
       const rawCtx = sub(ir.block_context, '/block_context'), mapRow = (arr: Array<Record<string, unknown>> | undefined, p: string) => arr?.map((row, i) => { const r = { ...row }, q = takeLoc(r, 'locator', `${p}/${i}`); if (q) { delete r.locator; r.quote = q; } return r; }) ?? [];
       blockContext = { preconditions: mapRow(rawCtx.preconditions, '/block_context/preconditions'), causal_links: mapRow(rawCtx.causal_links, '/block_context/causal_links'), responders: mapRow(rawCtx.responders, '/block_context/responders') };
     }
     if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, q = takeLoc(next, 'locator', `/criteria/${ci}`); delete next.locator; next.quote = q ?? { reference: '', text: '' }; next.scope_root = ctx.knowledgeRoot; return next; });
   } else {
-    const cleanTargets: Array<{ id: string; object: string; method: string; line: string; refs?: string[]; ptr: string }> = [];
+    const cleanTargets: Array<Cleanup & { ptr: string }> = [];
     steps = sub(ir.steps ?? [], '/steps').map((s, si) => {
       const { id, precondition_locator, ...rest } = s, pre = precondition_locator ? resolveQuoteLocator(precondition_locator, ctx, `/steps/${si}/precondition_locator`, problems) : undefined;
       if (pre) addQuote(pre);
       if (Array.isArray(s.args) && typeof s.args[0] === 'string' && !Object.values(ctx.profile?.allowed.find((a) => a.object === s.object && a.method === s.method)?.parameters ?? {}).includes('wait')) {
-        cleanTargets.push({ id: id ?? `step_${si + 1}`, object: s.object, method: s.method, line: s.args[0], refs: s.author_step_refs, ptr: `/steps/${si}` });
+        cleanTargets.push({ id: id ?? `step_${si + 1}`, object: s.object, method: s.method, line: s.args[0], session: sourceSession(s, `/steps/${si}`), refs: s.author_step_refs, ptr: `/steps/${si}` });
       }
       return { ...rest, ...(pre ? { precondition_source: pre } : {}) };
     });
-    for (const c of deriveCleanups(cleanTargets)) steps.push({ object: c.object, method: c.method, args: [c.line], keywords: {}, cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
+    for (const c of deriveCleanups(cleanTargets)) steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
     expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = resolveQuoteLocator(e.locator, ctx, `/expects/${ei}/locator`, problems); addQuote(q); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: e.after }; });
   }
   if (problems.length) return { ok: false, problems };
