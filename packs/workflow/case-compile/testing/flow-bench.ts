@@ -20,8 +20,8 @@ export const autoidOf = (n: number): string => '99000000000000' + String(1000 + 
 const two = (n: number): string => String(n).padStart(2, '0');
 const planOf = (k: string, how: string) => ({ item: 'doc:' + k, handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {}, description: '一步' }] } }] } });
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
-const planRunOf = (n: number): string => 'run_01planplanplanplanplan' + two(n);
-const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge' + two(n);
+const planRunOf = (n: number): string => 'run_01planplanplanplanplan00' + two(n);
+const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge00' + two(n);
 
 export interface Out { code: number; output: string }
 export interface Options {
@@ -210,14 +210,21 @@ export async function makeWorld(options: Options = {}) {
           const resp = { outcomes: { not_dispatched: refused }, missing_facts: facts, message: '有 ' + refused + ' 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
-        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { dut0: join(folder, 'cases', autoid, 'session-1.txt') } }));
+        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
+        const job = folder + String(runNumber).padStart(52, '0'), sha256 = 'c'.repeat(64);
+        const log = '步骤 1：widget init\n' + LOG_LINE + '\n运行 ' + runNumber + '\n';
+        const session = 'dut0# widget init\n' + LOG_LINE + '\n';
+        const source = (text: string) => 'src:' + createHash('sha256').update(text).digest('hex');
         for (const row of rows) {
           await mkdir(join(out, folder, 'cases', row.item), { recursive: true });
-          await writeFile(join(out, row.log), '步骤 1：widget init\n' + LOG_LINE + '\n运行 ' + runNumber + '\n');
-          await writeFile(join(out, row.sessions.dut0), 'dut0# widget init\n' + LOG_LINE + '\n');
+          await writeFile(join(out, row.log), log);
+          await writeFile(join(out, row.sessions['dut0.txt']), session);
         }
+        const sealed = rows.map(({ item, verdict }) => ({ item, verdict, evidence: { log: source(log), sessions: { 'dut0.txt': source(session) } } }));
+        const binding = { job, plan_run: merge.plan, ended: 'done', outcome: 'effective' };
+        await writeJson(join(out, 'jobs.json'), { schema: 'run-jobs@1', run, jobs: [{ ...binding, verification_run: run, items: merge.cases, sha256, frozen: false, rows: sealed }] });
         const aborted = options.abortedRun ? { by: { item: merge.cases[0], step: 1 }, reason: '运行器断开', next_action: '核对设备残留后重试' } : undefined;
-        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
+        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ ...binding, workbook_sha256: sha256, missing_facts: [], ...(aborted ? { aborted } : {}), rows }] });
         const verdicts: Record<string, number> = {}; for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
         const resp = { outcomes: { effective: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts, files: rows.length * 2 + 2, withheld: [], syntax_rejected: 0, execution_refused: 0 };
         return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };

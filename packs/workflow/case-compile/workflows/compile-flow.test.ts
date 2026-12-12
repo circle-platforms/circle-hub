@@ -167,12 +167,12 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
   assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')} --schedule ${quote('open-compile.json')}`, THREE));
-  assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
+  assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge0001')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
   assert.equal(word(analysisBrief, '--role'), 'attribute');
   assert.ok(commandLine(analysisBrief).includes(' --role attribute '), analysisBrief);
-  assert.equal(at('assemble-delivery.ts'), withStdin(`node ${quote(run('assemble-delivery.ts'))} --hub %HUB_URL% --runs ${quote('run_01mergemergemergemerge01,run_01mergemergemergemerge02,run_01mergemergemergemerge03')} --recompose ${quote(RECOMPOSE_RUN)} --state ${quote('pipeline.json')} --returns ${quote(join('rework-3', 'returns-1'))} --open ${quote(join('rework-3', 'open-compile.json'))} --out ${quote('delivery-1')}`, ONE));
+  assert.equal(at('assemble-delivery.ts'), withStdin(`node ${quote(run('assemble-delivery.ts'))} --hub %HUB_URL% --runs ${quote('run_01mergemergemergemerge0001,run_01mergemergemergemerge0002,run_01mergemergemergemerge0003')} --recompose ${quote(RECOMPOSE_RUN)} --state ${quote('pipeline.json')} --returns ${quote(join('rework-3', 'returns-1'))} --open ${quote(join('rework-3', 'open-compile.json'))} --out ${quote('delivery-1')}`, ONE));
   assert.deepEqual([world.delivered[0]!.notes, result.status, result.delivery, world.deviceRuns.n], [{ cases: {} }, 'done', 'delivery-1', 3]);
   const kept = readJson(join('rework-2', 'notes', '00.json'));
   assert.deepEqual([kept.round, Object.keys(kept.cases), kept.cases[autoidOf(0)].evidence], [2, [autoidOf(0)], LOG_LINE]);
@@ -269,7 +269,7 @@ test('segmented open-merge crash before and after start_merge_run resumes idempo
   assert.equal((await mid.run(startArgs())).status, 'done');
   const resumed = mid.commands.slice(mark);
   assert.ok(!resumed.some((c) => c.includes(' collect ')), 'reuses already collected plans');
-  assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan01:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge01']);
+  assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan0001:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge0001']);
 });
 
 test('decision 219: a dispatch the Hub did not send stops the flow with the reasons it gave, whatever their wording, and nothing is sent again until the flow is started again', async () => {
@@ -291,7 +291,7 @@ test('decision 219: a dispatch the Hub did not send stops the flow with the reas
 // The Hub keeps the refusal of a dispatch it did not send: reading the returns again says it again until the plans are submitted again, and a submission made after the cause was handled is sent to the
 // devices. `handled` is what the administrator or the member does between two launches. A stop ends its launch, so a launch that finds the stop recorded is a start again.
 const BASELINE_MISSING = { fact: '本次测试环境尚未登记所需基线', next_action: '联系管理员登记本次环境所需基线，完成后重新核对本次环境' };
-const MERGE_RUN = 'run_01mergemergemergemerge01';
+const MERGE_RUN = 'run_01mergemergemergemerge0001';
 const STOP_FIRST = '暂时不可用：这次上机验证没有发到设备（本次测试环境尚未登记所需基线）。按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮上机，也不返工。';
 const STOP_AFTER_RESUBMIT = '暂时不可用：这次上机验证没有发到设备（本次测试环境尚未登记所需基线）。重新启动后已原样重交 1 次仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮上机，也不返工。';
 function refusingHub(refusal = BASELINE_MISSING) {
@@ -459,8 +459,33 @@ test('the failure analyst can correct an overlong or multiline cause at hand-bac
   }
 });
 
+test('a refused analyst leaves every accepted sibling note available on resume', async () => {
+  let unavailable = true;
+  const world = await makeWorld({
+    cases: 2, verdict: round => round === 1 ? 'fail' : 'pass',
+    refuses: (type, label) => unavailable && type === 'failure-attribution:failure-attributor' && label === '失败分析 00' ? 'unavailable' : undefined,
+  });
+  assert.equal((await world.run(startArgs())).status, 'stopped');
+  assert.equal(existsSync(join('notes', '00.json')), false);
+  const first = readFileSync(join('notes', '01.json'));
+  assert.equal(JSON.parse(first.toString()).cases[autoidOf(1)].evidence, LOG_LINE);
+  unavailable = false;
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.equal(world.started.filter(label => label === '失败分析 01').length, 1);
+  assert.deepEqual(readFileSync(join('notes', '01.json')), first);
+  assert.equal(world.merges.size, 2);
+});
+
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
+  const selected = await makeWorld({
+    verdict: r => r === 1 ? 'fail' : 'pass',
+    attributor: ({ autoid }) => ({ ...good, evidence: { source: join('a'.repeat(12), 'cases', autoid, 'dut0.txt'), first_line: 1, last_line: 2 } }),
+  });
+  assert.equal((await selected.run(startArgs())).status, 'done');
+  assert.equal(selected.commands.filter(c => c.includes(' note ')).length, 1);
+  assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { ...good, evidence: 'dut0# widget init\n' + LOG_LINE, round: 1 });
+
   const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
   assert.deepEqual([(await wRetry.run(startArgs())).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
 
