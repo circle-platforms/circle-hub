@@ -49,6 +49,8 @@ export async function makeWorld(options: Options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'compile-flow-'));
   process.chdir(dir);
   const count = options.cases ?? 1;
+  // Downloads keep all item indices at one width. A pipeline label still has a minimum width of two.
+  const indexOf = (n: number) => two(n).padStart(String(count - 1).length, '0');
   const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [], pauses: number[] = [];
   const merges = new Map<string, { plan: string; cases: string[] }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
@@ -73,7 +75,7 @@ export async function makeWorld(options: Options = {}) {
   const downloadRun = async (out: string, run: string, kind: 'recompose' | 'plan') => {
     await mkdir(join(out, 'items'), { recursive: true }); await mkdir(join(out, 'briefs'), { recursive: true });
     for (let n = 0; n < count; n++) {
-      const i = two(n);
+      const i = indexOf(n);
       if (kind === 'recompose') await writeJson(join(out, 'items', i + '.json'), { id: 'n/r' + i, fields: { case_id: autoidOf(n), node: 'n/' + i } });
       else { await writeJson(join(out, 'items', i + '.json'), { id: 'doc:' + i, fields: { autoid: autoidOf(n), title: '合成用例 ' + i }, location: { selector: 'n/' + i } }); await writeFile(join(out, 'briefs', i + '.md'), '合成简报'); }
     }
@@ -84,7 +86,7 @@ export async function makeWorld(options: Options = {}) {
     await writeJson(join(out, 'run.json'), { run, sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
-  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
+  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + indexOf(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
   const inner: RunTool = async (skill, tool, args) => {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
@@ -263,8 +265,9 @@ export async function makeWorld(options: Options = {}) {
     await new Promise((done) => setTimeout(done, 1));
     if (!(options.ends?.(label, start) ?? true)) { working--; return null; }
     if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
-    if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', k + '.json'), '{}'); }
-    else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', k + '.json'), JSON.stringify(planOf(k, 'written'))); }
+    const index = indexOf(Number(k));
+    if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', index + '.json'), '{}'); }
+    else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, 'written'))); }
     working--; return 'done';
   };
 
