@@ -10,7 +10,8 @@ import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
 
 const OPTIONS: Record<string, boolean> = { run: true, method: false, methods: false, block: false }, FORMS = ['method', 'methods', 'block'] as const;
-const USAGE = "node '<技能目录>/tools/contract-lookup.ts' --run '<运行目录>' 加 --method '<对象>.<方法>'、--methods '<对象>' 或 --block '<块种类>' 之一";
+const MAX_QUERIES = 8;
+const USAGE = `node '<技能目录>/tools/contract-lookup.ts' --run '<运行目录>' 加 --method '<对象>.<方法>'、--methods '<对象>' 或 --block '<块种类>' 之一（--method 或 --methods 可重复，最多 ${MAX_QUERIES} 项）`;
 const RETRY_SOURCES = '用 tools/download-run.ts 重新下载本次运行，run.json、sources.json 与 sources/ 留在同一个目录里';
 export interface ContractLookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 const missing = (e: unknown): e is NodeJS.ErrnoException => e instanceof Error && ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR');
@@ -62,15 +63,50 @@ function once(error: unknown): unknown {
   const fact = error.fact.replace(/^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u, '');
   return fact === error.fact ? error : new CallFailure(error.category, fact, error.next_action, { ...(error.path === undefined ? {} : { path: error.path }), ...(error.legal_form === undefined ? {} : { legal_form: error.legal_form }) });
 }
+function parseLookup(argv: string[]) {
+  const singles: string[] = [];
+  const queries: Record<typeof FORMS[number], string[]> = { method: [], methods: [], block: [] };
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i], value = argv[i + 1];
+    if (flag !== '--method' && flag !== '--methods') {
+      singles.push(...argv.slice(i, i + 2));
+      continue;
+    }
+    const items = flag === '--method' ? queries.method : queries.methods;
+    if (value === undefined || value.startsWith('--')) throw new CallFailure('invalid_parameters', `${flag} 第 ${items.length + 1} 项缺少值（${value === undefined ? '末尾没有参数' : '收到 ' + JSON.stringify(value)}）`, USAGE);
+    items.push(value);
+  }
+  const args = parseCliOptions(singles, OPTIONS, USAGE);
+  if (args.block !== undefined) queries.block.push(args.block);
+  const given = FORMS.filter((name) => queries[name].length > 0);
+  if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? '缺少 --method、--methods 或 --block，必须写一个' : `--method、--methods 与 --block 只能选一种（收到 ${given.map(name => '--' + name).join('、')}）`, `请按 ${USAGE} 重试`);
+  const form = given[0]!, values = queries[form];
+  if (values.length > MAX_QUERIES) throw new CallFailure('invalid_parameters', `--${form} 收到 ${values.length} 项，每次允许 1 到 ${MAX_QUERIES} 项`, USAGE);
+  return { directory: args.run!, form, values };
+}
 export async function main(argv: string[], io: ContractLookupIo = {}): Promise<number> {
   const out = io.out ?? ((t: string) => { process.stdout.write(t); }), err = io.err ?? ((t: string) => { process.stderr.write(t); });
   try {
-    const args = parseCliOptions(argv, OPTIONS, USAGE), given = FORMS.filter((name) => args[name] !== undefined);
-    if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? '缺少 --method、--methods 或 --block，必须写一个' : '--method、--methods 与 --block 只能写一个', `请按 ${USAGE} 重试`);
-    const run = resolveRun(args.run!, resolveCwdRoots(io.cwd), RETRY_SOURCES), form = given[0]!;
-    if (form === 'block') out(lookupBlock(await readBlockSource(run.directory.canonical), args.block!));
-    else { const src = await readMethodSource(run.directory.canonical); out(form === 'method' ? lookupMethod(src, args.method!) : lookupMethods(src, args.methods!)); }
-    return 0;
+    const { directory, form, values } = parseLookup(argv);
+    const run = resolveRun(directory, resolveCwdRoots(io.cwd), RETRY_SOURCES);
+    if (form === 'block') {
+      out(lookupBlock(await readBlockSource(run.directory.canonical), values[0]!));
+      return 0;
+    }
+    const source = await readMethodSource(run.directory.canonical);
+    const lookup = form === 'method' ? lookupMethod : lookupMethods;
+    let failed = false;
+    for (const [i, value] of values.entries()) {
+      let text: string;
+      try { text = lookup(source, value); }
+      catch (error) {
+        if (values.length === 1 || !(error instanceof CallFailure)) throw error;
+        failed = true;
+        text = formatClientCallError(once(error)) + '\n';
+      }
+      out(values.length === 1 ? text : `[${i + 1}/${values.length} --${form}]\n${text}`);
+    }
+    return failed ? 1 : 0;
   } catch (error) { err(formatClientCallError(once(error)) + '\n'); return 1; }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));
