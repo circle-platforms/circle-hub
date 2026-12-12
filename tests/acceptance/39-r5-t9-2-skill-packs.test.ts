@@ -67,7 +67,8 @@ async function publish(pack: string): Promise<{ version: string; digest: string 
   }
 }
 
-test('mindmap, xlsx, xml and html skills are named when missing and old references keep the locked digest', async () => {
+test('mindmap, xlsx, xml and html skills are named when missing and old references keep the locked digest', async t => {
+  const opens = t.mock.method(bed.registry, 'open');
   for (const pack of ['mindmap-format', 'workbook-format', 'xml-format', 'html-format']) {
     const spec = await documentOf(pack);
     const published = await publish(pack);
@@ -92,7 +93,13 @@ test('mindmap, xlsx, xml and html skills are named when missing and old referenc
     assert.equal(installed.resolved, true, `${pack} ${JSON.stringify(installed)}`);
     if (!installed.resolved) return;
     assert.equal(verifyQuote(installed, spec.quote), true);
+    opens.mock.resetCalls();
     const frozen = await parsers.freeze!([{ pack, version: published.version }]);
+    assert.ok(opens.mock.callCount() <= 1, 'freezing one installed skill must not reopen it for each dependency and parser');
+    assert.equal(frozen.parsers.get(spec.parser)?.skill_digest, published.digest);
+    opens.mock.resetCalls();
+    await frozen.parsers.get(spec.parser)!.parseAsync!(spec.bytes);
+    assert.ok(opens.mock.calls.some(call => call.arguments[0] === published.digest), 'an actual parse reopens the frozen digest');
     const savedRunId = newId('run');
     const savedRun = RunRecord.parse({ ...runRecord, run: savedRunId, runner: bed.bob.id, skills: frozen.skills, items: [] });
     await bed.kit.store.put({ kind: 'run', schema: 'run@1', provenance: 'projected', body: savedRun, index: [{ key: 'runs.id', value: savedRunId }] });
