@@ -13,7 +13,7 @@ import {
   type CompileBriefV1,
 } from '../functions/authoring-brief.ts';
 import { buildCaseIdSet, type PriorAttributionItem } from '../functions/rework-history.ts';
-import { withLate } from '../functions/late.ts';
+import { checkFrozenItem, withLate } from '../functions/late.ts';
 import { detectCaseHeadingMarkers, escapeRegExp, extractScopeUserRulings } from '../functions/scope.ts';
 import {
   renderTaskBrief,
@@ -474,6 +474,15 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const runCtx = role.key === 'plan' || role.key === 'attribute'
     ? await resolveOptionalRunContext(cwd, options, briefPath)
     : null;
+  const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
+  if (role.key === 'recompose' && !allowAllScope && options.runDir !== undefined) {
+    const dir = resolveRunDirectory(options.runDir, cwd);
+    const frozen = resolveExistingFileInsideCwd(cwd, join(dir.relative, 'run.json'), '--run');
+    const run = parsedPlanFile(frozen.relative, await readFile(frozen.canonical));
+    checkFrozenItem(isRecord(run) ? run.items : undefined, readItem, options.itemPath ?? briefPath);
+  } else if (role.key === 'plan' || readItem !== undefined) {
+    checkFrozenItem(runCtx?.frozenItems, readItem, options.itemPath ?? briefPath);
+  }
   const siblingItem = withLate(readItem, runCtx?.late ?? null);
   if (siblingItem !== readItem) for (const id of buildCaseIdSet('', siblingItem)) caseIds.add(id);
 
@@ -560,7 +569,6 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 
   if (compileBrief && role.key !== 'fidelity') compileBrief = withScopeUserRulings(compileBrief, extractScopeUserRulings(rawScopeText, new Set([compileBrief.identity.item_id, compileBrief.identity.autoid, compileBrief.materials.original_case.recomposition.case_id]), compileBrief.identity.autoid || compileBrief.identity.item_id), scopeResolved.relative);
 
-  const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
   const scopeText = extractCaseScopeText(rawScopeText, caseRef, caseIds, {
     allowAll: allowAllScope,
     scopeRelative: scopeResolved.relative,

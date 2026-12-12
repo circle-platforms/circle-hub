@@ -564,8 +564,8 @@
     },
     {
       "path": "functions/late.ts",
-      "sha256": "637737fb905e523b3ab7cd01f5c541551fc5f703d658e56e344ca9659c628136",
-      "size": 5165
+      "sha256": "92c7f1d3970a21fbfdeddad48f553e1d2770ae0295f4948b0c67a01970afc1f8",
+      "size": 5856
     },
     {
       "path": "functions/length-literals.ts",
@@ -1174,8 +1174,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "17821da2b2dd805335b75add5d6f0a25b25734c7bf554aeff406583d57984cb2",
-      "size": 27069
+      "sha256": "aaa52f4f1d08712130a60d3640525757d74fd3604b00b1c523064ee20558729e",
+      "size": 27372
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1329,8 +1329,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "d6b98a7498fd5e1d503935d09ef5173ba0c76db7092d4028b017bca97746d4a1",
-      "size": 53298
+      "sha256": "9d30980cd0c301e7994a387f8263995033e8884241051e415da4c75995f81135",
+      "size": 53885
     },
     {
       "path": "tools/workspace-path.ts",

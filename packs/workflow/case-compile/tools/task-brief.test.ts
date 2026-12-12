@@ -54,6 +54,18 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
       role: 'recompose', caseRef: 'case-101', briefPath: 'items/01.json', outPath: 'records/01.json', cwd: workDir, packRoot: packDir,
     });
     assert.ok(recomposeBrief.includes(JSON.stringify(path)));
+    const runDir = 'compile-scopes/2/recompose-run';
+    const itemFile = join(runDir, 'items/0.json');
+    const original = { id: 'n/0/1', fields: { case_id: 'case-101', path, execution_context: { segment: 'area-a', identity: 'reader-a' } } };
+    await mkdir(join(workDir, runDir, 'items'), { recursive: true });
+    await writeFile(join(workDir, runDir, 'run.json'), JSON.stringify({ items: [original] }));
+    const task = () => buildTaskBrief({ role: 'recompose', caseRef: 'case-101', briefPath: itemFile, runDir, outPath: 'records/0.json', cwd: workDir, packRoot: packDir });
+    await writeFile(join(workDir, itemFile), JSON.stringify(original));
+    assert.ok((await task()).includes(JSON.stringify(original.fields.execution_context)));
+    for (const delta of [{ path: path.slice(1) }, { execution_context: undefined }, { execution_context: { segment: 'area-b', identity: 'reader-b' } }]) {
+      await writeFile(join(workDir, itemFile), JSON.stringify({ ...original, fields: { ...original.fields, ...delta } }));
+      await assert.rejects(task(), CallFailure);
+    }
     await writeFile(join(workDir, 'items', '01.json'), JSON.stringify({ id: 'doc:c1', fields: { autoid: 'case-101', path } }));
 
     const writerRole = SUBAGENT_ROLES.find((r) => r.key === 'plan')!;
