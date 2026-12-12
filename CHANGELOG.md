@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Match each completed booking to its run before recommending it for a compile. Read specification quotes in decoded mind map nodes so JSON escapes cannot be mistaken for digits of the requirement number.
+
 - Compile against the frozen dispatch limit, reuse the accepted plan for later batches and resume each batch from its own jobs. Delivery checks each workbook against the bytes sent and retains the separate verified files. Rework uses the evidence of the matching batch and sets aside a documented conflict for review only after checking the source quotes and device output. Recomposition checks every original action and statement type.
 - Check a locked build on every seat before dispatch or automatic cleanup. An authorized submitter can read back a current result recorded after disconnection without dispatching the same job again.
 

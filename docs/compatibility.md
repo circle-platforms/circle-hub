@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-12（未发布） 环境管理组件的 `bed/match` 继续用 `beds[].eligible` 表示设备能力。按用例匹配时，`own_bookings[].eligible` 还核对本人已有预订能否用于编译。只有租约、没有预订运行的占用仍保留，不能直接用于编译。`case-compile` 对 KityMinder 脑图按单个节点解码后的正文逐字核对规格书绑定引文。
+
 - 2026-12-12（未发布） `case-compile` 3.30.24、`recompose` 1.3.11、`recompose-authority` 和 `recompose-adjudication` 1.1.27、`case-fidelity` 1.0.2、`failure-attribution` 1.0.5。分批上机时，`delivery.json` 用 `pass_volumes` 列出多份通过的工作簿，每份保留自己的用例、作业和 SHA-256。`pass_volume` 只对应 `case.xlsx`。未分批的补编若产生新的合并文件，`pass_volume.dispatched` 为 `false`，`runs` 指向组成它的各次验证，不再把其中一次的作业号当成合并文件的作业号。单份直接上机的工作簿沿用原格式。
 
 - 2026-12-11 发布 Hub v0.5.16（决定 237；没有新的记录种类、协议码、MCP 工具或数据库迁移，Hub 核心没有改）：`case-compile` 3.30.23。被流水线排除、没有写成的原始用例不再让交付停在「交付目录还缺 N 项」：交付照常收尾，这条用例按没有写成列出，原因取自流水线的记录。`delivery.json` 里这类用例的处置由 `pending` 改为 `quarantined`。
