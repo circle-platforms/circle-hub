@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { BULK, lookupFixture, REPORT_ENTRIES, SOURCE_APP, SOURCE_CLI, type LookupFixture } from '../testing/lookup-fixture.ts';
-import { blockPositions, buildDualTrackAnswer, LOOKUP_BOUNDS, lookupCommandQa, lookupHeads, lookupParam, stripInlineProvenanceTags, verifyCommands, type LookupSource } from './cmd-lookup.ts';
+import { blockPositions, buildDualTrackAnswer, LOOKUP_BOUNDS, lookupBatch, lookupCommandQa, lookupHeads, lookupParam, stripInlineProvenanceTags, verifyCommands, type LookupSource } from './cmd-lookup.ts';
 import { lockedTree } from './modules/command-check/catalog-selection.ts';
 
 const fixture = lookupFixture();
@@ -263,4 +263,65 @@ test('a command with a declared credential parameter says so in its lookup, with
   assert.match(lookupParam(declared, 'orbit beacon add'), new RegExp('^# 口令位：这条命令的第 2 个参数是产品声明的口令位（依据：' + statement + '），带这个参数的命令不发到设备。$', 'm'));
   assert.doesNotMatch(lookupParam(declared, 'orbit link on'), /口令位/);
   assert.doesNotMatch(lookupParam(source, 'orbit beacon add'), /口令位/);
+});
+
+test('a single query keeps full output and mixed queries retain ordered successes, refusals and unknown coverage', () => {
+  const add = { mode: 'param', query: 'orbit beacon add' } as const;
+  const heads = { mode: 'heads', query: 'orbit beacon' } as const;
+  for (const request of [add, heads]) {
+    const expected = lookupCommandQa(source, request);
+    assert.equal(lookupBatch(source, [request]).text, expected.text);
+    assert.deepEqual(JSON.parse(lookupBatch(source, [request], true).text), expected);
+  }
+  const missing = { mode: 'param', query: 'unknown' } as const;
+  const invalid = { mode: 'heads', query: '"wrong"' } as const;
+  const partial = sourceOf(fixture);
+  const noManual = { ...partial, tree: { ...partial.tree, nodes: new Map([...partial.tree.nodes].filter(([path]) => !path.startsWith('/manual'))) } };
+  const result = lookupBatch(noManual, [heads, invalid, missing, heads], true);
+  assert.equal(result.failed, true);
+  const rows = JSON.parse(result.text);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows[0], lookupCommandQa(noManual, heads));
+  assert.equal(rows[1].position, 2);
+  assert.equal(rows[1].error.category, 'invalid_parameters');
+  assert.equal(rows[2].matched, false);
+  assert.equal(rows[2].evidence_status, 'partial_search');
+  assert.deepEqual(rows[3], rows[0]);
+});
+
+test('the command summary carries declared constraints and references without the arguments or full manual windows', () => {
+  const reference = `tree:${fixture.root}/manual/cli-orbit/parameter@${'e'.repeat(64)}`;
+  const statement = 'synthetic credential position';
+  const withRules = sourceOf(fixture, {
+    policy: { schema: 'command-policy@1', read_only: [], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }],
+      credentials: [{ command_prefix: '/commands/orbit/beacon/add', parameter: 1, source: statement }] },
+    valueDomains: [{ commands: ['orbit beacon add'], parameter: 'arg1', reference, row: 'synthetic constraint !', rules: [{ kind: 'forbidden_characters', characters: ['!'], quote: 'synthetic constraint !' }] }],
+  });
+  const { failed, text } = lookupBatch(withRules, [{ mode: 'param', query: 'orbit beacon add name confidential' }, { mode: 'heads', query: 'orbit bulk' }]);
+  assert.equal(failed, false);
+  assert.ok(text.includes(statement) && text.includes(reference));
+  assert.ok(text.includes('1..64') && text.includes('no orbit beacon add'));
+  assert.ok(!text.includes('confidential'));
+  assert.equal(text.split('\n').filter(line => line.startsWith('orbit bulk w')).length, LOOKUP_BOUNDS.branchHeads);
+});
+
+test('oversized results leave intact entries in the correct positions and the response stays within the batch budget', () => {
+  const huge = sourceOf(lookupFixture());
+  const node = huge.tree.nodes.get('/commands/orbit/beacon/add')!;
+  const def = node.entries.find((e: { kind: string }) => e.kind === 'definition');
+  def.data.signatures[0].params[0].values = ['x'.repeat(LOOKUP_BOUNDS.windowChars * 2)];
+  const large = { mode: 'param', query: 'orbit beacon add' } as const;
+  const small = { mode: 'heads', query: 'orbit link' } as const;
+  for (const json of [true, false]) {
+    const batch = lookupBatch(huge, [large, small], json);
+    assert.ok(batch.failed && batch.text.length <= LOOKUP_BOUNDS.windowChars);
+    if (json) {
+      const rows = JSON.parse(batch.text);
+      assert.equal(rows[0].bounds.truncated, true);
+      assert.deepEqual(rows[1], lookupCommandQa(huge, small));
+    } else {
+      assert.ok(batch.text.includes('[1/2 --param]') && batch.text.includes('[2/2 --heads]') && batch.text.includes('orbit link on'));
+    }
+  }
+  assert.throws(() => lookupBatch(source, Array(LOOKUP_BOUNDS.signatures + 1).fill(small)));
 });

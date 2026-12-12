@@ -1,5 +1,5 @@
 import type { CommandParseStatus } from '../../../../contracts/generated/vocabulary.ts';
-import { CallFailure, clip, isRecord } from './call-error.ts';
+import { CallFailure, clip, formatCallError, isRecord } from './call-error.ts';
 import { alternativeLines, inverseLine, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import type { LockedTree } from './modules/command-check/catalog-selection.ts';
@@ -265,13 +265,13 @@ function leftOut(source: LookupSource, what: string, all: readonly Located[], cu
   return [`# 没有显示的 ${cut.hidden.length} 条从 ${where}，原文行号接着${sourceName(last.at.source, last.at.to)}。`];
 }
 
-function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }): string[] {
+function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }, compact = false): string[] {
   const raw = source.run.command_policy;
   if (raw === undefined || raw === null) return ['# run.json 里没有产品声明的命令规则（command_policy），不列逆操作和只读命令。'];
   const policy: CommandPolicy | null = readCommandPolicy(raw);
   if (policy === null) return ['# run.json 的 command_policy 读不出来（不符合 command-policy@1），不列逆操作和只读命令；只按命令树本身核对语法与定义。'];
   const pairs = policy.inverse_alternatives ?? [];
-  const out = [`# 产品声明的命令规则（command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${pairs.map((pair) => pair.join('/')).join('、') || '无'}。`];
+  const out: string[] = compact ? [] : [`# 产品声明的命令规则（command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${pairs.map((pair) => pair.join('/')).join('、') || '无'}。`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
   for (const secret of policy.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`# 口令位：这条命令的第 ${secret.parameter + 1} 个参数是产品声明的口令位（依据：${secret.source}），带这个参数的命令不发到设备。`);
@@ -294,6 +294,7 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
       else out.push(`# 逆操作（产品规则：${inverse}）：`, ...blockLines(source, target.node, [target.def]));
     }
     const enumerated = ((Array.isArray(head.def.data.signatures) ? head.def.data.signatures : []) as Row[]).some((sig) => isRecord(sig) && Array.isArray(sig.params) && (sig.params as Row[]).some((p) => isRecord(p) && Array.isArray(p.values) && p.values.some((v: unknown) => pairs.some((pair) => pair.includes(String(v))))));
+    if (compact && enumerated) out.push(`# 枚举互逆取值 ${pairs.map(pair => pair.join('/')).join('、')}`);
     if (siblings.length > 0 || enumerated) out.push('# 核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。');
   }
   for (const conf of policy.confirmations ?? []) if (within(path, conf.command_prefix)) out.push(`# 确认提示（产品声明）：提示符 ${conf.prompt}，应答 ${conf.answer}。`);
@@ -778,4 +779,78 @@ export function lookupCommandQa(
     member_text: dual.member_text,
     text,
   };
+}
+
+export interface LookupRequest { mode: 'param' | 'heads'; query: string }
+
+// Work only from the locked commands subtree. In particular, a miss here says nothing about presence in a manual.
+function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): string {
+  const tokens = tokensOf(query, '--' + mode, usage('--' + mode, '<命令词>'));
+  const words = leadingWords(tokens);
+  if (!words.length || (mode === 'heads' && words.length !== tokens.length)) {
+    throw new CallFailure('invalid_parameters', `--${mode} 需要命令词`, usage('--' + mode, '<命令词>'));
+  }
+  const walk = walkWords(source.tree, words), head = deepestHead(walk);
+  const lines: string[] = [];
+  let clipped = false;
+  const syntax = (def: Row) => {
+    const first = String(def.statement).split('\n', 1)[0]!;
+    if (first.length > LOOKUP_BOUNDS.syntaxChars) clipped = true;
+    return syntaxOf(def);
+  };
+  if (mode === 'heads' && walk.stopped === null) {
+    const node = walk.nodes.at(-1)!, heads = subtreeHeads(source.tree, node);
+    if (!heads.length) return '该前缀下没有命令头，未查手册。';
+    const shown = heads.slice(0, LOOKUP_BOUNDS.branchHeads);
+    lines.push(`${words.join(' ')} 共 ${heads.length} 条命令头${shown.length < heads.length ? '，仅列前 ' + shown.length + ' 条' : ''}`, ...shown.map(h => syntax(h.def)));
+  } else if (mode === 'param' && head) {
+    const def = definitionsOf(head.node)[0]!, kept = words.slice(0, head.depth);
+    lines.push(syntax(def), '· 引用 ' + def.reference);
+    if (head.depth !== tokens.length) lines.push(`只命中前 ${head.depth} 个命令词，未核对后续参数。`);
+    if (def.data.signatures.length > LOOKUP_BOUNDS.signatures) lines.push(`共 ${def.data.signatures.length} 个签名，仅列前 ${LOOKUP_BOUNDS.signatures} 个的参数范围。`);
+    lines.push(...uncheckedLines(def), ...signatureParamLines(def), ...valueDomainLines(source, kept.join(' ')),
+      ...policyLines(source, { node: head.node, def, words: kept }, true));
+  } else {
+    const reached = walk.nodes.at(-1);
+    if (!reached) return '命令树未命中，未查手册。';
+    const names = childNames(reached);
+    return `命令树未命中，未查手册。已到 ${reached.path}，下一词共 ${names.length} 个，列出 ${Math.min(names.length, LOOKUP_BOUNDS.branchHeads)} 个：${list(names.slice(0, LOOKUP_BOUNDS.branchHeads))}`;
+  }
+  if (clipped) lines.push(`语法行超过 ${LOOKUP_BOUNDS.syntaxChars} 字符的部分已省略。`);
+  return lines.join('\n');
+}
+
+/** Reserve space for a visible result or refusal for every argument. Never split a reference or a JSON record. */
+export function lookupBatch(source: LookupSource, requests: readonly LookupRequest[], json = false): { text: string; failed: boolean } {
+  const count = requests.length, limit = LOOKUP_BOUNDS.windowChars;
+  if (!count || count > LOOKUP_BOUNDS.signatures) throw new CallFailure('invalid_parameters', `收到 ${count} 项查询，每批允许 1 到 ${LOOKUP_BOUNDS.signatures} 项`, '同一行使用 --param 或 --heads');
+  if (count === 1) {
+    const one = lookupCommandQa(source, requests[0]!);
+    return { text: json ? JSON.stringify(one, null, 2) + '\n' : one.text, failed: false };
+  }
+  const prefix = json ? '[' : `# 锁定命令树 ${source.tree.root}，共 ${count} 项摘要，完整证据请单查。\n`;
+  const suffix = json ? ']\n' : `\n# 摘要结束，共 ${count} 项。\n`;
+  const separator = json ? ',' : '\n';
+  const labels = requests.map((r, i) => `[${i + 1}/${count} --${r.mode}]`);
+  const note = `本批最多 ${limit} 字符，本项完整结果放不下，已省略，请单查。`;
+  const rows = requests.map(({mode}, i) => json
+    ? JSON.stringify({ position: i + 1, mode, bounds: { truncated: true, notes: [note] } })
+    : labels[i] + ' ' + note);
+  let remaining = limit - prefix.length - suffix.length - rows.join(separator).length, failed = false;
+  for (const [i, request] of requests.entries()) {
+    let row: string;
+    try {
+      row = json ? JSON.stringify(lookupCommandQa(source, request)) : labels[i] + ' ' + lookupSummary(source, request);
+    } catch (error) {
+      if (!(error instanceof CallFailure)) throw error;
+      failed = true;
+      row = json ? JSON.stringify({ position: i + 1, mode: request.mode, error: { category: error.category, fact: error.fact, next_action: error.next_action } })
+        : labels[i] + ' ' + formatCallError(error);
+    }
+    const delta = row.length - rows[i]!.length;
+    if (delta > remaining) { failed = true; continue; }
+    rows[i] = row;
+    remaining -= delta;
+  }
+  return { text: prefix + rows.join(separator) + suffix, failed };
 }
