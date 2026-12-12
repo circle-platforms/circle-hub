@@ -4,6 +4,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
@@ -29,7 +30,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { reworkConflicts } from '../functions/rework-conflicts.ts';
-import { CLOSING, LEADING_PROMPT, LOG_STAMP, syntaxRejections, culprits, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { CLOSING, LEADING_PROMPT, LOG_STAMP, syntaxRejections, culprits, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote, type JobRow } from '../functions/delivery.ts';
 import { assessPlannedScopes } from '../functions/compile-capacity.ts';
 import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, digest, previousExclusions, capacityReason, type RetainedPlan, type ExclusionSource, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, indexBatchReturns, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
@@ -1399,9 +1400,26 @@ async function noteFiles(dir: string, autoid: string) {
   return { entry, files };
 }
 
+// The verdict comes from the Hub. A host assertion can only support a quotation of an already resolved failure.
+function resolvedFailure(row: Record<string, unknown>, job: JobRow, count: number): boolean {
+  const check = row.report_check;
+  if (!isRecord(check) || typeof check.pointer !== 'string') return false;
+  // The pointer indexes the original report. Jobs are projected in frozen item order.
+  const pointer = /^\/cases\/(0|[1-9]\d*)\/result$/.exec(check.pointer);
+  if (!pointer || Number(pointer[1]) >= count) return false;
+  const clear = (v: unknown) => Array.isArray(v) && !v.length;
+  const sha = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  return row.verdict === 'fail' && job.verdict === 'fail' && (job.reported_verdict === undefined || job.reported_verdict === 'fail') &&
+    row.pass_review === undefined && row.runner_verdict === undefined && clear(row.syntax_rejected) && clear(row.execution_refused) &&
+    check.condition === 'result.resolved' && check.resolved === true && check.present === true && check.mapped_verdict === 'fail' &&
+    check.missing_fact === undefined && check.next_action === undefined &&
+    check.declared_pointer === '/result' &&
+    sha(check.actual_sha256) && sha(check.result_definition_sha256) && isDeepStrictEqual(job.report_check, check);
+}
+
 // The same binding controls the choices on retry and the eventual extraction. An index alone is not proof.
 async function outputReferences(dir: string, autoid: string, file: NonNullable<ReturnType<typeof outputPath>>, loaded?: unknown) {
-  const refs = new Map<string, string>();
+  const refs = new Map<string, { reference: string; failedLog: boolean }>();
   const indexPath = file('index.json'), jobsPath = file('jobs.json');
   if (!indexPath || !jobsPath) return refs;
   const index: unknown = loaded ?? JSON.parse(decodeOutput(await readFile(indexPath)));
@@ -1423,7 +1441,7 @@ async function outputReferences(dir: string, autoid: string, file: NonNullable<R
     if (seen.has(source)) { refs.delete(source); return; }
     seen.add(source);
     if (row === entry.row && source.startsWith(prefix) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(source.slice(prefix.length)) &&
-        typeof reference === 'string' && /^src:[a-f0-9]{64}$/.test(reference)) refs.set(source, reference);
+        typeof reference === 'string' && /^src:[a-f0-9]{64}$/.test(reference)) refs.set(source, { reference, failedLog: source === row.log && resolvedFailure(row, rows[0], job.items.length) });
   };
   for (const row of (reached.rows as unknown[]).filter(isRecord)) {
     add(row, row.log, evidence.log);
@@ -1445,7 +1463,7 @@ async function noteEvidence(value: unknown, dir: string | undefined, autoid: str
   try {
     const file = outputPath(dir);
     if (!file) return missing();
-    const reference = (await outputReferences(dir, autoid, file)).get(source);
+    const reference = (await outputReferences(dir, autoid, file)).get(source)?.reference;
     if (!reference) return missing();
     const path = file(source);
     if (!path) return missing();
@@ -1459,23 +1477,25 @@ async function noteEvidence(value: unknown, dir: string | undefined, autoid: str
   }
 }
 
-async function lineChoices(dir: string, autoid: string, index: unknown, files: Map<string, Buffer>): Promise<LineChoice[]> {
+async function lineChoices(dir: string, autoid: string, index: unknown, files: Map<string, Buffer>) {
   const choices: LineChoice[] = [];
+  let failedLog: string | undefined;
   try {
     const file = outputPath(dir);
-    if (!file) return [];
-    for (const [source, reference] of await outputReferences(dir, autoid, file, index)) {
+    if (!file) return { choices, failedLog };
+    for (const [source, binding] of await outputReferences(dir, autoid, file, index)) {
       const bytes = files.get(source);
-      if (!bytes || 'src:' + digest(bytes) !== reference) continue;
+      if (!bytes || 'src:' + digest(bytes) !== binding.reference) continue;
       try {
         if (!file(source) || !decodeOutput(bytes).trim()) continue;
       } catch { continue; }
       let lines = bytes.at(-1) === 10 ? 0 : 1;
       for (const byte of bytes) if (byte === 10) lines++;
       choices.push({ source, lines });
+      if (binding.failedLog) failedLog = source;
     }
-  } catch { return []; } // A legacy or unverifiable directory can still accept a literal quote.
-  return choices;
+  } catch { return { choices: [], failedLog: undefined }; } // A legacy or unverifiable directory can still accept a literal quote.
+  return { choices, failedLog };
 }
 
 // A literal always gets the first check. Only a rejected literal can be a serialized line selection.
@@ -1515,6 +1535,17 @@ function loggedRefusal(text: string, command: string, reply: string[]): boolean 
     reply.every((line, n) => lines[i + 4 + n] === line));
 }
 
+function loggedHostAssertion(quote: string): boolean {
+  const lines = quote.split('\n').map(line => line.trimEnd());
+  if (lines.length !== 5 || lines.some(line => !LOG_STAMP.test(line) || line.includes('\r'))) return false;
+  const [sent, failure, echo, response, prompt] = lines.map(line => line.replace(LOG_STAMP, ''));
+  const host = /^(\S+) executes command: (\S.*)$/.exec(sent);
+  return !!host && host[2] === echo && runnerLoggedCommands(sent)[0] === echo &&
+    /^#### Fail Num [1-9]\d*: fail to find \S.* in:$/.test(failure) &&
+    !!response && response !== echo && !LEADING_PROMPT.test(response) && !response.startsWith('####') && !runnerLoggedCommands(response).length &&
+    prompt === host[1] + '#';
+}
+
 function coversRejection(row: Record<string, unknown>, source: string, quote: string, choices: LineChoice[], files: Map<string, Buffer>): boolean {
   const log = source === row.log, review = isRecord(row.pass_review) ? row.pass_review.line : undefined;
   if (log && typeof review === 'string' && review && quote.split('\n').some(line => line.trim() === review)) return true;
@@ -1552,7 +1583,7 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
     const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: texts });
     let recovered: CaseNote | undefined;
     if (problems.length && typeof raw === 'string' && literal && resolve(input.returns) === resolve(literal.entry.dir)) {
-      const sources = await lineChoices(literal.entry.dir, input.autoid, literal.entry.index, literal.files);
+      const { choices: sources, failedLog } = await lineChoices(literal.entry.dir, input.autoid, literal.entry.index, literal.files);
       const range = encodedSelection(raw, sources);
       if (range) {
         const text = decodeOutput(literal.files.get(range.source)!);
@@ -1560,7 +1591,8 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
         try {
           const proposed = checked(quote);
           if (!evidenceProblems({ cases: { [input.autoid]: proposed } }, { [input.autoid]: [text] }).length &&
-              coversRejection(literal.entry.row, range.source, quote, sources, literal.files)) recovered = proposed;
+              (coversRejection(literal.entry.row, range.source, quote, sources, literal.files) ||
+               (range.source === failedLog && loggedHostAssertion(quote)))) recovered = proposed;
         } catch (error) { if (!(error instanceof CallFailure)) throw error; }
       }
       if (!recovered && sources.length) throw new EvidenceMismatch(problems.join('；'), input, sources);

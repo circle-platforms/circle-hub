@@ -1969,6 +1969,75 @@ test('a stringified line choice must fail literal matching and cover an indexed 
   await refused(valid);
 });
 
+test('a stringified assertion range needs a complete host log frame and the same resolved failure in both receipts', async t => {
+  const cwd = process.cwd(), scratch = await mkdtemp(join(tmpdir(), 'assertion-note-'));
+  process.chdir(scratch);
+  t.after(async () => { process.chdir(cwd); await rm(scratch, { recursive: true, force: true }); });
+  const dir = 'returns-1-b2', autoid = stateAutoid(1), run = 'run_01' + 'a'.repeat(24), job = 'c'.repeat(64);
+  const folder = join(job.slice(0, 12), 'cases', autoid), log = join(folder, 'log.txt'), session = join(folder, 'host.txt');
+  await mkdir(join(dir, folder), { recursive: true });
+  const command = 'widget probe "red blue"', stamp = '2026-01-02 03:04:05 ';
+  const frame = ['host-b executes command: ' + command, '#### Fail Num 1: fail to find [abc]+ in:', command, 'synthetic value', 'host-b#'].map(line => stamp + line);
+  const select = (first_line = 2, last_line = 6, source = log) => JSON.stringify({ source, first_line, last_line });
+  const other = { item: stateAutoid(2), verdict: 'pass' };
+  const check = { condition: 'result.resolved', pointer: '/cases/1/result', declared_pointer: '/result', resolved: true, present: true,
+    mapped_verdict: 'fail', actual_sha256: 'a'.repeat(64), result_definition_sha256: 'b'.repeat(64) };
+  const hash = 'd'.repeat(64), bound = { job, plan_run: 'run_01' + 'b'.repeat(24), outcome: 'effective', ended: 'done' };
+  const write = async (lines = frame, indexPatch = {}, jobPatch = {}, literal = '') => {
+    const text = [stamp + 'before', ...lines, stamp + 'after', literal].join('\r\n');
+    const ref = 'src:' + createHash('sha256').update(text).digest('hex');
+    await writeFile(join(dir, log), text);
+    await writeFile(join(dir, session), text);
+    await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', format: 3, run, jobs: [{
+      ...bound, workbook_sha256: hash, rows: [{ item: autoid, verdict: 'fail', log, sessions: { host: session },
+        syntax_rejected: [], execution_refused: [], report_check: check, ...indexPatch }, other],
+    }] }));
+    await writeFile(join(dir, 'jobs.json'), JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{
+      ...bound, verification_run: run, items: [autoid, other.item], sha256: hash, frozen: false, rows: [{
+        item: autoid, verdict: 'fail', evidence: { log: ref, sessions: { host: ref } }, report_check: check, ...jobPatch,
+      }, other],
+    }] }));
+  };
+  const invoke = (evidence: string) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '01', '--round', '1', '--returns', dir, '--result',
+    Buffer.from(JSON.stringify({ judged: '合成判断', remedy: '合成处理', evidence })).toString('base64')], []);
+  const saved = () => JSON.parse(readFileSync('notes/01.json', 'utf8')).cases[autoid].evidence;
+  const retry = async (raw = select()) => {
+    const result = await invoke(raw);
+    assert.equal(result.code, 65);
+    assert.equal(JSON.parse(result.out).path, '/evidence');
+    assert.equal(saved(), frame.join('\n'));
+  };
+  await write(frame, {}, {}, select());
+  assert.equal((await invoke(select())).code, 0);
+  assert.equal(saved(), select(), 'a JSON-shaped literal is still a literal');
+  await write();
+  assert.equal((await invoke(select())).code, 0);
+  assert.equal(saved(), frame.join('\n'));
+  for (const raw of [select(2, 5), select(3, 6), select(1, 6), select(2, 6, session), select().replace('{', '{"last_line":5,')]) await retry(raw);
+  for (const [n, text] of [[0, 'host-b sends command: ' + command], [1, '#### Fail Num 1: fail to find  in:'],
+    [2, command + ' more'], [3, ''], [3, 'host-b#'], [3, 'host-b executes command: next'], [4, 'another#'], [4, 'host-b#more']] as const) {
+    await write(frame.with(n, stamp + text)); await retry();
+  }
+  await write(frame.with(3, 'synthetic value')); await retry();
+  for (const patch of [{ verdict: 'inconc' }, { report_check: undefined }, { report_check: { ...check, pointer: '/cases/0/result' } },
+    { report_check: { ...check, actual_sha256: 'd'.repeat(64) } }, { report_check: { ...check, result_definition_sha256: 'c'.repeat(64) } }]) {
+    await write(frame, patch); await retry();
+    await write(frame, {}, patch); await retry();
+  }
+  for (const patch of [{ resolved: false }, { resolved: 1 }, { present: false }, { mapped_verdict: 'pass' }, { condition: 'result.complete' },
+    { missing_fact: 'unresolved' }, { actual_sha256: '' }, { pointer: '/cases/2/result' }, { pointer: '/cases/01/result' }]) {
+    const changed = { report_check: { ...check, ...patch } };
+    await write(frame, changed, changed); await retry();
+  }
+  for (const patch of [{ syntax_rejected: undefined }, { execution_refused: undefined }, { execution_refused: null },
+    { syntax_rejected: [{ command }] }, { execution_refused: [{ command }] }, { pass_review: { line: 'other' } }]) {
+    await write(frame, patch); await retry();
+  }
+  await write(frame, {}, { reported_verdict: 'pass' }); await retry();
+  await write(); await writeFile(join(dir, log), frame.join('\n'));
+  await retry();
+});
+
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
   const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'fail' }]);
   await assert.rejects(rework(structuredClone(state), { ...OPENED, autoid: stateAutoid(0), scope: { words: 'x', cases: [stateAutoid(0)] } }, 'returns-1', undefined, gates(t.run)), /autoid 不能和 scope 或 exclude/);
