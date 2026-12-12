@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.31.1",
+  "version": "3.31.2",
   "kind": "workflow",
   "dependencies": [
     {
@@ -40,12 +40,12 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "module": "command-check"
     },
     {
       "pack": "command-tools",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "module": "plan-lowering"
     },
     {
@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "97dad27c05d2064aa42375fced6a658bb67854e41114028d3a5285b2f3b782ae",
-      "size": 28514
+      "sha256": "f30f7d4a48ecbe1a7336fd04829d29ce53f82f60fed272719a6b4f88384cdad3",
+      "size": 30443
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -444,8 +444,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "9bd1ab5b33d020b1c89db5dc5f66466200b081fa6b767e577748c322a5ee1e6b",
-      "size": 37470
+      "sha256": "9dbd80238a7355f701e353c33004b18862eabc0517d9cc22b197f073d4fcbaca",
+      "size": 37924
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -599,8 +599,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "96ba2d478f776bd88b099763c26c39f6530babcae26a4252cf4fb830af3b998e",
-      "size": 16849
+      "sha256": "9544ccfbdf2b59200e3e81276dd343174c2572b6811f6300eea01eb5e1dfeeb7",
+      "size": 19589
     },
     {
       "path": "functions/plan-state.ts",
@@ -649,8 +649,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "5d02adc0f8abc70fe5e317921e91b73b1f4f0e975ea6ba81da85bb03599a9a96",
-      "size": 5360
+      "sha256": "18022d35325fcaa345f4357e9b9140fb4d505fba035d5fca794b359e5ebb52ff",
+      "size": 5377
     },
     {
       "path": "functions/recomposition.ts",
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "b6152f76aea17f1af6d6a30da8dc0ba0b80a2390038d624460a4ffe50bda5d2d",
+      "sha256": "d64cfec1f807c196f399cb843e94ecf5fb36156a99c40a874892a64f1d88f86e",
       "size": 196519
     },
     {
@@ -924,7 +924,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "aa5dfd8718f5f14a68b9abee4f96d93603e9b30035bc91b07169fbed3d38e253",
+      "sha256": "8afb00f1bdf661ebaa186d7b484a0a0d9e5433fbadf5d50b7f3e0f586711840a",
       "size": 196523
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "fc6373847f5be05fe592f5935a6eadaef5060c7609d7dfeaa7e388c897e8ff5d",
+      "sha256": "a695d6dc5073b3ae86b2c12cc2265aeb36950e58b0257bb1596ade743e62ae5a",
       "size": 196472
     },
     {
@@ -1059,7 +1059,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "579bb3d1c0355f7db8cf59a83c74166aef57030dbf1cd4c4763c31560163ca08",
+      "sha256": "2b646baf2b70aff0c19eab52161826ceb23cf517e402ba268160608578b25331",
       "size": 196476
     },
     {
@@ -1159,7 +1159,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "7e3c96ae9a38b132592bd8a6dc5fbb55876b37b7f5f1c88560fae29ac14b084b",
+      "sha256": "d2f4d3c6c282902fbafdfc4416adc215fca337d0a3e50cf1288bd2ae2020e89b",
       "size": 553
     },
     {
@@ -1194,8 +1194,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "98776165a7615142b4c34fe895ccfd7c1f1d6acf8060feb46dee908d74897a9e",
-      "size": 32892
+      "sha256": "f480d822661c6a662f64c5058e911df76f6fd9de46834494b821475494325ad3",
+      "size": 34957
     },
     {
       "path": "tools/contract-lookup.cli.json",

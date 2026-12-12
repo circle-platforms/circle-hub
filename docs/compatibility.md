@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-13（未发布）`command-tools` 1.1.9 和 `case-compile` 3.31.2 按冻结命令树核对仍需清理的配置。原计划里已经撤销的配置无需额外生成逆操作。检查结果的 `cleanup_origin` 可指出自动生成块对应的原始块及文件位置。`recompose` 1.4.1、`recompose-authority` 和 `recompose-adjudication` 1.1.29 保留旧版本记录的读法。环境预检在缺少健康状态或已装版本时显示未知。`records verify --vault` 增加命名密钥的认证元数据核验，缺失或不一致时退出码为 1。
+
 - 2026-12-12（未发布）`case-compile` 3.31.1 在重分范围时保留先前排除的用例和来源。运行目录可增加 `capacity_check`、`scope_exclusions` 和范围内的 `exclusions`，单条计划放不进模板时记录 `oversized`、已保存计划的摘要、所需和可用行数。已有上机效果或无法核实历史的范围不会重分。新版可继续读取未带这些字段的目录。
 
 - 2026-12-12（未发布）`case-compile` 3.31.0、`recompose` 1.4.0、`recompose-authority` 和 `recompose-adjudication` 1.1.28、`case-fidelity` 1.1.0、`mindmap-format` 1.0.30、`command-tools` 1.1.8。新编译按原件顺序分范围交付，默认每份 12 条。新版 Circle 工作流支持为每次代理调用设置 `maxDurationMs`。旧目录仍可续跑。KityMinder 节点可声明 `data.execution_context`。需要指定身份和分区时，运行环境的 `execution_contexts`、执行器的 `premises.execution_contexts` 和 `result.execution_contexts` 共同限定可用的执行方法和回执。先登记已核实的网关版本和证据，才可启用对应方法。
