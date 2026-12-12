@@ -180,9 +180,12 @@ export class DispatchService {
     if (!events.length) throw new Error('作业对当前账户不可用');
     const modelPremises=(events.find(event=>event.body.detail.phase==='reservation')?.body.detail.binding as JobBinding|undefined)?.input?.judgments;
     const probeIntent=eventOf(events,'probe_intent');
-    const missingReceipt = !events.some(e => e.body.detail.done === true && (probeIntent && e.body.detail.effect_accounted===true || retrySafeOutcome(e.body.detail.outcome) || e.body.detail.outcome==='not_dispatched' && e.body.detail.submit_invoked===false)) && !!(eventOf(events, 'intent') ?? probeIntent) && !receiptOf(events) && !events.some(e => e.body.detail.unfreeze === true);
     const unknown = isFrozen(events); const result = projectedResult(events); const end = eventOf(events, 'complete')??eventOf(events,'boundary_refused');
     const intent = eventOf(events, 'intent'); const receipt = receiptOf(events);
+    const unsentRound = !receipt && end?.body.detail.outcome === 'effective' && intent && typeof intent.body.detail.round === 'number' &&
+      events.slice(events.indexOf(intent) + 1).some(({body: {detail}}) => detail.phase === 'round' && detail.round === intent.body.detail.round &&
+        detail.not_started === true && detail.outcome === 'not_dispatched' && detail.submit_invoked === false);
+    const missingReceipt = !events.some(e => e.body.detail.done === true && (probeIntent && e.body.detail.effect_accounted===true || retrySafeOutcome(e.body.detail.outcome) || e.body.detail.outcome==='not_dispatched' && e.body.detail.submit_invoked===false)) && !!(intent ?? probeIntent) && !receipt && !unsentRound && !events.some(e => e.body.detail.unfreeze === true);
     // The stage word of a certified rejection is the target's own: handed on only when it is a short plain word.
     const stage=[...events].reverse().find(e=>e.body.detail.phase==='rejection')?.body.detail.stage;
     const rejectionStage=typeof stage==='string'&&/^[\p{L}\p{N}_. -]{1,64}$/u.test(stage)?stage:undefined;
@@ -223,7 +226,7 @@ export class DispatchService {
     const deviceReturn=projectedResult(events)?.body.detail.device_return;
     const category=end?.body.detail.call_error_category;
     return { job,...(category===null||isCallErrorCategory(category)?{call_error_category:category}:{}),...(end?.body.detail.submission_verified===true?{submission_verified:true}:{}),...(booking?{booking}:{}),...((end?.body.error_code??roundRefusal?.body.error_code)?{error_code:end?.body.error_code??roundRefusal?.body.error_code}:{}),...(memberFacts.length?{member_missing_facts:memberFacts}:{}),...(typeof deviceReturn==='string'?{device_return:deviceReturn}:{}),...(pendingReport?{report_pending:true}:{}),...(modelPremises?.length?{qualifier_marks:['conditional_on_judgment' as const]}:{}),...(adminRelease?{admin_release:adminRelease}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{}),...(rounds.length?{rounds}:{}),...(unprobed?.length?{unprobed_devices:unprobed}:{}),...(failedChecks.length?{failed_checks:failedChecks}:{}),...(unjudged.length?{unjudged}:{}),...(failedConditions.length?{failed_conditions:failedConditions}:{}),requests:openRequests(events).map(e=>({id:e.digest,question_sha256:typeof e.body.detail.question_sha256==='string'?e.body.detail.question_sha256:null,deadline:typeof e.body.detail.deadline==='string'?e.body.detail.deadline:null})),marks,...(isDisposition(choice)?{disposition:choice}:{}),...(typeof decision?.body.detail.decided_by==='string'?{decided_by:decision.body.detail.decided_by}:{}),...(typeof decision?.body.detail.decided_at==='string'?{decided_at:decision.body.detail.decided_at}:{}), ...(typeof end?.body.detail.public_reason === 'string' ? {reason:end.body.detail.public_reason} : {}),...(typeof intent?.body.detail.request_id==='string'?{request_id:intent.body.detail.request_id}:{}),...(rejectionStage!==undefined?{rejection_stage:rejectionStage}:{}),...((end?.body.detail.phase==='complete'||end?.body.detail.correctable===true)&&end.body.detail.outcome==='not_dispatched'&&end.body.detail.submit_invoked===false?{not_sent:true}:{}), phase: String(events.at(-1)!.body.detail.phase),
-      outcome: riskDisposed ? 'unknown' : end?.body.detail.outcome==='not_dispatched' && end.body.detail.submit_invoked===false ? 'not_dispatched' : end && retrySafeOutcome(end.body.detail.outcome) ? end.body.detail.outcome as EffectOutcome : unknown || missingReceipt || (intent && !receipt) ? 'unknown' : end?.body.detail.outcome === 'not_dispatched' ? 'not_dispatched' : end ? 'effective' : intent ? 'issued' : 'not_dispatched',
+      outcome: riskDisposed ? 'unknown' : end?.body.detail.outcome==='not_dispatched' && end.body.detail.submit_invoked===false ? 'not_dispatched' : end && retrySafeOutcome(end.body.detail.outcome) ? end.body.detail.outcome as EffectOutcome : unknown || missingReceipt || (intent && !receipt && !unsentRound) ? 'unknown' : end?.body.detail.outcome === 'not_dispatched' ? 'not_dispatched' : end ? 'effective' : intent ? 'issued' : 'not_dispatched',
       frozen: unknown || missingReceipt, ...(typeof result?.body.detail.reference === 'string' ? { result: result.body.detail.reference } : {}), events: events.length, ...(gap||missingFact ? { missing_fact:[missingFact,gap?.missing_fact].filter(Boolean).join('；') } : {}),
       ...(gap?{next_action:String(gap.next_action)}:pendingReport&&!unknown&&!missingReceipt?{next_action:typeof end?.body.detail.next_action==='string'?end.body.detail.next_action:`circle-hub job resume ${job}；只读补报告，不重交`}:riskDisposed ? {next_action:'处置已完成，原效果保留未知；后续作业须重新核验与授权，不得将原请求当作未执行重交'} : unknown || missingReceipt ? { next_action: typeof uncertainty?.body.detail.next_action==='string'?uncertainty.body.detail.next_action:`circle-hub job resume ${job}；只读原请求，不重交` } : typeof end?.body.detail.next_action === 'string' ? { next_action: end.body.detail.next_action } : !isDone(events) ? { next_action: `circle-hub job resume ${job}` } : {}) };
   }
@@ -624,20 +627,7 @@ export class DispatchService {
       const key = attempts.length ? String(attempts[0].body.detail.intent_key) : digestOfValue([input.lineage, input.item, d.proof.slot, multi ? round : sequence]);
       context.request_id = `${key}:${attempt}`; context.not_after = notAfter;
       context.sequence_scope = binding.executor; context.dispatch_sequence = await this.journal.nextDispatchSequence(binding);
-      let requestSnapshot:Record<string,unknown>={};let requestSources:string[]=[];
-      if(d.reconciliation) {
-        const r=d.reconciliation;
-        if(!r.identity || !d.receipt.identity)throw new PrecheckFactError('缺少查询或投递回答的日志身份字段声明','管理员核对目标协议，补齐查询与投递回答的身份、起点及主体字段声明后重新派发；尚未提交');
-        if(!session.serverVersion || !r.protocol_versions.includes(session.serverVersion))throw new PrecheckFactError('投递会话版本未登记请求协议支持','管理员核对发送会话版本及协议证据，登记该版本支持或更换受支持版本后重新派发；尚未提交');
-        const response=await this.retryRead(binding,session,'query',context,Infinity);
-        const identity=requestIdentity(response.value,r.identity,r.time_scale_ms);
-        if(at(response.value,r.found)!==false || !identity) {
-          throw new PrecheckFactError('投递前缺少本请求号的查空记录或可靠日志身份与主体','管理员核对日志身份及主体声明后重新派发；尚未提交，时间只作记录');
-        }
-        const initialization=eventOf(await this.journal.events(binding.job),'initialize.response');
-        requestSnapshot={request_identity:identity,request_protocol_version:session.serverVersion,request_protocol_verified:true};requestSources=[...new Set([response.source,...(initialization?.body.inputs??[])])];
-        await this.journal.append(binding,'request_identity','validate','completed',requestSnapshot,requestSources);
-      }
+      const { requestSnapshot, requestSources } = await this.snapshotRequest(binding, d, session, context);
       let beforeState:{bound:boolean;sha256:string|null;reference:string|null}={bound:false,sha256:null,reference:null};
       const readBeforeState=async()=>{
         const declaration=d.calls.submit.write?.before_state;if(!declaration)return;
@@ -715,7 +705,10 @@ export class DispatchService {
       } finally { process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP',ignore); }
       const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
       const remoteId = at(answer.value, d.receipt.id);
-      if (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id) {
+      // A direct refusal need not echo the payload. A contradictory echo cannot discharge this intent.
+      const digest = at(answer.value, d.receipt.sha256), items = at(answer.value, d.receipt.items);
+      const contradiction = !accepted && ((digest !== undefined && digest !== input.sha256) || (items !== undefined && !same(items, dispatchItems)));
+      if (contradiction || (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id)) {
         await this.unknown(binding, '回执请求身份与意图不符；须按原请求记录核对，不能重交', [answer.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
       }
       if(requestSnapshot.request_identity && !sameRequestIdentity(requestSnapshot.request_identity,requestIdentity(answer.value,d.receipt.identity,d.reconciliation?.time_scale_ms))) {
@@ -728,8 +721,8 @@ export class DispatchService {
       if ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || (typeof remoteId === 'number' && !Number.isSafeInteger(remoteId)) || !String(remoteId) || String(remoteId).length > 512 || String(remoteId).includes('[已隐藏]')) {
         await this.unknown(binding, '已受理但缺少可用的远端作业身份；请管理员从审计找出编号', [answer.source]); return await this.status(by, binding.job);
       }
-      if (at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), dispatchItems)) {
-        await this.unknown(binding, '已受理但回执内容不符；请管理员核对原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: at(answer.value, d.receipt.sha256) !== input.sha256, items: !same(at(answer.value, d.receipt.items), dispatchItems) } });
+      if (digest !== input.sha256 || !same(items, dispatchItems)) {
+        await this.unknown(binding, '已受理但回执内容不符；请管理员核对原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: digest !== input.sha256, items: !same(items, dispatchItems) } });
         return await this.status(by, binding.job);
       }
       await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued' }, [answer.source]);
@@ -903,7 +896,7 @@ export class DispatchService {
     await this.answerRequests(binding,'dispose','validate','completed',{disposition:'reconcile',decided_by:by.id,decided_at:this.now().toISOString(),unfreeze:true,remote_id:remoteId,effect_mark:'disposed',identity_matched:true,digest_matched:true,timestamps_record_only:true},[state.source,result.source],requestRefs);
     await this.answerRequests(binding,'reconciled','read_back','completed',{remote_id:remoteId,reconciled:true,acceptance:'accepted'},[result.source]);
     const stop=this.heartbeat(binding,d,client,originalLease).stop;
-    try{return await this.observe(by,binding,d,client,remoteId,intent.body.detail.fences as unknown as HolderSnapshot[],stop);}
+    try{return await this.observe(by,binding,d,client,remoteId,intent.body.detail.fences as unknown as HolderSnapshot[],stop,typeof intent.body.detail.round === 'number' ? {round:intent.body.detail.round} : undefined);}
     catch{await this.pendingRead(binding);return this.status(by,job);}
     finally{await stop();}
   }
@@ -923,6 +916,25 @@ export class DispatchService {
       if(mapped(d.lease.map,at(reply.value,d.lease.acceptance))!=='accepted')throw new Error('原租约未核实');
     }catch{await this.journal.append(binding,'heartbeat','lease','error',{op:'extend' satisfies LeaseOp,lease_interrupted:true,missing_fact:'原目标租约已无法核实连续性；动态层不得据此判定',next_action:'继续只读原作业，并核对原租约和设备观察，不重交'});}
   }
+  /** The request identifier changes on each round. Only the pre-submit query of this request binds that round. */
+  private async snapshotRequest(binding: JobBinding, d: ExecutorDefinition, session: RpcClient, context: Record<string, unknown>) {
+    let requestSnapshot:Record<string,unknown>={};let requestSources:string[]=[];
+    if(d.reconciliation) {
+      const r=d.reconciliation;
+      if(!r.identity || !d.receipt.identity)throw new PrecheckFactError('缺少查询或投递回答的日志身份字段声明','管理员核对目标协议，补齐查询与投递回答的身份、起点及主体字段声明后重新派发；尚未提交');
+      if(!session.serverVersion || !r.protocol_versions.includes(session.serverVersion))throw new PrecheckFactError('投递会话版本未登记请求协议支持','管理员核对发送会话版本及协议证据，登记该版本支持或更换受支持版本后重新派发；尚未提交');
+      const response=await this.retryRead(binding,session,'query',context,Infinity);
+      const identity=requestIdentity(response.value,r.identity,r.time_scale_ms);
+      if(at(response.value,r.found)!==false || !identity) {
+        throw new PrecheckFactError('投递前缺少本请求号的查空记录或可靠日志身份与主体','管理员核对日志身份及主体声明后重新派发；尚未提交，时间只作记录');
+      }
+      const initialization=eventOf(await this.journal.events(binding.job),'initialize.response');
+      requestSnapshot={request_identity:identity,request_protocol_version:session.serverVersion,request_protocol_verified:true};requestSources=[...new Set([response.source,...(initialization?.body.inputs??[])])];
+      await this.journal.append(binding,'request_identity','validate','completed',requestSnapshot,requestSources);
+    }
+    return { requestSnapshot, requestSources };
+  }
+
   private async reconcileRequest(by: Principal, binding: JobBinding, d: ExecutorDefinition, client: RpcClient, stop: () => Promise<void>): Promise<JobStatus> {
     const intent = eventOf(await this.journal.events(binding.job),'intent')!;
     const lease = intent.body.detail.remote_lease as unknown as RemoteLease;
@@ -956,7 +968,7 @@ export class DispatchService {
     if (found === true && identity && reported === 'issued' && at(value,r.reached_device)===true && this.opaque(at(value,r.id)) && (!knownIdentity || same(knownIdentity.body.detail.remote_id,at(value,r.id)))) {
       await this.answerRequests(binding,'reconciled','read_back','completed',{remote_id:at(value,r.id),acceptance:'accepted',outcome:'issued',unfreeze:true,reconciled:true},[response.source]);
       await this.checkContinuity(binding,d,client,lease);
-      try { return await this.observe(by,binding,d,client,at(value,r.id),intent.body.detail.fences as unknown as HolderSnapshot[],stop); }
+      try { return await this.observe(by,binding,d,client,at(value,r.id),intent.body.detail.fences as unknown as HolderSnapshot[],stop,typeof intent.body.detail.round === 'number' ? {round:intent.body.detail.round} : undefined); }
       catch { await this.pendingRead(binding); return this.status(by,binding.job); }
     }
     const queryCertified = await this.certified(binding,d,client,'request_journal');
@@ -992,7 +1004,7 @@ export class DispatchService {
     if(found===false) missing.push('原请求查空不证明未执行；可能仍有在途请求或已回收记录，需原请求明确未启动的事实');
     if(!queryCertified)missing.push('当前查询会话版本的请求记录前提未认证');
     if(!deliveryCertified)missing.push('发送会话版本的请求记录前提未认证，或协议支持已撤销');
-    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请核对状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、原日志和发送会话版本；不得重交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 运行 circle-hub job conformance --executor ${binding.executor} 采证并登记目标版本，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 核对本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不得重交`});
+    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请核对状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、原日志和发送会话版本；不得重交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 按目标版本和受限审计证据核对执行器 ${binding.executor} 的协议支持与请求记录认证，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 核对本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不得重交`});
     return this.status(by,binding.job);
   }
 
@@ -1048,7 +1060,8 @@ export class DispatchService {
     if (!current || current.definition.target !== d.target || current.definition.endpoint !== d.endpoint || current.definition.ca !== d.ca) return reject('本次认证绑定的目标或连接声明已经改变','联系管理员核对当前目标声明与认证，再只读核对原作业；不要重新发送');
     const proof = current.definition.premises[premise];
     const version=delivery?delivery.version:client.serverVersion;
-    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || delivery && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员核对本次目标版本及前提认证，再只读核对原作业；不要重新发送');
+    const requiresProtocol = delivery !== undefined || (premise === 'request_journal' && d.reconciliation !== undefined);
+    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || requiresProtocol && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员核对本次目标版本及前提认证，再只读核对原作业；不要重新发送');
     const by = await this.options.records.principals.get(binding.acting_by ?? binding.initiated_by);
     if (!by || by.disabled) return reject('本次认证证据缺少有效的读取主体','联系管理员恢复合法的证据读取主体后只读核对原作业；不要重新发送');
     for (const ref of proof.evidence) {
@@ -1628,7 +1641,9 @@ export class DispatchService {
         const end = eventOf(events, 'complete');
         if(projectedResult(events)?.body.detail.report_pending===true)throw new Error(`原轮次报告待补齐；circle-hub job resume ${String(prior.body.detail.job)}；不得重交`);
         const observation=roundRecords(events).find(event=>event.body.detail.round===next);
-        if (end && !isFrozen(events) && end.body.detail.outcome === 'effective' && observation?.body.detail.not_started!==true) succeeded = true;
+        // A negative receipt for a later intent in this job says nothing about an earlier execution.
+        if (end && !isFrozen(events) && observation?.body.detail.not_started !== true &&
+            (end.body.detail.outcome === 'effective' || observation?.body.detail.outcome === 'effective')) succeeded = true;
       }
       if (!succeeded) return next;
     }
@@ -1807,7 +1822,10 @@ export class DispatchService {
     const attempt = 1;
     const key = digestOfValue([input.lineage, input.item, d.proof.slot, round]);
     context.request_id = `${key}:${attempt}`; context.not_after = notAfter;
-      context.sequence_scope = binding.executor; context.dispatch_sequence = await this.journal.nextDispatchSequence(binding);
+    context.sequence_scope = binding.executor; context.dispatch_sequence = await this.journal.nextDispatchSequence(binding);
+    let request;
+    try { request = await this.snapshotRequest(binding, d, session, context); }
+    catch (error) { return deny(3, 'EFFECT_RELEASE_UNMET', precheckFailure(error, 'precheck').missing_fact); }
     const finalBoundary = { ...gate.context,
       lease: async () => { if (!pulse.held()) return { ok: false as const, code: 'LEASE_EXPIRED', message: '目标租约心跳或确认时效中断；请恢复租约并重证基线' }; const current = await this.options.leases.holderSnapshot(d.resources); return this.sameFences(initial, current) ? { ok: true as const } : { ok: false as const, code: 'FENCING_STALE', message: 'Hub 围栏改变；请重证基线后开新修订' }; },
       content: async proof => !!source?.bytes && !!source.mediaType && proof.sha256 === input.sha256 && verifiedContent(source.bytes, input.sha256, source.mediaType),
@@ -1828,9 +1846,9 @@ export class DispatchService {
         if (!permitted.created) throw new Error('作业已经恢复或关闭，不能再提交');
         const ordinal = await this.journal.append(binding, 'sequence', 'validate', 'completed', { sequence }, [], `dispatch.sequence:${input.lineage}:${sequence}`, tx);
         if (!ordinal.created) throw new Error('血缘次序已由另一派发占用；未提交');
-        const intent = await this.journal.append(binding, 'intent', 'dispatch', 'completed', { effect_row: boundary.row.id, effect_duration_ms: d.max_run_ms, intent_key: key, verification_result: currentProof.result, request_id: context.request_id, dispatch_sequence:context.dispatch_sequence,sequence_scope:context.sequence_scope, device_identity_proven: !!d.probes && deviceIdentity, device_lease_digest: digestOfValue([context.lease_id, context.lease_token]), attempt, round, not_after: notAfter, sequence, action_digest: actionDigest,
+        const intent = await this.journal.append(binding, 'intent', 'dispatch', 'completed', { effect_row: boundary.row.id, effect_duration_ms: d.max_run_ms, intent_key: key, verification_result: currentProof.result, request_id: context.request_id, dispatch_sequence:context.dispatch_sequence,sequence_scope:context.sequence_scope, ...request.requestSnapshot, device_identity_proven: !!d.probes && deviceIdentity, device_lease_digest: digestOfValue([context.lease_id, context.lease_token]), attempt, round, not_after: notAfter, sequence, action_digest: actionDigest,
           dispatch_binding_digest: digestOfValue([input.run, input.item, input.sha256, fresh, remote]), target_key: binding.target_key, ...intentSemantics, on_behalf_of: input.user,
-          before_state_bound: false, before_state: { bound: false, sha256: null, reference: null }, fences: fresh, remote_lease: remote, window: { from: this.now().toISOString(), to: notAfter } }, [`src:${input.sha256}`, `rec:${currentProof.result}`], bytesKey(input.sha256, round, attempt, true,input.lineage), tx);
+          before_state_bound: false, before_state: { bound: false, sha256: null, reference: null }, fences: fresh, remote_lease: remote, window: { from: this.now().toISOString(), to: notAfter } }, [`src:${input.sha256}`, `rec:${currentProof.result}`, ...request.requestSources], bytesKey(input.sha256, round, attempt, true,input.lineage), tx);
         if (!intent.created) throw new Error('这份字节已经写过意图；未重复提交');
       });
     } catch (error) {
@@ -1847,7 +1865,11 @@ export class DispatchService {
     } finally { process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP', ignore); }
     const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
     const remoteId = at(answer.value, d.receipt.id);
-    if (!accepted || ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || !String(remoteId)) || at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), input.items)) {
+    const identity = request.requestSnapshot.request_identity;
+    if (!accepted || !this.opaque(remoteId) || String(remoteId).length > 512 ||
+        (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id) ||
+        (identity && !sameRequestIdentity(identity, requestIdentity(answer.value, d.receipt.identity, d.reconciliation?.time_scale_ms))) ||
+        at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), input.items)) {
       await this.unknown(binding, '后续轮次没有完整可信回执；须按原请求记录核对，不能重交', [answer.source]); return this.status(by, binding.job);
     }
     await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued', round }, [answer.source]);
