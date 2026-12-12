@@ -1,6 +1,7 @@
 // node scripts/real/accept/compile-delivery-report.ts --hub <MCP URL> --product <pack id> --from <UTC ISO> --until <UTC ISO>
 //     [--devices <reviewed JSON file>] [--index <compile-scopes/index.json>]... [<delivery directory>...]   (member token on stdin)
 // Only the supplied deliveries are examined. Both the local delivery time and the Hub's job end must be in [from, until).
+// Whole-range counts can span days. maximum_in_24h also requires the two timestamps to fit in one rolling day.
 // The local clock is not a signed delivery receipt. A deployment owner independently identifies physical beds in --devices:
 // a JSON array of {origin, product, operation_definition_sha256, profile_sha256, inventory_sha256}. Origin includes the port.
 // The executor digest is the resolved one sealed at dispatch. A declaration alone never overrides a synthetic profile.
@@ -226,6 +227,46 @@ async function deviceEvidence(read: Read, v: Volume, result: string, returned: s
 }
 
 type Inputs = { hub: string; product: string; from: string; until: string; devices?: string; directories: string[]; indexes?: string[] };
+type TimedVolume = { items: string[]; ended: number; delivered: number };
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Sweep the possible starts of a half-open UTC interval. A workbook contributes when
+ * delivered - DAY_MS < start <= ended. Several jobs may cover the same case. */
+export function maximumInDay(from: number, until: number, volumes: readonly TimedVolume[]) {
+  check(Number.isSafeInteger(from) && Number.isSafeInteger(until) && from < until);
+  const boundaries: Array<{ at: number; volume: TimedVolume; delta: number }> = [];
+  const lastStart = Math.max(from, until - DAY_MS);
+  for (const volume of volumes) {
+    const { ended, delivered } = volume;
+    check(Number.isSafeInteger(ended) && Number.isSafeInteger(delivered) && ended <= delivered);
+    if (ended < from || delivered >= until) continue;
+    const first = Math.max(from, delivered - DAY_MS + 1);
+    if (first > lastStart || first > ended) continue;
+    boundaries.push({ at: first, volume, delta: 1 });
+    if (ended < lastStart) boundaries.push({ at: ended + 1, volume, delta: -1 });
+  }
+  boundaries.sort((a, b) => a.at - b.at);
+  const active = new Map<string, number>();
+  let maximum = 0, start = from;
+  for (let i = 0; i < boundaries.length;) {
+    const at = boundaries[i].at;
+    do {
+      const { volume, delta } = boundaries[i++];
+      for (const id of volume.items) {
+        const n = (active.get(id) ?? 0) + delta;
+        if (n) active.set(id, n);
+        else active.delete(id);
+      }
+    } while (i < boundaries.length && boundaries[i].at === at);
+    if (active.size > maximum) { maximum = active.size; start = at; }
+  }
+  return {
+    unique_cases: maximum,
+    from_inclusive_utc: maximum ? new Date(start).toISOString() : null,
+    until_exclusive_utc: maximum ? new Date(Math.min(start + DAY_MS, until)).toISOString() : null,
+  };
+}
+
 const stats = () => ({
   missing: { index: 0, delivery: 0, hub_read: 0, binding: 0, history: 0, job_end: 0, device_evidence: 0, device_declaration: 0, knowledge: 0, module: 0 },
   excluded: { repeats: 0, outside_delivery_time: 0, outside_job_time: 0, undispatched_workbook: 0, duplicate_workbook: 0, duplicate_case: 0 },
@@ -242,8 +283,9 @@ export async function reportDeliveries(input: Inputs, bearer: string) {
   const declaration = input.devices ? await localFile(input.devices) : null;
   const devices = declaration ? z.array(device).parse(json(declaration)) : [];
   const observations = { operator_declared_device: new Set<string>(), synthetic: new Set<string>(), device_unconfirmed: new Set<string>() };
+  const times: Record<keyof typeof observations, TimedVolume[]> = { operator_declared_device: [], synthetic: [], device_unconfirmed: [] };
   const { missing, excluded } = stats();
-  const confirmedModules = new Map<string, string | null>(), seen = new Set<string>(), receipts = [];
+  const confirmedModules = new Map<string, string | null>(), seen = new Map<string, TimedVolume>(), receipts = [];
   let boundedHistory = 0, legacyHistory = 0;
   const folders: InputFolder[] = directories.map(directory => ({ directory }));
   const indexes = [];
@@ -306,14 +348,26 @@ export async function reportDeliveries(input: Inputs, bearer: string) {
       const ended = Date.parse(endTime);
       if (ended < Date.parse(matched.started) || ended > Date.parse(report.generated_at)) { missing.job_end++; continue; }
       if (!inWindow(ended)) { excluded.outside_job_time++; continue; }
-      if (seen.has(v.sha256)) { excluded.duplicate_workbook++; continue; }
+      // Identical workbook bytes can be independently dispatched on another day or on a different executor.
+      const attempt = JSON.stringify([v.job, v.run, v.sha256]);
+      const delivered = Date.parse(report.generated_at);
+      const already = seen.get(attempt);
+      if (already) {
+        // Reproducing an earlier job's workbook does not make a new device result.
+        already.delivered = Math.min(already.delivered, delivered);
+        excluded.duplicate_workbook++;
+        continue;
+      }
       let executor: string;
       try { executor = await deviceEvidence(read, v, matched.result, matched.returned); }
       catch { missing.device_evidence++; continue; }
       const known = devices.some(d => d.origin === origin.origin && d.product === product && d.operation_definition_sha256 === executor &&
         d.profile_sha256 === ref(plan, 'profile').slice(4) && d.inventory_sha256 === ref(plan, 'inventory').slice(4));
-      const group = synthetic ? observations.synthetic : known ? observations.operator_declared_device : observations.device_unconfirmed;
-      seen.add(v.sha256);
+      const category = synthetic ? 'synthetic' : known ? 'operator_declared_device' : 'device_unconfirmed';
+      const group = observations[category];
+      const timed = { items: v.items, ended, delivered };
+      seen.set(attempt, timed);
+      times[category].push(timed);
       if (!synthetic && !known) missing.device_declaration++;
       const before = group.size;
       for (const id of v.items) {
@@ -333,6 +387,16 @@ export async function reportDeliveries(input: Inputs, bearer: string) {
     }
   }
   const modules = new Map<string, number>();
+  const moduleTimes = new Map<string, TimedVolume[]>();
+  for (const volume of times.operator_declared_device) {
+    for (const id of volume.items) {
+      const module = confirmedModules.get(id);
+      if (!module) continue;
+      const entries = moduleTimes.get(module) ?? [];
+      entries.push({ items: [id], ended: volume.ended, delivered: volume.delivered });
+      moduleTimes.set(module, entries);
+    }
+  }
   for (const module of confirmedModules.values()) {
     if (module === null) missing.module++;
     else modules.set(module, (modules.get(module) ?? 0) + 1);
@@ -343,6 +407,14 @@ export async function reportDeliveries(input: Inputs, bearer: string) {
     legacy_history_reads: legacyHistory, history_limit_reached_or_incomplete: boundedHistory,
     operator_declared_device_pass: observations.operator_declared_device.size, synthetic_pass: observations.synthetic.size, device_unconfirmed_pass: observations.device_unconfirmed.size,
     operator_declared_device_modules: [...modules].map(([module_sha256, unique_cases]) => ({ module_sha256, unique_cases })),
+    maximum_in_24h: {
+      operator_declared_device: maximumInDay(start, end, times.operator_declared_device),
+      synthetic: maximumInDay(start, end, times.synthetic),
+      device_unconfirmed: maximumInDay(start, end, times.device_unconfirmed),
+      operator_declared_device_modules: [...moduleTimes].map(([module_sha256, entries]) => ({
+        module_sha256, ...maximumInDay(start, end, entries),
+      })),
+    },
     missing, excluded, receipts,
   };
 }
