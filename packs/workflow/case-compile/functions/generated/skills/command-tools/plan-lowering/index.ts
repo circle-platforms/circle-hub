@@ -25,14 +25,14 @@ export interface LoweringIface { family: AddressFamily; address: string; value: 
 export interface LoweringDevice { name: string; type: string; ipv4: LoweringIface[]; ipv6: LoweringIface[] }
 export interface LoweringBed { name: string; devices: LoweringDevice[]; services: Array<{ host: string; ip: string; proto: string; port: number }> }
 export interface LoweringLease { key: string; until: string | null; mine?: boolean }
-export interface LoweringProfile { bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
-export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[] } }
+export interface LoweringProfile { block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
+export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }> } }
 export interface PlanLoweringContext {
   knowledgeRoot: string; profileBed: string; profile?: LoweringProfile; bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; knowledgeTexts: ReadonlyMap<string, string>;
   atoms?: ReadonlyArray<{ atom_id: string; text: string; reference: string }>; recomposition?: { receipt: string; record_sha256?: string; case_id: string; expected_slots?: string[] };
   policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string>;
   /** Whether a device line writes configuration, read from the locked catalog's declared access levels; false makes the line owe no cleanup. Absent: every line outside read_only does. */
-  configures?: (line: string) => boolean;
+  configures?: (line: string, inputRegister?: string) => boolean;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 export interface PlanReviewFlag { block_id: string; code: string; status: '未确认'; reason: string }
@@ -112,8 +112,21 @@ export function deriveInverseCommand(line: string, policy: LoweringPolicy | null
 /** Specialize a base plan-ir@1 schema with closed call/op/relation/table.format enums for one run. */
 export function specializePlanIrSchema(baseSchema: Record<string, unknown>, profile: LoweringProfile, contract: LoweringContract): Record<string, unknown> {
   const out = structuredClone(baseSchema), defs = isRecord(out.$defs) ? out.$defs : (out.$defs = {});
+  const cap = contract.block_model;
+  const selectors: Record<string, unknown>[] = [];
   const callVariants = profile.allowed.map((allowed) => {
     const entry = contract.enabled.find((e) => e.object === allowed.object && e.method === allowed.method);
+    const same = (row: unknown) => isRecord(row) && row.object === allowed.object && row.method === allowed.method;
+    if (Array.isArray(cap?.cell_methods) && cap.cell_methods.some(same)) {
+      if (!entry || profile.block_model !== true || cap.cell_inputs !== true || cap.capture_registers !== true ||
+          !Array.isArray(cap.output_methods) || !cap.output_methods.some(row => same(row) && row.output === 'cell_text')) return null;
+      // SELECT_CELL derives its arguments from the table and selector. An author supplies no raw values.
+      const cell = { type: 'object', additionalProperties: false, required: ['object', 'method', 'args', 'keywords'], properties: {
+        object: { const: allowed.object }, method: { const: allowed.method }, args: { const: [] }, keywords: { const: {} },
+      } };
+      selectors.push(cell);
+      return cell;
+    }
     const omitted = new Set(allowed.unsupplied ?? []), kwProps: Record<string, unknown> = {}, requiredKw: string[] = [];
     for (const p of entry?.parameters ?? []) {
       if (omitted.has(p.name) || p.redacted || allowed.parameters[p.name] === 'executor_return' || p.kind === 'positional_only') continue;
@@ -122,12 +135,22 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
     }
     return { type: 'object', additionalProperties: false, required: ['object', 'method', 'args', 'keywords'], properties: { object: { const: allowed.object }, method: { const: allowed.method }, args: { type: 'array', items: { type: 'string' } }, keywords: { type: 'object', additionalProperties: false, properties: kwProps, ...(requiredKw.length ? { required: requiredKw } : {}) } } };
   });
-  if (callVariants.length) defs.call = { oneOf: callVariants };
+  const calls = callVariants.filter(v => v !== null);
+  defs.call = calls.length ? { oneOf: calls } : false;
   const ops = contract.block_model?.operators?.map((r) => r.op).filter((v) => typeof v === 'string');
   const rels = contract.block_model?.relations?.length ? contract.block_model.relations : ['same', 'differs'];
   const fmts = contract.block_model?.cell_table_formats?.length ? contract.block_model.cell_table_formats : ['delimited', 'key_value'];
   const props = isRecord(out.properties) ? out.properties : {}, blocks = isRecord(props.blocks) && isRecord(props.blocks.items) && isRecord(props.blocks.items.properties) ? props.blocks.items.properties : null;
   if (blocks) {
+    if (selectors.length && isRecord(props.blocks) && isRecord(props.blocks.items)) {
+      const cell = { properties: { call: { oneOf: selectors } }, required: ['call'] };
+      props.blocks.items.if = { properties: { kind: { const: 'SELECT_CELL' } } };
+      props.blocks.items.then = { ...cell, required: ['call', 'from', 'register', 'table', 'column', 'select'] };
+      props.blocks.items.else = { not: cell };
+    } else if (isRecord(blocks.kind) && Array.isArray(blocks.kind.enum)) {
+      blocks.kind.enum = blocks.kind.enum.filter(k => k !== 'SELECT_CELL');
+      delete blocks.input_register;
+    }
     if (ops?.length && isRecord(blocks.op)) blocks.op.enum = ops;
     if (ops?.length && isRecord(blocks.assertions) && isRecord(blocks.assertions.items) && isRecord(blocks.assertions.items.properties) && isRecord(blocks.assertions.items.properties.op)) blocks.assertions.items.properties.op.enum = ops;
     if (isRecord(blocks.relation)) blocks.relation.enum = [...rels];
@@ -288,8 +311,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => { if (!isRecord(obj[key])) return undefined; const q = resolveQuoteLocator(obj[key] as QuoteLocator, ctx, `${ptr}/${key}`, problems); addQuote(q); return q; };
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
-  const deriveCleanups = (entries: ReadonlyArray<{ id: string; object: string; line: string; method: string; refs?: string[]; ptr: string }>) => {
-    const out: Array<{ id: string; object: string; method: string; line: string; refs?: string[] }> = [];
+  type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string };
+  const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>) => {
+    const out: Cleanup[] = [];
     if (cleanupMode === 'manual') {
       for (const m of ir.manual_cleanup_blocks ?? []) {
         const call = sub(m.call, '/manual_cleanup_blocks');
@@ -300,17 +324,18 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     }
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i]!;
-      if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line) === false) continue;
+      if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line, e.input_register) === false) continue;
       const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
       if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
-      if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs });
+      if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs,
+        ...(e.input_register && (inv.command.includes('{}') || inv.command.includes('{0}')) ? { input_register: e.input_register } : {}) });
       else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id}（${e.line}）缺声明逆操作且未被运行器清理覆盖；请在产品规则声明或改用 cleanup_mode: "manual"` });
     }
     return out;
   };
   let steps: Array<Record<string, unknown>> = [], expects: Array<Record<string, unknown>> = [], blocks: Array<Record<string, unknown>> = [], blockContext: Record<string, unknown> | undefined, criteria: Array<Record<string, unknown>> | undefined;
   if (Array.isArray(ir.blocks) && ir.blocks.length > 0) {
-    const cleanTargets: Array<{ id: string; object: string; method: string; line: string; refs?: string[]; ptr: string }> = [];
+    const cleanTargets: Array<Cleanup & { ptr: string }> = [];
     blocks = sub(ir.blocks, '/blocks').map((b, bi) => {
       const next = { ...b };
       if (Array.isArray(next.assertions)) next.assertions = next.assertions.map((a, ai) => {
@@ -321,11 +346,11 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const q = takeLoc(next, 'locator', `/blocks/${bi}`);
       if (q || isRecord(next.locator)) { delete next.locator; next.quote = q ?? { reference: '', text: '' }; }
       if ((next.kind === 'CONFIG' || (next.kind === 'STEP' && next.output === undefined)) && isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {
-        cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
+        cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
       }
       return next;
     });
-    for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, call: { object: c.object, method: c.method, args: [c.line], keywords: {} }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
+    for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: {} }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
     if (ir.block_context) {
       const rawCtx = sub(ir.block_context, '/block_context'), mapRow = (arr: Array<Record<string, unknown>> | undefined, p: string) => arr?.map((row, i) => { const r = { ...row }, q = takeLoc(r, 'locator', `${p}/${i}`); if (q) { delete r.locator; r.quote = q; } return r; }) ?? [];
       blockContext = { preconditions: mapRow(rawCtx.preconditions, '/block_context/preconditions'), causal_links: mapRow(rawCtx.causal_links, '/block_context/causal_links'), responders: mapRow(rawCtx.responders, '/block_context/responders') };
