@@ -362,6 +362,8 @@ export interface RecordStore {
   getMany<B = unknown>(digests: readonly string[], tx?: Transaction): Promise<Map<string, StoredRecord<B>>>;
   /** All indexed records for these values in insertion order, in one query (no per-value query or truncation). */
   findMany<B = unknown>(query: {key: string; values: readonly string[]; kind?: RecordKind}, tx?: Transaction): Promise<StoredRecord<B>[]>;
+  /** Like findMany followed by map(project). Use a stable pure function returning only small, non-sensitive strings independent of the caller. */
+  findManyProjected?<B = unknown>(query: { key: string; values: readonly string[]; kind: RecordKind }, project: (record: StoredRecord<B>) => string): Promise<string[]>;
   /**
    * Distinct records indexed under any of the (key, value) pairs, of `kind`, created at or after `since`, counted up to
    * `cap` (`capped` when at least that many): one query that reads no record body. At most 1000 pairs.
