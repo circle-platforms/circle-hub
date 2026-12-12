@@ -20,18 +20,18 @@ const checked = check({subject,objects:input.objects});
 assert.equal(checked[0].verdict,'pass');
 const contexts = checked[0].data!.execution_contexts as Record<string, Array<{ row: number }>>;
 
-for (const variant of ['complete','missing','wrong actor','restore','wrong request','wrong row','different version','unregistered']) {
+for (const variant of ['complete','invalid initial identity','missing','wrong actor','restore','wrong request','wrong row','different version','unregistered']) {
   test('A scoped operation needs the certified session and matching execution receipt: '+variant, async t=>{
     const commands:string[] = [], opened:string[] = [];
-    let restored = 0, closed = 0;
+    let restored = 0, closed = 0, entries = 0;
     const provider:ContextProvider = {
       async open(object,method,context) {
         assert.deepEqual([object,method,context],[route.object,route.method,route.id]);
         opened.push(context);
         let entered = false;
         return {
-          async observe() { return entered ? { ...target, identity:variant==='wrong actor'?'other':target.identity } : base; },
-          async enter() { entered = true; },
+          async observe() { return entered ? { ...target, identity:variant==='wrong actor'?'other':target.identity } : variant === 'invalid initial identity' ? { ...base, identity: '' } : base; },
+          async enter() { entries++; entered = true; },
           async execute(command) { commands.push(command); return {identity:target,executed_sha256:sha256Hex(command)}; },
           async restore() { restored++; if (variant!=='restore') entered=false; },
           async close() { closed++; },
@@ -67,8 +67,11 @@ for (const variant of ['complete','missing','wrong actor','restore','wrong reque
     }
     assert.equal(c.submitted.length,1);
     assert.equal(opened.length,1);
-    assert.deepEqual(commands, variant==='wrong actor'?[]:[raw]);
-    assert.equal(restored,1);assert.equal(closed,1);
+    const validInitial = variant !== 'invalid initial identity';
+    assert.deepEqual(commands, validInitial && variant !== 'wrong actor' ? [raw] : []);
+    assert.equal(entries, validInitial ? 1 : 0);
+    assert.equal(restored, entries);
+    assert.equal(closed, 1);
     const report=await c.kit.artifacts.source(c.owner,result.result!.slice(4));
     assert.ok(report?.bytes);
     const row = JSON.parse(new TextDecoder().decode(report.bytes)).rows[0];

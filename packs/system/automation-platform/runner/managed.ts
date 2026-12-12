@@ -27,13 +27,15 @@ export function managedExecution(
   requirements: readonly ExecutionRequirement[], resolve: (physicalRow: number) => BoundCommand | null,
 ) {
   const steps = requirements.map(row => ExecutionRequirement.parse(row));
+  const observed = ExecutionReceipt.shape.rows.element.shape;
+  const ordered = steps.every((step, i) => !i || steps[i - 1].row < step.row);
   const receipt = ExecutionReceipt.pick({ request_id:true, sha256:true, item:true }).parse(binding);
   const rows: ReceiptRow[] = [];
   let active = false, aborted = false;
   return {
     async run(row: number): Promise<boolean> {
       const step = steps[rows.length];
-      if (active || aborted || !step || row !== step.row || (rows.at(-1)?.row ?? 0) >= row) return false;
+      if (!ordered || active || aborted || !step || row !== step.row || (rows.at(-1)?.row ?? 0) >= row) return false;
       active = true;
       try {
         const bound = resolve(row);
@@ -41,19 +43,20 @@ export function managedExecution(
             (step.input_register === undefined ? (bound.input || bound.template !== bound.rendered) :
              (!bound.input || bound.input.register !== step.input_register || bound.input.source_row >= row ||
               bound.input.selected_sha256 !== bound.input.consumed_sha256 || bound.template === bound.rendered))) return false;
+        if (bound.input && !observed.input.safeParse(bound.input).success) return false;
         const session = await provider.open(step.object, step.method, step.context);
         try {
-          const before = structuredClone(await session.observe());
+          const before = observed.before.parse(await session.observe());
           let entered: Observation, result: Awaited<ReturnType<Session['execute']>>;
           try {
             await session.enter();
-            entered = structuredClone(await session.observe());
+            entered = observed.entered.parse(await session.observe());
             if (!same(entered, step)) return false;
-            result = await session.execute(bound.rendered);
+            result = structuredClone(await session.execute(bound.rendered));
           } finally {
             await session.restore();
           }
-          const restored = await session.observe();
+          const restored = observed.restored.parse(await session.observe());
           if (!same(result.identity, step) || result.executed_sha256 !== digest(bound.rendered) || !same(restored, before)) return false;
           rows.push(ExecutionReceipt.shape.rows.element.parse({
             row, object: step.object, method: step.method, context: step.context, command_sha256: step.command_sha256,

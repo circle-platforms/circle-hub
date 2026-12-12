@@ -43,4 +43,3 @@ export function fixture() {
   const recipe: GenerationInput = { ...base, contract, profile: profile.profile, slots, fields: { ...base.fields, execution_context: required } };
   return { recipe, input, docs };
 }
-
