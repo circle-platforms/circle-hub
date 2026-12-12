@@ -17,6 +17,7 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
+import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd } from './workspace-path.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, scopeFrom, parseSpecBindings, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
@@ -30,7 +31,7 @@ import { reworkConflicts } from '../functions/rework-conflicts.ts';
 import { CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { assessPlannedScopes } from '../functions/compile-capacity.ts';
 import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, digest, previousExclusions, capacityReason, type RetainedPlan, type ExclusionSource, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
-import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, indexBatchReturns, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -1308,16 +1309,98 @@ export async function compileInputs(input: { statePath: string; openPath: string
   return out;
 }
 
+function invalidEvidence(field: string, value: unknown, allowed: string): never {
+  const path = '/evidence' + (field ? '/' + field : '');
+  const shown = value === undefined ? '未提供' : typeof value === 'string' && !/^[A-Za-z0-9._/-]{1,220}$/.test(value)
+    ? `字符串（${value.length} 字符）` : Array.isArray(value) ? '数组' : isRecord(value) ? '对象' : JSON.stringify(value);
+  throw new CallFailure('invalid_parameters', `${path} 收到${shown}`, allowed, { path });
+}
+
+// LF numbers physical lines. Leave CRs intact for the existing device-quote reader and verifier.
+function evidenceLines(text: string, first: number, last: number): string {
+  let line = 0, start = 0;
+  for (let pos = 0; pos < text.length;) {
+    const end = text.indexOf('\n', pos);
+    if (++line === first) start = pos;
+    if (line === last) return text.slice(start, end < 0 ? text.length : end);
+    if (end < 0) break;
+    pos = end + 1;
+  }
+  return invalidEvidence(first > line ? 'first_line' : 'last_line', first > line ? first : last,
+    line === 0 ? '设备输出为空，没有可引用的行' : `行号只能取 ${first > line ? 1 : first} 到 ${line} 的整数`);
+}
+
+async function noteEvidence(value: unknown, dir: string | undefined, autoid: string) {
+  if (!isRecord(value)) return invalidEvidence('', value, '只接受设备原文或含 source、first_line、last_line 的对象');
+  const extra = Object.keys(value).find(key => !['source', 'first_line', 'last_line'].includes(key));
+  if (extra !== undefined) return invalidEvidence('', extra, '只允许 source、first_line、last_line 三个字段');
+  const { source, first_line: first, last_line: last } = value;
+  if (typeof first !== 'number' || !Number.isSafeInteger(first) || first < 1) return invalidEvidence('first_line', first, '起始行号只能是从 1 开始的整数');
+  if (typeof last !== 'number' || !Number.isSafeInteger(last) || last < first) return invalidEvidence('last_line', last, `结束行号只能是大于或等于 ${first} 的整数`);
+  if (!dir) return invalidEvidence('source', source, '按行引用需要 --returns 指定本轮的设备回传目录');
+  const missing = () => invalidEvidence('source', source, '只允许本轮本条 index.json 的 log 或 sessions 中唯一、可读且与作业摘要一致的相对路径');
+  if (typeof source !== 'string' || !source || isAbsolute(source) || normalize(source) !== source ||
+      /[\\\0\r\n]/.test(source) || source.split('/').some(part => !part || part === '.' || part === '..')) return missing();
+
+  try {
+    const folder = resolveExistingDirInsideCwd(resolveCwdRoots(), dir, '--returns');
+    if (folder.canonical !== folder.lexical) return missing();
+    const root = resolveCwdRoots(folder.canonical);
+    const read = async (name: string) => {
+      const file = resolveExistingFileInsideCwd(root, name, 'evidence.source');
+      if (file.relative !== name || file.canonical !== file.lexical) return missing();
+      return readFile(file.canonical);
+    };
+    const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const index: unknown = JSON.parse(decode(await read('index.json')));
+    const entry = indexBatchReturns([{ dir, index }]).get(autoid);
+    if (!entry || !isRecord(index) || typeof index.run !== 'string' || !Array.isArray(index.jobs)) return missing();
+    const reached = ranJob(index.jobs.filter(isRecord));
+    const jobs = parseRunJobs(JSON.parse(decode(await read('jobs.json'))), index.run).filter(j => j.verification_run === index.run);
+    const job = ranJob(jobs);
+    if (!reached || !job || reached.job !== job.job || reached.plan_run !== job.plan_run || reached.workbook_sha256 !== job.sha256 ||
+        reached.ended !== 'done' || job.ended !== 'done' || job.frozen || job.outcome !== 'effective' || reached.outcome !== job.outcome ||
+        index.jobs.filter(j => isRecord(j) && j.job === job.job).length !== 1 ||
+        jobs.filter(j => j.job === job.job).length !== 1 || job.items.filter(id => id === autoid).length !== 1) return missing();
+    const rows = job.rows!.filter(row => row.item === autoid);
+    if (rows.length !== 1 || !rows[0].evidence || rows[0].not_executed || entry.row.not_executed) return missing();
+    const evidence = rows[0].evidence;
+    const matches = (reached.rows as unknown[]).filter(isRecord).flatMap(row =>
+      [ ...(row.log === source ? [{ row, reference: evidence.log }] : []),
+        ...Object.entries(isRecord(row.sessions) ? row.sessions : {}).filter(([, file]) => file === source)
+          .map(([session]) => ({ row, reference: evidence.sessions?.[session] })) ]);
+    if (matches.length !== 1 || matches[0].row !== entry.row) return missing();
+    const reference = matches[0].reference;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(autoid) || !/^[a-f0-9]{64}$/.test(job.job) ||
+        !source.startsWith(join(job.job.slice(0, 12), 'cases', autoid) + '/') || source.split('/').length !== 4 ||
+        !/^src:[a-f0-9]{64}$/.test(reference ?? '')) return missing();
+    const bytes = await read(source);
+    if ('src:' + digest(bytes) !== reference) return missing();
+    const text = decode(bytes);
+    return { text, quote: evidenceLines(text, first, last) };
+  } catch (error) {
+    if (error instanceof CallFailure && error.path?.startsWith('/evidence/')) throw error;
+    return missing();
+  }
+}
+
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
   if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次上机验证是这条用例的第几轮');
   if (!isRecord(input.result)) throw new CallFailure('invalid_parameters', '失败分析的结论不是一个对象', '按交付说明的字段交回：judged、remedy，可带 cause、evidence、attribution、defect_candidate、author_conflict');
-  const note = readNotes({ cases: { [input.autoid]: { ...input.result, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
+  const raw = input.result.evidence;
+  const selected = raw !== undefined && typeof raw !== 'string' ? await noteEvidence(raw, input.returns, input.autoid) : null;
+  const note = readNotes({ cases: { [input.autoid]: { ...input.result, ...(selected ? { evidence: selected.quote } : {}), round: input.round } } }, [input.autoid]).cases[input.autoid]!;
   if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不写进去');
   if (input.returns !== undefined) {
-    const entry = (await deviceRows(input.returns)).get(input.autoid);
-    if (!entry) throw missingReturn(input.returns, input.autoid);
-    const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(entry.dir, input.autoid) });
+    let texts: string[];
+    if (selected) texts = [selected.text];
+    else {
+      const entry = (await deviceRows(input.returns)).get(input.autoid);
+      if (!entry) throw missingReturn(input.returns, input.autoid);
+      texts = await deviceOutputs(entry.dir, input.autoid);
+    }
+    const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: texts });
     if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
   }
   await mkdir(input.dir, { recursive: true });
