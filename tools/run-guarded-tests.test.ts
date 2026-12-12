@@ -30,6 +30,9 @@ test('the macOS run selects the guarded unit and acceptance files from the sourc
   for (const file of ['tests/acceptance/28-device-run.test.ts', 'tests/acceptance/42-r5-t4-2-operations.test.ts', 'tests/acceptance/44-r5-t5-1-webui.test.ts']) {
     assert.ok(acceptance.includes(file), file);
   }
+  for (const file of ['tests/story/step-12-batches.test.ts', 'tests/story/step-12-compile.test.ts', 'tests/story/step-13-recompile.test.ts']) {
+    assert.ok(acceptance.includes(file), file);
+  }
   assert.ok(!unit.includes('tools/run-unit-tests.test.ts'), 'a file without a guard stays on Ubuntu only');
   // Decision 137: the key files are the same on every platform, so their tests run on Ubuntu with the others.
   for (const file of ['hub/platform/file-key.test.ts', 'hub/platform/key-transfer.test.ts', 'hub/server/assemble/operator-token.test.ts']) {
@@ -53,6 +56,7 @@ test('the Linux run selects the files that guard on the pack sandbox, and none t
   for (const file of ['tests/acceptance/28-device-run.test.ts', 'tests/acceptance/43-r5-t4-3-change.test.ts', 'tests/acceptance/oracle/differential.test.ts']) {
     assert.ok(linux.acceptance.includes(file), file);
   }
+  assert.ok(linux.acceptance.includes('tests/story/step-12-batches.test.ts'));
   for (const file of ['hub/platform/launchd.test.ts', 'hub/platform/backup-live.test.ts', 'hub/server/assemble/operator-token.test.ts']) {
     assert.ok(!linux.unit.includes(file), `${file} needs macOS or libpq, not the pack sandbox`);
   }
