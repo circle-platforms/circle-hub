@@ -20,6 +20,7 @@ import { loadRunObjects } from '../functions/source-materials.ts';
 export { loadRunObjects };
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
+import { identifier } from '../functions/blocks.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
@@ -50,6 +51,7 @@ export interface CheckProblem {
   allowed_output_ids?:string[];
   expected_output?:string;
   step_pointer?:string;
+  cleanup_origin?: { source_block_id: string; source_pointer: string; generated_pointer: string };
   pointer: string;
   message: string;
 }
@@ -96,6 +98,28 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
     }
   } catch { return []; }
   return found;
+}
+
+// Automatic cleanup appends CONFIG blocks with ids derived from the source block ids. The inverse rules can skip
+// blocks, so neither position in the suffix nor command text identifies the source.
+function attachCleanupOrigins(ir: unknown, data: unknown, problems: CheckProblem[]): void {
+  if (!isPlanIr(ir) || (ir.cleanup_mode ?? 'auto') !== 'auto' || !Array.isArray(ir.blocks) || !isRecord(data) || !Array.isArray(data.blocks)) return;
+  const sources = new Map<string, number | null>();
+  for (const [index, block] of ir.blocks.entries()) {
+    if (!isRecord(block) || !identifier(block.id)) continue;
+    const cleanup = `cleanup_${block.id}`;
+    sources.set(cleanup, sources.has(cleanup) ? null : index);
+  }
+  for (const problem of problems) {
+    const match = /^(?:\/slots\/plan\/0\/data|\/data)?\/blocks\/(0|[1-9]\d*)(\/.*)?$/.exec(problem.pointer);
+    if (!match || Number(match[1]) < ir.blocks.length) continue;
+    const generated = data.blocks[Number(match[1])];
+    if (!isRecord(generated) || generated.kind !== 'CONFIG' || generated.cleanup !== true || typeof generated.id !== 'string') continue;
+    const index = sources.get(generated.id);
+    if (index == null) continue;
+    const suffix = match[2] === '/call/args/0' ? match[2] : '';
+    problem.cleanup_origin = { source_block_id: ir.blocks[index].id, source_pointer: `/blocks/${index}${suffix}`, generated_pointer: problem.pointer };
+  }
 }
 
 export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>): PlanCheckResult {
@@ -235,6 +259,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
+    if (irLowered && problems.length) attachCleanupOrigins(parsed, planData, problems);
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
     const notRun = (state.coverage ?? []).filter(row => !row.ran);
     return {
@@ -307,7 +332,11 @@ function formatProblemError(
 ): string {
   const detail = problems
     .slice(0, 5)
-    .map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message))
+    .map((p) => {
+      const source = p.cleanup_origin;
+      const origin = source ? `（自动清理来自原计划块 ${source.source_block_id} 的 ${source.source_pointer}）` : '';
+      return p.pointer ? `${p.pointer}${origin}: ${p.message}` : p.message;
+    })
     .join('；');
   const suffix = problems.length > 5 ? `（另有 ${problems.length - 5} 处见 stdout）` : '';
   return formatClientCallError(new CallFailure(category, `${summary}（${detail}${suffix}）`, nextStep, { path: problems[0]?.pointer }));
@@ -419,6 +448,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           r.problems.map((p) => ({
             ...p,
             pointer: p.pointer ? `${r.file}${p.pointer}` : r.file,
+            ...(p.cleanup_origin ? { cleanup_origin: { ...p.cleanup_origin, source_pointer: r.file + p.cleanup_origin.source_pointer, generated_pointer: r.file + p.cleanup_origin.generated_pointer } } : {}),
             message: p.message,
           })),
         ),
