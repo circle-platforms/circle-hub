@@ -11,6 +11,8 @@ import {
   extractCaseDeviceEvidence,
   extractPriorDeviceRejections,
   findRepeatedDeviceRejection,
+  repeatedDeviceCommands,
+  rejectionDigest,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
   MISSING_STEP_TRUNCATION_MSG,
@@ -847,4 +849,17 @@ test('a refused command whose echo the device cut is known by its beginning when
   const whole = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: 'widget host name www.short.example', reply: ['Failed to execute the command'] }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf('widget host name www.short.example'), round: 1 });
   assert.equal(whole[0]!.echo_cut, undefined);
   assert.equal(findRepeatedDeviceRejection(planOf('widget host name www.short.example.org'), whole), null);
+});
+
+test('the writer sees every repeated command at its authored block argument, excluding cleanup and unverified prefixes', () => {
+  const blocks = [
+    { id: 'first', call: { args: ['widget "first"'] } },
+    { id: 'second', call: { args: ['widget  second'] } },
+    { id: 'different', call: { args: ['widget third plus'] } },
+    { id: 'teardown', cleanup: true, call: { args: ['widget fourth'] } },
+    { id: 'again', call: { args: ['widget first'] } },
+  ];
+  const recorded = new Map(['widget first', 'widget second', 'widget third', 'widget fourth'].map((line, i) => [rejectionDigest(line), i + 1]));
+  const found = repeatedDeviceCommands({ slots: { plan: [{ data: { blocks } }] } }, recorded);
+  assert.deepEqual(found.map(v => [v.pointer, v.hit]), [['/blocks/0/call/args/0', 1], ['/blocks/1/call/args/0', 2], ['/blocks/4/call/args/0', 1]]);
 });

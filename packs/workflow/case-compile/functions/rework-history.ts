@@ -1,6 +1,7 @@
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
@@ -1640,29 +1641,35 @@ export function renderPriorRoundsMarkdown(params: {
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
-function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> {
+interface CommandItem { command: string; cleanup: boolean; author_step_refs: string[]; pointer: string }
+function extractPlanCommandItems(raw: unknown): CommandItem[] {
   if (!isRecord(raw)) return [];
   const slots = isRecord(raw.slots) ? raw.slots : null;
   const plan0 = slots && Array.isArray(slots.plan) && isRecord(slots.plan[0]) ? slots.plan[0] : null;
   const data = plan0 && isRecord(plan0.data) ? plan0.data : raw;
-  const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> = [];
-  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[]) => {
-    const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
-    // A long name stands in a plan as its length placeholder and reaches the device written out: the command is compared as it was sent.
-    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs });
-  };
+  const items: CommandItem[] = [];
   const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
-  for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
-    const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
-    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs);
-    // A block of a written plan holds its one call as `call` (object, method, args, keywords): this is the shape the writer produces.
-    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs);
-    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
-  }
-  for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
-    const cleanup = s.cleanup === true || s.role === 'cleanup', refs = refsOf(s);
-    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs);
-    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+  const add = (row: Record<string, unknown>, at: string, cleanup: boolean, refs: string[]) => {
+    const field = row.commands != null ? 'commands' : row.command != null ? 'command' : 'args';
+    const value = row[field];
+    const args = Array.isArray(value) ? value.map(String) : typeof value === 'string' ? [value] : [];
+    const own = refsOf(row);
+    // Compare the command as sent, after expansion of any length placeholders.
+    for (const [index, arg] of args.entries()) for (const part of arg.split(/\r?\n/u)) if (part.trim()) {
+      const pointer = at + '/' + field + (Array.isArray(value) ? '/' + index : '');
+      items.push({ command: expandText(part.trim()).text, cleanup: cleanup || row.cleanup === true, author_step_refs: own.length ? own : refs, pointer });
+    }
+  };
+  for (const kind of ['blocks', 'steps']) {
+    const rows = data[kind];
+    if (!Array.isArray(rows)) continue;
+    for (const [index, row] of rows.entries()) {
+      if (!isRecord(row)) continue;
+      const at = '/' + kind + '/' + index, cleanup = row.cleanup === true || row.role === 'cleanup', refs = refsOf(row);
+      add(row, at, cleanup, refs);
+      if (kind === 'blocks' && isRecord(row.call)) add(row.call, at + '/call', cleanup, refs);
+      if (Array.isArray(row.calls)) for (const [i, call] of row.calls.entries()) if (isRecord(call)) add(call, at + '/calls/' + i, cleanup, refs);
+    }
   }
   return items;
 }
@@ -1704,13 +1711,22 @@ export function extractPriorDeviceRejections(params: {
   return out;
 }
 
+// Keep only the equality key of the full command, never the device reply or a truncated prefix.
+export const rejectionDigest = (command: string): string => sha256(unquoteSimpleTokens(command));
+
+export function repeatedDeviceCommands<T>(planRaw: unknown, prior: ReadonlyMap<string, T>) {
+  if (!prior.size) return [];
+  return extractPlanCommandItems(planRaw).flatMap(({ command, pointer, cleanup }) => {
+    const hit = cleanup ? undefined : prior.get(rejectionDigest(command));
+    return hit === undefined ? [] : [{ command, pointer, hit }];
+  });
+}
+
 export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): PriorDeviceRejection | null {
-  if (!priorRejections.length) return null;
-  const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
-  for (const item of cmds) {
-    const n = normWs(item.command), u = unquoteSimpleTokens(n);
-    const hit = priorRejections.find((r) => r.normalized_command === n || unquoteSimpleTokens(r.normalized_command) === u);
-    if (hit) return hit;
+  const prior = new Map<string, PriorDeviceRejection>();
+  for (const r of priorRejections) {
+    const key = rejectionDigest(r.normalized_command);
+    if (!prior.has(key)) prior.set(key, r);
   }
-  return null;
+  return repeatedDeviceCommands(planRaw, prior)[0]?.hit ?? null;
 }

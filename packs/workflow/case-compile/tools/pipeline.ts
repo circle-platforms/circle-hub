@@ -19,6 +19,7 @@ import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDe
 import { writeTaskBrief } from './task-brief.ts';
 import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd } from './workspace-path.ts';
 import { runCheckPlan } from './check-plan.ts';
+import { bindReworkCheck } from './rework-check.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, scopeFrom, parseSpecBindings, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -269,6 +270,8 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${c.attempts.write}.md` : `${c.k}-${c.attempts.write}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', '脚本编写', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
+  // The independent gate in writeEnded still checks the pipeline's own history even if the local hint could not be saved.
+  await bindReworkCheck(state, c).catch(() => {});
   return (c.action = { label: label('write', c.k), subagent_type: WRITER, description: brief.stdout.trim() });
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
