@@ -9,7 +9,7 @@ import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudge
 import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
-import { isRecord } from './text.ts';
+import { CallFailure, isRecord } from './text.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 
@@ -50,6 +50,11 @@ export interface ReturnRow {
   prior: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
+type UnsentFact = { fact: string; next_action: string };
+export interface BatchPosition {
+  batch: number; dir: string; merge_run: string | null; returns_dir: string;
+  effective: boolean; unsent?: true; unsent_facts?: UnsentFact[]; incomplete?: true;
+}
 export interface Position {
   schema: 'compile-position@1';
   /** Whether the card of the user's words (scope.md) is in the working directory: no task file is written without it. */
@@ -74,10 +79,12 @@ export interface Position {
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
     plans: { dir: string; latest?: string };
     merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean };
+    /** The active batches in this plan, each with its own merge and returns directory. */
+    batches?: BatchPosition[];
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
     delivery: { dir: string };
-    returns: { dir: string; done: string | null; unsent?: boolean; unsent_facts?: Array<{ fact: string; next_action: string }>; passed: number; all_passed: boolean; rows: ReturnRow[] };
+    returns: { dir: string; done: string | null; unsent?: boolean; unsent_facts?: UnsentFact[]; passed: number; all_passed: boolean; rows: ReturnRow[] };
     residue_checks?: { booking: string; inventory: string; bed?: string; checks: ResidueCheck[] };
     notes: { dir: string; have: string[] };
   };
@@ -202,6 +209,77 @@ export async function latestReturns(round: string, planRun?: string): Promise<{ 
   return null;
 }
 
+function unsentFactsOf(jobs: Record<string, unknown>[]): UnsentFact[] {
+  const facts: UnsentFact[] = [];
+  for (const job of jobs) {
+    if (job.outcome !== 'not_dispatched') continue;
+    const rows = Array.isArray(job.member_missing_facts) ? job.member_missing_facts : Array.isArray(job.missing_facts) ? job.missing_facts : [];
+    for (const row of rows) {
+      if (isRecord(row) && typeof row.fact === 'string') facts.push({ fact: row.fact, next_action: typeof row.next_action === 'string' ? row.next_action : '' });
+    }
+  }
+  return facts;
+}
+
+const invalidBatch = (where: string, fact: string) => new CallFailure('invalid_parameters', `${where}：${fact}`, '核对回传目录与当前编译运行后重试');
+
+/** An earlier job with rows remains evidence when a later submission was never dispatched. */
+export function batchOutcome(dir: string, index: unknown, plan: string, merge: string, cases: string[]): Pick<BatchPosition, 'effective' | 'unsent' | 'unsent_facts'> {
+  checkReturnsFormat(index, join(dir, 'index.json'));
+  if (!isRecord(index) || index.schema !== 'device-returns@1' || index.run !== merge || !Array.isArray(index.jobs) ||
+    !index.jobs.length || !index.jobs.every(job => isRecord(job) && job.plan_run === plan)) {
+    throw invalidBatch(dir, `回传不属于脚本编写运行 ${plan} 和脚本合并运行 ${merge}`);
+  }
+  const jobs = index.jobs.filter(isRecord);
+  const reached = reachedJob(index, plan);
+  if (!reached && !ranJob(jobs) && jobs.every(job => job.outcome === 'not_dispatched' && job.ended === 'done')) {
+    return { effective: false, unsent: true, unsent_facts: unsentFactsOf(jobs) };
+  }
+  const rows = reached?.job.rows;
+  const expected = new Set(cases);
+  if (!Array.isArray(rows) || rows.length !== cases.length || !rows.every(row => isRecord(row) && typeof row.item === 'string' && expected.delete(row.item))) {
+    throw invalidBatch(dir, '上机验证的逐条结果与本批原始用例清单不一致');
+  }
+  return { effective: true };
+}
+
+async function batchPositions(open: unknown, state: StateView, mergeDir: string, returnsDir: string): Promise<BatchPosition[] | undefined> {
+  if (!isRecord(open) || !Array.isArray(open.batches) || open.batches.length <= 1) return;
+  const plan = state.plan_run;
+  if (open.plan_run !== plan) throw invalidBatch(state.open ?? 'open-compile.json', `分批记录不属于脚本编写运行 ${plan}`);
+  const excluded = new Set(state.cases.filter(c => c.stage === 'excluded').map(c => c.autoid));
+  const pending = new Set(state.cases.filter(c => c.stage !== 'excluded').map(c => c.autoid));
+  const batches: BatchPosition[] = [];
+  for (const [i, entry] of open.batches.entries()) {
+    if (!isRecord(entry) || entry.batch !== i + 1 || !Array.isArray(entry.cases) || !entry.cases.every(id => typeof id === 'string' && (excluded.has(id) || pending.delete(id)))) {
+      throw invalidBatch(state.open ?? 'open-compile.json', `第 ${i + 1} 批与脚本编写运行的用例清单不一致`);
+    }
+    const cases = entry.cases.filter(id => !excluded.has(id));
+    if (!cases.length) continue;
+    const batch = i + 1, suffix = batches.length ? `-b${batch}` : '';
+    const dir = mergeDir + suffix, returns_dir = returnsDir + suffix;
+    const made = await readJson(join(dir, 'open-merge.json'));
+    let merge_run: string | null = null;
+    if (made !== null || existsSync(join(dir, 'open-merge.json'))) {
+      const saved = await readJson(join(dir, 'merge-state.json'));
+      if (!isRecord(made) || made.schema !== 'open-merge@1' || made.plan_run !== plan || typeof made.merge_run !== 'string' ||
+        (made.batch !== undefined && made.batch !== batch) || (isRecord(saved) && saved.batch !== undefined && saved.batch !== batch) ||
+        batches.some(b => b.merge_run === null || b.merge_run === made.merge_run)) throw invalidBatch(dir, `第 ${batch} 批的合并记录不完整或与本轮不一致`);
+      merge_run = made.merge_run;
+    }
+    const row: BatchPosition = { batch, dir, merge_run, returns_dir, effective: false };
+    if (existsSync(returns_dir)) {
+      if (!merge_run) throw invalidBatch(dir, `第 ${batch} 批有回传目录，缺少脚本合并运行的记录`);
+      const index = await readJson(join(returns_dir, 'index.json'));
+      if (index !== null) Object.assign(row, batchOutcome(returns_dir, index, plan, merge_run, cases));
+      else if ((await readdir(returns_dir)).length) row.incomplete = true;
+    }
+    batches.push(row);
+  }
+  if (pending.size) throw invalidBatch(state.open ?? 'open-compile.json', `分批记录缺少 ${pending.size} 条用例`);
+  return batches;
+}
+
 const itemFile = (state: StateView, c: CaseView): string => join(state.plan_dir, 'items', `${c.run_index ?? c.plan.index}.json`);
 
 async function deterministicResidueChecks(input: {
@@ -270,25 +348,22 @@ export async function position(input: { state: string; open: string; recomposeDi
   }
 
   const attempts = await numbered(round, RETURNS_PREFIX);
-  const done = await latestReturns(round, state.plan_run);
-  let unsent = false;
-  const unsentFacts: Array<{ fact: string; next_action: string }> = [];
-  if (!done) {
+  const nextReturns = join(round, `${RETURNS_PREFIX}${(attempts.at(-1)?.n ?? 0) + 1}`);
+  const nextMerge = join(round, `${MERGE_PREFIX}${(latest?.n ?? 0) + 1}`);
+  const currentOpen = state.open && state.open !== input.open ? await readJson(state.open) : record;
+  const batches = await batchPositions(currentOpen, state, latest?.dir ?? nextMerge, attempts.at(-1)?.dir ?? nextReturns);
+  const incomplete = inProgress || Boolean(!refused && batches?.some(b => b.merge_run) && batches.some(b => !b.merge_run));
+  const done = batches && (!batches.length || batches.some(b => !b.effective)) ? null : await latestReturns(round, state.plan_run);
+  let unsent = batches?.some(b => b.unsent) ?? false;
+  const unsentFacts = batches?.flatMap(b => b.unsent_facts ?? []) ?? [];
+  if (!done && !batches) {
     for (const attempt of attempts.slice().reverse()) {
       const idx = await readJson(join(attempt.dir, 'index.json'));
       checkReturnsFormat(idx, join(attempt.dir, 'index.json'));
       if (!isRecord(idx) || idx.schema !== 'device-returns@1' || !Array.isArray(idx.jobs)) continue;
       const jobs = (idx.jobs as unknown[]).filter(isRecord);
       unsent = jobs.some((job) => job.outcome === 'not_dispatched') && ranJob(jobs) === undefined;
-      if (unsent) {
-        for (const job of jobs) {
-          if (job.outcome !== 'not_dispatched') continue;
-          const rows = Array.isArray(job.member_missing_facts) ? job.member_missing_facts : Array.isArray(job.missing_facts) ? job.missing_facts : [];
-          for (const row of rows) {
-            if (isRecord(row) && typeof row.fact === 'string') unsentFacts.push({ fact: row.fact, next_action: typeof row.next_action === 'string' ? row.next_action : '' });
-          }
-        }
-      }
+      if (unsent) unsentFacts.push(...unsentFactsOf(jobs));
       break;
     }
   }
@@ -331,10 +406,11 @@ export async function position(input: { state: string; open: string; recomposeDi
       excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
-      merge: { dir: inProgress ? latest!.dir : join(round, `${MERGE_PREFIX}${(latest?.n ?? 0) + 1}`), run, refused, ...(inProgress ? { in_progress: true } : {}) },
+      merge: { dir: incomplete ? latest!.dir : nextMerge, run, refused, ...(incomplete ? { in_progress: true } : {}) },
+      ...(batches ? { batches } : {}),
       merge_runs: everyRun,
       delivery: { dir: `${DELIVERY_PREFIX}${((await numbered('.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}` },
-      returns: { dir: join(round, `${RETURNS_PREFIX}${(attempts.at(-1)?.n ?? 0) + 1}`), done: done?.dir ?? null, ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
+      returns: { dir: nextReturns, done: done?.dir ?? null, ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },
     },
