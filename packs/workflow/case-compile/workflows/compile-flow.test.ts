@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { labelOf } from '../functions/generated/vocabulary.ts';
-import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
+import { MAX_ROUNDS, MAX_VOLUMES, readNotes } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
@@ -428,6 +428,24 @@ test('a subagent this Circle does not have stops the flow at once and names the 
   assert.equal(second.status, 'stopped');
   assert.ok(String(second.reason).startsWith('不存在：这台 Circle 派不出子代理 failure-attribution:failure-attributor（失败分析 00）：'), String(second.reason));
   assert.match(String(second.reason), /由技能 failure-attribution 提供/);
+});
+
+test('the failure analyst can correct an overlong or multiline cause at hand-back without losing valid note input', () => {
+  const script = SOURCE.slice(SOURCE.indexOf('const ANALYSIS ='), SOURCE.indexOf('async function analyze('));
+  const schema = new Function(script + '\nreturn analysisSchema')();
+  const note = (cause: string) => readNotes({ cases: { c: { judged: '合成判断', remedy: '合成处理', cause } } }, ['c']);
+  for (const codes of [[], [{ code: 'unattributed', label: labelOf('attribution', 'unattributed') }]]) {
+    const pattern = new RegExp(schema(codes).properties.cause.pattern, 'u');
+    for (const value of ['文', '文'.repeat(200), '😀'.repeat(100), '\n\t' + '文'.repeat(200) + ' \r\n', '字' + '\r'.repeat(10000) + '字'.repeat(199)]) {
+      assert.doesNotThrow(() => note(value));
+      assert.ok(pattern.test(value));
+    }
+    for (const value of ['', ' '.repeat(3000), '文'.repeat(201), '一\n二', '一\r\n二', '一' + ' '.repeat(3000) + '二']) {
+      assert.throws(() => note(value));
+      assert.equal(pattern.test(value), false);
+    }
+    assert.throws(() => note('😀'.repeat(101)));
+  }
 });
 
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {

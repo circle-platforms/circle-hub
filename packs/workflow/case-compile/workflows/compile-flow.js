@@ -330,7 +330,9 @@ const ANALYSIS = {
   type: 'object', additionalProperties: false,
   properties: {
     judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two sentences, as the model judgment it is (not confirmed). Use the conclusion words the task file names.' },
-    cause: { type: 'string', description: 'One line, at most 200 characters, without line breaks: how the device answered and where that differs from the expectation.' },
+    // readNotes drops CR and trims. One non-space alone, or two ends with at most 198 characters between them.
+    // Keeping the last non-space explicit avoids rescanning long trailing whitespace. The note also checks UTF-16 length.
+    cause: { type: 'string', pattern: /^\s*\S(?:(?:\r*[^\r\n]){0,198}\r*\S)?\s*$/.source, description: 'One line, at most 200 characters, without line breaks: how the device answered and where that differs from the expectation.' },
     remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
     evidence: { type: 'string', description: 'One contiguous passage copied verbatim from ONE device output file of this round for this case (its log.txt or one session file). Do not paraphrase, join, shorten or take it from two files.' },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
