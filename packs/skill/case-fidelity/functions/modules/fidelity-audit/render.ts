@@ -58,6 +58,10 @@ export const partitionFidelityBlocks = (brief: FidelityBrief): PartitionedFideli
 export function formatBlockForFidelity(block: Record<string, unknown>): string {
   const index = typeof block.index === 'number' ? block.index : '?', kind = str(block.kind) || 'STEP', host = blockHost(block) || 'device';
   const tags = [kind, `host=${host}`, ...(block.cleanup === true ? ['cleanup=true'] : []), ...(typeof block.save_as === 'string' && block.save_as ? [`save_as=${block.save_as}`] : []), ...(typeof block.input_register === 'string' && block.input_register ? [`input=${block.input_register}`] : [])];
+  if (isRecord(block.call) && typeof block.call.method === 'string') tags.push(`method=${block.call.method}`);
+  for (const field of ['id', 'execution_context', 'register', 'from', 'table', 'column', 'select']) {
+    if (block[field] !== undefined) tags.push(`${field}=${JSON.stringify(block[field])}`);
+  }
   const lines = [`block[${index}] (${tags.join(', ')})`, ...blockCommandLines(block).map((c) => `  ${c}`)];
   const kw = isRecord(block.keywords) ? block.keywords : isRecord(block.call) && isRecord(block.call.keywords) ? block.call.keywords : null;
   if (kw && Object.keys(kw).length > 0) lines.push(`  keywords: ${JSON.stringify(kw)}`);
@@ -106,7 +110,10 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
   if (cur.adapted_commands?.length) curLines.push(`适配命令: ${cur.adapted_commands.join(' ; ')}`);
   if (brief.expectations.length) curLines.push(`期望参考: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
   const currentSec = curLines.join('\n'), blockHead = `[候选命令块]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
-  const exemptionSec = `[前置豁免规则]\n${brief.rules[2]}\n\n[mechanical.exemptions 原始依据，相关性及反向场景由模型核对]\n${JSON.stringify(brief.mechanical.exemptions)}`;
+  const exemptionSec = [`[前置豁免规则]\n${brief.rules[2]}`, brief.rules[3],
+    `[mechanical.exemptions 原始依据，相关性及反向场景由模型核对]\n${JSON.stringify(brief.mechanical.exemptions)}`,
+    ...(brief.mechanical.unmet ? [`[mechanical.unmet]\n${JSON.stringify(brief.mechanical.unmet)}`] : []),
+  ].join('\n\n');
   const join = (xs: readonly string[]) => xs.filter((p) => p.length > 0).join('\n\n');
   const rungs: Array<{ header: string; prior: string }> = [
     { header: headerSec, prior: priorSteps.length ? `[前序步骤]\n${priorSteps.map((s) => `${s.n}. ${s.text}`).join('\n')}` : '' },

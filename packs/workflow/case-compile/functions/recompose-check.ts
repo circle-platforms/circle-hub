@@ -5,6 +5,7 @@ import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evi
 import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
+import { validContext } from './execution-context.ts';
 import { schema } from './schema.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
@@ -284,6 +285,14 @@ export function checkRecomposition(input: any): any[] {
     const caseId = record.test_case_identifier;
     if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份');
+    // A path quote supports the model's claim only. Runtime authorization belongs to the bound profile.
+    if (record.execution_context !== undefined) {
+        const { segment, identity, depth, quote } = record.execution_context;
+        const original = Array.isArray(fields.path) ? fields.path[depth] : undefined;
+        if (fields.execution_context !== undefined || !validContext({ segment, identity }) || original !== quote ||
+            !quote.includes(segment) || !quote.includes(identity))
+            bad('quote_not_verbatim', 'execution_context 仅用于原件没有声明执行范围的用例。depth 从 0 起，quote 须逐字等于该层路径原文，并包含分区和身份两个标识', '/record/0/data/execution_context');
+    }
     if (fields.missing?.length)
         inconc(fields.missing.join('；'), '作者');
     if (!atoms.length)

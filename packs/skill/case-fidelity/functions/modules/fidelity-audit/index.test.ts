@@ -59,6 +59,28 @@ test('an action chosen as the objective cannot hide a constraint in the authored
   assert.ok(tight.overBudget && tight.state.includes(title.text));
 });
 
+test('the path, the cited unmet condition and the runtime value chain survive a limited audit budget', () => {
+  const path = ['合成', '上级标题下的条件', '取表格中选定的值'];
+  const quote = { reference: 'src:synthetic', text: '原始条件' };
+  const pre = { state: 'unmet', for: 'use', established_by: [], quote, missing: 'writer hypothesis', next_action: 'writer suggestion' };
+  const blocks = [
+    { kind: 'CAPTURE', id: 'read', register: 'table_text', call: { object: 'dut', method: 'show', args: ['show table'] } },
+    { kind: 'SELECT_CELL', id: 'cell', from: 'table_text', register: 'selected', column: 2, select: { row: 3 }, table: { columns: 2 } },
+    { kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set {}'] }, input_register: 'selected' },
+  ];
+  const plan = { blocks, block_context: { preconditions: [pre] } };
+  const brief = fidelityBrief('test', RECORD, plan, { path })!;
+  assert.deepEqual(brief.mechanical.unmet, [{ for: 'use', established_by: [], quote }]);
+  assert.deepEqual(brief.mechanical.exemptions, []);
+  assert.ok(!JSON.stringify(brief).includes('writer'));
+  const sample = fidelityBrief('test', RECORD, { blocks: [{ kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set 10'] } }], block_context: plan.block_context }, { path })!;
+  assert.notEqual(sample.brief_sha256, brief.brief_sha256);
+  const rendered = renderFidelityStepState(brief, 1, partitionFidelityBlocks(brief), 1);
+  assert.ok(rendered.overBudget && rendered.state.includes(JSON.stringify(path)) && rendered.state.includes(JSON.stringify(quote)));
+  for (const value of ['table_text', 'selected', 'set {}', JSON.stringify({ row: 3 }), JSON.stringify({ columns: 2 })])
+    assert.ok(rendered.state.includes(value), value);
+});
+
 test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale digests, and validates metadata', () => {
   const plan = {
     bucket: 'bed-1', blocks: [],
