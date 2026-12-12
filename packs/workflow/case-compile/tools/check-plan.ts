@@ -18,11 +18,6 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
 import { loadRunObjects } from '../functions/source-materials.ts';
 export { loadRunObjects };
-import {
-  BRIEF_SCHEMA,
-  fidelityJudgmentProblems,
-  type FidelityBrief,
-} from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
@@ -32,7 +27,7 @@ import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
-import { fidelityScope, fidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
+import { fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
 import { refusalText } from '../functions/refusal-form.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
@@ -288,16 +283,6 @@ function lateMissingProblem(run: string): CheckProblem {
   }) };
 }
 
-function isBriefObject(value: unknown): value is FidelityBrief {
-  return (
-    isRecord(value) &&
-    value.schema === BRIEF_SCHEMA &&
-    typeof value.brief_sha256 === 'string' &&
-    Array.isArray(value.author_steps) &&
-    Array.isArray(value.blocks)
-  );
-}
-
 function looksLikeVerdict(filePath: string, parsed: unknown): boolean {
   if (basename(filePath).endsWith('.verdict.json')) return true;
   return (
@@ -491,7 +476,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是常规文件。请传入 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
         }
         const briefObj = parsedPlanFile(basename(args.brief), await readFile(args.brief));
-        if (!isBriefObject(briefObj)) {
+        if (!isFidelityBrief(briefObj)) {
           throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是有效的场景保真核对简报。请使用 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
         }
         const checked = fidelityJudgmentProblems(briefObj, parsed);

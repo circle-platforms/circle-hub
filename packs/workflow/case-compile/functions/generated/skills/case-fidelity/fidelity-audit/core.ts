@@ -71,7 +71,7 @@ export interface AddedPreconditionExemption {
   step_indices?: number[]; cleanup?: boolean; for?: string; established_by?: string[]; reference?: string; text?: string;
 }
 
-const LIMITS = { intent: 1000, text: 2000, basis: 2000, expectation: 1000, steps: 256, indices: 256, rationale: 4096, disclosure: 8192, changed: 2000, unrealized: 1200 };
+const LIMITS = { steps: 256, indices: 256, rationale: 4096, disclosure: 8192, changed: 2000, unrealized: 1200 };
 const POLICY = {
   judge_only: '每条作者步骤的场景是否保住',
   not_judged: ['断言取值', '期望值', '判据类型', '设备行为', '不是本构建产品命令的核对手段', '换成同族取值、保持替换约束的可重绑准备地址'],
@@ -105,7 +105,7 @@ function preconditionExemptions(preconditions: readonly Record<string, unknown>[
       if (!reference || !quoteText) continue;
       const establishedBy = Array.isArray(item.established_by) ? item.established_by.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
       const indices = establishedBy.map((id) => idxById.get(id)).filter((n): n is number => n !== undefined);
-      out.push({ kind: 'added_precondition', origin: 'block_context.preconditions', ...(establishedBy.length ? { established_by: establishedBy } : {}), ...(indices.length ? { step_indices: indices } : {}), ...(text(item.for) ? { for: cut(text(item.for), 120) } : {}), reference, text: quoteText });
+      out.push({ kind: 'added_precondition', origin: 'block_context.preconditions', ...(establishedBy.length ? { established_by: establishedBy } : {}), ...(indices.length ? { step_indices: indices } : {}), ...(text(item.for) ? { for: text(item.for) } : {}), reference, text: quoteText });
     }
   }
   return out;
@@ -118,6 +118,13 @@ export interface FidelityBrief {
   replacements: unknown[]; rebindings: unknown[]; literal_lengths: LiteralLength[];
   mechanical: { status: 'unavailable'; reason: string; findings: []; exemptions: AddedPreconditionExemption[]; unmet?: Array<{ for: string; established_by: string[]; quote: { reference: string; text: string } }>; note: string };
   verdicts: typeof FIDELITY_VERDICTS; policy: typeof POLICY; rules: typeof AUDIT_RULES; brief_sha256: string;
+}
+
+/** Recompute the whole persisted brief, including the author's scope and actual call bindings. */
+export function isFidelityBrief(value: unknown): value is FidelityBrief {
+  if (!isRecord(value) || value.schema !== BRIEF_SCHEMA || !Array.isArray(value.author_steps) || !Array.isArray(value.blocks)) return false;
+  const { brief_sha256, ...body } = value;
+  return typeof brief_sha256 === 'string' && brief_sha256 === sha(body);
 }
 
 interface NormalizedCase {
@@ -143,45 +150,45 @@ function normalizeRecord(raw: unknown): NormalizedCase | null {
         if (!id || !orig) continue;
         if (Array.isArray(action.parameter_bindings)) bindings.push(...action.parameter_bindings);
         const ad = isRecord(action.adaptation) ? action.adaptation : null;
-        if (!ad) { steps.push({ n: id, text: cut(orig, LIMITS.text) }); continue; }
+        if (!ad) { steps.push({ n: id, text: orig }); continue; }
         const cmds = Array.isArray(ad.commands) ? ad.commands.filter((c): c is string => typeof c === 'string')
           : Array.isArray(ad.command_refs) ? ad.command_refs.filter((c): c is string => typeof c === 'string') : [];
-        const basis = cut(text(ad.equivalence_reason), LIMITS.basis);
-        steps.push({ n: id, text: cut(text(ad.adapted_text) || orig, LIMITS.text), author_text: cut(orig, LIMITS.text), ...(cmds.length ? { adapted_commands: cmds } : {}), ...(basis ? { basis } : {}) });
+        const basis = text(ad.equivalence_reason);
+        steps.push({ n: id, text: text(ad.adapted_text) || orig, author_text: orig, ...(cmds.length ? { adapted_commands: cmds } : {}), ...(basis ? { basis } : {}) });
       }
     } else {
       for (const atom of sourceAtoms) {
-        if (atom.kind === 'action' && typeof atom.id === 'string' && text(atom.text)) steps.push({ n: atom.id, text: cut(text(atom.text), LIMITS.text) });
+        if (atom.kind === 'action' && typeof atom.id === 'string' && text(atom.text)) steps.push({ n: atom.id, text: text(atom.text) });
       }
     }
     if (!steps.length) return null;
     const expectations: Array<{ expectation_id: string; text: string }> = [];
     for (const atom of sourceAtoms) {
-      if (atom.kind === 'expectation' && typeof atom.id === 'string') expectations.push({ expectation_id: atom.id, text: cut(text(atom.text), LIMITS.expectation) });
+      if (atom.kind === 'expectation' && typeof atom.id === 'string') expectations.push({ expectation_id: atom.id, text: text(atom.text) });
     }
     if (!expectations.length && isRecord(raw.expected_results) && isRecord(raw.expected_results.statement) && text(raw.expected_results.statement.text)) {
-      expectations.push({ expectation_id: 'e1', text: cut(text(raw.expected_results.statement.text), LIMITS.expectation) });
+      expectations.push({ expectation_id: 'e1', text: text(raw.expected_results.statement.text) });
     }
     // The objective may quote an action already present in the steps. Keep the author's title in the audit.
     const title = sourceAtoms.find(atom => atom.kind === 'intent');
-    const intent = text(title?.text) || (isRecord(raw.test_objective) ? cut(text(raw.test_objective.text), LIMITS.intent) : '');
+    const intent = text(title?.text) || (isRecord(raw.test_objective) ? text(raw.test_objective.text) : '');
     return { intent, steps, expectations, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings };
   }
   const rawSteps = Array.isArray(raw.author_steps) ? raw.author_steps : Array.isArray(raw.steps) ? raw.steps : null;
   if (!rawSteps) return null;
   const steps: AuthorStep[] = rawSteps.flatMap((s, i) => {
-    if (typeof s === 'string' && s.trim()) return [{ n: String(i + 1), text: cut(s.trim(), LIMITS.text) }];
-    if (isRecord(s) && typeof s.text === 'string' && s.text.trim()) return [{ n: text(s.id) || text(s.n) || String(i + 1), text: cut(s.text.trim(), LIMITS.text) }];
+    if (typeof s === 'string' && s.trim()) return [{ n: String(i + 1), text: s }];
+    if (isRecord(s) && typeof s.text === 'string' && s.text.trim()) return [{ n: text(s.id) || text(s.n) || String(i + 1), text: s.text }];
     return [];
   });
   if (!steps.length) return null;
   const expectations: Array<{ expectation_id: string; text: string }> = [];
   (Array.isArray(raw.expectations) ? raw.expectations : []).forEach((e, i) => {
-    if (typeof e === 'string' && e.trim()) expectations.push({ expectation_id: `e${i + 1}`, text: cut(e.trim(), LIMITS.expectation) });
-    else if (isRecord(e) && typeof e.text === 'string' && e.text.trim()) expectations.push({ expectation_id: text(e.expectation_id) || text(e.id) || `e${i + 1}`, text: cut(e.text.trim(), LIMITS.expectation) });
+    if (typeof e === 'string' && e.trim()) expectations.push({ expectation_id: `e${i + 1}`, text: e });
+    else if (isRecord(e) && typeof e.text === 'string' && e.text.trim()) expectations.push({ expectation_id: text(e.expectation_id) || text(e.id) || `e${i + 1}`, text: e.text });
   });
   const intent = typeof raw.intent === 'string' ? raw.intent : isRecord(raw.intent) ? text(raw.intent.text) : '';
-  return { intent: cut(intent, LIMITS.intent), steps, expectations, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings: [] };
+  return { intent, steps, expectations, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings: [] };
 }
 
 function evidence(raw: Record<string, unknown>): Record<string, unknown> {
