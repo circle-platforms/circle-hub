@@ -114,7 +114,7 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
       header: headerSec,
       prior: `[前序步骤]\n（前面 ${idx + 1} 步已省略）\n${priorSteps.slice(idx + 1).map((s) => `${s.n}. ${s.text}`).join('\n')}`,
     })),
-    { header: headerSec, prior: '' }, { header: '', prior: '' },
+    { header: headerSec, prior: '' },
   ];
   const plainText = (r: { header: string; prior: string }) => join([r.header, r.prior, currentSec, `${blockHead}\n\n${exemptionSec}`]);
   const reducedText = (r: { header: string; prior: string }) => {

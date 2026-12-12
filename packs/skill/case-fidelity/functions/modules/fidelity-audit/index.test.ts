@@ -41,6 +41,24 @@ test('fidelityBrief handles both human-written standalone cases and structured r
   assert.equal(fidelityBrief('empty', { author_steps: [] }, {}), null);
 });
 
+test('an action chosen as the objective cannot hide a constraint in the authored title', () => {
+  const record = structuredClone(RECORD);
+  record.test_objective.text = record.test_inputs.actions[0]!.text;
+  const withoutTitle = fidelityBrief('doc:1', record, {})!;
+  assert.equal(withoutTitle.intent, record.test_objective.text);
+  const title = { kind: 'intent', id: 'title', text: '合成'.repeat(500) + '限定区域' };
+  record.traceability.source_atoms.unshift(title);
+  const brief = fidelityBrief('doc:1', record, {})!;
+  assert.equal(brief.intent, title.text);
+  assert.deepEqual(brief.author_steps, withoutTitle.author_steps);
+  assert.notEqual(brief.brief_sha256, withoutTitle.brief_sha256);
+  const blocks = partitionFidelityBlocks(brief);
+  const full = renderFidelityStepState(brief, 0, blocks);
+  assert.ok(!full.overBudget && full.state.includes(title.text));
+  const tight = renderFidelityStepState(brief, 0, blocks, full.estTokensAfter - 1);
+  assert.ok(tight.overBudget && tight.state.includes(title.text));
+});
+
 test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale digests, and validates metadata', () => {
   const plan = {
     bucket: 'bed-1', blocks: [],

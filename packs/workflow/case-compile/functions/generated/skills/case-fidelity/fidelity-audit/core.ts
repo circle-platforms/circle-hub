@@ -162,7 +162,9 @@ function normalizeRecord(raw: unknown): NormalizedCase | null {
     if (!expectations.length && isRecord(raw.expected_results) && isRecord(raw.expected_results.statement) && text(raw.expected_results.statement.text)) {
       expectations.push({ expectation_id: 'e1', text: cut(text(raw.expected_results.statement.text), LIMITS.expectation) });
     }
-    const intent = isRecord(raw.test_objective) ? text(raw.test_objective.text) : '';
+    // The objective may quote an action already present in the steps. Keep the author's title in the audit.
+    const title = sourceAtoms.find(atom => atom.kind === 'intent');
+    const intent = text(title?.text) || (isRecord(raw.test_objective) ? cut(text(raw.test_objective.text), LIMITS.intent) : '');
     return { intent, steps, expectations, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings };
   }
   const rawSteps = Array.isArray(raw.author_steps) ? raw.author_steps : Array.isArray(raw.steps) ? raw.steps : null;
@@ -179,7 +181,7 @@ function normalizeRecord(raw: unknown): NormalizedCase | null {
     else if (isRecord(e) && typeof e.text === 'string' && e.text.trim()) expectations.push({ expectation_id: text(e.expectation_id) || text(e.id) || `e${i + 1}`, text: cut(e.text.trim(), LIMITS.expectation) });
   });
   const intent = typeof raw.intent === 'string' ? raw.intent : isRecord(raw.intent) ? text(raw.intent.text) : '';
-  return { intent, steps, expectations, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings: [] };
+  return { intent: cut(intent, LIMITS.intent), steps, expectations, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings: [] };
 }
 
 function evidence(raw: Record<string, unknown>): Record<string, unknown> {
@@ -209,7 +211,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown): F
     ? `${base}mechanical.exemptions 列出了 ${exemptions.length} 条前置步骤豁免依据（added_precondition：来自重组 record.preconditions 或经 Hub 原文校验的锁定手册引文），请结合配对 cleanup:true 逆清理一并审核。`
     : `${base}mechanical.exemptions 为空：未登记且无锁定手册引文依据的新增前置步骤不得凭编写文字说明放行。`;
   const body = {
-    schema: BRIEF_SCHEMA, item, intent: cut(normalized.intent, LIMITS.intent), author_steps: normalized.steps,
+    schema: BRIEF_SCHEMA, item, intent: normalized.intent, author_steps: normalized.steps,
     expectations: normalized.expectations,
     blocks, replacements: Array.isArray(data.replacements) ? data.replacements : [], rebindings: normalized.bindings,
     literal_lengths: literalLengths(blocks),
