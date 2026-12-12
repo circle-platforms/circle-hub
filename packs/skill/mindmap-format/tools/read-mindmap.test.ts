@@ -7,9 +7,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { normalizeMindmap } from '../api.ts';
-import { main, readMindmapFromHub } from './read-mindmap.ts';
+import { main, readMindmapBytes, readMindmapFromHub, uploadedMindmapBytes } from './read-mindmap.ts';
 
 const sha = (v: Uint8Array | string) => createHash('sha256').update(v).digest('hex');
+
+test('an uploaded source needs the authorized full KityMinder bytes bound to its exact digest', async () => {
+  const make = (text: string) => ({ text, readable: true, read_tier: 'model_readable', sha256: sha(text), reference: 'src:' + sha(text) });
+  const original = make('{"root":{"data":{"id":"synthetic","text":"脑图"},"children":[]}}\n');
+  const bytes = uploadedMindmapBytes(original.reference, original);
+  assert.equal(sha(bytes), original.sha256);
+  assert.equal((await readMindmapBytes(bytes, { format: 'kityminder' })).document_id, 'synthetic');
+  for (const changed of [
+    { readable: false }, { read_tier: 'function_bytes_only' }, { read_tier: 'retain_only' },
+    { text: original.text.trim() }, { sha256: '0'.repeat(64) }, { reference: original.reference + '/kityminder@1/i' },
+  ]) assert.throws(() => uploadedMindmapBytes(original.reference, { ...original, ...changed }), { name: 'MindmapCallError' });
+  const other = make('{"note":"ordinary JSON"}');
+  assert.throws(() => uploadedMindmapBytes(other.reference, original), { name: 'MindmapCallError' });
+  await assert.rejects(readMindmapBytes(uploadedMindmapBytes(other.reference, other), { format: 'kityminder' }), { name: 'MindmapCallError' });
+});
 
 test('normalizeMindmap preserves KityMinder export bytes and long autoid literals', () => {
   const head = Buffer.concat([Buffer.from([0xef, 0xbf, 0xbf, 0xef, 0xbb, 0xbf]), Buffer.from('[{"data":{"id":"fixture","autoid":990000000000000031},"children":[]}]')]);

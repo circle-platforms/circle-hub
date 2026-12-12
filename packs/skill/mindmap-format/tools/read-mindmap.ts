@@ -65,17 +65,38 @@ export async function readMindmapBytes(
 const envelopeOf = (text: string): Record<string, unknown> | null => { const at = text.lastIndexOf('供模型引用'), start = text.indexOf('{', at < 0 ? 0 : at); if (start < 0) return null; try { const v = JSON.parse(text.slice(start)); return isRecord(v) ? v : null; } catch { return null; } };
 const hubHttpCategory = (s: number): CallCategory => (s === 401 || s === 403 ? 'permission_denied' : s === 404 || s === 410 ? 'not_found' : s === 409 || s === 423 ? 'occupied' : s === 400 || s === 422 ? 'invalid_parameters' : 'temporarily_unavailable');
 
+// get_nodes can return a rendered text or a restricted view. Only the exact bytes of an authorized full source may be parsed.
+export function uploadedMindmapBytes(reference: string, content: unknown): Uint8Array {
+  if (!isRecord(content) || content.readable !== true || content.read_tier !== 'model_readable' || typeof content.text !== 'string') {
+    throw new MindmapCallError('temporarily_unavailable', '未取得所引用脑图的完整原文', '核对原件引用和读取权限后重试');
+  }
+  const bytes = Buffer.from(content.text, 'utf8');
+  if (content.reference !== reference || content.sha256 !== sha256(bytes) || reference !== 'src:' + content.sha256) {
+    throw new MindmapCallError('temporarily_unavailable', '下载的原件字节与引用摘要不一致', '重读原件并核对传输完整性');
+  }
+  return bytes;
+}
+
 export async function readMindmapFromHub(input: { hub: string; bearer: string; subject: string; rule?: CaseRule; depths?: number[]; autoidPattern?: string; autoid?: string }, fetchFn: typeof fetch = fetch) {
-  const origin = parseHubOrigin(input.hub), slotInput = input.subject.startsWith('src:') ? { reference: input.subject } : { external: input.subject };
+  const origin = parseHubOrigin(input.hub), uploaded = input.subject.startsWith('src:');
+  if (uploaded && !/^src:[0-9a-f]{64}$/.test(input.subject)) throw new MindmapCallError('invalid_parameters', `--subject 收到 ${input.subject.slice(0, 90)}，上传的脑图要写完整原件引用`, '使用 src: 加 64 位小写十六进制摘要');
+  const params = uploaded
+    ? { name: 'get_nodes', arguments: { reference: input.subject } }
+    : { name: 'start_run', arguments: { pack: 'source-read', inputs: { mindmap: { external: input.subject } } } };
   let reply: Response, body: string;
-  try { reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${input.bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_run', arguments: { pack: 'source-read', inputs: { mindmap: slotInput } } } }), signal: AbortSignal.timeout(TIMEOUT_MS) }); body = await reply.text(); }
+  try { reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${input.bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }), signal: AbortSignal.timeout(TIMEOUT_MS) }); body = await reply.text(); }
   catch (error) { throw new MindmapCallError('temporarily_unavailable', `连接 Hub 失败（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）`, '核对 --hub 和网络可达后重试'); }
   if (!reply.ok) throw new MindmapCallError(hubHttpCategory(reply.status), `Hub 返回 HTTP ${reply.status}：${body.trim().slice(0, 200)}`, '核对令牌与请求后重试');
   let rpc: unknown; try { rpc = JSON.parse(body); } catch { throw new MindmapCallError('temporarily_unavailable', 'Hub 的应答不是有效 JSON', '核对 --hub 服务状态后重试'); }
-  const res = isRecord(rpc) && isRecord(rpc.result) ? rpc.result : null, text = (Array.isArray(res?.content) ? res.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n'), env = envelopeOf(text);
-  if (res?.isError === true) {
+  const res = isRecord(rpc) && isRecord(rpc.result) ? rpc.result : null, text = (Array.isArray(res?.content) ? res.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n');
+  const env = isRecord(res?.structuredContent) ? res.structuredContent : uploaded ? null : envelopeOf(text);
+  if (res?.isError === true || env?.call_result === 'error') {
     const err = Array.isArray(env?.errors) ? env.errors.find(isRecord) : undefined;
     throw new MindmapCallError(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'INVALID_ARGUMENT' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? text.split('\n')[0] ?? '读取脑图失败'), String(err?.fix ?? '核对文档号、资源启用状态和读取权限后重试'));
+  }
+  if (uploaded) {
+    const bytes = uploadedMindmapBytes(input.subject, env?.call_result === 'ok' ? env.content : null);
+    return readMindmapBytes(bytes, { format: 'kityminder', rule: input.rule, depths: input.depths, autoidPattern: input.autoidPattern, autoid: input.autoid });
   }
   const run = isRecord(env?.run) ? env.run : null, runId = typeof run?.run === 'string' ? run.run : null, sources = Array.isArray(run?.sources) ? run.sources.filter(isRecord) : [];
   const bound = sources.find((s) => s.slot === 'mindmap' && typeof s.reference === 'string') ?? sources.find((s) => typeof s.reference === 'string' && s.reference.startsWith('src:'));

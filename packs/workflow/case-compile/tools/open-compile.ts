@@ -107,7 +107,7 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
   return out;
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
-export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; estimatedMinutes: number }
+export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; estimatedMinutes?: number }
 /**
  * The machine-readable part of an answer of the Hub that was kept as text (a saved answer file, the output of a tool that printed the answer):
  * the JSON after the last heading of the block the Hub writes for the model. `marked` refuses a text without that heading, for a file that
@@ -565,10 +565,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
         const cases = slice.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean);
         return { batch: idx + 1, total: totalBatches, count, cases };
       });
-  const estimatedMinutes = typeof planGroup?.estimated_minutes === 'number' && Number.isFinite(planGroup.estimated_minutes)
-    ? planGroup.estimated_minutes
-    : Math.max(1, Math.ceil(itemCount * 0.5));
-  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, estimatedMinutes };
+  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
@@ -820,7 +817,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, plumbStatus, readRun, wait);
-    const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
+    const batchWords = `，预计时长未知${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {

@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { compileScopes, workbookScopes } from './compile-capacity.ts';
+import { generateWorkbookSet, GenerationError } from './generate.ts';
+import { readWorkbook } from './workbook.ts';
+import { generationFixture } from '../testing/workbook.ts';
+import { coreModel } from '../testing/workbook-model.ts';
+import { templateDocument } from '../testing/template.ts';
+import { readMindmapCases } from './generated/skills/mindmap-format/case-structure/index.ts';
+import { compileMindmap } from '../testing/tool-projection.ts';
+import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
+import { CallFailure } from './text.ts';
+
+const ids = (n: number) => Array.from({ length: n }, (_, i) => String(990000000000000000n + BigInt(i)));
+function read(cases: string[]) {
+  const { model, sha256 } = compileMindmap(cases);
+  return readMindmapCases({ model, sha256 });
+}
+
+test('a selection larger than one scope or 64 batches preserves its original digest, order and complete coverage', () => {
+  const cases = ids(1025), report = read(cases), original = 'a'.repeat(64);
+  const scope = { words: '选中这些用例', cases: cases.toReversed() };
+  const input = { report: { ...report, normalization: { before_sha256: original, after_sha256: report.source_sha256 } }, scope, words: '原始范围' };
+  const result = compileScopes({ ...input, maxItems: 8 });
+  assert.equal(result.source, 'src:' + original);
+  assert.equal(result.scopes.length, 129);
+  assert.ok(result.scopes.every(part => part.cases.length <= 8 && part.words === scope.words));
+  assert.deepEqual(result.scopes.flatMap(part => part.cases), cases);
+  assert.deepEqual(result.cases, cases);
+  assert.equal(compileScopes({ ...input, maxItems: 1024 }).scopes[0].cases.length, DISPATCH.max_items);
+  assert.throws(() => compileScopes({ ...input, report: { ...input.report, source_sha256: 'b'.repeat(64) } }), CallFailure);
+});
+
+test('explicit exclusions are applied inside the selection and other cases stay outside its scope', () => {
+  const cases = ids(6), report = read(cases), scope = { words: '第二到第五条', cases: cases.slice(1, 5) };
+  const input = { report, scope, words: '部分范围', exclude: [cases[2]], maxItems: 2 };
+  const selected = compileScopes(input);
+  assert.deepEqual(selected.cases, [cases[1], cases[3], cases[4]]);
+  assert.deepEqual(selected.scopes, [{ words: scope.words, cases: [cases[1], cases[3]] }, { words: scope.words, cases: [cases[4]] }]);
+  assert.throws(() => compileScopes({ ...input, exclude: [cases[0]] }), CallFailure);
+  assert.throws(() => compileScopes({ ...input, exclude: [cases[3], cases[3]] }), CallFailure);
+  assert.throws(() => compileScopes({ ...input, autoid: cases[1] }), CallFailure);
+  assert.throws(() => compileScopes({ ...input, maxItems: 0 }), CallFailure);
+  assert.throws(() => compileScopes({ ...input, scope: { ...scope, cases: [cases[1], cases[1]] } }), CallFailure);
+  assert.throws(() => compileScopes({ ...input, report: { ...report, imprecise_autoids: [{}] } }), CallFailure);
+  const duplicated = read([...cases, cases[2]]);
+  assert.throws(() => compileScopes({ ...input, report: duplicated }), CallFailure);
+  assert.deepEqual(compileScopes({ report: duplicated, words: '全部' }).cases, cases.filter(id => id !== cases[2]));
+});
+
+test('overlapping groups never split or reorder intervening cases, even at a batch boundary', () => {
+  const cases = ids(8), report = read(cases);
+  const input = { report, words: '全部', together: [[cases[2], cases[4]], [cases[5], cases[3]]], maxItems: 4 };
+  assert.deepEqual(compileScopes(input).scopes.map(s => s.cases), [cases.slice(0, 2), cases.slice(2, 6), cases.slice(6)]);
+  assert.throws(() => compileScopes({ ...input, maxItems: 3 }), CallFailure);
+  assert.throws(() => compileScopes({ ...input, exclude: [cases[5]] }), CallFailure);
+});
+
+test('100 ready plans fit the actual worksheet in order and every resulting workbook reads back', () => {
+  const recipe = generationFixture(), { contract, profile } = recipe;
+  const cases = ids(100);
+  const recipes = cases.map(autoid => ({ ...recipe, fields: { ...recipe.fields, autoid } }));
+  const ready = recipes.map(r => ({ autoid: r.fields.autoid, slots: r.slots }));
+  const scopes = workbookScopes({ contract, profile, ready });
+  assert.deepEqual(scopes.flat(), cases);
+  assert.deepEqual(scopes.map(part => part.length), [14, 14, 14, 14, 14, 14, 14, 2]);
+  assert.throws(() => generateWorkbookSet(recipes.slice(0, 15)), GenerationError);
+  for (const part of scopes) {
+    const input = recipes.filter(r => part.includes(r.fields.autoid));
+    const checked = readWorkbook(coreModel(generateWorkbookSet(input)), input);
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.autoids, part);
+  }
+});
+
+test('preparation and closing rows count once per workbook, explicit waits count per case, and oversized groups stay whole', () => {
+  const recipe = generationFixture(), { contract } = recipe, profile = structuredClone(recipe.profile);
+  const cases = ids(4), ready = cases.map(autoid => ({ autoid, slots: recipe.slots }));
+  // Header at row 6, two fixed rows, two preparation calls and two five-row cases fill the 20-row template.
+  profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 20);
+  profile.preparation = [recipe.slots.steps[0], recipe.slots.steps[0]];
+  const input = { contract, profile, ready };
+  assert.deepEqual(workbookScopes(input), [cases.slice(0, 2), cases.slice(2)]);
+  const pair = cases.slice(0, 2).map(autoid => ({ ...recipe, profile, fields: { ...recipe.fields, autoid } }));
+  assert.ok(readWorkbook(coreModel(generateWorkbookSet(pair)), pair).ok);
+  assert.throws(() => workbookScopes({ ...input, together: [cases.slice(0, 3)] }), CallFailure);
+  assert.deepEqual(workbookScopes({ ...input, maxWaitSeconds: 1 }), cases.map(id => [id]));
+  assert.throws(() => workbookScopes({ ...input, maxWaitSeconds: 0 }), CallFailure);
+  profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 19);
+  assert.deepEqual(workbookScopes(input), cases.map(id => [id]));
+  assert.throws(() => generateWorkbookSet(pair), GenerationError);
+});
