@@ -9,7 +9,7 @@ import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
 import { compileScopes, pendingScopes } from '../functions/compile-capacity.ts';
-import { SCOPES, activeScope, initialSchedule, readSchedule, requestKey, saveSchedule, type Selection } from '../functions/compile-schedule.ts';
+import { SCOPES, activeScope, initialSchedule, previousExclusions, readSchedule, type ExclusionSource, requestKey, saveSchedule, type Selection } from '../functions/compile-schedule.ts';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
@@ -590,12 +590,12 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[]; selection?: Selection; scheduleReport?: unknown; part?: { source: string; cases: string[]; offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
+export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[]; selection?: Selection; scheduleReport?: unknown; part?: { source: string; cases: string[]; offset: number; exclusions?: ExclusionSource } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : async () => null);
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined }) as OpenOptions;
   const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
-  if (input.part) Object.assign(record, { scope_source: input.part.source, scope_cases: input.part.cases, scope_offset: input.part.offset });
+  if (input.part) Object.assign(record, { scope_source: input.part.source, scope_cases: input.part.cases, scope_offset: input.part.offset, scope_exclusions: input.part.exclusions });
   let selection = input.selection;
   if (selection && input.scheduleReport && selection.groups.slice(1).some(group => group.length > 1)) {
     const digest = /^doc:doc:[a-z][a-z0-9-]{0,63}@([0-9a-f]{64})$/.exec(opened.documents.profile)?.[1];
@@ -868,10 +868,11 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
         if (!part.dir || join(part.dir, 'open-compile.json') !== args.out) throw new NotReady('--out 与本次范围不一致', SYSEXITS.EX_USAGE);
         const first = JSON.parse(await readFile(args.schedule, 'utf8'));
         if ((first.judge ?? 'plumb') !== (args.judge ?? 'plumb')) throw new NotReady('判断方式与第一份编译不一致', SYSEXITS.EX_DATAERR);
+        const omitted = part.exclusions ? (await previousExclusions(part.exclusions, part.scope.cases)).map(c => String(c.autoid)) : [];
         scheduled = {
-          scope: part.scope, exclude: undefined, product: index.product, build: index.build, booking: index.booking,
+          scope: part.scope, exclude: omitted.length ? omitted : undefined, product: index.product, build: index.build, booking: index.booking,
           bookingAcquired: first.booking_acquired === true, version: first.version, contract: first.contract, inventory: first.inventory, profile: first.profile,
-          part: { source: index.source, cases: part.scope.cases, offset: part.offset },
+          part: { source: index.source, cases: part.scope.cases.filter(id => !omitted.includes(id)), offset: part.offset, exclusions: part.exclusions },
         };
         await mkdir(part.dir, { recursive: true, mode: 0o700 });
       }
