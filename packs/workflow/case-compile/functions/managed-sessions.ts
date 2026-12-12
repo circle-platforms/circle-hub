@@ -1,12 +1,78 @@
-import { contextName, sameContext, type ExecutionContext } from './execution-context.ts';
-import type { AllowedCall } from './profile.ts';
+import { createHash } from 'node:crypto';
+import { bindArguments } from './binding.ts';
+import { contextName, sameContext, validContext, type ExecutionContext, type AuthoredContext } from './execution-context.ts';
+import type { AllowedCall, RuntimeProfile } from './profile.ts';
+import { listed, shownValue } from './refusal-form.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
+import type { PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
+import type { AuthorityGap } from './typed-authority.ts';
+import type { ReadExecution } from './workbook.ts';
 
 export interface ManagedSession extends ExecutionContext { id: string; object: string; method: string }
 
 export function managedSession(profile: { execution_contexts?: readonly ManagedSession[] }, object: string, method: string, context: unknown): ManagedSession | undefined {
   return profile.execution_contexts?.find(row => row.object === object && row.method === method && row.id === context);
+}
+
+// The accepted recomposition supplies a cited interpretation only for a case without an explicit declaration.
+export function requiredContext(authored: unknown, recomposition: unknown): ExecutionContext | null | undefined {
+  const record = isRecord(recomposition) ? recomposition.record : undefined;
+  const claim = isRecord(record) ? record.execution_context : undefined;
+  if (authored !== undefined) return claim === undefined && validContext(authored) ? authored : null;
+  if (claim === undefined) return undefined;
+  if (!isRecord(claim) || !Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || typeof claim.quote !== 'string' || !claim.quote) return null;
+  const selected = { segment: claim.segment, identity: claim.identity };
+  return validContext(selected) ? selected : null;
+}
+
+// Both the generator and the independent merge use the context verified by commands_known, including late recompositions.
+export function verifiedContext(authored: unknown, approved: unknown): AuthoredContext {
+  if (authored === undefined && approved === undefined) return {};
+  if (!validContext(approved) || (authored !== undefined && (!validContext(authored) || !sameContext(authored, approved)))) return { execution_context: null };
+  return { execution_context: approved };
+}
+
+export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionContext | null | undefined): AuthorityGap[] {
+  const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
+  if (required !== undefined && !validContext(required)) return missing('原始用例的执行上下文不完整或有冲突');
+  const choices = required && profile.execution_contexts?.filter(row => sameContext(row, required));
+  if (required && !choices?.length) return missing('运行环境没有声明与用例分区和身份一致的受管会话');
+  const gaps: AuthorityGap[] = [];
+  let execution = false;
+  for (const [i, step] of steps.entries()) {
+    const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
+    if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
+    if (!step.cleanup) execution = true;
+    const context = step.keywords.context;
+    const managed = call.parameters.context === 'execution_context';
+    if (!required && !managed) continue;
+    if (!required) return missing('受管会话缺原始用例的执行上下文声明或已核对的重组依据');
+    const session = managed && managedSession(profile, step.object, step.method, context);
+    if (session && sameContext(session, required)) continue;
+    const allowed = (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
+    gaps.push({ document: 'profile', pointer: `/steps/${i}/keywords/context`, verdict: 'fail',
+      message: `执行上下文不符，收到 ${step.object}.${step.method} context=${shownValue(context)}，允许 ${listed(allowed)}` });
+  }
+  if (required && !execution) return missing('计划没有在该执行上下文下执行的设备命令');
+  return gaps;
+}
+
+export interface ContextProof extends ExecutionContext {
+  row: number; object: string; method: string; context: string; command_sha256: string; input_register?: string;
+}
+
+// Bind the decoded command bytes, never the G cell's quoting or a guessed expansion of a register.
+export function executionContextProof(profile: RuntimeProfile, contract: RuntimeContract, row: ReadExecution): ContextProof | null {
+  const session = managedSession(profile, row.object, row.method, row.keywords.context);
+  const entry = runtimeMethod(contract, row.object, row.method);
+  if (!session || !entry?.authority) return null;
+  const commands = bindArguments(entry, row, '').values.filter(v => entry.authority?.parameters[v.name]?.role === 'device_cli');
+  if (commands.length !== 1 || typeof commands[0].value !== 'string') return null;
+  return {
+    row: row.row, object: row.object, method: row.method, context: session.id, segment: session.segment, identity: session.identity,
+    command_sha256: createHash('sha256').update(commands[0].value).digest('hex'), ...(row.i ? { input_register: row.i } : {}),
+  };
 }
 
 // A method is eligible only when the original signature requires the keyword and the typed contract closes its domain.
