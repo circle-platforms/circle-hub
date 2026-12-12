@@ -602,7 +602,11 @@ async function compile() {
       const s = g.pos.state, batch = pendingBatch(s), resume = s.merge.in_progress && resubmittable(s), plansDir = resume ? s.plans.latest : s.plans.dir
       if (!resume) {
         const gathered = await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir) + (g.pos.opened.record?.scope_source ? ' --open ' + q(root.open) : ''), '收拢就绪的计划')
-        if (gathered.split) { g.cpSynced = false; g.dirty = false; g.lastMark = ''; return { event: 'next' } }
+        if (gathered.split) {
+          const reopened = await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '核对已提交的计划和上机记录', s.judge)
+          if (reopened.split) { g.cpSynced = false; g.dirty = false; g.lastMark = '' }
+          return { event: 'next' }
+        }
         g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true
       }
       const handleRefused = async (refused) => {

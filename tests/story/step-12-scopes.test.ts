@@ -10,10 +10,13 @@ import { attachRecompositionFields } from '../../packs/workflow/case-compile/tes
 import type { PipelineState } from '../../packs/workflow/case-compile/tools/pipeline.ts';
 import type { Schedule } from '../../packs/workflow/case-compile/functions/compile-schedule.ts';
 
-test('S12 两份独立范围的第一份先交付，第二份提交后断开，再启动只读回传，验收原件逐份保留', { skip: COMPILE_SKIP, timeout: 600_000 }, async t => {
-  const bed = await openCompileBed();
+for (const unwritten of [false, true]) test(unwritten
+  ? 'S12 第一份有一条写不成、一条超出模板容量，其余可交付，第二份断开后续跑不重发'
+  : 'S12 两份独立范围的第一份先交付，第二份提交后断开，再启动只读回传，验收原件逐份保留', { skip: COMPILE_SKIP, timeout: 600_000 }, async t => {
+  const bed = await openCompileBed(unwritten ? { templateLastRow: 20 } : {});
   t.after(closeCompileBed);
-  const ids = autoids(3), cases = standardCases(ids), booking = (await bed.book()).run;
+  const width = unwritten ? 3 : 2;
+  const ids = autoids(width + 1), cases = standardCases(ids), booking = (await bed.book()).run;
   const subject = await (await bed.connect(bed.member)).upload(mindmapOf(cases), 'synthetic.json');
   const folder = join(bed.scratch, 'scopes');
   await mkdir(folder);
@@ -47,11 +50,17 @@ test('S12 两份独立范围的第一份先交付，第二份提交后断开，�
       const item = await json(join(state.recompose_dir, 'items', c.recompose.index + '.json'));
       await write(join(state.records_dir, c.recompose.index + '.json'), { item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [item.fields.atoms[0].reference], basis: '作者步骤已给出可执行命令和预期输出' } });
     } else if (options.agentType === 'case-compile:compile-writer') {
-      const spec = cases.find(row => row.autoid === c.autoid)!, item = await json(join(state.plan_dir, 'items', c.plan.index + '.json'));
+      if (unwritten && c.autoid === ids[0]) {
+        await write(join('cases', c.k, 'plan', c.plan.index + '.json'), { item: c.plan.item, handling: 'skipped', reason: '合成：无法写出第一条计划' });
+        return 'done';
+      }
+      const spec = cases.find(row => row.autoid === c.autoid)!, item = await json(join(state.plan_dir, 'items', (c.run_index ?? c.plan.index) + '.json'));
       const late = await json(join(state.plan_dir, 'late.json'));
       const proof = late.items.find((row: { id: string }) => row.id === item.id).late.recomposition;
       const data: ReturnType<typeof goodData> & { fidelity?: unknown } = goodData();
       data.steps[0].args = [GOOD_STEP];
+      // The short template has ten rows left after preparation and the header and closing rows.
+      if (unwritten && c.autoid === ids[1]) for (let j = 0; j < 5; j++) data.steps.push(structuredClone(data.steps[2]));
       data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + GOOD_STEP.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       data.expects[0].text = GOOD_EXPECTED;
       data.expects[0].quote = { reference: subject + '/kityminder@1/n/expected-' + spec.key, text: GOOD_EXPECTED };
@@ -73,25 +82,43 @@ test('S12 两份独立范围的第一份先交付，第二份提交后断开，�
   const source = await readFile(join(bed.scratch, 'case-compile/workflows/compile-flow.js'), 'utf8');
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor;
   const flow = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
-  const args = { skill: '/case-compile', subject, booking, booking_acquired: true, product: bed.product.names[0], build: bed.site.RELEASED, judge: 'model', model: 'synthetic-scripted-model', max_items: 2 };
+  const args = { skill: '/case-compile', subject, booking, booking_acquired: true, product: bed.product.names[0], build: bed.site.RELEASED, judge: 'model', model: 'synthetic-scripted-model', max_items: width };
   const launch = () => flow(agent, execute, args, () => {}, () => {});
   const first = await launch();
   assert.equal(first.status, 'stopped', JSON.stringify(first).slice(0, 600));
   assert.equal(first.completed_scopes, 1, first.reason);
   const partial: Schedule = await json(first.partial_delivery);
   assert.equal(partial.complete, false);
-  assert.deepEqual(partial.scopes.map(row => row.cases), [ids.slice(0, 2), ids.slice(2)]);
+  assert.deepEqual(partial.scopes.map(row => row.cases), [ids.slice(0, width), ids.slice(width)]);
   assert.equal(partial.scopes[1].delivery, undefined);
   assert.ok((await bed.held()).length);
   const done = await launch();
   assert.equal(done.status, 'done', done.reason);
-  assert.deepEqual(done.totals, { cases: 3, accepted: 3, failed: 0, unrun: 0, unsettled: 0 });
+  assert.deepEqual(done.totals, { cases: ids.length, accepted: unwritten ? 2 : 3, failed: 0, unrun: unwritten ? 2 : 0, unsettled: 0 });
+  assert.deepEqual(done.cases.map((c: {autoid: string; status: string}) => [c.autoid,c.status]), ids.map((id,n) => [id,unwritten && n < 2 ? 'unrun' : 'accepted']));
   const index: Schedule = await json(first.partial_delivery);
   assert.equal(index.complete, true);
   assert.deepEqual(index.scopes[0], partial.scopes[0]);
   assert.notEqual(index.scopes[0].plan_run, index.scopes[1].plan_run);
   assert.notEqual(index.scopes[0].recompose_run, index.scopes[1].recompose_run);
-  assert.deepEqual(bed.gateway.submissions.map(s => s.ids), [ids.slice(0, 2), ids.slice(2)]);
+  assert.deepEqual(bed.gateway.submissions.map(s => s.ids), [ids.slice(unwritten ? 2 : 0, width), ids.slice(width)]);
+  if (unwritten) {
+    const first = await json('open-compile.json');
+    assert.notEqual(index.scopes[0].plan_run, first.plan_run);
+    assert.equal(index.scopes[0].recompose_run, first.recompose_run);
+    const kept = await json(join(index.scopes[0].delivery!, 'delivery.json'));
+    assert.equal(kept.cases[0].disposition, 'quarantined');
+    const large = kept.cases[1];
+    assert.equal(large.disposition, 'quarantined');
+    assert.equal(large.verdict, 'none');
+    assert.deepEqual(large.dispatches, []);
+    assert.equal(large.oversized.autoid, ids[1]);
+    assert.equal(large.oversized.required_rows, 11);
+    assert.equal(large.oversized.available_rows, 10);
+    assert.equal(large.oversized.sha256, createHash('sha256').update(await readFile(join(folder, large.oversized.file))).digest('hex'));
+    assert.equal(large.model_claims, undefined);
+    assert.equal(kept.cases[2].status, 'accepted');
+  }
   for (const [i, row] of index.scopes.entries()) {
     const receipt = await readFile(join(folder, row.delivery!, 'delivery.json'));
     assert.equal(createHash('sha256').update(receipt).digest('hex'), row.sha256);

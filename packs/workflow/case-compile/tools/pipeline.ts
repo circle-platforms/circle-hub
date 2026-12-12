@@ -28,11 +28,11 @@ import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { reworkConflicts } from '../functions/rework-conflicts.ts';
 import { CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { plannedScopes } from '../functions/compile-capacity.ts';
-import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
+import { assessPlannedScopes } from '../functions/compile-capacity.ts';
+import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, digest, previousExclusions, capacityReason, type RetainedPlan, type ExclusionSource, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
-import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+import { HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
 export interface CaseState {
@@ -48,6 +48,7 @@ export interface CaseState {
   retried?: string;
   run_index?: string;
   carry?: string;
+  oversized?: RetainedPlan;
   device_rounds?: number;
   /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution }>;
@@ -70,6 +71,7 @@ export interface PipelineState {
   open?: string;
   judge?: 'model' | 'jev';
   plan_history?: Array<{ run: string; dir: string }>;
+  capacity_check?: { root: string; plans: string };
   volume?: { n: number; result?: 'passed' | 'failed' };
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
 }
@@ -213,6 +215,19 @@ export async function initState(recomposeDir: string, planDir: string, open: Rec
   if (open.scope_source) {
     const run = await readJson(join(planDir, 'run.json')), recomposeRun = await readJson(join(recomposeDir, 'run.json'));
     verifyScopeSource(open, run, recomposeRun, cases.map(c => c.autoid));
+    if (isRecord(open.scope_exclusions)) {
+      const scope = recordedScope(open);
+      if (!scope) throw new CallFailure('invalid_parameters', '缺少原始范围', '核对本次编译的原件、范围和交付记录');
+      const retained = await previousExclusions(open.scope_exclusions as ExclusionSource, scope.cases) as unknown as CaseState[];
+      const byId = new Map([...cases, ...retained].map(c => [c.autoid, c]));
+      if (!isRecord(run) || !isRecord(run.parameters) || !isRecord(run.parameters.scope) ||
+          JSON.stringify(run.parameters.scope.cases) !== JSON.stringify(scope.cases) ||
+          JSON.stringify(run.parameters.exclude) !== JSON.stringify(retained.map(c => c.autoid)) ||
+          byId.size !== scope.cases.length || !scope.cases.every(id => byId.has(id))) {
+        throw new CallFailure('invalid_parameters', '计划排除项与保留的记录不一致', '核对本次编译的原件、范围和交付记录');
+      }
+      cases.splice(0, cases.length, ...scope.cases.map(id => byId.get(id)!));
+    }
     if (offset > 0) {
       verifyRunIdentity(await readJson(join('plan-run', 'run.json')), run);
       verifyRunIdentity(await readJson(join('recompose-run', 'run.json')), recomposeRun);
@@ -1117,6 +1132,58 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
   return named;
 }
 
+/** A reopen after a writer stopped is still pre-dispatch. A rework or a lost merge receipt is not. */
+async function resizeScope(state: PipelineState, statePath: string, g: Gates): Promise<boolean> {
+  const { root: rootFile, plans } = state.capacity_check!;
+  const root = await readJson(rootFile);
+  const refuse = () => new CallFailure('invalid_parameters', '无法确认这份计划尚未进入脚本合并，不能重分范围', '核对已提交的计划和上机记录');
+  if (!isRecord(root) || !isRecord(root.selection) || state.volume ||
+      state.cases.some(c => c.device_rounds || c.prior?.length || (c.stage !== 'ready' && c.stage !== 'excluded'))) throw refuse();
+  for (const dir of roundDirectories(state)) if ((await readdir(dir)).some(name => name.startsWith('merge-') || name.startsWith('returns-'))) throw refuse();
+  const selection = root.selection as Selection;
+  const index = await readSchedule(rootFile) ?? initialSchedule(root, selection);
+  if (JSON.stringify(activeScope(index).scope.cases) !== JSON.stringify(state.cases.map(c => c.autoid))) throw refuse();
+  const origin = parseHubOrigin(g.hub);
+  for (const run of [state.plan_run, ...(state.plan_history ?? []).map(p => p.run)]) {
+    if (!RUN_ID.test(run)) throw refuse();
+    const base = origin + '/run-export/' + run;
+    const get = async (suffix: string) => JSON.parse(Buffer.from(await getRetrying(base + suffix, g.token)).toString('utf8'));
+    const exported = await get('/run');
+    if (exported?.schema !== 'run-export@1' || exported.run?.run !== run || !String(exported.run.pack).startsWith('case-compile@') ||
+        exported.run.predecessor !== index.booking || exported.run.product !== index.product || exported.run.build !== index.build ||
+        !exported.run.sources?.some((s: unknown) => isRecord(s) && s.slot === 'subject' && s.reference === index.source)) throw refuse();
+    if (run === state.plan_run) {
+      const remaining = state.cases.filter(c => c.stage === 'ready').map(c => c.autoid);
+      const omitted = state.cases.filter(c => c.stage === 'excluded');
+      if (!Array.isArray(exported.run.items) || JSON.stringify(exported.run.items.map((item: { fields?: { autoid?: string } }) => item.fields?.autoid)) !== JSON.stringify(remaining) ||
+          omitted.some(c => !exported.run.parameters?.exclude?.includes(c.autoid))) throw refuse();
+    }
+    // An authorized full export has a distinct 409 only when no submission was accepted.
+    try { await getRetrying(base, g.token); throw refuse(); }
+    catch (e) { if (!(e instanceof HubReplyError && e.status === 409)) throw e; }
+    if (parseSuccessors(await get('/successors'), run).length || parseRunJobs(await get('/jobs'), run).length) throw refuse();
+  }
+  const ready = state.cases.filter(c => c.stage === 'ready');
+  for (const c of ready) if (!c.ready_sha256 || c.ready_sha256 !== await sha256File(join(plans, c.plan.index + '.json'))) throw refuse();
+  const { groups, oversized } = await assessPlannedScopes({ planDir: state.plan_dir, planRun: state.plan_run, plans, cases: ready.map(c => c.autoid) });
+  delete state.capacity_check;
+  if (oversized.length) {
+    for (const item of oversized) {
+      const c = ready.find(c => c.autoid === item.autoid)!;
+      c.oversized = { ...item, plan_run: state.plan_run, sha256: c.ready_sha256!, file: join('cases', c.k, 'ready', c.plan.index + '.json') };
+    }
+    return false;
+  }
+  if (groups.length < 2) throw refuse();
+  const occupied = new Set(existsSync(SCOPES) ? await readdir(SCOPES) : []);
+  const excluded = new Set(state.cases.filter(c => c.stage === 'excluded').map(c => c.autoid));
+  const source = { state: statePath, sha256: digest(await readFile(statePath)), plan_run: state.plan_run, recompose_run: state.recompose_run };
+  splitScope(index, groups, selection.groups.length, occupied, excluded.size ? { source, excluded } : undefined);
+  validateSchedule(index, root);
+  await saveSchedule(index);
+  return true;
+}
+
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
   if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的上机验证已经结束，不再重开`, '直接组装交付目录');
   checkOpen(state, open);
@@ -1125,10 +1192,11 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const untried = state.cases.filter((c) => c.stage === 'stopped' && c.retried !== state.plan_run);
   if (untried.length) throw new CallFailure('invalid_parameters', `${untried.map((c) => c.k).join('、')} 停下后还没有 retry 过`, '对停下条目先执行 retry 再重试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
-  const out = state.cases.filter((c) => c.stage === 'stopped'), members = state.cases.filter((c) => c.stage === 'ready');
-  const why = (c: CaseState) => `retry 后仍停下：${c.stopped ?? ''}`.slice(0, NOTE_CHARS);
+  const out = state.cases.filter((c) => c.stage === 'stopped' || (c.stage === 'ready' && c.oversized)), members = state.cases.filter((c) => c.stage === 'ready' && !c.oversized);
+  const why = (c: CaseState) => c.oversized ? capacityReason(c.oversized) : `retry 后仍停下：${c.stopped ?? ''}`.slice(0, NOTE_CHARS);
   if (!members.length) {
     for (const c of out) exclude(c, why(c));
+    if (out.some(c => c.oversized)) return summary(state, []);
     return { ...summary(state, []), message: `retry 后又停下的 ${out.length} 条（${out.map((c) => c.k).join('、')}）不进这次编译，没有就绪的计划可以合并` };
   }
   let n = 1;
@@ -1205,6 +1273,10 @@ export async function compileInputs(input: { statePath: string; openPath: string
     for (const row of index.scopes) if (row.delivery !== undefined) {
       ids.add(row.recompose_run!);
       ids.add(row.plan_run!);
+    }
+    for (const row of index.scopes) if (row.exclusions) {
+      await previousExclusions(row.exclusions, row.cases);
+      ids.add(row.exclusions.plan_run); ids.add(row.exclusions.recompose_run);
     }
     const part = scopePaths(index, {open: input.openPath, state: input.statePath, planDir: '', recomposeDir: ''});
     if (existsSync(part.open)) {
@@ -1530,17 +1602,11 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const collected = await collect(state, a.out!);
       if (a.open) {
         const cases = state.cases.filter(row => row.stage === 'ready').map(row => row.autoid);
-        const groups = await plannedScopes({ planDir: state.plan_dir, plans: a.out!, cases });
-        if (groups.length > 1) {
-          const root = await readJson(a.open);
-          if (!isRecord(root) || !isRecord(root.selection) || state.plan_history?.length ||
-              (await readdir(workRoot(state))).some(name => name.startsWith('merge-'))) throw new CallFailure('invalid_parameters', '这份计划已经进入合并或返工，不能重分范围', '核对已提交的计划和上机记录');
-          const selection = root.selection as Selection;
-          const index = await readSchedule(a.open) ?? initialSchedule(root, selection);
-          const occupied = new Set(existsSync(SCOPES) ? await readdir(SCOPES) : []);
-          splitScope(index, groups, selection.groups.length, occupied);
-          validateSchedule(index, root);
-          await saveSchedule(index);
+        const measured = await assessPlannedScopes({ planDir: state.plan_dir, planRun: state.plan_run, plans: a.out!, cases });
+        if (measured.groups.length > 1 || measured.oversized.length) {
+          // Only the authenticated reopen operation can verify the absence of earlier work on the Hub.
+          state.capacity_check = { root: a.open, plans: a.out! };
+          await saveState(a.state!, state);
           Object.assign(collected, { split: true });
         }
       }
@@ -1560,6 +1626,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'reopen') {
       const a = parseCliOptions(rest, { state: true, open: true, refused: false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       const { state, gates } = await serviceState(a);
+      if (state.capacity_check && !a.refused && await resizeScope(state, a.state!, gates)) {
+        process.stdout.write(JSON.stringify({ split: true }) + '\n');
+        return SYSEXITS.EX_OK;
+      }
       return reply(a.state, state, await reopen(state, (await readJson(a.open)) as Record<string, unknown>, a.refused, gates));
     }
     if (command === 'finish-scope') {

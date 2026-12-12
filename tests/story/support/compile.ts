@@ -579,8 +579,8 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 let opening: Promise<CompileBed> | null = null;
 
 /** The one compile bed of this test file; opened on first use, closed by closeCompileBed. */
-export function openCompileBed(options: { batchSize?: number } = {}): Promise<CompileBed> {
-  opening ??= buildBed(options.batchSize);
+export function openCompileBed(options: { batchSize?: number; templateLastRow?: number } = {}): Promise<CompileBed> {
+  opening ??= buildBed(options.batchSize, options.templateLastRow);
   return opening;
 }
 
@@ -590,7 +590,7 @@ export async function closeCompileBed(): Promise<void> {
   if (open !== null) await (await open.catch(() => null))?.close();
 }
 
-async function buildBed(batchSize?: number): Promise<CompileBed> {
+async function buildBed(batchSize?: number, templateLastRow?: number): Promise<CompileBed> {
   const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
   const product = await twoNameProduct();
   const site = await productSite();
@@ -650,7 +650,10 @@ async function buildBed(batchSize?: number): Promise<CompileBed> {
     CONTRACT_DOC.effects.effect_0.roles.push('bed_address');
     CONTRACT_DOC.effects.effect_0.command_roles = [1, 3].map((index) => ({ signature: identities[index].signature, position: 0, role: 'bed_address' })) as never;
     CONTRACT_DOC.contract_sha256 = runtimeDigest(CONTRACT_DOC);
-    for (const [id, value] of [['runner-contract', CONTRACT_DOC], ['runtime-profile', PROFILE_DOC], ['bed-topology', MANIFEST_DOC]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
+    const profile = templateLastRow === undefined ? PROFILE_DOC : {
+      ...PROFILE_DOC, workbook: { ...PROFILE_DOC.workbook, template: templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256, 6, templateLastRow) },
+    };
+    for (const [id, value] of [['runner-contract', CONTRACT_DOC], ['runtime-profile', profile], ['bed-topology', MANIFEST_DOC]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
 
     const member = await world.person('synthetic-member-a');
     const other = await world.person('synthetic-member-b');

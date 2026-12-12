@@ -2,6 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { resolveCwdRoots, resolveExistingFileInsideCwd } from '../tools/workspace-path.ts';
+import type { OversizedPlan } from './compile-capacity.ts';
+import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { failCall, isRecord } from './text.ts';
 
 export const SCOPES = 'compile-scopes';
@@ -9,7 +12,10 @@ export const INDEX = join(SCOPES, 'index.json');
 type Row = Record<string, unknown>;
 type OriginalScope = { words: string; cases: string[] };
 export type Selection = { source: string; words: string; cases: string[]; excluded: string[]; request: string; groups: string[][] };
+export type RetainedPlan = OversizedPlan & { plan_run: string; sha256: string; file: string };
+export type ExclusionSource = { state: string; sha256: string; plan_run: string; recompose_run: string };
 type Entry = {
+  exclusions?: ExclusionSource; oversized?: RetainedPlan[];
   slot: number; cases: string[]; plan_run?: string; recompose_run?: string;
   delivery?: string | null; sha256?: string | null; unwritten?: true; reasons?: string[];
 };
@@ -56,6 +62,10 @@ export function validateSchedule(index: Schedule, root: Row): void {
         !Number.isSafeInteger(row.slot * index.cases.length + row.cases.length) ||
         (row.slot < frozen.groups.length ? row.slot !== group || !equal(row.cases, frozen.groups[group]) :
           row.cases.length >= frozen.groups[group].length)) mismatch(INDEX);
+    if (row.exclusions && (row.slot < frozen.groups.length || !RUN_ID.test(row.exclusions.plan_run) ||
+        !RUN_ID.test(row.exclusions.recompose_run) || !/^[a-f0-9]{64}$/.test(row.exclusions.sha256))) mismatch(INDEX);
+    if (row.oversized && (row.delivery !== null || !Array.isArray(row.oversized) ||
+        row.oversized.some(plan => !row.cases.includes(plan.autoid)))) mismatch(INDEX);
     slots.add(row.slot);
     if (typeof row.delivery === 'string') {
       if (folders.has(row.delivery) || row.unwritten || !/^[a-f0-9]{64}$/.test(row.sha256 ?? '')) mismatch(INDEX);
@@ -114,13 +124,42 @@ export function activeScope(index: Schedule) {
   return {
     dir, number: i + 1, total: index.scopes.length, complete: index.complete,
     offset: row.slot * index.cases.length,
-    scope: { words: index.words, cases: row.cases },
+    scope: { words: index.words, cases: row.cases }, exclusions: row.exclusions,
   };
 }
 
-export function splitScope(index: Schedule, groups: string[][], originalCount = index.scopes.length, occupied: ReadonlySet<string> = new Set()): void {
+/** Keep previously excluded items in the original scope order without assigning a plan to them. */
+export function includeExclusions(cases: string[], groups: string[][], excluded: ReadonlySet<string>): string[][] {
+  if ([...excluded].some(id => !cases.includes(id)) || groups.length < 2 || groups.some(group => !group.length) || !equal(groups.flat(), cases.filter(id => !excluded.has(id)))) return mismatch(INDEX);
+  const starts = new Set(groups.slice(1).map(group => group[0]));
+  const result: string[][] = [[]];
+  for (const id of cases) {
+    if (starts.has(id)) result.push([]);
+    result.at(-1)!.push(id);
+  }
+  return result;
+}
+
+/** The saved parent state is the evidence for an exclusion. The schedule cannot add one itself. */
+export async function previousExclusions(source: ExclusionSource, cases: string[]): Promise<Row[]> {
+  const path = resolveExistingFileInsideCwd(resolveCwdRoots(), source.state, '--state').canonical;
+  const bytes = await readRegular(path);
+  if (digest(bytes) !== source.sha256) mismatch(source.state);
+  const prior = JSON.parse(bytes.toString('utf8'));
+  if (prior.schema !== 'compile-pipeline@1' || prior.plan_run !== source.plan_run || prior.recompose_run !== source.recompose_run || !Array.isArray(prior.cases)) mismatch(source.state);
+  const subset = new Set(cases), matching = prior.cases.filter((row: Row) => subset.has(String(row.autoid)));
+  if (!equal(matching.map((row: Row) => row.autoid), cases)) mismatch(source.state);
+  const omitted: Row[] = matching.filter((row: Row) => row.stage === 'excluded');
+  if (!omitted.length || omitted.length === cases.length || omitted.some((row: Row) => typeof row.excluded !== 'string' || !row.excluded || row.prior || row.device_rounds)) mismatch(source.state);
+  // An old accepted record, action, or pending gate must never count for the new recomposition run.
+  return omitted.map(({ k, autoid, title, recompose, plan, stage, attempts, excluded, oversized }) =>
+    ({ k, autoid, title, recompose, plan, stage, attempts, excluded, ...(oversized ? { oversized } : {}) }));
+}
+
+export function splitScope(index: Schedule, groups: string[][], originalCount = index.scopes.length, occupied: ReadonlySet<string> = new Set(), retained?: { source: ExclusionSource; excluded: ReadonlySet<string> }): void {
   const i = index.scopes.findIndex(row => row.delivery === undefined);
   const current = index.scopes[i];
+  if (current && retained) groups = includeExclusions(current.cases, groups, retained.excluded);
   if (!current || groups.length < 2 || groups.some(group => !group.length) || !equal(groups.flat(), current.cases)) mismatch(INDEX);
   let next = index.scopes.reduce((n, row) => Math.max(n, row.slot + 1), originalCount);
   const fresh = (cases: string[]): Entry => {
@@ -131,8 +170,12 @@ export function splitScope(index: Schedule, groups: string[][], originalCount = 
   // is only a planning limit. Each new range still goes through the template check with its own ready plans.
   const limit = Math.max(...groups.map(group => group.length));
   index.scopes = index.scopes.flatMap((row, n) => {
-    if (n === i) return groups.map(fresh);
-    if (n < i || row.slot >= originalCount || row.cases.length !== current.cases.length ||
+    if (n === i) return groups.map(cases => {
+      const part = fresh(cases);
+      if (retained && cases.some(id => retained.excluded.has(id))) part.exclusions = retained.source;
+      return part;
+    });
+    if (retained || n < i || row.slot >= originalCount || row.cases.length !== current.cases.length ||
         occupied.has(String(row.slot + 1)) || Object.keys(row).some(key => key !== 'slot' && key !== 'cases')) return [row];
     const parts: Entry[] = [];
     let start = 0;
@@ -162,8 +205,23 @@ export function verifyRunIdentity(first: unknown, current: unknown): void {
   if (!equal(refs(first), refs(current))) mismatch('run.json');
 }
 
+export function capacityReason(plan: OversizedPlan): string {
+  return '计划需要 ' + plan.required_rows + ' 行，工作簿模板可用 ' + plan.available_rows + ' 行，未上机';
+}
+
+export async function verifyOversized(value: unknown, autoid: string): Promise<RetainedPlan> {
+  if (!isRecord(value) || value.autoid !== autoid || typeof value.plan_run !== 'string' || !RUN_ID.test(value.plan_run) ||
+      typeof value.file !== 'string' || !/^cases\/\d+\/ready\/\d+\.json$/.test(value.file) ||
+      !Number.isSafeInteger(value.required_rows) || !Number.isSafeInteger(value.available_rows) ||
+      Number(value.available_rows) < 0 || Number(value.required_rows) <= Number(value.available_rows)) return mismatch(INDEX);
+  const path = resolveExistingFileInsideCwd(resolveCwdRoots(), value.file, 'ready').canonical;
+  if (digest(await readRegular(path)) !== value.sha256) mismatch(path);
+  return value as RetainedPlan;
+}
+
 export async function readScopeReceipt(index: Schedule, row: Entry) {
   if (row.delivery === undefined) return mismatch(INDEX);
+  if (row.delivery === null) for (const plan of row.oversized ?? []) await verifyOversized(plan, plan.autoid);
   if (row.delivery === null) return row.cases.map((autoid, n) => ({ autoid, status: 'unrun', verdict: 'none', cause: row.reasons?.[n] }));
   const path = join(row.delivery, 'delivery.json');
   await directory(row.delivery);
@@ -173,6 +231,13 @@ export async function readScopeReceipt(index: Schedule, row: Entry) {
   if (receipt.schema !== 'case-delivery@1' || receipt.incomplete !== false || receipt.build !== index.build ||
       receipt.scope?.words !== index.words || !equal(receipt.scope?.cases, row.cases) || !Array.isArray(receipt.cases) ||
       !equal(receipt.cases.map((c: Row) => c.autoid), row.cases)) mismatch(path);
+  for (const c of receipt.cases) if (c.oversized) {
+    if (c.status !== 'unrun' || c.dispatches.length) mismatch(path);
+    c.cause = capacityReason(await verifyOversized(c.oversized, c.autoid));
+  }
+  for (const c of receipt.cases) if (c.status !== 'accepted' && !c.oversized && typeof c.model_claims?.cause === 'string') {
+    c.cause = '模型的分析（未经确认）：' + c.model_claims.cause;
+  }
   const passed = new Set(receipt.cases.filter((c: Row) => c.status === 'accepted' && c.verdict === 'pass').map((c: Row) => c.autoid));
   if (passed.size !== receipt.cases.filter((c: Row) => c.status === 'accepted').length) mismatch(path);
   for (const volume of receipt.pass_volumes ?? (receipt.pass_volume ? [receipt.pass_volume] : [])) {
@@ -223,6 +288,9 @@ export async function finishScope(input: { open: string; state: string; delivery
   row.recompose_run = state.recompose_run;
   if (input.delivery === undefined) {
     if (state.cases.some((c: Row) => c.stage !== 'excluded')) mismatch(input.state);
+    const retained: RetainedPlan[] = [];
+    for (const c of state.cases) if (c.oversized) retained.push(await verifyOversized(c.oversized, c.autoid));
+    if (retained.length) row.oversized = retained;
     row.unwritten = true;
     row.reasons = state.cases.map((c: Row) => String(c.excluded ?? '未上机'));
     row.delivery = null;

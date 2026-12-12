@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activeScope, initialSchedule, requestKey, scopePaths, splitScope, validateSchedule, verifyScopeSource } from './compile-schedule.ts';
+import { activeScope, initialSchedule, includeExclusions, requestKey, scopePaths, splitScope, validateSchedule, verifyScopeSource } from './compile-schedule.ts';
 import { CallFailure } from './text.ts';
 
 const source = 'src:' + 'd'.repeat(64);
@@ -100,4 +100,28 @@ test('only unopened peers receive the measured limit, and a later check can stil
   validateSchedule(index, root);
   assert.deepEqual(index.scopes.slice(3), saved);
   assert.deepEqual(index.scopes.flatMap(row => row.cases), root.selection.cases);
+});
+
+test('a measured split preserves the already excluded rows without adding them to the ready plans', () => {
+  const cases = ['skip-first', 'a', 'b', 'skipped', 'c', 'skip-last'];
+  const excluded = new Set(['skip-first', 'skipped', 'skip-last']);
+  const groups = [['a', 'b'], ['c']];
+  const next = [['skip-first', 'a', 'b', 'skipped'], ['c', 'skip-last']];
+  assert.deepEqual(includeExclusions(cases, groups, excluded), next);
+  for (const wrong of [[['a', 'skipped'], ['c']], [['a'], ['b']], [['b'], ['a', 'c']]]) {
+    assert.throws(() => includeExclusions(cases, wrong, excluded), CallFailure);
+  }
+  const frozen = { ...selection, groups: [cases, ['later']], cases: [...cases, 'later'] };
+  const root = { ...open, selection: frozen };
+  const index = initialSchedule(root, frozen);
+  const source = { state: 'pipeline.json', sha256: 'b'.repeat(64), plan_run: 'run_' + 'p'.repeat(26), recompose_run: 'run_' + 'r'.repeat(26) };
+  splitScope(index, groups, frozen.groups.length, new Set(), { source, excluded });
+  validateSchedule(index, root);
+  assert.deepEqual(index.scopes.map(row => row.cases), [...next, ['later']]);
+  assert.deepEqual(index.scopes.map(row => row.exclusions), [source, source, undefined]);
+  assert.equal(index.scopes.some(row => row.plan_run || row.delivery), false);
+  const changed = structuredClone(index);
+  changed.scopes[0].exclusions!.sha256 = 'not-a-sha';
+  assert.throws(() => validateSchedule(changed, root), CallFailure);
+  assert.throws(() => includeExclusions(cases, groups, new Set([...excluded, 'other'])), CallFailure);
 });
