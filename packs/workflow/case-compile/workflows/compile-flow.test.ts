@@ -459,6 +459,30 @@ test('the failure analyst can correct an overlong or multiline cause at hand-bac
   }
 });
 
+test('only the note refusal bound to this case and round narrows the second evidence schema', () => {
+  const lastJson = SOURCE.slice(SOURCE.indexOf('const lastJson =')).split('\n', 1)[0];
+  const read = new Function('EX', lastJson + '\n' + SOURCE.slice(SOURCE.indexOf('const ANALYSIS ='), SOURCE.indexOf('async function analyze(')) +
+    '\nreturn (response,row) => analysisSchema([], evidenceChoices(response,row)).properties.evidence')({ DATAERR: SYSEXITS.EX_DATAERR });
+  const row = { autoid: autoidOf(1), index: '01', prior: [{}] };
+  const source = join('a'.repeat(12), 'cases', row.autoid, 'session-1.txt');
+  const detail = { path: '/evidence', autoid: row.autoid, index: '01', round: 2, sources: [{ source, lines: 14 }] };
+  const failed = { code: 65, output: JSON.stringify(detail) }, prose = '任意拒绝说明，不能用来选择字段';
+  for (const output of [prose + '\n' + failed.output, failed.output + '\n' + prose]) {
+    const required = read({ ...failed, output }, row);
+    assert.equal(required.type, 'object');
+    assert.equal(required.additionalProperties, false);
+    assert.deepEqual(required.properties.source.enum, [source]);
+    assert.equal(required.properties.first_line.minimum, 1);
+    assert.equal(required.properties.last_line.maximum, 14);
+  }
+  for (const unrelated of [{ ...failed, output: prose }, { ...failed, code: 69 }, { ...failed, timedOut: true },
+    ...[{ path: '/cause' }, { round: 1 }, { index: '00' }, { autoid: autoidOf(0) }, { sources: [] }, { sources: [{ source, lines: 0 }] },
+      { sources: [...detail.sources, ...detail.sources] }, { sources: [{ source: source.replace(row.autoid, autoidOf(2)), lines: 7 }] }]
+      .map(change => ({ ...failed, output: JSON.stringify({ ...detail, ...change }) }))]) {
+    assert.equal(read(unrelated, row).anyOf[1].type, 'string');
+  }
+});
+
 test('a refused analyst leaves every accepted sibling note available on resume', async () => {
   let unavailable = true;
   const world = await makeWorld({
@@ -486,9 +510,26 @@ test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipe
   assert.equal(selected.commands.filter(c => c.includes(' note ')).length, 1);
   assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { ...good, evidence: 'dut0# widget init\n' + LOG_LINE, round: 1 });
 
-  const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
+  const calls: Array<{ prompt: string; schema: object }> = [];
+  const wRetry = await makeWorld({
+    verdict: (r) => (r < 2 ? 'fail' : 'pass'),
+    attributor: ({ autoid, prompt, attempt, schema }) => {
+      calls.push({ prompt, schema });
+      return attempt === 1 ? { ...good, evidence: '非原话' } :
+        { ...good, evidence: { source: join('a'.repeat(12), 'cases', autoid, 'dut0.txt'), first_line: 1, last_line: 2 } };
+    },
+  });
   assert.deepEqual([(await wRetry.run(startArgs())).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
 
+  const replies = calls.map(c => JSON.parse(JSON.stringify(c.schema)).properties.evidence);
+  assert.equal(replies[0].anyOf[1].type, 'string');
+  assert.equal(replies[1].type, 'object');
+  assert.deepEqual(replies[1].required, ['source', 'first_line', 'last_line']);
+  const names = ['log.txt', 'dut0.txt'].map(name => join('a'.repeat(12), 'cases', autoidOf(0), name));
+  assert.deepEqual(replies[1].properties.source.enum, names);
+  for (const name of names) assert.ok(calls[1].prompt.includes(name));
+  assert.ok(!JSON.stringify(calls).includes(LOG_LINE));
+  assert.equal(readJson(join('notes', '00.json')).cases[autoidOf(0)].evidence, 'dut0# widget init\n' + LOG_LINE);
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });
   assert.equal((await wOdd.run(startArgs())).status, 'done');

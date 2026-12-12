@@ -29,7 +29,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { reworkConflicts } from '../functions/rework-conflicts.ts';
-import { CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { CLOSING, culprits, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { assessPlannedScopes } from '../functions/compile-capacity.ts';
 import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, digest, previousExclusions, capacityReason, type RetainedPlan, type ExclusionSource, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, indexBatchReturns, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
@@ -1314,7 +1314,7 @@ export async function compileInputs(input: { statePath: string; openPath: string
 
 function invalidEvidence(field: string, value: unknown, allowed: string): never {
   const path = '/evidence' + (field ? '/' + field : '');
-  const shown = value === undefined ? '未提供' : typeof value === 'string' && !/^[A-Za-z0-9._/-]{1,220}$/.test(value)
+  const shown = value === undefined ? '未提供' : typeof value === 'string' && (isAbsolute(value) || !/^[A-Za-z0-9._/-]{1,220}$/.test(value))
     ? `字符串（${value.length} 字符）` : Array.isArray(value) ? '数组' : isRecord(value) ? '对象' : JSON.stringify(value);
   throw new CallFailure('invalid_parameters', `${path} 收到${shown}`, allowed, { path });
 }
@@ -1333,6 +1333,98 @@ function evidenceLines(text: string, first: number, last: number): string {
     line === 0 ? '设备输出为空，没有可引用的行' : `行号只能取 ${first > line ? 1 : first} 到 ${line} 的整数`);
 }
 
+type LineChoice = { source: string; lines: number };
+class EvidenceMismatch extends CallFailure {
+  readonly detail: { path: '/evidence'; autoid: string; index: string; round: number; sources: LineChoice[] };
+  constructor(fact: string, input: { autoid: string; index: string; round: number }, sources: LineChoice[]) {
+    super('invalid_parameters', fact, '从本条列出的文件中选择 source，first_line 和 last_line 从 1 起，含首尾两行', { path: '/evidence' });
+    this.detail = { path: '/evidence', autoid: input.autoid, index: input.index, round: input.round, sources };
+  }
+}
+
+const decodeOutput = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+
+function relativeOutput(name: string): boolean {
+  return !!name && !isAbsolute(name) && normalize(name) === name && !/[\\\u0000-\u001f\u007f]/.test(name) &&
+    !name.split('/').some(part => !part || part === '.' || part === '..');
+}
+
+function outputPath(dir: string) {
+  const folder = resolveExistingDirInsideCwd(resolveCwdRoots(), dir, '--returns');
+  if (folder.canonical !== folder.lexical) return;
+  const root = resolveCwdRoots(folder.canonical);
+  return (name: string) => {
+    if (!relativeOutput(name)) return;
+    const file = resolveExistingFileInsideCwd(root, name, 'evidence.source');
+    return file.relative === name && file.canonical === file.lexical ? file.canonical : undefined;
+  };
+}
+
+async function noteIndex(dir: string): Promise<unknown> {
+  try {
+    const path = outputPath(dir)?.('index.json');
+    return path ? JSON.parse(decodeOutput(await readFile(path))) : null;
+  } catch { return null; }
+}
+
+async function noteFiles(dir: string, autoid: string) {
+  const index = await noteIndex(dir);
+  if (!index) throw missingReturn(dir, autoid);
+  const entry = (await readBatchReturns(dir, undefined, index, noteIndex)).get(autoid);
+  if (!entry) throw missingReturn(dir, autoid);
+  const file = outputPath(entry.dir);
+  if (!file) throw missingReturn(dir, autoid);
+  const { log, sessions } = entry.row;
+  const names = [log, ...Object.values(isRecord(sessions) ? sessions : {})].filter((name): name is string => typeof name === 'string' && !!name);
+  const reached = Array.isArray(entry.index.jobs) ? ranJob(entry.index.jobs.filter(isRecord)) : undefined;
+  const job = reached?.job;
+  const prefix = typeof job === 'string' && /^[a-f0-9]{64}$/.test(job) ? join(job.slice(0, 12), 'cases', autoid) + '/' : null;
+  const files = new Map<string, Buffer>();
+  // Retain the bytes once. Only a mismatch needs the job digests and line counts.
+  for (const name of new Set(names)) {
+    if (prefix && (!name.startsWith(prefix) || name.split('/').length !== 4)) continue;
+    try {
+      const path = file(name);
+      if (path) files.set(name, await readFile(path));
+    } catch { continue; }
+  }
+  if (names.length && !files.size) throw missingReturn(dir, autoid);
+  return { entry, files };
+}
+
+// The same binding controls the choices on retry and the eventual extraction. An index alone is not proof.
+async function outputReferences(dir: string, autoid: string, file: NonNullable<ReturnType<typeof outputPath>>, loaded?: unknown) {
+  const refs = new Map<string, string>();
+  const indexPath = file('index.json'), jobsPath = file('jobs.json');
+  if (!indexPath || !jobsPath) return refs;
+  const index: unknown = loaded ?? JSON.parse(decodeOutput(await readFile(indexPath)));
+  const entry = indexBatchReturns([{ dir, index }]).get(autoid);
+  if (!entry || !isRecord(index) || typeof index.run !== 'string' || !Array.isArray(index.jobs)) return refs;
+  const reached = ranJob(index.jobs.filter(isRecord));
+  const jobs = parseRunJobs(JSON.parse(decodeOutput(await readFile(jobsPath))), index.run).filter(j => j.verification_run === index.run);
+  const job = ranJob(jobs);
+  if (!reached || !job || reached.job !== job.job || reached.plan_run !== job.plan_run || reached.workbook_sha256 !== job.sha256 ||
+      reached.ended !== 'done' || job.ended !== 'done' || job.frozen || job.outcome !== 'effective' || reached.outcome !== job.outcome ||
+      index.jobs.filter(j => isRecord(j) && j.job === job.job).length !== 1 ||
+      jobs.filter(j => j.job === job.job).length !== 1 || job.items.filter(id => id === autoid).length !== 1 ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(autoid) || !/^[a-f0-9]{64}$/.test(job.job)) return refs;
+  const rows = job.rows!.filter(row => row.item === autoid);
+  if (rows.length !== 1 || !rows[0].evidence || rows[0].not_executed || entry.row.not_executed) return refs;
+  const evidence = rows[0].evidence, seen = new Set<string>(), prefix = join(job.job.slice(0, 12), 'cases', autoid) + '/';
+  const add = (row: Record<string, unknown>, source: unknown, reference?: string) => {
+    if (typeof source !== 'string') return;
+    if (seen.has(source)) { refs.delete(source); return; }
+    seen.add(source);
+    if (row === entry.row && source.startsWith(prefix) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(source.slice(prefix.length)) &&
+        typeof reference === 'string' && /^src:[a-f0-9]{64}$/.test(reference)) refs.set(source, reference);
+  };
+  for (const row of (reached.rows as unknown[]).filter(isRecord)) {
+    add(row, row.log, evidence.log);
+    if (isRecord(row.sessions)) for (const [key, path] of Object.entries(row.sessions)) add(row, path, evidence.sessions?.[key]);
+  }
+  return refs;
+}
+
 async function noteEvidence(value: unknown, dir: string | undefined, autoid: string) {
   if (!isRecord(value)) return invalidEvidence('', value, '只接受设备原文或含 source、first_line、last_line 的对象');
   const extra = Object.keys(value).find(key => !['source', 'first_line', 'last_line'].includes(key));
@@ -1342,49 +1434,41 @@ async function noteEvidence(value: unknown, dir: string | undefined, autoid: str
   if (typeof last !== 'number' || !Number.isSafeInteger(last) || last < first) return invalidEvidence('last_line', last, `结束行号只能是大于或等于 ${first} 的整数`);
   if (!dir) return invalidEvidence('source', source, '按行引用需要 --returns 指定本轮的设备回传目录');
   const missing = () => invalidEvidence('source', source, '只允许本轮本条 index.json 的 log 或 sessions 中唯一、可读且与作业摘要一致的相对路径');
-  if (typeof source !== 'string' || !source || isAbsolute(source) || normalize(source) !== source ||
-      /[\\\0\r\n]/.test(source) || source.split('/').some(part => !part || part === '.' || part === '..')) return missing();
-
+  if (typeof source !== 'string' || !relativeOutput(source)) return missing();
   try {
-    const folder = resolveExistingDirInsideCwd(resolveCwdRoots(), dir, '--returns');
-    if (folder.canonical !== folder.lexical) return missing();
-    const root = resolveCwdRoots(folder.canonical);
-    const read = async (name: string) => {
-      const file = resolveExistingFileInsideCwd(root, name, 'evidence.source');
-      if (file.relative !== name || file.canonical !== file.lexical) return missing();
-      return readFile(file.canonical);
-    };
-    const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    const index: unknown = JSON.parse(decode(await read('index.json')));
-    const entry = indexBatchReturns([{ dir, index }]).get(autoid);
-    if (!entry || !isRecord(index) || typeof index.run !== 'string' || !Array.isArray(index.jobs)) return missing();
-    const reached = ranJob(index.jobs.filter(isRecord));
-    const jobs = parseRunJobs(JSON.parse(decode(await read('jobs.json'))), index.run).filter(j => j.verification_run === index.run);
-    const job = ranJob(jobs);
-    if (!reached || !job || reached.job !== job.job || reached.plan_run !== job.plan_run || reached.workbook_sha256 !== job.sha256 ||
-        reached.ended !== 'done' || job.ended !== 'done' || job.frozen || job.outcome !== 'effective' || reached.outcome !== job.outcome ||
-        index.jobs.filter(j => isRecord(j) && j.job === job.job).length !== 1 ||
-        jobs.filter(j => j.job === job.job).length !== 1 || job.items.filter(id => id === autoid).length !== 1) return missing();
-    const rows = job.rows!.filter(row => row.item === autoid);
-    if (rows.length !== 1 || !rows[0].evidence || rows[0].not_executed || entry.row.not_executed) return missing();
-    const evidence = rows[0].evidence;
-    const matches = (reached.rows as unknown[]).filter(isRecord).flatMap(row =>
-      [ ...(row.log === source ? [{ row, reference: evidence.log }] : []),
-        ...Object.entries(isRecord(row.sessions) ? row.sessions : {}).filter(([, file]) => file === source)
-          .map(([session]) => ({ row, reference: evidence.sessions?.[session] })) ]);
-    if (matches.length !== 1 || matches[0].row !== entry.row) return missing();
-    const reference = matches[0].reference;
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(autoid) || !/^[a-f0-9]{64}$/.test(job.job) ||
-        !source.startsWith(join(job.job.slice(0, 12), 'cases', autoid) + '/') || source.split('/').length !== 4 ||
-        !/^src:[a-f0-9]{64}$/.test(reference ?? '')) return missing();
-    const bytes = await read(source);
+    const file = outputPath(dir);
+    if (!file) return missing();
+    const reference = (await outputReferences(dir, autoid, file)).get(source);
+    if (!reference) return missing();
+    const path = file(source);
+    if (!path) return missing();
+    const bytes = await readFile(path);
     if ('src:' + digest(bytes) !== reference) return missing();
-    const text = decode(bytes);
+    const text = decodeOutput(bytes);
     return { text, quote: evidenceLines(text, first, last) };
   } catch (error) {
     if (error instanceof CallFailure && error.path?.startsWith('/evidence/')) throw error;
     return missing();
   }
+}
+
+async function lineChoices(dir: string, autoid: string, index: unknown, files: Map<string, Buffer>): Promise<LineChoice[]> {
+  const choices: LineChoice[] = [];
+  try {
+    const file = outputPath(dir);
+    if (!file) return [];
+    for (const [source, reference] of await outputReferences(dir, autoid, file, index)) {
+      const bytes = files.get(source);
+      if (!bytes || 'src:' + digest(bytes) !== reference) continue;
+      try {
+        if (!file(source) || !decodeOutput(bytes).trim()) continue;
+      } catch { continue; }
+      let lines = bytes.at(-1) === 10 ? 0 : 1;
+      for (const byte of bytes) if (byte === 10) lines++;
+      choices.push({ source, lines });
+    }
+  } catch { return []; } // A legacy or unverifiable directory can still accept a literal quote.
+  return choices;
 }
 
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
@@ -1396,14 +1480,13 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   const note = readNotes({ cases: { [input.autoid]: { ...input.result, ...(selected ? { evidence: selected.quote } : {}), round: input.round } } }, [input.autoid]).cases[input.autoid]!;
   if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不写进去');
   if (input.returns !== undefined) {
-    let texts: string[];
-    if (selected) texts = [selected.text];
-    else {
-      const entry = (await deviceRows(input.returns)).get(input.autoid);
-      if (!entry) throw missingReturn(input.returns, input.autoid);
-      texts = await deviceOutputs(entry.dir, input.autoid);
-    }
+    const literal = selected ? null : await noteFiles(input.returns, input.autoid);
+    const texts = selected ? [selected.text] : [...literal!.files.values()].map(bytes => bytes.toString('utf8'));
     const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: texts });
+    if (problems.length && typeof raw === 'string' && literal && resolve(input.returns) === resolve(literal.entry.dir)) {
+      const sources = await lineChoices(literal.entry.dir, input.autoid, literal.entry.index, literal.files);
+      if (sources.length) throw new EvidenceMismatch(problems.join('；'), input, sources);
+    }
     if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
   }
   await mkdir(input.dir, { recursive: true });
@@ -1805,6 +1888,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
   } catch (error) {
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');
+    if (error instanceof EvidenceMismatch) process.stdout.write(JSON.stringify(error.detail) + '\n');
     return code;
   }
 }

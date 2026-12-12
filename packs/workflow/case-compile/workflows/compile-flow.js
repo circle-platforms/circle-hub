@@ -395,13 +395,43 @@ const ANALYSIS = {
 }
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
 // a cause written in other words is refused where the model writes it and not after the analysis is done.
-const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
-  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause: ' + codes.map((c) => c.code + ' (' + c.label + ')').join(', ') + '. Leave it out when unsure.' } } }
-  : ANALYSIS)
+const analysisSchema = (codes, choices) => {
+  const properties = { ...ANALYSIS.properties }
+  if (Array.isArray(codes) && codes.length) {
+    properties.attribution = { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause: ' + codes.map((c) => c.code + ' (' + c.label + ')').join(', ') + '. Leave it out when unsure.' }
+  }
+  if (choices) {
+    const lines = ANALYSIS.properties.evidence.anyOf[0], fields = lines.properties
+    const maximum = Math.max(...choices.map(c => c.lines))
+    properties.evidence = { ...lines, properties: {
+      source: { ...fields.source, enum: choices.map(c => c.source) },
+      first_line: { ...fields.first_line, maximum },
+      last_line: { ...fields.last_line, maximum },
+    } }
+  }
+  return { ...ANALYSIS, properties }
+}
+
+// Only the note tool can offer verified files. A previous client or a different refusal leaves the normal hand-back intact.
+function evidenceChoices(ran, row) {
+  if (ran.code !== EX.DATAERR || ran.rejected || ran.timedOut) return
+  const value = lastJson(ran.output)
+  if (value?.path !== '/evidence' || value.autoid !== row.autoid || value.index !== row.index || value.round !== row.prior.length + 1) return
+  const sources = value.sources
+  if (!Array.isArray(sources) || !sources.length) return
+  const seen = new Set()
+  for (const choice of sources) {
+    if (typeof choice?.source !== 'string' || !Number.isSafeInteger(choice.lines) || choice.lines < 1 || seen.has(choice.source)) return
+    const file = /^[a-f0-9]{12}\/cases\/([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.exec(choice.source)
+    if (!file || file[1] !== row.autoid) return
+    seen.add(choice.source)
+  }
+  return sources
+}
 
 async function analyze(g, s, rows) {
   phase('失败分析')
-  const kept = new Set(), told = new Map()
+  const kept = new Set(), told = new Map(), selections = new Map()
   for (let attempt = 1; attempt <= ANALYSIS_TRIES; attempt++) {
     const todo = rows.filter((r) => !kept.has(r.index) && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
     if (!todo.length) break
@@ -417,15 +447,21 @@ async function analyze(g, s, rows) {
     }
     let unmade
     const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
-      const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { maxDurationMs: ctx.agentLimit, ...(earlier && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
+      const earlier = told.get(r.index), choices = selections.get(r.index)
+      const handBack = choices
+        ? '上次的设备引文与原文不符。交回 judged、cause、remedy，evidence 用 {source, first_line, last_line}。在 ' + (r.returns_dir ?? s.returns.done) + ' 里读本条的一个文件，source 选下列相对路径，按换行符 LF 从 1 起选连续行，含首尾两行，所选原文最多 4000 字符。\n' + choices.map(c => c.source + '（' + c.lines + ' 行）').join('\n')
+        : HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。')
+      try { return await agent(prompt + '\n\n' + handBack, { maxDurationMs: ctx.agentLimit, ...(earlier && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes, choices) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
     }))
     for (const [n, { row: r }] of tasks.entries()) {
       const answer = answers[n]
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
       const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns_dir ?? s.returns.done) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
       if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
-      else told.set(r.index, clip(firstLine(ran.output), 600))
+      else {
+        if (attempt === 1 && typeof answer.evidence === 'string') selections.set(r.index, evidenceChoices(ran, r))
+        told.set(r.index, clip(firstLine(ran.output.split('\n').filter(line => !line.trimStart().startsWith('{')).join('\n')), 600))
+      }
     }
     if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
   }

@@ -188,11 +188,11 @@ export function indexBatchReturns(batches: readonly { dir: string; index: unknow
 }
 
 /** Follow only the numbered siblings of this attempt, keeping the source index and its directory together. */
-export async function readBatchReturns(attemptDir: string, planRun?: string, primary?: unknown): Promise<Map<string, BatchReturn>> {
+export async function readBatchReturns(attemptDir: string, planRun?: string, primary?: unknown, readIndex = (dir: string) => readJson(join(dir, 'index.json'))): Promise<Map<string, BatchReturn>> {
   const dirs = await batchSiblings(dirname(attemptDir), basename(attemptDir));
   const batches = [];
   for (const [n, dir] of dirs.entries()) {
-    const index = n === 0 && primary !== undefined ? primary : await readJson(join(dir, 'index.json'));
+    const index = n === 0 && primary !== undefined ? primary : await readIndex(dir);
     batches.push({ dir, index });
   }
   return indexBatchReturns(batches, planRun);
