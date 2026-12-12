@@ -32,9 +32,10 @@ export function formatCallError(err: unknown): string {
   return `${labelOf('call_error_category', f.category)}：${sentence(f.fact.replace(CATEGORY_PREFIX, ''))}${sentence(f.next_action)}${f.path ? `位置：${f.path}。` : ''}${f.legal_form ? `合法写法：${f.legal_form}。` : ''}`;
 }
 
-export interface OptionSpec { required: boolean; boolean?: boolean }
+export interface OptionSpec { required: boolean; boolean?: boolean; multiple?: boolean }
 export function parseCliOptions<K extends string>(argv: readonly string[], options: Record<K, OptionSpec>, usage: string) {
   const values: Partial<Record<K, string>> = {}, flags = new Set<K>(), keys = Object.keys(options) as K[];
+  const repeated: Array<{ key: K; value: string }> = [];
   const list = keys.map((k) => `${options[k].required ? '' : '可选 '}--${k}`).join('、');
   for (let i = 0; i < argv.length; ) {
     const token = argv[i];
@@ -49,11 +50,12 @@ export function parseCliOptions<K extends string>(argv: readonly string[], optio
       flags.add(key); i += 1; continue;
     }
     const val = argv[i + 1];
-    if (!val || val.startsWith('--') || Object.hasOwn(values, key)) throw new CallFailure('invalid_parameters', `选项 --${key} 必须只写一次且紧跟一个值`, `请按 ${usage} 重试`);
+    if (val === undefined || val.startsWith('--') || (!options[key].multiple && (!val || Object.hasOwn(values, key)))) throw new CallFailure('invalid_parameters', `选项 --${key} 必须只写一次且紧跟一个值`, `请按 ${usage} 重试`);
+    if (options[key].multiple) repeated.push({ key, value: val });
     values[key] = val; i += 2;
   }
   for (const k of keys) if (options[k].required && !values[k]) throw new CallFailure('invalid_parameters', `缺少必填参数 --${k}`, `请按 ${usage} 重试`);
-  return { values, flags };
+  return { values, flags, repeated };
 }
 
 export interface ResolvedCwd { lexical: string; canonical: string }

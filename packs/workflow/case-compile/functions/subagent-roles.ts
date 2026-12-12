@@ -401,7 +401,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '',
     '## 本次执行',
     `固定职责和工具范围来自包内自动登记的 \`${subagentType}\`（\`${role.agentName}\`）定义；本文件仅提供本次参数与已核对路径。`,
-    ...(lookup ? ['查命令的写法（语法、参数取值范围、`value_domains`、带引用的手册原文与逆操作），一次给全；它直接按锁定命令树查询，不整文件读取或搜索原始 `knowledge/manual.txt`、`commands.txt`：', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头，或换成 `--check \'<待核验命令>\'` 核对语法与逆操作；只读本次下载，不调 Hub。'] : []),
+    ...(lookup ? ['同一行可混用、重复 `--param` 和 `--heads` 查最多 8 项摘要，如 `--param \'<命令词>\' --heads \'<前缀>\'`。完整手册证据请单查，不整文件读取或搜索原始 `knowledge/manual.txt`、`commands.txt`。', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头，或换成 `--check \'<待核验命令>\'` 核对语法与逆操作；只读本次下载，不调 Hub。'] : []),
     ...(contractLookup ? ['查执行器合约方法与块种类（不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读）：', `\`${contractLookup}\``, '把 `--method \'<对象>.<方法>\'` 换成 `--methods \'<对象>\'` 列某对象的方法，或换成 `--block \'<块种类>\'` 查块种类的必填、可选字段和示例；都只读本次下载，不调 Hub。'] : []),
     ...(input.irSchemaSummary ? [input.irSchemaSummary] : []),
     ...(check ? ['写入后执行自检：', `\`${check}\``, '自检一次只要几秒，可以反复运行；对还没写完的文件，它也逐条指出缺什么、哪里对不上。'] : []),

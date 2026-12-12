@@ -658,6 +658,8 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertAllowed(h.exec(check[0]!.slice(1, -1)), `${profile}: the printed check command`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add "b1" fast 3'`), `${profile}: a command with quoted arguments inside one single-quoted word`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --heads 'orbit beacon'`), `${profile}: heads`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add' --heads 'orbit' --param 'orbit link' --heads 'orbit beacon'`), `${profile}: mixed lookups`);
+      h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit link' --run other --heads 'orbit'`), /--run 写了两次/);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --json`), `${profile}: check json`);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --method 'routera.cmd'`), `${profile}: method`);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'APV_0'`), `${profile}: methods`);
