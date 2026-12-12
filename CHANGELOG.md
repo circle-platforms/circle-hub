@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Point writers to every repeated device rejection during local checks of revised plans.
+
 - Let failure analysts cite lines from a verified device log and keep completed notes when a sibling agent cannot start. Allow structured workflow results in the local ops profile.
 
 - Generate only the cleanup still needed after replaying authored operations, and point generated cleanup errors back to the plan. Preserve unknown device readings and detect missing authenticated metadata when verifying a restored vault.
