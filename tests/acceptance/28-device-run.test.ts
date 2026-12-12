@@ -610,8 +610,18 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const v = await verify(writing);
     assert.equal(v.result?.acceptance, 'accepted');
     assert.equal(submissions, before);
-    const inspect = async () => {
-      const get = service.options.runs.getRun;
+    const inspect = async (afterList?: () => Promise<void>) => {
+      const get = service.options.runs.getRun, list = registry.list, explain = service.explainRelease;
+      const explained: string[] = [];
+      if (afterList) registry.list = async by => {
+        const entries = await list.call(registry, by);
+        await afterList();
+        return entries;
+      };
+      service.explainRelease = async (...args) => {
+        explained.push(args[2]);
+        return explain.apply(service, args);
+      };
       let reads = 0;
       service.options.runs.getRun = async (...args) => {
         reads++;
@@ -619,8 +629,12 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       };
       try {
         const result = await service.dispatchAccepted(v.run);
-        return { result, reads };
-      } finally { service.options.runs.getRun = get; }
+        return { result, reads, explained };
+      } finally {
+        service.options.runs.getRun = get;
+        service.explainRelease = explain;
+        registry.list = list;
+      }
     };
 
     // Both valid executors must still be counted. An extra mismatching manifest cannot authorize a third.
@@ -632,6 +646,45 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const many = await inspect();
     assert.deepEqual(many.result, pair.result);
     assert.equal(many.reads, pair.reads, 'unrelated manifests add no run or lineage reads');
+
+    const variable = 'DEMO_DISPATCH_MANIFEST', reference = '${var:' + variable + '}', wrong = '1'.repeat(64);
+    const setManifest = async (digest: string) => {
+      await bed.hub.records.variables.setVariable(admin, variable, digest, 'synthetic inventory');
+    };
+    await setManifest(wrong);
+    const dynamic = await add(reference), other = await add(reference);
+    const stable = await inspect();
+    assert.deepEqual(stable.result, pair.result);
+    assert.equal(stable.reads, pair.reads, 'unchanged variable manifests add no run or lineage reads');
+    assert.deepEqual(stable.explained, pair.explained);
+    await registry.disable(admin, other);
+
+    // Both registration and resolved definition are byte-identical after this change.
+    const changed = await inspect(async () => {
+      await setManifest('2'.repeat(64));
+      await setManifest(wrong);
+    });
+    assert.ok(changed.explained.includes(dynamic));
+    assert.ok(changed.reads > pair.reads);
+    try {
+      const revoked = await inspect(async () => {
+        await bed.hub.records.variables.unset(admin, 'var', variable, 'synthetic withdrawal');
+      });
+      assert.ok(revoked.explained.includes(dynamic));
+      assert.deepEqual(revoked.result, pair.result);
+    } finally { await setManifest(wrong); }
+    // The resolver can still read an expired decision. It is insufficient for exclusion.
+    const auth = bed.hub.records.authorizations;
+    const config = await auth.resourceConfig('var:' + variable);
+    assert.ok(config?.body.bound);
+    const { permission, subject, object, bound } = config.body;
+    await auth.grant(admin, { permission, subject, object, bound, expiresAt: '2000-01-01T00:00:00.000Z' });
+    try {
+      const expired = await inspect();
+      assert.ok(expired.explained.includes(dynamic));
+      assert.ok(expired.reads > pair.reads);
+    } finally { await auth.configureResource(admin, object, bound, 'synthetic renewal'); }
+
     const missing = await add(null);
     const withMissing = await inspect();
     assert.ok(withMissing.reads > pair.reads, 'no digest leaves the full checks in place');
@@ -642,21 +695,24 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     await registry.disable(admin, duplicate);
 
     // The registration that no longer matches its listing must be inspected again.
-    const list = registry.list.bind(registry);
-    registry.list = async by => {
-      const entries = await list(by);
+    const updated = await inspect(async () => {
       await registry.update(admin, unrelated, original.source);
-      return entries;
-    };
-    try { assert.deepEqual((await inspect()).result, pair.result); }
-    finally { registry.list = list; }
+    });
+    assert.deepEqual(updated.result, pair.result);
     assert.equal(submissions, before);
     await registry.update(admin, unrelated, { ...original.source, manifest_sha256: 'b'.repeat(64) });
 
+    const matching = await inspect(() => setManifest(sha256Hex(bytes(MANIFEST_DOC))));
+    assert.ok(matching.explained.includes(dynamic));
+    assert.deepEqual(matching.result, pair.result);
+    assert.equal(submissions, before);
+    await setManifest(wrong);
+
     // With no release, all the diagnostics remain, including the first executor among equal ranks.
     await registry.update(admin, executor, { ...original.source, manifest_sha256: 'e'.repeat(64) });
-    const first = (await list(admin)).find(row => row.definition.enabled && row.definition.proof.package === 'case-compile')!;
+    const first = (await registry.list(admin)).find(row => row.definition.enabled && row.definition.proof.package === 'case-compile')!;
     const declined = await inspect();
+    assert.ok(declined.explained.includes(dynamic));
     assert.equal(declined.result.started, false);
     assert.equal(declined.result.executor, first.id);
     assert.ok(declined.reads > pair.reads);

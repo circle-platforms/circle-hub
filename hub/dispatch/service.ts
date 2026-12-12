@@ -477,8 +477,20 @@ export class DispatchService {
     const bound = (entry: RegisteredExecutor) => entry.definition.manifest_sha256 !== null && digests.has(entry.definition.manifest_sha256);
     const unrelated = (entry: RegisteredExecutor) => {
       const d = entry.definition;
-      return d.manifest_sha256 !== null && entry.source.manifest_sha256 === d.manifest_sha256 &&
-        !!d.proof.warrant_id && !!d.proof.manifest_sha256 && !bound(entry);
+      if (d.manifest_sha256 === null || !d.proof.warrant_id || !d.proof.manifest_sha256 || bound(entry)) return false;
+      return entry.source.manifest_sha256 === d.manifest_sha256 || entry.variables.some(use =>
+        use.at === entry.id + '#/manifest_sha256' && entry.source.manifest_sha256 === '${var:' + use.name + '}');
+    };
+    const unchanged = async (entry: RegisteredExecutor) => {
+      const current = await this.registry.get(entry.id);
+      if (!current?.definition.enabled || current.digest !== entry.digest || current.resolved_digest !== entry.resolved_digest ||
+          !same(current.variables, entry.variables)) return false;
+      if (!current.variables.length) return true;
+      // Equal resolved bytes alone cannot prove the same decisions are still active.
+      const key = 'executor.' + entry.id;
+      const active = await this.options.records.authorizations.resourceConfigs([key, ...current.variables.map(use => 'var:' + use.name)]);
+      return active.get(key)?.body.bound === current.digest &&
+        current.variables.every(use => active.get('var:' + use.name)?.digest === use.decision);
     };
     // inspectInput requires both proof.bound_sources and proof.executor_identity. An unbound manifest
     // cannot satisfy both. Only a fully satisfied alternative makes its refusal irrelevant.
@@ -501,10 +513,9 @@ export class DispatchService {
         const prior = inspected.get(candidate);
         if (prior && 'error' in prior) throw prior.error;
         if (matched && unrelated(candidate)) {
-          // A changed registration may now match. Preserve the ordinary check in that case.
+          // A changed registration may now match. Leave missing or unreadable evidence to the full check.
           await this.registry.admin(admin);
-          const current = await this.registry.get(candidate.id);
-          if (current && current.digest === candidate.digest && current.resolved_digest === candidate.resolved_digest) continue;
+          if (await unchanged(candidate).catch(() => false)) continue;
         }
         const explanation = prior?.explanation ?? await this.explainRelease(admin, run, candidate.id);
         if (explanation.satisfied) { released.push(candidate); continue; }
