@@ -94,6 +94,13 @@ function text(name, required = false, path = false) {
 }
 function parameters() {
   if (given.max_items !== undefined && (!Number.isSafeInteger(given.max_items) || given.max_items < 1)) throw failure(WORD.invalid, 'args.max_items 收到 ' + String(given.max_items), '写正整数或省略')
+  const duration = given.agent_timeout_seconds ?? 1800
+  if (!Number.isSafeInteger(duration) || duration < 1 || duration > 86400) throw failure(WORD.invalid, 'args.agent_timeout_seconds 收到 ' + String(duration) + '，允许 1 到 86400 的整数', again)
+  const retries = given.retry_models ?? []
+  if (!Array.isArray(retries) || retries.length > 5) throw failure(WORD.invalid, 'args.retry_models 收到 ' + String(retries) + '，允许最多 5 个模型名的数组', again)
+  for (const [i, name] of retries.entries()) {
+    if (typeof name !== 'string' || !name.trim() || name !== name.trim() || /[\r\n]/.test(name)) throw failure(WORD.invalid, 'args.retry_models[' + i + '] 收到 ' + String(name) + '，允许非空单行模型名', again)
+  }
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
   const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb', answer = text('answer')
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
@@ -101,7 +108,7 @@ function parameters() {
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    maxItems: given.max_items, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    agentLimit: duration * 1000, retries, maxItems: given.max_items, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
@@ -211,21 +218,27 @@ async function writeLoop(judge) {
   // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
   // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
   const composed = new Set()
-  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+  const launch = (action, retry = 0) => running.set(action.label, agent(action.description, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
     const byItself = v !== null && v !== undefined
     if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
-    return { action, byItself }
+    return { action, byItself, retry }
   }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
   const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
   for (let pauses = 0; ; ) {
     if (running.size) {
-      const { action, byItself, refused } = await Promise.race([...running.values()])
+      const { action, byItself, refused, retry } = await Promise.race([...running.values()])
       const label = action.label
       if (refused !== undefined) { unmade = { action, refused }; break }
       if (!byItself) {
+        // Only an explicit same-endpoint model list can change the model of a failed assignment.
+        if (retry < ctx.retries.length) {
+          log(label + ' 没有交回结果，使用 ' + ctx.retries[retry] + ' 重试')
+          launch(action, retry + 1)
+          continue
+        }
         // Preserve the pending assignment. Another launch resumes this scope without spending a case attempt on a service failure.
-        if (ctx.part) { interrupted = '子代理没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
+        if (ctx.part || retry) { interrupted = '子代理没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
         running.delete(label); launch(action); continue
@@ -382,7 +395,7 @@ async function analyze(g, s, rows) {
     let unmade
     const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
+      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { maxDurationMs: ctx.agentLimit, ...(earlier && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
     }))
     if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
     for (const [n, { row: r }] of tasks.entries()) {
