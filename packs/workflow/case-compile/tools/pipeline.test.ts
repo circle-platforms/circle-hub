@@ -1,3 +1,4 @@
+import { recordSha256 } from '../functions/recomposition.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -1931,6 +1932,10 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
       mkdirSync(join(dir, 'items'), { recursive: true }); mkdirSync(join(dir, 'briefs'), { recursive: true });
       writeFileSync(join(dir, 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid, title: '合成 00' } }));
       writeFileSync(join(dir, 'briefs', '00.md'), '合成简报');
+      const record = { status: 'pass', test_case_identifier: { id: autoid, source_ref: 'subject' },
+        test_inputs: { actions: [{ adaptation: { commands: ['widget bad cmd'] } }] } };
+      mkdirSync(join(dir, 'records'), { recursive: true });
+      writeFileSync(join(dir, 'records', '00.json'), JSON.stringify({ record, record_sha256: recordSha256(record), source: 'subject', run: OPEN.recompose_run }));
       writeFileSync(join(dir, 'run.json'), JSON.stringify({ run: out[out.indexOf('--run') + 1]!, sources }));
     }
     if (tool === 'carry-plans.ts') return ok(JSON.stringify({ schema: 'carry-plans@1', carried: [], needs_recheck: [], skipped: { rework: [autoid] } }));
@@ -1963,6 +1968,9 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
   assert.equal(state.cases[0]!.prior!.at(-1)!.attribution, 'producer_error', 'the cause the kept analysis registered stays with the round');
   assert.equal(state.cases[0]!.prior_rejections?.length, 1);
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
+
+  const writing = t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args;
+  assert.ok(writing[writing.indexOf('--note') + 1]!.includes('/record/test_inputs/actions/0/adaptation/commands/0'));
 
   // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
   const gatesBefore = gateCalls;

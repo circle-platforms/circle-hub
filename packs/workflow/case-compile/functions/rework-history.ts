@@ -1,3 +1,4 @@
+import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
@@ -1713,6 +1714,30 @@ export function extractPriorDeviceRejections(params: {
 
 // Keep only the equality key of the full command, never the device reply or a truncated prefix.
 export const rejectionDigest = (command: string): string => sha256(unquoteSimpleTokens(command));
+
+// Report only positions from this case's frozen recomposition, never a command or its reply.
+export function rejectedAdaptations(proof: unknown, run: string, autoid: string, prior: readonly PriorDeviceRejection[]) {
+  const origins: { pointer: string; round: number }[] = [];
+  if (!prior.length || !isRecord(proof) || proof.run !== run || !isRecord(proof.record)) return origins;
+  const record = proof.record, id = record.test_case_identifier, inputs = record.test_inputs;
+  if (record.status !== 'pass' || !isRecord(id) || id.id !== autoid || typeof proof.source !== 'string' ||
+      id.source_ref !== proof.source || !isRecord(inputs) || !Array.isArray(inputs.actions) ||
+      proof.record_sha256 !== recordSha256(record)) return origins;
+  const seen = new Map<string, number>();
+  for (const r of prior) {
+    if (r.echo_cut || !r.normalized_command || !Number.isSafeInteger(r.round) || r.round < 1) continue;
+    seen.set(rejectionDigest(r.normalized_command), r.round);
+  }
+  for (const [i, action] of inputs.actions.entries()) {
+    if (!isRecord(action) || !isRecord(action.adaptation) || !Array.isArray(action.adaptation.commands)) continue;
+    for (const [j, line] of action.adaptation.commands.entries()) {
+      if (typeof line !== 'string') continue;
+      const round = seen.get(rejectionDigest(line));
+      if (round !== undefined) origins.push({ pointer: '/record/test_inputs/actions/' + i + '/adaptation/commands/' + j, round });
+    }
+  }
+  return origins;
+}
 
 export function repeatedDeviceCommands<T>(planRaw: unknown, prior: ReadonlyMap<string, T>) {
   if (!prior.size) return [];
