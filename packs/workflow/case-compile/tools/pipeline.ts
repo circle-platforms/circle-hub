@@ -1495,12 +1495,15 @@ function encodedSelection(raw: string, choices: LineChoice[]) {
 function sessionRefusal(text: string, prompt: string, command: string, reply: string[]): boolean {
   const lines = text.split('\n');
   return lines.some((line, i) => {
-    if (LEADING_PROMPT.exec(line)?.[1] !== prompt || line.slice(prompt.length).trim() !== command) return false;
+    // Some terminal captures return the cursor to column zero before the prompt.
+    // Match that boundary only and leave the quoted bytes and embedded CRs intact.
+    const echo = line.startsWith('\r') ? line.slice(1) : line;
+    if (LEADING_PROMPT.exec(echo)?.[1] !== prompt || echo.slice(prompt.length).trim() !== command) return false;
     let at = i + 1;
     return reply.every(part => {
       while (at < lines.length && !lines[at].trim()) at++;
       const next = lines[at++];
-      return next !== undefined && !LEADING_PROMPT.test(next) && next.trim() === part;
+      return next !== undefined && !LEADING_PROMPT.test(next.trimStart()) && next.trim() === part;
     });
   });
 }

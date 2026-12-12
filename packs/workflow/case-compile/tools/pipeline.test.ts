@@ -1955,6 +1955,18 @@ test('a stringified line choice must fail literal matching and cover an indexed 
   await writeFile(join(dir, session), sessionText + '\nchanged');
   await refused(valid);
   await kept(literal, literal);
+  const bindSession = async (bytes: string) => {
+    const jobs = JSON.parse(readFileSync(join(dir, 'jobs.json'), 'utf8'));
+    jobs.jobs[0].rows[0].evidence.sessions.dut = ref(bytes);
+    await writeFile(join(dir, 'jobs.json'), JSON.stringify(jobs));
+    await writeFile(join(dir, session), bytes);
+  };
+  await bindSession('\r' + sessionText);
+  await kept(valid, logLines.join('\n'));
+  await bindSession('unrelated\r' + sessionText);
+  await refused(valid);
+  await bindSession(sessionText.replace('widget', 'wid\rget'));
+  await refused(valid);
 });
 
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
