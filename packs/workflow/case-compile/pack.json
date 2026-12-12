@@ -1194,8 +1194,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "c66a18b24395fca7fd83253b4657c8d72c7c48e6234aaf708c050a1607aa6528",
-      "size": 23702
+      "sha256": "c08ac6a9a9197aa5f32909651f80f798155fd23f6e21046597d86e9cc467b769",
+      "size": 23972
     },
     {
       "path": "tools/download-run.cli.json",
