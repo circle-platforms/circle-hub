@@ -19,7 +19,7 @@ export interface ModelPlanIr {
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
   criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>;
 }
-export interface LoweringPolicy { read_only: string[]; inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][] }
+export interface LoweringPolicy { read_only: string[]; inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives?: string[][] }
 export interface LoweringRunnerCleanup { objects: string[]; rules: Array<{ prefixes: string[]; clears?: string[] }> }
 export interface LoweringIface { family: AddressFamily; address: string; value: bigint; prefix: number; subnet: string }
 export interface LoweringDevice { name: string; type: string; ipv4: LoweringIface[]; ipv6: LoweringIface[] }
@@ -28,12 +28,15 @@ export interface LoweringLease { key: string; until: string | null; mine?: boole
 interface Session { id: string; object: string; method: string; segment: string; identity: string }
 export interface LoweringProfile { execution_contexts?: readonly Session[]; block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
 export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }> } }
+export interface CleanupSource { object: string; method: string; line: string; ptr: string; input_register?: string; session?: Session }
 export interface PlanLoweringContext {
   knowledgeRoot: string; profileBed: string; profile?: LoweringProfile; bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; knowledgeTexts: ReadonlyMap<string, string>;
   atoms?: ReadonlyArray<{ atom_id: string; text: string; reference: string }>; recomposition?: { receipt: string; record_sha256?: string; case_id: string; expected_slots?: string[] };
   policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string>;
   /** Whether a device line writes configuration, read from the locked catalog's declared access levels; false makes the line owe no cleanup. Absent: every line outside read_only does. */
   configures?: (line: string, inputRegister?: string) => boolean;
+  /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
+  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 export interface PlanReviewFlag { block_id: string; code: string; status: '未确认'; reason: string }
@@ -94,7 +97,7 @@ function bedAddressSet(bed: LoweringBed | undefined, leases: readonly LoweringLe
 export function deriveInverseCommand(line: string, policy: LoweringPolicy | null | undefined, catalogPaths?: ReadonlySet<string>): { command: string; isPaired: boolean } | null {
   const tokens = policy ? splitTokens(line) : [];
   if (!tokens.length || !policy) return null;
-  for (const pair of policy.inverse_alternatives) {
+  for (const pair of policy.inverse_alternatives ?? []) {
     if (pair.length !== 2) continue;
     for (let i = Math.min(tokens.length - 1, 5); i >= 0; i--) {
       const idx = pair.indexOf(tokens[i]!);
@@ -351,14 +354,24 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       }
       return out;
     }
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const e = entries[i]!;
-      if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line, e.input_register) === false) continue;
-      const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
-      if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
-      if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs, session: e.session,
-        ...(e.input_register && (inv.command.includes('{}') || inv.command.includes('{0}')) ? { input_register: e.input_register } : {}) });
-      else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id}（${e.line}）缺声明逆操作且未被运行器清理覆盖；请在产品规则声明或改用 cleanup_mode: "manual"` });
+    const cli = entries.filter(e => e.line && isCliCall(e.object, e.method));
+    const required = ctx.requiredInverses?.(cli);
+    for (let i = cli.length - 1; i >= 0; i--) {
+      const e = cli[i]!;
+      let command: string | null;
+      if (required) {
+        if (!required.has(e.ptr)) continue;
+        command = required.get(e.ptr)!;
+      } else {
+        if (isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line, e.input_register) === false) continue;
+        const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths);
+        if (!inv?.isPaired && (isRunnerCovered(ctx.runnerCleanup, e.object, e.line) || !ctx.policy)) continue;
+        command = inv?.command ?? null;
+      }
+      if (cleanupMode === 'none') { problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id} 存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
+      if (!command) { problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} 缺少唯一可核验的逆操作` }); continue; }
+      out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session,
+        ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) });
     }
     return out;
   };
