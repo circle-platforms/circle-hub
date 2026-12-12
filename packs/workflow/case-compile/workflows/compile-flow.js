@@ -53,7 +53,7 @@ const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
 const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
-const HAND_BACK = '交回 judged、cause、remedy、evidence。引用本轮这条用例的一个文件时，evidence 可填 {source, first_line, last_line}，source 照抄 index.json 中的 log 或 sessions 路径，行号从 1 起，含首尾两行。也可连续复制一段原话。仅在有依据时填 defect_candidate 或 author_conflict。attribution 只填列出的代码，拿不准就不填。'
+const HAND_BACK = '交回 judged、cause、remedy、evidence。本轮 index.json 若列出本条的 execution_evidence，可选符合判断的一段填入 evidence。也可填 {source, first_line, last_line}，source 照抄本条 log 或 sessions 路径，按 LF 从 1 起选连续行，含首尾。也可连续复制一段原话。仅在有依据时填 defect_candidate 或 author_conflict。attribution 只填列出的代码，拿不准就不填。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // What the delivery tool says when the generator that checked the compile's plans is not the one installed now: it names the step that can succeed.
 const VERSION_MISMATCH = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/
