@@ -102,7 +102,7 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
 
 // Automatic cleanup appends CONFIG blocks with ids derived from the source block ids. The inverse rules can skip
 // blocks, so neither position in the suffix nor command text identifies the source.
-function attachCleanupOrigins(ir: unknown, data: unknown, problems: CheckProblem[]): void {
+export function attachCleanupOrigins(ir: unknown, data: unknown, problems: CheckProblem[]): void {
   if (!isPlanIr(ir) || (ir.cleanup_mode ?? 'auto') !== 'auto' || !Array.isArray(ir.blocks) || !isRecord(data) || !Array.isArray(data.blocks)) return;
   const sources = new Map<string, number | null>();
   for (const [index, block] of ir.blocks.entries()) {
