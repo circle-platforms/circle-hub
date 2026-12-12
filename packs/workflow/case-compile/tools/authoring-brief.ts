@@ -26,7 +26,7 @@ import { extractScopeUserRulings } from '../functions/scope.ts';
 import type { RunnerCleanup } from '../functions/runtime-contract.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
-import { recompositionOf, readLateFile, withLate, type RunLate } from '../functions/late.ts';
+import { checkFrozenItem, recompositionOf, readLateFile, withLate, type RunLate } from '../functions/late.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
 import {
   isInsideRoot,
@@ -97,7 +97,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
       throw error;
     }
     const index = name.slice(0, -'.json'.length);
-    const item = withLate(parsed(`items/${name}`, itemRaw), late);
+    const raw = parsed(`items/${name}`, itemRaw);
+    checkFrozenItem(isRecord(run) ? run.items : undefined, raw, `items/${name}`);
+    const item = withLate(raw, late);
     if (!recompositionOf(item)) { report.without_record++; continue; }
     if (present.has(`${index}.md`)) { report.kept++; continue; }
     pending.push({ index, item });
@@ -195,6 +197,7 @@ export interface WriteStructuredBriefsOptions {
 
 export interface RunStructuredContext {
   directory: string;
+  frozenItems?: unknown[];
   knowledge: BriefKnowledge;
   policy: BriefPolicy | null;
   runMeta: {
@@ -308,6 +311,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
 
   return {
     directory,
+    ...(Array.isArray(runRec.items) ? { frozenItems: runRec.items } : {}),
     knowledge: runKnowledge,
     policy,
     runMeta,
@@ -470,7 +474,9 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
   const caseFilter = options.caseFilter?.trim();
   for (const name of (await readdir(join(directory, 'items'))).filter((value) => /^\d+\.json$/.test(value)).sort()) {
     const index = name.slice(0, -'.json'.length);
-    const item = withLate(parsed(`items/${name}`, await readFile(join(directory, 'items', name), 'utf8')), ctx.late);
+    const raw = parsed(`items/${name}`, await readFile(join(directory, 'items', name), 'utf8'));
+    checkFrozenItem(ctx.frozenItems, raw, `items/${name}`);
+    const item = withLate(raw, ctx.late);
     const caseIds = buildCaseIdSet('', item);
     if (caseFilter && index !== caseFilter && !caseIds.has(caseFilter)) {
       continue;
