@@ -1,5 +1,7 @@
 import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
+import { repeatedDeviceCommands } from '../functions/rework-history.ts';
+import { reworkCheck } from './rework-check.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
 import { readCommandPolicy } from '../functions/generated/skills/command-tools/command-check/command-policy.ts';
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -122,7 +124,7 @@ export function attachCleanupOrigins(ir: unknown, data: unknown, problems: Check
   }
 }
 
-export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>): PlanCheckResult {
+export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,prior?:ReadonlyMap<string,number>): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
   if (!isRecord(parsed)) {
@@ -254,6 +256,16 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     structureOk = checked.ok && boundary.structure_ok;
     authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
+    if (prior && checked.ok) {
+      // Never echo an old reply or an unchecked parameter. Only disclose device commands of a plan that passed the frozen checks.
+      const verified = ['contract_shape', 'commands_catalog'].every(id => boundary.coverage.some(c => c.check === id && c.ran && c.problems === 0));
+      const visible = verified && cfg.valid && catalog && catalog.root === run.root && readCommandPolicy(run.command_policy)
+        ? new Set(deviceCommandLines(cfg.contract!, cfg.profile!, checked.slots).map(c => c.line)) : null;
+      for (const { command, pointer, hit } of repeatedDeviceCommands(expandedRecord, prior)) {
+        problems.push({ pointer: (irLowered ? '' : '/slots/plan/0/data') + pointer, verdict: 'fail',
+          message: `重复第 ${hit} 轮已遭设备拒收的命令${visible?.has(command) ? '“' + command + '”' : ''}` });
+      }
+    }
     if (cfg.valid && checked.ok && catalog !== undefined) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...advice];
   }
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
@@ -425,7 +437,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           });
           continue;
         }
-        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects);
+        const prior = frozen && await reworkCheck(frozen.directory.lexical, fullPath, run, parsed).catch(() => undefined);
+        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects, prior);
         if (res.item) {
           const earlier = seenItems.get(res.item);
           if (earlier !== undefined) {
@@ -557,9 +570,10 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       return { code: 0, stdout, stderr };
     }
 
+    const prior = frozen && await reworkCheck(frozen.directory.lexical, args.file, run, parsed).catch(() => undefined);
     const ready = readyPlansBeside(args.file);
     let cachePath: string | null = null, cacheKey: string | null = null;
-    if (frozen !== undefined && runBytes !== undefined) {
+    if (!prior && frozen !== undefined && runBytes !== undefined) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
       const kNames = (await readdir(kDir).catch(() => [] as string[])).filter((n) => n === 'nodes.jsonl' || n.endsWith('.txt')).sort();
       const kHashes = await Promise.all(kNames.map(async (n) => [n, sha256(await readFile(join(kDir, n)))] as const));
@@ -592,7 +606,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         }
       }
     }
-    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects);
+    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, prior);
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
