@@ -138,12 +138,13 @@ function releaseChecksOf(explanation: { checks: ReleaseCheck[]; rows: Array<{ ap
   return [...explanation.checks, ...explanation.rows.filter((row) => row.applicable).flatMap((row) => row.checks)];
 }
 /** Digests of the sources a run binds (`src:` references only). */
-function boundSourceDigests(sources: ReadonlyArray<{ reference: string }> | undefined): Set<string> {
+function boundSourceDigests(sources: ReadonlyArray<{ reference: string }> | undefined) {
   const digests = new Set<string>();
+  let complete = true;
   for (const source of sources ?? []) {
-    try { const ref = parseReference(source.reference); if (ref.scheme === 'src') digests.add(ref.sha256); } catch { /* not a reference: it binds nothing */ }
+    try { const ref = parseReference(source.reference); if (ref.scheme === 'src') digests.add(ref.sha256); } catch { complete = false; }
   }
-  return digests;
+  return { digests, complete };
 }
 /**
  * How near a refusing executor is to a run, lower being nearer. The identity condition decides first: held, the executor
@@ -472,11 +473,40 @@ export class DispatchService {
     let refusalRank = Number.POSITIVE_INFINITY;
     // When every candidate refuses, the runner is told the conditions of the nearest (refusalRankOf); the registry order
     // decides only among equals.
-    const bound = boundSourceDigests(detail.run.sources);
+    const { digests, complete } = boundSourceDigests(detail.run.sources);
+    const bound = (entry: RegisteredExecutor) => entry.definition.manifest_sha256 !== null && digests.has(entry.definition.manifest_sha256);
+    const unrelated = (entry: RegisteredExecutor) => {
+      const d = entry.definition;
+      return d.manifest_sha256 !== null && entry.source.manifest_sha256 === d.manifest_sha256 &&
+        !!d.proof.warrant_id && !!d.proof.manifest_sha256 && !bound(entry);
+    };
+    // inspectInput requires both proof.bound_sources and proof.executor_identity. An unbound manifest
+    // cannot satisfy both. Only a fully satisfied alternative makes its refusal irrelevant.
+    type Explanation = Awaited<ReturnType<DispatchService['explainRelease']>>;
+    const inspected = new Map<RegisteredExecutor, { explanation: Explanation } | { error: unknown }>();
+    let matched = false;
+    if (complete && detail.run.run === run && detail.latest?.result.run === run &&
+        detail.latest.result.acceptance === 'accepted' && candidates.some(unrelated)) {
+      for (const candidate of candidates) if (bound(candidate)) {
+        try {
+          const explanation = await this.explainRelease(admin, run, candidate.id);
+          inspected.set(candidate, { explanation });
+          if (explanation.satisfied) matched = true;
+        } catch (error) { inspected.set(candidate, { error }); }
+      }
+    }
     for (const candidate of candidates) {
-      const manifestBound = typeof candidate.definition.manifest_sha256 === 'string' && bound.has(candidate.definition.manifest_sha256);
+      const manifestBound = bound(candidate);
       try {
-        const explanation = await this.explainRelease(admin, run, candidate.id);
+        const prior = inspected.get(candidate);
+        if (prior && 'error' in prior) throw prior.error;
+        if (matched && unrelated(candidate)) {
+          // A changed registration may now match. Preserve the ordinary check in that case.
+          await this.registry.admin(admin);
+          const current = await this.registry.get(candidate.id);
+          if (current && current.digest === candidate.digest && current.resolved_digest === candidate.resolved_digest) continue;
+        }
+        const explanation = prior?.explanation ?? await this.explainRelease(admin, run, candidate.id);
         if (explanation.satisfied) { released.push(candidate); continue; }
         const checks = releaseChecksOf(explanation), rank = refusalRankOf(checks, manifestBound);
         if (rank < refusalRank) { refusalRank = rank; refusalChecks = checks; refusalExecutor = candidate.id; }
