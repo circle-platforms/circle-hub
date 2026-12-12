@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Preserve completed work during an agent outage and keep earlier exclusions when splitting an unsubmitted plan. Report an oversized plan with its measured row count. Count distinct device passes and deliveries within the same rolling 24 hours.
+
 - Deliver consecutive mind map scopes independently and verify prior deliveries on resume. Bind scoped operations to registered execution identities, workbook bytes and per-row receipts.
 - Verify an executor’s document identity before writing and dispatch. Support conditional range downloads, shared judgment premises and optional job completion timestamps for delivery counts.
 

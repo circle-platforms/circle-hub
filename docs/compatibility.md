@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-12（未发布）`case-compile` 3.31.1 在重分范围时保留先前排除的用例和来源。运行目录可增加 `capacity_check`、`scope_exclusions` 和范围内的 `exclusions`，单条计划放不进模板时记录 `oversized`、已保存计划的摘要、所需和可用行数。已有上机效果或无法核实历史的范围不会重分。新版可继续读取未带这些字段的目录。
+
 - 2026-12-12（未发布）`case-compile` 3.31.0、`recompose` 1.4.0、`recompose-authority` 和 `recompose-adjudication` 1.1.28、`case-fidelity` 1.1.0、`mindmap-format` 1.0.30、`command-tools` 1.1.8。新编译按原件顺序分范围交付，默认每份 12 条。新版 Circle 工作流支持为每次代理调用设置 `maxDurationMs`。旧目录仍可续跑。KityMinder 节点可声明 `data.execution_context`。需要指定身份和分区时，运行环境的 `execution_contexts`、执行器的 `premises.execution_contexts` 和 `result.execution_contexts` 共同限定可用的执行方法和回执。先登记已核实的网关版本和证据，才可启用对应方法。
 - 2026-12-12（未发布）Hub 按原有读取权限支持分段下载，客户端用 `If-Match` 固定版本。新作业报告用摘要和 `$ref` 引用同一份 `judgment_premises`，新版能读取此前逐行保存的报告。先升级 Hub，再启用新任务包。旧版无法解释新引用，回滚至旧版时数据库和文件需与旧程序配套。
 

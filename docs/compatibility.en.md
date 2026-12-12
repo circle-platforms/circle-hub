@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-12 (unreleased) `case-compile` 3.31.1 preserves previous exclusions and their sources when splitting scopes. Working directories may contain `capacity_check`, `scope_exclusions` and per-scope `exclusions`. A plan too large for a workbook carries `oversized`, its file digest, and required and available rows. Scopes with device effects or an unverified history cannot be repartitioned. The new reader accepts existing directories without these fields.
+
 - 2026-12-12 (unreleased) `case-compile` 3.31.0, `recompose` 1.4.0, `recompose-authority` and `recompose-adjudication` 1.1.28, `case-fidelity` 1.1.0, `mindmap-format` 1.0.30, `command-tools` 1.1.8. New compilations deliver consecutive scopes in source order, with 12 cases per scope by default. The updated Circle workflow supports a per-agent invocation limit via `maxDurationMs`. Existing directories remain resumable. A KityMinder node can specify `data.execution_context`. For a required identity and segment, the environment profile’s `execution_contexts` and the executor’s `premises.execution_contexts` and `result.execution_contexts` govern the methods and receipts. Register the verified gateway version and evidence before enabling a method.
 - 2026-12-12 (unreleased) Hub supports range downloads under the original read permissions. Clients pin the revision with `If-Match`. New job reports use a digest and `$ref` for shared `judgment_premises`. The new reader also reads older inline reports. Upgrade Hub before enabling the packs. Older versions cannot interpret the new references, so a rollback requires the matching database and file snapshot.
 
