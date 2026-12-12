@@ -1,6 +1,6 @@
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
-import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
+import {assertionTarget,assertionCells,runtimeBlocks,blockRuntimeGaps} from './block-runtime.ts';
 import {blockMeta,identifier,sourcePlan} from './blocks.ts';
 import {cellTemplate} from './cell-selection.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
@@ -29,7 +29,14 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const model = readWorkbookModel(input); if (!model) return { ok: false, problems: [{ rule: 'model', pointer: '', message: '不是完整的 xlsx@1 模型' }] };
   const set = volumeOrder(Array.isArray(recipes) ? recipes : [recipes]).ordered; if (!set.length) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '没有可核对的自动化用例' }] };
   const plans: PlanSlots[] = [];
-  for (const recipe of set) { const slots = readSlots(recipe.slots); if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] }; plans.push(slots.slots); }
+  for (const recipe of set) {
+    const slots = readSlots(recipe.slots);
+    if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] };
+    if (slots.slots.steps.some(step => step.cell_input)) {
+      for (const gap of blockRuntimeGaps(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog)) issue('register', gap.pointer, gap.message);
+    }
+    plans.push(slots.slots);
+  }
   const recipe = set[0]; const profile = recipe.profile; const book = profile.workbook;
   let template: WorkbookTemplate;
   try { template = readTemplate(book); } catch (error) { if (error instanceof TemplateError) return { ok: false, problems: [{ rule: 'template', pointer: '/profile/workbook/template', message: error.message }] }; throw error; }
