@@ -4,7 +4,7 @@
 // step and acts on the answer, so a rerun after an interruption continues where the files say it stopped.
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
@@ -43,7 +43,9 @@ export interface ReturnRow {
   k: string; autoid: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
   verdict: string; failed: boolean; unjudged: boolean;
   /** Whether the row has device output to read (a log or a session), which a failure note has to quote. */ output: boolean;
-  /** The log of the row, relative to the returns directory, or null. */ log: string | null;
+  /** A later batch has its own index and device outputs. The log is relative to that directory. */
+  returns_dir?: string;
+  log: string | null;
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
 }
@@ -146,25 +148,56 @@ export const roundDirectory = (planDir: string): string => dirname(planDir);
 export const roundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history'>): string[] =>
   [...new Set([...(state.plan_history ?? []).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
 
-async function readBatchReturns(attemptDir: string): Promise<Array<{ dir: string; index: Record<string, unknown> }>> {
-  const dirs = await batchSiblings(dirname(attemptDir), `${attemptDir.split(/[/\\]/).pop()}`);
-  const out: Array<{ dir: string; index: Record<string, unknown> }> = [];
-  for (const dir of dirs) {
-    const index = await readJson(join(dir, 'index.json'));
+interface BatchReturn { dir: string; index: Record<string, unknown>; row: Record<string, unknown> }
+
+function reachedJob(index: unknown, planRun?: string) {
+  if (!isRecord(index) || index.schema !== 'device-returns@1' || !Array.isArray(index.jobs)) return;
+  const job = ranJob(index.jobs.filter(isRecord));
+  if (!job || job.outcome === 'not_dispatched' || (job.ended !== undefined && job.ended !== 'done')) return;
+  if (planRun !== undefined && (index.format !== undefined || job.plan_run !== undefined) && job.plan_run !== planRun) return;
+  return { index, job };
+}
+
+/** Each case belongs to a single batch. Ambiguous rows provide no verdict or evidence. */
+export function indexBatchReturns(batches: readonly { dir: string; index: unknown }[], planRun?: string): Map<string, BatchReturn> {
+  const out = new Map<string, BatchReturn>(), seen = new Set<string>();
+  for (const [n, { dir, index }] of batches.entries()) {
     checkReturnsFormat(index, join(dir, 'index.json'));
-    if (isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined) {
-      out.push({ dir, index });
+    const reached = reachedJob(index, planRun);
+    if (!reached) {
+      if (n === 0) break;
+      continue;
+    }
+    const { job } = reached;
+    if (typeof job.plan_run === 'string') planRun ??= job.plan_run;
+    for (const row of (job.rows as unknown[]).filter(isRecord)) {
+      if (typeof row.item !== 'string') continue;
+      if (seen.has(row.item)) out.delete(row.item);
+      else out.set(row.item, { dir, index: reached.index, row });
+      seen.add(row.item);
     }
   }
   return out;
 }
 
+/** Follow only the numbered siblings of this attempt, keeping the source index and its directory together. */
+export async function readBatchReturns(attemptDir: string, planRun?: string, primary?: unknown): Promise<Map<string, BatchReturn>> {
+  const dirs = await batchSiblings(dirname(attemptDir), basename(attemptDir));
+  const batches = [];
+  for (const [n, dir] of dirs.entries()) {
+    const index = n === 0 && primary !== undefined ? primary : await readJson(join(dir, 'index.json'));
+    batches.push({ dir, index });
+  }
+  return indexBatchReturns(batches, planRun);
+}
+
 /** The latest device returns of a round directory that reached a device: an attempt counts when its index.json is there and a job of it has rows. */
-export async function latestReturns(round: string): Promise<{ dir: string; index: Record<string, unknown> } | null> {
+export async function latestReturns(round: string, planRun?: string): Promise<{ dir: string; index: Record<string, unknown> } | null> {
   for (const attempt of (await numbered(round, RETURNS_PREFIX)).reverse()) {
     const index = await readJson(join(attempt.dir, 'index.json'));
     checkReturnsFormat(index, join(attempt.dir, 'index.json'));
-    if (isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined) return { dir: attempt.dir, index };
+    const reached = reachedJob(index, planRun);
+    if (reached) return { dir: attempt.dir, index: reached.index };
   }
   return null;
 }
@@ -237,8 +270,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   }
 
   const attempts = await numbered(round, RETURNS_PREFIX);
-  const done = await latestReturns(round);
-  const doneBatches = done ? await readBatchReturns(done.dir) : [];
+  const done = await latestReturns(round, state.plan_run);
   let unsent = false;
   const unsentFacts: Array<{ fact: string; next_action: string }> = [];
   if (!done) {
@@ -263,19 +295,17 @@ export async function position(input: { state: string; open: string; recomposeDi
   let passed = 0;
   const rows: ReturnRow[] = [];
   if (done) {
-    const byCase = new Map<string, Record<string, unknown>>();
-    for (const batch of doneBatches) {
-      const reached = ranJob((batch.index.jobs as unknown[]).filter(isRecord))!;
-      for (const row of (reached.rows as unknown[]).filter(isRecord)) byCase.set(String(row.item), row);
-    }
-    const blamed = culprits(byCase.values());
+    const byCase = await readBatchReturns(done.dir, state.plan_run, done.index);
+    const blamed = culprits([...byCase.values()].map(({ row }) => row));
     for (const c of state.cases.filter((row) => row.stage === 'ready')) {
-      const row = byCase.get(c.autoid);
-      if (row?.verdict === 'pass') { passed++; continue; }
-      if (!row) { rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) }); continue; }
+      const entry = byCase.get(c.autoid);
+      if (!entry) { rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) }); continue; }
+      const { row, dir } = entry;
+      if (row.verdict === 'pass') { passed++; continue; }
       rows.push({
         k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
         output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
+        ...(dir !== done.dir ? { returns_dir: dir } : {}),
         log: typeof row.log === 'string' ? row.log : null, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })),
       });
     }
