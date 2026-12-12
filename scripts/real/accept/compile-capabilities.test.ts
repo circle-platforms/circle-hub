@@ -32,7 +32,7 @@ async function scratch(t: TestContext) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
-async function download(dir: string, opts: { build?: string; subject?: string; credential?: boolean; contract?: unknown; profile?: unknown; inventory?: unknown } = {}) {
+async function download(dir: string, opts: { product?: string; module?: string | null; tagged?: boolean; build?: string; subject?: string; credential?: boolean; contract?: unknown; profile?: unknown; inventory?: unknown } = {}) {
   const run = 'run_0123456789abcdefghijklmnop';
   const source = opts.subject ?? original;
   await mkdir(join(dir, 'sources'), { recursive: true });
@@ -46,15 +46,15 @@ async function download(dir: string, opts: { build?: string; subject?: string; c
   await writeFile(join(dir,'sources.json'), JSON.stringify(sources));
   const policy = { ...COMMAND_CATALOG.policy, ...(opts.credential ? { credentials: [{ command_prefix: '/commands/widget/health/interval', parameter: 0, source: 'synthetic secret' }] } : {}) };
   await writeFile(join(dir, 'run.json'), JSON.stringify({
-    run, pack: 'case-compile@3.0.0', product: 'synthetic-product', version: 'synthetic-line', build: opts.build ?? 'synthetic-build',
+    run, pack: 'case-compile@3.0.0', product: opts.product ?? 'synthetic-product', parameters: opts.tagged ? { case_rule: 'tagged' } : {}, version: 'synthetic-line', build: opts.build ?? 'synthetic-build',
     root: ROOT, command_policy: policy, sources, groups: [{ kind: 'case-compile', bed: 'bed-a' }],
-    target_basis: [{ field: 'product', value: 'synthetic-product' }, { field: 'version', value: 'synthetic-line' },
+    target_basis: [{ field: 'product', value: opts.product ?? 'synthetic-product' }, { field: 'version', value: 'synthetic-line' },
       { field: 'build', value: opts.build ?? 'synthetic-build', line: 'synthetic-line', root: ROOT, composition: COMPOSITION }].map(data => ({
         statement: { data }, qualifier: { epistemic: 'verified' }, validity: { status: 'valid' },
       })),
     items: [{ location: 'src:' + sha(source) + '/kityminder@1/n/a', fields: { autoid: ID } }],
   }));
-  const cases = [indexed(source, 'a', ID, 'Declared module'), indexed(source, 'a', ID, 'Declared module'),
+  const cases = [...(opts.module === null ? [] : [indexed(source, 'a', ID, opts.module ?? 'Declared module'), indexed(source, 'a', ID, opts.module ?? 'Declared module')]),
     indexed(source, 'b', NEXT, 'Conflicting'), indexed(source, 'b', NEXT, 'Another'), indexed(extra, 'e', OTHER, 'Extra module')];
   const entries = (path: string, values: unknown[]) => ({
     path, children: [], reference: 'tree:' + ROOT + path,
@@ -152,7 +152,14 @@ test('managed sessions match explicit inherited identity and register access req
   await download(closed, { contract: cellContract, inventory: fixture.inventory, profile: {
     ...offered, allowed: offered.allowed.filter((v: Record<string, unknown>) => v.method !== 'table_cell'), unopened: [{ object: 'device0', method: 'table_cell' }],
   } });
-  const report = await compileCapabilities([managed, cells, closed]);
+  const pending = join(base, 'pending'), contradictory = join(base, 'contradictory');
+  await download(pending, { contract: cellContract, inventory: fixture.inventory, profile: {
+    ...offered, allowed: offered.allowed.filter((v: Record<string, unknown>) => v.method !== 'table_cell'), unopened: [],
+  } });
+  await download(contradictory, { contract: cellContract, inventory: fixture.inventory, profile: {
+    ...offered, unopened: [{ object: 'device0', method: 'table_cell' }],
+  } });
+  const report = await compileCapabilities([managed, cells, closed, pending, contradictory]);
   assert.equal(report.invalid_directories, 0);
   const [one, two, three] = report.snapshots;
   assert.equal(one.context_matched, 1);
@@ -160,6 +167,13 @@ test('managed sessions match explicit inherited identity and register access req
   assert.equal(two.environment?.cell_methods_open, 1);
   assert.equal(three.environment?.cell_methods_open, 0);
   assert.equal(three.environment?.cell_methods_unopened_candidates, 1);
+  assert.equal(three.environment?.cell_methods_unclassified_candidates, 0);
+  assert.equal(report.snapshots[3].environment?.cell_method_declarations, 1);
+  assert.equal(report.snapshots[3].environment?.cell_methods_unclassified_candidates, 1);
+  assert.equal(report.snapshots[3].environment?.cell_methods_unopened_candidates, 0);
+  assert.equal(report.snapshots[3].environment?.cell_methods_open, 0);
+  assert.equal(report.snapshots[4].environment?.cell_method_conflicts, 1);
+  assert.equal(report.snapshots[4].environment?.cell_methods_open, 0);
 });
 
 test('all 156 original cases remain visible when one case was selected and an identifier repeats', async t => {
@@ -167,7 +181,12 @@ test('all 156 original cases remain visible when one case was selected and an id
   const subject = map('synthetic', Array.from({ length: 156 }, (_, i) =>
     node(i === 0 ? 'a' : 'node' + i, i === 0 ? ID : i < 3 ? NEXT : String(990000000000001000n + BigInt(i)), line)));
   await download(dir, { subject });
-  const [row] = (await compileCapabilities([dir])).snapshots;
+  const { snapshots: [row], products: [product] } = await compileCapabilities([dir]);
+  assert.equal(product.distinct_autoids, 155);
+  assert.equal(product.duplicate_autoids_within_document, 1);
+  assert.equal(product.valid_unique_autoids, 154);
+  assert.equal(product.target_100_input_upper_bound, 100);
+  assert.equal(product.target_100_input_shortfall, 0);
   assert.equal(row.cases, 156);
   assert.equal(row.selected, 1);
   assert.equal(row.unique_cases, 155);
@@ -175,4 +194,67 @@ test('all 156 original cases remain visible when one case was selected and an id
   assert.equal(row.exact_command_lines, 156);
   assert.equal(row.author_paths[0].cases, 156);
   assert.equal(row.missing_module + row.mismatched_index + row.modules.reduce((n, m) => n + m.cases, 0), 156);
+});
+
+test('five exports of four documents count a shared autoid once without resolving conflicting cases or modules', async t => {
+  const base = await scratch(t);
+  const directories = ['A', 'B', 'C', 'D', 'E'].map(key => join(base, key));
+  const a = node('a', ID, line), b = node('b', NEXT, line);
+  const same = map('root', [a, b]);
+  await download(directories[0], { subject: same });
+  await download(directories[1], { subject: same, build: 'another-build' });
+  await download(directories[2], { subject: map('root', [a, b, node('e', OTHER, line)]) });
+  await download(directories[3], { subject: map('root', [node('a', ID, line + ' changed'), node('bad', 'bad-id', line)]), module: 'other module' });
+  await download(directories[4], { subject: map('root', [a, node('none', null, line), node('excluded', '990000000000000044', line, { auto:'NO' })]) });
+  const report = await compileCapabilities(directories);
+  const [product] = report.products;
+  assert.equal(product.input_directories, 5);
+  assert.equal(product.distinct_subjects, 4);
+  assert.equal(product.repeated_subjects, 1);
+  assert.equal(product.distinct_case_locations, 10);
+  assert.equal(product.case_locations_with_module, 4);
+  assert.equal(product.case_locations_without_unique_module, 6);
+  assert.equal(product.repeated_snapshot_cases, 2);
+  assert.equal(product.autoids_in_multiple_documents, 2);
+  assert.equal(product.repeated_autoids, 2);
+  assert.equal(product.conflicting_autoids, 1);
+  assert.equal(product.valid_unique_autoids, 3);
+  assert.equal(product.valid_selected_autoids, 1);
+  assert.equal(product.valid_autoids_without_conflicts, 2);
+  assert.equal(product.unambiguous_eligible_autoids, 2);
+  assert.equal(product.target_100_input_upper_bound, 3);
+  assert.equal(product.target_100_input_shortfall, 97);
+  assert.equal(product.valid_autoids_with_module, 0);
+  assert.equal(product.valid_autoids_conflicting_module, 2);
+  assert.equal(product.valid_autoids_missing_module, 1);
+  assert.deepEqual((await compileCapabilities([...directories].reverse())).products, report.products);
+  for (const secret of [ID, NEXT, OTHER, 'bad-id', 'other module', 'another-build', line]) assert.ok(!JSON.stringify(report).includes(secret));
+});
+
+test('a different product never fills an input gap and an absent module on a later root stays unresolved', async t => {
+  const root = await scratch(t), dirs = ['a','b','c'].map(name => join(root, name));
+  const subject = map('same', [node('a', ID, line), node('b', NEXT, line, { resource: [] })]);
+  await download(dirs[0], { subject });
+  await download(dirs[1], { subject, module: null, build: 'new' });
+  await download(dirs[2], { subject, product: 'second-product', tagged: true });
+  const report = await compileCapabilities(dirs);
+  const first = report.products.find(p => p.product_sha256 === sha('synthetic-product'))!;
+  const second = report.products.find(p => p.product_sha256 === sha('second-product'))!;
+  assert.equal(first.target_100_input_upper_bound, 2);
+  assert.equal(first.valid_autoids_missing_module, 1);
+  assert.equal(first.valid_autoids_conflicting_module, 1);
+  assert.equal(second.target_100_input_upper_bound, 1);
+  assert.equal(second.valid_autoids_with_module, 1);
+  assert.deepEqual(second.modules, [{ module_sha256: sha('Declared module'), unique_cases: 1 }]);
+});
+
+test('an absent profile leaves input validity unknown', async t => {
+  const dir = await scratch(t);
+  await download(dir, { profile: {}, subject: map('root', [node('a', ID, line)]) });
+  const [product] = (await compileCapabilities([dir])).products;
+  assert.equal(product.valid_unique_autoids, 0);
+  assert.equal(product.unknown_autoid_validity, 1);
+  assert.equal(product.target_100_known_valid_ceiling, 0);
+  assert.equal(product.target_100_input_upper_bound, 1);
+  assert.equal(product.unambiguous_eligible_autoids, 0);
 });
