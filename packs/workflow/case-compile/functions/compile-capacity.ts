@@ -1,5 +1,19 @@
+import { join } from 'node:path';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
+import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import WORKFLOW from '../workflow.json' with { type: 'json' };
+import { downloadedTree } from '../tools/check-plan.ts';
+import { planItems } from '../tools/submit-plans.ts';
+import { bindArguments } from './binding.ts';
+import { readTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { parseSubmittedJson, readSubmittedFileBytes } from './hub-retry.ts';
+import { readLateFile } from './late.ts';
+import { expandValue } from './length-literals.ts';
+import { isPlanIr, loadRunLoweringInputs, lowerPlanIrRecord, resolveGroupInputs } from './plan-ir.ts';
+import { allowedCall, type RuntimeProfile } from './profile.ts';
+import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
+import { readSlots, type PlanSlots } from './slots.ts';
+import { planDataOf } from './subject.ts';
 import { failCall, isRecord } from './text.ts';
 
 const scopeSchema = WORKFLOW.parameters.find(p => p.name === 'scope')!.schema.properties!;
@@ -38,12 +52,31 @@ function groups(cases: readonly string[], together: Limits['together']): string[
   return result;
 }
 
-function partition(cases: string[], limits: Limits): string[][] {
+type Size = { rows: number; wait: number };
+type Budget = Size & { sizes: ReadonlyMap<string, Size> };
+
+function partition(cases: string[], limits: Limits, budget?: Budget): string[][] {
   const max = capacity(limits.maxItems), parts: string[][] = [];
+  let rows = 0, wait = 0;
   for (const group of groups(cases, limits.together)) {
     if (group.length > max) invalid('together', group.length, `按原始顺序同一组最多 ${max} 条用例`);
-    if (!parts.length || parts.at(-1)!.length + group.length > max) parts.push([]);
+    let needed = 0, seconds = 0;
+    if (budget) {
+      for (const id of group) {
+        const size = budget.sizes.get(id)!;
+        needed += size.rows;
+        seconds += size.wait;
+      }
+      if (needed > budget.rows) invalid(`用例 ${group[0]} 所在组的行数`, needed, `模板扣除准备和首尾行后最多容纳 ${budget.rows} 行`);
+      if (seconds > budget.wait) invalid(`用例 ${group[0]} 所在组的等待秒数`, seconds, `每批声明的等待最多 ${budget.wait} 秒`);
+    }
+    if (!parts.length || parts.at(-1)!.length + group.length > max || (budget && (rows + needed > budget.rows || wait + seconds > budget.wait))) {
+      parts.push([]);
+      rows = wait = 0;
+    }
     parts.at(-1)!.push(...group);
+    rows += needed;
+    wait += seconds;
   }
   return parts;
 }
@@ -86,4 +119,69 @@ export function compileScopes(input: Limits & { report: unknown; words: string; 
   const cases = [...available].filter(id => wanted.has(id) && !omitted.has(id));
   if (!cases.length) invalid('scope.cases', 0, '范围内须至少保留一个有唯一原始编号的用例');
   return { source: 'src:' + original, cases, scopes: partition(cases, input).map(cases => ({ words, cases })) };
+}
+
+type PlanLimits = Limits & { maxWaitSeconds?: number };
+type Ready = { autoid: string; slots: PlanSlots };
+
+// Only explicit waits count against this budget. These are not a prediction of device or model time.
+function waitSeconds(slots: PlanSlots, contract: RuntimeContract, profile: RuntimeProfile): number {
+  let seconds = 0;
+  for (const step of slots.steps) {
+    const call = allowedCall(profile, step.object, step.method);
+    if (!call || !Object.values(call.parameters).includes('wait')) continue;
+    const method = runtimeMethod(contract, step.object, step.method);
+    if (!method) invalid('method', step.method, '使用冻结合约中声明的等待方法');
+    for (const arg of bindArguments(method, step, '/steps').values) {
+      if (call.parameters[arg.name] !== 'wait') continue;
+      const n = Number(arg.value);
+      if (!Number.isSafeInteger(n) || n < 1 || profile.max_wait_seconds === null || n > profile.max_wait_seconds) invalid(arg.pointer, arg.value, '等待应为运行环境配置上限内的正整数秒');
+      seconds += n;
+    }
+  }
+  return seconds;
+}
+
+// renderWorkbookXlsx writes a description and a closing row per volume and one separator per case.
+export function workbookScopes(input: PlanLimits & { ready: Ready[]; contract: RuntimeContract; profile: RuntimeProfile }): string[][] {
+  const { contract, profile, ready, maxWaitSeconds } = input;
+  if (maxWaitSeconds !== undefined && (!Number.isSafeInteger(maxWaitSeconds) || maxWaitSeconds < 0)) invalid('maxWaitSeconds', maxWaitSeconds, '每卷等待秒数应为非负整数');
+  const template = readTemplate(profile.workbook);
+  const rows = Math.min(FORMAT.max_rows, template.lastRow - template.headerRow) - 2 - (profile.preparation?.length ?? 0);
+  const sizes = new Map<string, Size>();
+  for (const { autoid, slots } of ready) {
+    if (sizes.has(autoid)) invalid('autoid', autoid, '每条就绪计划应有唯一的原始用例编号');
+    sizes.set(autoid, { rows: slots.steps.length + slots.expects.length + 1, wait: maxWaitSeconds === undefined ? 0 : waitSeconds(slots, contract, profile) });
+  }
+  return partition([...sizes.keys()], input, { rows, wait: maxWaitSeconds ?? Infinity, sizes });
+}
+
+// Read the frozen run and all ready plans once, before the first submission. No workbook or remote action is produced here.
+export async function plannedScopes(input: PlanLimits & { planDir: string; plans: string; cases: string[] }): Promise<string[][]> {
+  const { planDir, plans, cases } = input;
+  const path = join(planDir, 'run.json');
+  const run = parseSubmittedJson('run', path, await readSubmittedFileBytes(path, 'run'), '核对本次运行');
+  if (!isRecord(run) || typeof run.run !== 'string' || !Array.isArray(run.items) || run.items.length !== cases.length) invalid('run.items', cases.length, '就绪计划应完整覆盖本次运行的原始用例');
+  const objects = await loadRunLoweringInputs(planDir, run);
+  const inputs = resolveGroupInputs(run, objects);
+  if (!inputs) invalid('run.groups', run.run, '使用本次编写运行冻结的合约、清单和运行环境配置');
+  const held = await planItems(plans);
+  if (held.length !== cases.length) invalid('--plans', held.length, `本次运行应有 ${cases.length} 份就绪计划`);
+  const byItem = new Map(held.map(record => [record.item, record]));
+  const catalog = held.some(isPlanIr) ? await downloadedTree(planDir, run) : undefined;
+  const late = readLateFile(planDir, run.run);
+  const ready = run.items.map((item, index) => {
+    const id = cases[index];
+    if (!isRecord(item) || !isRecord(item.fields) || item.fields.autoid !== id) invalid(`run.items[${index}]`, id, '使用冻结运行中的原始用例顺序');
+    const raw = byItem.get(item.id);
+    if (raw?.handling !== 'handled') invalid(`--plans[${index}]`, id, '为本次运行的每条用例提供一份就绪计划');
+    const expanded = expandValue(raw).value;
+    if (!isRecord(expanded)) invalid(`--plans[${index}]`, id, '提供本次运行的完整计划');
+    const record = isPlanIr(expanded) ? lowerPlanIrRecord(expanded, { run, item, catalog, late, objects }) : { ok: true as const, value: expanded };
+    if (!record.ok) invalid(`--plans[${index}]`, id, record.problems[0].message);
+    const read = readSlots(planDataOf({ ...record.value }));
+    if (!read.ok) invalid(`--plans[${index}]`, id, read.problems[0].message);
+    return { autoid: id, slots: read.slots };
+  });
+  return workbookScopes({ ...input, ready, contract: inputs.contract, profile: inputs.profile });
 }

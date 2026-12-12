@@ -50,7 +50,7 @@ export function collectKnowledgeTexts(run: Record<string, unknown>, catalog?: Lo
   return texts;
 }
 
-function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Record<string, unknown>>) {
+export function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Record<string, unknown>>) {
   const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
   const group = groups.length === 1 ? groups[0] as Record<string, unknown> : null;
   if (!group) return null;

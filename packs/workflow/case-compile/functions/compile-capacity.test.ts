@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compileScopes } from './compile-capacity.ts';
+import { compileScopes, workbookScopes } from './compile-capacity.ts';
+import { generateWorkbookSet, GenerationError } from './generate.ts';
+import { readWorkbook } from './workbook.ts';
+import { generationFixture } from '../testing/workbook.ts';
+import { coreModel } from '../testing/workbook-model.ts';
+import { templateDocument } from '../testing/template.ts';
 import { readMindmapCases } from './generated/skills/mindmap-format/case-structure/index.ts';
 import { compileMindmap } from '../testing/tool-projection.ts';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
@@ -49,4 +54,39 @@ test('overlapping groups never split or reorder intervening cases, even at a bat
   assert.deepEqual(compileScopes(input).scopes.map(s => s.cases), [cases.slice(0, 2), cases.slice(2, 6), cases.slice(6)]);
   assert.throws(() => compileScopes({ ...input, maxItems: 3 }), CallFailure);
   assert.throws(() => compileScopes({ ...input, exclude: [cases[5]] }), CallFailure);
+});
+
+test('100 ready plans fit the actual worksheet in order and every resulting workbook reads back', () => {
+  const recipe = generationFixture(), { contract, profile } = recipe;
+  const cases = ids(100);
+  const recipes = cases.map(autoid => ({ ...recipe, fields: { ...recipe.fields, autoid } }));
+  const ready = recipes.map(r => ({ autoid: r.fields.autoid, slots: r.slots }));
+  const scopes = workbookScopes({ contract, profile, ready });
+  assert.deepEqual(scopes.flat(), cases);
+  assert.deepEqual(scopes.map(part => part.length), [14, 14, 14, 14, 14, 14, 14, 2]);
+  assert.throws(() => generateWorkbookSet(recipes.slice(0, 15)), GenerationError);
+  for (const part of scopes) {
+    const input = recipes.filter(r => part.includes(r.fields.autoid));
+    const checked = readWorkbook(coreModel(generateWorkbookSet(input)), input);
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.autoids, part);
+  }
+});
+
+test('preparation and closing rows count once per workbook, explicit waits count per case, and oversized groups stay whole', () => {
+  const recipe = generationFixture(), { contract } = recipe, profile = structuredClone(recipe.profile);
+  const cases = ids(4), ready = cases.map(autoid => ({ autoid, slots: recipe.slots }));
+  // Header at row 6, two fixed rows, two preparation calls and two five-row cases fill the 20-row template.
+  profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 20);
+  profile.preparation = [recipe.slots.steps[0], recipe.slots.steps[0]];
+  const input = { contract, profile, ready };
+  assert.deepEqual(workbookScopes(input), [cases.slice(0, 2), cases.slice(2)]);
+  const pair = cases.slice(0, 2).map(autoid => ({ ...recipe, profile, fields: { ...recipe.fields, autoid } }));
+  assert.ok(readWorkbook(coreModel(generateWorkbookSet(pair)), pair).ok);
+  assert.throws(() => workbookScopes({ ...input, together: [cases.slice(0, 3)] }), CallFailure);
+  assert.deepEqual(workbookScopes({ ...input, maxWaitSeconds: 1 }), cases.map(id => [id]));
+  assert.throws(() => workbookScopes({ ...input, maxWaitSeconds: 0 }), CallFailure);
+  profile.workbook.template = templateDocument(profile.workbook, contract.runtimeVersion, contract.pinned.identity, 6, 19);
+  assert.deepEqual(workbookScopes(input), cases.map(id => [id]));
+  assert.throws(() => generateWorkbookSet(pair), GenerationError);
 });
