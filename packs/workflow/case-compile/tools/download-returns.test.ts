@@ -14,6 +14,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { loadPriorDeviceHistory } from './authoring-brief.ts';
 import { main, POLL_MS, RETURNS_FORMAT, UNDISPATCHED_MS, type Timing } from './download-returns.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { recordNote } from './pipeline.ts';
 
 const TOKEN = 'synthetic-token-1234', RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', PLAN = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
 const text = (s: string) => Buffer.from(s);
@@ -138,6 +139,36 @@ test('a command the device refused to execute is listed for its row with the ses
   assert.deepEqual(index.jobs[0].rows[0].syntax_rejected, [], 'no caret: the device parsed the command and refused to execute it');
   assert.equal('execution_refused' in index.jobs[0].rows[1], false, 'a row without sessions lists nothing');
   assert.equal(JSON.parse(done.stdout).response.execution_refused, 1);
+  assert.deepEqual(index.jobs[0].rows[0].execution_evidence, [
+    { source: index.jobs[0].rows[0].sessions['dev-a.txt'], first_line: 1, last_line: 4 },
+  ]);
+  assert.equal('execution_evidence' in index.jobs[0].rows[1], false);
+
+  const terminal = text([
+    'seat#', '\r', '\rseat(config)#widget enable\r', '\r\r', '\rSynthetic reply.\r', '\rFailed to run the synthetic command\r',
+    'seat(config)#widget truncated\b', 'Failed to run the synthetic command',
+    'seat(config)#widget malformed', 'Bad\bline', 'Failed to run the synthetic command',
+  ].join('\n'));
+  const source = await hub(jobs(terminal), [deviceReturn, log, terminal, held, contract, profile, inventory], [], plan);
+  t.after(source.close);
+  const dir = await mkdtemp(join(tmpdir(), 'cc-returns-lines-'));
+  assert.equal((await run(source.url, join(dir, 'returns'))).code, 0);
+  const { jobs: [first] } = JSON.parse(await readFile(join(dir, 'returns/index.json'), 'utf8'));
+  const received = first.rows[0];
+  assert.equal(received.execution_refused.length, 3);
+  assert.deepEqual(received.execution_evidence, [{ source: received.sessions['dev-a.txt'], first_line: 3, last_line: 6 }]);
+  const old = process.cwd();
+  try {
+    process.chdir(dir);
+    const keep = (evidence: unknown) => recordNote({ dir: 'notes', index: '0', round: 1, autoid: received.item, returns: 'returns',
+      result: { judged: '合成判断', remedy: '合成下一步', evidence } });
+    const range = received.execution_evidence[0];
+    const fromObject = await keep(range), fromString = await keep(JSON.stringify(range));
+    assert.equal(fromString.note.evidence, fromObject.note.evidence);
+    assert.equal(fromObject.note.evidence?.replace(/\r/g, ''), 'seat(config)#widget enable\n\nSynthetic reply.\nFailed to run the synthetic command');
+    await writeFile(join('returns', range.source), 'different');
+    await assert.rejects(keep(range), (e: { path?: string }) => e.path === '/evidence/source');
+  } finally { process.chdir(old); }
 
   const blind = await hub(jobs(refused), [deviceReturn, log, refused, held]); t.after(blind.close);
   const other = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns');
@@ -145,6 +176,7 @@ test('a command the device refused to execute is listed for its row with the ses
   assert.equal(kept.code, 0, kept.stderr);
   const unlisted = JSON.parse(await readFile(join(other, 'index.json'), 'utf8'));
   assert.equal('execution_refused' in unlisted.jobs[0].rows[0], false);
+  assert.equal('execution_evidence' in unlisted.jobs[0].rows[0], false);
   assert.deepEqual(unlisted.jobs[0].rows[0].syntax_rejected, []);
   assert.match(unlisted.pass_review.unread[0], /也未列出被设备拒绝执行的命令$/);
 
@@ -197,6 +229,7 @@ test('a command the device refused to execute is listed for its row with the ses
     },
   ]);
   assert.deepEqual(b2Index.jobs[0].rows[0].syntax_rejected, []);
+  assert.deepEqual(b2Index.jobs[0].rows[0].execution_evidence.map((x: {first_line:number;last_line:number}) => [x.first_line, x.last_line]), [[3, 7], [9, 13]]);
   assert.equal(JSON.parse(b2Done.stdout).response.execution_refused, 2);
   assert.deepEqual(await readFile(join(b2Out, 'c'.repeat(12), 'cases', '990000000000000301', 'log.txt')), log);
   const unrelated = await hub(jobs(batch2Session), [deviceReturn, log, batch2Session, held, contract, profile, inventory], [], plan); t.after(unrelated.close);

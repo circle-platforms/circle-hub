@@ -16,7 +16,7 @@ import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { runnerLoggedCommands, rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { runnerLoggedCommands, sessionRefusalRange, rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd } from './workspace-path.ts';
 import { runCheckPlan } from './check-plan.ts';
@@ -1513,19 +1513,7 @@ function encodedSelection(raw: string, choices: LineChoice[]) {
 }
 
 function sessionRefusal(text: string, prompt: string, command: string, reply: string[]): boolean {
-  const lines = text.split('\n');
-  return lines.some((line, i) => {
-    // Some terminal captures return the cursor to column zero before the prompt.
-    // Match that boundary only and leave the quoted bytes and embedded CRs intact.
-    const echo = line.startsWith('\r') ? line.slice(1) : line;
-    if (LEADING_PROMPT.exec(echo)?.[1] !== prompt || echo.slice(prompt.length).trim() !== command) return false;
-    let at = i + 1;
-    return reply.every(part => {
-      while (at < lines.length && !lines[at].trim()) at++;
-      const next = lines[at++];
-      return next !== undefined && !LEADING_PROMPT.test(next.trimStart()) && next.trim() === part;
-    });
-  });
+  return sessionRefusalRange(text.split('\n'), prompt, command, reply) !== null;
 }
 
 function loggedRefusal(text: string, command: string, reply: string[]): boolean {

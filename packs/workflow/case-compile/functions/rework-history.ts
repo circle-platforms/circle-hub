@@ -14,6 +14,23 @@ export const MAX_PRIOR_HISTORY_CHARS = 48_000;
 export const MAX_TASK_BRIEF_CHARS = 80_000;
 export const MAX_ANOMALY_LINES = 5;
 
+// Count LF boundaries in the downloaded session, including blank lines. The terminal
+// may return the cursor to column zero just before the prompt.
+export function sessionRefusalRange(lines: readonly string[], prompt: string, command: string, reply: readonly string[]) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const echo = line.startsWith('\r') ? line.slice(1) : line;
+    if (LEADING_PROMPT.exec(echo)?.[1] !== prompt || echo.slice(prompt.length).trim() !== command) continue;
+    let at = i + 1;
+    if (reply.length && reply.every(part => {
+      while (at < lines.length && !lines[at]!.trim()) at++;
+      const next = lines[at++];
+      return next !== undefined && !LEADING_PROMPT.test(next.trimStart()) && next.trim() === part;
+    })) return { first_line: i + 1, last_line: at };
+  }
+  return null;
+}
+
 export const MISSING_STEP_TRUNCATION_MSG = '这一步的设备输出不在保留的末尾 12,000 个字符内';
 export const MISSING_STEP_NOT_FOUND_MSG = '在保留的设备输出里没有找到这一步';
 export const AMBIGUOUS_STEP_MSG = '这一步的输出无法唯一定位';
