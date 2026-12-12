@@ -33,7 +33,7 @@ export interface Options {
   writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { model?: string; maxDurationMs?: number }) => boolean;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
-  attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number }) => unknown;
+  attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number; schema: object }) => unknown;
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
   openDecision?: (argv: string[]) => Out | undefined;
@@ -262,7 +262,7 @@ export async function makeWorld(options: Options = {}) {
     if (opts.agentType === 'failure-attribution:failure-attributor') {
       const autoid = autoidOf(Number(label.split(' ')[1])), attempt = tally('analysis ' + autoid + ' run ' + deviceRuns.n);
       started.push(label); assert.ok(opts.schema, 'the answer of the failure analysis comes through a schema');
-      return options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt }) ?? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
+      return options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt, schema: opts.schema }) ?? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
     }
     const [kind, k] = label.split(' ') as [string, string];
     assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');

@@ -1814,6 +1814,17 @@ test('note resolves an inclusive line selection from one verified output of the 
   const result = (evidence: unknown) => ({ judged: '无结论', remedy: '复核合成输出', evidence });
   const invoke = (evidence: unknown, returns = dir) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '01', '--round', '2',
     ...(returns ? ['--returns', returns] : []), '--result', Buffer.from(JSON.stringify(result(evidence))).toString('base64')], []);
+  const incomplete = lines.filter(Boolean).join('\n');
+  const attempt = spawnSync(process.execPath, [join(import.meta.dirname, 'pipeline.ts'), 'note', '--dir', 'notes', '--autoid', autoid,
+    '--index', '01', '--round', '2', '--returns', dir, '--result', Buffer.from(JSON.stringify(result(incomplete))).toString('base64')], { encoding: 'utf8' });
+  assert.equal(attempt.status, 65);
+  assert.deepEqual(JSON.parse(attempt.stdout), {
+    path: '/evidence', autoid, index: '01', round: 2, sources: [{ source: log, lines: 16 }, { source: session, lines: 2 }],
+  });
+  assert.doesNotMatch(attempt.stderr + attempt.stdout, /前文|进程凭证|progress|合成命令|拒绝执行|观察/);
+  assert.equal(existsSync(join('notes', '01.json')), false);
+  assert.equal((await invoke('not present', '')).code, 0, 'the old no-returns CLI still accepts text');
+  assert.equal((await invoke({ ...select, last_line: 17 })).out, '', 'line-selection errors are not quote mismatches');
   const kept = await invoke(select);
   assert.equal(kept.code, 0, kept.err);
   const path = join('notes', '01.json'), saved = readFileSync(path, 'utf8');
@@ -1849,17 +1860,31 @@ test('note resolves an inclusive line selection from one verified output of the 
   for (const patch of [{ frozen: true }, { ended: 'unknown' }, { outcome: 'not_dispatched' }, { plan_run: run }, { verification_run: plan_run }, { sha256: job }, { rows: [jobs.jobs[0].rows[0], jobs.jobs[0].rows[0]] }]) {
     await save('jobs.json', { ...jobs, jobs: [{ ...jobs.jobs[0], ...patch }] });
     await denied(select);
+    assert.equal((await invoke(incomplete)).out, '');
   }
   await rm(join(dir, 'jobs.json')); await denied(select);
+  const legacy = await invoke(incomplete);
+  assert.deepEqual([legacy.code, legacy.out], [65, '']);
+  assert.equal((await extract('合成命令')), '合成命令');
   await save('jobs.json', jobs);
   await writeFile(join(dir, log), '进程凭证\n' + logText); await denied(select);
+  assert.deepEqual(JSON.parse((await invoke(incomplete)).out).sources, [{ source: session, lines: 2 }]);
   await rm(join(dir, log)); await denied(select);
   await symlink(join(scratch, dir, otherLog), join(dir, log)); await denied(select);
+  assert.deepEqual(JSON.parse((await invoke(incomplete)).out).sources, [{ source: session, lines: 2 }]);
+  await denied('后文');
+  assert.equal(await extract('合成命令'), '合成命令', 'a rejected link does not hide a regular session of the same case');
   await rm(join(dir, log));
   const invalid = Buffer.from([0xff, 0x0a]);
   jobs.jobs[0].rows[0].evidence.log = ref(invalid);
   await save('jobs.json', jobs); await writeFile(join(dir, log), invalid);
   await denied({ ...select, first_line: 1, last_line: 1 });
+  await symlink(join(scratch, dir), 'linked-returns');
+  await denied('合成命令', 'linked-returns');
+  await rm(join(dir, 'index.json'));
+  await writeFile('other-index.json', JSON.stringify(index));
+  await symlink(join(scratch, 'other-index.json'), join(dir, 'index.json'));
+  await denied('合成命令');
 });
 
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
