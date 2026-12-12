@@ -25,7 +25,7 @@ import { SandboxError, callPackFunction, callPackFunctionBatch, DEFAULT_LIMITS, 
 import { mapLimited, receivedDigest } from './util.ts';
 import { getInterpreter } from '../../rules/api.ts';
 import { factClaim, judgmentClaim, sourceCoverage, rootDigest, statementOf, strongestRole } from './claims.ts';
-import { CHECK_SANDBOX, ENGINE_COMPONENT, type EngineContext } from './deps.ts';
+import { CHECK_PARALLELISM, CHECK_SANDBOX, ENGINE_COMPONENT, type EngineContext } from './deps.ts';
 import { attemptEvidence } from './retry-evidence.ts';
 import { HubReadFailure, retryRead, type ReadFailureReason } from './retry-read.ts';
 import { narrowSubjectRead, type NarrowReadResult } from './narrow-reads.ts';
@@ -853,17 +853,30 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   const perItem = used.filter((c) => c.applies === 'item');
   const eligible = (check: CheckEntry, id: string): boolean => !deniedArtifact(check,id) && !(artifactCheck(check) && missingItemArtifact(id))
     && !(judgmentOnly(check) && (handlingOf(id) !== 'handled' || exclude.has(id) || submission === null));
-  const builderInput = async (it: ItemProjection, check: CheckEntry) => {
+  const rawInput = (it: ItemProjection) => {
     const slots = exclude.has(it.id) ? null : checkedSlotsOf(it.id); const ev = evidenceOf(it.id);
-    const raw={applies:'item',item:subjectItem(it),slots,evidence:slots===null?[]:ev.evidence,context};
+    return {applies:'item',item:subjectItem(it),slots,evidence:slots===null?[]:ev.evidence,context};
+  };
+  const selectedCatalogs = new Map<string, CatalogView>();
+  const builderInput = async (it: ItemProjection, check: CheckEntry, selected?: SandboxBatchItem) => {
+    const raw = rawInput(it);
     let view=check.catalog?views.get(check.catalog):null;
     if(check.catalog_select&&check.catalog){
       const key=selectionKey(check,it.id);
       let pending=selectedViews.get(key);
       if(!pending){pending=(async()=>{
-        const selection=(await callPackFunction({packDir:workflow.pack.directory,...check.catalog_select!},raw,ctx.deps.sandboxLimits,sandboxFor('catalog_select',check.catalog_select!.module,it.id))).output;
+        if (subjectCancelled) throw subjectCancellation;
+        if (selected && !selected.ok) throw selected.error;
+        const selection = selected ? selected.result.output : (await callPackFunction({packDir:workflow.pack.directory,...check.catalog_select!},raw,ctx.deps.sandboxLimits,sandboxFor('catalog_select',check.catalog_select!.module,it.id))).output;
         if(!isObject(selection)||typeof selection.base!=='string'||!Array.isArray(selection.lines)||selection.lines.length>128||selection.lines.some(line=>typeof line!=='string'||Buffer.byteLength(line)>8192))throw new RangeError('目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核');
-        return run.root?ctx.deps.knowledge.catalog(run.root,check.catalog!,selection as {base:string;lines:string[]}):null;
+        if (!run.root) return null;
+        // Only identical selectors of this evaluation's frozen root can share a successful catalog read.
+        const catalogKey = sha256Hex(Buffer.from(JSON.stringify([check.catalog, selection.base, selection.lines])));
+        const existing = selectedCatalogs.get(catalogKey);
+        if (existing) return existing;
+        const selectedView = await ctx.deps.knowledge.catalog(run.root, check.catalog!, selection as {base:string;lines:string[]});
+        if (selectedView) selectedCatalogs.set(catalogKey, selectedView);
+        return selectedView;
       })().catch(error=>{onError(error,'catalog selection');selectionMissing.set(key,error instanceof RangeError?error.message:error instanceof SandboxError&&error.code==='SANDBOX_UNAVAILABLE'?'缺所选命令目录：Hub 的沙箱这次没能运行目录选择函数（不是目录、计划或包的错），已在服务内重试过；原样重交再核':'缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替');return null;});selectedViews.set(key,pending);}
       view=await pending;
     }
@@ -910,38 +923,51 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const admission=admittedChecks.get(check.id);
     return admission ? `运行内检查@${admission.table_sha256}` : ruleOf(workflow,check);
   };
+  // Both input builders and catalog selectors are pure item functions. Keep per-item failures and
+  // let the ordinary single call handle inputs a batch could not run.
+  const prepare = async (target: PackFunctionTarget, entries: Map<string, unknown>, results: Map<string, SandboxBatchItem>) => {
+    if (entries.size < 2 || subjectCancelled) return;
+    const available = (ctx.deps.sandboxLimits?.inputBytes ?? DEFAULT_LIMITS.inputBytes) - groupObjectsBytes;
+    const batches = splitInputBatches([...entries], Math.max(1, available), ([, value]) => value);
+    const execute = async (batch: [string, unknown][]): Promise<void> => {
+      if (subjectCancelled) return;
+      try {
+        const result = await callPackFunctionBatch(target, batch.map(([, value]) => value), ctx.deps.sandboxLimits,
+          sandboxFor('subject_batch', target.module, undefined, { items: batch.length, export: target.export ?? 'default' }));
+        for (const [index, value] of result.entries()) results.set(batch[index][0], value);
+      } catch (error) {
+        if (error instanceof SandboxError && error.code === 'SANDBOX_UNAVAILABLE' && error.detail.reason === 'stopping') {
+          functionBatches.cancel(error);
+        } else if (error instanceof SandboxError && error.code === 'SANDBOX_OUTPUT_TOO_LARGE' && error.detail.scope === 'batch' && batch.length > 1) {
+          const half = Math.ceil(batch.length / 2);
+          await execute(batch.slice(0, half));
+          await execute(batch.slice(half));
+        } else onError(error, `${target.module} subject batch; using individual calls`);
+      }
+    };
+    await mapLimited(batches, CHECK_PARALLELISM, execute);
+  };
   const builders = new Map<string, { target: PackFunctionTarget; entries: Map<string, unknown> }>();
   for (const check of perItem) {
-    const ids = items.filter(it => eligible(check, it.id)).map(it => it.id);
-    if (check.function) functionBatches.define(check.id, ids);
+    const chosen = items.filter(it => eligible(check, it.id));
+    if (check.function) functionBatches.define(check.id, chosen.map(it => it.id));
     if (!check.subject || lateFailed) continue;
     const target = { packDir: workflow.pack.directory, module: check.subject.module, export: check.subject.export };
     const identity = JSON.stringify([target.module, target.export ?? 'default']);
     const group = builders.get(identity) ?? { target, entries: new Map<string, unknown>() }; builders.set(identity, group);
-    for (const it of items) if (eligible(check, it.id)) {
-      const value = await builderInput(it, check); group.entries.set(subjectKey(target, JSON.stringify(value)), value);
+    const selections = new Map<string, SandboxBatchItem>();
+    if (check.catalog_select && check.catalog) {
+      const missing = chosen.filter(it => !selectedViews.has(selectionKey(check, it.id)));
+      if (missing.length > 1) await prepare({packDir: workflow.pack.directory, ...check.catalog_select},
+        new Map(missing.map(it => [it.id, rawInput(it)])), selections);
+      if (subjectCancelled) break;
+    }
+    for (const it of chosen) {
+      const value = await builderInput(it, check, selections.get(it.id));
+      group.entries.set(subjectKey(target, JSON.stringify(value)), value);
     }
   }
-  builderGroups: for (const group of builders.values()) {
-    if (group.entries.size < 2) continue;
-    const entries = [...group.entries];
-    const batches = [...splitInputBatches(entries, Math.max(1, (ctx.deps.sandboxLimits?.inputBytes ?? DEFAULT_LIMITS.inputBytes) - groupObjectsBytes))];
-    while (batches.length) {
-      const batch = batches.shift()!;
-      try {
-        const result = await callPackFunctionBatch(group.target, batch.map(([, value]) => value), ctx.deps.sandboxLimits,
-          sandboxFor('subject_batch', group.target.module, undefined, { items: batch.length, export: group.target.export ?? 'default' }));
-        for (const [index, value] of result.entries()) prepared.set(batch[index][0], value);
-      } catch (error) {
-        if (error instanceof SandboxError && error.code === 'SANDBOX_UNAVAILABLE' && error.detail.reason === 'stopping') {
-          functionBatches.cancel(error); break builderGroups;
-        } else if (error instanceof SandboxError && error.code === 'SANDBOX_OUTPUT_TOO_LARGE' && error.detail.scope === 'batch' && batch.length > 1) {
-          const half = Math.ceil(batch.length / 2);
-          batches.unshift(batch.slice(0, half), batch.slice(half));
-        } else onError(error, `${group.target.module} subject batch; using individual calls`);
-      }
-    }
-  }
+  for (const group of builders.values()) await prepare(group.target, group.entries, prepared);
   try {
     await Promise.all(items.map(async it => {
       const itemSubjects = subjectBuilder(); const ev = evidenceOf(it.id);
@@ -966,7 +992,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const outcomes:Record<string,CheckOutcome[]>={};
     for(const check of used) {
       const whole=runOutcomes.get(check.id);
-      outcomes[check.id]=whole?[...whole.loose,...[...whole.own.values()].flat()]:[...(itemOutcomes.get(check.id)?.entries()??[])].flatMap(([item,rows])=>rows.map(row=>({...row,item:row.item??item})));
+      outcomes[check.id]=whole?[...whole.loose,...[...whole.own.values()].flat()]:items.flatMap(({id})=>(itemOutcomes.get(check.id)?.get(id)??[]).map(row=>({...row,item:row.item??id})));
     }
     return {outcomes,retryAttempts};
   }
