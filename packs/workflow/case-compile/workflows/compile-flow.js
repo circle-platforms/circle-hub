@@ -53,7 +53,7 @@ const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
 const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
-const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填；attribution 只写交回格式里列出的原因代码，拿不准就不写。'
+const HAND_BACK = '交回 judged、cause、remedy、evidence。引用本轮这条用例的一个文件时，evidence 可填 {source, first_line, last_line}，source 照抄 index.json 中的 log 或 sessions 路径，行号从 1 起，含首尾两行。也可连续复制一段原话。仅在有依据时填 defect_candidate 或 author_conflict。attribution 只填列出的代码，拿不准就不填。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // What the delivery tool says when the generator that checked the compile's plans is not the one installed now: it names the step that can succeed.
 const VERSION_MISMATCH = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/
@@ -370,7 +370,21 @@ const ANALYSIS = {
     judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two sentences, as the model judgment it is (not confirmed). Use the conclusion words the task file names.' },
     cause: { type: 'string', description: 'One line, at most 200 characters, without line breaks: how the device answered and where that differs from the expectation.' },
     remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
-    evidence: { type: 'string', description: 'One contiguous passage copied verbatim from ONE device output file of this round for this case (its log.txt or one session file). Do not paraphrase, join, shorten or take it from two files.' },
+    evidence: {
+      // Circle coerces scalar arguments. A boolean cannot stand for a passage.
+      not: { enum: [false, true, null] },
+      anyOf: [
+        {
+          type: 'object', additionalProperties: false, required: ['source', 'first_line', 'last_line'],
+          properties: {
+            source: { type: 'string', minLength: 1, description: 'The exact log or session path from this case in the current returns index.json.' },
+            first_line: { type: 'integer', minimum: 1, description: 'First line of the passage, starting at 1.' },
+            last_line: { type: 'integer', minimum: 1, description: 'Last line of the passage, inclusive.' },
+          },
+        },
+        { type: 'string', minLength: 1, description: 'One contiguous passage copied verbatim from this case’s log or a single device session in this round.' },
+      ],
+    },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
     defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string' }, expected: { type: 'string', description: 'Copied verbatim from the original case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
     author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the original case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the original case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
@@ -404,7 +418,6 @@ async function analyze(g, s, rows) {
       const earlier = told.get(r.index)
       try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { maxDurationMs: ctx.agentLimit, ...(earlier && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
     }))
-    if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
     for (const [n, { row: r }] of tasks.entries()) {
       const answer = answers[n]
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
@@ -412,6 +425,7 @@ async function analyze(g, s, rows) {
       if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
       else told.set(r.index, clip(firstLine(ran.output), 600))
     }
+    if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
   }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析：' + kept.size + ' 条已记下' + (left.length ? '；' + left.join('、') + ' 没有得到可收下的结论，交付说明里只写流水线记下的事实' : ''))
