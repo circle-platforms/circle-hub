@@ -1,7 +1,7 @@
 import { iso, type Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
 
-const MAX_ENTRIES = 8192, MAX_BYTES = 4 * 1024 * 1024, MAX_VALUE = 4096;
+const MAX_ENTRIES = 32_768, MAX_BYTES = 16 * 1024 * 1024, MAX_VALUE = 4096;
 
 interface Entry {
   group: Map<string, Entry>;
