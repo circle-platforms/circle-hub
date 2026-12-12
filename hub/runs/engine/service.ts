@@ -21,7 +21,7 @@ import { runById, submissionByDigest, successorsOf } from './store.ts';
 import { latestSubmittedResult } from './predecessor-defaults.ts';
 import { resultReadableBy, runReadableBy } from './grounds.ts';
 import { recReference } from '../../refs/api.ts';
-import { exportedJobs } from './dispatch-results.ts';
+import { exportedJobs, exportedJobsWithEnd } from './dispatch-results.ts';
 import { refused, startRun, type StartRunAnswer, type StartRunDetail } from './start.ts';
 import { backfillCitations } from './store.ts';
 import { summarizeStored, summarizeStoredResults } from './result-summary.ts';
@@ -194,10 +194,15 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
         return exportHistoryOf(current, user, stored, options);
       }));
     },
-    exportJobs(user, run) {
+    exportJobs(user, run, options) {
       return withRequestPermissions(ctx.deps.records.artifacts, user, () => withQueryReads(ctx, async current => {
         const detail = await getRun(current, user, run);
         if (!detail || !mayExport(user, detail.run)) return null;
+        if (options?.version === 2) {
+          const jobs = (await exportedJobsWithEnd(current, run, user)).map(({ exported, ended_at }) =>
+            ({ ...exported, ended_at: exported.ended === 'done' ? ended_at : null }));
+          return { run, jobs };
+        }
         return { run, jobs: await exportedJobs(current, run, user) };
       }));
     },

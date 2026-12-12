@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-12 (unreleased) Runners and administrators can request `/run-export/<run>/jobs?version=2` under the existing access rules. The `run-jobs@2` response adds `ended_at` to each job from its completion record. The value is `null` for an unfinished job, an unknown state or a missing completion time. The default `/jobs` still returns `run-jobs@1`.
+
 - 2026-12-12 (unreleased) The environment component keeps reporting device capability in `beds[].eligible` of `bed/match`. When matching cases, `own_bookings[].eligible` also checks whether a booking can be used for compilation. A lease without a booking run still holds the environment but cannot start a compile. For KityMinder, `case-compile` checks the quoted requirement passage against the decoded text of a single node.
 
 - 2026-12-12 (unreleased) `case-compile` 3.30.24, `recompose` 1.3.11, `recompose-authority` and `recompose-adjudication` 1.1.27, `case-fidelity` 1.0.2, `failure-attribution` 1.0.5. When several verified batches pass, `delivery.json` lists their workbooks in `pass_volumes`, each with its own cases, job and SHA-256. `pass_volume` describes only `case.xlsx`. A new workbook assembled from unnumbered supplemental runs has `pass_volume.dispatched` set to `false` and lists the contributing `runs`. It no longer takes a job ID from a constituent run. The format of a single directly verified workbook is unchanged.

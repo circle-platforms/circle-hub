@@ -82,7 +82,8 @@ async function lockedKnowledge(deps: ServerDeps, principal: Principal, run: { ru
 export async function handleRunExport(request: IncomingMessage, response: ServerResponse, deps: ServerDeps, log: (line: string) => void): Promise<void> {
   const started = performance.now(); const raw = (request.url ?? '').replace(/^http:\/\/[^/]+/i, '');
   const queried = /^([^?#]*\/history)\?(.*)$/.exec(raw);
-  const path = queried ? queried[1] : raw;
+  const timedJobs = /^([^?#]+\/jobs)\?version=2$/.exec(raw);
+  const path = queried ? queried[1] : timedJobs ? timedJobs[1] : raw;
   const limit = queried ? (/^limit=([1-8])$/.exec(queried[2])?.[1] ?? null) : undefined;
   const parts = path.startsWith(PREFIX) ? path.slice(PREFIX.length).split('/') : [];
   const run = parts[0] ?? ''; const sha = parts.length === 3 && parts[1] === 'sources' ? parts[2] : null;
@@ -126,8 +127,8 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       status = 404; bytes = ABSENT; note = '运行不可见';
       const exported = await deps.runs.exportRun?.(principal, run) ?? null;
       if (exported && jobsOnly) {
-        const listed = await deps.runs.exportJobs?.(principal, run) ?? null;
-        if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-jobs@1', run, jobs: listed.jobs })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+        const listed = await deps.runs.exportJobs?.(principal, run, timedJobs ? { version: 2 } : undefined) ?? null;
+        if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: timedJobs ? 'run-jobs@2' : 'run-jobs@1', run, jobs: listed.jobs })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
         else note = '作业不可读';
       } else if (exported && successorsOnly) {
         const listed = await deps.runs.exportSuccessors?.(principal, run) ?? null;
