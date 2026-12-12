@@ -17,7 +17,7 @@ const required = { segment: 'area-a', identity: 'observer' };
 const session = { ...required, id: 'seat-a', object: 'widget-seat', method: 'managed' };
 const other = { ...session, id: 'seat-b', segment: 'area-b' };
 
-function documents() {
+function documents(keyword = 'context') {
   const doc = structuredClone(CONTRACT_DOC);
   const source = 'src:' + 'd'.repeat(64) + '/json@1/p';
   doc.types.context = { declaration: { name: 'context', catalog_type: 'enum', declaration: source + '/types/context', grammar: 'runtime-contract@2' }, values: [session.id, other.id] };
@@ -26,13 +26,13 @@ function documents() {
   doc.entries.push({
     ...entry(session.object, session.method, [
       { name: 'line', kind: 'positional_only', required: true, default: null },
-      { name: 'context', kind: 'keyword_only', required: true, default: null },
+      { name: keyword, kind: 'keyword_only', required: true, default: null },
     ]),
-    typed_authority: { source: source + '/methods/managed', parameters: { line: { type: 'text', role: 'device_cli' }, context: { type: 'context', role: 'execution_context' } }, effects: ['effect_0'] },
+    typed_authority: { source: source + '/methods/managed', parameters: { line: { type: 'text', role: 'device_cli' }, [keyword]: { type: 'context', role: 'execution_context' } }, effects: ['effect_0'] },
   });
   const contractDoc = signTypedRuntime(doc);
   const base = profileDocument(contractDoc);
-  const method = { object: session.object, method: session.method, parameters: { line: 'device_cli', context: 'execution_context' } };
+  const method = { object: session.object, method: session.method, parameters: { line: 'device_cli', [keyword]: 'execution_context' } };
   const profileDoc = { ...base, allowed: [...base.allowed, method], execution_contexts: [session, other] };
   return { contractDoc, profileDoc };
 }
@@ -51,6 +51,11 @@ test('the seat exposes only registered contexts from its enabled method and decl
   }
   const preparation = [{ object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } }];
   assert.equal(parseProfile({ ...profileDoc, preparation }, contractOf(contractDoc), bedsOf()).ok, false);
+});
+
+test('a managed selector with an alias cannot bypass the profile by omitting the authorization list', () => {
+  const { contractDoc, profileDoc } = documents('unbound');
+  assert.equal(parseProfile({ ...profileDoc, execution_contexts: undefined }, contractOf(contractDoc), bedsOf()).ok, false);
 });
 
 function fixture() {
@@ -79,7 +84,7 @@ test('a declared ancestor context is frozen for the case and is not selected fro
   assert.deepEqual(planSubject({ item: run.items[0], context: run, execution_context: other }).execution_context, required);
 });
 
-test('only an accepted cited interpretation can supply the context of a case without a declaration', () => {
+test('an interpretation needs citation fields and cannot overwrite an authored context', () => {
   const claim = { record: { execution_context: { ...required, depth: 1, quote: 'area-a / observer' } } };
   assert.deepEqual(requiredContext(undefined, claim), required);
   assert.equal(requiredContext(required, claim), null);
@@ -116,6 +121,14 @@ test('a managed method still refuses parameters declared as credentials', () => 
   const catalog = input.subject.command_catalog as { policy: Record<string, unknown> };
   catalog.policy = { ...catalog.policy, credentials: [{ command_prefix: '/commands/widget/health/interval', parameter: 0, source: 'synthetic parameter' }] };
   assert.ok(checkCommandsKnown(input).some(row => row.verdict === 'fail'));
+});
+
+test('an unrelated keyword on the global method is not disclosed as a managed context identifier', () => {
+  const { input, recipe } = fixture();
+  recipe.slots.steps[0] = { ...goodData().steps[0], keywords: { context: 'unrelated-value' } };
+  const result = checkCommandsKnown(input);
+  assert.ok(result.some(row => row.verdict === 'fail'));
+  assert.ok(!JSON.stringify(result).includes('unrelated-value'));
 });
 
 test('the workbook check binds actual decoded row, case, context and command, with no inferred register content', () => {

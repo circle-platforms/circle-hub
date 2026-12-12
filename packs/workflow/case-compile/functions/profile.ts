@@ -160,6 +160,11 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       if (role === 'host_shell' && !hosts.some((v) => v.object === raw.object && v.method === raw.method)) issue(pat, '主机 shell 参数没有匹配的主机方法');
       if (typeof role === 'string') parameters[name] = role;
     }
+    const managed = Object.entries(method?.authority?.parameters ?? {}).filter(([, parameter]) => parameter.role === 'execution_context');
+    const selectors = Object.keys(parameters).filter(name => parameters[name] === 'execution_context');
+    if ((managed.length || selectors.length) && (managed.length !== 1 || managed[0][0] !== 'context' || selectors.length !== 1 || selectors[0] !== 'context' || !Object.values(parameters).includes('device_cli'))) {
+      issue(`${at}/parameters`, '受管设备方法必须在合约和运行环境中以唯一的 context 参数声明 execution_context 角色');
+    }
     allowed.push({ object: String(raw.object), method: String(raw.method), parameters, ...(raw[FORMAT.method_review_field]===true?{reviewed:true}:{}), ...(omitted.names.length?{unsupplied:omitted.names}:{}) });
   }
   if(value.block_model!==undefined&&typeof value.block_model!=='boolean')issue('/block_model','block_model 必须是显式布尔声明');
