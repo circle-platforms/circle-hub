@@ -8,6 +8,7 @@ import { requireBearerToken } from '../functions/hub-retry.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
+import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
@@ -511,10 +512,14 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
   product ??= str(planRun.product);
   if (product === undefined) throw new NotReady('Hub 开出的运行没有写明产品线，这次编译不能继续；请带上 --product 写明产品后重试', SYSEXITS.EX_DATAERR);
-  const planItems = Array.isArray(planRun.items) ? planRun.items : [];
+  // start_run returns a summary without the groups. The plan run, including its batch boundaries, is frozen by the Hub.
+  const summary = Array.isArray(planRun.items) ? planRun.items : [];
+  const exported = summary.length !== 1 && !Array.isArray(planRun.groups) && readRun ? await readRun(String(planRun.run)) : null;
+  const frozen = exported && exported.run === planRun.run ? exported : planRun;
+  const planItems = Array.isArray(frozen.items) ? frozen.items : summary;
   const itemCount = planItems.length || (typeof planRun.item_count === 'number' ? planRun.item_count : 0);
-  const planGroup = Array.isArray(planRun.groups) && isRecord(planRun.groups[0]) ? planRun.groups[0] : null;
-  const batchSize = 64, totalBatches = Math.max(1, Math.ceil(itemCount / batchSize));
+  const planGroup = Array.isArray(frozen.groups) ? frozen.groups.filter(isRecord).find(group => group.kind === 'case-compile') : null;
+  const batchSize = DISPATCH.max_items, totalBatches = Math.max(1, Math.ceil(itemCount / batchSize));
   const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
     ? (planGroup.batches as CompileBatch[])
     : Array.from({ length: totalBatches }, (_, idx) => {
