@@ -482,6 +482,14 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
   assert.deepEqual(resBatch.clarification_batch, clarBatch);
   assert.equal(wBatch.merges.size, 3);
   assert.equal(word(wBatch.commands.find((c) => c.includes('assemble-delivery.ts'))!, '--runs').split(',').length, 3);
+  const merged = [...wBatch.merges.keys()];
+  const downloads = wBatch.commands.filter((c) => toolOf(c) === 'download-returns.ts');
+  assert.deepEqual(downloads.map((c) => word(c, '--run')), merged);
+  for (const [i, command] of downloads.entries()) {
+    const later = wBatch.commands.findIndex((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === String(i + 2));
+    if (i + 1 < merged.length) assert.ok(wBatch.commands.indexOf(command) < later, 'the next workbook waits for the previous device run');
+  }
+  assert.equal(readJson('compile-checkpoint.json').verified, 1, 'three batches make one device round');
 
   // 2) Explicit stop via args.stop keeps booking when remote job active, and auto-releases when remote job ended
   const { createServer } = await import('node:http');
