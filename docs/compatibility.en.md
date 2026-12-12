@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-13 (unreleased) `case-compile` 3.31.6 adds optional workflow arguments `width` and `retry_delay_seconds`. New pipelines use 1 to 20 concurrent cases, defaulting to 6. Resumed pipelines keep the stored limit. Passing the option explicitly also limits failure analysis. Recomposition, writing and auditing can wait 0 to 300 seconds before a fallback model retry. The default is 0.
+
 - 2026-12-13 (unreleased) `case-compile` 3.31.5 checks literal quotations first. A rejected string can carry an encoded line selection. The selected bytes must be verified and contain evidence of the indexed refusal or review marker for the same case. Otherwise the analyst must select again.
 
 - 2026-12-13 (unreleased) `case-compile` 3.31.4 can return verified files and line counts for the affected case after a quotation mismatch. The second analysis requests a file and a line range only with verified sources for that case and round. Older directories still accept literal passages. Rework tasks identify matching commands in the frozen recomposition.

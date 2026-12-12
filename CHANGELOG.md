@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Allow workflow callers to set case concurrency and wait before retrying incomplete agent calls with an alternate model.
+
 - Verify a line selection returned as text against the original file and recorded device refusal before asking an analyst to repeat the work.
 
 - Skip repeated release diagnostics for unrelated manifests after confirming a matching executor. Retry rejected quotations with verified file and line selections and trace rejected commands to the frozen recomposition.
