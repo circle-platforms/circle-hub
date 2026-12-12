@@ -233,6 +233,15 @@ test('args validation rejects malformed inputs and conflicting autoid/scope befo
     const world = await makeWorld({}), result = await world.run(startArgs(given));
     assert.equal(result.status, 'stopped'); assert.match(String(result.reason), CATEGORY_RE); assert.match(String(result.reason), pattern); assert.deepEqual(world.commands, []);
   }
+  const invalid = await makeWorld({});
+  for (const [name, values] of [['width', [0, 21, 1.5, '2', null]], ['retry_delay_seconds', [-1, 301, 1.5, '10', null]]] as const) {
+    for (const value of values) {
+      const result = await invalid.run(startArgs({ [name]: value }));
+      assert.equal(result.status, 'stopped');
+      assert.ok(String(result.reason).includes('args.' + name));
+    }
+  }
+  assert.deepEqual(invalid.commands, []);
   const minimal = { skill: SKILL, subject: 'agile:mindmap:900001' };
   const autoWorld = await makeWorld({}), autoDone = await autoWorld.run(minimal);
   assertMatchesWorkflowCommands(autoWorld.commands);
@@ -419,16 +428,64 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   assert.deepEqual(seen.filter(([label]) => label.startsWith('编写')).map(([,model, limit]) => [model, limit]), [[undefined,73000],['alternate-a',73000],['alternate-b',73000]]);
   assert.ok(seen.filter(([label]) => !label.startsWith('编写')).every(([,model]) => model === undefined));
   assert.equal(recovery.merges.size, 1);
+  assert.deepEqual(recovery.pauses, []);
 
   let dlCalls = 0;
   const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
 });
 
+test('an explicit retry waits once after saving active siblings, then only retries the outstanding assignments', async () => {
+  const attempts: Array<[string, string | undefined]> = [], atPause: string[][] = [];
+  const world = await makeWorld({
+    cases: 4,
+    ends(label, turn, options) {
+      attempts.push([label, options.model]);
+      return turn > 1 || (label !== '重组 00' && label !== '重组 01');
+    },
+    intercept(tool, words) {
+      if (tool === 'pipeline.ts' && words.includes('--pause')) atPause.push(readJson('pipeline.json').cases.map((row: { stage: string }) => row.stage));
+      return undefined;
+    },
+  });
+  const result = await world.run(startArgs({ width: 3, retry_models: ['alternate'], retry_delay_seconds: 17 }));
+  assert.equal(result.status, 'done');
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual([world.most(), world.pauses], [3, [17]]);
+  assert.deepEqual(atPause, [['recomposing', 'recomposing', 'writing', 'queued']]);
+  assert.deepEqual(attempts.filter(([, model]) => model).sort(), [['重组 00', 'alternate'], ['重组 01', 'alternate']]);
+  assert.equal(attempts.length, 10);
+  assert.equal(world.started.filter(label => label === '重组 02').length, 1);
+  for (const row of readJson('pipeline.json').cases) assert.deepEqual(row.attempts, { recompose: 1, write: 1 });
+});
+
+test('exhausting explicit retries leaves the writer pending and a restart keeps the saved width for failure analysis', async () => {
+  let available = false, active = 0, most = 0;
+  const world = await makeWorld({
+    cases: 4, ends: label => available || label !== '编写 00',
+    verdict: round => round === 1 ? 'fail' : 'pass',
+    async attributor() {
+      most = Math.max(most, ++active);
+      await Promise.resolve();
+      active--;
+      return { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
+    },
+  });
+  const stopped = await world.run(startArgs({ width: 2, retry_models: ['alternate'], retry_delay_seconds: 300 }));
+  assert.deepEqual([stopped.status, world.pauses, world.started.filter(label => label === '编写 00').length], ['stopped', [300], 2]);
+  const pending = readJson('pipeline.json').cases[0];
+  assert.deepEqual([pending.stage, pending.attempts], ['writing', { recompose: 1, write: 1 }]);
+  available = true;
+  assert.equal((await world.run(startArgs({ width: 1 }))).status, 'done');
+  assert.deepEqual([readJson('pipeline.json').width, world.most(), most], [2, 2, 2]);
+  assert.equal(shape(world.commands).filter(c => c === 'pipeline.ts init').length, 1);
+  assert.equal(world.started.filter(label => label.startsWith('失败分析 ')).length, 4);
+});
+
 test('a subagent this Circle does not have stops the flow at once and names the skill that brings it; it is not asked again like a subagent that ran and gave nothing', async () => {
   const said = (type: string) => `agentType ${type} is not a subagent this session has; /agents lists them`;
   // The loop that dispatches the recomposer, the writer and the auditor treats each the same way; the bench dispatches the first two.
-  const noWriter = await makeWorld({ refuses: (type) => (type === 'case-compile:compile-writer' ? said(type) : undefined) }), stopped = await noWriter.run(startArgs());
+  const noWriter = await makeWorld({ refuses: (type) => (type === 'case-compile:compile-writer' ? said(type) : undefined) }), stopped = await noWriter.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 30 }));
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
   assert.ok(String(stopped.reason).startsWith('不存在：这台 Circle 派不出子代理 case-compile:compile-writer（编写 00）：' + said('case-compile:compile-writer') + '。这个子代理由技能 case-compile 提供：'), String(stopped.reason));
   assert.match(String(stopped.reason), /Hub 上安装这个技能以后.*Circle 连上 Hub 会自己把它装到本机；装好后再启动 compile-flow/);
@@ -519,8 +576,9 @@ test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipe
         { ...good, evidence: { source: join('a'.repeat(12), 'cases', autoid, 'dut0.txt'), first_line: 1, last_line: 2 } };
     },
   });
-  assert.deepEqual([(await wRetry.run(startArgs())).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
+  assert.deepEqual([(await wRetry.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 30 }))).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
 
+  assert.deepEqual(wRetry.pauses, []);
   const replies = calls.map(c => JSON.parse(JSON.stringify(c.schema)).properties.evidence);
   assert.equal(replies[0].anyOf[1].type, 'string');
   assert.equal(replies[1].type, 'object');
