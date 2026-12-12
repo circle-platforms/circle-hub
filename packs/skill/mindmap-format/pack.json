@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "mindmap-format",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "kind": "skill",
   "title": "脑图格式",
   "description": "按原件结构读取 KityMinder，不承担工作角色判断",
@@ -128,8 +128,8 @@
     },
     {
       "path": "tools/read-mindmap.ts",
-      "sha256": "d979f81d12f93217cc26448cc7dffa5ed62032012ac5082fd6866830a50843b4",
-      "size": 13488
+      "sha256": "51b7de975cf7a588019ccb9e4ac631f5bd0432335c72737ed6585973754e42ff",
+      "size": 15042
     },
     {
       "path": "tools/workspace-scan.ts",

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-fidelity",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "kind": "skill",
   "title": "场景保真核对",
   "description": "对照原始用例与自动化实现生成场景保真简报、渲染题面并核对独立盲审判断，不依赖任何具体工作流",
@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "0e8f59ac6f642d9d88dfe388e937fcc5483d852fd993cbb54a618de49eb2d797",
-      "size": 36981
+      "sha256": "16b8c21223693defeae58096d4d66582fca34009d8e3fcd9f729b481bc5c0f62",
+      "size": 38637
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
@@ -33,8 +33,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/render.ts",
-      "sha256": "c623ab623152134cd175b1bd2cbf947bfee69156ce91ad9d443ac916843b22d2",
-      "size": 9436
+      "sha256": "1975d78d6ef248365c11adb9494bad2201e18a72e38c9743fbc3da0e01de9939",
+      "size": 9889
     },
     {
       "path": "functions/modules/fidelity-audit/vocabulary.ts",
