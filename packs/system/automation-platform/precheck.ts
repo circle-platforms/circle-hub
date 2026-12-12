@@ -323,7 +323,9 @@ function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonl
   const out: PrecheckFinding[] = [];
   if (!bed) return out;
   for (const dev of bed.inventory.devices) {
-    if (dev.health !== 'healthy') {
+    if (dev.health === 'unknown') {
+      out.push(unreadFinding('device_health', '没有设备健康状态读数', '核对设备健康状态后重跑预检查', dev.name));
+    } else if (dev.health !== 'healthy') {
       out.push({
         key: 'device_health',
         title_zh: titleForPrecheckKey('device_health'),
@@ -634,6 +636,10 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       );
     } else {
       for (const dev of targetDevices) {
+        if (!dev.installed_build?.trim()) {
+          findings.push(unreadFinding('bed_device_build', '没有登记已安装的构建版本', '核对已安装的构建版本后重跑预检查', dev.name));
+          continue;
+        }
         const expected = probe.target_build;
         const ok = dev.installed_build === expected;
         findings.push({
@@ -644,8 +650,8 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           severity: ok ? '正常' : '严重问题',
           remediation_kind: 'human_action',
           evidence: ok
-            ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新核对时写下的），这次预检查没有读设备`
-            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build ?? '未知'}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
+            ? `设备 ${dev.name} 登记的版本（${dev.installed_build}）与要测的版本一致；比的是登记里的值（上次登记或重新核对时写下的），这次预检查没有读设备`
+            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
           next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再上机`,
         });
       }
