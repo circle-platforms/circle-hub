@@ -591,6 +591,8 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const first = await verify(p, 0, false, () => { lose = true; });
     const frozen = await settled(first); lose = false;
     assert.equal(frozen.outcome, 'unknown'); assert.equal(frozen.frozen, true); assert.match(frozen.next_action!, /管理员/);
+    const runs = bed.hub.hub.runs, admin = bed.hub.admin.principal;
+    await runs.stopMaintenance();
     const budgetRefused=await dispatch().dispatch(bed.hub.admin.principal,first.run,executor);
     assert.equal(budgetRefused.outcome,'not_dispatched');
     const refusal=(await dispatch().journal.events(budgetRefused.job)).find(event=>event.body.detail.phase==='boundary_refused')!;
@@ -601,8 +603,26 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     await assert.rejects(dispatch().dispatch(bed.hub.admin.principal,whileFrozen.run,executor),/冻结|占用/);
     assert.equal(submissions,before+1);
     assert.deepEqual(latest.ids, [ids[0]], 'the next authored case has not been dispatched');
+    const observations = async (run: string) => (await bed.hub.records.store.findMany<ActionBody>({ kind: 'action', key: INDEX.actionRun, values: [run] }))
+      .filter(event => event.body.detail.reconciled_job === frozen.job).length;
+    const requests = async (run: string) => (await runs.listRequests!(admin, run, { waiting: true })).filter(request => request.job === frozen.job && request.kind === 'disposition');
+    await runs.maintain({ incremental: true });
+    const afterRead = (await dispatch().status(admin, frozen.job)).events;
+    await runs.maintain({ incremental: true });
+    await runs.maintain();
+    assert.deepEqual([await observations(first.run), await observations(p.run)], [1, 0], 'only the verification run queries the shared job');
+    assert.equal((await dispatch().status(admin, frozen.job)).events, afterRead, 'unchanged observations do not produce a new request every pass');
+    for (const run of [first.run, p.run]) {
+      assert.equal((await requests(run)).length, 1);
+      assert.ok((await readRunJobs(bed.hub.records, dispatch(), admin, run)).some(job => job.job === frozen.job && job.status.frozen));
+    }
     const recovered = await dispatch().dispose(bed.hub.admin.principal, frozen.job, { choice: 'reconcile', remote_id: latest.key });
     assert.equal(recovered.frozen, false); assert.equal(recovered.outcome, 'effective'); assert.equal(submissions, before + 1); await resultReport(recovered);
+    await runs.maintain();
+    for (const run of [first.run, p.run]) {
+      assert.equal((await requests(run)).length, 0);
+      assert.ok((await readRunJobs(bed.hub.records, dispatch(), admin, run)).some(job => job.job === recovered.job && job.status.outcome === 'effective'));
+    }
     await release(booked);
     const nextBooking = await booking(); assert.notEqual(nextBooking, booked);
     const second = await verify(await plan(nextBooking, 1), 1);
