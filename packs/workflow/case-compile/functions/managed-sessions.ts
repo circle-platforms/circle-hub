@@ -44,15 +44,15 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
     if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
     if (!step.cleanup) execution = true;
-    const context = step.keywords.context;
     const managed = call.parameters.context === 'execution_context';
     if (!required && !managed) continue;
     if (!required) return missing('受管会话缺原始用例的执行上下文声明或已核对的重组依据');
+    const context = managed ? step.keywords.context : undefined;
     const session = managed && managedSession(profile, step.object, step.method, context);
     if (session && sameContext(session, required)) continue;
     const allowed = (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
-    gaps.push({ document: 'profile', pointer: `/steps/${i}/keywords/context`, verdict: 'fail',
-      message: `执行上下文不符，收到 ${step.object}.${step.method} context=${shownValue(context)}，允许 ${listed(allowed)}` });
+    gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
+      message: `执行上下文不符，收到 ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}，允许 ${listed(allowed)}` });
   }
   if (required && !execution) return missing('计划没有在该执行上下文下执行的设备命令');
   return gaps;
