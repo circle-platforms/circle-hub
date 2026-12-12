@@ -16,7 +16,8 @@ export async function latestSubmittedResult(ctx:EngineContext,predecessor:Stored
     const store=ctx.deps.records.store;
     let cursor:string|null=null;
     do{
-      const page:Page<StoredRecord<ValidationResult>>=await store.find<ValidationResult>({kind:'validation_result',key:INDEX.resultRun,value:predecessor.body.run,limit:100,cursor,newestFirst:true});
+      // The head is normally the selected result. Avoid materializing a hundred full validations on every export.
+      const page:Page<StoredRecord<ValidationResult>>=await store.find<ValidationResult>({kind:'validation_result',key:INDEX.resultRun,value:predecessor.body.run,limit:cursor===null?1:100,cursor,newestFirst:true});
       for(const result of page.items){
         if(result.body.acceptance!=='accepted'||result.body.system_input!==undefined||result.body.submission===predecessor.digest||isAbandonedResult(result.body))continue;
         if(await submissionByDigest(store,predecessor.body.run,result.body.submission))return result;

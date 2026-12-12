@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { isRecord, failCall } from './text.ts';
 import { RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, downloadRetryControl, type RetryControl } from './hub-retry.ts';
+import { fetchExportBytes } from './export-bytes.ts';
 import { assertEmptySourceOutput, sourceMaterialNames, type SourceMaterial } from './source-materials.ts';
 
 const SLOTS = ['contract', 'profile', 'inventory'] as const;
 export interface RunInputs { run: Record<string, unknown>; result: Record<string, unknown>; submission: Record<string, unknown>; originals: Record<typeof SLOTS[number], Uint8Array>; run_reference?: string; accepted_result_reference?: string | null; materials?: SourceMaterial[] }
 export async function fetchRunInputs(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<RunInputs> {
-  const raw = await getRetrying(`${origin}/run-export/${run}`, bearer, retry);
+  const raw = await fetchExportBytes(origin, bearer, run, retry);
   let exported: unknown;
   try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { failCall('invalid_parameters', 'Hub 返回的原始用例和自动化用例无法读取', '重新获取完整 UTF-8 JSON 导出并核对协议后重试'); }
   if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || !isRecord(exported.result) || !isRecord(exported.submission)) failCall('invalid_parameters', 'Hub 返回的原始用例和自动化用例不完整', '重新获取完整 run-export@1 导出并核对所需字段后重试');

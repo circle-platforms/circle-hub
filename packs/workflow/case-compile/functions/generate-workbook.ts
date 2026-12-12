@@ -16,6 +16,7 @@ import { generateWorkbookSet, GENERATOR, type GenerationInput } from './generate
 import { CONFLICT_FIX, conflictText, movedText, volumeOrder, volumeProblems, type MovedCase } from './channels.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { readSubmittedFileBytes, parseSubmittedJson } from './hub-retry.ts';
+import { readExportMember } from './export-bytes.ts';
 import { resolveRun } from '../tools/workspace-path.ts';
 function record(value: unknown, message: string): Record<string, unknown> { if (!isRecord(value)) throw new CallFailure('invalid_parameters', message, "请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿"); return value; }
 /** What the check says when the tool that made the workbook of a compile is not the one that checked its plans: a compile is bound to the version it was checked with, and only a new compile is checked with the installed one. */
@@ -112,6 +113,7 @@ export async function generateWorkbookFile(input: {
   profilePath?: string;
   inventoryPath?: string;
   casesFilter?: readonly string[];
+  downloaded?: Record<string, string>;
 }): Promise<GeneratedWorkbookResult> {
   const run = resolveRun(input.runDir);
   const runPath = run.file.lexical, directory = run.directory.lexical;
@@ -119,7 +121,8 @@ export async function generateWorkbookFile(input: {
   const overrides = { contract: input.contractPath, profile: input.profilePath, inventory: input.inventoryPath };
   if (hasManifest && (['contract', 'profile', 'inventory'] as const).some(slot => overrides[slot] !== undefined)) throw new CallFailure('invalid_parameters', '本次下载已有来源清单，不能另指三份来源文件', '去掉覆盖来源参数，按 sources.json 的已核验指针读取本次来源');
   const sourceBytes = (slot: 'contract' | 'profile' | 'inventory') => { const path = overrides[slot]; return !hasManifest && path !== undefined ? readSubmittedFileBytes(path, slot) : readSourceBytes(directory, slot); };
-  const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readSubmittedFileBytes(runPath, 'run'), readSubmittedFileBytes(input.resultPath, 'result'), readSubmittedFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
+  const member = (path: string, flag: string) => readExportMember(path, flag, input.downloaded?.[flag + '.json']);
+  const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([member(runPath, 'run'), member(input.resultPath, 'result'), member(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
   const allRecipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新核对后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新核对后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新核对后生成工作簿'), contract, profile, inventory });
   const allowed = input.casesFilter?.length ? new Set(input.casesFilter) : null;
   const recipes = allowed ? allRecipes.filter((r) => allowed.has(String(r.fields.autoid))) : allRecipes;
