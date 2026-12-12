@@ -1,41 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { entry, profileDocument } from '../testing/runtime.ts';
-import { signTypedRuntime } from '../testing/typed-fixtures.ts';
-import { generationFixture } from '../testing/workbook.ts';
 import { coreModel, digest, workbookCheckInput } from '../testing/workbook-model.ts';
-import { AUTOID, bedsOf, CONTRACT_DOC, contractOf, goodData, MANIFEST_DOC, MINDMAP_MODEL, subjectOf } from './test-support.ts';
+import { AUTOID, bedsOf, contractOf, goodData, MANIFEST_DOC, MINDMAP_MODEL } from './test-support.ts';
 import { parseProfile } from './profile.ts';
 import { executionContextProof, managedSession, requiredContext, verifiedContext } from './managed-sessions.ts';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
-import { generateWorkbook, generateWorkbookSet, type GenerationInput } from './generate.ts';
+import { generateWorkbook, generateWorkbookSet } from './generate.ts';
 import { projectItems } from './project.ts';
 import { planSubject } from './subject.ts';
 import check, { readWorkbook } from './workbook.ts';
 
-const required = { segment: 'area-a', identity: 'observer' };
-const session = { ...required, id: 'seat-a', object: 'widget-seat', method: 'managed' };
-const other = { ...session, id: 'seat-b', segment: 'area-b' };
-
-function documents(keyword = 'context') {
-  const doc = structuredClone(CONTRACT_DOC);
-  const source = 'src:' + 'd'.repeat(64) + '/json@1/p';
-  doc.types.context = { declaration: { name: 'context', catalog_type: 'enum', declaration: source + '/types/context', grammar: 'runtime-contract@2' }, values: [session.id, other.id] };
-  doc.roles.execution_context = { source: source + '/roles/execution_context' };
-  doc.effects.effect_0.roles.push('execution_context');
-  doc.entries.push({
-    ...entry(session.object, session.method, [
-      { name: 'line', kind: 'positional_only', required: true, default: null },
-      { name: keyword, kind: 'keyword_only', required: true, default: null },
-    ]),
-    typed_authority: { source: source + '/methods/managed', parameters: { line: { type: 'text', role: 'device_cli' }, [keyword]: { type: 'context', role: 'execution_context' } }, effects: ['effect_0'] },
-  });
-  const contractDoc = signTypedRuntime(doc);
-  const base = profileDocument(contractDoc);
-  const method = { object: session.object, method: session.method, parameters: { line: 'device_cli', [keyword]: 'execution_context' } };
-  const profileDoc = { ...base, allowed: [...base.allowed, method], execution_contexts: [session, other] };
-  return { contractDoc, profileDoc };
-}
+import { required, session, other, documents, fixture } from '../testing/managed.ts';
 
 test('the seat exposes only registered contexts from its enabled method and declared enum', () => {
   const { contractDoc, profileDoc } = documents();
@@ -57,20 +32,6 @@ test('a managed selector with an alias cannot bypass the profile by omitting the
   const { contractDoc, profileDoc } = documents('unbound');
   assert.equal(parseProfile({ ...profileDoc, execution_contexts: undefined }, contractOf(contractDoc), bedsOf()).ok, false);
 });
-
-function fixture() {
-  const docs = documents(), contract = contractOf(docs.contractDoc);
-  const profile = parseProfile(docs.profileDoc, contract, bedsOf());
-  assert.ok(profile.ok, JSON.stringify(profile));
-  const slots = goodData();
-  slots.steps[0].method = session.method;
-  slots.steps[0].keywords.context = session.id;
-  const input = subjectOf(slots, docs);
-  input.subject.execution_context = required;
-  const base = generationFixture();
-  const recipe: GenerationInput = { ...base, contract, profile: profile.profile, slots, fields: { ...base.fields, execution_context: required } };
-  return { recipe, input, docs };
-}
 
 test('a declared ancestor context is frozen for the case and is not selected from a plan', () => {
   const { contractDoc, profileDoc } = documents();
