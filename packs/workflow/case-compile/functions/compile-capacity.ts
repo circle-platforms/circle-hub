@@ -1,11 +1,13 @@
 import { join } from 'node:path';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
+import PROFILE from '../tables/runtime-profile-format.json' with { type: 'json' };
 import WORKFLOW from '../workflow.json' with { type: 'json' };
 import { downloadedTree } from '../tools/check-plan.ts';
 import { planItems } from '../tools/submit-plans.ts';
 import { bindArguments } from './binding.ts';
-import { readTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { readTemplate, type TemplateBook } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { parseSubmittedJson, readSubmittedFileBytes } from './hub-retry.ts';
 import { readLateFile } from './late.ts';
 import { expandValue } from './length-literals.ts';
@@ -53,7 +55,7 @@ function groups(cases: readonly string[], together: Limits['together']): string[
 }
 
 type Size = { rows: number; wait: number };
-type Budget = Size & { sizes: ReadonlyMap<string, Size> };
+type Budget = Size & { sizes: ReadonlyMap<string, Size>; tentative?: boolean };
 
 function partition(cases: string[], limits: Limits, budget?: Budget): string[][] {
   const max = capacity(limits.maxItems), parts: string[][] = [];
@@ -67,7 +69,7 @@ function partition(cases: string[], limits: Limits, budget?: Budget): string[][]
         needed += size.rows;
         seconds += size.wait;
       }
-      if (needed > budget.rows) invalid(`用例 ${group[0]} 所在组的行数`, needed, `模板扣除准备和首尾行后最多容纳 ${budget.rows} 行`);
+      if (!budget.tentative && needed > budget.rows) invalid(`用例 ${group[0]} 所在组的行数`, needed, `模板扣除准备和首尾行后最多容纳 ${budget.rows} 行`);
       if (seconds > budget.wait) invalid(`用例 ${group[0]} 所在组的等待秒数`, seconds, `每批声明的等待最多 ${budget.wait} 秒`);
     }
     if (!parts.length || parts.at(-1)!.length + group.length > max || (budget && (rows + needed > budget.rows || wait + seconds > budget.wait))) {
@@ -124,6 +126,40 @@ export function compileScopes(input: Limits & { report: unknown; words: string; 
 type PlanLimits = Limits & { maxWaitSeconds?: number };
 type Ready = { autoid: string; slots: PlanSlots };
 
+function caseRows(book: TemplateBook, preparation: number): number {
+  const template = readTemplate(book);
+  return Math.min(FORMAT.max_rows, template.lastRow - template.headerRow) - 2 - preparation;
+}
+
+// The profile first becomes readable with the first plan run. Keep that run's exact scope. For later cases
+// reserve an action and its cleanup, a wait, observation and assertion per expectation, and a separator.
+// This is only a scheduling budget. Even an oversized group gets a turn so its actual plan can be measured.
+export function pendingScopes(original: string[][], report: unknown, digest: string, bytes: Uint8Array, together?: Limits['together']): string[][] {
+  if (original.length < 2 || !isRecord(report) || !Array.isArray(report.cases) || sha256(bytes) !== digest) return original;
+  let rows: number;
+  try {
+    const profile = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (profile?.schema !== PROFILE.profile_schema || (profile.preparation !== undefined && !Array.isArray(profile.preparation))) return original;
+    rows = caseRows(profile.workbook, profile.preparation?.length ?? 0);
+  } catch { return original; }
+  if (rows <= 0) return original;
+  const sizes = new Map<string, Size>();
+  for (const item of report.cases) {
+    if (!isRecord(item) || typeof item.autoid !== 'string' || !Array.isArray(item.atoms)) continue;
+    let actions = 0, expectations = 0;
+    for (const atom of item.atoms) {
+      if (!isRecord(atom)) return original;
+      if (atom.kind === 'action') actions++;
+      if (atom.kind === 'expectation') expectations++;
+    }
+    sizes.set(item.autoid, { rows: 2 * Math.max(1, actions) + 3 * Math.max(1, expectations) + 1, wait: 0 });
+  }
+  const pending = original.slice(1).flat();
+  if (pending.some(id => !sizes.has(id))) return original;
+  const maxItems = original.reduce((max, group) => Math.max(max, group.length), 0);
+  return [original[0], ...partition(pending, { maxItems, together }, { rows, sizes, wait: Infinity, tentative: true })];
+}
+
 // Only explicit waits count against this budget. These are not a prediction of device or model time.
 function waitSeconds(slots: PlanSlots, contract: RuntimeContract, profile: RuntimeProfile): number {
   let seconds = 0;
@@ -146,8 +182,7 @@ function waitSeconds(slots: PlanSlots, contract: RuntimeContract, profile: Runti
 export function workbookScopes(input: PlanLimits & { ready: Ready[]; contract: RuntimeContract; profile: RuntimeProfile }): string[][] {
   const { contract, profile, ready, maxWaitSeconds } = input;
   if (maxWaitSeconds !== undefined && (!Number.isSafeInteger(maxWaitSeconds) || maxWaitSeconds < 0)) invalid('maxWaitSeconds', maxWaitSeconds, '每批等待秒数应为非负整数');
-  const template = readTemplate(profile.workbook);
-  const rows = Math.min(FORMAT.max_rows, template.lastRow - template.headerRow) - 2 - (profile.preparation?.length ?? 0);
+  const rows = caseRows(profile.workbook, profile.preparation?.length ?? 0);
   const sizes = new Map<string, Size>();
   for (const { autoid, slots } of ready) {
     if (sizes.has(autoid)) invalid('autoid', autoid, '每条就绪计划应有唯一的原始用例编号');
