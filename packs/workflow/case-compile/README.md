@@ -4,7 +4,11 @@
 
 ## 流程与判断方式
 
-分批编译以 Hub 冻结的 `groups[].batches` 为准。各批沿用同一份已受理的编写计划，逐批生成、上机和读回。恢复时按本轮的计划、合并运行和回传目录核对覆盖范围。已发出的作业保留其结果，未派发不计入上机轮次。每份通过的原件保留各自的摘要和作业绑定，最后一份为 `case.xlsx`，其余为 `case-<批号>.xlsx`。多份原件见 `delivery.json` 的 `pass_volumes`。
+新启动的整份或按范围编译由工作流请 `open-compile.ts --schedule` 先读脑图原件。它按原文顺序把选中的唯一编号分成独立的范围，每份默认最多 12 条（集成时的试跑值），可用工作流参数 `max_items` 调整，受派发策略和范围契约上限约束。显式单条、沿用重组、旧目录续跑保持原路径。每份分别开重组和脚本编写运行。收拢计划时用冻结模板核对行数，尚未提交的初次计划超出容量时重新分小份。首次编译使用原工作目录，后续范围的下载和返工文件在 `compile-scopes/<序号>/` 下。各份保留同一个 `scope.md` 和测试环境预订，最后一份按已有规则处理预订。
+
+每份先交付到自己的 `delivery-N/`，再开始下一份。`compile-scopes/index.json` 记录原件、各范围的编号、编写和重组运行、交付目录与 `delivery.json` 的 SHA-256。没有交付字段的范围尚未完成，整份未写成的范围记为未上机。汇总按各份实际核验过的工作簿和逐条结果统计，保留各份原件。再次启动核对输入，沿用已交付的范围，从当前范围的检查点继续。
+
+同一份计划内分批上机以 Hub 冻结的 `groups[].batches` 为准。各批沿用同一份已受理的编写计划，逐批生成、上机和读回。恢复时按本轮的计划、合并运行和回传目录核对覆盖范围。已发出的作业保留其结果，未派发不计入上机轮次。每份通过的原件保留各自的摘要和作业绑定，最后一份为 `case.xlsx`，其余为 `case-<批号>.xlsx`。多份原件见 `delivery.json` 的 `pass_volumes`。
 
 失败分析提出作者要求与手册冲突时，返工前按同一条用例复核冻结的原句、手册引用和最近作业的设备证据。证据齐全的冲突留待裁定，不能计为通过。无法核对的仍按原返工规则处理。
 
@@ -49,7 +53,7 @@
 | --- | --- |
 | `open-compile.ts` | 就绪判定，开重组与脚本编写运行（含 `--autoid`） |
 | `download-run.ts` | 下载一次运行，按 `format` 复用或清理 `history/` |
-| `pipeline.ts` | 流水线控制：`init`、`resume`、`next`、`collect`、`retry`、`rework`、`reopen`、`position`、`note`、`checkpoint`、`stop` |
+| `pipeline.ts` | 流水线控制：`init`、`resume`、`next`、`collect`、`retry`、`rework`、`reopen`、`position`、`note`、`checkpoint`、`finish-scope`、`stop` |
 | `task-brief.ts` | 生成四类子代理任务文件，输出派发提示 |
 | `contract-lookup.ts` | 查对象/方法（`--method`/`--methods`）与块种类（`--block`）；命令查询已归并 `command-tools` `cmd-lookup.ts` |
 | `check-plan.ts` | 用冻结运行离线检查计划结构、命名长度 `advice` 与边界 |

@@ -160,6 +160,13 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await mkdir(join(dirs.note, 'returns-1', 'j', 'cases', autoid(0)), { recursive: true });
   await writeFile(join(dirs.note, 'returns-1', 'j', 'cases', autoid(0), 'log.txt'), '步骤 1\n% Unknown command: widget init\n');
   await writeFile(join(dirs.note, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: autoid(0), verdict: 'fail', log: join('j', 'cases', autoid(0), 'log.txt'), sessions: {} }] }] }));
+  const finishing = join(base, 'finish-scope');
+  await mkdir(finishing);
+  const first = { schema: 'open-compile@1', subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, plan_run: RUN_ID_2,
+    selection: { source: 'src:' + 'b'.repeat(64), request: 'a'.repeat(64), words: '整份合成脑图', cases: [autoid(0), autoid(1)], groups: [[autoid(0)], [autoid(1)]], excluded: [] },
+    scope: { words: '整份合成脑图', cases: [autoid(0)] } };
+  await writeFile(join(finishing, 'open-compile.json'), JSON.stringify(first));
+  await writeFile(join(finishing, 'pipeline.json'), JSON.stringify({ ...JSON.parse(state([row(0, 'excluded', { recompose: 1, write: 3 }, { excluded: STOPPED })])), open: 'open-compile.json' }));
   await mkdir(dirs.checkpoint, { recursive: true });
   await mkdir(dirs.stop, { recursive: true });
   await mkdir(dirs.aside, { recursive: true });
@@ -178,6 +185,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条' }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
+    { argv: ['finish-scope', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: finishing, subcommand: 'finish-scope', stdinValues: [], complete: { status: 0, stdout: line({ complete: false }), stderr: '' } },
     { argv: ['position', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.resume, subcommand: 'position', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['collect', '--state', 'pipeline.json', '--out', 'plans'], cwd: dirs.collect, subcommand: 'collect', stdinValues: [], complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' } },
     { argv: ['retry', '--state', 'pipeline.json', '--case', '00', '--note', '合成决定：按手册改写'], cwd: dirs.retry, subcommand: 'retry', stdinValues: [], complete: { status: 0, stderr: '' } },
