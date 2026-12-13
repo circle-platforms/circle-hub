@@ -414,6 +414,20 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
 });
 
+test('a subagent that did not run while others are running does not hold the loop: the others are handled without a wait and it is sent again when one of them has ended', async () => {
+  const w = await makeWorld({ cases: 3, ends: (label, start) => !(label === '编写 01' && start === 1) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual(w.pauses, [], 'no wait: the other subagents were running');
+  assert.equal(w.started.filter((label) => label === '编写 01').length, 2, 'the one that did not run is sent again');
+  assert.ok(!w.labels.some((label) => label.includes('没有跑成')), 'the loop did not stand still for it');
+  const first = w.started.indexOf('编写 01'), again = w.started.indexOf('编写 01', first + 1), handled = w.labels.findIndex((label, at) => /^处理 /.test(label) && at > w.labels.indexOf('处理 重组 01 的结果'));
+  assert.ok(again > first && handled >= 0, 'another subagent ended and was handled before it was sent again');
+
+  // alone, it is waited for as before: nothing else can tell that the service answers
+  const alone = await makeWorld({ cases: 1, ends: (label, start) => !(label === '编写 00' && start === 1) });
+  assert.deepEqual([(await alone.run(startArgs())).status, alone.pauses, alone.started.filter((label) => label === '编写 00').length], ['done', [60], 2]);
+});
+
 test('a subagent this Circle does not have stops the flow at once and names the skill that brings it; it is not asked again like a subagent that ran and gave nothing', async () => {
   const said = (type: string) => `agentType ${type} is not a subagent this session has; /agents lists them`;
   // The loop that dispatches the recomposer, the writer and the auditor treats each the same way; the bench dispatches the first two.

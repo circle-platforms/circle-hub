@@ -84,3 +84,56 @@ export function slotsOutline(slots: unknown): string {
   }
   return out.join('\n').replace(/\n+$/, '') + '\n';
 }
+
+/**
+ * The field list of plan-ir@1 for the writer: the schema with the notes of tables/plan-ir-notes.json as descriptions. A shared
+ * definition that has a title there is written once, in a section of its own, and named where it is used; any other is set in
+ * at its use. A note that names no field, and a top-level field without a note, are refused: a field the writer may fill is
+ * never listed without what the lowering does with it.
+ */
+export function planIrOutline(schema: unknown, table: unknown): string {
+  if (!isRecord(schema) || !isRecord(schema.properties) || !isRecord(table) || !isRecord(table.notes)) throw new Error('planIrOutline takes the plan-ir schema and the notes table');
+  const root = structuredClone(schema) as Record<string, unknown>, defs = isRecord(root.$defs) ? root.$defs : {}, titles = isRecord(table.titles) ? table.titles : {};
+  const child = (node: unknown, segment: string): unknown[] => {
+    if (!isRecord(node)) return [];
+    if (segment === '*') return isRecord(node.additionalProperties) ? [node.additionalProperties] : [];
+    const direct = isRecord(node.properties) && isRecord(node.properties[segment]) ? [node.properties[segment]] : [];
+    return direct.length ? direct : (alternatives(node) ?? []).flatMap((option) => child(option, segment));
+  };
+  const resolve = (path: string): Record<string, unknown>[] => {
+    let at: unknown[] = [root];
+    const segments = path.split('.');
+    if (segments[0] === '$defs') { at = isRecord(defs[segments[1] ?? '']) ? [defs[segments[1]!]] : []; segments.splice(0, 2); }
+    for (const segment of segments) {
+      const list = segment.endsWith('[]'), name = list ? segment.slice(0, -2) : segment;
+      at = at.flatMap((node) => child(node, name)).flatMap((node) => (list ? (isRecord(node) && isRecord(node.items) ? [node.items] : []) : [node]));
+    }
+    return at.filter(isRecord);
+  };
+  for (const [path, text] of Object.entries(table.notes)) {
+    const nodes = resolve(path);
+    if (!nodes.length || typeof text !== 'string' || !text.trim()) throw new Error(`plan-ir 的字段说明 ${path} 对不上 schema 里的字段，或没有文字`);
+    for (const node of nodes) node.description = text;
+  }
+  const bare = Object.entries(root.properties as Record<string, unknown>).filter(([, node]) => !(isRecord(node) && typeof node.description === 'string')).map(([name]) => name);
+  if (bare.length) throw new Error(`plan-ir 的顶层字段 ${bare.join('、')} 没有说明：在 tables/plan-ir-notes.json 里补上`);
+  for (const name of Object.keys(titles)) if (!isRecord(defs[name]) || typeof titles[name] !== 'string') throw new Error(`plan-ir 的字段说明给了没有的定义 ${name} 一个标题`);
+  const shown = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(shown);
+    if (!isRecord(node)) return node;
+    const target = typeof node.$ref === 'string' ? /^#\/\$defs\/([^/]+)$/.exec(node.$ref)?.[1] : undefined;
+    if (target !== undefined) {
+      if (!isRecord(defs[target])) throw new Error(`plan-ir schema 引用了没有的定义 ${target}`);
+      // A definition with a title is named here and written once below; the note of this use, when it has one, stays with the field.
+      if (typeof titles[target] === 'string') return { type: `${titles[target]}（写法见文末）`, ...(typeof node.description === 'string' ? { description: node.description } : {}) };
+      return { ...(shown(defs[target]) as Record<string, unknown>), ...(typeof node.description === 'string' ? { description: node.description } : {}) };
+    }
+    const out = Object.fromEntries(Object.entries(node).filter(([key]) => key !== '$defs').map(([key, value]) => [key, shown(value)]));
+    // An object of freely named entries is listed as one entry under a placeholder name, so that the fields of an entry are listed too.
+    if (out.type === 'object' && !isRecord(out.properties) && isRecord(out.additionalProperties) && isRecord(out.additionalProperties.properties)) return { ...out, properties: { '<名字>': out.additionalProperties }, additionalProperties: false };
+    return out;
+  };
+  const out = ['# plan-ir@1 字段一览（脚本编写写的计划文件；由 plan-ir.schema.json 和 tables/plan-ir-notes.json 生成；带 * 的是必填；“—”后面是这个字段的说明）', '', ...schemaOutline(shown({ type: 'object', properties: root.properties, required: root.required, additionalProperties: root.additionalProperties }), 'plan-ir')];
+  for (const [name, title] of Object.entries(titles)) out.push('', `## ${String(title)}`, ...schemaOutline(shown(defs[name]), name));
+  return out.join('\n').replace(/\n+$/, '') + '\n';
+}
