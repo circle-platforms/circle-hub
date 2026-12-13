@@ -144,7 +144,6 @@ export function projectItems(input: unknown): unknown {
   if (selected.length === 0) return whole ? refusal('autoid_not_found', `整份文档里按规则取不到带文字 autoid 的自动化用例（${read.unnumbered_autoids.length} 个用例没有 autoid）`, '核对用例文档和 case_rule：自动化用例要有文字 autoid 且没有声明不自动化') : refusal('autoid_not_found', '指定 autoid 在按规则抽取的用例里找不到', '核对用例文档和 case_rule，取得该用例原始 autoid 文字后重新开始运行');
   if (new Set(selected.map((value) => value.autoid)).size !== selected.length) return refusal('autoid_ambiguous', whole ? '整份文档里有重复的 autoid，工作簿和派发结果无法一一对应用例' : '指定 autoid 在用例文档里重复，无法确定一个用例', '作者修正重复编号并重新上传文档，再开始新运行');
   if (parameters.batch !== undefined) {
-    if (!workbook) return refusal('invalid_parameter', 'parameters.batch 只用于绑定 workbook 的分批核验运行', '只在生成或合并分批工作簿时传 parameters.batch', [], '/parameters/batch');
     if (typeof parameters.batch !== 'number' || !Number.isInteger(parameters.batch) || parameters.batch < 1 || parameters.batch > 64) {
       return refusal('invalid_parameter', 'parameters.batch 必须是从 1 开始的整数批号', '传 1..64 的整数批号', [], '/parameters/batch');
     }
@@ -286,7 +285,7 @@ export function projectItems(input: unknown): unknown {
       const data = (catalogs[0] as any).statement.data;
       planSet.push({ item: item.id, fields: { autoid: item.fields.autoid, title: item.fields.title, path: item.fields.path, priority: item.fields.priority, steps: item.fields.steps.map((step: { text: string }) => ({ text: step.text })), source_atoms: item.fields.source_atoms, expected_nodes: item.fields.expected_nodes }, plan: (plans[0] as any).statement.data, command_catalog: data.command_catalog ?? null, ...(item.fields.command_identities !== undefined ? { command_identities: item.fields.command_identities } : {}) });
     }
-    if (frozenScope && (accepted.partitions.accepted as unknown[]).length !== (requestedBatch === null ? items.length : fullSelectedCount)) {
+    if (frozenScope && (accepted.partitions.accepted as unknown[]).length !== items.length) {
       return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所核对的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
     }
   }

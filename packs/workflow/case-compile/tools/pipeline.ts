@@ -27,7 +27,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, roundDirectories } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
 import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -775,7 +775,8 @@ export async function retry(state: PipelineState, which: string, decision: strin
 
 export interface Reworked extends Step { round: number; carried: string[]; reworked: string[]; gave_up: Array<{ label: string; reason: string }> }
 
-async function deviceRows(returnsDir: string): Promise<Map<string, Record<string, unknown>>> {
+/** The rows of the device round a returns directory belongs to, by case: those of the directory given and of the other batches of the same round beside it. */
+async function deviceRows(returnsDir: string): Promise<NonNullable<Awaited<ReturnType<typeof rowsOfRound>>>> {
   let index: unknown;
   try { index = JSON.parse(await readFile(join(returnsDir, 'index.json'), 'utf8')); } catch { throw new CallFailure('not_found', `--returns ${returnsDir} 里没有 index.json；写 download-returns.ts 存回传的那个目录`, '传入有效回传目录后重试'); }
   const jobs = isRecord(index) && Array.isArray(index.jobs) ? index.jobs.filter(isRecord) : [];
@@ -785,7 +786,7 @@ async function deviceRows(returnsDir: string): Promise<Map<string, Record<string
     const why = last && Array.isArray(last.missing_facts) ? last.missing_facts.filter(isRecord).map((f) => String(f.fact ?? '')).filter(Boolean).join('；') : '';
     throw new CallFailure('invalid_parameters', `${returnsDir} 里没有一轮上机的结果：这次上机没有发到设备${why ? `（${why.slice(0, 400)}）` : ''}，不算一轮上机，也不返工`, '按 missing_facts 处理后再重交或重开');
   }
-  return new Map((ran.rows as unknown[]).filter(isRecord).map((row) => [String(row.item), row]));
+  return (await rowsOfRound(returnsDir))!;
 }
 
 type Carried = Map<string, { autoid?: string; file?: string; sha256?: string }>;
@@ -935,7 +936,8 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮上机回来之后做`, '等待所有条目完成后重试');
   if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份上机验证正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel 两次上机验证都没有整份正确，上机验证到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
   checkOpen(state, open);
-  const rows = await deviceRows(returnsDir);
+  const ran = await deviceRows(returnsDir);
+  const rows = new Map([...ran].map(([autoid, found]) => [autoid, found.row]));
   const blamed = culprits(rows.values());
   const failed: CaseState[] = [];
   for (const c of inPlay) {
@@ -945,9 +947,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
   }
-  const returnsIndex = await readJson(join(returnsDir, 'index.json')).catch(() => null);
-  if (returnsIndex) {
+  {
     for (const c of failed) {
+      const returnsIndex = ran.get(c.autoid)!.index;
       const pReady = join('cases', c.k, 'ready', `${c.plan.index}.json`), pPlan = join('cases', c.k, 'plan', `${c.plan.index}.json`);
       const rawPlan = await readJson(existsSync(pReady) ? pReady : pPlan).catch(() => null);
       const lowered = rawPlan && isPlanIr(rawPlan) ? await resolvePlanWithRunDir(rawPlan, state.plan_dir).catch(() => null) : null;
@@ -999,7 +1001,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
     const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
     const cause = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? (kept.cases[c.autoid] as Record<string, unknown>).attribution : undefined;
-    (c.prior ??= []).push({ plans: priorPlans, returns: returnsDir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
+    (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const facts = noticed.get(c) ?? [];
     c.carry = `上机第 ${c.device_rounds} 轮没有通过（判定 ${String(rows.get(c.autoid)!.verdict)}）；这一轮跑的计划、设备回传和失败分析见任务文件${facts.length ? `。这份计划自检时看到的事实：${facts.join('；')}` : ''}`.slice(0, NOTE_CHARS);

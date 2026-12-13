@@ -8,13 +8,13 @@ import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.t
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
-import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { DELIVERY_PREFIX, latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
+import { CONFLICT_FIX, conflictText, volumeOrder, volumeProblems, type MovedCase } from '../functions/channels.ts';
+import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { DELIVERY_PREFIX, NOTES_DIRECTORY, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
-import { fetchRunInputs, type RunInputs } from '../functions/fetch-run.ts';
+import { fetchRunInputs, getRunExport, type RunInputs } from '../functions/fetch-run.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { GENERATOR_MISMATCH, passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
@@ -76,7 +76,9 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const left = isRecord(record) && Array.isArray(record.exclude) ? record.exclude.filter((value): value is string => typeof value === 'string') : [];
   const index = input.returns === undefined ? null : await readJsonOrNull(join(input.returns, 'index.json'));
   if (input.returns !== undefined) checkReturnsFormat(index, join(input.returns, 'index.json'));
-  const rows = input.returns === undefined ? null : ranRows(index);
+  // The directory given is the one of the round's first batch: the rows of the round are those of every batch beside it.
+  const ran = input.returns === undefined ? null : await rowsOfRound(input.returns);
+  const rows = ran === null ? null : [...ran.values()].map((found) => found.row);
   const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
   const members = state.cases.filter((c) => c.stage === 'ready');
   const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');
@@ -98,9 +100,9 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。', remedy: '由使用者决定什么时候补编。' } }); continue; }
     let texts: string[] = [];
     for (const round of rounds) {
-      const returned = await latestReturns(round);
-      if (!returned) continue;
-      texts = await deviceOutputs(returned.dir, autoid);
+      const ran = roundRows(await roundReturns(round)).get(autoid);
+      if (!ran) continue;
+      texts = await deviceOutputs(ran.dir, autoid);
       if (texts.length) break;
     }
     if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: neverRanNote(c) }); continue; }
@@ -545,10 +547,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const found = unexecutedAfter(tail, reference ? await textOf(d.run, reference) : null, (item) => originals[item]?.title);
       if (found.size) dispatches[k] = { ...d, rows: d.rows.map((row) => found.has(row.item) ? { ...row, verdict: 'none', not_executed: found.get(row.item)! } : row) };
     }
-    const combineDisjointPasses = dispatches.length > 1 && (
-      planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && typeof m.run.parameters.autoid === 'string')) ||
-      (new Set(dispatches.map((d) => d.plan_run)).size === 1 && dispatches.every((d, idx) => idx === 0 || !d.items.some((id) => dispatches[idx - 1]!.items.includes(id))))
-    );
+    // The volumes ran apart when a plan run of this compile is a batch of it, compiles one case by its number, or belongs to another lineage of the same mind map.
+    const combineDisjointPasses = dispatches.length > 1 && planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && (typeof m.run.parameters.autoid === 'string' || typeof m.run.parameters.batch === 'number')));
     const assembly = assemble(inScope, dispatches, { combineDisjointPasses });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
@@ -606,6 +606,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
           if (match.length !== 1) failCall('invalid_parameters', `原始用例 ${autoid} 缺少唯一可交付的自动化用例内容`, '请核对脚本编写与上机验证绑定后重试');
           return match;
         });
+        // The workbooks ran apart; put together they are one workbook, and commands the product documents forbid in one workbook are forbidden in it as in any other.
+        const forbidden = volumeProblems(passRecipes);
+        if (forbidden.length) failCall('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, '请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿');
         const bytes = generateWorkbookSet(passRecipes, { merged: true });
         passLast = volumeOrder(passRecipes).moved;
         outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: sha256(bytes) };
@@ -671,7 +674,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         for (const holder of latestFirst.filter((run) => itemsOf.get(run)!.some((item) => autoidOf(item) === autoid))) {
           const item = itemsOf.get(holder)!.find((i) => autoidOf(i) === autoid);
           if (!isRecord(item) || typeof item.id !== 'string') continue;
-          if (!answered.has(holder)) { let exported: unknown = null; try { exported = hubDocument(await getRetrying(`${origin}/run-export/${holder}`, bearer, retry)); } catch (error) { if (error instanceof CallFailure) throw error; } if (exported !== null && (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== holder || !isRecord(exported.result) || exported.result.run !== holder)) failCall('temporarily_unavailable', 'Hub 接受结果不属于所请求的脚本编写运行', '请维护者核对运行身份与接受结果绑定后重试'); answered.set(holder, exported); }
+          if (!answered.has(holder)) { let exported: unknown = null; try { exported = hubDocument(await getRunExport(origin, bearer, holder, retry)); } catch (error) { if (error instanceof CallFailure) throw error; } if (exported !== null && (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== holder || !isRecord(exported.result) || exported.result.run !== holder)) failCall('temporarily_unavailable', 'Hub 接受结果不属于所请求的脚本编写运行', '请维护者核对运行身份与接受结果绑定后重试'); answered.set(holder, exported); }
           const exported = answered.get(holder);
           if (!isRecord(exported) || !isRecord(exported.result)) continue;
           const basis = caseBasisOf(exported, holder, item.id); if (basis) bases.set(autoid, basis);

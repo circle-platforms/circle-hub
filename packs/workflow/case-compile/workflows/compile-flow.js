@@ -166,7 +166,7 @@ async function readPosition() {
   return value
 }
 
-const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], relaunch_resubmits: {}, stopped_unsent: {}, batch_merges: {} })
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, batch_refusals: {}, verified: 0, counted_refusals: [], relaunch_resubmits: {}, stopped_unsent: {} })
 function normalizeCheckpoint(raw) {
   if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
   const cp = emptyCheckpoint()
@@ -174,7 +174,9 @@ function normalizeCheckpoint(raw) {
   if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
   if (typeof raw.verified === 'number') cp.verified = raw.verified
   if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
-  for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'batch_merges']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'batch_refusals']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  // A checkpoint written before the refusals were counted for each batch belongs to a compile of one batch: its count is that batch's.
+  if (!raw.batch_refusals && cp.refusals > 0) cp.batch_refusals = { 1: cp.refusals }
   return cp
 }
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
@@ -355,8 +357,8 @@ async function analyze(g, s, rows) {
     for (const r of todo) {
       const n = r.prior.length + 1
       const hist = n === 1 ? '' : ' --round ' + n + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.every((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes).join(',')) : '')
-      const note = '这一轮跑的计划在 cases/' + r.k + '/ready/' + r.index + '.json，这一轮的设备回传在 ' + s.returns.done + '（索引 index.json）'
-      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribute --case ' + q(r.autoid) + ' --brief ' + q(r.log ? s.returns.done + '/' + r.log : s.returns.done) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
+      const note = '这一轮跑的计划在 cases/' + r.k + '/ready/' + r.index + '.json，这一轮的设备回传在 ' + r.returns + '（索引 index.json）'
+      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribute --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
@@ -369,7 +371,7 @@ async function analyze(g, s, rows) {
     for (const [n, { row: r }] of tasks.entries()) {
       const answer = answers[n]
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
-      const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(s.returns.done) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+      const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
       if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
       else told.set(r.index, clip(firstLine(ran.output), 600))
     }
@@ -377,13 +379,6 @@ async function analyze(g, s, rows) {
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析：' + kept.size + ' 条已记下' + (left.length ? '；' + left.join('、') + ' 没有得到可收下的结论，交付说明里只写流水线记下的事实' : ''))
   return kept.size
-}
-
-function activeBatchesFor(g, s) {
-  const rec = g?.pos?.opened?.record
-  if (!rec || !Array.isArray(rec.batches) || rec.batches.length <= 1) return []
-  const excluded = new Set((s.excluded ?? []).map((row) => row.autoid))
-  return rec.batches.filter((b) => Array.isArray(b.cases) && b.cases.some((id) => !excluded.has(id)))
 }
 
 // The open record names the booking of the launch that opened the compile. A later launch in the same work folder carries on from that state and may be given
@@ -404,11 +399,10 @@ async function settleBookings(end) {
 }
 const REBOOK_NEXT = '处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变'
 
-async function deliver(pos, g) {
+async function deliver(pos) {
   phase('交付')
   const s = pos.state, rec = pos.opened?.record
-  const batchRuns = ((g?.cp?.batch_merges?.[s.plan_run] ?? []).map((row) => row.merge_run).filter(Boolean))
-  const allRuns = [...new Set([...(s.merge_runs ?? []), ...batchRuns])]
+  const allRuns = [...new Set(s.merge_runs ?? [])]
   const given = launchBooking(rec?.booking)
   if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后两份预订都处理，各按它是不是这次编译自己预订的来释放')
   const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
@@ -464,10 +458,12 @@ async function nothingDelivered(pos) {
 const refusedTooOften = (w) => failure(WORD.unavailable, 'Hub 一再不接受脚本合并，重交 ' + REFUSALS_MAX + ' 次仍没有判正确（' + clip(String(w), 600) + '）', '这几条的写法要使用者或维护者看过 Hub 的原话后再定；定好后' + again)
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
 const residueSummary = (g, s) => { const k = (s.merge.run ?? s.plan_run) + ':residue_check:', d = Object.entries(g.cp.idempotency).filter(([x]) => x.startsWith(k)).map(([, v]) => String(v)); return d.length ? '；已只读核对设备残留：' + d.join('，') : '' }
-const countRefusal = async (g, key, line) => {
+// Each batch has the count of its own refusals: a compile of several batches hands its plans in as many times more, and a batch the Hub refused
+// says nothing of the others. A compile of one batch has one count, as it always had.
+const countRefusal = async (g, key, line, batch = 1) => {
   if (key && !g.cp.counted_refusals.includes(key)) g.cp.counted_refusals.push(key)
-  g.cp.refusals += 1; g.dirty = true
-  if (g.cp.refusals > REFUSALS_MAX) { await saveCheckpoint(g.cp); throw refusedTooOften(line) }
+  g.cp.refusals += 1; g.cp.batch_refusals[batch] = (g.cp.batch_refusals[batch] ?? 0) + 1; g.dirty = true
+  if (g.cp.batch_refusals[batch] > REFUSALS_MAX) { await saveCheckpoint(g.cp); throw refusedTooOften(line) }
 }
 
 const NEXT_SELF = { next: 'load_position' }
@@ -556,55 +552,34 @@ async function compile() {
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
     async retry_stopped(g) { for (const r of g.pos.state.stopped.filter((x) => !x.retried)) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(r.k) + ' --note ' + q(RETRY_NOTE), '重做 ' + r.k); return { event: 'next' } },
     async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新开运行', s.judge); return { event: 'next' } },
-    async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },
+    async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused, s.merge.batch); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
       if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
-      const batches = activeBatchesFor(g, s)
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
-        if (refusedFile) { await countRefusal(g, refusedFile, refused.line); return { event: 'next' } }
-        await countRefusal(g, null, refused.line)
+        if (refusedFile) { await countRefusal(g, refusedFile, refused.line, s.merge.batch); return { event: 'next' } }
+        await countRefusal(g, null, refused.line, s.merge.batch)
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
           const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
           await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub 在脚本编写运行里的原话：' + words)), '退回 ' + item)
         }
         return { event: 'next' }
       }
-      if (batches.length > 1) {
-        const merged = []
-        for (let idx = 0; idx < batches.length; idx++) {
-          const b = batches[idx], dir = idx === 0 ? s.merge.dir : s.merge.dir + '-b' + b.batch
-          const refused = await mergeSegmented(g, s, plansDir, dir, b.batch)
-          if (refused !== null) return handleRefused(refused)
-          merged.push({ batch: b.batch, dir, merge_run: g.cp.idempotency[idemKey(s.plan_run, 'open_merge', dir)] })
-        }
-        g.cp.batch_merges[s.plan_run] = merged; g.dirty = true; return { event: 'next' }
-      }
-      const onlyBatch = batches.length === 1 && Array.isArray(g.pos.opened.record?.batches) && g.pos.opened.record.batches.length > 1 ? batches[0].batch : undefined
-      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, onlyBatch)
+      // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
+      // merge tool opens that batch's own plan run and merge run. The next batch is merged when the device returns of this one are here.
+      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch)
       if (refused === null) return { event: 'next' }
       return handleRefused(refused)
     },
     async wait_returns(g) {
-      const s = g.pos.state, batchRows = g.cp.batch_merges?.[s.plan_run]
-      if (Array.isArray(batchRows) && batchRows.length > 1) {
-        let anyUnsent = null
-        for (let idx = 0; idx < batchRows.length; idx++) {
-          const row = batchRows[idx], outDir = idx === 0 ? s.returns.dir : s.returns.dir + '-b' + row.batch, key = idemKey(row.merge_run, 'returns', outDir)
-          if (g.cp.idempotency[key] === 'effective') continue
-          const waited = await waitReturns(s, row.merge_run, outDir), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
-          if (unsentOnly) { anyUnsent = waited; break }
-          g.cp.idempotency[key] = 'effective'; g.dirty = true
-        }
-        g.lastUnsent = anyUnsent
-        if (!anyUnsent && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
-        return { event: 'next' }
-      }
+      const s = g.pos.state
       const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
-        if (++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        // One device round is counted for all the batches of a compile, when the last of them comes back.
+        const closes = !s.returns.batches || s.returns.batches.back + 1 >= s.returns.batches.all
+        if (closes && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
       }
       return { event: 'next' }
@@ -655,7 +630,7 @@ async function compile() {
     async deliver(g) {
       const s = g.pos.state
       if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: await nothingDelivered(g.pos) }
-      const result = await deliver(g.pos, g)
+      const result = await deliver(g.pos)
       g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       return { terminal: result }
     },

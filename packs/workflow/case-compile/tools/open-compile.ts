@@ -85,7 +85,7 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
   return out;
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
-export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; estimatedMinutes: number }
+export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean; estimatedMinutes: number }
 /**
  * The machine-readable part of an answer of the Hub that was kept as text (a saved answer file, the output of a tool that printed the answer):
  * the JSON after the last heading of the block the Hub writes for the model. `marked` refuses a text without that heading, for a file that
@@ -513,20 +513,23 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   if (product === undefined) throw new NotReady('Hub 开出的运行没有写明产品线，这次编译不能继续；请带上 --product 写明产品后重试', SYSEXITS.EX_DATAERR);
   const planItems = Array.isArray(planRun.items) ? planRun.items : [];
   const itemCount = planItems.length || (typeof planRun.item_count === 'number' ? planRun.item_count : 0);
-  const planGroup = Array.isArray(planRun.groups) && isRecord(planRun.groups[0]) ? planRun.groups[0] : null;
-  const batchSize = 64, totalBatches = Math.max(1, Math.ceil(itemCount / batchSize));
+  // How the cases are split into batches is the Hub's to say, and it says so in the run's record: the start answer leaves the groups of a run out.
+  // A compile that took its batches from a size of its own would merge other batches than the Hub judges.
+  // Both runs are open by now, so one failed read is not the end of it: the record is asked for up to three times.
+  let frozen: Record<string, unknown> | null = null;
+  for (let asked = 0; readRun !== undefined && frozen === null && asked < 3; asked++) {
+    if (asked > 0) await (wait?.sleep ?? ((ms: number) => new Promise<void>((done) => { setTimeout(done, ms); })))(2_000);
+    frozen = await readRun(String(planRun.run));
+  }
+  const groupOf = (run: Record<string, unknown> | null) => (Array.isArray(run?.groups) && isRecord(run.groups[0]) ? run.groups[0] : null);
+  const planGroup = groupOf(frozen) ?? groupOf(planRun);
   const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
     ? (planGroup.batches as CompileBatch[])
-    : Array.from({ length: totalBatches }, (_, idx) => {
-        const slice = planItems.slice(idx * batchSize, (idx + 1) * batchSize);
-        const count = slice.length || Math.min(batchSize, Math.max(0, itemCount - idx * batchSize));
-        const cases = slice.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean);
-        return { batch: idx + 1, total: totalBatches, count, cases };
-      });
+    : [{ batch: 1, total: 1, count: itemCount, cases: planItems.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean) }];
   const estimatedMinutes = typeof planGroup?.estimated_minutes === 'number' && Number.isFinite(planGroup.estimated_minutes)
     ? planGroup.estimated_minutes
     : Math.max(1, Math.ceil(itemCount * 0.5));
-  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, estimatedMinutes };
+  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null, estimatedMinutes };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
@@ -550,9 +553,11 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
 }
 
 export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
-  const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : async () => null);
+  const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined }) as OpenOptions;
   const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
+  // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
+  if (connect === hubTools && !opened.batchesRead) throw new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，开运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return { opened, record, judge };
