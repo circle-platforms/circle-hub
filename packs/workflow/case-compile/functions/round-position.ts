@@ -133,6 +133,19 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   return [...out.values()].sort((a, b) => a.batch - b.batch);
 }
 
+/**
+ * The run in which the plans of a merge were judged before they went to the devices, by the merge record (open-merge@1) the round keeps for that
+ * merge run: the batch's own plan run when the compile ran in batches, else the compile's plan run. A job of that merge names the same run as its
+ * plan run. Null when the round has no record of the merge run for this plan run.
+ */
+export async function judgedPlanRun(round: string, planRun: string, mergeRun: string): Promise<string | null> {
+  for (const attempt of await batchDirs(round, MERGE_PREFIX)) {
+    const made = await readJson(join(attempt.dir, 'open-merge.json'));
+    if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && made.merge_run === mergeRun) return typeof made.batch_plan_run === 'string' ? made.batch_plan_run : planRun;
+  }
+  return null;
+}
+
 /** The directory the artifacts of a plan run are kept in: the one that holds its downloaded run. */
 export const roundDirectory = (planDir: string): string => dirname(planDir);
 /** Every round directory of a compile, oldest first: the earlier plan runs the state remembers, then the current one. */
