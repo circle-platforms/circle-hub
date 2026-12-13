@@ -13,8 +13,11 @@ import { stepper } from './ui.ts';
 
 const CONFIRM_STEPS = ['确认连接', '完成'] as const;
 const DEVICE_STEPS = ['设备码', ...CONFIRM_STEPS] as const;
-const steps = (request: AuthorizationRequest, ended: boolean): Html =>
-  request.device ? stepper(DEVICE_STEPS, ended ? 2 : 1) : stepper(CONFIRM_STEPS, ended ? 1 : 0);
+/** The steps of a request: on its way, at 确认连接; approved, all done; denied, 确认连接 is the step that failed. */
+const steps = (request: AuthorizationRequest): Html => {
+  const names = request.device ? DEVICE_STEPS : CONFIRM_STEPS;
+  return request.ended === 'approved' ? stepper(names, names.length) : stepper(names, names.indexOf('确认连接'), { failed: request.ended === 'denied' });
+};
 /** User codes one sender may type on the device page in 15 minutes, right or wrong. */
 export const MAX_DEVICE_CODE_ATTEMPTS = 10;
 
@@ -85,7 +88,7 @@ export function confirmPage(request: AuthorizationRequest, account: { id: string
     actions: html`${submitButton('拒绝', { secondary: true, name: 'decision', value: 'deny' })}
 ${submitButton('允许连接', { name: 'decision', value: 'approve' })}`,
   });
-  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${steps(request, false)}
+  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${steps(request)}
 ${error === null ? '' : errorLine(error)}
 <p>以 <b data-evidence>${account.name}</b>（${account.role}）的身份允许 ${clientName(request)} 连接本 Hub。</p>
 <section class="hub-stack">${facts(request)}</section>
@@ -99,7 +102,7 @@ ${decide}`);
 export function endedPage(request: AuthorizationRequest): Html {
   const approved = request.ended === 'approved';
   const next = request.device ? '客户端随后自动完成连接，可关闭本页。' : '可关闭本页。';
-  return page(chrome(approved ? '已允许连接' : '已拒绝'), html`${steps(request, true)}
+  return page(chrome(approved ? '已允许连接' : '已拒绝'), html`${steps(request)}
 <p>${approved ? html`已允许 ${clientName(request)} 连接本 Hub，${next}` : html`已拒绝 ${clientName(request)} 的连接请求，该客户端未获连接。`}</p>`);
 }
 

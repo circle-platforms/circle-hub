@@ -8,8 +8,7 @@ import { linkButton } from 'circle-design/components/button';
 import { chipLinks } from 'circle-design/components/filter-chip';
 import { sectionHead as designSectionHead } from 'circle-design/components/section';
 import { foldRow as designFoldRow, list as designList, listRow as designListRow, rowChev as designRowChev, type ListRowItem } from 'circle-design/components/list-row';
-import { h, icon as designIcon } from 'circle-design/markup';
-import { Check } from 'circle-design/icons';
+import { stepper as designStepper } from 'circle-design/components/stepper';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -108,17 +107,19 @@ export function pills(items: readonly Pill[], label: string): Html {
   return fromDesign(chipLinks({ label, items: items.map((p) => ({ href: href(p.path, p.params), label: asChild(p.label), count: p.count === undefined ? undefined : count(p.count), current: p.on })) }));
 }
 
+/** What a screen reader hears after each step's name: the library's state words. */
+const STEP_WORDS = { done: '已完成', current: '进行中', pending: '未开始', failed: '失败' } as const;
 /**
  * The steps of an operation (the library's stepper): an ordered list, the steps before the current one done (a tick), the
- * current one marked, the rest numbered; a step the backend does not have yet is marked as planned.
+ * current one marked, the rest numbered, each step's state also in words for screen readers; a step the backend does not
+ * have yet is marked as planned. current at the end (names.length): every step is done. failed: the current step is the
+ * one that failed (a cross), the steps after it not begun.
  */
-export function stepper(names: readonly (string | readonly [string, true])[], current: number): Html {
-  return fromDesign(h('ol', { class: 'ch-steps', 'aria-label': '步骤' }, names.map((step, i) => {
+export function stepper(names: readonly (string | readonly [string, true])[], current: number, { failed = false }: { failed?: boolean } = {}): Html {
+  return fromDesign(designStepper({ label: '步骤', words: STEP_WORDS, steps: names.map((step, i) => {
     const [name, later] = typeof step === 'string' ? [step, false] : step;
-    return h('li', { class: 'ch-steps-item', 'data-state': i < current ? 'done' : i === current ? 'current' : 'pending', 'aria-current': i === current ? 'step' : undefined },
-      h('span', { class: 'ch-steps-mark' }, i < current ? designIcon(Check.inner, { size: 12 }) : String(i + 1)),
-      h('span', { class: 'ch-steps-text' }, h('span', { class: 'ch-steps-title' }, name, later ? [' ', asChild(planned())] : null)));
-  })));
+    return { title: later ? [name, ' ', asChild(planned())] : name, state: i < current ? 'done' : i === current ? (failed ? 'failed' : 'current') : 'pending' };
+  }) }));
 }
 
 // ---------------------------------------------------------------- the command dialog
