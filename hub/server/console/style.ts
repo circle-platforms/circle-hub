@@ -3,10 +3,6 @@
 import { FONT_CSS } from './fonts.ts';
 import { css as DESIGN_CSS } from 'circle-design/console-css';
 
-const BASE_CSS = `
-.hub-original-preview{max-height:55vh;overflow:auto}
-`;
-
 // Composition rules adapt the shared components without introducing a second palette.
 const SHELL_CSS = `
 .ch-app [data-editor-foreground]{width:100%;max-width:850px;min-width:0}
@@ -30,9 +26,9 @@ const SHELL_CSS = `
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
-/* The sections and stacks a page nests in the sign-in panel (the library's signInShell()) stand as far apart as the
-   panel's own blocks. */
-[data-sign-in] :is(.ch-section, .hub-stack) { gap: var(--space-4); }
+/* The stacks a page nests in the sign-in panel (the library's signInShell(), which spaces its sections itself) stand as
+   far apart as the panel's own blocks. */
+[data-sign-in] .hub-stack { gap: var(--space-4); }
 `;
 
 // 运行状况: the resource cards size by their own width, so a narrow window never squeezes a curve; a stretch of a curve with no
@@ -46,4 +42,4 @@ const HEALTH_CSS = `
 @media (max-width: 1180px) { .hub-event-top { grid-template-columns: minmax(0, 1fr); } }
 `;
 
-export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n`;
+export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n`;
