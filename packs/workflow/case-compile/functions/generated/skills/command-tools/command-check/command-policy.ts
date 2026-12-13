@@ -4,7 +4,8 @@ export interface Confirmation {command_prefix:string;prompt:string;answer:string
 export interface PolicyCommand {prefix:string;with_parameter?:number}
 export interface PersistenceChannel {id:string;commands:PolicyCommand[];source:string}
 export interface ForbiddenCombination {id:string;side_a:PolicyCommand[];side_b:PolicyCommand[];source:string}
-export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[]}
+export interface Credential {command_prefix:string;parameter:number;source:string}
+export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[];credentials?:Credential[]}
 export function pathSegments(path:unknown):string[]|null {
  if(typeof path!=='string'||!path.startsWith('/'))return null;
  const parts=path.slice(1).split('/');if(parts[0]!=='commands'||parts.some(part=>!part||part==='.'||part==='..'||/[\u0000-\u0020]/.test(part)))return null;
@@ -59,7 +60,7 @@ export function inverseLines(policy:CommandPolicy|null,lines:readonly string[]):
 }
 const declaredCommands=(list:unknown)=>Array.isArray(list)&&list.length>=1&&list.length<=64&&list.every(row=>isRecord(row)&&Object.keys(row).every(name=>name==='prefix'||name==='with_parameter')&&!!pathSegments(row.prefix)&&(row.with_parameter===undefined||Number.isSafeInteger(row.with_parameter)&&Number(row.with_parameter)>=0&&Number(row.with_parameter)<=255));
 export function readCommandPolicy(value:unknown):CommandPolicy|null {
- if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
+ if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
  for(const rule of value.inverse_rules)if(!isRecord(rule)||Object.keys(rule).some(key=>!['source_prefix','inverse_prefix','leading_parameters'].includes(key))||!pathSegments(rule.source_prefix)||!pathSegments(rule.inverse_prefix)||rule.leading_parameters!==undefined&&(!Number.isSafeInteger(rule.leading_parameters)||Number(rule.leading_parameters)<0||Number(rule.leading_parameters)>128))return null;
  if(value.inverse_alternatives!==undefined){
   if(!Array.isArray(value.inverse_alternatives)||value.inverse_alternatives.length>64)return null;
@@ -82,6 +83,15 @@ export function readCommandPolicy(value:unknown):CommandPolicy|null {
   const levels=value.configuration_access;
   if(!Array.isArray(levels)||levels.length<1||levels.length>16||levels.some(level=>typeof level!=='string'||!/^\S{1,64}$/.test(level))||new Set(levels).size!==levels.length)return null;
  }
+ if(value.credentials!==undefined){
+  if(!Array.isArray(value.credentials)||value.credentials.length>128)return null;
+  const seen=new Set<string>();
+  for(const row of value.credentials){
+   if(!isRecord(row)||Object.keys(row).some(key=>!['command_prefix','parameter','source'].includes(key))||!pathSegments(row.command_prefix)||!Number.isSafeInteger(row.parameter)||Number(row.parameter)<0||Number(row.parameter)>255)return null;
+   if(typeof row.source!=='string'||row.source.length<1||row.source.length>400||/[\r\n]/.test(row.source)||seen.has(row.command_prefix+'\n'+row.parameter))return null;
+   seen.add(row.command_prefix+'\n'+row.parameter);
+  }
+ }
  for(const key of ['persistence_channels','forbidden_combinations']as const){
   const rows=value[key];if(rows===undefined)continue;
   if(!Array.isArray(rows)||rows.length>16)return null;
@@ -99,6 +109,11 @@ export interface ParsedCommand {path:string;parameters:ReadonlyArray<{position:n
 export interface CaseProfile {
  channels:Array<{id:string;source:string;commands:string[]}>;
  sides:Array<{combination:string;side:'a'|'b';source:string;commands:string[]}>;
+}
+/** The declared credential a parsed command is written with: a parameter at a position the product declares as holding a password or
+ * another secret (command_policy.credentials). Such a command is not sent to a device. Null when the command carries none. */
+export function credentialIn(policy:CommandPolicy|null,command:ParsedCommand):Credential|null {
+ return policy?.credentials?.find(row=>within(command.path,row.command_prefix)&&command.parameters.some(parameter=>parameter.position===row.parameter))??null;
 }
 export function commandCounts(command:ParsedCommand,declared:PolicyCommand):boolean {
  return within(command.path,declared.prefix)&&(declared.with_parameter===undefined||command.parameters.some(parameter=>parameter.position===declared.with_parameter));

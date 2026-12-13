@@ -170,7 +170,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const registered = await (await door(maker)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
     assert.equal(registered.isError, false, registered.text);
     assert.match(registered.text, new RegExp('登记到 ' + maker.user.name + ' 名下'));
-    assert.match(registered.text, /绑定了管理员登记的验证程序，上机验证可以做了/);
+    assert.match(registered.text, /绑定了验证程序，上机验证可以做了/);
     assert.equal(registered.data.on_device_verification.bound, true);
     const made = (await executorsOf(ENVIRONMENT)).filter((entry) => entry.source.precheck_context.bound_program !== undefined);
     assert.equal(made.length, 1, 'one executor was made for the environment');
@@ -503,10 +503,9 @@ describe('scenario 65: a member\'s environment is one environment for the compon
   const KIT = 'synthetic-kit';
   const kitsDirectory = (): string => join(hub().records.dataDir, 'program-kits');
   /** What an administrator does once: places a kit under the data root of the Hub, with the definition every program installed from it is registered with. */
-  async function placeKit(t: TestContext, also?: Array<Record<string, unknown>>): Promise<string> {
+  async function placeKit(t: TestContext, also?: Array<Record<string, unknown>>, payload = 'synthetic program files'): Promise<string> {
     const registry = hub().hub.dispatch!.registry;
     const script = '#!/bin/bash\n# Synthetic: nothing here is run.\nexit 0\n';
-    const payload = 'synthetic program files';
     const { id: _id, credential: _credential, endpoint: _endpoint, ca: _ca, ...definition } = (await registry.readSource(program))!.source;
     await mkdir(join(kitsDirectory(), KIT), { recursive: true });
     await writeFile(join(kitsDirectory(), KIT, 'install.sh'), script);
@@ -677,7 +676,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(asked.ping.length, 1, 'binding does not call the program');
   });
 
-  test('a kit that carries a further definition registers a program for each and the environment is bound to both; an environment whose program was installed before the kit carried it gets the further one when it is registered again (decision 223)', async (t) => {
+  test('a kit that carries a further definition registers a program for each and the environment is bound to both; an environment whose program was installed before the kit carried it gets the further one when it is registered again (decision 223); when a file of the kit is replaced, the Hub says of the programs installed before that they came from other files, and the receipt of a new installation records the present ones', async (t) => {
     const registry = hub().hub.dispatch!.registry;
     const mine = await door(maker);
     // What the same program does for another workflow: the first definition without what belongs to the compile, proved by another function.
@@ -686,11 +685,11 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const certificate = new X509Certificate(createAuthority().cert);
     let pings = 0;
     /** The member registers an environment on a jump host of the documentation range and installs the program of the kit there: what the Hub's own functions do with the receipt. */
-    const installOn = async (directory: string, environment: string, host: string): Promise<{ written: ReturnType<typeof inventory>; endpoint: string }> => {
+    const installOn = async (directory: string, environment: string, host: string, installedBefore = false): Promise<{ written: ReturnType<typeof inventory>; endpoint: string }> => {
       const written = { ...inventory(environment, 'https://' + host + ':9/mcp'), jump_host: host };
       const registered = await mine.call('bed/register', { inventory: written });
       assert.equal(registered.isError, false, registered.text);
-      assert.equal(registered.data.on_device_verification.bound, false);
+      assert.equal(registered.data.on_device_verification.bound, installedBefore);
       const downloads = new ProgramDownloads();
       const reach: ProgramReach = {
         async certificate() { return certificate.raw; },
@@ -749,6 +748,47 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.deepEqual(proved(await programsOf(BOTH)), ['bed-install', 'case-compile']);
     assert.equal((await mine.call('bed/register', { inventory: both.written })).data.on_device_verification.bound, true);
     assert.deepEqual(proved(await executorsOf(BOTH)), ['bed-install', 'case-compile']);
+
+    // Which files a program was installed from is kept with it. The kit's manifest changed between the two installations (a further
+    // definition) and its files did not: the Hub has nothing to say of either program.
+    const view = createHostedEnvironments({
+      records: hub().records,
+      docs: hub().hub.docs,
+      leases: hub().leases,
+      executors: registry,
+      programs: { directory: kitsDirectory(), downloads: new ProgramDownloads(), secrets: hub().records.variables, hasSecret: async (name) => (await hub().records.vault.secretMetadata(name)) !== null },
+    });
+    const standing = async (environment: string, endpoint: string): Promise<string | undefined> => {
+      const answer = await view.program({ endpoint, environment });
+      assert.ok(answer.ok, JSON.stringify(answer));
+      return answer.program.reinstall;
+    };
+    const filesOf = async (environment: string): Promise<unknown[]> => (await programsOf(environment)).map((entry) => entry.source.precheck_context.installed_kit_files);
+    const held = (await filesOf(LATER))[0];
+    assert.match(String(held), /^[0-9a-f]{64}$/);
+    assert.deepEqual([...await filesOf(LATER), ...await filesOf(BOTH)], [held, held, held, held]);
+    assert.deepEqual([await standing(LATER, earlier.endpoint), await standing(BOTH, both.endpoint)], [undefined, undefined]);
+    // The administrator replaces a file of the kit under the same id (a corrected program). Both programs were installed from other files.
+    await placeKit(t, [further], 'synthetic program files, corrected');
+    assert.deepEqual([await standing(LATER, earlier.endpoint), await standing(BOTH, both.endpoint)], ['another', 'another']);
+    // One member installs again: the receipt puts the present files on record with the same programs and executors, and the Hub has
+    // nothing more to say of that environment; the other still runs what it was installed from.
+    const programsBefore = (await programsOf(LATER)).map((entry) => entry.id).sort();
+    const executorsBefore = (await executorsOf(LATER)).map((entry) => entry.id).sort();
+    await installOn(kitsDirectory(), LATER, '192.0.2.251', true);
+    assert.deepEqual((await programsOf(LATER)).map((entry) => entry.id).sort(), programsBefore);
+    assert.deepEqual((await executorsOf(LATER)).map((entry) => entry.id).sort(), executorsBefore);
+    const present = (await filesOf(LATER))[0];
+    assert.notEqual(present, held);
+    assert.deepEqual(await filesOf(LATER), [present, present]);
+    assert.deepEqual([await standing(LATER, earlier.endpoint), await standing(BOTH, both.endpoint)], [undefined, 'another']);
+    // A program registered before the Hub kept the files (every one installed before this change): the Hub says that it does not know.
+    for (const entry of await programsOf(BOTH)) {
+      const { id: _id, ...definition } = entry.source as Record<string, unknown>;
+      const { installed_kit_files: _files, ...context } = definition.precheck_context as Record<string, unknown>;
+      await registry.update(hub().admin.principal, entry.id, { ...definition, precheck_context: context }, '合成：登记时还没有记下安装包的文件');
+    }
+    assert.equal(await standing(BOTH, both.endpoint), 'unrecorded');
   });
 
 });

@@ -42,6 +42,8 @@ EOF
 
 来源清单里 slot 为 `evidence` 的文件是开运行时绑定的规格书：原句期望成功、规格书原文却写明不支持的，不改写，在 `open_issues` 写 `missing`「规格书写明：<逐字原文>」和 `next_action`「编写模型声明跳过本条」；规格书没写到的，不算缺资料。
 
+原句的步骤非用带口令位参数的命令不可的（`cmd-lookup.ts --param` 在这条命令下有一行「口令位」）：不改写，在 `open_issues` 写 `missing`「产品声明的口令位：<那一行逐字原文>」和 `next_action`「编写模型声明跳过本条」。
+
 每条原始用例写一个文件，**只接受下面这一种精简机器形状**（`submit-records` 会自动封装为 `recompose-record@2`；严禁写完整 `schema`/`test_case_identifier`/`test_objective`/`traceability`/`test_inputs`/`expected_results`/`postconditions` 或 `handling`，否则将被拒收）。除前两项外可省略；没有提出问题的原句保持原样。具体字段取值（如 `method.kind` 允许 `declared`、`recomposed`、`missing`）以 `tables/recompose-format.json` 为准。
 
 ```json

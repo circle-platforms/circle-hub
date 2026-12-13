@@ -63,8 +63,11 @@ const CONTRACT_DOC = { ...structuredClone(BASE_CONTRACT), entries: [...structure
 }
 /** The inventory of the one synthetic bed: two load balancers (the dispatch targets), a router, a client, a server, a console. */
 export const MANIFEST_DOC = { ...BASE_MANIFEST, beds: BASE_MANIFEST.beds.map((bed) => ({ ...bed, devices: bed.devices.map((device) => ({ ...device, interfaces: [...device.ipv4, ...device.ipv6] })) })) };
+/** What the environment of this world declares to run on its device before the first case of every workbook: it is cleaned, and the clean state is kept. */
+export const PREPARATION = [{ object: 'widget-seat', method: 'configure', args: ['widget reset stored'] }, { object: 'widget-seat', method: 'configure', args: ['widget save'] }];
 const PROFILE_DOC = {
   ...BASE_PROFILE,
+  preparation: PREPARATION,
   device_count: MANIFEST_DOC.beds[0].devices.length,
   runtime: { ...BASE_PROFILE.runtime },
   workbook: { ...BASE_PROFILE.workbook, template: templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256) },

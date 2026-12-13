@@ -508,16 +508,13 @@ async function compile() {
       g.inputsAsked = true
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (first) {
-        // While the compile waits for the devices a job of it may be running there: what it waits for is read first, and the launch after that asks.
-        const onDevices = g.pos.state && g.pos.state.merge.run && !g.pos.state.returns.done
-        if (!onDevices) {
-          // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked.
-          const opened = g.pos.opened.record ?? {}
-          const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : [])]
-          const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
-          if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
-          if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
-        }
+        // Every launch asks, a compile that waits for the devices too (decision 236): one left waiting when its pack was replaced went on with the old round at each launch and could not compile again.
+        // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked.
+        const opened = g.pos.opened.record ?? {}
+        const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : [])]
+        const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
+        if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
+        if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state

@@ -520,6 +520,41 @@
                 "maxLength": 64,
                 "pattern": "^\\S+$"
               }
+            },
+            "credentials": {
+              "description": "Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated",
+              "maxItems": 128,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "command_prefix": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
+                    "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+                  },
+                  "parameter": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255,
+                    "description": "The zero-based position, in the signature, of the parameter that holds the secret"
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 400,
+                    "pattern": "^[^\\r\\n]+$",
+                    "description": "The statement of the product documentation the declaration rests on; the Hub quotes it when it refuses or reorders"
+                  }
+                },
+                "required": [
+                  "command_prefix",
+                  "parameter",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [

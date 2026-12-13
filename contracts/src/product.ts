@@ -40,8 +40,19 @@ export const CommandPolicy=z.strictObject({
   source:PolicySource,
  })).max(16).optional().describe('Pairs of command sets the product documentation forbids on one device together: a volume holding a command of side A and a command of side B, in one case or in two, is refused'),
  configuration_access:z.array(z.string().min(1).max(64).regex(/^\S+$/)).min(1).max(16).optional().describe('The access levels (access.name of a locked command-tree signature) whose commands write configuration and owe a declared inverse or a runner cleanup; a command whose signature declares another level owes none. Absent: every command outside read_only owes one'),
+ credentials:z.array(z.strictObject({
+  command_prefix:CommandPrefix,
+  parameter:z.number().int().min(0).max(255).describe('The zero-based position, in the signature, of the parameter that holds the secret'),
+  source:PolicySource,
+ })).max(128).optional().describe('Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated'),
 }).superRefine((policy,ctx)=>{
  if(policy.configuration_access&&new Set(policy.configuration_access).size!==policy.configuration_access.length)ctx.addIssue({code:'custom',path:['configuration_access'],message:'a level is declared twice'});
+ const secrets=new Set<string>();
+ for(const [index,row] of (policy.credentials??[]).entries()){
+  const key=`${row.command_prefix}\n${row.parameter}`;
+  if(secrets.has(key))ctx.addIssue({code:'custom',path:['credentials',index],message:'this parameter of this command is declared twice'});
+  secrets.add(key);
+ }
  for(const key of ['persistence_channels','forbidden_combinations'] as const){
   const seen=new Set<string>();
   for(const [index,row] of (policy[key]??[]).entries()){

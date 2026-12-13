@@ -1199,6 +1199,25 @@ when it is given a peer. The declaration is product data: this repository's `pro
 that write state are the real product's and are kept in its data outside the repository (the reading is in the skill
 `command-tools`, the use in case-compile's `functions/channels.ts`).
 
+### Credential parameters
+
+`command_policy.credentials` names the parameters that hold a password or another secret: each by the exact prefix of its
+command in the locked tree and the zero-based position of the parameter in the signature, with the statement of the product
+documentation the declaration rests on.
+
+```json
+"credentials": [
+  {"command_prefix": "/commands/demo/login", "parameter": 1, "source": "the manual row of demo login: secret is the password of the account"}
+]
+```
+
+A plan writes no value there. A command of a plan that is written with such a parameter is refused by the plan check, which
+names the position and the `source` and does not repeat the value; the same command written without an optional credential
+parameter is not affected. The command lookup and the writer's brief state the declaration with the command. A case that needs
+such a command is not automated, and the other cases of the compile go on. The declaration is product data: this repository's
+`product.json` declares none (the reading is in the skill `command-tools`, the refusal in case-compile's
+`functions/command-obligations.ts`).
+
 ### The directory walk moved to the adoc-format skill (1.7.47)
 
 Owner decision 136 item 9 (option two): the fixed-revision SVN directory walk that sync's source plan, the manual

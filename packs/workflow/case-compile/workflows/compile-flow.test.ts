@@ -314,7 +314,7 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assertMatchesWorkflowCommands(world.commands);
   assert.deepEqual([done.status, done.delivery], ['done', 'delivery-1']);
   const second = world.commands.slice(mark), resubmit = second.find((c) => toolOf(c) === 'submit-plans.ts')!;
-  assert.deepEqual(shape(second).slice(0, 5), ['pipeline.ts position', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
+  assert.deepEqual(shape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
   assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
   assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重交计划 ' + MERGE_RUN);
@@ -346,7 +346,7 @@ test('a resubmission after a start again that failed is not counted: the next la
   const failed = await world.run(startArgs());
   assertMatchesWorkflowCommands(world.commands);
   assert.deepEqual([failed.status, failed.reason], ['stopped', '参数无效：Hub 这次没有接受自动化用例。请核对后重试。再启动 compile-flow（参数不变），它从状态接着做。']);
-  assert.deepEqual(shape(world.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts checkpoint'], 'the stop is at once: the stored refusal is not read again as if the plans had gone');
+  assert.deepEqual(shape(world.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts checkpoint'], 'the stop is at once: the stored refusal is not read again as if the plans had gone');
   assert.deepEqual(readJson('compile-checkpoint.json').relaunch_resubmits, {}, 'what did not reach the Hub is no resubmission');
 
   failing = false; mark = world.commands.length;
@@ -819,7 +819,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assertMatchesWorkflowCommands(world.commands);
 });
 
-test('what the Hub cannot tell is not taken for changed, a compile that waits for the devices is not asked about, and a launch that names another mind map or another build than the folder\'s compile compiles what it names', async () => {
+test('what the Hub cannot tell is not taken for changed, a compile that waits for the devices is asked like any other, and a launch that names another mind map or another build than the folder\'s compile compiles what it names', async () => {
   // The Hub answers that it cannot tell, or the question fails: the launch goes on with the folder's compile and says so.
   for (const answer of [{ unknown: ['knowledge'] }, { fails: '暂时不可用：合成：连不上 Hub。' }]) {
     const world = await makeWorld({ inputs: () => answer });
@@ -831,13 +831,13 @@ test('what the Hub cannot tell is not taken for changed, a compile that waits fo
     assert.ok(!existsSync('previous-compile-1'));
   }
 
-  // A job of the compile may be on the devices: the launch reads what it waits for and asks nothing.
+  // A compile that waits for the devices is asked like any other (decision 236): its pack was replaced while it waited, so the launch sets it aside and compiles again.
   const waiting = await makeWorld({ slices: 13, inputs: () => ({ changed: ['pack'] }) });
   assert.equal((await waiting.run(startArgs())).status, 'stopped');
   let mark = waiting.commands.length;
-  assert.equal((await waiting.run(startArgs())).status, 'done');
-  assert.ok(!shape(waiting.commands.slice(mark)).some((c) => c === 'pipeline.ts inputs' || c === 'pipeline.ts set-aside'));
-  assert.ok(!existsSync('previous-compile-1'));
+  await waiting.run(startArgs());
+  assert.deepEqual(shape(waiting.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.ok(existsSync(join('previous-compile-1', 'open-compile.json')));
 
   // Another mind map: the Hub is not asked, the folder's compile is set aside and the one named is opened.
   const other = await makeWorld({});

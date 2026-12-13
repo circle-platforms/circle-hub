@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.19",
+  "version": "3.30.23",
   "kind": "workflow",
   "dependencies": [
     {
@@ -35,17 +35,17 @@
     },
     {
       "pack": "runner-workbook",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "module": "workbook-writer"
     },
     {
       "pack": "command-tools",
-      "version": "1.1.6",
+      "version": "1.1.7",
       "module": "command-check"
     },
     {
       "pack": "command-tools",
-      "version": "1.1.6",
+      "version": "1.1.7",
       "module": "plan-lowering"
     },
     {
@@ -60,12 +60,12 @@
     },
     {
       "pack": "failure-attribution",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "module": "attribution"
     }
   ],
   "title": "用例编译",
-  "description": "把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给自动化测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一行写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行核对并重算，不生成内容、不调用模型；核对通过不证明在真实设备上跑得通",
+  "description": "把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给自动化测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一步写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行核对并重算，不生成内容、不调用模型；核对通过不证明在真实设备上跑得通",
   "files": [
     {
       "path": "SKILL.md",
@@ -74,13 +74,13 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "683c6e3ad69ce5c3288e6ce1965458edba306fbaa931866930a3be6a943631cd",
-      "size": 8036
+      "sha256": "15f9af3c3e4052ca9631f1c77172dc28214a241310939498a1f7cf36a8118011",
+      "size": 8327
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "ba276c33c98a58e6bbe8e0f5688a110b5266f56366a2f007145dc4b2fc36a2b6",
-      "size": 15512
+      "sha256": "3d6e3114c48eca0e6986d28216fb4350d9c11230375c1d7be6ab6f438c4fa18c",
+      "size": 15514
     },
     {
       "path": "checks.json",
@@ -154,8 +154,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "880b02bf2c2db73bf6d00ec58daadef5a590505254e8c67636a49a909e45e3c7",
-      "size": 79251
+      "sha256": "97c8c634c0aa901332030e72d14b76ee6d30c65ce433581bac1de4a6b48decaf",
+      "size": 80021
     },
     {
       "path": "functions/bed.ts",
@@ -269,8 +269,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "11b11ac9ee7bacd1fb5ab9d789cf57454b76c4e913093d8c3d01e8dc00b3a8f7",
-      "size": 27884
+      "sha256": "97dad27c05d2064aa42375fced6a658bb67854e41114028d3a5285b2f3b782ae",
+      "size": 28514
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -284,13 +284,13 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "e16042a65b219faa543740aa2180bce086b7c4e020f950358d44d9ec0e2b5f91",
-      "size": 76411
+      "sha256": "78cf9bd18109538a0086178cf0ad206da6cf2990e053304b9bb026693d8b0df1",
+      "size": 77353
     },
     {
       "path": "functions/device-history.ts",
-      "sha256": "ccd61a48df650cf4f802ba60dff68e8ec00d9ad27d892c7fd50f3675e421e1a7",
-      "size": 9933
+      "sha256": "905badf60625bf3ba899b97ed2014023c491438edc01951af70c54982d3e8d3f",
+      "size": 10187
     },
     {
       "path": "functions/device-read-lines.ts",
@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "7d7de8fad17a721c9046d2f0fba0ffd1d5b394c639b20b8b3917e2c4e8801e50",
-      "size": 12988
+      "sha256": "7a8831363cb9b6917aa8fc92e4fca66eaa3cc217d9a8a998d857676c4725589f",
+      "size": 15021
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -389,8 +389,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "05a8d5bd7b32f829dcf5716814d1d303cbb146f3bd5930042a8f427ad9542146",
-      "size": 11310
+      "sha256": "915f11876716194923761c55e7bb3b9aae3b4919eba9b1716aaec077f6e1e743",
+      "size": 12610
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
-      "sha256": "61b064a2cd7371fa2224e23a50eabc1856b47eb678c835f1dc9cf663b41c3e18",
-      "size": 22902
+      "sha256": "5181b5309e4dc0dd3c50d429f65f9e3e87df8148d6e0a20dcdedef0eac513413",
+      "size": 23299
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/index.ts",
@@ -499,8 +499,8 @@
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-rows.ts",
-      "sha256": "33f42d34183253d79ea92b0d5fdc61e485a580410c77bb9cf924c1341b200912",
-      "size": 5377
+      "sha256": "2e962d5d2cebfe622bba757e0b47633716783c296089f461f3482ad09a595103",
+      "size": 6268
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-template.ts",
@@ -574,8 +574,8 @@
     },
     {
       "path": "functions/profile.ts",
-      "sha256": "1d97f61fec2f5a71bbf70aee4fd916bad72836b125de93c52f38a9e039ea156d",
-      "size": 19341
+      "sha256": "0a0b2601076a21cb3c13ce2a131c9f0904778cd9a3dea237ebf74eceb26f310b",
+      "size": 21358
     },
     {
       "path": "functions/project.ts",
@@ -609,8 +609,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "363ceea6beee1fe6cc80101dc00f8ce9dcfb75779b4addae18fee92647ad2301",
-      "size": 5307
+      "sha256": "d6a049608ab37538696ff2db770aa1ab3848dc16c4e9195b7fe5297ae3d49c4f",
+      "size": 5325
     },
     {
       "path": "functions/recomposition.ts",
@@ -704,8 +704,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "9ad6e6212ac2886299b4e36baa33426050a16de74d97b574e7e09d706e0982e2",
-      "size": 40890
+      "sha256": "8353dd001dffa0376151e0e833a64d9ca9fbda260bf433295cc8bd5c62319342",
+      "size": 41193
     },
     {
       "path": "functions/subject.ts",
@@ -734,8 +734,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "513391c6fe31b64d57343a2a8f28b3aedbcdfd995129e6b4b060bd103760b83f",
-      "size": 26330
+      "sha256": "b2840ec3e1c64ad6e5a6ba89e1889ab88eb4b707367c8ad1fec8cb541e821dc5",
+      "size": 27375
     },
     {
       "path": "policies/dispatch.json",
@@ -834,7 +834,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "3e6d30bcac45d05dc63d02b2787806f1c991af94d509faa8f109b3bf343020f9",
+      "sha256": "321c71701d4e9a627092040fa92c5e2c29d5057757e6ea4c1b7ca748795ec861",
       "size": 196522
     },
     {
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "2394d3be04d20dc9555a63f141bad96376bc2025974d880a63b1c9b027f0c0a5",
+      "sha256": "c2175bb4821a17bc0870912f89916df582032fbd0420f33813b92ff6dd2d86ad",
       "size": 196526
     },
     {
@@ -969,7 +969,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "083ab48e3a0b71362871df94ef6a61310451583120d18a4db4b455886e244415",
+      "sha256": "e18f3c6f5aba49a10c5a32dbe490e125646266c3298d90803f9d89a71667e75c",
       "size": 196475
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "b76608dd3039f2964a786281f1afbd42e1e20a3e7bdc8062e766df9417a6471a",
+      "sha256": "7adf7d4c549d7af5cb470fea64a75fd6939d46a49485ceaa428cba01135647db",
       "size": 196479
     },
     {
@@ -1104,8 +1104,8 @@
     },
     {
       "path": "tables/runtime-profile-format.json",
-      "sha256": "178d0ab8dc6f4687cd050069420174ef097b9f856b8f65bb1b42c25032c68f57",
-      "size": 1389
+      "sha256": "41a9b8120853644eceadde3756ad54a58e2d7b160d00bba171398ede07a9fc9f",
+      "size": 1420
     },
     {
       "path": "tables/typed-address.schema.json",
@@ -1114,8 +1114,8 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "1266df3803c55acda0b805a8a5e30c87a1b88b26a9867958345b3638713601df",
-      "size": 407
+      "sha256": "b0c3e1658ba306f4d4f6adfca755fcfa543f6678bb0420782659a7b0796c8e77",
+      "size": 554
     },
     {
       "path": "tools/assemble-delivery.cli.json",
@@ -1124,8 +1124,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "f1b753ad202cbf32e9607f93fcefc2eb24e515c0183566c229c8e77d131f1214",
-      "size": 72132
+      "sha256": "2c852ed51c3107a23bd68b87da3954584472fcfd9730e80fa8a3e3770d09f8ac",
+      "size": 72575
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "89b376d1f5a7edb69a5af790239816e5d33dcef6ed13a94af2d76b346057a502",
-      "size": 58615
+      "sha256": "7c975ab6b1412443611835743a8a77ffcad18a9072435f97c4d73b36551fc081",
+      "size": 58527
     }
   ]
 }

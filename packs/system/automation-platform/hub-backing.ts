@@ -180,6 +180,10 @@ export function createHubAutomationBacking(deps: {
     return published.ok ? { ok: true, document: published.document, sha256: published.sha256, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
   };
 
+  /** The devices of an environment as an installation command names them. */
+  const installationDevices = (bed: StoredBedRecord): Array<{ name: string; type: string | null; addresses: string[]; build: string | null }> =>
+    bed.inventory.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: device.installed_build ?? null }));
+
   /**
    * On-device verification for the environment: bound to the verification program an administrator registered at the address the
    * environment names, or not, and then what is missing. The registration of the environment stands either way.
@@ -192,13 +196,7 @@ export function createHubAutomationBacking(deps: {
       // Only when no program is registered for the environment at all is an installation offered: a program that is there and cannot
       // be bound (its documents are missing, it is bound elsewhere) is said as it is, and nobody is told to install over it.
       if (registered.unregistered !== true || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
-      const offered = await deps.environments.prepareProgram({
-        owner,
-        environment,
-        host: bed.inventory.jump_host,
-        devices: bed.inventory.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: device.installed_build ?? null })),
-        origin,
-      });
+      const offered = await deps.environments.prepareProgram({ owner, environment, host: bed.inventory.jump_host, devices: installationDevices(bed), origin });
       // What an administrator can do is said as before, and why the member cannot install it himself is said after it.
       if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said} 成员自己安装现在也做不了：${offered.said}` };
       return {
@@ -212,7 +210,22 @@ export function createHubAutomationBacking(deps: {
     if (!adapted.ok) return { bound: false, said: `环境 ${environment} 已登记。${adapted.said}` };
     const bound = await deps.environments.bind({ owner, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
     if (!bound.ok) return { bound: false, said: `环境 ${environment} 已登记。${bound.said}` };
-    return { bound: true, said: `环境 ${environment} 已登记，并绑定了管理员登记的验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}` };
+    const said = `环境 ${environment} 已登记，并绑定了验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}`;
+    const reinstall = registered.program.reinstall;
+    if (reinstall === undefined || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: true, said };
+    // The program the member installed was registered from another content of the kit than the Hub holds now, or before the Hub kept
+    // which: the installation is offered again, and the environment stays bound to the program that is there. Why no command can be
+    // made is not the member's to act on here: he has a program that verifies.
+    const offered = await deps.environments.prepareProgram({ owner, environment, host: bed.inventory.jump_host, devices: installationDevices(bed), origin });
+    if (!offered.ok) return { bound: true, said };
+    const which = reinstall === 'another'
+      ? `Hub 现在备的验证程序安装包（${offered.title}）不是这套环境的验证程序登记时用的那一份。`
+      : `这套环境的验证程序登记时，Hub 没有记下用的是哪一份安装包；Hub 现在备的是${offered.title}。`;
+    return {
+      bound: true,
+      said: `${said} ${which}要换成现在这一份，在跳板机 ${bed.inventory.jump_host} 上以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
+      install: { command: offered.command, expires_at: offered.expires_at },
+    };
   };
 
   /**

@@ -10,7 +10,8 @@ export class WorkbookCellError extends Error {
 
 export interface WorkbookAssertionCell { object: string; method: string; g: string; h?: string; i?: string; includeBlockCols?: boolean }
 export interface WorkbookStepRow { description?: string; object: string; method: string; g: string; h?: string; i?: string; includeBlockCols?: boolean; assertions: readonly WorkbookAssertionCell[] }
-export interface WorkbookCaseRowsInput { autoid: string; path: string | null; priority: string | number; statementStart: number; steps: readonly WorkbookStepRow[] }
+/** preparation: calls a deployment declares to run once before the first case of a workbook, given on that case. */
+export interface WorkbookCaseRowsInput { autoid: string; path: string | null; priority: string | number; statementStart: number; steps: readonly WorkbookStepRow[]; preparation?: { statementStart: number; steps: readonly WorkbookStepRow[] } }
 
 /** Escape one inline-string cell value, refusing control chars, formulas, oversized text, and OOXML _xNNNN_ forms. */
 export function escapeWorkbookCell(text: string, at: string, maxCellChars: number): string {
@@ -36,12 +37,20 @@ export const closingRow = (row: readonly string[]): Array<string | number> =>
 const stepOrAssertionCols = (row: WorkbookStepRow | WorkbookAssertionCell): Array<string | number> =>
   [row.object, row.method, row.g, ...(row.includeBlockCols ? [row.h ?? '', row.i ?? ''] : [])];
 
-/** Assemble A-I worksheet rows for one verified case without inspecting or inventing semantic fields. */
+/**
+ * Assemble A-I worksheet rows for one verified case without inspecting or inventing semantic fields. Preparation rows open the
+ * case: the runner executes rows only inside a case and replays an initialization row before every case, so a call that is to
+ * run once is written as the first rows of the first case. They carry the case's identity cells and a statement range of
+ * their own; the case's steps keep the numbers and descriptions they have without them.
+ */
 export function assembleCaseRows(input: WorkbookCaseRowsInput): Array<Array<string | number>> {
   const rows: Array<Array<string | number>> = [];
+  const preparation = input.preparation?.steps ?? [];
+  for (const [i, step] of preparation.entries()) rows.push([i === 0 ? input.autoid : '', i === 0 ? input.priority : '', input.preparation!.statementStart + i, step.description ?? '', ...stepOrAssertionCols(step)]);
+  const opens = preparation.length === 0;
   let statement = input.statementStart;
   for (const [i, step] of input.steps.entries()) {
-    rows.push([i === 0 ? input.autoid : '', i === 0 ? input.priority : '', statement++, stepDescription(i === 0 ? input.path : null, step.description), ...stepOrAssertionCols(step)]);
+    rows.push([opens && i === 0 ? input.autoid : '', opens && i === 0 ? input.priority : '', statement++, stepDescription(i === 0 ? input.path : null, step.description), ...stepOrAssertionCols(step)]);
     for (const assertion of step.assertions) rows.push(['', '', statement++, '', ...stepOrAssertionCols(assertion)]);
   }
   return rows;

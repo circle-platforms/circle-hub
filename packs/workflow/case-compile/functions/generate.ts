@@ -53,6 +53,8 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   const plans: PlanSlots[] = inputs.map((input, k) => { const read = readSlots(input.slots); if (!read.ok) reject(at(k, '/slots'), read.problems[0].pointer + ' ' + read.problems[0].message); return read.ok ? read.slots : input.slots; });
   const digest = recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
   const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer)));
+  const preparation = preparationRows(first, plans[0]);
+  if (preparation.length) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
   const column = (number: number) => String.fromCharCode(64 + number);
   try {
     return renderWorkbookXlsx({
@@ -67,6 +69,22 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
     if (error instanceof WorkbookCellError) throw new GenerationError(error.pointer, error.message, error.rule);
     throw error;
   }
+}
+/** The deployment's calls before the first case, as rows that open that case. They come from the profile and not from a plan, so each is
+ *  held to what the contract enables and the profile allows for a device call, and to nothing a plan's own checks decide. */
+function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStepRow[] {
+  const { contract, profile } = input; const includeBlockCols = Boolean(blockMeta(slots));
+  return (profile.preparation ?? []).map((call, i) => {
+    const at = `/profile/preparation/${i}`;
+    const method = runtimeMethod(contract, call.object, call.method); const allowed = allowedCall(profile, call.object, call.method);
+    if (!method || !allowed) return reject(at, '上机前的调用必须是合约启用且配置了参数角色的调用');
+    const bound = bindArguments(method, call, at); if (bound.problems.length) reject(bound.problems[0].pointer, bound.problems[0].message);
+    for (const value of bound.values) if ((allowed.unsupplied ?? []).includes(value.name) || !Object.hasOwn(allowed.parameters, value.name) || ['executor_return', 'literal_assertion', 'wait'].includes(allowed.parameters[value.name])) reject(value.pointer, '上机前的调用只能填写配置了角色的设备命令和运行器选项参数');
+    const seat = profile.seats.find((v) => v.object === call.object);
+    if (!seat || seat.ordinal >= profile.device_count) reject(at, '上机前的调用必须发给预检设备数以内的座位');
+    let g: string; try { g = encodeG(call, gOptions(call.object, call.method, contract, profile)); } catch (e) { return reject(`${at}/G`, e instanceof Error ? e.message : 'G 无法往返'); }
+    return { description: FORMAT.preparation_description, object: call.object, method: call.method, g, h: '', i: '', includeBlockCols, assertions: [] };
+  });
 }
 function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;

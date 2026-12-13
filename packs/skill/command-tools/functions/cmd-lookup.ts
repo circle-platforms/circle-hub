@@ -274,6 +274,7 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
   const out = [`# 产品声明的命令规则（command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${pairs.map((pair) => pair.join('/')).join('、') || '无'}。`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
+  for (const secret of policy.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`# 口令位：这条命令的第 ${secret.parameter + 1} 个参数是产品声明的口令位（依据：${secret.source}），带这个参数的命令不发到设备。`);
   if (readOnly !== undefined) out.push(`# 这条命令在产品声明的只读前缀 ${readOnly} 下。`);
   else if (levels !== null) out.push(`# 这条命令的级别 ${levels.join('、')} 不在产品声明的配置级别里，不需要逆操作。`);
   else {

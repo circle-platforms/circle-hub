@@ -155,3 +155,16 @@ test('a run where both cases have logs is read as before', () => {
   const result = delivery.assemble([A, B], [both]);
   assert.deepEqual(result.cases.map((c) => [c.status, c.history.length, c.not_executed]), [['failed', 1, undefined], ['unsettled', 1, undefined]]);
 });
+
+test('a case the pipeline left out before a plan of it was accepted is delivered as not written and does not hold the delivery back', () => {
+  // 2026-12-11: the writer declared one case skipped, the pipeline stopped it and left it out, and the delivery wrote the two verified cases
+  // and then stopped as incomplete: the Hub had nothing about a plan that was never sent to it.
+  const unrun: CaseOutcome = { autoid: B, status: 'unrun', history: [] };
+  assert.deepEqual(delivery.closeUnrun([unrun], {}).cases[0].pending, ['没有取得可核验的计划结论或具名缺失事实出口'], 'a case nothing is recorded about still waits for a named exit');
+  const settled = delivery.closeUnrun([unrun], {}, undefined, undefined, new Set([B])).cases[0];
+  assert.deepEqual([settled.unwritten, settled.pending, settled.closing], [true, undefined, undefined]);
+  const input: ReportInput = { ...inputOf(settled), notes: { cases: { [B]: { judged: '合成说明', cause: '没有写成，没有上机验证：合成原因', remedy: '合成下一步' } } } };
+  assert.deepEqual(delivery.closingHints([settled], input.notes), []);
+  assert.equal(delivery.caseDisposition(settled), 'quarantined');
+  assert.equal(delivery.caseConclusion(input, settled), `原始用例 ${B} 合成用例 502：没有写成自动化用例，没有上机。原因（模型的分析）：没有写成，没有上机验证：合成原因。`);
+});

@@ -57,6 +57,14 @@ test('a kit is its manifest and its files; what cannot be used is named to the o
   const { kits, problems } = await loadProgramKits(root);
   assert.deepEqual(kits.map((kit) => kit.id), ['good']);
   assert.equal(kits[0]!.directory, join(root, 'good'));
+  // What a jump host is handed decides the content of a kit: the same files under another title are the same content, and a file with
+  // another digest is another content under the same id.
+  const [retitled, refilled] = [await scratch(t), await scratch(t)];
+  await kitIn(retitled, 'good', (manifest) => { manifest.title = '换了名字的合成验证程序'; });
+  await kitIn(refilled, 'good', (manifest) => { (manifest.files as Array<{ sha256: string }>)[1]!.sha256 = sha('another payload'); });
+  assert.match(kits[0]!.content, /^[0-9a-f]{64}$/);
+  assert.equal((await loadProgramKits(retitled)).kits[0]!.content, kits[0]!.content);
+  assert.notEqual((await loadProgramKits(refilled)).kits[0]!.content, kits[0]!.content);
   assert.equal(problems.length, 9);
   for (const name of ['other-id', 'no-script', 'short-file', 'extra-member', 'empty', 'Not_A_Kit', 'not-json', 'linked-kit', 'notes.txt']) assert.ok(problems.some((line) => line.startsWith(name + ':')), name);
   assert.ok(!problems.join('\n').includes('rm -rf'), 'a problem names where the manifest is wrong, never what it holds');

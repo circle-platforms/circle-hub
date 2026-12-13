@@ -11,6 +11,7 @@
     "captured_restore"
   ],
   "header_columns": 9,
+  "max_preparation_calls": 32,
   "manifest_device_types": [
     "load-balancer",
     "router",

@@ -55,7 +55,7 @@ test('an environment that names the address of a registered program is bound to 
   const w = await world(t);
   const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x') });
   assert.ok(registered.ok, registered.text);
-  assert.match(registered.text, /绑定了管理员登记的验证程序，上机验证可以做了/);
+  assert.match(registered.text, /绑定了验证程序，上机验证可以做了/);
   assert.deepEqual((registered.data as { on_device_verification: { bound: boolean } }).on_device_verification.bound, true);
   assert.equal(w.scripted.bound.length, 1);
   const bound = w.scripted.bound[0]!;
@@ -247,7 +247,7 @@ test('an address a program is registered at is bound as it always was, and no in
   assert.equal(w.scripted.bound.length, 1);
 });
 
-test('the receipt of an installation registers the program, binds the environment to it and keeps its address with the environment; registered again at that address, the environment is bound again and no command is offered', async (t) => {
+test('the receipt of an installation registers the program, binds the environment to it and keeps its address with the environment; registered again at that address, the environment is bound again and no command is offered, until the Hub holds other files of the kit than it was installed from', async (t) => {
   const w = await installingWorld(t);
   assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
   const done = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
@@ -269,6 +269,31 @@ test('the receipt of an installation registers the program, binds the environmen
   assert.equal(verificationOf(again).install, undefined);
   assert.equal(w.prepared.length, asked, 'no new installation');
   assert.equal(w.scripted.bound.length, 2, 'the Hub is asked to bind each time; it is the Hub that makes it one executor');
+  // The Hub holds other files of the kit by now than the program was installed from: the environment stays bound, and the answer
+  // carries the command again, last, to be copied as it stands.
+  const documents = { contract: CONTRACT, profile: Buffer.from(JSON.stringify(PROFILE)) };
+  const registerAgain = (origin?: string) => w.store.registerAsync(w.owner, { inventory: inventory('bed-x', RECEIVED.endpoint) }, origin === undefined ? {} : { origin });
+  w.say.program = { ok: true, program: { id: 'exe_installed_program', documents, reinstall: 'another' } };
+  const changed = await registerAgain(ORIGIN);
+  assert.ok(changed.ok, changed.text);
+  assert.equal(verificationOf(changed).bound, true);
+  assert.deepEqual(verificationOf(changed).install, { command: COMMAND, expires_at: EXPIRES });
+  assert.match(changed.text, /上机验证可以做了。 Hub 现在备的验证程序安装包（合成验证程序）不是这套环境的验证程序登记时用的那一份。要换成现在这一份，在跳板机 192\.0\.2\.250 上以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed\/program 的 receipt。命令在 \d{4}-\d{2}-\d{2} \d{2}:\d{2} 前有效：\n/);
+  assert.ok(changed.text.endsWith('：\n' + COMMAND));
+  assert.equal(w.prepared.length, asked + 1);
+  // Installed before the Hub kept which files: said as that, with the same command.
+  w.say.program = { ok: true, program: { id: 'exe_installed_program', documents, reinstall: 'unrecorded' } };
+  const unrecorded = await registerAgain(ORIGIN);
+  assert.match(unrecorded.text, /这套环境的验证程序登记时，Hub 没有记下用的是哪一份安装包；Hub 现在备的是合成验证程序。要换成现在这一份，/);
+  assert.deepEqual(verificationOf(unrecorded).install, { command: COMMAND, expires_at: EXPIRES });
+  // Without the address of the Hub it is not asked for a command; when it can make none, nothing is added: the environment is bound either way.
+  const before = w.prepared.length;
+  const quiet = await registerAgain();
+  assert.deepEqual([verificationOf(quiet).bound, verificationOf(quiet).install, w.prepared.length], [true, undefined, before]);
+  w.say.prepare = async () => ({ ok: false, said: '这个 Hub 没有可以由成员安装的验证程序。' });
+  const none = await registerAgain(ORIGIN);
+  assert.deepEqual([verificationOf(none).bound, verificationOf(none).install], [true, undefined]);
+  assert.doesNotMatch(none.text, /安装包/);
 });
 
 test('a booking taken before the environment was bound holds the devices and no run: once it is bound the member is told that a compile cannot use that booking and how to book again', async (t) => {
