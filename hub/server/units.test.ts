@@ -114,7 +114,7 @@ test('the CSP pins every script by hash and permits only the same-origin stylesh
   assert.equal([...lively.matchAll(/<script\b/g)].length, 3, 'the theme script and the live module');
   assert.ok(lively.includes(THEME_TAGS));
   assert.ok(lively.includes(LIVE_TAG));
-  assert.match(lively, /<div class="live-module" id="live-m" data-live="task\.updated"><p>x<\/p><\/div>/);
+  assert.match(lively, /<div class="ch-contents" id="live-m" data-live="task\.updated"><p>x<\/p><\/div>/);
 });
 
 test('loopback origins and the Host values the server answers to', () => {

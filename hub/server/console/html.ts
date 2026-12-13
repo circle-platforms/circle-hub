@@ -220,10 +220,10 @@ export function section(title: string, body: unknown, hint?: string, count?: num
 
 /**
  * A module the live updates refresh (script.ts): a stable id, the events of console/live.ts that change it, and the run or
- * the job it shows when it shows one. It adds no box of its own.
+ * the job it shows when it shows one. It adds no box of its own (the library's ch-contents).
  */
 export function liveModule(id: string, events: readonly LiveEventName[], body: unknown, of: { run?: string; job?: string } = {}): Html {
-  return html`<div class="live-module" id="live-${id}" data-live="${events.join(' ')}"${of.run === undefined ? '' : html` data-live-run="${of.run}"`}${of.job === undefined ? '' : html` data-live-job="${of.job}"`}>${body}</div>`;
+  return html`<div class="ch-contents" id="live-${id}" data-live="${events.join(' ')}"${of.run === undefined ? '' : html` data-live-run="${of.run}"`}${of.job === undefined ? '' : html` data-live-job="${of.job}"`}>${body}</div>`;
 }
 
 /** Monospace text, for digests, references and JSON. */

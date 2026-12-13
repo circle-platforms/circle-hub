@@ -209,7 +209,7 @@ function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): H
     const ran = task.rounds > 0;
     const interval = !TIMED.has(task.name) ? '按需' : task.gap_ms !== null ? period(task.gap_ms) : ran ? '只跑过 1 次' : '近 24 小时没有运行';
     return [
-      html`${TASK_LABEL[task.name]} ${code(task.name)}`,
+      html`${TASK_LABEL[task.name]} <code class="${TABLE_PARTS.aside}">${task.name}</code>`,
       ran ? count(Math.round(task.db_rows / task.rounds)) : '暂无数据',
       ran ? size(task.db_bytes / task.rounds) : '暂无数据',
       interval, duration(task.last_ms), when(task.last_at, now), count(task.db_rows), size(task.db_bytes),

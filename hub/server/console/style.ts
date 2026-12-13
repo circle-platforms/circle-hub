@@ -5,7 +5,6 @@ import { css as DESIGN_CSS } from 'circle-design/console-css';
 
 const BASE_CSS = `
 .hub-original-preview{max-height:55vh;overflow:auto}
-.live-module{display:contents}
 `;
 
 // Composition rules adapt the shared components without introducing a second palette.
@@ -49,10 +48,6 @@ const HEALTH_CSS = `
 [data-area-content] > [data-cards] + :is(.ch-section, .hub-stack), [data-area-content] > :is(.ch-section, .hub-stack) + [data-cards] { margin-top: var(--space-5); }
 .hub-event-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
 @media (max-width: 1180px) { .hub-event-top { grid-template-columns: minmax(0, 1fr); } }
-/* A narrow window keeps a background task's name and drops its code name. */
-@media (max-width: 760px) {
- .ch-table[data-view="background"] td:first-child > code { display: none; }
-}
 `;
 
 export const CSS = `${FONT_CSS}\n${DESIGN_CSS}\n${BASE_CSS}\n${SHELL_CSS}\n${HEALTH_CSS}\n`;
