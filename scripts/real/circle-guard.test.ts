@@ -661,8 +661,13 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add' --heads 'orbit' --param 'orbit link' --heads 'orbit beacon'`), `${profile}: mixed lookups`);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit link' --run other --heads 'orbit'`), /--run 写了两次/);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --json`), `${profile}: check json`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --check 'orbit link off' --json`), `${profile}: repeat checks`);
+      h.assertRefused3(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --run other --check 'orbit link off'`), /--run 写了两次/);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --method 'routera.cmd'`), `${profile}: method`);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'APV_0'`), `${profile}: methods`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --method 'widget-seat.configure' --method 'widget-host.shell'`), `${profile}: repeat method`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'widget-seat' --methods 'widget-host'`), `${profile}: repeat methods`);
+      h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE' --block 'CAPTURE_COMPARE'`), /--block 写了两次/);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE'`), `${profile}: block`);
       h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --method=routera.cmd`), /不认“=”/);
       h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --block 'CONFIG' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);

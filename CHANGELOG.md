@@ -4,6 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Check up to eight inline commands or look up eight methods in one call. Reuse the verified input bytes within each workbook generation or method lookup.
+- Recheck visible reservation digests before loading full bindings for a single run.
+
 - Identify complete refusal passages in downloaded sessions by their original line numbers.
 - Batch permission checks for live knowledge views within each request.
 
