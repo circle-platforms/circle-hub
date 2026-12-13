@@ -334,6 +334,9 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
   if(!jobs.length)return;
   const actions=await actionsOf(ctx.deps.records.store,run.run);
   for(const job of jobs){
+    // The plan and verification runs both project this job. Only its verification run resumes it:
+    // otherwise each run's observation appends journal entries that wake the other run again.
+    if(job.verification_run!==run.run)continue;
     const prior=[...actions].reverse().find(a=>a.body.detail.reconciled_job===job.job);
     const uncertain=jobUncertain(job);
     const growing=watching?.get(job.job)!==undefined&&watching.get(job.job)!==job.status.events;

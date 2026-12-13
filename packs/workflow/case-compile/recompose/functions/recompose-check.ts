@@ -5,6 +5,7 @@ import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evi
 import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
+import { validContext } from './execution-context.ts';
 import { schema } from './schema.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
@@ -284,6 +285,14 @@ export function checkRecomposition(input: any): any[] {
     const caseId = record.test_case_identifier;
     if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份');
+    // A path quote supports the model's claim only. Runtime authorization belongs to the bound profile.
+    if (record.execution_context !== undefined) {
+        const { segment, identity, depth, quote } = record.execution_context;
+        const original = Array.isArray(fields.path) ? fields.path[depth] : undefined;
+        if (fields.execution_context !== undefined || !validContext({ segment, identity }) || original !== quote ||
+            !quote.includes(segment) || !quote.includes(identity))
+            bad('quote_not_verbatim', 'execution_context 仅用于原件没有声明执行范围的用例。depth 从 0 起，quote 须逐字等于该层路径原文，并包含分区和身份两个标识', '/record/0/data/execution_context');
+    }
     if (fields.missing?.length)
         inconc(fields.missing.join('；'), '作者');
     if (!atoms.length)
@@ -294,8 +303,8 @@ export function checkRecomposition(input: any): any[] {
         bad('atom_dropped', '用例原句全集不等于结构投影', {}, { expected: ids });
     for (const atom of atoms) {
         const row = declared.find((a: any) => a.id === atom.id);
-        if (!row || row.text !== atom.text || row.quote_ref !== atom.reference || canonicalJson(row.span) !== canonicalJson([atom.start, atom.end]))
-            bad('quote_not_verbatim', '溯源原句表必须逐字等于投影的用例原句及位置');
+        if (!row || row.kind !== atom.kind || row.text !== atom.text || row.quote_ref !== atom.reference || canonicalJson(row.span) !== canonicalJson([atom.start, atom.end]))
+            bad('quote_not_verbatim', '溯源原句的类型、原文和位置须与投影一致');
     }
     const obj = record.test_objective, expStmt = record.expected_results?.statement;
     if (!object(obj) || obj.verbatim !== true || !atoms.some(a => (a.kind === 'action' || a.kind === 'intent') && a.text === obj.text && a.reference === obj.quote_ref))
@@ -313,7 +322,11 @@ export function checkRecomposition(input: any): any[] {
         inconc('缺方法来源和具名声明位置', '重组模型');
     const actions: any[] = Array.isArray(record.test_inputs?.actions) ? record.test_inputs.actions : [];
     const actionAtoms = atoms.filter(a => a.kind === 'action');
-    if (actions.length !== actionAtoms.length || actions.some(a => !actionAtoms.some(src => src.id === a.atom_id && src.text === a.text && src.reference === a.quote_ref)))
+    const actionByAtom = new Map(actions.map(a => [a.atom_id, a]));
+    if (actions.length !== actionAtoms.length || actionAtoms.some(src => {
+        const action = actionByAtom.get(src.id);
+        return !action || action.text !== src.text || action.quote_ref !== src.reference;
+    }))
         bad('quote_not_verbatim', 'test_inputs.actions 必须逐条对应作者动作原句，不能增删或改写原句');
     const coverage = trace.coverage ?? {}, mapped = object(coverage.mapped) ? coverage.mapped : {}, unmapped = Array.isArray(coverage.unmapped) ? coverage.unmapped : [], slots: any[] = Array.isArray(record.expected_results?.slots) ? record.expected_results.slots : [];
     if (canonicalJson(key(coverage.author_atoms)) !== canonicalJson(key(ids)) || canonicalJson(key([...Object.keys(mapped), ...unmapped])) !== canonicalJson(key(ids)) || new Set([...Object.keys(mapped), ...unmapped]).size !== ids.length)

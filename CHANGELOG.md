@@ -4,6 +4,46 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Retain complete device replies in the return index when the command echo was clipped.
+- Recheck dispatch inputs with current permissions and share verified reads only while preparing one evaluation.
+
+- Retain verified drafts by content digest when resuming interrupted script writers. The writer still checks the plan and submits it to the regular review process.
+
+- Let a retry delay overlap a slow agent after completed work is saved. Record results that arrive during the delay before assigning more work.
+
+- Check up to eight inline commands or look up eight methods in one call. Reuse the verified input bytes within each workbook generation or method lookup.
+- Recheck visible reservation digests before loading full bindings for a single run.
+
+- Identify complete refusal passages in downloaded sessions by their original line numbers.
+- Batch permission checks for live knowledge views within each request.
+
+- Verify selected lines of failed host assertions against both device reports before requesting another analysis.
+- Recheck visible records and their contents when reusing compact job histories for lease checks.
+
+- Read one frozen command catalog for up to eight parameter or prefix queries, with ordered results and explicit omissions.
+
+- Allow workflow callers to set case concurrency and wait before retrying incomplete agent calls with an alternate model.
+
+- Verify a line selection returned as text against the original file and recorded device refusal before asking an analyst to repeat the work.
+
+- Skip repeated release diagnostics for unrelated manifests after confirming a matching executor. Retry rejected quotations with verified file and line selections and trace rejected commands to the frozen recomposition.
+
+- Point writers to every repeated device rejection during local checks of revised plans.
+
+- Let failure analysts cite lines from a verified device log and keep completed notes when a sibling agent cannot start. Allow structured workflow results in the local ops profile.
+
+- Generate only the cleanup still needed after replaying authored operations, and point generated cleanup errors back to the plan. Preserve unknown device readings and detect missing authenticated metadata when verifying a restored vault.
+
+- Preserve completed work during an agent outage and keep earlier exclusions when splitting an unsubmitted plan. Report an oversized plan with its measured row count. Count distinct device passes and deliveries within the same rolling 24 hours.
+
+- Deliver consecutive mind map scopes independently and verify prior deliveries on resume. Bind scoped operations to registered execution identities, workbook bytes and per-row receipts.
+- Verify an executor’s document identity before writing and dispatch. Support conditional range downloads, shared judgment premises and optional job completion timestamps for delivery counts.
+
+- Match each completed booking to its run before recommending it for a compile. Read specification quotes in decoded mind map nodes so JSON escapes cannot be mistaken for digits of the requirement number.
+
+- Compile against the frozen dispatch limit, reuse the accepted plan for later batches and resume each batch from its own jobs. Delivery checks each workbook against the bytes sent and retains the separate verified files. Rework uses the evidence of the matching batch and sets aside a documented conflict for review only after checking the source quotes and device output. Recomposition checks every original action and statement type.
+- Check a locked build on every seat before dispatch or automatic cleanup. An authorized submitter can read back a current result recorded after disconnection without dispatching the same job again.
+
 ## 0.5.18 - 2026-12-13
 
 - Store the judgments a job rests on once in its result (decision 239; Hub core only, no pack changes). Every row of the stored result of a job repeated the whole list of model judgments the job was conditional on, so the result grew with rows times judgments. On 2026-12-13 the results of two jobs of 11 and 10 cases were 13.5 MB and 12.1 MB, one copy of the list being 1.1 MB; computed from the accepted results of the five merge runs of 26 cases a member had ready that day, their job results would have been 23 to 51 MB, at least three of them more than the 32 MiB a stored original may have, so that the result could not have been kept after the devices had run. A row whose list is the list of its job now stores `{"$ref":"#/judgment_premises","sha256":"…"}` and the list stays once at the root of the result; `currentProjection` checks the digest of the result, the pointer and the digest of the list before it hands the rows to their readers as before. A row with a list of its own keeps it, results stored earlier stay readable, and the job list and the claims of a validation result keep their shapes. A Hub older than this release cannot read the rows of a result written by this one.

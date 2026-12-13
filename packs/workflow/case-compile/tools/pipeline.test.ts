@@ -1,5 +1,6 @@
+import { recordSha256 } from '../functions/recomposition.ts';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
+import { draftPlan, draftRun } from '../testing/flow-bench.ts';
 import { OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, reopen, resume, retry, rework, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
@@ -95,6 +97,89 @@ test('resume lists the task of every running case, the one a gate just dispatche
   delete state.cases[2]!.pending;
   delete state.cases[1]!.action;
   await assert.rejects(resume(state, gates(t.run)), /这份状态没有记下 重组 01 派出的任务：不能接着派，从 init 重新开始/);
+});
+
+test('only an explicitly reassigned writer gets a checked, private copy of new bytes for its own run and attempt', async () => {
+  await world(2);
+  await draftRun(OPEN.plan_run, 2);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const c = state.cases[0]!, dir = 'cases/17', target = dir + '/plan/00.json';
+  c.stage = 'accepted'; c.k = '17'; c.run_index = '01';
+  await mkdir(dir + '/plan', { recursive: true });
+  await writeFile(target, draftPlan('00'));
+  const t = tools(() => undefined), g = gates(t.run);
+  const first = await resume(state, g), before = structuredClone(state), calls = t.calls.length;
+  assert.deepEqual((await resume(state, g, '17')), first, 'the previous round left this file in place');
+  const other = (fields: object) => JSON.stringify({ ...JSON.parse(draftPlan('00')), ...fields });
+  for (const invalid of ['{', draftPlan('01'), draftPlan('00', 99999999), other({ run: 'run_other' }), other({ steps: [null] }), other({ handling: 'skipped', reason: '合成' })]) {
+    await writeFile(target, invalid);
+    assert.equal((await resume(state, g, '17')).drafts, undefined);
+  }
+  const bytes = draftPlan('00', 61), copy = dir + '/draft-' + createHash('sha256').update(bytes).digest('hex') + '.json';
+  await writeFile(target, bytes);
+  assert.deepEqual(await resume(state, g), first, 'ordinary resume cannot say which agents are still working');
+  const legacy = structuredClone(state); delete legacy.cases[0]!.writer_input;
+  const stale = structuredClone(state); stale.cases[0]!.attempts.write++;
+  for (const other of [legacy, stale, { ...state, plan_run: 'run_other' }]) assert.equal((await resume(other, g, 'all')).drafts, undefined);
+  await draftRun('run_other', 2);
+  assert.equal((await resume(state, g, '17')).drafts, undefined);
+  await draftRun(OPEN.plan_run, 2);
+  assert.deepEqual(readdirSync(dir), ['plan']);
+  const kept = await resume(state, g, '17'), info = await stat(copy);
+  assert.deepEqual(kept, { ...first, drafts: { '编写 17': copy } });
+  assert.equal(info.mode & 0o777, 0o400);
+  assert.equal(readFileSync(copy, 'utf8'), bytes);
+  assert.deepEqual(await resume(state, g, 'all'), kept);
+  assert.equal((await stat(copy)).ino, info.ino);
+  assert.deepEqual(readdirSync(dir + '/plan'), ['00.json']);
+  assert.ok(!existsSync(dir + '/ready'));
+  assert.deepEqual(state, before);
+  assert.equal(t.calls.length, calls);
+  await writeFile('pipeline.json', JSON.stringify(state));
+  const args = ['resume', '--state', 'pipeline.json', '--hub', g.hub, '--plumb', g.plumb, '--case'];
+  for (const values of [[], [''], ['01'], ['19'], ['17,17'], ['17,'], ['17', '--case', '17']]) {
+    const rejected = await runPipe([...args, ...values], [g.token, g.plumbKey], t.run);
+    assert.notEqual(rejected.code, 0, JSON.stringify(values));
+    assert.match(rejected.err, /--case/);
+  }
+});
+
+test('a writer cannot archive through a linked target or overwrite a preexisting digest path', async () => {
+  const root = await world(1);
+  await draftRun(OPEN.plan_run);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const g = gates(tools(() => undefined).run), dir = 'cases/00', target = dir + '/plan/00.json';
+  state.cases[0]!.stage = 'accepted';
+  await resume(state, g);
+  const bytes = draftPlan('00'), copy = dir + '/draft-' + createHash('sha256').update(bytes).digest('hex') + '.json';
+  await mkdir(dir + '/plan', { recursive: true });
+  await writeFile('unrelated.json', bytes, { mode: 0o600 });
+  for (const make of [link, symlink]) {
+    await make(join(root, 'unrelated.json'), target);
+    await assert.rejects(resume(state, g, '00'));
+    assert.ok(!existsSync(copy));
+    await rm(target);
+  }
+  await writeFile(target, bytes);
+  await rename(dir + '/plan', 'other-case');
+  await symlink(join(root, 'other-case'), dir + '/plan');
+  await assert.rejects(resume(state, g, '00'));
+  await rm(dir + '/plan');
+  await rename('other-case', dir + '/plan');
+  for (const make of [link, symlink]) {
+    await make(join(root, 'unrelated.json'), copy);
+    await assert.rejects(resume(state, g, '00'));
+    await rm(copy);
+  }
+  await writeFile(copy, 'untouched', { mode: 0o600 });
+  await assert.rejects(resume(state, g, '00'), { code: 'EEXIST' });
+  assert.equal(readFileSync(copy, 'utf8'), 'untouched');
+  assert.equal(readFileSync(target, 'utf8'), bytes);
+  const unsafe = structuredClone(state);
+  unsafe.cases[0]!.stage = 'accepted';
+  unsafe.cases[0]!.run_index = '00';
+  unsafe.cases[0]!.plan.index = '../00';
+  await assert.rejects(resume(unsafe, g));
 });
 
 test('init pairs the cases of a compile run that binds its recomposition after the start, in the shape the Hub exports them', async () => {
@@ -1782,6 +1867,261 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
 
 function stateAutoid(n: number) { return '99000000000000' + String(1000 + n); }
 
+test('note resolves an inclusive line selection from one verified output of the current batch and stores only the quotation', async t => {
+  const before = process.cwd(), scratch = await mkdtemp(join(tmpdir(), 'note-lines-'));
+  process.chdir(scratch);
+  t.after(async () => { process.chdir(before); await rm(scratch, { recursive: true, force: true }); });
+  const dir = 'returns-2-b2', autoid = stateAutoid(0), other = stateAutoid(1);
+  const run = 'run_01' + 'a'.repeat(24), plan_run = 'run_01' + 'b'.repeat(24), job = 'c'.repeat(64), sha256 = 'd'.repeat(64);
+  const folder = join(job.slice(0, 12), 'cases', autoid), log = join(folder, 'log.txt'), session = join(folder, 'session-1.txt');
+  const otherLog = join(job.slice(0, 12), 'cases', other, 'log.txt');
+  const lines = Array.from({ length: 14 }, (_, n) => '观察 ' + n + '\t返回 ' + n);
+  lines[3] = 'progress 10%\rprogress 100%'; lines[4] = ''; lines[7] += '\r';
+  const logText = '前文\n' + lines.join('\r\n') + '\n后文\n', sessionText = '合成命令\r\n拒绝执行';
+  const ref = (v: string | Buffer) => 'src:' + createHash('sha256').update(v).digest('hex');
+  const sessionName = '../not-a-path';
+  const indexed = { item: autoid, verdict: 'fail', log, sessions: { [sessionName]: session } };
+  const index = { schema: 'device-returns@1', format: 3, run, jobs: [{ job, plan_run, workbook_sha256: sha256, outcome: 'effective', ended: 'done', rows: [
+    indexed, { item: other, verdict: 'fail', log: otherLog, sessions: {} },
+  ] }] };
+  const jobs = { schema: 'run-jobs@1', run, jobs: [{ job, verification_run: run, plan_run, sha256, items: [autoid, other], outcome: 'effective', ended: 'done', frozen: false, rows: [
+    { item: autoid, verdict: 'fail', evidence: { log: ref(logText), sessions: { [sessionName]: ref(sessionText) } } },
+    { item: other, verdict: 'fail', evidence: { log: ref(logText) } },
+  ] }] };
+  const save = async (key: string, value: unknown) => writeFile(join(dir, key), JSON.stringify(value));
+  await mkdir(join(dir, folder), { recursive: true });
+  await mkdir(join(dir, job.slice(0, 12), 'cases', other), { recursive: true });
+  await writeFile(join(dir, log), logText);
+  await writeFile(join(dir, session), sessionText);
+  await writeFile(join(dir, otherLog), logText);
+  await save('index.json', index); await save('jobs.json', jobs);
+  const select = { source: log, first_line: 2, last_line: 15 };
+  const result = (evidence: unknown) => ({ judged: '无结论', remedy: '复核合成输出', evidence });
+  const invoke = (evidence: unknown, returns = dir) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '01', '--round', '2',
+    ...(returns ? ['--returns', returns] : []), '--result', Buffer.from(JSON.stringify(result(evidence))).toString('base64')], []);
+  const incomplete = lines.filter(Boolean).join('\n');
+  const attempt = spawnSync(process.execPath, [join(import.meta.dirname, 'pipeline.ts'), 'note', '--dir', 'notes', '--autoid', autoid,
+    '--index', '01', '--round', '2', '--returns', dir, '--result', Buffer.from(JSON.stringify(result(incomplete))).toString('base64')], { encoding: 'utf8' });
+  assert.equal(attempt.status, 65);
+  assert.deepEqual(JSON.parse(attempt.stdout), {
+    path: '/evidence', autoid, index: '01', round: 2, sources: [{ source: log, lines: 16 }, { source: session, lines: 2 }],
+  });
+  assert.doesNotMatch(attempt.stderr + attempt.stdout, /前文|进程凭证|progress|合成命令|拒绝执行|观察/);
+  assert.equal(existsSync(join('notes', '01.json')), false);
+  assert.equal((await invoke('not present', '')).code, 0, 'the old no-returns CLI still accepts text');
+  assert.equal((await invoke({ ...select, last_line: 17 })).out, '', 'line-selection errors are not quote mismatches');
+  const kept = await invoke(select);
+  assert.equal(kept.code, 0, kept.err);
+  const path = join('notes', '01.json'), saved = readFileSync(path, 'utf8');
+  const expected = lines.join('\r\n').replace(/(?<!\r)\r\n/g, '\n');
+  assert.deepEqual(JSON.parse(saved), { round: 2, cases: { [autoid]: { ...result(expected), round: 2 } } });
+  const extract = async (evidence: unknown) => (await recordNote({ dir: 'notes', autoid, index: '00', round: 2, returns: dir, result: result(evidence) })).note.evidence;
+  assert.equal(await extract({ source: session, first_line: 1, last_line: 2 }), '合成命令\n拒绝执行');
+  assert.equal(await extract({ source: session, first_line: 2, last_line: 2 }), '拒绝执行');
+  assert.equal(await extract({ source: log, first_line: 5, last_line: 5 }), lines[3]);
+  assert.equal(await extract({ source: log, first_line: 16, last_line: 16 }), '后文');
+
+  const denied = async (evidence: unknown, returns = dir) => {
+    const bad = await invoke(evidence, returns);
+    assert.equal(bad.code, 65, JSON.stringify(evidence));
+    assert.doesNotMatch(bad.err, /前文|拒绝执行|合成命令|秘密内容|进程凭证/);
+    assert.equal(readFileSync(path, 'utf8'), saved, 'a refusal does not replace the previous note');
+    return bad.err;
+  };
+  for (const first_line of [-1, 0, 1.5, '1', null, undefined, Number.MAX_SAFE_INTEGER + 1]) await denied({ ...select, first_line });
+  for (const last_line of [1, 17, null, 2.5, '3', undefined]) await denied({ ...select, last_line });
+  assert.match(await denied({ ...select, last_line: 17 }), /last_line.*17.*16/);
+  for (const source of ['', null, undefined, sessionName, otherLog, 'log.txt', '/' + log, '../' + log, dir + '/' + log, './' + log, log + '\0']) await denied({ ...select, source });
+  for (const evidence of [null, [], false, { ...select, extra: '秘密内容' }, { ...select, first_line: 6, last_line: 6 }]) await denied(evidence);
+  await denied(select, '');
+  await denied(select, 'returns-2');
+  await save('index.json', { ...index, jobs: [{ ...index.jobs[0], rows: [indexed, indexed] }] });
+  await denied(select);
+  await save('index.json', { ...index, jobs: [{ ...index.jobs[0], rows: [{ ...indexed, sessions: { x: log } }] }] });
+  await denied(select);
+  await save('index.json', { ...index, jobs: [{ ...index.jobs[0], rows: [{ ...indexed, log: otherLog }] }] });
+  await denied({ ...select, source: otherLog });
+  await save('index.json', index);
+  for (const patch of [{ frozen: true }, { ended: 'unknown' }, { outcome: 'not_dispatched' }, { plan_run: run }, { verification_run: plan_run }, { sha256: job }, { rows: [jobs.jobs[0].rows[0], jobs.jobs[0].rows[0]] }]) {
+    await save('jobs.json', { ...jobs, jobs: [{ ...jobs.jobs[0], ...patch }] });
+    await denied(select);
+    assert.equal((await invoke(incomplete)).out, '');
+  }
+  await rm(join(dir, 'jobs.json')); await denied(select);
+  const legacy = await invoke(incomplete);
+  assert.deepEqual([legacy.code, legacy.out], [65, '']);
+  assert.equal((await extract('合成命令')), '合成命令');
+  await save('jobs.json', jobs);
+  await writeFile(join(dir, log), '进程凭证\n' + logText); await denied(select);
+  assert.deepEqual(JSON.parse((await invoke(incomplete)).out).sources, [{ source: session, lines: 2 }]);
+  await rm(join(dir, log)); await denied(select);
+  await symlink(join(scratch, dir, otherLog), join(dir, log)); await denied(select);
+  assert.deepEqual(JSON.parse((await invoke(incomplete)).out).sources, [{ source: session, lines: 2 }]);
+  await denied('后文');
+  assert.equal(await extract('合成命令'), '合成命令', 'a rejected link does not hide a regular session of the same case');
+  await rm(join(dir, log));
+  const invalid = Buffer.from([0xff, 0x0a]);
+  jobs.jobs[0].rows[0].evidence.log = ref(invalid);
+  await save('jobs.json', jobs); await writeFile(join(dir, log), invalid);
+  await denied({ ...select, first_line: 1, last_line: 1 });
+  await symlink(join(scratch, dir), 'linked-returns');
+  await denied('合成命令', 'linked-returns');
+  await rm(join(dir, 'index.json'));
+  await writeFile('other-index.json', JSON.stringify(index));
+  await symlink(join(scratch, 'other-index.json'), join(dir, 'index.json'));
+  await denied('合成命令');
+});
+
+test('a stringified line choice must fail literal matching and cover an indexed refusal in the verified bytes', async t => {
+  const cwd = process.cwd(), scratch = await mkdtemp(join(tmpdir(), 'encoded-note-'));
+  process.chdir(scratch);
+  t.after(async () => { process.chdir(cwd); await rm(scratch, { recursive: true, force: true }); });
+  const dir = 'returns-1', autoid = stateAutoid(0), run = 'run_01' + 'a'.repeat(24), job = 'c'.repeat(64);
+  const base = join(job.slice(0, 12), 'cases', autoid), log = join(base, 'log.txt'), session = join(base, 'dut.txt');
+  await mkdir(join(dir, base), { recursive: true });
+  const select = (source: string, first_line: number, last_line: number) => JSON.stringify({ source, first_line, last_line });
+  const command = 'widget configure example', prompt = 'seat(config)#', reply = ['Synthetic reply.', 'Synthetic refusal.'];
+  const literal = select(session, 1, 5), stamp = '2026-01-02 03:04:05 ';
+  const logLines = ['192.0.2.7 - sends command in enable: ' + command, '#### Fail Num 1: fail to find example in:', command, '', ...reply].map(s => stamp + s);
+  const logText = [...logLines, literal, 'Exact reviewed line', command, '', ...reply].join('\r\n');
+  const sessionText = [prompt + command, '', ...reply, 'seat#', 'seat#widget wrong', '  ^', 'seat#'].join('\r\n');
+  const row = {
+    item: autoid, log, sessions: { dut: session }, verdict: 'inconc', runner_verdict: 'pass', pass_review: { where: '运行日志', line: 'Exact reviewed line' },
+    execution_refused: [{ session: 'dut', command, prompt, reply }],
+    syntax_rejected: [{ session: 'dut', command: 'widget wrong', prompt: 'seat#' }],
+  };
+  const ref = (s: string) => 'src:' + createHash('sha256').update(s).digest('hex'), hash = 'd'.repeat(64);
+  const bound = { job, plan_run: 'run_01' + 'b'.repeat(24), outcome: 'effective', ended: 'done' };
+  const writeIndex = (patch: object = {}) => writeFile(join(dir, 'index.json'), JSON.stringify({
+    schema: 'device-returns@1', format: 3, run, jobs: [{ ...bound, workbook_sha256: hash, rows: [{ ...row, ...patch }] }],
+  }));
+  await writeIndex();
+  await writeFile(join(dir, 'jobs.json'), JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{
+    ...bound, verification_run: run, items: [autoid], sha256: hash, frozen: false,
+    rows: [{ item: autoid, verdict: 'pass', evidence: { log: ref(logText), sessions: { dut: ref(sessionText) } } }],
+  }] }));
+  await writeFile(join(dir, log), logText);
+  await writeFile(join(dir, session), sessionText);
+  const invoke = async (evidence: string) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', dir, '--result',
+    Buffer.from(JSON.stringify({ judged: '合成判断', remedy: '合成处理', evidence })).toString('base64')], []);
+  const kept = async (raw: string, expected: string) => {
+    const result = await invoke(raw);
+    assert.equal(result.code, 0, result.err);
+    assert.equal(JSON.parse(readFileSync('notes/00.json', 'utf8')).cases[autoid].evidence, expected);
+  };
+  const refused = async (raw: string) => {
+    const result = await invoke(raw);
+    assert.equal(result.code, 65, raw);
+    assert.equal(JSON.parse(result.out).path, '/evidence');
+  };
+  await kept(literal, literal);
+  await kept(select(session, 1, 4), [prompt + command, '', ...reply].join('\n'));
+  await kept(select(session, 6, 7), 'seat#widget wrong\n  ^');
+  await kept(select(log, 1, 6), logLines.join('\n'));
+  await kept(JSON.stringify({ last_line: 8, first_line: 8, source: log }, null, 2), 'Exact reviewed line');
+  const valid = select(log, 1, 6);
+  for (const raw of [
+    select(session, 3, 4), select(session, 1, 3), select(session, 6, 6), select(log, 3, 6), select(log, 9, 12), select(log, 1, 5),
+    valid.replace('{', '{"source":"other",'), valid.replace('{', '{"first_line":2,'), valid.replace('{', '{"extra":1,'),
+    valid.replace('source', 's\\u006furce'), valid.replace('cases', 'c\\u0061ses'), valid.replace('":1,', '":"1",'),
+    valid.replace('":1,', '":1.00000000000000001,'), valid.replace('":1,', '":1e0,'), valid + '!', JSON.stringify(valid),
+  ]) await refused(raw);
+  await writeIndex({ execution_refused: [{ ...row.execution_refused[0], echo_cut: true }] });
+  await refused(valid);
+  await writeIndex({ execution_refused: [{ ...row.execution_refused[0], session: 'other' }] });
+  await refused(valid);
+  await writeIndex({ execution_refused: [{ ...row.execution_refused[0], reply: [reply[1]] }] });
+  await refused(valid);
+  await writeIndex({ syntax_rejected: [{ ...row.syntax_rejected[0], command: 'widget' }], pass_review: { where: '运行日志', line: 'reviewed line' } });
+  await refused(select(session, 6, 7));
+  await refused(select(log, 8, 8));
+  await writeIndex();
+  await writeFile(join(dir, session), sessionText + '\nchanged');
+  await refused(valid);
+  await kept(literal, literal);
+  const bindSession = async (bytes: string) => {
+    const jobs = JSON.parse(readFileSync(join(dir, 'jobs.json'), 'utf8'));
+    jobs.jobs[0].rows[0].evidence.sessions.dut = ref(bytes);
+    await writeFile(join(dir, 'jobs.json'), JSON.stringify(jobs));
+    await writeFile(join(dir, session), bytes);
+  };
+  await bindSession('\r' + sessionText);
+  await kept(valid, logLines.join('\n'));
+  await bindSession('unrelated\r' + sessionText);
+  await refused(valid);
+  await bindSession(sessionText.replace('widget', 'wid\rget'));
+  await refused(valid);
+});
+
+test('a stringified assertion range needs a complete host log frame and the same resolved failure in both receipts', async t => {
+  const cwd = process.cwd(), scratch = await mkdtemp(join(tmpdir(), 'assertion-note-'));
+  process.chdir(scratch);
+  t.after(async () => { process.chdir(cwd); await rm(scratch, { recursive: true, force: true }); });
+  const dir = 'returns-1-b2', autoid = stateAutoid(1), run = 'run_01' + 'a'.repeat(24), job = 'c'.repeat(64);
+  const folder = join(job.slice(0, 12), 'cases', autoid), log = join(folder, 'log.txt'), session = join(folder, 'host.txt');
+  await mkdir(join(dir, folder), { recursive: true });
+  const command = 'widget probe "red blue"', stamp = '2026-01-02 03:04:05 ';
+  const frame = ['host-b executes command: ' + command, '#### Fail Num 1: fail to find [abc]+ in:', command, 'synthetic value', 'host-b#'].map(line => stamp + line);
+  const select = (first_line = 2, last_line = 6, source = log) => JSON.stringify({ source, first_line, last_line });
+  const other = { item: stateAutoid(2), verdict: 'pass' };
+  const check = { condition: 'result.resolved', pointer: '/cases/1/result', declared_pointer: '/result', resolved: true, present: true,
+    mapped_verdict: 'fail', actual_sha256: 'a'.repeat(64), result_definition_sha256: 'b'.repeat(64) };
+  const hash = 'd'.repeat(64), bound = { job, plan_run: 'run_01' + 'b'.repeat(24), outcome: 'effective', ended: 'done' };
+  const write = async (lines = frame, indexPatch = {}, jobPatch = {}, literal = '') => {
+    const text = [stamp + 'before', ...lines, stamp + 'after', literal].join('\r\n');
+    const ref = 'src:' + createHash('sha256').update(text).digest('hex');
+    await writeFile(join(dir, log), text);
+    await writeFile(join(dir, session), text);
+    await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', format: 3, run, jobs: [{
+      ...bound, workbook_sha256: hash, rows: [{ item: autoid, verdict: 'fail', log, sessions: { host: session },
+        syntax_rejected: [], execution_refused: [], report_check: check, ...indexPatch }, other],
+    }] }));
+    await writeFile(join(dir, 'jobs.json'), JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{
+      ...bound, verification_run: run, items: [autoid, other.item], sha256: hash, frozen: false, rows: [{
+        item: autoid, verdict: 'fail', evidence: { log: ref, sessions: { host: ref } }, report_check: check, ...jobPatch,
+      }, other],
+    }] }));
+  };
+  const invoke = (evidence: string) => runPipe(['note', '--dir', 'notes', '--autoid', autoid, '--index', '01', '--round', '1', '--returns', dir, '--result',
+    Buffer.from(JSON.stringify({ judged: '合成判断', remedy: '合成处理', evidence })).toString('base64')], []);
+  const saved = () => JSON.parse(readFileSync('notes/01.json', 'utf8')).cases[autoid].evidence;
+  const retry = async (raw = select()) => {
+    const result = await invoke(raw);
+    assert.equal(result.code, 65);
+    assert.equal(JSON.parse(result.out).path, '/evidence');
+    assert.equal(saved(), frame.join('\n'));
+  };
+  await write(frame, {}, {}, select());
+  assert.equal((await invoke(select())).code, 0);
+  assert.equal(saved(), select(), 'a JSON-shaped literal is still a literal');
+  await write();
+  assert.equal((await invoke(select())).code, 0);
+  assert.equal(saved(), frame.join('\n'));
+  for (const raw of [select(2, 5), select(3, 6), select(1, 6), select(2, 6, session), select().replace('{', '{"last_line":5,')]) await retry(raw);
+  for (const [n, text] of [[0, 'host-b sends command: ' + command], [1, '#### Fail Num 1: fail to find  in:'],
+    [2, command + ' more'], [3, ''], [3, 'host-b#'], [3, 'host-b executes command: next'], [4, 'another#'], [4, 'host-b#more']] as const) {
+    await write(frame.with(n, stamp + text)); await retry();
+  }
+  await write(frame.with(3, 'synthetic value')); await retry();
+  for (const patch of [{ verdict: 'inconc' }, { report_check: undefined }, { report_check: { ...check, pointer: '/cases/0/result' } },
+    { report_check: { ...check, actual_sha256: 'd'.repeat(64) } }, { report_check: { ...check, result_definition_sha256: 'c'.repeat(64) } }]) {
+    await write(frame, patch); await retry();
+    await write(frame, {}, patch); await retry();
+  }
+  for (const patch of [{ resolved: false }, { resolved: 1 }, { present: false }, { mapped_verdict: 'pass' }, { condition: 'result.complete' },
+    { missing_fact: 'unresolved' }, { actual_sha256: '' }, { pointer: '/cases/2/result' }, { pointer: '/cases/01/result' }]) {
+    const changed = { report_check: { ...check, ...patch } };
+    await write(frame, changed, changed); await retry();
+  }
+  for (const patch of [{ syntax_rejected: undefined }, { execution_refused: undefined }, { execution_refused: null },
+    { syntax_rejected: [{ command }] }, { execution_refused: [{ command }] }, { pass_review: { line: 'other' } }]) {
+    await write(frame, patch); await retry();
+  }
+  await write(frame, {}, { reported_verdict: 'pass' }); await retry();
+  await write(); await writeFile(join(dir, log), frame.join('\n'));
+  await retry();
+});
+
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
   const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'fail' }]);
   await assert.rejects(rework(structuredClone(state), { ...OPENED, autoid: stateAutoid(0), scope: { words: 'x', cases: [stateAutoid(0)] } }, 'returns-1', undefined, gates(t.run)), /autoid 不能和 scope 或 exclude/);
@@ -1826,6 +2166,10 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
       mkdirSync(join(dir, 'items'), { recursive: true }); mkdirSync(join(dir, 'briefs'), { recursive: true });
       writeFileSync(join(dir, 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid, title: '合成 00' } }));
       writeFileSync(join(dir, 'briefs', '00.md'), '合成简报');
+      const record = { status: 'pass', test_case_identifier: { id: autoid, source_ref: 'subject' },
+        test_inputs: { actions: [{ adaptation: { commands: ['widget bad cmd'] } }] } };
+      mkdirSync(join(dir, 'records'), { recursive: true });
+      writeFileSync(join(dir, 'records', '00.json'), JSON.stringify({ record, record_sha256: recordSha256(record), source: 'subject', run: OPEN.recompose_run }));
       writeFileSync(join(dir, 'run.json'), JSON.stringify({ run: out[out.indexOf('--run') + 1]!, sources }));
     }
     if (tool === 'carry-plans.ts') return ok(JSON.stringify({ schema: 'carry-plans@1', carried: [], needs_recheck: [], skipped: { rework: [autoid] } }));
@@ -1858,6 +2202,9 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
   assert.equal(state.cases[0]!.prior!.at(-1)!.attribution, 'producer_error', 'the cause the kept analysis registered stays with the round');
   assert.equal(state.cases[0]!.prior_rejections?.length, 1);
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
+
+  const writing = t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args;
+  assert.ok(writing[writing.indexOf('--note') + 1]!.includes('/record/test_inputs/actions/0/adaptation/commands/0'));
 
   // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
   const gatesBefore = gateCalls;

@@ -54,7 +54,7 @@ export interface SyncOptions {
   concurrency?: number;
   /** List sources stored at most this many seconds ago are used again without a read (default the limit, 86400; 0 reads every one). */
   maxAgeSeconds?: number;
-  /** List sources read at the same time per production (default the limit, 4). */
+  /** Concurrent page reads in one plan round or list reads per production (default the service limit, 4). */
   readConcurrency?: number;
   signal?: AbortSignal;
   /**
@@ -228,16 +228,16 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
   let output: PlanAnswer | null = null;
   let planAction: string | null = null;
   for (let round = 1; round <= maxRounds; round++) {
-    const fresh: string[] = [];
-    for (const id of pending) {
-      if (Object.hasOwn(read, id)) continue;
-      if (reads >= maxReads) {
-        report.plan.limits.reads = true;
-        break;
-      }
-      reads++;
-      read[id] = await readPage(loader, id, context.limits.maxBuildBytes);
-      fresh.push(id);
+    // The plan has already named this whole round. Reserve its read budget before starting any page
+    // and expose the results in request order, irrespective of when the source systems answered.
+    const pendingPages = [...new Set(pending)].filter(id => !Object.hasOwn(read, id));
+    const fresh = pendingPages.slice(0, maxReads - reads);
+    if (fresh.length < pendingPages.length) report.plan.limits.reads = true;
+    reads += fresh.length;
+    const pages = await mapLimited(fresh, options.readConcurrency ?? context.limits.listReadConcurrency,
+      id => readPage(loader, id, context.limits.maxBuildBytes));
+    for (const [index, id] of fresh.entries()) {
+      read[id] = pages[index];
       if (!read[id].ok) report.plan.failed_reads.push({ id, reason: read[id].reason ?? '读取失败' });
     }
     report.plan.reads = reads;

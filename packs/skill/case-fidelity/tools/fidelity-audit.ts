@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isRecord, type FidelityBrief } from '../functions/modules/fidelity-audit/index.ts';
+import { FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isFidelityBrief, isRecord } from '../functions/modules/fidelity-audit/index.ts';
 
 const USAGE = "用法：node '<技能目录>/tools/fidelity-audit.ts' brief --original <原始用例JSON> --plan <自动化用例JSON> [--item <编号>] --out <简报JSON> | check --file <判断JSON> --brief <简报JSON>";
 const EXIT_OF = { permission_denied: 77, not_found: 66, occupied: 75, invalid_parameters: 64, temporarily_unavailable: 1 } as const;
@@ -48,9 +48,9 @@ export async function runFidelityAuditCli(argv: readonly string[], io: { cwd?: s
       out(JSON.stringify({ ok: true, item: brief.item, brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, out: flags.out }) + '\n');
       return 0;
     }
-    const verdict = await readJson(flags.file, 'file', cwd), briefDoc = await readJson(flags.brief, 'brief', cwd);
-    if (!isRecord(briefDoc) || briefDoc.schema !== 'scenario-fidelity-brief@2' || typeof briefDoc.brief_sha256 !== 'string') throw new FidelityCallError('invalid_parameters', '--brief 不是有效的 scenario-fidelity-brief@2 简报', '传入 brief 子命令生成的简报文件后重试');
-    const brief = briefDoc as unknown as FidelityBrief, checked = isRecord(verdict) && 'brief_sha256' in verdict ? fidelityProblems(brief, verdict) : fidelityJudgmentProblems(brief, verdict);
+    const verdict = await readJson(flags.file, 'file', cwd), brief = await readJson(flags.brief, 'brief', cwd);
+    if (!isFidelityBrief(brief)) throw new FidelityCallError('invalid_parameters', '--brief 不是有效的 scenario-fidelity-brief@2 简报', '传入 brief 子命令生成的简报文件后重试');
+    const checked = isRecord(verdict) && 'brief_sha256' in verdict ? fidelityProblems(brief, verdict) : fidelityJudgmentProblems(brief, verdict);
     const ok = !checked.problems.some((p) => p.code === 'fidelity_shape' || p.code === 'fidelity_stale');
     const count = (v: string) => checked.rows.filter((r) => r.verdict === v).length;
     out(JSON.stringify({ ok, valid: ok, brief_sha256: brief.brief_sha256, problems: checked.problems, rows: checked.rows, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') }) + '\n');

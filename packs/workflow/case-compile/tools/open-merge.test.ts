@@ -12,7 +12,7 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { GENERATOR, generateWorkbook } from '../functions/generate.ts';
 import type { CallTool, ToolAnswer } from './open-compile.ts';
-import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, type OpenMergeDeps } from './open-merge.ts';
+import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, MergeRefused, checkMergeBatch, earlierBatchResult, main, openMerge, openMergeStep, unsatisfied, type OpenMergeDeps } from './open-merge.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', RECOMPOSE = 'run_01recomposerecompose00', MERGE = 'run_01mergemergemergemerge0';
 const WORKBOOK = Buffer.from(generateWorkbook(generationFixture())), DIGEST = createHash('sha256').update(WORKBOOK).digest('hex');
@@ -241,6 +241,29 @@ test('what is not satisfied is read from every partition of the answer; the work
   const envelope = { acceptance: 'accepted', result: { partitions: { accepted: ROWS('pending'), pending: [{ item: 'doc:3', requirements: [requirement('scenario_kept', 'unsatisfied', '审计判场景被改')] }] } } };
   assert.deepEqual(unsatisfied(envelope, ['workbook_verified']), { items: 3, rows: [{ item: 'doc:3', requirement: 'scenario_kept', words: '审计判场景被改' }] });
   assert.equal(unsatisfied(envelope).rows.length, 3);
+});
+
+test('a batch continues only the same batch when resuming a local merge', () => {
+  checkMergeBatch(2, 2);
+  checkMergeBatch(undefined, undefined);
+  for (const [given, saved] of [[2, 1], [1, undefined], [undefined, 1], [1, '1']] as const) {
+    assert.throws(() => checkMergeBatch(given, saved), MergeRefused);
+  }
+});
+
+test('later merges reuse only the single plan result frozen in all sibling batches', () => {
+  const accepted = 'rec:' + 'a'.repeat(64);
+  const sibling = (batch: number, reference = accepted) => ({
+    run: MERGE, pack: GENERATOR, started_at: '2026-01-01T00:00:00Z', parameters: { plan_run: PLAN, batch },
+    sources: [{ slot: 'plan_result', reference }, { slot: 'workbook', reference: 'src:' + DIGEST }],
+  });
+  assert.equal(earlierBatchResult([], PLAN, 1), undefined);
+  assert.equal(earlierBatchResult([sibling(1)], RECOMPOSE, 2), undefined);
+  assert.equal(earlierBatchResult([sibling(1), sibling(2)], PLAN, 3), accepted);
+  assert.throws(() => earlierBatchResult([sibling(1)], PLAN, 1), MergeRefused);
+  assert.throws(() => earlierBatchResult([sibling(1, 'src:' + DIGEST)], PLAN, 2), MergeRefused);
+  assert.throws(() => earlierBatchResult([{ ...sibling(1), sources: [] }], PLAN, 2), MergeRefused);
+  assert.throws(() => earlierBatchResult([sibling(1), sibling(2, 'rec:' + 'b'.repeat(64))], PLAN, 3), MergeRefused);
 });
 
 test('open-merge passes selected batch cases filter and batch parameter for >1 batch (Batch 3 09-6)', async () => {

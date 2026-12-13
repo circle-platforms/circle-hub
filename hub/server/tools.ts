@@ -48,7 +48,6 @@ export { describeError, describeInternalError } from './notes.ts';
 
 /** The call context handed to the services: CallContext plus a way to put the real reason of a neutral answer in the admin note. */
 export interface ServerCallContext extends CallContext {
-  signal?: AbortSignal;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
   adminNote(reason: string): void;
   traces?: Pick<TraceReader, 'show'>;
@@ -953,7 +952,9 @@ const submitResult: Handler = async (deps, call, args) => {
   const run = args.run;
   if (typeof run === 'string' && RunId.safeParse(run).success) call.state.runId = run;
   const answer = { ...((await deps.runs.submitResult(call.principal, args, call.context)) as Answer) };
-  const record = await storedResult(deps, call, answer);
+  // A read-back already resolved the exact record with current permissions under the submission lock.
+  // Looking up the same submission again could name a subsequent validation of it instead.
+  const record = typeof answer.record === 'string' ? answer.record : await storedResult(deps, call, answer);
   return { answer: { ...answer, ...(record === null ? {} : { record }) }, text: { record } };
 };
 

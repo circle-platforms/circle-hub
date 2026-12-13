@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fidelityBrief, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, type FidelityBrief } from './fidelity.ts';
+import { fidelityBrief, fidelityScope, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, type FidelityBrief } from './fidelity.ts';
+import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
 import { goodData, subjectOf } from './test-support.ts';
 
@@ -81,6 +82,43 @@ test('the check recomputes the brief from the frozen record and the submitted pl
   (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
   assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], 'the plan changed after the audit');
   const none = subjectOf(goodData()); assert.equal(checkScenarioFidelity(none)[0].verdict, 'pass', 'no recomposition record');
+});
+
+test('the frozen path applies to a late recomposition and a verdict for another scope goes stale', () => {
+  const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
+  const path = ['文档', '上级的范围 A', '同名子项'], fields = { path };
+  const projected = planSubject({ item: { id: 'doc-1:c-1', fields, late: { recomposition: { record: RECORD } } } });
+  Object.assign(input.subject, { path: projected.path, recomposition: projected.recomposition });
+  const brief = fidelityBrief('doc-1:c-1', RECORD, data, { path })!;
+  assert.ok(brief.intent.includes(JSON.stringify(path)));
+  data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
+  assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass');
+  input.subject.execution_context = { segment: 'east', identity: 'reader' };
+  assert.deepEqual(checkScenarioFidelity(input).map(row => row.code), ['case-compile.fidelity_stale']);
+  delete input.subject.execution_context;
+  input.subject.path = [path[0], '上级的范围 B', path[2]];
+  assert.deepEqual(checkScenarioFidelity(input).map(row => row.code), ['case-compile.fidelity_stale']);
+});
+
+test('only the context selected by the actual object, method and keyword reaches the auditor', () => {
+  const declared = { segment: 'east', identity: 'operator' };
+  const session = { id: 's1', object: 'device0', method: 'managed', ...declared };
+  const scope = fidelityScope({ execution_context: declared }, { groups: [{ kind: 'case-compile', execution_contexts: [session, { ...session, id: 's2', identity: 'unused' }] }] });
+  const record = { ...RECORD, execution_context: { identity: 'writer-claim' } };
+  const call = { object: session.object, method: session.method, args: ['show widget'], keywords: { context: session.id } };
+  const bound = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, scope)!;
+  assert.deepEqual(bound.blocks[0].execution_context, declared);
+  assert.ok(bound.intent.includes(JSON.stringify(declared)));
+  assert.ok(!JSON.stringify(bound).includes('writer-claim') && !JSON.stringify(bound).includes('unused'));
+  assert.ok(renderFidelityStepState(bound, 0, partitionFidelityBlocks(bound)).state.includes(JSON.stringify(declared)));
+  const changed = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, { ...scope, execution_contexts: [{ ...session, segment: 'west' }] })!;
+  assert.notEqual(bound.brief_sha256, changed.brief_sha256);
+  const flat = fidelityBrief('doc-1:c-1', record, { steps: [call] }, scope)!;
+  assert.deepEqual(flat.blocks[0].execution_context, declared);
+  for (const delta of [{ method: 'other' }, { object: 'device1' }, { keywords: { context: 'other' } }]) {
+    const unbound = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call: { ...call, ...delta }, execution_context: declared }] }, scope)!;
+    assert.equal(unbound.blocks[0].execution_context, undefined);
+  }
 });
 
 test('the brief carries the auditor\'s fixed rules and the measured length of every long literal, so nothing is retyped or counted by eye', () => {

@@ -7,10 +7,63 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { latestReturns, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { batchOutcome, indexBatchReturns, latestReturns, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { RETURNS_FORMAT } from './returns-format.ts';
+import { CallFailure } from './text.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
+
+test('one attempt keeps the source index and output directory of each batch, including the last partial one', () => {
+  const batches = [64, 64, 28].map((count, b) => {
+    const rows = Array.from({ length: count }, (_, j) => {
+      const n = b * 64 + j + 1;
+      return { item: autoid(n), verdict: n === 75 ? 'fail' : 'pass', log: 'job/log.txt' };
+    });
+    return {
+      dir: b === 0 ? 'returns-1' : `returns-1-b${b + 1}`,
+      index: { schema: 'device-returns@1', format: RETURNS_FORMAT, jobs: [{ outcome: 'effective', plan_run: PLAN, ended: 'done', rows }, { outcome: 'not_dispatched', rows: [] }] },
+    };
+  });
+  const found = indexBatchReturns(batches, PLAN);
+  assert.equal(found.size, 156);
+  assert.equal(found.get(autoid(64))!.dir, 'returns-1');
+  assert.equal(found.get(autoid(65))!.dir, 'returns-1-b2');
+  assert.equal(found.get(autoid(75))!.index, batches[1].index);
+  assert.equal(found.get(autoid(75))!.row.verdict, 'fail');
+  assert.equal(found.get(autoid(156))!.dir, 'returns-1-b3');
+});
+
+test('an ambiguous item, a different plan and an unsent batch cannot supply a missing return', () => {
+  const batch = (dir: string, ids: number[], plan = PLAN, outcome = 'effective') => ({
+    dir,
+    index: { schema: 'device-returns@1', format: RETURNS_FORMAT, jobs: [{ plan_run: plan, ended: 'done', outcome, rows: ids.map(n => ({ item: autoid(n), verdict: 'pass' })) }] },
+  });
+  const primary = batch('returns-1', [1, 2]);
+  const found = indexBatchReturns([primary, batch('returns-1-b2', [2, 3, 3]), batch('returns-1-b3', [4], NEXT), batch('returns-1-b4', [5], PLAN, 'not_dispatched')]);
+  assert.deepEqual([...found.keys()], [autoid(1)]);
+  assert.equal(indexBatchReturns([primary], NEXT).size, 0);
+  assert.equal(indexBatchReturns([{ dir: 'returns-1', index: null }, batch('returns-1-b2', [2])]).size, 0);
+});
+
+test('a batch has reached the devices only with the returns of its own merge, plan and complete item set', () => {
+  const scope = [autoid(65), autoid(66)];
+  const rows = [{ item: scope[0], verdict: 'fail' }, { item: scope[1], verdict: 'inconc' }];
+  const ran = { plan_run: PLAN, outcome: 'effective', ended: 'done', rows };
+  const missing = { fact: '合成', next_action: '核对' };
+  const unsent = { plan_run: PLAN, outcome: 'not_dispatched', ended: 'done', rows: [], member_missing_facts: [missing] };
+  const outcome = (jobs: unknown[], run = MERGE) => batchOutcome('returns-1-b2', { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs }, PLAN, MERGE, scope);
+  assert.deepEqual(outcome([unsent]), { effective: false, unsent: true, unsent_facts: [missing] });
+  assert.deepEqual(outcome([ran, unsent]), { effective: true });
+  assert.throws(() => outcome([ran], NEXT), CallFailure);
+  assert.throws(() => outcome([{ ...ran, plan_run: NEXT }]), CallFailure);
+  assert.throws(() => outcome([{ ...ran, ended: 'unknown' }]), CallFailure);
+  assert.throws(() => outcome([{ ...ran, rows: [] }]), CallFailure);
+  assert.throws(() => outcome([{ ...ran, rows: [rows[0]] }]), CallFailure);
+  assert.throws(() => outcome([{ ...ran, rows: [rows[1], rows[1]] }]), CallFailure);
+  assert.throws(() => outcome([{ ...ran, rows: [rows[1], { item: autoid(67), verdict: 'pass' }] }]), CallFailure);
+});
+
 const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: autoid(n), title: '合成用例 0' + n, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
 const world = (state: Record<string, unknown> | null, open: unknown = { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN }) => {
   const dir = mkdtempSync(join(tmpdir(), 'position-'));

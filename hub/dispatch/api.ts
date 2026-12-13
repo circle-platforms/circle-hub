@@ -6,6 +6,7 @@ export { ExecutorRegistry, type ExecutorBinding, type RegisteredExecutor, type B
 export { type Exchange, type SaveResponse, type ResponseMetadata } from './transport.ts';
 export { DispatchService, type DispatchOptions, type JobStatus } from './service.ts';
 export { verifyInput, type VerifiedInput, type VerificationPort } from './proof.ts';
+export type { DocumentIdentityReading } from './document-identity.ts';
 
 export { observationHashes, rpcResponse, toolContent } from './observations.ts';
 

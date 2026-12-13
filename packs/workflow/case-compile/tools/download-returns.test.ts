@@ -14,6 +14,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { loadPriorDeviceHistory } from './authoring-brief.ts';
 import { main, POLL_MS, RETURNS_FORMAT, UNDISPATCHED_MS, type Timing } from './download-returns.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { recordNote } from './pipeline.ts';
 
 const TOKEN = 'synthetic-token-1234', RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', PLAN = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
 const text = (s: string) => Buffer.from(s);
@@ -138,6 +139,55 @@ test('a command the device refused to execute is listed for its row with the ses
   assert.deepEqual(index.jobs[0].rows[0].syntax_rejected, [], 'no caret: the device parsed the command and refused to execute it');
   assert.equal('execution_refused' in index.jobs[0].rows[1], false, 'a row without sessions lists nothing');
   assert.equal(JSON.parse(done.stdout).response.execution_refused, 1);
+  assert.deepEqual(index.jobs[0].rows[0].execution_evidence, [
+    { source: index.jobs[0].rows[0].sessions['dev-a.txt'], first_line: 1, last_line: 4 },
+  ]);
+  assert.equal('execution_evidence' in index.jobs[0].rows[1], false);
+
+  const terminal = text([
+    'seat#', '\r', '\rseat(config)#widget enable\r', '\r\r', '\rSynthetic reply.\r', '\rFailed to run the synthetic command\r',
+    '\rseat(config)#widget truncated\b\bfragment\r', '\rSynthetic rejection.\r', '\rFailed to run the synthetic command\r',
+    'seat(config)#widget malformed', 'Bad\bline', 'Failed to run the synthetic command',
+  ].join('\n'));
+  const verified = jobs(terminal);
+  const report_check = { condition: 'result.resolved', resolved: true, present: true, mapped_verdict: 'fail',
+    declared_pointer: '/result', pointer: '/cases/0/result', actual_sha256: 'e'.repeat(64), result_definition_sha256: 'f'.repeat(64) };
+  Object.assign(verified.jobs[0].rows[0], { report_check });
+  const source = await hub(verified, [deviceReturn, log, terminal, held, contract, profile, inventory], [], plan);
+  t.after(source.close);
+  const dir = await mkdtemp(join(tmpdir(), 'cc-returns-lines-'));
+  assert.equal((await run(source.url, join(dir, 'returns'))).code, 0);
+  const { jobs: [first] } = JSON.parse(await readFile(join(dir, 'returns/index.json'), 'utf8'));
+  const received = first.rows[0];
+  assert.equal(received.execution_refused.length, 3);
+  assert.deepEqual(received.execution_evidence, [{ source: received.sessions['dev-a.txt'], first_line: 3, last_line: 6 }]);
+  assert.deepEqual(received.reply_evidence, [{ source: received.sessions['dev-a.txt'], first_line: 8, last_line: 9 }]);
+  const old = process.cwd();
+  try {
+    process.chdir(dir);
+    const keep = (evidence: unknown) => recordNote({ dir: 'notes', index: '0', round: 1, autoid: received.item, returns: 'returns',
+      result: { judged: '合成判断', remedy: '合成下一步', evidence } });
+    const range = received.execution_evidence[0];
+    const reply = received.reply_evidence[0];
+    const fromReply = await keep(JSON.stringify(reply));
+    assert.equal(fromReply.note.evidence?.replace(/\r/g, ''), 'Synthetic rejection.\nFailed to run the synthetic command');
+    for (const altered of [{ ...reply, first_line: 7 }, { ...reply, first_line: 9 }, { ...reply, last_line: 8 }, { ...reply, last_line: 10 }])
+      await assert.rejects(keep(JSON.stringify(altered)));
+    const original = await readFile('returns/index.json', 'utf8');
+    for (const altered of [{ ...report_check, resolved: false }, { ...report_check, pointer: '/cases/1/result' }]) {
+      const changed = JSON.parse(original);
+      changed.jobs[0].rows[0].report_check = altered;
+      await writeFile('returns/index.json', JSON.stringify(changed));
+      await assert.rejects(keep(JSON.stringify(reply)));
+    }
+    await writeFile('returns/index.json', original);
+    const fromObject = await keep(range), fromString = await keep(JSON.stringify(range));
+    assert.equal(fromString.note.evidence, fromObject.note.evidence);
+    assert.equal(fromObject.note.evidence?.replace(/\r/g, ''), 'seat(config)#widget enable\n\nSynthetic reply.\nFailed to run the synthetic command');
+    await writeFile(join('returns', range.source), 'different');
+    await assert.rejects(keep(JSON.stringify(reply)));
+    await assert.rejects(keep(range), (e: { path?: string }) => e.path === '/evidence/source');
+  } finally { process.chdir(old); }
 
   const blind = await hub(jobs(refused), [deviceReturn, log, refused, held]); t.after(blind.close);
   const other = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns');
@@ -145,6 +195,7 @@ test('a command the device refused to execute is listed for its row with the ses
   assert.equal(kept.code, 0, kept.stderr);
   const unlisted = JSON.parse(await readFile(join(other, 'index.json'), 'utf8'));
   assert.equal('execution_refused' in unlisted.jobs[0].rows[0], false);
+  assert.equal('execution_evidence' in unlisted.jobs[0].rows[0], false);
   assert.deepEqual(unlisted.jobs[0].rows[0].syntax_rejected, []);
   assert.match(unlisted.pass_review.unread[0], /也未列出被设备拒绝执行的命令$/);
 
@@ -197,6 +248,7 @@ test('a command the device refused to execute is listed for its row with the ses
     },
   ]);
   assert.deepEqual(b2Index.jobs[0].rows[0].syntax_rejected, []);
+  assert.deepEqual(b2Index.jobs[0].rows[0].execution_evidence.map((x: {first_line:number;last_line:number}) => [x.first_line, x.last_line]), [[3, 7], [9, 13]]);
   assert.equal(JSON.parse(b2Done.stdout).response.execution_refused, 2);
   assert.deepEqual(await readFile(join(b2Out, 'c'.repeat(12), 'cases', '990000000000000301', 'log.txt')), log);
   const unrelated = await hub(jobs(batch2Session), [deviceReturn, log, batch2Session, held, contract, profile, inventory], [], plan); t.after(unrelated.close);
@@ -263,12 +315,14 @@ const running = () => { const answer = jobs(); return { ...answer, jobs: answer.
 const undispatched = { schema: 'run-jobs@1', run: RUN, jobs: [] };
 
 test('--wait reads the job list until every job of the run has ended, through a failed read, and then writes the returns', async (t) => {
-  const answers: unknown[] = [running(), null, running(), jobs()];
+  const pending = running();
+  Object.assign(pending.jobs[0], { ended: 'unknown', outcome: 'unknown', frozen: true });
+  const answers: unknown[] = [running(), null, running(), pending, jobs()];
   const h = await hub(() => answers.length > 1 ? answers.shift() : answers[0], [deviceReturn, log, session, held]); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'), time = clock();
   const done = await run(h.url, out, ['--wait', '3600'], time);
   assert.equal(done.code, 0, done.stderr);
-  assert.deepEqual(time.pauses, [POLL_MS, POLL_MS, POLL_MS], 'one read per interval; the read the Hub failed is tried again');
+  assert.deepEqual(time.pauses, [POLL_MS, POLL_MS, POLL_MS, POLL_MS], 'an unknown receipt is polled on the same run, never saved as a device round');
   assert.match(done.stderr, /等待上机验证结束，最多 3600 秒/);
   const summary = JSON.parse(done.stdout).response;
   assert.deepEqual([summary.jobs, summary.ended, summary.verdicts], [1, ['done'], { fail: 1, pass: 1 }]);
@@ -284,6 +338,13 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
   assert.match(slow.stderr, /等了 50 秒，上机验证还没有结束，设备输出尚未保存。用同一命令继续等待/);
   assert.deepEqual(late.pauses, [POLL_MS, POLL_MS, 10_000], 'the last pause ends at the limit');
+  const pending = running();
+  Object.assign(pending.jobs[0], { ended: 'unknown', outcome: 'unknown', frozen: true });
+  const frozen = await hub(pending, []); t.after(frozen.close);
+  const unresolved = await run(frozen.url, join(dir, 'frozen'), ['--wait', '50'], clock());
+  assert.equal(unresolved.code, 75);
+  assert.deepEqual(JSON.parse(unresolved.stdout).metadata.ended, ['unknown']);
+  await assert.rejects(readFile(join(dir, 'frozen', 'index.json')), { code: 'ENOENT' });
   const none = await hub(undispatched, []); t.after(none.close);
   const idle = clock(), absent = await run(none.url, join(dir, 'b'), ['--wait', '3600'], idle);
   assert.equal(absent.code, 75);

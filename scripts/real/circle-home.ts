@@ -243,7 +243,7 @@ export function profileDeclaration(profile: 'skills' | 'ops'): GuardDeclaration 
     allow: isOps
       ? {
           'Hub 的六个工具': HUB_PREFIXED_TOOLS,
-          '问使用者、任务清单、子代理': ['question', 'write_todos', 'todo', 'task', 'list_jobs', 'wait_jobs', 'stop_job', 'send_to_job', 'compact_conversation'],
+          '问使用者、任务清单、子代理': ['question', 'write_todos', 'todo', 'task', 'structured_output', 'list_jobs', 'wait_jobs', 'stop_job', 'send_to_job', 'compact_conversation'],
           只读本地资料: ['terminal_sessions', 'knowledge_search', 'knowledge_read'],
           '浏览器（网页界面测试）': [
             'browser_navigate',

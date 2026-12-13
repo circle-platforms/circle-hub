@@ -515,6 +515,28 @@ test('S12-20 续 设备上的构建换过了，他只说重新编译：开编时
   }
 });
 
+test('S12-20 续 同一份预订下交计划后第二台设备换了构建：不派发，也不清理第一台设备', T, async () => {
+  const lines = ['peer-x 192.0.2.99'];
+  const { booked } = await leftover('member', lines);
+  const [id] = autoids(1);
+  try {
+    const compile = await bed.startCompile({ cases: standardCases([id]), booking: booked.run, autoid: id });
+    await bed.handIn(compile);
+    const { send, clean } = bed.gateway.calls;
+    bed.gateway.behaviour.versionBySeat = { 1: 'Rel_FAMX_10_6_1_58' };
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'not_dispatched');
+    assert.equal(bed.gateway.calls.send, send);
+    assert.equal(bed.gateway.calls.clean, clean);
+    assert.deepEqual(bed.gateway.behaviour.residue.get(0), lines);
+    assert.ok((await bed.held()).some((row) => row.run === booked.run));
+  } finally {
+    bed.gateway.reset();
+    await bed.release(booked.run);
+  }
+});
+
 test('S12-21 交付的文件写在 Circle 的项目文件夹里，交付的工作簿就是 Hub 里验证过并留有记录的那一份', T, async () => {
   const m = await mixed();
   assert.ok(m.delivery.files.includes('case.xlsx') && m.delivery.files.includes('delivery_report.md') && m.delivery.files.includes('delivery.json'), '交付目录里的文件：' + m.delivery.files.join('、'));
@@ -1158,14 +1180,19 @@ test('S09-7 脑图很大，有上百条原始用例：自动分批，不用使�
   }
 });
 
-// The estimate comes with the answer to the start of the compile, and the start of the compile is the start tool of the compile workflow:
-// it says how many cases it found, how long the whole will take and, when they do not fit one run, how many batches they are cut into.
-test('S09-7 脑图很大，有上百条原始用例：开始前先给出预计时间', { ...T, timeout: 290_000 }, async () => {
-  const booked = await bed.book();
+// Under decision 217 this replaces the numeric timing story. The integration decision of 2026-12-12
+// keeps the batch counts and requires unknown elapsed time when no measurement is available.
+test('S09-7 上百条原始用例开编译时给出完整批次，没有耗时依据时保留未知', { ...T, timeout: 290_000 }, async () => {
+  const ids = autoids(100), booked = await bed.book();
   try {
-    const opened = await bed.openByTool({ cases: standardCases(autoids(100)), booking: booked.run });
-    assert.equal(opened.code, 0, '开始编译这一步没有成功，预计时间也就没有给出。开始工具的原话：' + (opened.stdout + opened.stderr).slice(0, 600));
-    assert.match(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/, '开始前的答复里要写预计要多久：\n' + opened.stdout.slice(0, 600));
+    const opened = await bed.openByTool({ cases: standardCases(ids), booking: booked.run });
+    assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 600));
+    assert.equal(opened.record?.items, ids.length);
+    assert.deepEqual(opened.record?.batches?.flatMap(b => b.cases), ids);
+    assert.deepEqual(opened.record?.batches?.map(b => b.count), [64, 36]);
+    assert.equal(opened.record?.estimated_minutes, undefined);
+    assert.match(opened.stdout, /预计时长未知/);
+    assert.doesNotMatch(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/);
   } finally {
     await bed.release(booked.run);
   }

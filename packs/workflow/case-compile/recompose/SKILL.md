@@ -59,6 +59,7 @@ EOF
 ```
 
 ```text
+execution_context（可选）: 仅 fields 没有 execution_context 且同一层路径原文写明分区和身份时可提出 {"segment":"分区标识","identity":"非密身份标识","depth":0,"quote":"fields.path[depth] 整段原文"}。depth 从根的 0 起算，两个标识都逐字摘取。该判断不授予权限。
 method.kind: declared=原始用例写了方法；recomposed=方法在别处搬来；missing=确实没有，须写 open_issues
 knowledge_location: has_verification_knowledge=能判断期望；recomposable_from_elsewhere=别处有依据，写 evidence_refs；genuinely_missing=缺依据，写 proposal
 preconditions.adjudication_state: underdetermined=写法不清；missing_prerequisite=缺前置，写 source_refs；settled=已有决定

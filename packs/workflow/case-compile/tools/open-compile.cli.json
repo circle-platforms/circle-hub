@@ -157,6 +157,22 @@
       "multiple": false,
       "placeholder": "<plumb|jev|model>",
       "type": "text"
+    },
+    {
+      "name": "schedule",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<首次开运行记录>",
+      "type": "path"
+    },
+    {
+      "name": "max-items",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "12",
+      "type": "int"
     }
   ],
   "forms": [
@@ -256,6 +272,16 @@
         {
           "name": "judge",
           "placeholder": "<plumb|jev|model>",
+          "optional": true
+        },
+        {
+          "name": "schedule",
+          "placeholder": "<首次开运行记录>",
+          "optional": true
+        },
+        {
+          "name": "max-items",
+          "placeholder": "12",
           "optional": true
         }
       ]

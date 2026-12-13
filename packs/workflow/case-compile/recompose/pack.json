@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.3.10",
+  "version": "1.4.3",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -13,7 +13,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.29",
+      "version": "1.0.30",
       "module": "case-structure"
     },
     {
@@ -23,15 +23,15 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.7",
+      "version": "1.1.11",
       "module": "command-check"
     }
   ],
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "5ddf9e1871cccfe206bd790942e5a78a46bbe7e8c749e0d0507ba6e3b098b016",
-      "size": 13779
+      "sha256": "35d54337fcc670ecb35c196cdd5824e8a25bfce41368667809fb388a0c44fef5",
+      "size": 14102
     },
     {
       "path": "checks.json",
@@ -47,6 +47,11 @@
       "path": "functions/client-cli.ts",
       "sha256": "f2598622b28072a87f4b93c3604f97b252df24ff8ecf56581327bd79eb751ce8",
       "size": 2152
+    },
+    {
+      "path": "functions/execution-context.ts",
+      "sha256": "18bb4d41e122a69675dfc61dccdb0db8fe55d48cea2f746f06bb4b9f89618612",
+      "size": 2060
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
@@ -110,18 +115,18 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "28468759aaa45eee7846c80f8339190eae359f6ded25be353c55ea08ee8d1ee6",
-      "size": 5861
+      "sha256": "6aaf02dff26d71e4105459b09e8635ce92f6ff9330ab37c72f43e5bb764fdbfc",
+      "size": 6029
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "a33b7e48d405ec89e675018ba4191552c586c8c50dc03dfaca8405ac49cd0dbc",
-      "size": 40639
+      "sha256": "30d8adb4ca4e30aaf42fefa30352c405a4b92620a5503600eee1dba871b83837",
+      "size": 41584
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "d6a049608ab37538696ff2db770aa1ab3848dc16c4e9195b7fe5297ae3d49c4f",
-      "size": 5325
+      "sha256": "0acde080435c9317fe92685029eb9365c23d01797bda0bbef742103c3ae0ab04",
+      "size": 5411
     },
     {
       "path": "functions/record-shape.ts",
@@ -140,13 +145,13 @@
     },
     {
       "path": "functions/source-cache.ts",
-      "sha256": "8ca83aeb5a74b1bc4f37802d1fa68b33c7c2e1e7dad53f4008e179a7a4ae4d25",
-      "size": 8888
+      "sha256": "dddb52859ede5cc0b3a95cbacd6d035dc68c9a7a294b3aaa7f90f30c76f52375",
+      "size": 8937
     },
     {
       "path": "functions/source-materials.ts",
-      "sha256": "58792a81cabf48e5ec7dc687682df62b04c97e73a4812411a24aeaa58804c5b9",
-      "size": 6724
+      "sha256": "a0b3659037e9fe41c674fa0ee9f52e335e109762faf4f151b40a1eb48d165541",
+      "size": 9302
     },
     {
       "path": "functions/subject.ts",
@@ -195,8 +200,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "f7e940aa7cb5ab8a04d6bf0bc1bacc958176f30e77847f73c123bf0b186a4b79",
-      "size": 26795
+      "sha256": "8bf6a16e84d43cea50046960a8f2707bf7a44afd14bf3d4eca0d9ba3f28f5c58",
+      "size": 27950
     },
     {
       "path": "tables/codes.json",
@@ -220,8 +225,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "904ce279a5ee58285de11c4b59e5ada1be0b1e4aa28658e938e114ec8aae7865",
-      "size": 21637
+      "sha256": "9004ee7c35a2a80b52d6c2a43414033e66a83816c569c4f773750b6f05a55dde",
+      "size": 22600
     },
     {
       "path": "tools/check-record.cli.json",
@@ -250,8 +255,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "33c1c1ea6eea73fa124dd649341518430accc4ad1a1d5f8dc8bd8d3f42a50991",
-      "size": 18523
+      "sha256": "ef42ed9833e92468d3f48aef5d449b1024e02b02ad5e194132dca85f4d0ab5ca",
+      "size": 18622
     },
     {
       "path": "workflow.json",

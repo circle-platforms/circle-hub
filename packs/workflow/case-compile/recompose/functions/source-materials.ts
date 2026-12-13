@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { isRecord, failCall } from './text.ts';
+import { isRecord, failCall, objectRefSha256 } from './text.ts';
 
 export interface SourceMaterial {
   slot: string | null;
@@ -56,7 +56,7 @@ async function materialBytes(directory: string, file: string): Promise<Buffer> {
   } finally { await handle.close(); }
 }
 
-export async function readSourceManifest(directory: string): Promise<SourceMaterial[]> {
+async function verifiedManifest(directory: string, retained?: Map<string, Uint8Array | null>): Promise<SourceMaterial[]> {
   const bytes = await materialBytes(directory, 'sources.json');
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('invalid_parameters', '来源清单不是完整的 UTF-8 JSON', '重新下载并核验 sources.json，不从损坏文本推断文件名'); }
@@ -65,10 +65,31 @@ export async function readSourceManifest(directory: string): Promise<SourceMater
   for (const row of value) {
     if (!isRecord(row) || typeof row.reference !== 'string' || row.slot !== null && typeof row.slot !== 'string' || row.file !== null && typeof row.file !== 'string') failCall('invalid_parameters', '来源清单的身份或文件指针不完整', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
     const digest = SOURCE_REFERENCE.exec(row.reference)?.[1] ?? null;
-    if (typeof row.file === 'string' && (digest === null || sha256(await materialBytes(directory, row.file)) !== digest)) failCall('invalid_parameters', '来源文件与清单摘要不一致', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+    if (typeof row.file === 'string') {
+      const bytes = digest === null ? null : await materialBytes(directory, row.file);
+      if (!bytes || sha256(bytes) !== digest) failCall('invalid_parameters', '来源文件与清单摘要不一致', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+      if (typeof row.slot === 'string' && retained?.has(row.slot)) retained.set(row.slot, bytes);
+    }
     materials.push({ slot: row.slot, role: typeof row.role === 'string' ? row.role : null, reference: row.reference, label: typeof row.label === 'string' ? row.label : null, media_type: typeof row.media_type === 'string' ? row.media_type : null, file: row.file, sha256: digest, ...(typeof row.withheld === 'string' ? { withheld: row.withheld } : {}) });
   }
   return materials;
+}
+
+export async function readSourceManifest(directory: string): Promise<SourceMaterial[]> {
+  return verifiedManifest(directory);
+}
+
+// Keep only the requested bytes from one verification pass, even when the manifest also lists large unrelated inputs.
+export async function readManifestSlots(directory: string, slots: readonly string[]) {
+  const retained = new Map<string, Uint8Array | null>(slots.map(slot => [slot, null]));
+  const manifest = await verifiedManifest(directory, retained);
+  const result = new Map<string, { file: string; reference: string; bytes: Uint8Array }>();
+  for (const [slot, bytes] of retained) {
+    const rows = manifest.filter(row => row.slot === slot);
+    if (rows.length !== 1 || rows[0]!.file === null || bytes === null) failCall('invalid_parameters', '没有唯一可读的来源槽', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+    result.set(slot, { file: rows[0]!.file, reference: rows[0]!.reference, bytes });
+  }
+  return result;
 }
 
 export async function readSourceBytes(directory: string, slot: string): Promise<Uint8Array> {
@@ -88,4 +109,33 @@ export async function assertEmptySourceOutput(directory: string): Promise<void> 
   if (!info.isDirectory() || info.isSymbolicLink()) failCall('occupied', '输出位置不是空的普通目录', '另选新的空目录下载，不覆盖已有资料', { path: directory, legal_form: '--out <新的空目录>' });
   const names = await readdir(directory);
   if (names.length > 0) failCall('occupied', `输出位置不是空的普通目录：目录内已有 ${names.slice(0, 20).join('、')}${names.length > 20 ? ` 等 ${names.length} 项` : ''}，不覆盖`, '另选新的空目录下载，不覆盖已有资料', { path: directory, legal_form: '--out <新的空目录>' });
+}
+
+export async function loadRunObjects(runDirectory: string, run: unknown): Promise<Record<string, unknown>> {
+  if (!isRecord(run)) return {};
+  const sourceRefs = new Set((Array.isArray(run.sources) ? run.sources : []).filter(isRecord).map((s) => String(s.reference ?? '')));
+  const wanted = new Set<string>();
+  const walk = (value: unknown): void => {
+    const digest = objectRefSha256(value);
+    if (digest !== null && sourceRefs.has(`src:${digest}`)) wanted.add(digest);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (isRecord(value)) Object.values(value).forEach(walk);
+  };
+  walk(run.groups);
+  if (wanted.size === 0) return {};
+  let materials: SourceMaterial[];
+  try { materials = await readSourceManifest(runDirectory); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  const bySha = new Map(materials.filter((m) => m.sha256 && m.file).map((m) => [m.sha256!, m.file!] as const));
+  const objects: Record<string, unknown> = {};
+  for (const digest of wanted) {
+    const file = bySha.get(digest);
+    if (!file) continue;
+    const raw = await materialBytes(runDirectory, file);
+    if (sha256(raw) !== digest) continue;
+    try { objects[digest] = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { }
+  }
+  return objects;
 }

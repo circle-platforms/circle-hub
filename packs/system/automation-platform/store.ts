@@ -435,7 +435,14 @@ export class AutomationPlatformStore {
     };
   }
 
-  match(caller: CallerIdentity, need: MatchNeedInput = {}): PlatformToolResult {
+  async matchAsync(caller: CallerIdentity, need: MatchNeedInput = {}): Promise<PlatformToolResult> {
+    const own = [...this.#beds.values()].flatMap((bed) => this.isAuthorized(bed, caller) && bed.occupancy?.holder_id === caller.user_id
+      ? [{ bed_id: bed.inventory.bed_id, booking_id: bed.occupancy.booking_id, since: bed.occupancy.since }] : []);
+    const leaseOnly = own.length ? await this.#backing?.leaseOnlyBookings?.(caller, own, need.cases !== undefined || need.case_requirements !== undefined) : undefined;
+    return this.match(caller, need, leaseOnly);
+  }
+
+  match(caller: CallerIdentity, need: MatchNeedInput = {}, leaseOnly?: ReadonlySet<string>): PlatformToolResult {
     const accessible = [...this.#beds.values()]
       .filter((bed) => this.isAuthorized(bed, caller))
       .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
@@ -472,9 +479,9 @@ export class AutomationPlatformStore {
     const occupiedBeds = beds
       .filter((b) => b.occupancy !== null)
       .map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
-    // The bookings the caller already holds are handed back with their numbers: they are not free, and they are what he is to use.
+    // The devices can fit even when their booking has no run for a compile to use.
     const ownBookings: OwnBooking[] = beds.flatMap((b) =>
-      b.occupancy?.held_by_caller === true && b.occupancy.booking_id !== undefined ? [{ bed_id: b.bed_id, booking_id: b.occupancy.booking_id, since: b.occupancy.since, eligible: b.eligible }] : [],
+      b.occupancy?.held_by_caller === true && b.occupancy.booking_id !== undefined ? [{ bed_id: b.bed_id, booking_id: b.occupancy.booking_id, since: b.occupancy.since, eligible: b.eligible && !leaseOnly?.has(b.occupancy.booking_id) }] : [],
     );
     const capabilityGaps = beds
       .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
@@ -488,7 +495,7 @@ export class AutomationPlatformStore {
 
     const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
-    if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
+    if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings, leaseOnly)}`;
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
     if (availableFree.length === 0 && heldByOthers.length > 0) {
       const details = heldByOthers.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${localMinute(o.since)} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');

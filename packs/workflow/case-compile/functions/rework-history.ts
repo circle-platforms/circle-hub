@@ -1,6 +1,8 @@
+import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
@@ -11,6 +13,51 @@ export const INLINE_TAIL_CHARS = 6_000;
 export const MAX_PRIOR_HISTORY_CHARS = 48_000;
 export const MAX_TASK_BRIEF_CHARS = 80_000;
 export const MAX_ANOMALY_LINES = 5;
+
+// Count LF boundaries in the downloaded session, including blank lines. The terminal
+// may return the cursor to column zero just before the prompt.
+export function sessionRefusalRange(lines: readonly string[], prompt: string, command: string, reply: readonly string[]) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const echo = line.startsWith('\r') ? line.slice(1) : line;
+    if (LEADING_PROMPT.exec(echo)?.[1] !== prompt || echo.slice(prompt.length).trim() !== command) continue;
+    let at = i + 1;
+    if (reply.length && reply.every(part => {
+      while (at < lines.length && !lines[at]!.trim()) at++;
+      const next = lines[at++];
+      return next !== undefined && !LEADING_PROMPT.test(next.trimStart()) && next.trim() === part;
+    })) return { first_line: i + 1, last_line: at };
+  }
+  return null;
+}
+
+// A backspace in a long echo leaves only a prefix. Locate the device's complete reply,
+// excluding the echo itself. Never reconstruct the rest of the command from the prefix.
+export function clippedReplyRange(lines: readonly string[], refusal: unknown) {
+  if (!isRecord(refusal) || refusal.echo_cut !== true || typeof refusal.prompt !== 'string' ||
+      typeof refusal.command !== 'string' || !refusal.command || !Array.isArray(refusal.reply) || !refusal.reply.length) return null;
+  const { command, prompt, reply } = refusal;
+  if (/[\u0000-\u001f\u007f]/.test(command)) return null;
+  if (!reply.every(part => typeof part === 'string' && part && !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(part))) return null;
+  let range = null;
+  for (let i = 0; i + reply.length < lines.length; i++) {
+    const echo = lines[i]!.replace(/^\r/, '');
+    if (LEADING_PROMPT.exec(echo)?.[1] !== prompt || !echo.startsWith(prompt + command + '\b') ||
+        echo.indexOf('\b') !== prompt.length + command.length) continue;
+    if (!reply.every((part, j) => {
+      const line = lines[i + j + 1]!.trim();
+      return line === part && !LEADING_PROMPT.test(line);
+    })) continue;
+    let after = i + 1 + reply.length;
+    while (after < lines.length && !lines[after]!.trim()) after++;
+    if (LEADING_PROMPT.exec(lines[after]?.trimStart() ?? '')?.[1] !== prompt) continue;
+    const quoted = lines.slice(i + 1, i + 1 + reply.length).join('\n');
+    if (quoted.length > 4000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(quoted)) continue;
+    if (range) return null;
+    range = { first_line: i + 2, last_line: i + 1 + reply.length };
+  }
+  return range;
+}
 
 export const MISSING_STEP_TRUNCATION_MSG = '这一步的设备输出不在保留的末尾 12,000 个字符内';
 export const MISSING_STEP_NOT_FOUND_MSG = '在保留的设备输出里没有找到这一步';
@@ -149,7 +196,8 @@ export function buildCaseIdSet(caseRef: string, item?: unknown): Set<string> {
   if (isRecord(item)) {
     if (typeof item.id === 'string' && item.id.trim()) ids.add(item.id.trim());
     if (isRecord(item.fields)) {
-      if (typeof item.fields.autoid === 'string' && item.fields.autoid.trim()) ids.add(item.fields.autoid.trim());
+      const autoid = item.fields.autoid ?? item.fields.case_id;
+      if (typeof autoid === 'string' && autoid.trim()) ids.add(autoid.trim());
       const rec = recompositionRecordOf(item);
       if (rec && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' && rec.test_case_identifier.id.trim()) ids.add(rec.test_case_identifier.id.trim());
     }
@@ -1639,29 +1687,35 @@ export function renderPriorRoundsMarkdown(params: {
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
-function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> {
+interface CommandItem { command: string; cleanup: boolean; author_step_refs: string[]; pointer: string }
+function extractPlanCommandItems(raw: unknown): CommandItem[] {
   if (!isRecord(raw)) return [];
   const slots = isRecord(raw.slots) ? raw.slots : null;
   const plan0 = slots && Array.isArray(slots.plan) && isRecord(slots.plan[0]) ? slots.plan[0] : null;
   const data = plan0 && isRecord(plan0.data) ? plan0.data : raw;
-  const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> = [];
-  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[]) => {
-    const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
-    // A long name stands in a plan as its length placeholder and reaches the device written out: the command is compared as it was sent.
-    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs });
-  };
+  const items: CommandItem[] = [];
   const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
-  for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
-    const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
-    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs);
-    // A block of a written plan holds its one call as `call` (object, method, args, keywords): this is the shape the writer produces.
-    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs);
-    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
-  }
-  for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
-    const cleanup = s.cleanup === true || s.role === 'cleanup', refs = refsOf(s);
-    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs);
-    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+  const add = (row: Record<string, unknown>, at: string, cleanup: boolean, refs: string[]) => {
+    const field = row.commands != null ? 'commands' : row.command != null ? 'command' : 'args';
+    const value = row[field];
+    const args = Array.isArray(value) ? value.map(String) : typeof value === 'string' ? [value] : [];
+    const own = refsOf(row);
+    // Compare the command as sent, after expansion of any length placeholders.
+    for (const [index, arg] of args.entries()) for (const part of arg.split(/\r?\n/u)) if (part.trim()) {
+      const pointer = at + '/' + field + (Array.isArray(value) ? '/' + index : '');
+      items.push({ command: expandText(part.trim()).text, cleanup: cleanup || row.cleanup === true, author_step_refs: own.length ? own : refs, pointer });
+    }
+  };
+  for (const kind of ['blocks', 'steps']) {
+    const rows = data[kind];
+    if (!Array.isArray(rows)) continue;
+    for (const [index, row] of rows.entries()) {
+      if (!isRecord(row)) continue;
+      const at = '/' + kind + '/' + index, cleanup = row.cleanup === true || row.role === 'cleanup', refs = refsOf(row);
+      add(row, at, cleanup, refs);
+      if (kind === 'blocks' && isRecord(row.call)) add(row.call, at + '/call', cleanup, refs);
+      if (Array.isArray(row.calls)) for (const [i, call] of row.calls.entries()) if (isRecord(call)) add(call, at + '/calls/' + i, cleanup, refs);
+    }
   }
   return items;
 }
@@ -1703,13 +1757,46 @@ export function extractPriorDeviceRejections(params: {
   return out;
 }
 
-export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): PriorDeviceRejection | null {
-  if (!priorRejections.length) return null;
-  const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
-  for (const item of cmds) {
-    const n = normWs(item.command), u = unquoteSimpleTokens(n);
-    const hit = priorRejections.find((r) => r.normalized_command === n || unquoteSimpleTokens(r.normalized_command) === u);
-    if (hit) return hit;
+// Keep only the equality key of the full command, never the device reply or a truncated prefix.
+export const rejectionDigest = (command: string): string => sha256(unquoteSimpleTokens(command));
+
+// Report only positions from this case's frozen recomposition, never a command or its reply.
+export function rejectedAdaptations(proof: unknown, run: string, autoid: string, prior: readonly PriorDeviceRejection[]) {
+  const origins: { pointer: string; round: number }[] = [];
+  if (!prior.length || !isRecord(proof) || proof.run !== run || !isRecord(proof.record)) return origins;
+  const record = proof.record, id = record.test_case_identifier, inputs = record.test_inputs;
+  if (record.status !== 'pass' || !isRecord(id) || id.id !== autoid || typeof proof.source !== 'string' ||
+      id.source_ref !== proof.source || !isRecord(inputs) || !Array.isArray(inputs.actions) ||
+      proof.record_sha256 !== recordSha256(record)) return origins;
+  const seen = new Map<string, number>();
+  for (const r of prior) {
+    if (r.echo_cut || !r.normalized_command || !Number.isSafeInteger(r.round) || r.round < 1) continue;
+    seen.set(rejectionDigest(r.normalized_command), r.round);
   }
-  return null;
+  for (const [i, action] of inputs.actions.entries()) {
+    if (!isRecord(action) || !isRecord(action.adaptation) || !Array.isArray(action.adaptation.commands)) continue;
+    for (const [j, line] of action.adaptation.commands.entries()) {
+      if (typeof line !== 'string') continue;
+      const round = seen.get(rejectionDigest(line));
+      if (round !== undefined) origins.push({ pointer: '/record/test_inputs/actions/' + i + '/adaptation/commands/' + j, round });
+    }
+  }
+  return origins;
+}
+
+export function repeatedDeviceCommands<T>(planRaw: unknown, prior: ReadonlyMap<string, T>) {
+  if (!prior.size) return [];
+  return extractPlanCommandItems(planRaw).flatMap(({ command, pointer, cleanup }) => {
+    const hit = cleanup ? undefined : prior.get(rejectionDigest(command));
+    return hit === undefined ? [] : [{ command, pointer, hit }];
+  });
+}
+
+export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): PriorDeviceRejection | null {
+  const prior = new Map<string, PriorDeviceRejection>();
+  for (const r of priorRejections) {
+    const key = rejectionDigest(r.normalized_command);
+    if (!prior.has(key)) prior.set(key, r);
+  }
+  return repeatedDeviceCommands(planRaw, prior)[0]?.hit ?? null;
 }

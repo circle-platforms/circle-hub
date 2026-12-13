@@ -1096,10 +1096,17 @@ const base = z.strictObject({
     .describe('Named document assigned to each workflow input slot, by literal document name'),
   retry_safety: RetrySafetySchema.default('unsafe'),
   target: z.string().min(1).max(200), manifest_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null), endpoint: z.url().max(2048), ca: z.string().max(65536),
-  premises: z.strictObject({ request_journal: certificate.optional(), result_ownership: certificate.optional(),read_only:certificate.optional().describe('the target\'s help tool never presses Enter on the asked line and always clears it (D02 R[4]: read-only enforced by the target); certified per target version'),retry_safety:certificate.optional(),conditional_write:certificate.optional(),window_resend:certificate.extend({window_ms:z.number().int().min(1).max(86400000000)}).optional() }).default({}),
+  premises: z.strictObject({ execution_contexts: certificate.optional().describe('The target version enforces scoped identity, validates runtime arguments and reports entry, execution and restoration from its own observations.'), request_journal: certificate.optional(), result_ownership: certificate.optional(),read_only:certificate.optional().describe('the target\'s help tool never presses Enter on the asked line and always clears it (D02 R[4]: read-only enforced by the target); certified per target version'),retry_safety:certificate.optional(),conditional_write:certificate.optional(),window_resend:certificate.extend({window_ms:z.number().int().min(1).max(86400000000)}).optional() }).default({}),
   actor: z.strictObject({ header: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,127}$/).refine(h => !h.toLowerCase().startsWith('mcp-') && !['authorization', 'cookie', 'host', 'content-length', 'content-type', 'accept', 'mcp-session-id', 'mcp-protocol-version'].includes(h.toLowerCase())), pattern: z.string().min(1).max(500).refine(p => { try { new RegExp(p); return p.startsWith('^') && p.endsWith('$'); } catch { return false; } }), max_length: z.number().int().min(1).max(512) }).optional(),
   limitations: z.array(z.string().min(1).max(1000)).max(50).default([]),
-  precheck_context: z.record(z.string(), z.unknown()).default({}),
+  precheck_context: z.object({
+    document_identity: z.strictObject({
+      slot: z.string().regex(/^[a-z][a-z0-9_]*$/).describe('The executor document slot to check'),
+      read_index: z.number().int().min(0).max(20).optional().describe('Zero or absent for calls.precheck. One selects the first entry of precheck_reads.'),
+      expected: pointer.describe('JSON pointer to the declared SHA-256 identity in the bound document'),
+      observed: pointer.describe('JSON pointer to the independent SHA-256 identity in the precheck response'),
+    }).optional(),
+  }).catchall(z.unknown()).default({}),
   resources: z.array(z.string().regex(/^[a-z0-9][a-z0-9:._/-]{0,199}$/)).max(100).default([]),
   max_run_ms: z.number().int().min(1).max(86400000), max_bytes: z.number().int().min(256).max(8388608).default(4194304),
   clock_skew_ms:z.number().int().min(0).max(600000).default(0),
@@ -1113,7 +1120,7 @@ const base = z.strictObject({
   conformance: z.strictObject({ expiry_margin_ms:z.number().int().min(1).max(600000).default(5000), expected_stage:z.string().min(1).max(200), payloads: z.array(z.string().min(1).max(4096).regex(/^[A-Za-z0-9+/]*={0,2}$/)).length(2).refine(p => p[0] !== p[1] && p.every(s=>Buffer.from(s,'base64').length>0 && Buffer.from(s,'base64').toString('base64')===s)) }).optional(),
   reconciliation: z.strictObject({ identity:requestIdentity.optional(), protocol_versions:z.array(z.string().min(1).max(200)).max(100).default([]), pending_states:z.array(z.string().min(1).max(200)).max(100).default([]), found: pointer, state: pointer, request_id: pointer, sha256: pointer, id: pointer, stage: pointer, reached_device: pointer, gateway_time: pointer, gc_before: pointer, time_scale_ms: z.number().positive().optional(), map: z.record(z.string(),EffectOutcomeSchema) }).optional(),
   status: z.strictObject({ pointer, exit_code: pointer.optional(), map: z.record(z.string(), state) }),
-  result: z.strictObject({ ownership:z.strictObject({pointer,value:z.string().min(1).max(200),reason:pointer}).optional(), request_id:pointer.optional(), log_stale:pointer.optional().describe('relative to one result.items entry'), closing_marker:z.string().min(1).max(2000).optional(), log:pointer.optional().describe('relative to one result.items entry'), sessions:pointer.optional().describe('optional per-item evidence; successful cases may omit sessions; never a prerequisite for a device verdict'), id: pointer, sha256: pointer, submitted_at: pointer, submitted_at_scale_ms: z.number().positive().optional(), items: pointer.describe('response-root pointer to the item array'), item_id: pointer.describe('pointer relative to one item, not the response root'), item_outcome: pointer.describe('pointer relative to one item, not the response root; its exact scalar must be declared in result.map'), complete: pointer, map: z.record(z.string(), VerdictSchema) }),
+  result: z.strictObject({ execution_contexts: pointer.refine(v=>v!=='').optional().describe('Per-item pointer to the execution receipt for managed sessions.'), ownership:z.strictObject({pointer,value:z.string().min(1).max(200),reason:pointer}).optional(), request_id:pointer.optional(), log_stale:pointer.optional().describe('relative to one result.items entry'), closing_marker:z.string().min(1).max(2000).optional(), log:pointer.optional().describe('relative to one result.items entry'), sessions:pointer.optional().describe('optional per-item evidence; successful cases may omit sessions; never a prerequisite for a device verdict'), id: pointer, sha256: pointer, submitted_at: pointer, submitted_at_scale_ms: z.number().positive().optional(), items: pointer.describe('response-root pointer to the item array'), item_id: pointer.describe('pointer relative to one item, not the response root'), item_outcome: pointer.describe('pointer relative to one item, not the response root; its exact scalar must be declared in result.map'), complete: pointer, map: z.record(z.string(), VerdictSchema) }),
   probes: probes.optional(),
   bed_state: bedState.optional(),
   side_effects: z.array(z.strictObject({message:z.string().min(1).max(2000),marker:z.string().min(1).max(2000).optional()})).max(100).default([]),
@@ -1124,6 +1131,13 @@ const base = z.strictObject({
   proof: z.strictObject({ package: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/), manifest_sha256: pointer, requirement: z.string().min(1), warrant_id: z.string().min(1).max(300).nullable().default(null), slot: z.string().min(1).max(100), plan_run: pointer, sha256: pointer, items: pointer, target: pointer, build: pointer, generator: pointer }),
 });
 const definition=base.superRefine((d, ctx) => {
+  const identity = d.precheck_context.document_identity;
+  if (identity && (identity.read_index ?? 0) > d.precheck_reads.length) {
+    ctx.addIssue({ code: 'custom', path: ['precheck_context', 'document_identity', 'read_index'], message: `收到 ${identity.read_index}，只能写 0 到 ${d.precheck_reads.length} 之间的整数` });
+  }
+  if (identity && (!Object.hasOwn(d.input_documents ?? {}, identity.slot) || identity.slot === d.proof.slot)) {
+    ctx.addIssue({ code: 'custom', path: ['precheck_context', 'document_identity', 'slot'], message: `收到 ${identity.slot}，只能写 input_documents 已登记的输入槽，不能用待核验产物槽` });
+  }
   if(d.calls.submit.write) {
     const w=d.calls.submit.write;
     if(w.effect_class!=='job')ctx.addIssue({code:'custom',path:['calls','submit','write','effect_class'],message:'执行器只能声明作业'});

@@ -1,6 +1,8 @@
+import { recordSha256 } from './recomposition.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  clippedReplyRange,
   commandMatchesPlanSet,
   AMBIGUOUS_STEP_MSG,
   analyzeRoundHistory,
@@ -11,6 +13,9 @@ import {
   extractCaseDeviceEvidence,
   extractPriorDeviceRejections,
   findRepeatedDeviceRejection,
+  repeatedDeviceCommands,
+  rejectionDigest,
+  rejectedAdaptations,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
   MISSING_STEP_TRUNCATION_MSG,
@@ -26,6 +31,17 @@ import {
 } from './rework-history.ts';
 import { buildCompileBrief, renderCompileBriefMd, validateCompileBrief } from './authoring-brief.ts';
 import { expandText } from './length-literals.ts';
+
+test('a clipped echo identifies only the adjacent complete reply at a unique LF position', () => {
+  const refusal = { echo_cut: true, command: 'widget data', prompt: 'seat(config)#', reply: ['first', 'second'] };
+  const lines = ['\rseat(config)#widget data\bsecond screen\r', '\rfirst\r', '\rsecond\r', '\rseat(config)#'];
+  assert.deepEqual(clippedReplyRange(lines, refusal), { first_line: 2, last_line: 3 });
+  for (const bad of [{...refusal, echo_cut: false}, {...refusal, command: 'widget'}, {...refusal, prompt: 'other#'},
+    {...refusal, reply: ['first']}, {...refusal, reply: ['second']}, {...refusal, reply: []}]) assert.equal(clippedReplyRange(lines, bad), null);
+  for (const input of [[...lines, ...lines], lines.slice(0, 3), [lines[0]!, '', ...lines.slice(1)], [lines[0]!.replace('\b', ''), ...lines.slice(1)],
+    [lines[0]!, 'fir\rst', ...lines.slice(2)], [lines[0]!, 'first', 'seat(config)#second'], lines.slice(1)])
+    assert.equal(clippedReplyRange(input, refusal), null);
+});
 
 const CASE_ID = '990000000000000301';
 const OTHER_CASE_ID = '990000000000000399';
@@ -847,4 +863,35 @@ test('a refused command whose echo the device cut is known by its beginning when
   const whole = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: 'widget host name www.short.example', reply: ['Failed to execute the command'] }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf('widget host name www.short.example'), round: 1 });
   assert.equal(whole[0]!.echo_cut, undefined);
   assert.equal(findRepeatedDeviceRejection(planOf('widget host name www.short.example.org'), whole), null);
+});
+
+test('the writer sees every repeated command at its authored block argument, excluding cleanup and unverified prefixes', () => {
+  const blocks = [
+    { id: 'first', call: { args: ['widget "first"'] } },
+    { id: 'second', call: { args: ['widget  second'] } },
+    { id: 'different', call: { args: ['widget third plus'] } },
+    { id: 'teardown', cleanup: true, call: { args: ['widget fourth'] } },
+    { id: 'again', call: { args: ['widget first'] } },
+  ];
+  const recorded = new Map(['widget first', 'widget second', 'widget third', 'widget fourth'].map((line, i) => [rejectionDigest(line), i + 1]));
+  const found = repeatedDeviceCommands({ slots: { plan: [{ data: { blocks } }] } }, recorded);
+  assert.deepEqual(found.map(v => [v.pointer, v.hit]), [['/blocks/0/call/args/0', 1], ['/blocks/1/call/args/0', 2], ['/blocks/4/call/args/0', 1]]);
+});
+
+test('rejected adaptation positions are confined to the same frozen record and full commands', () => {
+  const record = { status: 'pass', test_case_identifier: { id: 'case-1', source_ref: 'subject' },
+    test_inputs: { actions: [{ text: 'widget bad cmd' }, { adaptation: { commands: [
+      'widget bad cmd', 'widget bad cmd more', 'widget other', 'widget "bad" cmd',
+    ] } }] } };
+  const proof = { run: 'r', source: 'subject', record, record_sha256: recordSha256(record) };
+  const rejected = { command: 'widget bad cmd', normalized_command: 'widget bad cmd', source: 'syntax_rejected' as const, device_reply: 'reply', round: 1, author_step_refs: [] };
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-1', [rejected]), [
+    { pointer: '/record/test_inputs/actions/1/adaptation/commands/0', round: 1 },
+    { pointer: '/record/test_inputs/actions/1/adaptation/commands/3', round: 1 },
+  ]);
+  for (const altered of [null, { ...proof, run: 'other' }, { ...proof, source: 'other' }, { ...proof, record_sha256: '0'.repeat(64) }]) {
+    assert.deepEqual(rejectedAdaptations(altered, 'r', 'case-1', [rejected]), []);
+  }
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-2', [rejected]), []);
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-1', [{ ...rejected, echo_cut: true }]), []);
 });

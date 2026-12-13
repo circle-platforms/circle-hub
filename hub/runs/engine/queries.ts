@@ -30,7 +30,7 @@ export interface StoredResult {
   result: ValidationResult;
 }
 
-async function visibleRun(ctx: EngineContext, user: Principal, run: string): Promise<StoredRecord<RunRecord> | null> {
+export async function visibleRun(ctx: EngineContext, user: Principal, run: string): Promise<StoredRecord<RunRecord> | null> {
   const stored = await runById(ctx.deps.records.store, run);
   return stored !== null && await runReadableBy(ctx,user,stored.body) ? stored : null;
 }
@@ -229,6 +229,12 @@ async function submissionWindow(ctx:EngineContext,user:Principal,stored:StoredRe
   return {items,next,limit,pinned};
 }
 
+/** The view shared by detail and export. Reading an export does not require the history of every submission. */
+export async function runView(ctx: EngineContext, run: RunRecord): Promise<RunDetail['run']> {
+  const notices = await criterionNotices(ctx, run);
+  return { ...await withRulingSummary(ctx, run), ...(notices.length ? { criterion_changes: notices } : {}) };
+}
+
 export async function getRun(ctx: EngineContext, user: Principal, run: string, options: RunHistoryOptions = {}): Promise<RunDetail | null> {
   const stored = await visibleRun(ctx, user, run);
   if (stored === null) return null;
@@ -265,12 +271,12 @@ export async function getRun(ctx: EngineContext, user: Principal, run: string, o
   const production = window===undefined ? unboundedResults.filter(result => result.body.submission === stored.digest&&result.body.system_input===undefined).at(-1) : boundedProduction??undefined;
   // Withdrawn grounds are judged over the results this read shows: all of them, or the listed rows' results, the current result and the production result.
   const results = window===undefined ? unboundedResults : [...new Map([...shown,...(latest?[[latest.digest,latest] as const]:[]),...(production?[[production.digest,production] as const]:[])]).values()];
-  const notices=await criterionNotices(ctx,stored.body);
+  const view=await runView(ctx,stored.body);
   const withdrawn=await withdrawalState(ctx,results.map(row=>row.body),user,true);
   // The reader may already read this run; the purge facts name only its own sources, never another account's content.
   const purged=await ctx.deps.records.personalPayloads?.purgedRunOriginals(stored.digest)??[];
   const grounds_purged=purged.length?stored.body.sources.flatMap(source=>{const hit=purged.find(row=>row.artifact===source.artifact);return hit?[{reference:source.reference,at:hit.at}]:[];}):[];
-  return { ...(withdrawn.grounds_withdrawn.length||withdrawn.grounds_withdrawn_hidden_count?withdrawn:{}),...(grounds_purged.length?{grounds_purged}:{}),...await ruleWithdrawal(ctx,user,stored.body),run: {...await withRulingSummary(ctx,stored.body),...(notices.length?{criterion_changes:notices}:{})},submissions,...(page===null?{}:{history:{limit:page.limit,next:page.next,...(page.pinned===undefined?{}:{pinned:page.pinned})}}),...(management?{management}:{}), requests: await requestsOf(ctx,user,run,{waiting:options.requests==='waiting'}), latest: latest === null ? null : { record: latest.digest, result: latest.body },
+  return { ...(withdrawn.grounds_withdrawn.length||withdrawn.grounds_withdrawn_hidden_count?withdrawn:{}),...(grounds_purged.length?{grounds_purged}:{}),...await ruleWithdrawal(ctx,user,stored.body),run: view,submissions,...(page===null?{}:{history:{limit:page.limit,next:page.next,...(page.pinned===undefined?{}:{pinned:page.pinned})}}),...(management?{management}:{}), requests: await requestsOf(ctx,user,run,{waiting:options.requests==='waiting'}), latest: latest === null ? null : { record: latest.digest, result: latest.body },
     production: production === undefined ? null : {record:production.digest,result:production.body} };
 }
 

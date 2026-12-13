@@ -74,6 +74,7 @@ const issue = <T>(ctx: z.core.$RefinementCtx<T>, path: Path, message: string): v
 export const BookingDocuments = z.strictObject({
   inputs: z.record(z.string(), ExternalObjectId),
   manifest: ExternalObjectId.nullable(),
+  document_identity: z.strictObject({ slot: z.string() }).optional().describe('The executor requires a fresh comparison of this document with its own precheck reading'),
 });
 export type BookingDocuments = z.infer<typeof BookingDocuments>;
 export const ListTaskPacksInput = z.strictObject({

@@ -30,6 +30,9 @@ test('the macOS run selects the guarded unit and acceptance files from the sourc
   for (const file of ['tests/acceptance/28-device-run.test.ts', 'tests/acceptance/42-r5-t4-2-operations.test.ts', 'tests/acceptance/44-r5-t5-1-webui.test.ts']) {
     assert.ok(acceptance.includes(file), file);
   }
+  for (const file of ['tests/story/step-12-batches.test.ts', 'tests/story/step-12-compile.test.ts', 'tests/story/step-13-recompile.test.ts']) {
+    assert.ok(acceptance.includes(file), file);
+  }
   assert.ok(!unit.includes('tools/run-unit-tests.test.ts'), 'a file without a guard stays on Ubuntu only');
   // Decision 137: the key files are the same on every platform, so their tests run on Ubuntu with the others.
   for (const file of ['hub/platform/file-key.test.ts', 'hub/platform/key-transfer.test.ts', 'hub/server/assemble/operator-token.test.ts']) {
@@ -53,6 +56,7 @@ test('the Linux run selects the files that guard on the pack sandbox, and none t
   for (const file of ['tests/acceptance/28-device-run.test.ts', 'tests/acceptance/43-r5-t4-3-change.test.ts', 'tests/acceptance/oracle/differential.test.ts']) {
     assert.ok(linux.acceptance.includes(file), file);
   }
+  assert.ok(linux.acceptance.includes('tests/story/step-12-batches.test.ts'));
   for (const file of ['hub/platform/launchd.test.ts', 'hub/platform/backup-live.test.ts', 'hub/server/assemble/operator-token.test.ts']) {
     assert.ok(!linux.unit.includes(file), `${file} needs macOS or libpq, not the pack sandbox`);
   }
@@ -100,8 +104,9 @@ test('the Linux shards together run every selected file once', () => {
 test('the two Linux slices of each kind stay balanced, and every measured file is in the Linux run', () => {
   const linux = guardedTestFiles('linux');
   for (const kind of ['unit', 'acceptance'] as const) {
+    const acceptance = new Set(acceptanceFiles());
     for (const file of Object.keys(GUARDED_MEASURED_SECONDS)) {
-      if (file.startsWith('tests/acceptance/') === (kind === 'acceptance')) assert.ok(linux[kind].includes(file), `${file} is a Linux ${kind} file`);
+      if (acceptance.has(file) === (kind === 'acceptance')) assert.ok(linux[kind].includes(file), `${file} is a Linux ${kind} file`);
     }
     const loads = [1, 2].map((index) => guardedShardFiles('linux', kind, { index, total: 2 }).reduce((sum, file) => sum + guardedSeconds(kind, file), 0));
     assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.2, `balanced ${kind} slices: ${loads.join(', ')}`);

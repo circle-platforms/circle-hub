@@ -3,17 +3,37 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CallFailure, formatCallError, isRecord, parseCliOptions, resolveCwdRoots, resolveExistingInsideCwd, resolveRun, RUN_DOWNLOAD_AGAIN, type OptionSpec } from '../functions/call-error.ts';
-import { lookupCommandQa, type LookupSource } from '../functions/cmd-lookup.ts';
+import { LOOKUP_BOUNDS, lookupBatch, lookupCommandQa, type LookupRequest, type LookupSource } from '../functions/cmd-lookup.ts';
 import { lockedTree } from '../functions/modules/command-check/catalog-selection.ts';
 import { blockPositions, type BlockPosition } from '../functions/modules/command-check/knowledge-text.ts';
 
 const OPTIONS: Record<'run' | 'param' | 'heads' | 'check' | 'commands-file' | 'json', OptionSpec> = {
-  run: { required: true }, param: { required: false }, heads: { required: false },
-  check: { required: false }, 'commands-file': { required: false }, json: { required: false, boolean: true },
+  run: { required: true }, param: { required: false, multiple: true }, heads: { required: false, multiple: true },
+  check: { required: false, multiple: true }, 'commands-file': { required: false }, json: { required: false, boolean: true },
 };
 const FORMS = ['param', 'heads', 'check', 'commands-file'] as const;
-const USAGE = "node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' 加 --param '<命令词>'、--heads '<命令词前缀>'、--check '<待核验命令>' 或 --commands-file '<命令列表JSON>' 之一";
+const USAGE = `node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' 加 --param '<命令词>' 或 --heads '<命令词前缀>'（可重复混用），或单独加 --check '<待核验命令>'（最多 ${LOOKUP_BOUNDS.queries} 项）或 --commands-file '<命令列表JSON>'`;
 export interface LookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
+
+export function parseLookupArgs(argv: readonly string[]) {
+  const { values: args, flags, repeated } = parseCliOptions(argv, OPTIONS, USAGE);
+  const given = FORMS.filter((name) => args[name] !== undefined);
+  if (!given.length) throw new CallFailure('invalid_parameters', '缺少 --param、--heads、--check 或 --commands-file', USAGE);
+  if (given.length > 1 && (args.check !== undefined || args['commands-file'] !== undefined)) {
+    throw new CallFailure('invalid_parameters', `收到不能混用的选项 ${given.map(name => '--' + name).join('、')}`, USAGE);
+  }
+  const common = { run: args.run!, json: flags.has('json') };
+  if (args['commands-file'] !== undefined) return { ...common, file: args['commands-file'] };
+  if (args.check !== undefined) {
+    if (repeated.length > LOOKUP_BOUNDS.queries) throw new CallFailure('invalid_parameters', `收到 ${repeated.length} 项 --check`, `每次允许 1 到 ${LOOKUP_BOUNDS.queries} 项 --check`);
+    const commands = repeated.map(({ value }) => value);
+    const empty = commands.indexOf('');
+    if (empty >= 0) throw new CallFailure('invalid_parameters', `第 ${empty + 1} 个 --check 收到空字符串`, '每个 --check 后须紧跟一条非空命令');
+    return { ...common, commands };
+  }
+  const requests: LookupRequest[] = repeated.flatMap(({ key, value }) => key === 'param' || key === 'heads' ? [{ mode: key, query: value }] : []);
+  return { ...common, requests };
+}
 
 async function knowledgeFile(directory: string, name: string): Promise<Buffer | null> {
   const path = join(directory, 'knowledge', name);
@@ -31,7 +51,7 @@ const parseJson = (bytes: Uint8Array, label: string, next = RUN_DOWNLOAD_AGAIN):
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', `${label} 不是完整的 JSON`, next); }
 };
 
-export async function readLookupSource(directory: string): Promise<LookupSource> {
+export async function readLookupSource(directory: string, withPositions = true): Promise<LookupSource> {
   const run = parseJson(await readFile(join(directory, 'run.json')), 'run.json');
   if (!isRecord(run) || typeof run.run !== 'string' || typeof run.root !== 'string') throw new CallFailure('invalid_parameters', 'run.json 缺少 run 或 root，不是运行导出的原件', RUN_DOWNLOAD_AGAIN);
   const nodes = await knowledgeFile(directory, 'nodes.jsonl');
@@ -41,6 +61,7 @@ export async function readLookupSource(directory: string): Promise<LookupSource>
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', 'knowledge/nodes.jsonl 不是逐行的 JSON', RUN_DOWNLOAD_AGAIN); }
   const tree = lockedTree(rows, { run: run.run, root: run.root });
   if (typeof tree === 'string') throw new CallFailure('invalid_parameters', tree, RUN_DOWNLOAD_AGAIN);
+  if (!withPositions) return { tree, run: run as unknown as LookupSource['run'] };
   const blocks = new Map<string, BlockPosition>();
   for (const name of ['commands.txt', 'manual.txt']) {
     const text = await knowledgeFile(directory, name);
@@ -63,12 +84,17 @@ async function readCommandsFile(cwd: ReturnType<typeof resolveCwdRoots>, fileArg
 export async function main(argv: string[], io: LookupIo = {}): Promise<number> {
   const out = io.out ?? ((text: string) => { process.stdout.write(text); }), err = io.err ?? ((text: string) => { process.stderr.write(text); });
   try {
-    const { values: args, flags } = parseCliOptions(argv, OPTIONS, USAGE), given = FORMS.filter((name) => args[name] !== undefined);
-    if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? '缺少 --param、--heads、--check 或 --commands-file，必须写一个' : '--param、--heads、--check 与 --commands-file 只能写一个', `请按 ${USAGE} 重试`);
-    const cwd = resolveCwdRoots(io.cwd), source = await readLookupSource(resolveRun(args.run!, cwd).directory.canonical), form = given[0]!;
-    const request = form === 'param' || form === 'heads' ? ({ mode: form, query: args[form]! } as const) : ({ mode: 'verify', commands: form === 'check' ? [args.check!] : await readCommandsFile(cwd, args['commands-file']!) } as const);
-    const result = lookupCommandQa(source, request);
-    out(flags.has('json') ? `${JSON.stringify(result, null, 2)}\n` : result.text);
+    const args = parseLookupArgs(argv), cwd = resolveCwdRoots(io.cwd);
+    const withPositions = !('requests' in args) || args.requests.length < 2 || args.json;
+    const source = await readLookupSource(resolveRun(args.run, cwd).directory.canonical, withPositions);
+    if ('requests' in args) {
+      const batch = lookupBatch(source, args.requests, args.json);
+      out(batch.text);
+      return batch.failed ? 1 : 0;
+    }
+    const commands = 'file' in args ? await readCommandsFile(cwd, args.file) : args.commands;
+    const result = lookupCommandQa(source, { mode: 'verify', commands });
+    out(args.json ? `${JSON.stringify(result, null, 2)}\n` : result.text);
     return 0;
   } catch (error) { err(formatCallError(error) + '\n'); return 1; }
 }

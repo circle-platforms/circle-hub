@@ -97,6 +97,25 @@ async function downloaded(items: unknown[], policy: unknown = POLICY): Promise<s
   return directory;
 }
 
+test('the writer sees only calls for the original declaration or the admitted claim, never the other session', () => {
+  const knowledge = { root: ROOT, nodes: new Map(), lines: new Map() };
+  const declared = { segment: 'area-alpha', identity: 'writer-alpha' };
+  const allowed = { ...declared, id: 'allowed-1', object: 'device', method: 'scoped' };
+  const other = { ...allowed, identity: 'other-identity', id: 'forbidden-2' };
+  const render = (fields: unknown) => authoringBrief({ ...ITEM, fields }, '00', knowledge, null, null, null, [allowed, other])!.text;
+  const claim = { ...declared, quote: 'area-alpha writer-alpha', depth: 0 };
+  const claimed = { ...ITEM.fields, path: [claim.quote], recomposition: { ...ITEM.fields.recomposition, record: { ...ITEM.fields.recomposition.record, execution_context: claim } } };
+  for (const fields of [{ ...ITEM.fields, execution_context: declared }, claimed]) {
+    const brief = render(fields);
+    assert.ok(brief.includes(JSON.stringify({ object: allowed.object, method: allowed.method, keywords: { context: allowed.id } })));
+    assert.ok(!brief.includes(other.identity) && !brief.includes(other.id));
+  }
+  for (const fields of [ITEM.fields, { ...claimed, execution_context: null }]) {
+    const brief = render(fields);
+    assert.ok(!brief.includes(allowed.id) && !brief.includes(other.id));
+  }
+});
+
 test('the tree paths a record references are read off its strings: whole references, and ones written with their entry inside a sentence', () => {
   assert.deepEqual(referencedPaths(ITEM.fields.recomposition, ROOT).sort(), ['/commands/show/widget', '/commands/widget/gone', '/commands/widget/name', '/manual/guide/two%20words', '/manual/guide/whole%20chapter']);
   assert.deepEqual(referencedPaths(ITEM.fields.recomposition, OTHER_ROOT), ['/commands/widget/off'], 'another root is another tree');
@@ -279,6 +298,10 @@ test('the tool writes one brief per item that carries a record, beside items/ an
   assert.deepEqual(await writeBriefs(directory), { briefs: 0, kept: 1, without_record: 1 });
   assert.equal(await readFile(join(directory, 'briefs', '00.md'), 'utf8'), '写手自己的批注', 'left as it is');
   assert.equal('main' in authoringBriefTool, false);
+  const originals = { run: RUN, items: [ITEM] };
+  await writeFile(join(directory, 'run.json'), JSON.stringify(originals));
+  await writeFile(join(directory, 'items', '00.json'), JSON.stringify({ ...ITEM, late: { recomposition: { record: { execution_context: { identity: 'other' } } } } }));
+  await assert.rejects(writeBriefs(directory, { indices: ['00'] }), { category: 'invalid_parameters' });
 });
 
 test('a run that brought no knowledge root gets no briefs and no briefs directory', async () => {

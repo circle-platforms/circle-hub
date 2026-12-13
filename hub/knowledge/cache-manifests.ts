@@ -103,8 +103,11 @@ export function trackExternalMeta(
     accepts: (id, ctx) => external.accepts(id, ctx),
     ...(external.acceptedTypes ? { acceptedTypes: (p: Principal) => external.acceptedTypes!(p) } : {}),
     read: async (id: string, ctx: ExternalReadContext): Promise<ExternalRead> => {
+      const read: (typeof reads)[number] = { external: id, ok: false };
+      reads.push(read);
       const result = await external.read(id, ctx);
-      reads.push({ external: id, ok: result.ok, ...(result.ok ? {} : { reason: result.reason }) });
+      read.ok = result.ok;
+      if (!result.ok) read.reason = result.reason;
       if (result.ok) {
         const artifact = result.artifacts.find((item) => item.name === 'original') ?? result.artifacts[0];
         if (artifact !== undefined) {

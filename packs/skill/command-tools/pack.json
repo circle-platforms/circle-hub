@@ -1,25 +1,25 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.1.7",
+  "version": "1.1.11",
   "kind": "skill",
   "title": "命令工具",
   "description": "按锁定命令树解答命令写法、核对语法与参数取值并推出逆操作（含双轨引用过滤与未命中如实披露），并供上层工作流内嵌命令核对模块；只读查证，不写命令",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "0f27652efa1924917e00ceaf958ee057b5d6ab5db2b7d90ef7b66a47aace6f72",
-      "size": 1224
+      "sha256": "85736ef6c7f8d1649b7a394389efa6ffd2caab8aee7d9a8c83adb4d2affacfb2",
+      "size": 1682
     },
     {
       "path": "functions/call-error.ts",
-      "sha256": "dc2d6eaebad247e208ea85ddf006b06736c7937c16dc9315abf8d51ac90d16b7",
-      "size": 8375
+      "sha256": "b5b1cf7e441547d91177841630e5c18e0b667a479ab3dc316e85d730400e921b",
+      "size": 8737
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "0bb0d1769bb015852fb83db1d16e1b62028ff7a0115793db3a401957a0456c18",
-      "size": 52726
+      "sha256": "e18872511b6eb7b444240d16f27dc0f84b3dbb9b539d7fd1772295b80e0b585f",
+      "size": 57601
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "067855a3c3c51edb9415fbd843805c567ba6dd2285eceb14c27950af0d67e991",
-      "size": 32840
+      "sha256": "9dbd80238a7355f701e353c33004b18862eabc0517d9cc22b197f073d4fcbaca",
+      "size": 37924
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
@@ -78,13 +78,13 @@
     },
     {
       "path": "tools/cmd-lookup.cli.json",
-      "sha256": "0d4c29e4ae4a95dae1f748ca9cc3ee8dd8d2413d48db05ce5dbe5f6aa3f497de",
-      "size": 1873
+      "sha256": "055e771d4a24fdd0942a678f932906dff23ccd8b32609a5f1a2d636bd2f413d8",
+      "size": 2200
     },
     {
       "path": "tools/cmd-lookup.ts",
-      "sha256": "a6900ef20eef3bcad8f4effb4fee10d134678307e22b183541b915dc73911e34",
-      "size": 6201
+      "sha256": "e28caea92a4a2d74b931a19f95dd7d95d2990808a8a8a1ab9fca2b30be41c619",
+      "size": 7673
     }
   ]
 }

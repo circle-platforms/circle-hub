@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { canonicalJson } from './canonical-json.ts';
 import { CallFailure, isRecord } from './text.ts';
 
 export const LATE_SCHEMA = 'run-late@1';
@@ -58,6 +59,14 @@ export function readLateFile(directory: string, run?: string): RunLate | null {
 
 export function overlayOf(late: RunLate | null | undefined, item: string): Record<string, unknown> | undefined {
   return late?.items.find((row) => row.id === item)?.late;
+}
+
+// Downloaded item files are copies of the run's entries. Check the copy before applying any late binding.
+export function checkFrozenItem(items: unknown, item: unknown, where: string): void {
+  if (!Array.isArray(items) || !items.length) return; // A standalone knowledge download has no case projections.
+  const frozen = isRecord(item) && typeof item.id === 'string' && items.find(row => isRecord(row) && row.id === item.id);
+  if (!frozen || canonicalJson(frozen) !== canonicalJson(item))
+    throw new CallFailure('invalid_parameters', `${where} 对应的条目与 run.json 不一致`, '使用本次运行下载的原始条目');
 }
 
 export function withLate<T>(item: T, late: RunLate | null | undefined): T {

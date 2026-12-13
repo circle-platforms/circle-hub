@@ -1,8 +1,9 @@
 import { realpathSync } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, syntaxRejections, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, syntaxRejections, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -24,6 +25,7 @@ import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode 
 import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
+import { clippedReplyRange, sessionRefusalRange } from '../functions/rework-history.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
@@ -119,7 +121,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
       process.stderr.write(`等待上机验证结束，最多 ${wait} 秒；结束后保存设备输出\n`);
-      while (!jobs.length || jobs.some((job) => job.ended === null)) {
+      // A frozen receipt can still be reconciled by the Hub. Poll this run without creating another attempt directory.
+      while (!jobs.length || jobs.some((job) => job.ended !== 'done' || job.frozen)) {
         const now = timing.now();
         if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
           const fact = '尚未开始上机验证，设备输出尚未保存';
@@ -190,6 +193,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       }
     }
     if (!jobs.length) failExit('temporarily_unavailable', '尚未开始上机验证', '--run 使用已开始上机验证的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
+    if (wait && !ranJob(jobs) && !neverReachedBed(args.run, jobs)) settledDispatch(args.run, jobs);
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'jobs.json', bytes: json(listed) }];
     const withheld: string[] = [];
     const piece = async (reference: string | null | undefined, name: string): Promise<string | null> => {
@@ -267,14 +271,33 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         refused += rejected.length;
         const markers = review && typeof review !== 'string' ? review.markers : null;
         const failed: Array<ExecutionRefusal & { session: string }> = [];
+        const passages: Array<{ source: string; first_line: number; last_line: number }> = [];
+        const replies: typeof passages = [];
         if (markers?.length) for (const [name, file] of Object.entries(sessions)) {
           const bytes = file === null ? undefined : outputs.find((output) => output.name === file)?.bytes;
-          if (bytes) for (const refusal of executionRefusals(new TextDecoder().decode(bytes), markers)) failed.push({ session: name, ...refusal });
+          if (!bytes || !file) continue;
+          const text = new TextDecoder().decode(bytes);
+          const refusals = executionRefusals(text, markers);
+          // Inspect at most the first three refusals per case. The note tool rechecks the job, path and digest.
+          const remaining = 3 - failed.length;
+          for (const refusal of refusals) failed.push({ session: name, ...refusal });
+          if (!refusals.length || remaining <= 0 || !isUtf8(bytes)) continue;
+          const lines = text.split('\n');
+          for (const r of refusals.slice(0, remaining)) {
+            const range = r.echo_cut ? clippedReplyRange(lines, r) : sessionRefusalRange(lines, r.prompt, r.command, r.reply);
+            if (!range) continue;
+            const excerpt = lines.slice(range.first_line - 1, range.last_line).join('\n');
+            if (excerpt.length <= 4000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(excerpt))
+              (r.echo_cut ? replies : passages).push({ source: file, ...range });
+          }
         }
         unexecuted += failed.length;
         const logBytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
         built.push({
-          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions,
+            ...(passages.length ? { execution_evidence: passages } : {}),
+            ...(replies.length ? { reply_evidence: replies } : {}),
+            ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }
@@ -284,7 +307,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       if (abort) aborted++;
       for (const { entry } of built) {
         const found = stopped.get(String(entry.item));
-        if (found) { unreached++; const { item, verdict: _hub, ...rest } = entry; rows.push({ item, verdict: 'none', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
+        if (found) { unreached++; const { item, verdict: _hub, execution_evidence: _ranges, reply_evidence: _replies, ...rest } = entry; rows.push({ item, verdict: 'none', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
         else rows.push(entry);
         const verdict = String(rows.at(-1)!.verdict);
         verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;

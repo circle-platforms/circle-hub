@@ -474,9 +474,10 @@ async function vaultVerification(session:Session,records:RecordsKit):Promise<num
   let result;
   try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
   session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
+  if(result.named)session.out(`命名密钥与认证元数据相符 ${result.named.matched} 项，异常 ${result.named.failed} 项`);
   if(result.unknown){session.out('密钥库核验未知：没有可核对的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
   if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
-  return 0;
+  return result.named?.failed ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- sharing (B04, R02): a read capability only

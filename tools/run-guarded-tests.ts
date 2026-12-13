@@ -28,11 +28,11 @@ export type Host = 'macos' | 'linux';
 export type Kind = 'unit' | 'acceptance';
 
 /** The skip guards of the operating-system isolation of pack functions (sandbox-exec on macOS, bubblewrap and AppArmor on Linux). */
-export const ISOLATION_GUARD = /\b(?:sandboxSkip|osIsolationAvailable)\b/;
+export const ISOLATION_GUARD = /\b(?:sandboxSkip|osIsolationAvailable|COMPILE_SKIP)\b/;
 
 /** The isolation guards plus the macOS host tools and libpq guards a test checks for before it runs. */
 export const MACOS_GUARD =
-  /\b(?:sandboxSkip|osIsolationAvailable|libpqAvailable|LIBPQ_MISSING)\b|\/usr\/bin\/sandbox-exec\b|\bplutil\b|\blaunchctl\b|platform\s*[!=]==?\s*'darwin'/;
+  /\b(?:sandboxSkip|osIsolationAvailable|COMPILE_SKIP|libpqAvailable|LIBPQ_MISSING)\b|\/usr\/bin\/sandbox-exec\b|\bplutil\b|\blaunchctl\b|platform\s*[!=]==?\s*'darwin'/;
 
 const GUARDS: Readonly<Record<Host, RegExp>> = { macos: MACOS_GUARD, linux: ISOLATION_GUARD };
 const PLATFORMS: Readonly<Record<Host, NodeJS.Platform>> = { macos: 'darwin', linux: 'linux' };
@@ -94,6 +94,9 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/43-r5-t4-3-change.test.ts': 45,
   'tests/acceptance/44-r5-t5-1-webui.test.ts': 76,
   'tests/acceptance/oracle/differential.test.ts': 147,
+  // Initial local macOS timing, until the first Linux isolation run.
+  'tests/acceptance/compile-delivery-report.test.ts': 75,
+  'tests/story/step-12-scopes.test.ts': 258,
 };
 
 export function guardedSeconds(kind: Kind, file: string): number {

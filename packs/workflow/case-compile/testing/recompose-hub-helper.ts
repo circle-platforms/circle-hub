@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { INDEX } from '../../../../hub/runs/engine/store.ts';
 import { temporaryDirectory } from '../../../../hub/runs/api.ts';
-import { authorStepCoverage, fidelityBrief } from '../functions/fidelity.ts';
+import { fidelityScope, authorStepCoverage, fidelityBrief } from '../functions/fidelity.ts';
 import { isRecord } from '../functions/text.ts';
 import { recordFor } from '../recompose/tools/submit-records.ts';
 import { call, type Hub } from './hub.ts';
@@ -85,7 +85,7 @@ export function attachRecompositionFields(item: any, receipt: string, value: unk
     value.recomposition = { receipt, case_id: record.test_case_identifier.id, slots, rebindings: [] };
   }
   const { fidelity: _old, ...plain } = value as Record<string, unknown>;
-  const brief = fidelityBrief(item.id, record, plain);
+  const brief = fidelityBrief(item.id, record, plain, fidelityScope(item.fields));
   if (brief) {
     const carriers = authorStepCoverage(brief, plain).carriers;
     value.fidelity = {
