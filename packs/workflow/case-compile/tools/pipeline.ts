@@ -27,7 +27,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
 import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -667,7 +667,9 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     if (running() >= state.width) break;
     if (c.stage !== 'accepted') continue;
     let action: Action | null = null;
-    try { action = await toWriter(state, c, g); } catch (error) { if (!failed) throw error; failed(c, error); }
+    // A case whose writer task cannot be made stops with what the brief tool said, wherever the pipeline was about to send it: thrown on, the same words ended the whole call without a reason
+    // and without saving the state, so every launch after it stopped at the same place (a real compile, 2026-12-14).
+    try { action = await toWriter(state, c, g); } catch (error) { (failed ?? taskNotMade)(c, error); }
     if (action) actions.push(action);
   }
   for (const c of state.cases) {
@@ -675,6 +677,8 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     if (c.stage === 'queued') actions.push(await dispatchRecompose(state, c, g));
   }
 }
+
+const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`);
 
 export function summary(state: PipelineState, actions: Action[]): Step {
   const running = state.cases.filter((c) => RUNNING.includes(c.stage)).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
@@ -984,14 +988,18 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     return openVolume(state, open, inPlay, unsettled, (c) => `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
   }
   if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
-  const base = `rework-${round}`, priorPlans = join(base, 'prior-plans');
+  const base = `rework-${round}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
   if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${round} 轮返工已经开过`, '从当前返工目录继续', { exitCode: SYSEXITS.EX_TEMPFAIL });
   const noticed = new Map<CaseState, string[]>();
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid), '新的脚本编写运行', inPlay, ['--rework', failed.map((c) => c.autoid).join(',')], g, async () => {
     await mkdir(priorPlans, { recursive: true });
     // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
     for (const c of failed) {
-      await writeFile(join(priorPlans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: state.plan_run }, null, 1) + '\n'));
+      // The plan is stamped with the run it was judged in before it went to the devices, which is the run its job names: the plan run of the case's batch when the round
+      // ran in batches, by the round's own merge record. The brief of the next round pairs the plan with the device returns by this run and refuses a pair that differs.
+      const batch = ranIn.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
+      const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
+      await writeFile(join(priorPlans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: judged }, null, 1) + '\n'));
       const ran = await g.run('case-compile', 'check-plan.ts', ['--file', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--run', state.plan_dir]).catch(() => null);
       try { const said: unknown = JSON.parse(ran?.stdout.trim().split(/\r?\n/).pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
     }

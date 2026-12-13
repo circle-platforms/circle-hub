@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.25",
+  "version": "3.30.26",
   "kind": "workflow",
   "dependencies": [
     {
@@ -649,8 +649,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "13d5084e6456cb0c3b2cf92c3d3ebcfe01aeba288bf365b4d77a05a40d4af612",
-      "size": 24681
+      "sha256": "2f1c5eb848832857d59f836b28775fc9f2ec8383a2e3ae64791eef7e34bdb9be",
+      "size": 25532
     },
     {
       "path": "functions/runtime-contract.ts",
@@ -834,7 +834,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "774354d139314e18a49366653cf99074450ea49553963221433f86ea6e7f18d2",
+      "sha256": "3a505acedcd58c110f6c276360ced9cae4972891eb036f9acb8f61a2b405328c",
       "size": 196522
     },
     {
@@ -879,7 +879,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "ca05a3bf951c0def147b7f260d19e83e9a534e39414683f789782084a2173071",
+      "sha256": "5d94ca581f7a46e301e06581684bbab71ba7a740b0f7f94f51a5ccbdfd057542",
       "size": 196526
     },
     {
@@ -969,7 +969,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "d0135705aabed8069efe5e28e1f819a3bc779b41b08621ca75ba689fa3d9c14d",
+      "sha256": "24bb651919cafb7ddc9e0fd6ed98dba14dbe5850caa720bcd7cc75a350a696fd",
       "size": 196475
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "f238d35298d91a3ff76b5d0ce1f88c522ff09404b90d63599b8e1faf51b9e1cf",
+      "sha256": "b5b82f4b4d50ed6854d01b9bf6d07dbfc6c418e3f33930ba4262aa7d50fd21dd",
       "size": 196479
     },
     {
@@ -1119,7 +1119,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "8652980859848d0cd98295dbf2287ac0e6a828e6793a40470a3c6d22ca1fa710",
+      "sha256": "8e6458549063267d2d387af1382166bc52c4a042b40d8bc395c67a69f2b1cf73",
       "size": 554
     },
     {
@@ -1259,8 +1259,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "d86eb6ff229edca48d17115333c447c5c41221434d2c502b5be52c5557609fce",
-      "size": 125325
+      "sha256": "29501d57bb09c49185a2f8c522a98bfea84bfc50ff466215fd0de49055d5a585",
+      "size": 126394
     },
     {
       "path": "tools/plan-fields.md",

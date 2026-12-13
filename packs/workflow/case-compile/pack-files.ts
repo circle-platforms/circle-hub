@@ -19,7 +19,7 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 export const IDENTITY = {
   schema: 'pack@1',
   id: 'case-compile',
-  version: '3.30.25',
+  version: '3.30.26',
   kind: 'workflow',
   // The format skills parse this workflow's inputs on the Hub; case-fidelity and failure-attribution bring the subagents the
   // compile flow dispatches (fidelity-auditor, failure-attributor), which a client only has when the Hub has them installed.

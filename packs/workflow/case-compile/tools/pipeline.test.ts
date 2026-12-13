@@ -10,6 +10,7 @@ import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
+import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, reopen, resume, retry, rework, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
@@ -551,6 +552,35 @@ test('a device round is reworked by code: a new plan run, what passed carried, w
   assert.equal(check[check.indexOf('--run') + 1], join('rework-2', 'plan-run'), 'the gates run against the new plan run');
   await collect(state, 'plans-2');
   assert.deepEqual(['00', '01', '02'].map((k) => readFileSync(join('plans-2', `${k}.json`), 'utf8')), ['{"plan":"00 carried"}', '{"plan":"01 round 2"}', '{"plan":"02 carried"}']);
+});
+
+test('after a round in batches the plan that ran is stamped with the run its batch was judged in, the run its job names, so that the brief of the next round takes the pair; a writer task that cannot be made stops its case and the pipeline goes on', async () => {
+  const B1 = 'run_01batchbatchbatchbatch01', B2 = 'run_01batchbatchbatchbatch02', M1 = 'run_01mergemergemergemerge01', M2 = 'run_01mergemergemergemerge02';
+  const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'pass' }]);
+  const [, , third] = state.cases, ran = JSON.stringify({ item: third!.plan.item, handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ object: 'dut0', method: 'exec', args: ['widget host apply'], keywords: {}, description: '一步' }] } }] } });
+  for (const dir of ['ready', 'plan']) await writeFile(join('cases', third!.k, dir, `${third!.k}.json`), ran);
+  const index = (run: string, planRun: string, rows: unknown[]) => JSON.stringify({ schema: 'device-returns@1', run, jobs: [{ outcome: 'effective', plan_run: planRun, rows }] });
+  await writeFile(join('returns-1', 'index.json'), index(M1, B1, state.cases.slice(0, 2).map((c) => ({ item: c.autoid, verdict: 'pass' }))));
+  await mkdir('returns-1-b2'); await writeFile(join('returns-1-b2', 'index.json'), index(M2, B2, [{ item: third!.autoid, verdict: 'fail', sessions: {} }]));
+  for (const [dir, batch, planRun, mergeRun] of [['merge-1', 1, B1, M1], ['merge-1-b2', 2, B2, M2]] as const) { await mkdir(dir); await writeFile(join(dir, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: OPEN.plan_run, batch, batch_plan_run: planRun, merge_run: mergeRun })); }
+  const step = await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([step.reworked, step.carried], [[third!.k], ['00', '01']]);
+  const stamped = JSON.parse(readFileSync(join('rework-2', 'prior-plans', `${third!.k}.json`), 'utf8')) as Record<string, unknown>;
+  assert.equal(stamped.plan_run, B2, 'the plan run of the batch the case ran in, by the merge record');
+  // the pair as the brief tool checks it: the job of the batch names the same run; the compile\'s own plan run would be refused as another run\'s
+  const ids = buildCaseIdSet(third!.autoid, { id: third!.plan.item, fields: { autoid: third!.autoid } }), returnsIndex = JSON.parse(readFileSync(join('returns-1-b2', 'index.json'), 'utf8')) as Record<string, unknown>;
+  const evidence = (plan: unknown) => extractCaseDeviceEvidence({ round: 1, returnsIndex, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null, priorPlan: parsePriorPlanSnapshot(plan, ids) });
+  assert.ok(evidence(stamped));
+  assert.throws(() => evidence({ ...stamped, plan_run: OPEN.plan_run }), /plan_run 不一致/);
+
+  // retried after it stopped, a case whose task the brief tool refuses stops again with the tool's words: the call ends in order, the state is kept, and the case is not retried twice
+  const refused = tools((tool) => (tool === 'task-brief.ts' ? undefined : undefined));
+  const failing: RunTool = async (skill, tool, args, stdin) => (tool === 'task-brief.ts' ? bad('参数无效：合成的拒绝原话') : refused.run(skill, tool, args, stdin));
+  const stopped = state.cases.find((c) => c.k === third!.k)!;
+  stopped.stage = 'stopped'; stopped.stopped = '合成：上一次停下'; delete stopped.action;
+  const again = await retry(state, stopped.k, '再做一次', gates(failing));
+  assert.deepEqual([again.stopped.map((row) => row.label.split(' ')[0]), stopped.stage, stopped.retried], [[stopped.k], 'stopped', state.plan_run]);
+  assert.match(stopped.stopped ?? '', /^编写任务没有生成：生成编写任务失败（[0-9]+）：参数无效：合成的拒绝原话/);
 });
 
 const plansWith = (names: string[], description = '一步') => JSON.stringify({ item: 'doc:01', handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: names.map((name, n) => ({ object: 'dut0', method: 'exec', args: [`widget host ${name}`], keywords: {}, description: `${description} ${n + 1}` })) } }] } }, null, 2) + '\n';
