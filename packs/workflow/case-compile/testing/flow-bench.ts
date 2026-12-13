@@ -7,6 +7,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
+import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
+import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 
@@ -23,6 +25,22 @@ const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' }
 const planRunOf = (n: number): string => 'run_01planplanplanplanplan00' + two(n);
 const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge00' + two(n);
 
+export async function draftRun(run: string, count = 1) {
+  const group = caseGroup();
+  const items = Array.from({ length: count }, (_, n) => ({
+    id: 'doc:' + two(n), label: '合成', location: QUOTE.reference,
+    fields: { autoid: autoidOf(n), node: 'n/' + two(n), expected_nodes: [QUOTE] },
+  }));
+  await writeDownload('plan-run', frozenRun({ run, items, groups: [group.group], sources: group.sources,
+    root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG, group.objects);
+}
+
+export const draftPlan = (index: string, interval = 60) => JSON.stringify({
+  schema: 'plan-ir@1', item: 'doc:' + index, handling: 'handled', text: '合成草稿',
+  steps: [{ object: 'widget-seat', method: 'configure', args: ['widget health interval ' + interval], keywords: {} }],
+  expects: [{ after: 1, locator: { reference: QUOTE.reference, span: [0, QUOTE.text.length] } }],
+}, null, 2) + '\r\n';
+
 export interface Out { code: number; output: string }
 export interface Options {
   cases?: number; batchSize?: number; hubUrl?: string; verdict?: (run: number, autoid: string) => string; slices?: number | ((run: number) => number); card?: boolean;
@@ -30,7 +48,7 @@ export interface Options {
   cleanupProbe?: { device: string; bed?: string; command: string }; plumbReady?: () => boolean;
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
-  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { model?: string; maxDurationMs?: number }) => boolean | Promise<boolean>;
+  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string; maxDurationMs?: number }) => boolean | Promise<boolean>;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number; schema: object }) => unknown;
@@ -270,7 +288,7 @@ export async function makeWorld(options: Options = {}) {
     const start = started.filter((name) => name === label).length;
     working++; most = Math.max(most, working);
     await new Promise((done) => setTimeout(done, 1));
-    if (!(await (options.ends?.(label, start, opts) ?? true))) { working--; return null; }
+    if (!(await (options.ends?.(label, start, { ...opts, prompt }) ?? true))) { working--; return null; }
     if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
     const index = indexOf(Number(k));
     if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', index + '.json'), '{}'); }

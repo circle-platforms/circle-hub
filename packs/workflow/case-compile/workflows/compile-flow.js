@@ -222,9 +222,15 @@ async function writeLoop(judge) {
   // in flight so a restart only needs the outstanding assignments.
   const composed = new Set(), delayed = new Map(), settled = new Set()
   let savedDuringDelay = false, retryPause = 0
-  const launch = (action, retry = 0) => {
+  const writer = (action) => action.subagent_type === 'case-compile:compile-writer'
+  const reassign = (actions) => {
+    const cases = actions.filter(writer).map(action => action.label.split(' ')[1])
+    return cases.length ? ' --case ' + q(safe(cases.join(','))) : ''
+  }
+  const launch = (action, retry = 0, draft) => {
     if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
-    running.set(action.label, agent(action.description, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+    const prompt = action.description + (draft ? '\n本轮尚未记录这条用例的编写结果。读完任务文件后，请读草稿副本 ' + draft + '，自行核对命令和断言，再写回原目标并自检。' : '')
+    running.set(action.label, agent(prompt, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
       settled.add(action)
       const byItself = v !== null && v !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
@@ -241,18 +247,18 @@ async function writeLoop(judge) {
         if (running.has(action.label) || (afterPause && !step.running.includes(action.label))) continue
         const pending = delayed.get(action.label)
         const same = pending && pending.action.description === action.description && pending.action.subagent_type === action.subagent_type
-        launch(action, same ? pending.retry : 0)
+        launch(action, same ? pending.retry : 0, step.drafts?.[action.label])
       }
     }
     return step
   }
-  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0
+  let step = start(await run('resume ' + stateArg + ' --case all', 'resume')), broken = 0
   for (let pauses = 0; ; ) {
     // All writes to the pipeline stay serial. Once a sibling has been saved, a slow agent
     // can keep working during the retry delay. Drain results that arrived during the wait
     // before assigning any work from a fresh reading, without charging the delay twice.
-    if (delayed.size && !interrupted && !unmade && !settled.size && (!running.size || savedDuringDelay)) {
-      const current = await run('resume ' + stateArg + (retryPause ? ' --pause ' + retryPause : ''), 'resume')
+    if (delayed.size && !interrupted && !unmade && !settled.size && (!retryPause || !running.size || savedDuringDelay)) {
+      const current = await run('resume ' + stateArg + reassign([...delayed.values()].map(row => row.action)) + (retryPause ? ' --pause ' + retryPause : ''), 'resume')
       retryPause = 0
       if (settled.size) continue
       step = start(current, true)
@@ -269,7 +275,7 @@ async function writeLoop(judge) {
         if (interrupted || unmade) { running.delete(label); continue }
         // Only an explicit same-endpoint model list can change the model of a failed assignment.
         if (retry < ctx.retries.length) {
-          if (ctx.retryDelay) {
+          if (ctx.retryDelay || writer(action)) {
             running.delete(label)
             delayed.set(label, { action, retry: retry + 1 })
             retryPause = ctx.retryDelay
@@ -281,8 +287,9 @@ async function writeLoop(judge) {
         if (ctx.part || retry) interrupted = '子代理没有跑成（模型服务出错，或被停下），没有一条用例为此耗次数'
         else if (++broken >= 6) interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），没有一条用例为此耗次数'
         if (interrupted) { running.delete(label); continue }
-        step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
-        running.delete(label); launch(action); continue
+        running.delete(label)
+        step = start(await run('resume ' + stateArg + reassign([action]) + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
+        continue
       }
       // Snapshot only normal completions already observed. Never wait for another agent or consume a label twice.
       broken = 0
