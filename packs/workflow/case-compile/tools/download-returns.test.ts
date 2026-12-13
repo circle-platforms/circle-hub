@@ -146,10 +146,14 @@ test('a command the device refused to execute is listed for its row with the ses
 
   const terminal = text([
     'seat#', '\r', '\rseat(config)#widget enable\r', '\r\r', '\rSynthetic reply.\r', '\rFailed to run the synthetic command\r',
-    'seat(config)#widget truncated\b', 'Failed to run the synthetic command',
+    '\rseat(config)#widget truncated\b\bfragment\r', '\rSynthetic rejection.\r', '\rFailed to run the synthetic command\r',
     'seat(config)#widget malformed', 'Bad\bline', 'Failed to run the synthetic command',
   ].join('\n'));
-  const source = await hub(jobs(terminal), [deviceReturn, log, terminal, held, contract, profile, inventory], [], plan);
+  const verified = jobs(terminal);
+  const report_check = { condition: 'result.resolved', resolved: true, present: true, mapped_verdict: 'fail',
+    declared_pointer: '/result', pointer: '/cases/0/result', actual_sha256: 'e'.repeat(64), result_definition_sha256: 'f'.repeat(64) };
+  Object.assign(verified.jobs[0].rows[0], { report_check });
+  const source = await hub(verified, [deviceReturn, log, terminal, held, contract, profile, inventory], [], plan);
   t.after(source.close);
   const dir = await mkdtemp(join(tmpdir(), 'cc-returns-lines-'));
   assert.equal((await run(source.url, join(dir, 'returns'))).code, 0);
@@ -157,16 +161,31 @@ test('a command the device refused to execute is listed for its row with the ses
   const received = first.rows[0];
   assert.equal(received.execution_refused.length, 3);
   assert.deepEqual(received.execution_evidence, [{ source: received.sessions['dev-a.txt'], first_line: 3, last_line: 6 }]);
+  assert.deepEqual(received.reply_evidence, [{ source: received.sessions['dev-a.txt'], first_line: 8, last_line: 9 }]);
   const old = process.cwd();
   try {
     process.chdir(dir);
     const keep = (evidence: unknown) => recordNote({ dir: 'notes', index: '0', round: 1, autoid: received.item, returns: 'returns',
       result: { judged: '合成判断', remedy: '合成下一步', evidence } });
     const range = received.execution_evidence[0];
+    const reply = received.reply_evidence[0];
+    const fromReply = await keep(JSON.stringify(reply));
+    assert.equal(fromReply.note.evidence?.replace(/\r/g, ''), 'Synthetic rejection.\nFailed to run the synthetic command');
+    for (const altered of [{ ...reply, first_line: 7 }, { ...reply, first_line: 9 }, { ...reply, last_line: 8 }, { ...reply, last_line: 10 }])
+      await assert.rejects(keep(JSON.stringify(altered)));
+    const original = await readFile('returns/index.json', 'utf8');
+    for (const altered of [{ ...report_check, resolved: false }, { ...report_check, pointer: '/cases/1/result' }]) {
+      const changed = JSON.parse(original);
+      changed.jobs[0].rows[0].report_check = altered;
+      await writeFile('returns/index.json', JSON.stringify(changed));
+      await assert.rejects(keep(JSON.stringify(reply)));
+    }
+    await writeFile('returns/index.json', original);
     const fromObject = await keep(range), fromString = await keep(JSON.stringify(range));
     assert.equal(fromString.note.evidence, fromObject.note.evidence);
     assert.equal(fromObject.note.evidence?.replace(/\r/g, ''), 'seat(config)#widget enable\n\nSynthetic reply.\nFailed to run the synthetic command');
     await writeFile(join('returns', range.source), 'different');
+    await assert.rejects(keep(JSON.stringify(reply)));
     await assert.rejects(keep(range), (e: { path?: string }) => e.path === '/evidence/source');
   } finally { process.chdir(old); }
 

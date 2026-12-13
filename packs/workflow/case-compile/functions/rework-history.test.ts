@@ -2,6 +2,7 @@ import { recordSha256 } from './recomposition.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  clippedReplyRange,
   commandMatchesPlanSet,
   AMBIGUOUS_STEP_MSG,
   analyzeRoundHistory,
@@ -30,6 +31,17 @@ import {
 } from './rework-history.ts';
 import { buildCompileBrief, renderCompileBriefMd, validateCompileBrief } from './authoring-brief.ts';
 import { expandText } from './length-literals.ts';
+
+test('a clipped echo identifies only the adjacent complete reply at a unique LF position', () => {
+  const refusal = { echo_cut: true, command: 'widget data', prompt: 'seat(config)#', reply: ['first', 'second'] };
+  const lines = ['\rseat(config)#widget data\bsecond screen\r', '\rfirst\r', '\rsecond\r', '\rseat(config)#'];
+  assert.deepEqual(clippedReplyRange(lines, refusal), { first_line: 2, last_line: 3 });
+  for (const bad of [{...refusal, echo_cut: false}, {...refusal, command: 'widget'}, {...refusal, prompt: 'other#'},
+    {...refusal, reply: ['first']}, {...refusal, reply: ['second']}, {...refusal, reply: []}]) assert.equal(clippedReplyRange(lines, bad), null);
+  for (const input of [[...lines, ...lines], lines.slice(0, 3), [lines[0]!, '', ...lines.slice(1)], [lines[0]!.replace('\b', ''), ...lines.slice(1)],
+    [lines[0]!, 'fir\rst', ...lines.slice(2)], [lines[0]!, 'first', 'seat(config)#second'], lines.slice(1)])
+    assert.equal(clippedReplyRange(input, refusal), null);
+});
 
 const CASE_ID = '990000000000000301';
 const OTHER_CASE_ID = '990000000000000399';

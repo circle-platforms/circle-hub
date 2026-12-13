@@ -25,7 +25,7 @@ import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode 
 import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
-import { sessionRefusalRange } from '../functions/rework-history.ts';
+import { clippedReplyRange, sessionRefusalRange } from '../functions/rework-history.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
@@ -272,6 +272,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         const markers = review && typeof review !== 'string' ? review.markers : null;
         const failed: Array<ExecutionRefusal & { session: string }> = [];
         const passages: Array<{ source: string; first_line: number; last_line: number }> = [];
+        const replies: typeof passages = [];
         if (markers?.length) for (const [name, file] of Object.entries(sessions)) {
           const bytes = file === null ? undefined : outputs.find((output) => output.name === file)?.bytes;
           if (!bytes || !file) continue;
@@ -283,11 +284,11 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           if (!refusals.length || remaining <= 0 || !isUtf8(bytes)) continue;
           const lines = text.split('\n');
           for (const r of refusals.slice(0, remaining)) {
-            if (r.echo_cut) continue;
-            const range = sessionRefusalRange(lines, r.prompt, r.command, r.reply);
+            const range = r.echo_cut ? clippedReplyRange(lines, r) : sessionRefusalRange(lines, r.prompt, r.command, r.reply);
             if (!range) continue;
             const excerpt = lines.slice(range.first_line - 1, range.last_line).join('\n');
-            if (excerpt.length <= 4000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(excerpt)) passages.push({ source: file, ...range });
+            if (excerpt.length <= 4000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(excerpt))
+              (r.echo_cut ? replies : passages).push({ source: file, ...range });
           }
         }
         unexecuted += failed.length;
@@ -295,6 +296,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         built.push({
           entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions,
             ...(passages.length ? { execution_evidence: passages } : {}),
+            ...(replies.length ? { reply_evidence: replies } : {}),
             ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
@@ -305,7 +307,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       if (abort) aborted++;
       for (const { entry } of built) {
         const found = stopped.get(String(entry.item));
-        if (found) { unreached++; const { item, verdict: _hub, execution_evidence: _ranges, ...rest } = entry; rows.push({ item, verdict: 'none', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
+        if (found) { unreached++; const { item, verdict: _hub, execution_evidence: _ranges, reply_evidence: _replies, ...rest } = entry; rows.push({ item, verdict: 'none', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
         else rows.push(entry);
         const verdict = String(rows.at(-1)!.verdict);
         verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;

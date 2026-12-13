@@ -714,6 +714,11 @@ test('only the note refusal bound to this case and round narrows the second evid
   const source = join('a'.repeat(12), 'cases', row.autoid, 'session-1.txt');
   const detail = { path: '/evidence', autoid: row.autoid, index: '01', round: 2, sources: [{ source, lines: 14 }] };
   const failed = { code: 65, output: JSON.stringify(detail) }, prose = '任意拒绝说明，不能用来选择字段';
+  const replies = (ranges: unknown[]) => read({ ...failed, output: JSON.stringify({ ...detail,
+    sources: [{ source, lines: 14, replies: ranges }] }) }, row);
+  assert.equal(replies([{first_line: 12, last_line: 14}]).type, 'object');
+  for (const range of [null, {first_line: 1, last_line: 2}, {first_line: 3, last_line: 2}, {first_line: 4, last_line: 15},
+    {first_line: '12', last_line: 14}]) assert.equal(replies([range]).anyOf[1].type, 'string');
   for (const output of [prose + '\n' + failed.output, failed.output + '\n' + prose]) {
     const required = read({ ...failed, output }, row);
     assert.equal(required.type, 'object');
