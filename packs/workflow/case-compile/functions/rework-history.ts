@@ -31,6 +31,34 @@ export function sessionRefusalRange(lines: readonly string[], prompt: string, co
   return null;
 }
 
+// A backspace in a long echo leaves only a prefix. Locate the device's complete reply,
+// excluding the echo itself. Never reconstruct the rest of the command from the prefix.
+export function clippedReplyRange(lines: readonly string[], refusal: unknown) {
+  if (!isRecord(refusal) || refusal.echo_cut !== true || typeof refusal.prompt !== 'string' ||
+      typeof refusal.command !== 'string' || !refusal.command || !Array.isArray(refusal.reply) || !refusal.reply.length) return null;
+  const { command, prompt, reply } = refusal;
+  if (/[\u0000-\u001f\u007f]/.test(command)) return null;
+  if (!reply.every(part => typeof part === 'string' && part && !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(part))) return null;
+  let range = null;
+  for (let i = 0; i + reply.length < lines.length; i++) {
+    const echo = lines[i]!.replace(/^\r/, '');
+    if (LEADING_PROMPT.exec(echo)?.[1] !== prompt || !echo.startsWith(prompt + command + '\b') ||
+        echo.indexOf('\b') !== prompt.length + command.length) continue;
+    if (!reply.every((part, j) => {
+      const line = lines[i + j + 1]!.trim();
+      return line === part && !LEADING_PROMPT.test(line);
+    })) continue;
+    let after = i + 1 + reply.length;
+    while (after < lines.length && !lines[after]!.trim()) after++;
+    if (LEADING_PROMPT.exec(lines[after]?.trimStart() ?? '')?.[1] !== prompt) continue;
+    const quoted = lines.slice(i + 1, i + 1 + reply.length).join('\n');
+    if (quoted.length > 4000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(quoted)) continue;
+    if (range) return null;
+    range = { first_line: i + 2, last_line: i + 1 + reply.length };
+  }
+  return range;
+}
+
 export const MISSING_STEP_TRUNCATION_MSG = '这一步的设备输出不在保留的末尾 12,000 个字符内';
 export const MISSING_STEP_NOT_FOUND_MSG = '在保留的设备输出里没有找到这一步';
 export const AMBIGUOUS_STEP_MSG = '这一步的输出无法唯一定位';

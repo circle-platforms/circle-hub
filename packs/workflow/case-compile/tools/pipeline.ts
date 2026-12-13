@@ -16,7 +16,7 @@ import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { runnerLoggedCommands, sessionRefusalRange, rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { runnerLoggedCommands, clippedReplyRange, sessionRefusalRange, rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd, resolveInsideCwd, resolveRun } from './workspace-path.ts';
 import { checkPlanObject, downloadedTree, loadRunObjects, runCheckPlan } from './check-plan.ts';
@@ -1428,7 +1428,7 @@ function evidenceLines(text: string, first: number, last: number): string {
     line === 0 ? '设备输出为空，没有可引用的行' : `行号只能取 ${first > line ? 1 : first} 到 ${line} 的整数`);
 }
 
-type LineChoice = { source: string; lines: number };
+type LineChoice = { source: string; lines: number; replies?: Array<{ first_line: number; last_line: number }> };
 class EvidenceMismatch extends CallFailure {
   readonly detail: { path: '/evidence'; autoid: string; index: string; round: number; sources: LineChoice[] };
   constructor(fact: string, input: { autoid: string; index: string; round: number }, sources: LineChoice[]) {
@@ -1487,7 +1487,7 @@ async function noteFiles(dir: string, autoid: string) {
   return { entry, files };
 }
 
-// The verdict comes from the Hub. A host assertion can only support a quotation of an already resolved failure.
+// The verdict comes from the Hub. A selected passage cannot establish a failure.
 function resolvedFailure(row: Record<string, unknown>, job: JobRow, count: number): boolean {
   const check = row.report_check;
   if (!isRecord(check) || typeof check.pointer !== 'string') return false;
@@ -1497,7 +1497,7 @@ function resolvedFailure(row: Record<string, unknown>, job: JobRow, count: numbe
   const clear = (v: unknown) => Array.isArray(v) && !v.length;
   const sha = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
   return row.verdict === 'fail' && job.verdict === 'fail' && (job.reported_verdict === undefined || job.reported_verdict === 'fail') &&
-    row.pass_review === undefined && row.runner_verdict === undefined && clear(row.syntax_rejected) && clear(row.execution_refused) &&
+    row.pass_review === undefined && row.runner_verdict === undefined && clear(row.syntax_rejected) && Array.isArray(row.execution_refused) &&
     check.condition === 'result.resolved' && check.resolved === true && check.present === true && check.mapped_verdict === 'fail' &&
     check.missing_fact === undefined && check.next_action === undefined &&
     check.declared_pointer === '/result' &&
@@ -1506,7 +1506,7 @@ function resolvedFailure(row: Record<string, unknown>, job: JobRow, count: numbe
 
 // The same binding controls the choices on retry and the eventual extraction. An index alone is not proof.
 async function outputReferences(dir: string, autoid: string, file: NonNullable<ReturnType<typeof outputPath>>, loaded?: unknown) {
-  const refs = new Map<string, { reference: string; failedLog: boolean }>();
+  const refs = new Map<string, { reference: string; failedLog: boolean; replies?: unknown[] }>();
   const indexPath = file('index.json'), jobsPath = file('jobs.json');
   if (!indexPath || !jobsPath) return refs;
   const index: unknown = loaded ?? JSON.parse(decodeOutput(await readFile(indexPath)));
@@ -1523,12 +1523,17 @@ async function outputReferences(dir: string, autoid: string, file: NonNullable<R
   const rows = job.rows!.filter(row => row.item === autoid);
   if (rows.length !== 1 || !rows[0].evidence || rows[0].not_executed || entry.row.not_executed) return refs;
   const evidence = rows[0].evidence, seen = new Set<string>(), prefix = join(job.job.slice(0, 12), 'cases', autoid) + '/';
+  const failed = resolvedFailure(entry.row, rows[0], job.items.length);
   const add = (row: Record<string, unknown>, source: unknown, reference?: string) => {
     if (typeof source !== 'string') return;
     if (seen.has(source)) { refs.delete(source); return; }
     seen.add(source);
-    if (row === entry.row && source.startsWith(prefix) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(source.slice(prefix.length)) &&
-        typeof reference === 'string' && /^src:[a-f0-9]{64}$/.test(reference)) refs.set(source, { reference, failedLog: source === row.log && resolvedFailure(row, rows[0], job.items.length) });
+    if (row !== entry.row || !source.startsWith(prefix) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(source.slice(prefix.length)) ||
+        typeof reference !== 'string' || !/^src:[a-f0-9]{64}$/.test(reference)) return;
+    const refusals = row.execution_refused, sessions = row.sessions;
+    const replies = failed && source !== row.log && Array.isArray(refusals) && isRecord(sessions)
+      ? refusals.slice(0, 3).filter(r => isRecord(r) && r.echo_cut === true && typeof r.session === 'string' && sessions[r.session] === source) : [];
+    refs.set(source, { reference, failedLog: failed && source === row.log && Array.isArray(refusals) && !refusals.length, ...(replies.length ? { replies } : {}) });
   };
   for (const row of (reached.rows as unknown[]).filter(isRecord)) {
     add(row, row.log, evidence.log);
@@ -1578,7 +1583,15 @@ async function lineChoices(dir: string, autoid: string, index: unknown, files: M
       } catch { continue; }
       let lines = bytes.at(-1) === 10 ? 0 : 1;
       for (const byte of bytes) if (byte === 10) lines++;
-      choices.push({ source, lines });
+      const choice: LineChoice = { source, lines };
+      if (binding.replies) {
+        const seen = decodeOutput(bytes).split('\n');
+        for (const refusal of binding.replies) {
+          const range = clippedReplyRange(seen, refusal);
+          if (range) (choice.replies ??= []).push(range);
+        }
+      }
+      choices.push(choice);
       if (binding.failedLog) failedLog = source;
     }
   } catch { return { choices: [], failedLog: undefined }; } // A legacy or unverifiable directory can still accept a literal quote.
@@ -1667,7 +1680,8 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
           const proposed = checked(quote);
           if (!evidenceProblems({ cases: { [input.autoid]: proposed } }, { [input.autoid]: [text] }).length &&
               (coversRejection(literal.entry.row, range.source, quote, sources, literal.files) ||
-               (range.source === failedLog && loggedHostAssertion(quote)))) recovered = proposed;
+               (range.source === failedLog && loggedHostAssertion(quote)) ||
+               sources.find(s => s.source === range.source)?.replies?.some(r => r.first_line === range.first && r.last_line === range.last))) recovered = proposed;
         } catch (error) { if (!(error instanceof CallFailure)) throw error; }
       }
       if (!recovered && sources.length) throw new EvidenceMismatch(problems.join('；'), input, sources);

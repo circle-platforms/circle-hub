@@ -53,7 +53,7 @@ const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
 const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
-const HAND_BACK = '交回 judged、cause、remedy、evidence。本轮 index.json 若列出本条的 execution_evidence，可选符合判断的一段填入 evidence。也可填 {source, first_line, last_line}，source 照抄本条 log 或 sessions 路径，按 LF 从 1 起选连续行，含首尾。也可连续复制一段原话。仅在有依据时填 defect_candidate 或 author_conflict。attribution 只填列出的代码，拿不准就不填。'
+const HAND_BACK = '交回 judged、cause、remedy、evidence。本轮 index.json 若列出本条的 execution_evidence（命令及答复）或 reply_evidence（回显截断，只能证明答复），可选符合判断的一段填入 evidence。也可填 {source, first_line, last_line}，source 照抄本条 log 或 sessions 路径，按 LF 从 1 起选连续行，含首尾。也可连续复制一段原话。仅在有依据时填 defect_candidate 或 author_conflict。attribution 只填列出的代码，拿不准就不填。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // What the delivery tool says when the generator that checked the compile's plans is not the one installed now: it names the step that can succeed.
 const VERSION_MISMATCH = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/
@@ -467,6 +467,9 @@ function evidenceChoices(ran, row) {
     if (typeof choice?.source !== 'string' || !Number.isSafeInteger(choice.lines) || choice.lines < 1 || seen.has(choice.source)) return
     const file = /^[a-f0-9]{12}\/cases\/([A-Za-z0-9_-]{1,64})\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.exec(choice.source)
     if (!file || file[1] !== row.autoid) return
+    if (choice.replies !== undefined && (!Array.isArray(choice.replies) || choice.replies.length > 3 || choice.replies.some(r =>
+      !Number.isSafeInteger(r?.first_line) || !Number.isSafeInteger(r.last_line) || r.first_line < 2 ||
+      r.last_line < r.first_line || r.last_line > choice.lines))) return
     seen.add(choice.source)
   }
   return sources
@@ -492,7 +495,8 @@ async function analyze(g, s, rows) {
     const analyzeOne = async ({ row: r, prompt }) => {
       const earlier = told.get(r.index), choices = selections.get(r.index)
       const handBack = choices
-        ? '上次的设备引文与原文不符。交回 judged、cause、remedy，evidence 用 {source, first_line, last_line}。在 ' + (r.returns_dir ?? s.returns.done) + ' 里读本条的一个文件，source 选下列相对路径，按换行符 LF 从 1 起选连续行，含首尾两行，所选原文最多 4000 字符。\n' + choices.map(c => c.source + '（' + c.lines + ' 行）').join('\n')
+        ? '上次的设备引文与原文不符。交回 judged、cause、remedy，evidence 用 {source, first_line, last_line}。在 ' + (r.returns_dir ?? s.returns.done) + ' 里读本条的一个文件，source 选下列相对路径，按换行符 LF 从 1 起选连续行，含首尾两行，所选原文最多 4000 字符。\n' +
+          choices.map(c => c.source + '（' + c.lines + ' 行）' + (c.replies?.length ? ' 仅含答复的行段，命令回显截断 ' + c.replies.map(r => r.first_line + '–' + r.last_line).join('、') : '')).join('\n')
         : HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。')
       try { return await agent(prompt + '\n\n' + handBack, { maxDurationMs: ctx.agentLimit, ...(earlier && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes, choices) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
     }
