@@ -1,4 +1,3 @@
-import { createDocumentCache } from '../../refs/api.ts';
 import { background } from '../../telemetry/api.ts';
 import {withQueryReads} from './query-scope.ts';
 import {requestReadable} from './grounds.ts';
@@ -13,7 +12,7 @@ import { requestsOf } from './requests.ts';
 import type { Page, Principal } from '../../records/api.ts';
 import type { CallContext, RunDetail, RunsService } from '../../ports.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
-import { createEngineContext, type EngineContext, type RunsEngineDeps } from './deps.ts';
+import { createEngineContext, evaluationDocuments, type EngineContext, type RunsEngineDeps } from './deps.ts';
 import { unavailableError } from './errors.ts';
 import { previewReference, type ResolveAnswer } from './preview.ts';
 import { getResult, getRun, getRunStatistics, getRunStatisticsBatch, getRunSummary, listRuns, runHeader, runsFor, resultState, runVisible, type StoredResult } from './queries.ts';
@@ -46,10 +45,8 @@ function clipped(text: string): string {
  * The engine context of one call: what it logs also goes to the call's admin note, as `<what>: <detail>`, so that a reason
  * reaches the call it belongs to even when two calls share a trace id. A note that cannot be kept never changes an answer.
  */
-export const ENGINE_CALL_DOCUMENT_MS = 30 * 60_000;
-
 function forCall(ctx: EngineContext, call: CallContext|undefined): EngineContext {
-  const scoped={...ctx,documents:createDocumentCache(32, undefined, ENGINE_CALL_DOCUMENT_MS)};
+  const scoped={...ctx,documents:evaluationDocuments()};
   const note = call?.adminNote;
   if (typeof note !== 'function') return scoped;
   return {
