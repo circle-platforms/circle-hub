@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Retain verified drafts by content digest when resuming interrupted script writers. The writer still checks the plan and submits it to the regular review process.
+
 - Let a retry delay overlap a slow agent after completed work is saved. Record results that arrive during the delay before assigning more work.
 
 - Check up to eight inline commands or look up eight methods in one call. Reuse the verified input bytes within each workbook generation or method lookup.

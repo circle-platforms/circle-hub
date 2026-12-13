@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-13 (unreleased) `case-compile` 3.31.12 records the optional `writer_input` digest before assignment. On recovery, `pipeline.ts resume --case` checks new or changed drafts for the writers being reassigned. Matching, locally validated drafts are saved under their digests and the optional `drafts` response maps assignments to paths. Earlier states without a baseline carry no such claim. The ordinary writing, independent review, device and delivery checks still apply.
+
 - 2026-12-13 (unreleased) With a nonzero `retry_delay_seconds`, `case-compile` 3.31.11 can begin waiting for a retry after saving a completed task while other agents continue. Results arriving during the delay are saved before new assignments. The saved concurrency and requested retry models still apply.
 
 - 2026-12-13 (unreleased) `command-tools` 1.1.11 accepts up to eight inline `--check` values with the same results as the equivalent command list file. In `case-compile` 3.31.10, a contract lookup can repeat either `--method` or `--methods` up to eight times. Use one form per call. The `--block` form still takes one value. Batch lookups retain results in input order and exit with a nonzero code if any lookup is refused. Companion versions are `recompose` 1.4.3, `recompose-authority` 1.1.31 and `recompose-adjudication` 1.1.31.
