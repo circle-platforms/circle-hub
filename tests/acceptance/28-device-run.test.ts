@@ -6,7 +6,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { osIsolationAvailable } from '../../hub/rules/api.ts';
 import { recognize } from '../../hub/refs/api.ts';
-import { newId, sha256Hex, type ActionBody } from '../../hub/records/api.ts';
+import { createPool, Database, newId, scopedRecordStore, sha256Hex, withReadScope, withRequestPermissions, type ActionBody } from '../../hub/records/api.ts';
 import { ExecutorDefinition, readRunJobs, staleWarrant, type JobStatus, type DispatchNote } from '../../hub/dispatch/api.ts';
 import { definition } from '../../hub/dispatch/testing/definition.ts';
 import { startEndpoint } from '../../hub/dispatch/testing/server.ts';
@@ -159,6 +159,43 @@ async function resultReport(state: JobStatus) {
   assert.ok(source?.bytes); const report = JSON.parse(Buffer.from(source.bytes).toString());
   assert.ok(reportLines(report).length > 0); assert.equal(batchQualifications([report]).length, 1);
   return report;
+}
+
+async function checkReplayInputs(run: string, source: string) {
+  const records = bed.hub.records, reader = bed.reviewer.principal;
+  const latest = (await bed.hub.hub.runs.getRun(reader, run))?.latest;
+  const recheck = dispatch().options.recheckChecks;
+  assert.ok(latest && recheck);
+  const replay = () => recheck({ run, submission: latest.result.submission, result: latest.record, checks: ['dispatch_policy'] });
+  const db = new Database(createPool({ ...postgres.config, database: records.database.database }));
+  try {
+    // Simulate damage to an exact input in the temporary cluster while the initiating request still holds a verified copy.
+    const original = (await db.query('SELECT body FROM records WHERE digest=$1', [source])).rows[0].body;
+    const replace = (body: unknown) => db.transaction(async tx => {
+      await db.query("SET LOCAL session_replication_role = 'replica'", [], tx);
+      assert.equal((await db.query('UPDATE records SET body=$1 WHERE digest=$2', [body, source], tx)).rowCount, 1);
+    });
+    await withReadScope(async () => {
+      const caller = scopedRecordStore(records.store);
+      assert.ok(await caller.get(source));
+      const passed = await replay();
+      assert.ok(passed.dispatch_policy.length && passed.dispatch_policy.every(check => check.verdict === 'pass'));
+      await replace('{}');
+      try {
+        assert.ok(await caller.get(source));
+        await assert.rejects(replay(), { reference: `rec:${source}`, reason: 'check_error' });
+      } finally { await replace(original); }
+      assert.deepEqual(await replay(), passed);
+    });
+  } finally { await db.end(); }
+  await withRequestPermissions(records.artifacts, reader, async () => {
+    const disable = (disabled: boolean) => records.principals.setDisabled(bed.hub.admin.principal, reader.id, disabled);
+    await disable(true);
+    try {
+      assert.equal((await records.principals.get(reader.id))?.disabled, false);
+      await assert.rejects(replay());
+    } finally { await disable(false); }
+  });
 }
 
 before(async () => {
@@ -589,6 +626,8 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const again = (await client.call('submit_result', sent)).out; assert.equal(again.dispatch?.[0]?.job, state.job); assert.equal(submissions, before + 1);
     aliasEcho = false;
     await release(booked);
+    await checkReplayInputs(verification.run!.run, recompResultRec.digest);
+    assert.equal(submissions, before + 1);
   });
   test('accepted dispatch skips only provably unrelated manifests after a release and retains ordered refusals', async t => {
     const service = dispatch(), registry = service.registry, admin = bed.hub.admin.principal;

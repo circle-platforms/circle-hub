@@ -8,6 +8,24 @@ The console retains the four-worker page bound and discards full claims even thr
 ## Check source accounting
 
 Each evaluation owns its byte/reference budget and shares only the process-wide read concurrency gate. Repeated reads of one exact reference charge its maximum observed text size once, including across items and checks; larger later reads add only the difference. Different fragments retain different accounting, and other evaluations do not inherit consumed bytes. Limits refuse excess instead of returning a successful empty source. Unit controls cover repeated large sources, growing/shrinking reads, distinct fragments, independent evaluations and a total-byte overflow; case-compile has a separate four-case/large-contract whole-workbook engine regression. These synthetic observations are not deployed or real-source evidence.
+
+## Reads before an external effect
+
+Each P11 replay is an independent operation. The Hub can continue dispatching after the call that started the job
+has returned. `recheckEffectChecks` leaves the initiating request's permission and record caches intact for that
+request (decision 82), then reads the run, the selected accepted result and the current reader afresh. For a submitted
+result, only scope construction, exact reference resolution and author lookup share verified record reads. This scope
+ends before `evaluate` checks permissions and sources again, records narrow reads or starts background projections.
+The next policy check repeats the process, even when it names the same result and check.
+
+In a local comparison against `b80aaafb0e`, scenario 28 used eight synthetic items in one workbook and a temporary
+PostgreSQL cluster. Each variant replayed the same inputs at preflight and at both checks before dispatch. The outcomes
+matched in full. Calls to `Database.query` in those three replays changed from 133, 434 and 434 to 226 each. The first
+replay previously inherited the caller's permissions. Across all three, repeated calls with identical SQL and arguments
+within a replay fell from 762 to 405. Total returned string length fell from 27,643,801 to 9,755,634 UTF-16 code units.
+These counts exclude separate background traces and transaction control. Elapsed time varied in both directions across
+two runs. The comparison establishes a reduction in database work only for these inputs. Device throughput remains unmeasured.
+
 ## Summary history reads
 
 A summary reads validation candidates newest-first one body at a time, stopping at the accepted technical head, and reads production candidates separately through the existing run/submission index. The selected management head and current-ground permissions remain the same as full detail: a hidden technical head never falls back to an older success, while production retains its existing last-readable ordering. Every candidate still comes through the integrity-checked records port. The regression inserts large unrelated history and counts exact loaded bodies and bytes rather than measuring wall-clock speed. `getRunSummary` itself still reads result bodies; the statistics of a list read the verified summary records instead (above), and the run records are still read whole. Full task detail is not paginated beyond its submission window; rejected or unreadable candidate chains may still require successive reads.
