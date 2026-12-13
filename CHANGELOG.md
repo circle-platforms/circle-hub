@@ -4,6 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Retain complete device replies in the return index when the command echo was clipped.
+- Recheck dispatch inputs with current permissions and share verified reads only while preparing one evaluation.
+
 - Retain verified drafts by content digest when resuming interrupted script writers. The writer still checks the plan and submits it to the regular review process.
 
 - Let a retry delay overlap a slow agent after completed work is saved. Record results that arrive during the delay before assigning more work.
