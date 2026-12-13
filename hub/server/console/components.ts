@@ -1,5 +1,5 @@
 import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, type EmptyState } from './html.ts';
-import { button as designButton, linkButton } from 'circle-design/components/button';
+import { button as designButton } from 'circle-design/components/button';
 import { pageTabs } from 'circle-design/components/tabs';
 import { stat as designStat } from 'circle-design/components/stat';
 import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
@@ -12,7 +12,8 @@ import { emptyState } from 'circle-design/components/empty-state';
 import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
 import { formFold, formGrid, formWide } from 'circle-design/components/form';
 import { h, icon as designIcon } from 'circle-design/markup';
-import { ChevronLeft, ChevronRight, CircleAlert, type Icon } from 'circle-design/icons';
+import { CircleAlert } from 'circle-design/icons';
+import { pager as designPager } from 'circle-design/components/pagination';
 import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
@@ -41,17 +42,12 @@ export function postForm(input: {
 }
 
 /**
- * Paging (the library's pager): what this page shows, then the step back and the step on, each a small secondary button
+ * Paging (the library's pager()): what this page shows, then the step back and the step on, each a small secondary button
  * with its chevron. A step that does not exist is left out, as the console's lists page by cursor and only know whether
  * there is more.
  */
 export function pager(input: { info?: unknown; previous?: { href: string; label: string }; next?: { href: string; label: string } }): Html {
-  const step = (to: { href: string; label: string }, chevron: Icon, after: boolean) => linkButton({ href: to.href, variant: 'secondary', size: 'sm', children: after ? [to.label, designIcon(chevron.inner, { size: 14 })] : [designIcon(chevron.inner, { size: 14 }), to.label] });
-  return fromDesign(h('nav', { class: 'ch-pager', 'aria-label': '分页' },
-    input.info === undefined ? null : h('span', { class: 'ch-pager-info' }, asChild(input.info)),
-    input.previous === undefined && input.next === undefined ? null : h('div', { class: 'ch-pager-pages' },
-      input.previous === undefined ? null : step(input.previous, ChevronLeft, false),
-      input.next === undefined ? null : step(input.next, ChevronRight, true))));
+  return fromDesign(designPager({ label: '分页', info: input.info === undefined ? undefined : asChild(input.info), previous: input.previous, next: input.next }));
 }
 
 /** The step to the next page of a list read by cursor (the library's pager), with what this page shows when given. */

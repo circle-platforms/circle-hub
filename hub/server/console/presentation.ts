@@ -3,6 +3,7 @@ import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts'
 // Shared component compositions for knowledge and workflow pages. No business decisions or writes.
 import { html, href, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
 import { badge as designBadge } from 'circle-design/components/badge';
+import { accordion } from 'circle-design/components/accordion';
 import { linkButton } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
 import { confirmDialog } from 'circle-design/components/confirm-dialog';
@@ -95,14 +96,11 @@ export function versionCompare(input: { action: string; hidden: Readonly<Record<
 }
 
 /**
- * A part most readers do not need every time, folded away (the library's accordion, one item): the title with its arrow,
- * the content under it. compact: the detail pane's or a table cell's size. summaryTitle: a hint on the title.
+ * A part most readers do not need every time, folded away (the library's accordion(), one item): the title with its
+ * arrow, the content under it. compact: the detail pane's or a table cell's size. summaryTitle: a hint on the title.
  */
 export function fold(title: unknown, body: unknown, options: { open?: boolean; id?: string; attrs?: Readonly<Record<string, string | true>>; summaryTitle?: string; compact?: boolean } = {}): Html {
-  return fromDesign(h('div', { class: options.compact ? 'ch-accordion ch-accordion--sm' : 'ch-accordion' },
-    h('details', { class: 'ch-accordion-item', id: options.id, ...options.attrs, open: options.open || undefined },
-      h('summary', { title: options.summaryTitle }, designIcon(ChevronRight.inner, { size: 14, className: 'ch-accordion-chev' }), h('span', { class: 'ch-accordion-title' }, asChild(title))),
-      h('div', { class: 'ch-accordion-body' }, asChild(body)))));
+  return fromDesign(accordion({ title: asChild(title), children: asChild(body), sm: options.compact, open: options.open, id: options.id, attrs: options.attrs, summaryTitle: options.summaryTitle }));
 }
 export const section = titledSection;
 export function areaPage(chrome:PageChrome,content:unknown,inspector?:Html):Html{

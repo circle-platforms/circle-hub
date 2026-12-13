@@ -9,6 +9,9 @@ import { chipLinks } from 'circle-design/components/filter-chip';
 import { sectionHead as designSectionHead } from 'circle-design/components/section';
 import { foldRow as designFoldRow, list as designList, listRow as designListRow, rowChev as designRowChev, type ListRowItem } from 'circle-design/components/list-row';
 import { stepper as designStepper } from 'circle-design/components/stepper';
+import { dot as designDot } from 'circle-design/components/badge';
+import { card as designCard, tile as designTile } from 'circle-design/components/card';
+import { tagClass } from 'circle-design/components/tag';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -21,9 +24,10 @@ export type DotState = 'ok' | 'warn' | 'down' | 'idle' | 'info' | 'unknown';
 
 export const chip=badge;
 
+/** A state's dot (the library's dot()). */
 export function dot(state: DotState): Html {
  const kind=state==='ok'?'pass':state==='down'?'fail':state==='warn'?'warn':state==='info'?'info':'pending';
- return html`<span class="ch-dot ch-dot--${kind}" aria-hidden="true"></span>`;
+ return fromDesign(designDot({ tone: kind }));
 }
 
 /** A row of a list (the library's list row): what it is about and where it leads, its facts, its state and its time. */
@@ -60,16 +64,24 @@ export interface CardHead {
 }
 
 export const card=panel;
-/** A bordered block of the reorganized pages (decision 151): an optional head, a body and an optional foot. */
+/**
+ * A bordered block of the reorganized pages (decision 151; the library's card()): an optional head, a body and an
+ * optional foot. The title carries the hint as its tooltip.
+ */
 export function box(head:{title:unknown;hint?:string;meta?:unknown;tail?:unknown}|null,body:unknown,options:{flush?:boolean;foot?:unknown}={}):Html{
- return html`<section class="ch-card">${head?html`<div class="ch-card-head"><h2 class="ch-card-title">${head.hint?tooltip(head.title,head.hint):head.title}</h2>${head.meta===undefined?'':html`<span class="ch-meta">${head.meta}</span>`}${head.tail===undefined?'':html`<span class="ch-card-tail">${head.tail}</span>`}</div>`:''}<div class="ch-card-body"${options.flush?html` data-flush`:''}>${body}</div>${options.foot===undefined?'':html`<div class="ch-card-foot">${options.foot}</div>`}</section>`;
+ return fromDesign(designCard({
+  head: head ? { title: asChild(head.hint ? tooltip(head.title, head.hint) : head.title), meta: optional(head.meta), tail: optional(head.tail) } : undefined,
+  children: asChild(body),
+  flush: options.flush,
+  foot: optional(options.foot),
+ }));
 }
 /**
- * One figure of a page's summary row. A figure that leads to the list it counts carries a link over the whole tile, named by
- * `to`: the label, value and note stay separate texts instead of running together as one link text.
+ * One figure of a page's summary row (the library's tile()). A figure that leads to the list it counts carries a link over
+ * the whole tile, named by `to`: the label, value and note stay separate texts instead of running together as one link text.
  */
 export function tile(figure:Html,path?:string,to?:string):Html{
- return html`<div class="ch-card ch-tile">${figure}${path===undefined?'':html`<a class="ch-tile-link" href="${path}" aria-label="${to??''}"></a>`}</div>`;
+ return fromDesign(designTile({ children: asChild(figure), link: path === undefined ? undefined : { href: path, label: to ?? '' } }));
 }
 export function kpi(label:unknown,value:unknown,options:{unit?:unknown;note?:unknown;state?:DotState;tone?:'bad'|'unk';hint?:string}={}):Html{
  return figure(label,value,{unit:options.unit,note:options.note,hint:options.hint,lead:options.state?dot(options.state):undefined,tip:tooltip});
@@ -91,7 +103,8 @@ export function button(path: string, text: unknown, options: { primary?: boolean
   }));
 }
 
-const planned=(text='规划中')=>html`<span class="ch-tag">${text}</span>`;
+/** A step the backend does not have yet: the library's tag. */
+const planned=(text='规划中')=>html`<span class="${tagClass()}">${text}</span>`;
 export const kv=facts;
 
 export interface Pill {

@@ -21,8 +21,13 @@ import { pageHead, backLink } from 'circle-design/components/page-header';
 import { section as designSection } from 'circle-design/components/section';
 import { appShell, signInShell } from 'circle-design/components/app-shell';
 import { inspector as designInspector } from 'circle-design/components/inspector';
-import { toast as designToast } from 'circle-design/components/toast';
-import { navigation as designNavigation, navSub, hubMark } from 'circle-design/components/sidebar';
+import { toast as designToast, toastsClass } from 'circle-design/components/toast';
+import { navigation as designNavigation, navSub } from 'circle-design/components/sidebar';
+import { linkButton } from 'circle-design/components/button';
+import { iconBtnClass } from 'circle-design/components/icon-button';
+import { liveIndicator } from 'circle-design/components/live-indicator';
+import { brand as designBrand } from 'circle-design/components/logo';
+import { segmented } from 'circle-design/components/segmented';
 import {
   botPath,
   connectionsPath,
@@ -143,9 +148,9 @@ export function emptyBlock(empty: string | EmptyState, options: { card?: boolean
   return fromDesign(emptyState({ framed: !options.card, card: options.card, title: state.title, text: state.text, action: state.action ? asChild(state.action) : undefined }));
 }
 
-/** The one primary action of an empty state. */
+/** The one primary action of an empty state: the library's primary link button. */
 export function emptyAction(path: string, text: unknown, params: Record<string, string | number | null | undefined> = {}): Html {
-  return html`<a class="ch-btn ch-btn--primary" href="${href(path, params)}">${text}</a>`;
+  return fromDesign(linkButton({ href: href(path, params), variant: 'primary', children: asChild(text) }));
 }
 
 export function csrfField(csrf: string): Html {
@@ -381,17 +386,17 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const content = nameTables(html`${body}`, chrome.title) as Html;
   // Escaped text can never hold this attribute: only liveModule() writes it.
   const updates = user !== null && [content, layout.inspector, layout.sidebar].some((part) => part?.text.includes(' data-live="'));
-  // The library's live indicator in the one state of a page that never pauses: shown by the live script only while the
+  // The library's live indicator of a page that never pauses (liveIndicator()): shown by the live script only while the
   // connection is down (data-state reconnecting), its word, its separator and the time of the last update the page took,
   // which only the script knows and writes, to the minute.
-  const state = updates ? html`<span class="ch-live" id="live-state" data-state="live" role="status" hidden><span class="ch-live-dot" aria-hidden="true"></span><span class="ch-live-text"><span class="ch-live-word">连接中断，正在重新连接</span><span class="ch-live-sep">· 数据截至</span><time class="ch-live-time"></time></span></span>` : '';
+  const state = updates ? fromDesign(liveIndicator({ id: 'live-state', word: '连接中断，正在重新连接', sep: '· 数据截至' })) : '';
   const current = NAV.find(([key]) => key === chrome.active);
   const heading = chrome.heading ?? chrome.title;
   const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [{ href: current[2], label: current[1] }] : undefined);
   const crumbs = above === undefined || above.length === 0 ? undefined : trail(above, heading);
   const title = chrome.hint === undefined ? heading : fromDesign(tip({ start: true, id: 'page-hint', label: asChild(heading), text: chrome.hint }));
   const actions=layout.actions??chrome.actions;
-  const notice=chrome.notice?html`<div class="ch-toasts ch-toasts--inline">${fromDesign(designToast({tone:'pass',text:asChild(chrome.notice),attrs:{role:'status','data-toast-success':true,tabindex:'0'}}))}</div>`:'';
+  const notice=chrome.notice?html`<div class="${toastsClass({inline:true})}">${fromDesign(designToast({tone:'pass',text:asChild(chrome.notice),attrs:{role:'status','data-toast-success':true,tabindex:'0'}}))}</div>`:'';
   const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
   // Nobody is signed in: the library's sign-in panel, without the frame; data-sign-in marks it for the console's script.
   if (user === null) return htmlDocument(chrome.title, fromDesign(signInShell({ brand: asChild(brand()), head: asChild(top), body: asChild(content), bodyAttrs: { 'data-sign-in-content': true }, foot: asChild(themeSwitch()), wide: chrome.wide, attrs: { 'data-sign-in': true } })));
@@ -406,7 +411,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
     brand: { word: 'circle-hub' },
     search: { action: searchPath(), label: '搜索', placeholder: '搜索', id: 'console-search', shortcut: '⌘K' },
     groups,
-    me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn ch-icon-btn--sm" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
+    me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="${iconBtnClass({ size: 'sm' })}" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
   }));
   // The library's frame: the navigation, the main area and, on a page that has one, the detail column.
   // A detail page keeps its title as the level-one heading where the detail column stands in for the main area (the library's
@@ -415,16 +420,19 @@ export function page(chrome: PageChrome, body: unknown): Html {
   return htmlDocument(chrome.title, html`${fromDesign(appShell({ area: area || undefined, detail: layout.detail, skip: '跳到主要内容', nav: asChild(navigation), main: asChild(html`${top}<div class="hub-stack" data-area-content>${content}</div>`), mainAttrs: { id: 'console-main', tabindex: '-1' }, side }))}`, updates);
 }
 
+/** circle-hub's lockup at the top of the sign-in panel (the library's brand()). */
 function brand(): Html {
-  return html`<div class="ch-brand">${fromDesign(hubMark(22))}<span class="ch-brand-word">circle-hub</span></div>`;
+  return fromDesign(designBrand({ word: 'circle-hub' }));
 }
 
 /**
- * The theme of this browser: before sign-in at the foot of the panel, after it on the appearance tab of the settings. The
- * fixed script shows it and keeps the choice in the browser; without scripts the page follows the system.
+ * The theme of this browser: before sign-in at the foot of the panel, after it on the appearance tab of the settings (the
+ * library's segmented()). The fixed script shows it and keeps the choice in the browser; without scripts the page follows
+ * the system.
  */
 export function themeSwitch(): Html {
-  return html`<div class="ch-seg" data-theme-switch hidden role="radiogroup" aria-label="主题"><button type="button" role="radio" data-theme-choice="system" aria-checked="true" tabindex="0">跟随系统</button><button type="button" role="radio" data-theme-choice="light" aria-checked="false" tabindex="-1">浅色</button><button type="button" role="radio" data-theme-choice="dark" aria-checked="false" tabindex="-1">深色</button></div><noscript><span class="ch-meta">主题跟随系统</span></noscript>`;
+  const choice = (value: string, label: string, checked = false) => ({ label, checked, attrs: { 'data-theme-choice': value } });
+  return html`${fromDesign(segmented({ label: '主题', attrs: { 'data-theme-switch': true, hidden: true }, choices: [choice('system', '跟随系统', true), choice('light', '浅色'), choice('dark', '深色')] }))}<noscript><span class="ch-meta">主题跟随系统</span></noscript>`;
 }
 
 function areaClass(active?: NavKey): string {
