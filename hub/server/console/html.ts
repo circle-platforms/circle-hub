@@ -381,8 +381,10 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const content = nameTables(html`${body}`, chrome.title) as Html;
   // Escaped text can never hold this attribute: only liveModule() writes it.
   const updates = user !== null && [content, layout.inspector, layout.sidebar].some((part) => part?.text.includes(' data-live="'));
-  // The library's live indicator, shown by the live script only while the connection is down (data-state reconnecting).
-  const state = updates ? html`<span class="ch-live" id="live-state" data-state="live" role="status" hidden><span class="ch-live-dot" aria-hidden="true"></span><span class="ch-live-text"><span class="ch-live-word"></span></span></span>` : '';
+  // The library's live indicator in the one state of a page that never pauses: shown by the live script only while the
+  // connection is down (data-state reconnecting), its word, its separator and the time of the last update the page took,
+  // which only the script knows and writes, to the minute.
+  const state = updates ? html`<span class="ch-live" id="live-state" data-state="live" role="status" hidden><span class="ch-live-dot" aria-hidden="true"></span><span class="ch-live-text"><span class="ch-live-word">连接中断，正在重新连接</span><span class="ch-live-sep">· 数据截至</span><time class="ch-live-time"></time></span></span>` : '';
   const current = NAV.find(([key]) => key === chrome.active);
   const heading = chrome.heading ?? chrome.title;
   const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [{ href: current[2], label: current[1] }] : undefined);

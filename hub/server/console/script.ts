@@ -12,8 +12,12 @@ export const LIVE_SCRIPT = `(() => {
   const due = new Set(), held = new Set();
   let shown = new Date(), broken = false, timer = 0, poll = 0, retry = 0, source = null, fetching = false;
   stop = () => { lifetime.abort();pending.abort();source?.close();clearTimeout(timer);clearTimeout(retry);clearInterval(poll); };
-  const word = state.querySelector('.ch-live-word');
-  const mark = () => { state.hidden = !broken;state.dataset.state = broken ? 'reconnecting' : 'live';word.textContent = broken ? '连接中断，数据截至 ' + shown.toLocaleTimeString('zh-CN',{hour12:false}) + '，正在重新连接' : ''; };
+  const stamp = state.querySelector('.ch-live-time');
+  const mark = () => {
+   state.hidden = !broken;state.dataset.state = broken ? 'reconnecting' : 'live';
+   const minute = shown.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+   if (broken && stamp.textContent !== minute) { stamp.textContent = minute;stamp.dateTime = shown.toISOString(); }
+  };
   const busy = m => { const target = document.querySelector(':target'),active = document.activeElement;return (target && m.contains(target)) || (active && m.contains(active) && active.matches('input,textarea,select')) || m.querySelector('form[aria-busy="true"],form[data-live-dirty]'); };
   const refresh = async ids => {
    if (fetching) { for (const id of ids) due.add(id);return; }
