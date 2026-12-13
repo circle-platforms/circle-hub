@@ -220,14 +220,19 @@ async function writeLoop(judge) {
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
   // When a call is refused or retries are exhausted, stop assigning work. Finish recording the calls already
   // in flight so a restart only needs the outstanding assignments.
-  const composed = new Set(), delayed = new Map()
+  const composed = new Set(), delayed = new Map(), settled = new Set()
+  let savedDuringDelay = false, retryPause = 0
   const launch = (action, retry = 0) => {
     if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
     running.set(action.label, agent(action.description, { maxDurationMs: ctx.agentLimit, ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+      settled.add(action)
       const byItself = v !== null && v !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
       return { action, byItself, retry }
-    }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
+    }, (error) => {
+      settled.add(action)
+      return { action, byItself: false, refused: saidBy(error) }
+    }))
   }
   let interrupted, unmade
   const start = (step, afterPause = false) => {
@@ -243,15 +248,32 @@ async function writeLoop(judge) {
   }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0
   for (let pauses = 0; ; ) {
+    // All writes to the pipeline stay serial. Once a sibling has been saved, a slow agent
+    // can keep working during the retry delay. Drain results that arrived during the wait
+    // before assigning any work from a fresh reading, without charging the delay twice.
+    if (delayed.size && !interrupted && !unmade && !settled.size && (!running.size || savedDuringDelay)) {
+      const current = await run('resume ' + stateArg + (retryPause ? ' --pause ' + retryPause : ''), 'resume')
+      retryPause = 0
+      if (settled.size) continue
+      step = start(current, true)
+      delayed.clear()
+      savedDuringDelay = false
+      continue
+    }
     if (running.size) {
       const { action, byItself, refused, retry } = await Promise.race([...running.values()])
+      settled.delete(action)
       const label = action.label
       if (refused !== undefined) { unmade ??= { action, refused }; running.delete(label); continue }
       if (!byItself) {
         if (interrupted || unmade) { running.delete(label); continue }
         // Only an explicit same-endpoint model list can change the model of a failed assignment.
         if (retry < ctx.retries.length) {
-          if (ctx.retryDelay) { running.delete(label); delayed.set(label, { action, retry: retry + 1 }) }
+          if (ctx.retryDelay) {
+            running.delete(label)
+            delayed.set(label, { action, retry: retry + 1 })
+            retryPause = ctx.retryDelay
+          }
           else launch(action, retry + 1)
           continue
         }
@@ -266,19 +288,13 @@ async function writeLoop(judge) {
       broken = 0
       const finished = composed.has(action) ? [...composed] : [action]
       for (const [i, done] of finished.entries()) {
-        composed.delete(done); running.delete(done.label)
+        composed.delete(done); settled.delete(done); running.delete(done.label)
         step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
       }
+      if (delayed.size) savedDuringDelay = true
       pauses = 0; continue
     }
     if (interrupted || unmade) break
-    // resume reads the state before sleeping and saves it afterwards. Drain every in-flight result through next
-    // first, then wait once for the group and launch only the assignments still returned by the pipeline.
-    if (delayed.size) {
-      step = start(await run('resume ' + stateArg + ' --pause ' + ctx.retryDelay, 'resume'), true)
-      delayed.clear()
-      continue
-    }
     const waiting = (step.waiting ?? []).length
     if ((!waiting && !(step.running ?? []).length) || ++pauses > 40) break
     step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))

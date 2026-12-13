@@ -459,6 +459,77 @@ test('an explicit retry waits once after saving active siblings, then only retri
   for (const row of readJson('pipeline.json').cases) assert.deepEqual(row.attempts, { recompose: 1, write: 1 });
 });
 
+test('a saved sibling lets a delayed retry use its own slot while another agent is still working', { timeout: 30_000 }, async () => {
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  let retried = false;
+  const world = await makeWorld({
+    cases: 3,
+    async ends(label, turn, options) {
+      if (label === '重组 00') {
+        if (turn === 1) return false;
+        assert.equal(options.model, 'alternate');
+        retried = true;
+        release();
+      }
+      if (label === '重组 02') {
+        await slow;
+        assert.ok(retried);
+      }
+      return true;
+    },
+    intercept(tool, words) {
+      if (tool === 'pipeline.ts' && words.includes('--pause')) {
+        assert.deepEqual(readJson('pipeline.json').cases.map((c: { stage: string }) => c.stage), ['recomposing', 'writing', 'recomposing']);
+      }
+      return undefined;
+    },
+  });
+  const outcome = await world.run(startArgs({ width: 3, retry_models: ['alternate'], retry_delay_seconds: 17 }));
+  assert.equal(outcome.status, 'done');
+  assert.equal(world.most(), 3);
+  assert.deepEqual(world.pauses, [17]);
+  assert.equal(world.started.filter(label => label === '重组 02').length, 1);
+  assert.equal(world.started.filter(label => label === '重组 00').length, 2);
+  for (const row of readJson('pipeline.json').cases) assert.deepEqual(row.attempts, { recompose: 1, write: 1 });
+});
+
+test('a peer finishing in the pause is recorded before the retry and a refusal stops new work', { timeout: 30_000 }, async () => {
+  for (const refuse of [false, true]) {
+    let release!: () => void, done!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const returned = new Promise<void>(resolve => { done = resolve; });
+    const observed: string[] = [];
+    const world = await makeWorld({
+      cases: 3,
+      async ends(label, turn) {
+        if (label === '重组 00' && turn === 1) return false;
+        if (label === '重组 02') {
+          await slow;
+          done();
+          if (refuse) throw new Error('synthetic refusal');
+        }
+        if (label === '重组 00') observed.push('retry');
+        return true;
+      },
+      async intercept(tool, words) {
+        if (tool === 'pipeline.ts' && words.includes('--pause')) {
+          release();
+          await returned;
+        }
+        if (tool === 'pipeline.ts' && words[0] === 'next' && words.includes('重组 02')) observed.push('saved');
+        return undefined;
+      },
+    });
+    const result = await world.run(startArgs({ width: 3, retry_models: ['alternate'], retry_delay_seconds: 17 }));
+    assert.deepEqual(world.pauses, [17]);
+    assert.deepEqual(observed, refuse ? [] : ['saved', 'retry']);
+    assert.equal(result.status, refuse ? 'stopped' : 'done');
+    assert.equal(world.started.filter(label => label === '重组 02').length, 1);
+    if (refuse) assert.equal(world.started.length, 3);
+  }
+});
+
 test('exhausting explicit retries leaves the writer pending and a restart keeps the saved width for failure analysis', async () => {
   let available = false, active = 0, most = 0;
   const world = await makeWorld({
