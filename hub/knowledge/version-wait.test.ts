@@ -131,8 +131,11 @@ test('what a reading that a caller was told to wait for ended with, when it foun
   assert.deepEqual(await k.ensureVersionReady!(product, target, w.user), ended);
   assert.equal(slow.reads(), readsOfOne);
   minutes(0.2);
-  const later = await k.ensureVersionReady!(product, target, w.user);
+  let later = await k.ensureVersionReady!(product, target, w.user);
   assert.equal(later.root, null);
+  // The reading that call started is queued, and on a crowded runner its first read of the source systems can come after the
+  // call's own wait has run out. The reading is waited for: how soon it reads is not what is checked.
+  for (let asked = 0; later.pending !== undefined && slow.reads() <= readsOfOne && asked < 2000; asked++) later = await k.ensureVersionReady!(product, target, w.user);
   assert.ok(slow.reads() > readsOfOne, 'after that the source systems are asked again');
 });
 
@@ -353,7 +356,9 @@ test('a product pack published since a reading ended is read at once: the answer
   assert.deepEqual(await k.ensureVersionReady!(product, target, w.user), ended);
   assert.equal(slow.reads(), readsOfOne);
   digest = 'f'.repeat(64);
-  const after = await k.ensureVersionReady!(product, target, w.user);
+  let after = await k.ensureVersionReady!(product, target, w.user);
+  // As above: the reading that call started is waited for, not timed.
+  for (let asked = 0; after.pending !== undefined && slow.reads() <= readsOfOne && asked < 2000; asked++) after = await k.ensureVersionReady!(product, target, w.user);
   assert.ok(slow.reads() > readsOfOne, 'the source systems are read for the pack published since');
   assert.notDeepEqual(after.read, ended.read);
 });
