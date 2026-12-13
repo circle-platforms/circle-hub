@@ -1,4 +1,5 @@
-import {capacitySummary} from './capacity.ts';
+import {capacityMeter} from './capacity.ts';
+import type {Html} from './html.ts';
 // Administrator metadata excludes document titles, content counts and personal version activity.
 import {SpaceGrantBody} from '../../../contracts/src/spaces.ts';
 import {MemoryGrantBody} from '../../../contracts/src/memory.ts';
@@ -9,8 +10,9 @@ import {axisUiLabel} from '../../../contracts/generated/vocabulary.ts';
 import type {User} from '../../records/api.ts';
 import type { PageContext } from './context.ts';
 
-export async function memberSpaceMetadata(ctx:PageContext,user:User):Promise<Array<[string,unknown]>>{
- const spaces=ctx.deps.knowledge?.spaces;if(!ctx.admin||!spaces)return [];
+/** What an administrator sees of a member's space: its fields, and its capacity as a meter (null when it cannot be read). */
+export async function memberSpaceMetadata(ctx:PageContext,user:User):Promise<{rows:Array<[string,unknown]>;capacity:Html|null}>{
+ const spaces=ctx.deps.knowledge?.spaces;if(!ctx.admin||!spaces)return {rows:[],capacity:null};
  let usage:Awaited<ReturnType<NonNullable<typeof spaces>['usage']>>|null=null;
  try{usage=await spaces.usage(ctx.principal,user.id);}catch{usage=null;}
  const counts=[];
@@ -28,5 +30,5 @@ export async function memberSpaceMetadata(ctx:PageContext,user:User):Promise<Arr
   counts.push(source.label+' '+(user.disabled?0:[...latest.values()].filter(Boolean).length));
  }
  const sync=await ctx.deps.records.personalSync?.memberMetadata(ctx.principal,user.id);
- return [...(sync?[[axisUiLabel('sync_mode'),uiLabelOf('sync_mode',sync.mode)],[uiLabelOf('sync_field','last_synced_at'),sync.last_synced_at?timestamp(sync.last_synced_at):'尚未同步']] as Array<[string,unknown]>:[]),...(usage?[['私人空间容量',capacitySummary(usage)] as [string,unknown]]:[]),['分享给全体管理员的文件夹与工作流',counts.join(' · ')]];
+ return {rows:[...(sync?[[axisUiLabel('sync_mode'),uiLabelOf('sync_mode',sync.mode)],[uiLabelOf('sync_field','last_synced_at'),sync.last_synced_at?timestamp(sync.last_synced_at):'尚未同步']] as Array<[string,unknown]>:[]),['分享给全体管理员的文件夹与工作流',counts.join(' · ')]],capacity:usage?capacityMeter(usage,'personal'):null};
 }

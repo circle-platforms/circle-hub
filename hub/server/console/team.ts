@@ -1,6 +1,6 @@
 import {memberDeletionDialog,memberDeletionProgress,deletionDialogId} from './member-deletion.ts';
 import {spaceCapacityDialog} from './space-capacity.ts';
-import {capacitySummary} from './capacity.ts';
+import {capacityMeter} from './capacity.ts';
 import {confirmation,actionLink,tooltip,field,evidence} from './presentation.ts';
 import {labelOf,uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {MemberExternalIdentityAudit} from '../../../contracts/src/resources.ts';
@@ -157,8 +157,11 @@ export async function teamPage(ctx:PageContext,member?:string):Promise<PageResul
   const publish=commands.memberPublish(user.id,canPublish);
   if(ctx.admin)dialogs.push(publish);
   const belonging=(teamsByUser.get(user.id)??[]).map(team=>team.name).join('、')||'无';
-  const permissions:Array<[string,unknown]>=[['角色',uiLabelOf('permission_role',user.role)],['所属团队',belonging],['具有发布权',canPublish?'是':'否'],...await memberSpaceMetadata(ctx,user)];
-  if(ctx.admin&&spaces){try{const usage=await spaces.usage(ctx.principal,user.id);confirmations=html`${confirmations}${await spaceCapacityDialog(ctx,user.id,usage)}`;permissions.push(['容量管理',actionLink('#adjust-member-capacity','调整容量…')]);}catch{}}
+  const space=await memberSpaceMetadata(ctx,user);
+  const permissions:Array<[string,unknown]>=[['角色',uiLabelOf('permission_role',user.role)],['所属团队',belonging],['具有发布权',canPublish?'是':'否'],...space.rows];
+  // The capacity meter stands under the fields, the way to adjust it under the meter.
+  let capacity=space.capacity??html``;
+  if(ctx.admin&&spaces){try{const usage=await spaces.usage(ctx.principal,user.id);confirmations=html`${confirmations}${await spaceCapacityDialog(ctx,user.id,usage)}`;capacity=html`${capacity}${definitions([['容量管理',actionLink('#adjust-member-capacity','调整容量…')]])}`;}catch{}}
   const assignment=packs.find(pack=>pack.id===workflow);
   if(workflow&&!assignment)return neutralPage(ctx);
   const sources=await packSourcesFor(ctx,user.id);
@@ -186,7 +189,7 @@ ${boundIssuers.length>0?card({title:'外部扫码身份',meta:`已绑定 ${bound
 ${user.disabled?'':card({title:'签发客户端访问令牌',hint:'新令牌仅在结果页显示一次，只用于连接客户端。'},registeredActionForm('token-issue',csrf,'签发令牌',{values:{user:user.id,label:'客户端'},primary:true}))}
 ${card({title:'重置密码',hint:'生成仅显示一次的初始密码；下次登录必须修改。'},registeredActionForm('password-reset',csrf,'重置密码',{values:{user:user.id}}))}
 </div>`:'';
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">成员</span>${chip(uiLabelOf('account_status',user.deleted_at?'deleted':user.disabled?'disabled':'enabled'),user.disabled?'plain':'pass')}</div><h2 class="ch-inspector-title">${user.name}</h2>${fullNames.has(user.id)?html`<p class="ch-meta" data-full-name>姓名：${evidence(fullNames.get(user.id)!)}</p>`:''}${card({title:'权限'},definitions(permissions))}${ctx.admin?html`<div class="ch-actions">${link(memberCapabilitiesHref(user.id),'按这个成员的视角看')}${commandLink(publish,'调整发布权…')}</div>`:''}${card({title:'工作流分配'},table([uiLabelOf('pack_kind','workflow'),'可使用'],rows,'尚无工作流',undefined,{selected:packs.findIndex(pack=>pack.id===workflow),hrefs:packs.map(pack=>href('/console/team/'+user.id,{workflow:pack.id}))}))}${selectedAssignment}${memberOps}${await externalIdentityAuditCard(ctx,user.id)}${card({title:'已连接的客户端'},table(CLIENT_COLUMNS,devices.filter(device=>device.token.user===user.id).map(device=>clientRow(device,link(href('/console/team',{circle:device.id}),clientLabel(device)))),noClients(ctx.admin)))}<footer class="ch-inspector-foot">${ctx.admin?html`${actionLink('/console/team/'+user.id+'?deletion=preview#'+deletionDialogId,'删除成员…','danger')}`:''}</footer></div>`;
+  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">成员</span>${chip(uiLabelOf('account_status',user.deleted_at?'deleted':user.disabled?'disabled':'enabled'),user.disabled?'plain':'pass')}</div><h2 class="ch-inspector-title">${user.name}</h2>${fullNames.has(user.id)?html`<p class="ch-meta" data-full-name>姓名：${evidence(fullNames.get(user.id)!)}</p>`:''}${card({title:'权限'},html`${definitions(permissions)}${capacity}`)}${ctx.admin?html`<div class="ch-actions">${link(memberCapabilitiesHref(user.id),'按这个成员的视角看')}${commandLink(publish,'调整发布权…')}</div>`:''}${card({title:'工作流分配'},table([uiLabelOf('pack_kind','workflow'),'可使用'],rows,'尚无工作流',undefined,{selected:packs.findIndex(pack=>pack.id===workflow),hrefs:packs.map(pack=>href('/console/team/'+user.id,{workflow:pack.id}))}))}${selectedAssignment}${memberOps}${await externalIdentityAuditCard(ctx,user.id)}${card({title:'已连接的客户端'},table(CLIENT_COLUMNS,devices.filter(device=>device.token.user===user.id).map(device=>clientRow(device,link(href('/console/team',{circle:device.id}),clientLabel(device)))),noClients(ctx.admin)))}<footer class="ch-inspector-foot">${ctx.admin?html`${actionLink('/console/team/'+user.id+'?deletion=preview#'+deletionDialogId,'删除成员…','danger')}`:''}</footer></div>`;
  }else{
   const capacity=await teamCapacityUi(ctx);
   confirmations=html`${confirmations}${capacity.dialog}`;
@@ -218,7 +221,7 @@ async function teamCapacityUi(ctx: PageContext): Promise<{ line: Html; dialog: H
   if (ctx.admin && spaces) { try { usage = await spaces.usage(ctx.principal, 'team'); } catch { usage = null; } }
   if (!usage) return { line: html``, dialog: html`` };
   return {
-    line: html`<p class="ch-meta" data-team-capacity>公共空间容量 ${capacitySummary(usage)} · <a href="#adjust-team-capacity">调整容量…</a></p>`,
+    line: html`<div class="hub-stack" data-team-capacity>${capacityMeter(usage, 'team')}<p class="ch-meta"><a href="#adjust-team-capacity">调整容量…</a></p></div>`,
     dialog: await spaceCapacityDialog(ctx, 'team', usage),
   };
 }
