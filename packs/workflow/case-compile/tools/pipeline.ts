@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
+import { constants, existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,9 +18,11 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { runnerLoggedCommands, sessionRefusalRange, rejectedAdaptations, extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
-import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd } from './workspace-path.ts';
-import { runCheckPlan } from './check-plan.ts';
-import { bindReworkCheck } from './rework-check.ts';
+import { resolveCwdRoots, resolveExistingDirInsideCwd, resolveExistingFileInsideCwd, resolveInsideCwd, resolveRun } from './workspace-path.ts';
+import { checkPlanObject, downloadedTree, loadRunObjects, runCheckPlan } from './check-plan.ts';
+import { bindReworkCheck, reworkCheck } from './rework-check.ts';
+import { readLateFile } from '../functions/late.ts';
+import { readOwnedRegularFile } from '../functions/source-cache.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, scopeFrom, parseSpecBindings, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -35,7 +37,7 @@ import { assessPlannedScopes } from '../functions/compile-capacity.ts';
 import { activeScope, initialSchedule, readSchedule, scopePaths, scopeSummary, requestKey, digest, previousExclusions, capacityReason, type RetainedPlan, type ExclusionSource, verifyScopeSource, verifyRunIdentity, finishScope, splitScope, saveSchedule, validateSchedule, SCOPES, INDEX, type Selection } from '../functions/compile-schedule.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, indexBatchReturns, position, readBatchReturns, roundDirectories } from '../functions/round-position.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
-import { HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+import { HubReplyError, MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
 export interface CaseState {
@@ -59,6 +61,8 @@ export interface CaseState {
   gave_up?: string;
   excluded?: string;
   action?: Action;
+  /** A missing target is recorded as null. Older states without a baseline cannot identify a new draft. */
+  writer_input?: { binding: string; sha256: string | null };
   pending?: string;
   ready_sha256?: string;
   audits?: number;
@@ -81,6 +85,7 @@ export interface PipelineState {
 export interface Action { label: string; subagent_type: string; description: string }
 export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string; retried?: true }>; queued: number; all_done: boolean; message: string;
+  drafts?: Record<string, string>;
   waiting?: Array<{ label: string; reason: string }>;
   excluded?: Array<{ label: string; reason: string }>;
 }
@@ -260,7 +265,71 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   if (brief.code !== 0) throw new Error(`生成重组任务失败（${c.autoid}）：${words(brief)}`);
   return (c.action = { label: label('recompose', c.k), subagent_type: RECOMPOSER, description: brief.stdout.trim() });
 }
+
+function writerFile(c: CaseState): string {
+  const path = `cases/${c.k}/plan/${c.plan.index}.json`;
+  if (!/^cases\/\d+\/plan\/\d+\.json$/.test(path)) throw new CallFailure('invalid_parameters', `--state 里的编写目标为 ${path}`, '用例序号和计划序号只能是数字');
+  const file = resolveInsideCwd(resolveCwdRoots(), path, '--state');
+  if (file.lexical !== file.canonical) throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 经过符号链接`, '编写目标须为工作目录内的普通文件，路径中不能有符号链接');
+  return path;
+}
+
+async function writerBytes(path: string): Promise<Buffer | null> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+  });
+  if (!file) return null;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid!() || (info.mode & 0o022) || info.size > MAX_BYTES)
+      throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 不符合文件要求`, '目标须为当前用户独有写权限的普通文件，只有一个硬链接，大小至多 16 MiB');
+    return await file.readFile();
+  } finally { await file.close(); }
+}
+
+const writerBinding = (state: PipelineState, c: CaseState, sha256: string | null) => digest(JSON.stringify([
+  process.cwd(), state.plan_dir, state.plan_run, state.recompose_run, c.k, c.autoid, c.plan.item, c.plan.index, runIndex(c),
+  c.attempts.write, c.prior?.length ?? 0, c.retried, c.action?.description, sha256,
+]));
+
+async function keepDraft(state: PipelineState, c: CaseState): Promise<string | undefined> {
+  const before = c.writer_input;
+  if (!before || (before.sha256 !== null && !/^[a-f0-9]{64}$/.test(before.sha256)) ||
+      c.action?.subagent_type !== WRITER || before.binding !== writerBinding(state, c, before.sha256)) return;
+  const path = writerFile(c), bytes = await writerBytes(path);
+  if (!bytes) return;
+  const sha256 = digest(bytes);
+  if (sha256 === before.sha256) return;
+  // Check these exact bytes in memory. The normal gates run on the writer's actual output after it returns.
+  let plan: unknown;
+  try { plan = JSON.parse(decodeOutput(bytes)); } catch { return; }
+  if (!isRecord(plan) || plan.item !== c.plan.item || plan.handling !== 'handled' ||
+      (plan.run !== undefined && plan.run !== state.plan_run)) return;
+  const frozen = resolveRun(state.plan_dir, resolveCwdRoots());
+  if (frozen.file.lexical !== frozen.file.canonical) return;
+  const run = await readJson(frozen.file.lexical);
+  if (!isRecord(run) || run.run !== state.plan_run || !Array.isArray(run.items)) return;
+  const items = run.items.filter(isRecord).filter(item => item.id === c.plan.item);
+  if (items.length !== 1 || autoidOf(items[0]!) !== c.autoid) return;
+  const dir = frozen.directory.canonical;
+  const tree = await downloadedTree(dir, run), late = readLateFile(dir, state.plan_run), objects = await loadRunObjects(dir, run);
+  const prior = await reworkCheck(dir, path, run, plan);
+  try {
+    const checked = checkPlanObject(path, plan, run, tree, late, [], objects, prior);
+    if (!checked.ok || !checked.structure_ok || !checked.authority_checked) return;
+  } catch { return; }
+  const copy = join('cases', c.k, `draft-${sha256}.json`);
+  const target = resolveInsideCwd(resolveCwdRoots(), copy, '--state');
+  if (target.lexical !== target.canonical) throw new CallFailure('invalid_parameters', `草稿副本 ${copy} 经过符号链接`, '草稿副本须为本条用例目录里的普通文件');
+  try { await writeFile(copy, bytes, { flag: 'wx', mode: 0o400 }); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || !(await readOwnedRegularFile(copy, MAX_BYTES))?.equals(bytes)) throw e;
+  }
+  return copy;
+}
+
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
+  const file = writerFile(c);
   const audits = join('cases', c.k, 'audit');
   if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
   c.stage = 'writing'; c.attempts.write += 1; note = noteFor(c, note); delete c.pending; c.audits = 0;
@@ -269,11 +338,14 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.every((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes!).join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${c.attempts.write}.md` : `${c.k}-${c.attempts.write}.md`);
-  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', '脚本编写', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
+  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', '脚本编写', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', file, '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   // The independent gate in writeEnded still checks the pipeline's own history even if the local hint could not be saved.
   await bindReworkCheck(state, c).catch(() => {});
-  return (c.action = { label: label('write', c.k), subagent_type: WRITER, description: brief.stdout.trim() });
+  const before = await writerBytes(file), sha256 = before ? digest(before) : null;
+  c.action = { label: label('write', c.k), subagent_type: WRITER, description: brief.stdout.trim() };
+  c.writer_input = { binding: writerBinding(state, c, sha256), sha256 };
+  return c.action;
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
 async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
@@ -600,6 +672,7 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
 }
 
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
+  delete c.writer_input;
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone.
   const again = async (reason: string) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`); };
@@ -833,16 +906,30 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
 
 const labelOf = (c: CaseState) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k);
 
-export async function resume(state: PipelineState, g: Gates): Promise<Step> {
+export async function resume(state: PipelineState, g: Gates, reassign?: string): Promise<Step> {
+  // A plain status read can overlap active writers. Only the workflow knows which assignments it will relaunch.
+  const writers = state.cases.filter(c => c.stage === 'writing' && !c.pending);
+  const selected = reassign === 'all' ? writers.map(c => c.k) : reassign?.split(',') ?? [];
+  if (new Set(selected).size !== selected.length || selected.some(k => !/^\d+$/.test(k) || !writers.some(c => c.k === k)))
+    throw new CallFailure('invalid_parameters', `resume --case 收到 ${JSON.stringify(reassign)}`, `只允许 all 或本次重派的编写序号（${writers.map(c => c.k).join('、') || '无'}），多个序号用逗号分隔，不能重复`);
   const fresh: Action[] = [];
-  await flushRecomposed(state, g, fresh);
-  await retryWaiting(state, null, g, fresh);
-  await promoteAccepted(state, await latestAnswer(state));
-  await fill(state, g, fresh);
+  // An explicit retry of a writer only needs the existing assignments and their local files.
+  if (reassign === undefined || reassign === 'all') {
+    await flushRecomposed(state, g, fresh);
+    await retryWaiting(state, null, g, fresh);
+    await promoteAccepted(state, await latestAnswer(state));
+    await fill(state, g, fresh);
+  }
   const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending);
   const lost = running.filter((c) => c.action?.label !== labelOf(c));
   if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务：不能接着派，从 init 重新开始`, '用 pipeline.ts init 重新建状态文件后重试');
-  return summary(state, running.map((c) => c.action!));
+  const step = summary(state, running.map((c) => c.action!));
+  for (const c of running) {
+    if (!selected.includes(c.k) || fresh.includes(c.action!)) continue;
+    const draft = await keepDraft(state, c);
+    if (draft) (step.drafts ??= {})[c.action!.label] = draft;
+  }
+  return step;
 }
 
 export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Step> {
@@ -1851,12 +1938,12 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, summary(state, actions));
     }
     if (command === 'resume') {
-      const a = parseCliOptions(rest, { state: true, hub: true, plumb: false, pause: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址> [--pause <秒>]') as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, hub: true, plumb: false, pause: false, case: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址> [--pause <秒>] [--case <重派的编写序号列表或 all>]') as Record<string, string>;
       const pause = a.pause === undefined ? 0 : Number(a.pause);
       if (!Number.isInteger(pause) || pause < 0 || pause > 300) throw new ExitFailure('invalid_parameters', '--pause 写 0 到 300 的整数（先等这么多秒再看）', '修改 --pause 后重试', { exitCode: SYSEXITS.EX_USAGE });
       const { state, gates } = await serviceState(a);
       if (pause) await new Promise((done) => setTimeout(done, pause * 1000));
-      return reply(a.state, state, await resume(state, gates));
+      return reply(a.state, state, await resume(state, gates, a.case));
     }
     if (command === 'next') {
       const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -10,7 +11,8 @@ import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
-import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { autoidOf, BOOKING, draftPlan, draftRun, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { runCheckPlan } from '../tools/check-plan.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
 const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
@@ -433,6 +435,123 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   let dlCalls = 0;
   const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
+});
+
+const savedDraft = (k: string, interval = 60) => 'cases/' + k + '/draft-' + createHash('sha256').update(draftPlan(k, interval)).digest('hex') + '.json';
+const writeDraft = (k: string, interval = 60) => {
+  mkdirSync('cases/' + k + '/plan', { recursive: true });
+  const file = 'cases/' + k + '/plan/' + k + '.json';
+  writeFileSync(file, draftPlan(k, interval));
+  return file;
+};
+
+test('an interrupted writer gets its exact draft on immediate retry and restart without completing the assignment', async () => {
+  const seen: Array<string | undefined> = [];
+  const final = JSON.stringify({ ...JSON.parse(draftPlan('00', 61)), text: '合成修订计划' });
+  const world = await makeWorld({
+    writes: label => label !== '编写 00',
+    async intercept(tool, words) {
+      if (tool === 'pipeline.ts' && words[0] === 'init') await draftRun(readJson('open-compile.json').plan_run);
+      return undefined;
+    },
+    async ends(label, turn, { model, prompt }) {
+      if (label !== '编写 00') return true;
+      seen.push(model);
+      if (turn > 1) {
+        const n = turn === 2 ? 60 : 61, path = savedDraft('00', n);
+        assert.ok(prompt.includes(path));
+        assert.equal(readFileSync(path, 'utf8'), draftPlan('00', n));
+        assert.ok(!existsSync('cases/00/ready'));
+      }
+      const file = turn === 3 ? 'cases/00/plan/00.json' : writeDraft('00', turn === 1 ? 60 : 61);
+      if (turn === 3) writeFileSync(file, final);
+      const check = await runCheckPlan(['--file', file, '--run', 'plan-run']);
+      assert.equal(check.code, 0, check.stderr);
+      assert.equal(JSON.parse(check.stdout).ok, true);
+      return turn === 3;
+    },
+  });
+  const args = startArgs({ retry_models: ['alternate'] });
+  assert.equal((await world.run(args)).status, 'stopped');
+  assert.deepEqual(seen, [undefined, 'alternate']);
+  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [0, 0, 0]);
+  const saved = readJson('pipeline.json').cases[0];
+  assert.deepEqual([saved.stage, saved.attempts.write, saved.ready_sha256], ['writing', 1, undefined]);
+  assert.ok(!saved.action.description.includes(savedDraft('00')));
+  assert.equal(world.pipelineCalls.filter(c => c.includes('check-plan.ts')).length, 0);
+  const done = await world.run(args);
+  assert.equal(done.status, 'done', String(done.reason));
+  assert.deepEqual(seen, [undefined, 'alternate', undefined]);
+  assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
+  assert.equal(readFileSync(savedDraft('00', 61), 'utf8'), draftPlan('00', 61));
+  assert.equal(readFileSync('cases/00/ready/00.json', 'utf8'), final);
+  for (const gate of ['check-plan.ts', 'cmd-verify-plumb.ts', 'fidelity-plumb.ts', 'fidelity-apply.ts'])
+    assert.equal(world.pipelineCalls.filter(c => c.includes(gate)).length, 1, gate);
+  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [1, 1, 1]);
+  assertMatchesWorkflowCommands(world.commands);
+});
+
+test('the default pause hands the retry the refreshed prompt', async () => {
+  const world = await makeWorld({
+    async ends(label, turn, { prompt }) {
+      if (label !== '编写 00') return true;
+      if (turn === 1) {
+        await draftRun(readJson('pipeline.json').plan_run);
+        writeDraft('00');
+        return false;
+      }
+      assert.ok(prompt.includes(savedDraft('00')));
+      assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
+      return true;
+    },
+  });
+  const result = await world.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason));
+  assert.deepEqual(world.pauses, [60]);
+  assert.equal(readJson('pipeline.json').cases[0].attempts.write, 1);
+});
+
+test('delayed writer retries leave a slow writer alone and also launch newly assigned work', { timeout: 30_000 }, async () => {
+  const slow = Promise.withResolvers<void>(), written = Promise.withResolvers<void>(), failed = Promise.withResolvers<void>();
+  let misses = 0;
+  let prepare = true;
+  const world = await makeWorld({
+    cases: 5,
+    refuses: type => prepare && type === 'case-compile:compile-writer' ? 'synthetic stop' : undefined,
+    async ends(label, turn, { prompt, model }) {
+      if (label === '编写 01') {
+        writeDraft('01');
+        written.resolve();
+        await slow.promise;
+      }
+      if (label === '编写 00' || label === '编写 03') {
+        const k = label.split(' ')[1]!;
+        if (turn === 1) {
+          await written.promise;
+          writeDraft(k);
+          if (++misses === 2) failed.resolve();
+          return false;
+        }
+        assert.equal(model, 'alternate');
+        assert.ok(prompt.includes(savedDraft(k)));
+        assert.ok(!prompt.includes(savedDraft(k === '00' ? '03' : '00')));
+        assert.ok(!prompt.includes(savedDraft('01')) && !existsSync(savedDraft('01')));
+        slow.resolve();
+      }
+      if (label === '编写 02') await failed.promise;
+      return true;
+    },
+  });
+  const args = startArgs({ width: 4, retry_models: ['alternate'], retry_delay_seconds: 17 });
+  assert.equal((await world.run(args)).status, 'stopped');
+  prepare = false;
+  await draftRun(readJson('pipeline.json').plan_run, 5);
+  const result = await world.run(args);
+  assert.equal(result.status, 'done', String(result.reason));
+  assert.deepEqual(world.pauses, [17]);
+  assert.ok(!existsSync(savedDraft('01')));
+  assert.deepEqual(['00', '01', '02', '03', '04'].map(k => world.started.filter(x => x === '编写 ' + k).length), [2, 1, 1, 2, 1]);
+  assertMatchesWorkflowCommands(world.commands);
 });
 
 test('an explicit retry waits once after saving active siblings, then only retries the outstanding assignments', async () => {
