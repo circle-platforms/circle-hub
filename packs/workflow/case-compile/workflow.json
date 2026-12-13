@@ -205,7 +205,7 @@
     },
     {
       "name": "batch",
-      "description": "绑定 workbook 且计划运行用例数超过单批上限时使用：从 1 开始的批号，按计划运行 batches 自动切出该批工作簿",
+      "description": "整份用例数超过单批上限时，分批开的运行使用：从 1 开始的批号；运行只取 batches 里这一批的用例",
       "required": false,
       "schema": {
         "type": "integer",

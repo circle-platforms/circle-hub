@@ -540,6 +540,33 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
 // is not the one a later launch is given when the user asks for the case again and the model books the environment anew.
 const OTHER_BOOKING = 'run_01otherbookingother000';
 
+test('a compile of several batches reworks a case that failed in a later batch: the rework reads what every batch ran on the devices', async () => {
+  // Five cases in batches of two; in the first round the third case, which is in the second batch, fails on the devices.
+  const failed = autoidOf(2);
+  const w = await makeWorld({ cases: 5, batchSize: 2, verdict: (run, autoid) => (run === 2 && autoid === failed ? 'fail' : 'pass') });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  const reworks = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework '));
+  assert.equal(reworks.length, 1, 'one rework round: the case passed after it');
+  // Only the case that failed was written again; the other four were carried over as they ran.
+  assert.deepEqual(w.pipelineCalls.filter((call) => call.includes('carry-plans.ts')).map((call) => /--rework (\S+)/.exec(call)?.[1]), [failed]);
+});
+
+test('a batch whose plans the Hub refuses collects them again once they are rewritten and is merged anew, and each batch has its own count of refusals', async () => {
+  // Five cases in three batches; the first hand-in of every batch is refused for one case of that batch, the second is taken.
+  const firstOf = ['00', '02', '04'];
+  const w = await makeWorld({ cases: 5, batchSize: 2, refuse: (n) => (n % 2 === 1 ? { kind: 'plan', cases: [{ item: 'doc:' + firstOf[(n - 1) / 2], requirement: 'expected_grounded', words: '合成原话' }] } : undefined) });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  // Three refusals in all, more than one batch may have, and no batch had more than one.
+  const checkpoint = readJson('compile-checkpoint.json') as { refusals: number; batch_refusals: Record<string, number> };
+  assert.deepEqual([checkpoint.refusals, checkpoint.batch_refusals], [3, { 1: 1, 2: 1, 3: 1 }]);
+  // Every hand-in was of a fresh collection of the plans, into a directory of its own: the refused one is not gone on with.
+  const merges = w.commands.filter((c) => toolOf(c) === 'open-merge.ts').map((c) => [word(c, '--plans'), word(c, '--out')].join(' '));
+  assert.deepEqual([...new Set(merges)], ['plans-1 merge-1', 'plans-2 merge-2', 'plans-3 merge-1-b2', 'plans-4 merge-2-b2', 'plans-5 merge-1-b3', 'plans-6 merge-2-b3']);
+  assert.equal(w.merges.size, 3, 'one merge run for each batch');
+});
+
 test('a launch given another booking than the finished compile was opened under tells the delivery which booking it settles and sends nothing to the devices again; the same booking runs the command it ran before', async () => {
   const world = await makeWorld({});
   assert.equal((await world.run(startArgs())).status, 'done');

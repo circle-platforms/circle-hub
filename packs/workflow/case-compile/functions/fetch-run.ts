@@ -1,16 +1,31 @@
 // Decision 104: fetch the inputs of generateWorkbookFile for one run from the Hub with the user's own token instead of
 // an administrator export: run.json, result.json, submission.json, and bound contract.json, profile.json, inventory.json.
-import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord, failCall } from './text.ts';
 import { RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { getRetrying, downloadRetryControl, type RetryControl } from './hub-retry.ts';
+import { fetchBytesRetrying, getRetrying, downloadRetryControl, readSubmittedFileBytes, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, MAX_BYTES, type RetryControl } from './hub-retry.ts';
 import { assertEmptySourceOutput, sourceMaterialNames, type SourceMaterial } from './source-materials.ts';
 
 const SLOTS = ['contract', 'profile', 'inventory'] as const;
+/**
+ * What the whole export of a run may weigh: its record, its submission and its result in one document. The Hub keeps a result as large as its record
+ * limit allows, and a deployment may set that far above the 16 MiB of an ordinary read (the result of 26 cases was 14 MB on 2026-12-13, that of 10
+ * heavier ones 7.8 MB), so a result the Hub could store would not be read back. The bound of a whole export is the largest one a read has.
+ */
+export const RUN_EXPORT_MAX_BYTES = KNOWLEDGE_MAX_BYTES;
+/** The whole export of a run (/run-export/<run>): its record, its latest submission and the result of it. */
+export const getRunExport = async (origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Uint8Array> =>
+  (await fetchBytesRetrying(`${origin}/run-export/${run}`, bearer, RUN_EXPORT_MAX_BYTES, { timeoutMs: KNOWLEDGE_TIMEOUT_MS, ...(retry ?? {}) })).bytes;
+/** A file of a downloaded run (run.json, result.json, submission.json): one above the bound of an ordinary file is read up to that of a whole export, anything else as any file a tool is given. */
+export async function readRunFileBytes(filePath: string, flag: string): Promise<Buffer> {
+  const info = await lstat(filePath).catch(() => null);
+  if (info !== null && !info.isSymbolicLink() && info.isFile() && info.size > MAX_BYTES && info.size <= RUN_EXPORT_MAX_BYTES) return readFile(filePath);
+  return readSubmittedFileBytes(filePath, flag);
+}
 export interface RunInputs { run: Record<string, unknown>; result: Record<string, unknown>; submission: Record<string, unknown>; originals: Record<typeof SLOTS[number], Uint8Array>; run_reference?: string; accepted_result_reference?: string | null; materials?: SourceMaterial[] }
 export async function fetchRunInputs(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<RunInputs> {
-  const raw = await getRetrying(`${origin}/run-export/${run}`, bearer, retry);
+  const raw = await getRunExport(origin, bearer, run, retry);
   let exported: unknown;
   try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { failCall('invalid_parameters', 'Hub 返回的原始用例和自动化用例无法读取', '重新获取完整 UTF-8 JSON 导出并核对协议后重试'); }
   if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || !isRecord(exported.result) || !isRecord(exported.submission)) failCall('invalid_parameters', 'Hub 返回的原始用例和自动化用例不完整', '重新获取完整 run-export@1 导出并核对所需字段后重试');
