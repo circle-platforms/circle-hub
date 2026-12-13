@@ -431,7 +431,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const envelope = planEnvelope(item, bed);
   if (envelope) out.push('', '## 这条用例的计划文件外壳',
     '',
-    `一个条目一份 JSON 文件。Hub 收的形状是：plan 槽是只有一条陈述的列表，陈述是 {text, quotes, data}，计划内容都在 data 里（字段一览见技能目录 tools/plan-fields.md 与 slots.schema.json，示例见 examples/submit-result.json）。已预填条目号、期望原句与引用、${bed === null ? '' : 'bucket（本运行配置选定的自动化测试环境）、'}重组回执、用例号和判断依据；空着的由编写模型填写（可用 plan-ir@1 自动下沉），空着的不填会被拒。删除/无残留用 op:"not_found"，模型检查点仅在期望节点无字面时使用。`,
+    `一个条目一份 JSON 文件。Hub 收的形状是：plan 槽是只有一条陈述的列表，陈述是 {text, quotes, data}，计划内容都在 data 里（字段一览见技能目录 tools/plan-fields.md 与 slots.schema.json，示例见 examples/submit-result.json）。已预填条目号、期望原句与引用、${bed === null ? '' : 'bucket（本运行配置选定的自动化测试环境）、'}重组回执、用例号和判断依据；空着的由编写模型填写（写成 plan-ir@1 时由程序下沉成这个形状，它的字段一览见技能目录 tools/plan-ir.md），空着的不填会被拒。删除/无残留用 op:"not_found"，模型检查点仅在期望节点无字面时使用。`,
     '',
     '```json', JSON.stringify(envelope, null, 2), '```');
   return { text: out.join('\n') + '\n', commands, others, missing };

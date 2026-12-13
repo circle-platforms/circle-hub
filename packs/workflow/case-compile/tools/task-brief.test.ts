@@ -1036,7 +1036,8 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(withRun.includes(`\`${contractLookup}\``), withRun);
     assert.ok(withRun.includes(`\`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file ${shellQuote('plans/01.json')} --run ${shellQuote(join(workDir, 'plan-run'))}\``), 'the check takes the run directory too');
     assert.ok(!/--run '[^']*run\.json'/.test(withRun), 'no printed command passes the run.json file');
-    assert.ok(new RegExp(`合约与块查询工具（\`tools/contract-lookup\\.ts\`，[0-9.]+ (KB|MB|字节)）：${join(packDir, 'tools', 'contract-lookup.ts').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(withRun), 'each reference is listed with its size');
+    assert.ok(new RegExp(`plan-ir@1 字段一览[^\\n]*（\`tools/plan-ir\\.md\`，[0-9.]+ (KB|MB|字节)）：${join(packDir, 'tools', 'plan-ir.md').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(withRun), 'each reference is listed with its size');
+    assert.ok(!withRun.includes('`tools/check-plan.ts`，') && !withRun.includes('`tools/contract-lookup.ts`，'), 'a tool is named by its command, not listed as a file to read');
     const listed = (name: string) => { const row = new RegExp('（`' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '`，([0-9.]+) (KB|MB)）').exec(withRun); assert.ok(row, name); return Number(row![1]) * (row![2] === 'MB' ? 1024 : 1); };
     assert.ok(withRun.indexOf('`tools/plan-fields.md`') < withRun.indexOf('`slots.schema.json`'));
     assert.ok(listed('slots.schema.json') > 4 * listed('tools/plan-fields.md'));
@@ -1093,7 +1094,7 @@ test('--run means one thing in task-brief.ts and cmd-lookup.ts: the run director
     await writeLookupDownload(join(workDir, 'plan-run'), lookupFixture());
     const given = { caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'plans/01.json', cwd: workDir, packRoot: packDir, role: '脚本编写' };
 
-    assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('合约与块查询工具'));
+    assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('查执行器合约方法与块种类'));
     let out = '', err = '';
     assert.equal(await lookupMain(['--run', 'plan-run', '--param', 'orbit beacon add'], { out: (text) => { out += text; }, err: (text) => { err += text; }, cwd: workDir }), 0, err);
     assert.match(out, /^# 命令 orbit beacon add/);

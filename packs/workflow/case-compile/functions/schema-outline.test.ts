@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { schemaOutline, slotsOutline } from './schema-outline.ts';
+import { planIrOutline, schemaOutline, slotsOutline } from './schema-outline.ts';
 
 test('fields are listed with type, required mark, values and the schema\'s own description; alternatives are named by what tells them apart', () => {
   const schema = {
@@ -57,4 +57,37 @@ test('the outline the pack ships is the outline of the schema it ships, and is a
   visit(JSON.parse(schema));
   for (const name of names) assert.ok(new RegExp(`(^|\\n)\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*?: `).test(shipped), `field ${name}`);
   for (const description of descriptions) assert.ok(shipped.includes(description), `description: ${description.slice(0, 40)}`);
+});
+
+test('the plan-ir field list names a titled definition at its uses and writes it once, lists the fields of freely named entries, and refuses a note without a field and a top-level field without a note', () => {
+  const schema = {
+    type: 'object', additionalProperties: false, required: ['kind'],
+    properties: {
+      kind: { const: 'demo@1' },
+      names: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { enum: ['near', 'far'] } } } },
+      rows: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['where'], properties: { where: { $ref: '#/$defs/place' }, call: { $ref: '#/$defs/call' } } } },
+    },
+    $defs: {
+      place: { anyOf: [{ type: 'object', additionalProperties: false, required: ['line'], properties: { line: { type: 'integer', minimum: 1 } } }, { type: 'object', additionalProperties: false, required: ['mark'], properties: { mark: { type: 'string', minLength: 1 } } }] },
+      call: { type: 'object', required: ['verb'], properties: { verb: { type: 'string', minLength: 1 } } },
+    },
+  };
+  const notes = { kind: '格式名', names: '起名字', 'names.*.role': '远近', rows: '各行', 'rows[].where': '这一行的位置', '$defs.place': '位置的两种写法', '$defs.place.line': '第几行' };
+  const text = planIrOutline(schema, { titles: { place: '位置' }, notes });
+  const lines = text.split('\n');
+  assert.ok(lines.includes('kind*: 固定为 "demo@1" — 格式名'));
+  assert.deepEqual(lines.slice(lines.indexOf('names: 对象 — 起名字：'), lines.indexOf('names: 对象 — 起名字：') + 3), ['names: 对象 — 起名字：', '  <名字>: 对象：', '    role*: "near" | "far" — 远近']);
+  assert.ok(lines.includes('  where*: 位置（写法见文末） — 这一行的位置'), text);
+  assert.ok(lines.includes('    verb*: string（非空）'), 'a definition without a title is set in where it is used');
+  assert.deepEqual(lines.slice(lines.indexOf('## 位置')), ['## 位置', '下列之一 — 位置的两种写法', '  · 形状 1：对象：', '    line*: integer（1..） — 第几行', '  · 形状 2：对象：', '    mark*: string（非空）', '']);
+  assert.throws(() => planIrOutline(schema, { notes: { ...notes, 'rows[].absent': '没有这个字段' } }), /rows\[\]\.absent 对不上/);
+  const { rows: _rows, 'rows[].where': _where, ...withoutRows } = notes;
+  assert.throws(() => planIrOutline(schema, { notes: withoutRows }), /顶层字段 rows 没有说明/);
+  assert.throws(() => planIrOutline(schema, { titles: { absent: '没有' }, notes }), /没有的定义 absent/);
+});
+
+test('the plan-ir field list the pack ships is the one of the schema and the notes it ships', () => {
+  const schema = JSON.parse(readFileSync(new URL('./generated/skills/command-tools/plan-lowering/plan-ir.schema.json', import.meta.url), 'utf8'));
+  const table = JSON.parse(readFileSync(new URL('../tables/plan-ir-notes.json', import.meta.url), 'utf8'));
+  assert.equal(readFileSync(new URL('../tools/plan-ir.md', import.meta.url), 'utf8'), planIrOutline(schema, table), 'run node packs/workflow/case-compile/pack-files.ts --write');
 });

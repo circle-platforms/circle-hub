@@ -160,19 +160,18 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
     forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'grep', '整文件读取或搜索 knowledge/manual.txt 与 knowledge/commands.txt', '未列出的其它命令', 'node -e'],
     referenceFiles: [
-      { label: '计划字段一览（由 schema 生成：每个字段的类型、必填、取值和规则）', relPath: 'tools/plan-fields.md' },
-      { label: '计划 slots 结构 schema（JSON Schema 原文，内容与字段一览相同）', relPath: 'slots.schema.json' },
+      { label: 'plan-ir@1 字段一览（脚本编写写的计划文件：每个字段的类型、必填、取值和说明）', relPath: 'tools/plan-ir.md' },
+      { label: '计划字段一览（下沉后 Hub 收的形状，由 schema 生成：每个字段的类型、必填、取值和规则）', relPath: 'tools/plan-fields.md' },
+      { label: '计划 slots 结构 schema（JSON Schema 原文，内容与计划字段一览相同）', relPath: 'slots.schema.json' },
       { label: '提交示例', relPath: 'examples/submit-result.json' },
       { label: '分块结构规范', relPath: 'tables/blocks-format.json' },
       { label: '返工与报告口径', relPath: 'tools/delivery.md' },
-      { label: '计划本地自检工具', relPath: 'tools/check-plan.ts' },
-      { label: '合约与块查询工具', relPath: 'tools/contract-lookup.ts' },
     ],
     body: `本子代理只承担单条自动化用例（plan JSON）的编写与本地只读校验职责，不执行父会话提示词中用例重组、场景保真核对、提交 Hub、生成自动化用例 Excel、环境预订/释放或询问使用者的任何动作。
 
 ## 固定本地执行规则
 1. 路径边界：文件工具仅限工作目录相对路径（\`.\`，禁止 \`/tmp\` 或工作目录之外路径）及本次任务文件列出的只读技能目录。只写任务书指定的目标 \`.json\` 一份文件。
-2. 形状与参考文件位置：字段一览在 \`tools/plan-fields.md\`（由 \`slots.schema.json\` 生成）；\`slots.schema.json\` 与 \`examples/submit-result.json\` 均位于技能根目录（不在 \`tables/\` 下）；分块结构规范位于 \`tables/blocks-format.json\`；返工与报告口径参考 \`tools/delivery.md\`；上述文件的真实路径见本次任务文件「技能目录与参考文件路径」一节。
+2. 形状与参考文件位置：\`plan-ir@1\` 的字段一览在 \`tools/plan-ir.md\`；下沉后 Hub 收的形状的字段一览在 \`tools/plan-fields.md\`（由 \`slots.schema.json\` 生成）；\`slots.schema.json\` 与 \`examples/submit-result.json\` 均位于技能根目录（不在 \`tables/\` 下）；分块结构规范位于 \`tables/blocks-format.json\`；返工与报告口径参考 \`tools/delivery.md\`；上述文件的真实路径见本次任务文件「技能目录与参考文件路径」一节。
 3. ${toolUsageBoundary({
       hasEdit: true,
       hasGrep: false,

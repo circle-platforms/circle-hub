@@ -102,7 +102,6 @@ function parameters() {
     skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
-    recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
     judge: answer === 'jev' || answer === 'model' ? answer : judge, answer,
   }
@@ -207,18 +206,27 @@ async function writeLoop(judge) {
   const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
   const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
+  // A subagent that did not run while others are running waits here: the loop goes on with the others and sends it again when one of them has ended by itself.
+  // The loop used to stand still for each of them, up to five minutes, with the work the others had finished unhandled (a real compile: 34 of its first 56 minutes).
+  // Only when nothing else runs does the loop wait, and then send again every one that did not run; six such waits in a row end it.
+  const held = []
   for (let pauses = 0; ; ) {
     if (running.size) {
       const { action, byItself, refused } = await Promise.race([...running.values()])
       const label = action.label
       if (refused !== undefined) { unmade = { action, refused }; break }
       if (!byItself) {
+        running.delete(label)
+        if (running.size) { held.push(action); continue }
         if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
+        // resume gives the task of every case that is at work, so start sends again this one and those that waited
+        held.length = 0
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
-        running.delete(label); launch(action); continue
+        continue
       }
       broken = 0; running.delete(label)
       step = start(await run('next ' + stateArg + ' --finished ' + q(label), '处理 ' + label + ' 的结果'))
+      if (held.length) launch(held.shift())
       pauses = 0; continue
     }
     const waiting = (step.waiting ?? []).length
@@ -245,7 +253,6 @@ async function openCompile() {
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
     ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
-    ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
