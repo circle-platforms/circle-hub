@@ -1,8 +1,10 @@
 // Read-time conversion of what the Hub stored outside the record table before model 97 (decision 206 of
 // docs/hub-r4-progress.md): the report object a dispatched job keeps and the executor definitions. The records themselves are
-// converted where the store reads them (store.ts). One module does the converting (contracts/src/stored-vocabulary.ts); this file
-// only turns its refusals into the error a read of a stored record gives, with the same registered code and the same fix.
+// converted where the store reads them (store.ts). This module also restores the shared premises of current reports.
 import { StoredVocabularyError, upcastExecutorDefinition, upcastProjection } from '../../contracts/src/stored-vocabulary.ts';
+import { Claim } from '../../contracts/src/claim.ts';
+import { canonicalize } from './canonical.ts';
+import { digestOf, isSha256, sha256Hex } from './digest.ts';
 import { IntegrityError } from './errors.ts';
 
 /**
@@ -35,9 +37,43 @@ function converting<T>(what: string, source: string, read: () => T): T {
   }
 }
 
-/** The report object of a dispatched job (its rows and round notes) in the current vocabulary; `source` is its reference or digest. */
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const JOB_PREMISES = '#/judgment_premises';
+
+/** The full list remains at the root. A reused row can have a different list or none at all. */
+export function storedProjectionRows(rows: readonly unknown[], judgments?: readonly Claim[]): readonly unknown[] {
+  if (!judgments?.length) return rows;
+  const text = canonicalize(judgments);
+  const reference = { $ref: JOB_PREMISES, sha256: sha256Hex(text) };
+  return rows.map(row => {
+    if (!object(row) || !Array.isArray(row.judgment_premises)) return row;
+    if (row.judgment_premises !== judgments && canonicalize(row.judgment_premises) !== text) return row;
+    return { ...row, judgment_premises: reference };
+  });
+}
+
+// Only this one field of a digest-bound job report can refer to this one array. No arbitrary reference is followed.
+function restorePremises(value: unknown, source: string): unknown {
+  if (!object(value) || !Array.isArray(value.rows) || !isSha256(value.job) || !isSha256(value.sha256)) return value;
+  let digest: string | undefined;
+  const invalid = (): never => { throw new IntegrityError('作业报告的判断前提与摘要不一致', { code: 'SOURCE_INTEGRITY_UNPROVEN', detail: { source } }); };
+  const rows = value.rows.map(row => {
+    if (!object(row) || !object(row.judgment_premises)) return row;
+    const ref = row.judgment_premises;
+    if (Object.keys(ref).length !== 2 || ref.$ref !== JOB_PREMISES) return invalid();
+    if (!digest) {
+      if (digestOf(value) !== source || !Claim.array().min(1).safeParse(value.judgment_premises).success) return invalid();
+      digest = digestOf(value.judgment_premises);
+    }
+    if (ref.sha256 !== digest) return invalid();
+    return { ...row, judgment_premises: value.judgment_premises };
+  });
+  return digest ? { ...value, rows } : value;
+}
+
+/** The report object of a dispatched job (its rows and round notes) in the current vocabulary; `source` is its digest. */
 export function currentProjection(value: unknown, source: string): unknown {
-  return converting(`作业报告 ${source}`, source, () => upcastProjection(value).value);
+  return converting(`作业报告 ${source}`, source, () => upcastProjection(restorePremises(value, source)).value);
 }
 
 /** An executor definition, or the source it was resolved from, in the current vocabulary; `source` is its digest. */

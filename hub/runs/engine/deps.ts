@@ -74,6 +74,13 @@ export const DEFAULT_CLIENT_KEY_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Pack function calls in flight per evaluation (the sandbox itself runs at most 8 children at a time). */
 export const CHECK_PARALLELISM = 8;
 export const CHECK_SANDBOX: Partial<SandboxLimits> = { memoryMb: 1024 };
+/**
+ * How long one evaluation keeps its documents readable. The call that hands a submission in and the recheck of that submission
+ * before a dispatch read the same documents and take as long; the default of a document cache is the time of one read.
+ */
+export const ENGINE_CALL_DOCUMENT_MS = 30 * 60_000;
+/** The documents of one evaluation: a cache of its own, which its owner disposes when the evaluation ends. */
+export const evaluationDocuments = (): DocumentCache => createDocumentCache(32, undefined, ENGINE_CALL_DOCUMENT_MS);
 
 export interface EngineContext {
   /** Installed only by read-only entry points; never used by admission or commit paths. */

@@ -1,4 +1,3 @@
-import { createDocumentCache } from '../../refs/api.ts';
 import { background } from '../../telemetry/api.ts';
 import {withQueryReads} from './query-scope.ts';
 import {requestReadable} from './grounds.ts';
@@ -13,10 +12,10 @@ import { requestsOf } from './requests.ts';
 import type { Page, Principal } from '../../records/api.ts';
 import type { CallContext, RunDetail, RunsService } from '../../ports.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
-import { createEngineContext, type EngineContext, type RunsEngineDeps } from './deps.ts';
+import { createEngineContext, evaluationDocuments, type EngineContext, type RunsEngineDeps } from './deps.ts';
 import { unavailableError } from './errors.ts';
 import { previewReference, type ResolveAnswer } from './preview.ts';
-import { getResult, getRun, getRunStatistics, getRunStatisticsBatch, getRunSummary, listRuns, runHeader, runsFor, resultState, runVisible, type StoredResult } from './queries.ts';
+import { getResult, getRun, getRunStatistics, getRunStatisticsBatch, getRunSummary, listRuns, runHeader, runView, runsFor, resultState, runVisible, type StoredResult } from './queries.ts';
 import { runById, submissionByDigest, successorsOf } from './store.ts';
 import { latestSubmittedResult } from './predecessor-defaults.ts';
 import { resultReadableBy, runReadableBy } from './grounds.ts';
@@ -46,10 +45,8 @@ function clipped(text: string): string {
  * The engine context of one call: what it logs also goes to the call's admin note, as `<what>: <detail>`, so that a reason
  * reaches the call it belongs to even when two calls share a trace id. A note that cannot be kept never changes an answer.
  */
-export const ENGINE_CALL_DOCUMENT_MS = 30 * 60_000;
-
 function forCall(ctx: EngineContext, call: CallContext|undefined): EngineContext {
-  const scoped={...ctx,documents:createDocumentCache(32, undefined, ENGINE_CALL_DOCUMENT_MS)};
+  const scoped={...ctx,documents:evaluationDocuments()};
   const note = call?.adminNote;
   if (typeof note !== 'function') return scoped;
   return {
@@ -161,23 +158,25 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     getRun(user, run, options): Promise<RunDetail | null> {
       return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>getRun(current, user, run, options)));
     },
-    exportRun(user, run) {
+    exportRun(user, run, options) {
       return withRequestPermissions(ctx.deps.records.artifacts, user, () => withQueryReads(ctx, async current => {
-        const detail = await getRun(current, user, run);
-        if (!detail || !mayExport(user, detail.run)) return null;
+        const view = await runView(current, user, run);
+        if (!view || !mayExport(user, view)) return null;
         const stored = await runById(current.deps.records.store, run);
         if (stored === null) return null;
+        // The run alone, for a caller that asked for the run, its jobs, its successors or one of its sources: the accepted result and its submission are megabytes.
+        if (options?.result === false) return { run: view, run_reference: recReference(stored.digest), accepted_result_reference: null, result: null, submission: null };
         const selected = await latestSubmittedResult(current, stored);
         const readable = selected !== null && await resultReadableBy(current, stored.body, selected.body, user);
         const result = readable ? selected.body : null;
         const submission = result ? (await submissionByDigest(current.deps.records.store, run, result.submission))?.body ?? null : null;
-        return { run: detail.run, run_reference: recReference(stored.digest), accepted_result_reference: readable ? recReference(selected.digest) : null, result, submission };
+        return { run: view, run_reference: recReference(stored.digest), accepted_result_reference: readable ? recReference(selected.digest) : null, result, submission };
       }));
     },
     exportLate(user, run) {
       return withRequestPermissions(ctx.deps.records.artifacts, user, async () => {
-        const detail = await withQueryReads(ctx, current => getRun(current, user, run));
-        if (!detail || !mayExport(user, detail.run)) return null;
+        const view = await withQueryReads(ctx, current => runView(current, user, run));
+        if (!view || !mayExport(user, view)) return null;
         return withDocuments(ctx, undefined, async current => {
           const stored = await runById(current.deps.records.store, run);
           if (stored === null) return null;
@@ -198,15 +197,15 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     },
     exportJobs(user, run) {
       return withRequestPermissions(ctx.deps.records.artifacts, user, () => withQueryReads(ctx, async current => {
-        const detail = await getRun(current, user, run);
-        if (!detail || !mayExport(user, detail.run)) return null;
+        const view = await runView(current, user, run);
+        if (!view || !mayExport(user, view)) return null;
         return { run, jobs: await exportedJobs(current, run, user) };
       }));
     },
     exportSuccessors(user, run) {
       return withRequestPermissions(ctx.deps.records.artifacts, user, () => withQueryReads(ctx, async current => {
-        const detail = await getRun(current, user, run);
-        if (!detail || !mayExport(user, detail.run)) return null;
+        const view = await runView(current, user, run);
+        if (!view || !mayExport(user, view)) return null;
         const visible = (await successorsOf(current.deps.records.store, run)).map((stored) => stored.body).filter((r) => mayExport(user, r));
         return { run, successors: visible.map((r) => ({ run: r.run, pack: r.pack, started_at: r.started_at, predecessor: r.predecessor ?? null, parameters: r.parameters, sources: (r.sources ?? []).map((source) => ({ slot: source.slot ?? null, reference: source.reference })) })) };
       }));
@@ -220,6 +219,7 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     },
     getRunSummary(user,run){return withQueryReads(ctx,current=>getRunSummary(current,user,run));},
     runHeader(user,run){return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>runHeader(current,user,run)));},
+    runView(user,run){return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>runView(current,user,run)));},
     runVisible(user,run){return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>runVisible(current,user,run)));},
     // The statistics read the page's own scope: the run the page listed, and summaries of a few kilobytes. Only a result
     // with no summary yet is read whole, apart, and released before the next task (decision 153, owner 2026-11-11).

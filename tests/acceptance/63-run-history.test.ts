@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { RunHistoryExport } from '../../contracts/src/run.ts';
-import { canonicalBytes, newId, sha256Hex } from '../../hub/records/api.ts';
+import { canonicalBytes, newId, sha256Hex, storedProjectionRows } from '../../hub/records/api.ts';
+import { loadReusedRows } from '../../hub/dispatch/selective.ts';
+import type { Claim } from '../../contracts/src/claim.ts';
 import type { JobBinding } from '../../hub/dispatch/journal.ts';
 import { definition } from '../../hub/dispatch/testing/definition.ts';
 import type { TestUser } from '../../hub/server/testing-real.ts';
@@ -37,7 +39,7 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
 
   const review = async (as: McpClient, external: string) => startReview(as, { product: bed.product.names[0], version: bed.site.LINE, inputs: { subject: { external } } });
   type Verdict = 'pass' | 'fail';
-  async function job(run: { run: string; items: Array<{ id: string }> }, runner: TestUser, planRun: string, end: { effective: { at: string; verdict: Verdict } } | 'not_sent' | 'running'): Promise<string> {
+  async function job(run: { run: string; items: Array<{ id: string }> }, runner: TestUser, planRun: string, end: { effective: { at: string; verdict: Verdict } } | 'not_sent' | 'running', shared = false): Promise<string> {
     const journal = bed.hub.hub.dispatch!.journal, id = sha256Hex(newId('job')), workbook = sha256Hex(`synthetic workbook of ${run.run}`);
     const items = run.items.map((item) => item.id);
     const binding = {
@@ -47,10 +49,25 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
     await journal.append(binding, 'reservation', 'validate', 'completed', { binding });
     if (end === 'running') return id;
     if (end === 'not_sent') { await journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', submit_invoked: false, public_reason: '合成：没有发出' }); return id; }
-    const rows = items.map((item) => ({ item, verdict: end.effective.verdict, accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, missing_facts: [] }));
-    const projection = await bed.hub.records.artifacts.ingest({ bytes: canonicalBytes({ job: id, sha256: workbook, rows }), mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [runner.principal.id], admins: true, packs: [], shareable: false } });
+    const judgments: Claim[] = shared ? items.map(item => ({
+      item, statement: { text: '合成判断', verdict: 'pass' }, qualifier: { epistemic: 'model_judgment', provenance: 'declared', marks: [] },
+      grounds: [], warrant: { producer: 'model', id: 'synthetic' }, validity: { status: 'valid', bound: [workbook], premises: [] },
+    })) : [];
+    const premises = shared ? { judgment_premises: judgments } : {};
+    const rows = items.map((item) => ({ item, verdict: end.effective.verdict, accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded', ...(shared ? ['conditional_on_judgment'] : [])] }, missing_facts: [], ...premises }));
+    const bytes = canonicalBytes({ job: id, sha256: workbook, rows: storedProjectionRows(rows, judgments), ...premises });
+    const projection = await bed.hub.records.artifacts.ingest({ bytes, mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [runner.principal.id], admins: true, packs: [], shareable: false } });
     await journal.append(binding, 'result', 'read_back', 'completed', { reference: `src:${projection.body.sha256}` });
     await journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective', ended_at: end.effective.at });
+    if (shared) {
+      const url = `${bed.hub.url}/run-export/${run.run}/sources/${projection.body.sha256}`;
+      const source = await fetch(url, { headers: { authorization: `Bearer ${runner.token}` } });
+      assert.equal(source.status, 200);
+      assert.ok(Buffer.from(await source.arrayBuffer()).equals(bytes));
+      assert.equal((await fetch(url, { headers: { authorization: `Bearer ${other.token}` } })).status, 404);
+      const reused = await loadReusedRows(bed.hub.records, items.map(item => ({ item, report: `src:${projection.body.sha256}`, job: id })));
+      assert.deepEqual([...reused.rows.values()], rows);
+    }
     return id;
   }
   const history = (run: string, token: string, query = '') => fetch(`${bed.hub.url}/run-export/${run}/history${query}`, { headers: { authorization: `Bearer ${token}` } });
@@ -62,7 +79,7 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
     const elsewhere = await review(client, ANOTHER), theirs = await review(otherClient, SUBJECT);
     assert.ok(first.sources.find((source) => source.role === 'subject')?.external?.startsWith(`${SUBJECT}@`), 'the subject is bound by its external identity with the revision read');
     const firstJob = await job(first, writer, plan1.run, { effective: { at: '2026-11-18T03:00:00.000Z', verdict: 'fail' } });
-    const secondJob = await job(second, writer, plan2.run, { effective: { at: '2026-11-19T03:00:00.000Z', verdict: 'pass' } });
+    const secondJob = await job(second, writer, plan2.run, { effective: { at: '2026-11-19T03:00:00.000Z', verdict: 'pass' } }, true);
     await job(unsent, writer, plan2.run, 'not_sent');
     await job(running, writer, plan2.run, 'running');
     await job(elsewhere, writer, elsewhere.run, { effective: { at: '2026-11-19T04:00:00.000Z', verdict: 'pass' } });

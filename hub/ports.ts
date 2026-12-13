@@ -418,6 +418,8 @@ export interface RunsService {
   getRunSummary?(user:Principal,run:string):Promise<RunSummary|null>;
   /** The fields run visibility and `canSeeRun` decide on, null exactly when `getRun` answers null; reads no submission, result or request. */
   runHeader?(user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'|'private_member_run'>|null>;
+  /** The `run` of `getRun`'s detail, null exactly when `getRun` answers null, without reading what was handed in to the run. */
+  runView?(user:Principal,run:string):Promise<RunDetail['run']|null>;
   /** Whether `getRun` would answer for this run, by the same visibility rule and without reading its submissions or results. */
   runVisible?(user:Principal,run:string):Promise<boolean>;
   getRunStatistics?(user:Principal,run:string):Promise<RunStatistics|null>;
@@ -426,7 +428,8 @@ export interface RunsService {
   /** Recheck an individual immutable result against current run and ground permissions. */
   resultState?(user:Principal,result:ValidationResult):Promise<{readable:boolean;grounds_withdrawn:string[];grounds_withdrawn_hidden_count?:number}>;
   requestReadable?(user:Principal,request:import('./requests/api.ts').RequestBody):Promise<boolean>;
-  exportRun?(user: Principal, run: string): Promise<{ run: RunDetail['run']; run_reference: string; accepted_result_reference: string | null; result: ValidationResult | null; submission: unknown | null } | null>;
+  /** `result: false` answers the run alone: the accepted result and its submission are not read and come back null. */
+  exportRun?(user: Principal, run: string, options?: { result?: boolean }): Promise<{ run: RunDetail['run']; run_reference: string; accepted_result_reference: string | null; result: ValidationResult | null; submission: unknown | null } | null>;
   exportJobs?(user: Principal, run: string): Promise<{ run: string; jobs: ExportedJob[] } | null>;
   exportSuccessors?(user: Principal, run: string): Promise<{ run: string; successors: ExportedSuccessor[] } | null>;
   exportInputs?(user: Principal, run: string): Promise<RunInputsNow | null>;
@@ -594,6 +597,8 @@ export interface KnowledgePort {
   rootInfo(root: string): Promise<RootInfo<KnownBuild | null>[]>;
   /** The closed catalog declared by the product pack, built from the entries of the root; null when the root has none of that id. */
   catalog(root: string, catalogId: string, selection?: {base:string;lines:string[]}): Promise<CatalogView | null>;
+  /** Several reads of the tree as one reading: a node, an entry or a composition one of them read is not read again by the others. */
+  reading?<T>(operation: () => Promise<T>): Promise<T>;
   /**
    * Reads nodes and entries for reference resolution; permission is enforced inside. `lock.composition` binds the reader to the
    * composition a run locked (RootInfo.composition): grounds and premises come from it alone.

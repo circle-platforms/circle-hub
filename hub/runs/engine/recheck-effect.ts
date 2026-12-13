@@ -2,7 +2,7 @@ import {effectiveSubmission,submissionOrigin} from './independence.ts';
 // Reuse the evaluator's exact same subject construction; stop before classification and persistence.
 import {Submission} from '../../../contracts/src/submission.ts';
 import type {EffectCheckReplay} from '../../ports.ts';
-import {createEngineContext,type RunsEngineDeps} from './deps.ts';
+import {createEngineContext,evaluationDocuments,type EngineContext,type RunsEngineDeps} from './deps.ts';
 import {actionOfResult,runById,submissionByDigest,resultFor} from './store.ts';
 import {buildScope,createResolver,resolveSubmission} from './exact.ts';
 import {evaluate,productionEvaluationInput} from './evaluate.ts';
@@ -10,7 +10,15 @@ import {authorOriginOf} from './lineage.ts';
 import {isProduction} from './start.ts';
 import {lateFromLocks} from './late-inputs.ts';
 export async function recheckEffectChecks(deps:RunsEngineDeps,input:Parameters<EffectCheckReplay>[0]):ReturnType<EffectCheckReplay> {
- const ctx=createEngineContext(deps),store=deps.records.store;
+ // The recheck evaluates the whole submission again, as the call that handed it in did: its documents get the time of an
+ // evaluation, not that of one read. With the time of one read a recheck that outlasted it lost its sources, and no job was
+ // dispatched for a submission the Hub had accepted.
+ const base=createEngineContext(deps);base.documents.dispose?.();
+ const ctx:EngineContext={...base,documents:evaluationDocuments()};
+ try{return await recheck(ctx,deps,input);}finally{ctx.documents.dispose?.();}
+}
+async function recheck(ctx:EngineContext,deps:RunsEngineDeps,input:Parameters<EffectCheckReplay>[0]):ReturnType<EffectCheckReplay> {
+ const store=deps.records.store;
  const saved=await runById(store,input.run);if(!saved)throw new Error('冻结运行不可回读；请管理员恢复运行记录后重核');
  if(ctx.parsers.forRun)ctx.parsers=await ctx.parsers.forRun(saved.body.run);
  const run=saved.body,workflow=await deps.workflows.byDigest(run.pack_digest,run.pack_space);

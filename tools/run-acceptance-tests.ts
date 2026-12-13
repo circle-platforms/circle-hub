@@ -97,6 +97,8 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/71-seeded-line-directory-moves.test.ts': 28,
   // Not measured on the runner yet: 6 s on macOS, taken at about twice that.
   'tests/acceptance/72-run-inputs-now.test.ts': 12,
+  // Not measured on the runner yet: 38 s on macOS, taken at 1.8 times as the files on the same support run there.
+  'tests/acceptance/73-recheck-documents.test.ts': 70,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,
@@ -116,6 +118,7 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-11-12-environment.test.ts': 0,
   'tests/story/step-11-onboard.test.ts': 103,
   'tests/story/step-12-compile.test.ts': 0,
+  'tests/story/step-12-many-cases.test.ts': 0,
   'tests/story/step-13-again.test.ts': 29,
   'tests/story/step-13-recompile.test.ts': 0,
   'tests/story/step-14-handover.test.ts': 13,
