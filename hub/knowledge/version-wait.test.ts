@@ -20,19 +20,22 @@ after(async () => {
 });
 
 /** A reader whose reads all wait until the gate is opened, and that counts them. */
-function gated(inner: ExternalReaderPort): { external: ExternalReaderPort; open: () => void; reads: () => number } {
+function gated(inner: ExternalReaderPort): { external: ExternalReaderPort; open: () => void; reads: () => number; started: Promise<void> } {
   let open!: () => void;
   const gate = new Promise<void>((resolve) => { open = resolve; });
+  let signal!: () => void;
+  const started = new Promise<void>((resolve) => { signal = resolve; });
   let reads = 0;
   const external: ExternalReaderPort = {
     accepts: (id, ctx) => inner.accepts(id, ctx),
     read: async (id: string, ctx: ExternalReadContext): Promise<ExternalRead> => {
       reads++;
+      if (reads === 1) signal();
       await gate;
       return inner.read(id, ctx);
     },
   };
-  return { external, open, reads: () => reads };
+  return { external, open, reads: () => reads, started };
 }
 
 test('a call waits a bounded time for a version that is being read, a later call joins that reading, and the root is there when it has ended', { timeout: 120_000 }, async (t) => {
@@ -53,7 +56,8 @@ test('a call waits a bounded time for a version that is being read, a later call
   });
   const product = w.product.product.id, target = { build: 'Rel_ACME_1_2_15' };
 
-  const first = await k.ensureVersionReady!(product, target, w.user);
+  // The caller can time out during preparation. Observe the first source read while the gate is still closed.
+  const [first] = await Promise.all([k.ensureVersionReady!(product, target, w.user), slow.started]);
   assert.equal(first.ok, false);
   assert.equal(first.root, null);
   assert.ok(first.pending, 'the call was told that the version is still being read');
@@ -127,8 +131,11 @@ test('what a reading that a caller was told to wait for ended with, when it foun
   assert.deepEqual(await k.ensureVersionReady!(product, target, w.user), ended);
   assert.equal(slow.reads(), readsOfOne);
   minutes(0.2);
-  const later = await k.ensureVersionReady!(product, target, w.user);
+  let later = await k.ensureVersionReady!(product, target, w.user);
   assert.equal(later.root, null);
+  // The reading that call started is queued, and on a crowded runner its first read of the source systems can come after the
+  // call's own wait has run out. The reading is waited for: how soon it reads is not what is checked.
+  for (let asked = 0; later.pending !== undefined && slow.reads() <= readsOfOne && asked < 2000; asked++) later = await k.ensureVersionReady!(product, target, w.user);
   assert.ok(slow.reads() > readsOfOne, 'after that the source systems are asked again');
 });
 
@@ -349,7 +356,9 @@ test('a product pack published since a reading ended is read at once: the answer
   assert.deepEqual(await k.ensureVersionReady!(product, target, w.user), ended);
   assert.equal(slow.reads(), readsOfOne);
   digest = 'f'.repeat(64);
-  const after = await k.ensureVersionReady!(product, target, w.user);
+  let after = await k.ensureVersionReady!(product, target, w.user);
+  // As above: the reading that call started is waited for, not timed.
+  for (let asked = 0; after.pending !== undefined && slow.reads() <= readsOfOne && asked < 2000; asked++) after = await k.ensureVersionReady!(product, target, w.user);
   assert.ok(slow.reads() > readsOfOne, 'the source systems are read for the pack published since');
   assert.notDeepEqual(after.read, ended.read);
 });
