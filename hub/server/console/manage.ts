@@ -815,6 +815,10 @@ const publishAction = (ctx: PageContext, kind: PackKind = publishingKind(ctx)): 
   ...publication(ctx, kind), build: () => { throw new FormError('请上传发布内容'); },
 });
 const PACK_STEP_NAMES = ['上传', '发布校验', '发布', '完成'] as const;
+/** The steps after 发布校验: staged, 发布 is next; the same content already published, every step is done; otherwise
+ *  发布校验 is the step that failed (its errors, or a stage that could not be saved). */
+const stagedSteps = (result: { stage: unknown; published: unknown }): Html =>
+  result.stage !== null ? stepper(PACK_STEP_NAMES, 2) : result.published !== null ? stepper(PACK_STEP_NAMES, PACK_STEP_NAMES.length) : stepper(PACK_STEP_NAMES, 1, { failed: true });
 
 /** The 发布 and 放弃 forms of a stage, with the session's CSRF token. */
 export function stageForms(stage: StagedPack, csrf: string): Html {
@@ -855,7 +859,7 @@ export function stageResultPage(ctx: PageContext, result: StageResult): PageResu
   const status = run.code === 0 ? 200 : run.code === 2 ? 400 : 409;
   return {
     status,
-    body: page(actionChrome(ctx, action), html`${stepper(PACK_STEP_NAMES, stage !== null ? 2 : 1)}<div class="hub-stack">${card({ title: '发布校验', meta: code('circle-hub pack publish <文件夹> --stage --dry-run') }, checkLines(run))}${next}</div><p>${link(action.back, '返回')}</p>`),
+    body: page(actionChrome(ctx, action), html`${stagedSteps(result)}<div class="hub-stack">${card({ title: '发布校验', meta: code('circle-hub pack publish <文件夹> --stage --dry-run') }, checkLines(run))}${next}</div><p>${link(action.back, '返回')}</p>`),
   };
 }
 
@@ -904,7 +908,7 @@ export async function publishResultPage(ctx: PageContext, result: PublishStageRe
   const follow = run.code === 0 ? await publishFollowUp(ctx, result.stage ?? undefined) : html``;
   return {
     status,
-    body: page(actionChrome(ctx, action), html`${stepper(PACK_STEP_NAMES, run.code === 0 ? 4 : 2)}<div class="hub-stack">${card({ title: '发布', meta: code('circle-hub pack publish <文件夹> --stage') }, runLines(run, null))}${follow}</div><p>${run.code === 0 ? html`${link(packHome(result.stage?.kind??publishingKind(ctx)).path,`查看${uiLabelOf('pack_kind',result.stage?.kind??publishingKind(ctx))}`)} · ` : ''}${link(action.back, '返回')}</p>`),
+    body: page(actionChrome(ctx, action), html`${run.code === 0 ? stepper(PACK_STEP_NAMES, PACK_STEP_NAMES.length) : stepper(PACK_STEP_NAMES, 2, { failed: true })}<div class="hub-stack">${card({ title: '发布', meta: code('circle-hub pack publish <文件夹> --stage') }, runLines(run, null))}${follow}</div><p>${run.code === 0 ? html`${link(packHome(result.stage?.kind??publishingKind(ctx)).path,`查看${uiLabelOf('pack_kind',result.stage?.kind??publishingKind(ctx))}`)} · ` : ''}${link(action.back, '返回')}</p>`),
   };
 }
 
