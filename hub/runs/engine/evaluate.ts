@@ -21,7 +21,7 @@ import type { LoadedWorkflow } from '../../ports.ts';
 import { publishCheckMarks } from '../packs/marks.ts';
 import { sha256Hex, type Principal } from '../../records/api.ts';
 import { MAX_REFERENCE_LENGTH, parseReference, resolveReference, type ResolveContext, type Unresolved } from '../../refs/api.ts';
-import { SandboxError, callPackFunction, callPackFunctionBatch, DEFAULT_LIMITS, runCheck, type CatalogView, type CheckOutcome, type SourceView, type FragmentReadFailure, type UnreadSource, type SandboxOptions, type SandboxBatchItem, type PackFunctionTarget } from '../../rules/api.ts';
+import { SandboxError, callPackFunction, runCheck, type CatalogView, type CheckOutcome, type SourceView, type FragmentReadFailure, type UnreadSource, type SandboxOptions, type SandboxBatchItem, type PackFunctionTarget } from '../../rules/api.ts';
 import { mapLimited, receivedDigest } from './util.ts';
 import { getInterpreter } from '../../rules/api.ts';
 import { factClaim, judgmentClaim, sourceCoverage, rootDigest, statementOf, strongestRole } from './claims.ts';
@@ -31,7 +31,7 @@ import { HubReadFailure, retryRead, type ReadFailureReason } from './retry-read.
 import { narrowSubjectRead, type NarrowReadResult } from './narrow-reads.ts';
 import { putAction } from './store.ts';
 import { refreshItems, resolveLateInputs, type LateEvaluation, type LateOverlay } from './late-inputs.ts';
-import { createFunctionBatches, splitInputBatches } from './function-batches.ts';
+import { callOverInputs, createFunctionBatches } from './function-batches.ts';
 import { SubjectCopyError, createSubjectBuilder, subjectKey } from './subjects.ts';
 import { describe, fixOf } from './errors.ts';
 import { declarationGroundsRefusal } from '../../knowledge/api.ts';
@@ -294,7 +294,6 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   const retryAttempts: Array<Record<string, unknown>> = [];
   let parentObservedSuccess=false;
   let groupObjects: Record<string, unknown> | undefined;
-  let groupObjectsBytes = 0;
   const sandboxFor = (_operation: string, module?: string, item?: string, extra: Record<string, unknown> = {}): SandboxOptions => ({
     ...ctx.deps.sandbox,
     ...(groupObjects !== undefined ? { objects: groupObjects } : {}),
@@ -500,7 +499,6 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     }
     if (Object.keys(resolvedObjects).length > 0) {
       groupObjects = resolvedObjects;
-      groupObjectsBytes = Buffer.byteLength(JSON.stringify(resolvedObjects));
     }
   }
 
@@ -558,7 +556,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
 
   // The graded source view of one evaluation: the texts the boundary already resolved, then — for a reference that
   // appears only inside slot data — the boundary's own parser over any source bound to this run. One parse per
-  // reference per evaluation (quotedReferences warms them before the checks run, once); the declared reads' size cap
+  // reference per evaluation (warmQuoted warms them before the checks run, once); the declared reads' size cap
   // applies to a whole-source fallback, like readBoundSources.
   let fragmentScope: ReturnType<typeof buildScope> | undefined;
   type GradedFragment = {text?: string; why: FragmentRead; unread?: FragmentReadFailure; rule?: string};
@@ -611,9 +609,8 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     }
     return pending;
   };
-  const quotedReferences = new Set<string>();
   /** Every reference-like string in the slot records (an interpreter's table may point at any of them). */
-  const collectQuotedReferences = (value: unknown): void => {
+  const collectQuotedReferences = (value: unknown, own: Set<string>): void => {
     if (typeof value === 'string' && value.length <= MAX_REFERENCE_LENGTH && /^(?:src|tree|entry|rec):/.test(value)) {
       // A production run's subject is the Hub's own projection and can quote more references than one evaluation may read (the
       // rows of a large command diff). Those past the budget are not warmed: a check that needs their text sees them as
@@ -621,11 +618,11 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       // read. A model submission keeps failing closed: unread quotations are never taken as passed.
       try { readBudget.reserve(value); }
       catch (error) { if (submission === null && error instanceof HubReadFailure) return; throw error; }
-      quotedReferences.add(value);
+      own.add(value);
     } else if (Array.isArray(value)) {
-      for (const item of value) collectQuotedReferences(item);
+      for (const item of value) collectQuotedReferences(item, own);
     } else if (typeof value === 'object' && value !== null) {
-      for (const item of Object.values(value)) collectQuotedReferences(item);
+      for (const item of Object.values(value)) collectQuotedReferences(item, own);
     }
   };
   const warmed = new Map<string, string>();
@@ -640,10 +637,15 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     // unknown, never a refutation.
     why: (reference) => (texts.has(reference) || warmed.has(reference) ? 'bound' : warmedWhy.get(reference) ?? 'unavailable'),
   });
-  /** Warm every quoted reference of an item's slot record before its checks run (once per reference per evaluation). */
-  const warmQuoted = async (value: unknown, capBytes: number, texts: ReadonlyMap<string, string>): Promise<void> => {
-    collectQuotedReferences(value);
-    await mapLimited([...quotedReferences],4,async (reference) => {
+  /**
+   * Warm every quoted reference of an item's slot record before its checks run (once per reference per evaluation), and say which
+   * references this record quotes: a pack function is given the texts its own subject quotes, not what other items quoted before
+   * it, so what it is given, and what it answers, does not depend on which items came first or on which others are there.
+   */
+  const warmQuoted = async (value: unknown, capBytes: number, texts: ReadonlyMap<string, string>): Promise<ReadonlySet<string>> => {
+    const own = new Set<string>();
+    collectQuotedReferences(value, own);
+    await mapLimited([...own],4,async (reference) => {
       if (texts.has(reference) || warmed.has(reference) || warmedWhy.has(reference)) return;
       const graded = await gradeFragment(reference, capBytes);
       if (graded.text !== undefined) warmed.set(reference, graded.text);
@@ -653,6 +655,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         if(graded.rule) warmedRule.set(reference, graded.rule);
       }
     });
+    return own;
   };
 
   const callCheck = async (check: CheckEntry, subject: unknown, texts: ReadonlyMap<string, string>, item?: string): Promise<CheckOutcome[]> => {
@@ -713,8 +716,8 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         data: { unread_sources: unreadSources, read_manifest: readReceipt },
       })];
     }
-    await warmQuoted(runtimeChecks.has(check.id)?[subject,table]:subject, check.reads?.max_bytes ?? MAX_CHECK_READ_BYTES, texts);
-    const record = { ...Object.fromEntries(texts), ...boundSources, ...Object.fromEntries(warmed) };
+    const quoted = await warmQuoted(runtimeChecks.has(check.id)?[subject,table]:subject, check.reads?.max_bytes ?? MAX_CHECK_READ_BYTES, texts);
+    const record = { ...Object.fromEntries(texts), ...boundSources, ...Object.fromEntries([...quoted].flatMap(reference => { const text = warmed.get(reference); return text === undefined ? [] : [[reference, text]]; })) };
     const reqs = requirementsOf.get(check.id) ?? [];
     const deterministicFact = check.reads?.narrow === undefined && !runtimeChecks.has(check.id) && check.id !== ADMISSION_CHECK
       && reqs.length > 0 && reqs.every(t => t.accepted_producer === 'fact');
@@ -783,7 +786,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   };
   const prepared = new Map<string, SandboxBatchItem>();
   let subjectCancelled = false; let subjectCancellation: unknown;
-  const functionBatches = createFunctionBatches((check, target, count) => sandboxFor('check_batch', target.module, undefined, { check, items: count, export: target.export ?? 'default' }), error => { subjectCancelled = true; subjectCancellation = error; });
+  const functionBatches = createFunctionBatches((check, target, count) => sandboxFor('check_batch', target.module, undefined, { check, items: count, export: target.export ?? 'default' }), error => { subjectCancelled = true; subjectCancellation = error; }, workflow.pack.digest);
   const subjectBuilder = () => createSubjectBuilder(async (target, subjectInput) => {
     if (subjectCancelled) throw subjectCancellation;
     const key = subjectKey(target, JSON.stringify(subjectInput));
@@ -853,18 +856,23 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   const perItem = used.filter((c) => c.applies === 'item');
   const eligible = (check: CheckEntry, id: string): boolean => !deniedArtifact(check,id) && !(artifactCheck(check) && missingItemArtifact(id))
     && !(judgmentOnly(check) && (handlingOf(id) !== 'handled' || exclude.has(id) || submission === null));
-  const builderInput = async (it: ItemProjection, check: CheckEntry) => {
+  const rawInput = (it: ItemProjection) => {
     const slots = exclude.has(it.id) ? null : checkedSlotsOf(it.id); const ev = evidenceOf(it.id);
-    const raw={applies:'item',item:subjectItem(it),slots,evidence:slots===null?[]:ev.evidence,context};
+    return {applies:'item',item:subjectItem(it),slots,evidence:slots===null?[]:ev.evidence,context};
+  };
+  /** The catalog view one item's selection names; `selected` gives what the selection function answered for it, or throws what stopped it. */
+  const selectedView = (check: CheckEntry, key: string, selected: () => Promise<unknown>): Promise<CatalogView|null> => (async()=>{
+    const selection=await selected();
+    if(!isObject(selection)||typeof selection.base!=='string'||!Array.isArray(selection.lines)||selection.lines.length>128||selection.lines.some(line=>typeof line!=='string'||Buffer.byteLength(line)>8192))throw new RangeError('目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核');
+    return run.root?ctx.deps.knowledge.catalog(run.root,check.catalog!,selection as {base:string;lines:string[]}):null;
+  })().catch(error=>{onError(error,'catalog selection');selectionMissing.set(key,error instanceof RangeError?error.message:error instanceof SandboxError&&error.code==='SANDBOX_UNAVAILABLE'?'缺所选命令目录：Hub 的沙箱这次没能运行目录选择函数（不是目录、计划或包的错），已在服务内重试过；原样重交再核':'缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替');return null;});
+  const builderInput = async (it: ItemProjection, check: CheckEntry) => {
+    const raw=rawInput(it);
     let view=check.catalog?views.get(check.catalog):null;
     if(check.catalog_select&&check.catalog){
       const key=selectionKey(check,it.id);
       let pending=selectedViews.get(key);
-      if(!pending){pending=(async()=>{
-        const selection=(await callPackFunction({packDir:workflow.pack.directory,...check.catalog_select!},raw,ctx.deps.sandboxLimits,sandboxFor('catalog_select',check.catalog_select!.module,it.id))).output;
-        if(!isObject(selection)||typeof selection.base!=='string'||!Array.isArray(selection.lines)||selection.lines.length>128||selection.lines.some(line=>typeof line!=='string'||Buffer.byteLength(line)>8192))throw new RangeError('目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核');
-        return run.root?ctx.deps.knowledge.catalog(run.root,check.catalog!,selection as {base:string;lines:string[]}):null;
-      })().catch(error=>{onError(error,'catalog selection');selectionMissing.set(key,error instanceof RangeError?error.message:error instanceof SandboxError&&error.code==='SANDBOX_UNAVAILABLE'?'缺所选命令目录：Hub 的沙箱这次没能运行目录选择函数（不是目录、计划或包的错），已在服务内重试过；原样重交再核':'缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替');return null;});selectedViews.set(key,pending);}
+      if(!pending){pending=selectedView(check,key,async()=>(await callPackFunction({packDir:workflow.pack.directory,...check.catalog_select!},raw,ctx.deps.sandboxLimits,sandboxFor('catalog_select',check.catalog_select!.module,it.id))).output);selectedViews.set(key,pending);}
       view=await pending;
     }
     return {...raw,...(check.catalog?{catalog:view?.entries()??[],catalog_complete:view?.complete??false,...(selectionMissing.has(selectionKey(check,it.id))?{catalog_missing:selectionMissing.get(selectionKey(check,it.id))}:{})}:{})};
@@ -910,6 +918,27 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const admission=admittedChecks.get(check.id);
     return admission ? `运行内检查@${admission.table_sha256}` : ruleOf(workflow,check);
   };
+  // The catalog selections of all the items of a check are made together, a few children for all of them, before the inputs that
+  // wait for them are built: made where each input is built, they were one child for every item, one after another.
+  for (const check of perItem) {
+    if (!check.catalog_select || !check.catalog) continue;
+    const todo = items.filter(it => eligible(check, it.id) && !selectedViews.has(selectionKey(check, it.id)));
+    if (todo.length < 2) continue;
+    const target = { packDir: workflow.pack.directory, ...check.catalog_select };
+    const answered = await callOverInputs({ target, inputs: todo.map(rawInput), limits: ctx.deps.sandboxLimits ?? {},
+      shared: count => sandboxFor('catalog_select_batch', target.module, undefined, { items: count, export: target.export ?? 'default' }),
+      alone: index => sandboxFor('catalog_select', target.module, todo[index].id), pack: workflow.pack.digest,
+      onShareFailure: (error, count) => onError(error, `${target.module} catalog selection of ${count} items; running it in smaller shares`) })
+      .catch((error: unknown) => todo.map(() => ({ ok: false as const, error })));
+    // One reading for all of them: the commands of one compile share most of the tree's nodes, and each selection read them again.
+    const views = (): Promise<unknown> => mapLimited(todo.map((it, index) => ({ it, one: answered[index] })), 4, async ({ it, one }) => {
+      const key = selectionKey(check, it.id);
+      const pending = selectedView(check, key, async () => { if (one.ok) return one.result.output; throw one.error; });
+      selectedViews.set(key, pending);
+      await pending;
+    });
+    await (ctx.deps.knowledge.reading ? ctx.deps.knowledge.reading(views) : views());
+  }
   const builders = new Map<string, { target: PackFunctionTarget; entries: Map<string, unknown> }>();
   for (const check of perItem) {
     const ids = items.filter(it => eligible(check, it.id)).map(it => it.id);
@@ -922,25 +951,18 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       const value = await builderInput(it, check); group.entries.set(subjectKey(target, JSON.stringify(value)), value);
     }
   }
-  builderGroups: for (const group of builders.values()) {
+  for (const group of builders.values()) {
     if (group.entries.size < 2) continue;
     const entries = [...group.entries];
-    const batches = [...splitInputBatches(entries, Math.max(1, (ctx.deps.sandboxLimits?.inputBytes ?? DEFAULT_LIMITS.inputBytes) - groupObjectsBytes))];
-    while (batches.length) {
-      const batch = batches.shift()!;
-      try {
-        const result = await callPackFunctionBatch(group.target, batch.map(([, value]) => value), ctx.deps.sandboxLimits,
-          sandboxFor('subject_batch', group.target.module, undefined, { items: batch.length, export: group.target.export ?? 'default' }));
-        for (const [index, value] of result.entries()) prepared.set(batch[index][0], value);
-      } catch (error) {
-        if (error instanceof SandboxError && error.code === 'SANDBOX_UNAVAILABLE' && error.detail.reason === 'stopping') {
-          functionBatches.cancel(error); break builderGroups;
-        } else if (error instanceof SandboxError && error.code === 'SANDBOX_OUTPUT_TOO_LARGE' && error.detail.scope === 'batch' && batch.length > 1) {
-          const half = Math.ceil(batch.length / 2);
-          batches.unshift(batch.slice(0, half), batch.slice(half));
-        } else onError(error, `${group.target.module} subject batch; using individual calls`);
-      }
-    }
+    const itemOf = (value: unknown): string | undefined => isObject(value) && isObject(value.item) && typeof value.item.id === 'string' ? value.item.id : undefined;
+    try {
+      const answered = await callOverInputs({ target: group.target, inputs: entries.map(([, value]) => value), limits: ctx.deps.sandboxLimits ?? {},
+        shared: count => sandboxFor('subject_batch', group.target.module, undefined, { items: count, export: group.target.export ?? 'default' }),
+        alone: index => sandboxFor('subject', group.target.module, itemOf(entries[index][1])), pack: workflow.pack.digest, stopped: () => subjectCancelled,
+        onShareFailure: (error, count) => onError(error, `${group.target.module} subject share of ${count}; running it in smaller shares`) });
+      // A subject that could not be built in the sandbox is kept as that failure; one the call itself refused is asked again where it is used.
+      for (const [index, value] of answered.entries()) if (value.ok) prepared.set(entries[index][0], value); else if (value.error instanceof SandboxError) prepared.set(entries[index][0], { ok: false, error: value.error });
+    } catch (error) { functionBatches.cancel(error); break; }
   }
   try {
     await Promise.all(items.map(async it => {
