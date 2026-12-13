@@ -62,7 +62,7 @@ test('space panels show all four readable scopes and only verified own knowledge
  assert.equal((own.body.match(/href="#grant-knowledge"/g)??[]).length,1);
  const checked=await browser.post('/console/knowledge/do/grant',{csrf:csrf(own.body),path:verified.path,audience:'administrators',member:reader.user.name,preview_grant:'1'});
  assert.equal(checked.status,303);const checkedPage=await browser.get(String(checked.headers.location));
- assert.match(checkedPage.body,/<option value="administrators" selected>/);assert.equal((await hub.hub.knowledge.spaces!.grants(owner.principal)).length,0,'preview grants nothing');
+ assert.match(checkedPage.body,/<input type="radio" name="audience" value="administrators" checked>/);assert.equal((await hub.hub.knowledge.spaces!.grants(owner.principal)).length,0,'preview grants nothing');
  const shared=await browser.get(knowledge('shared'));assert.match(shared.body,/来自 合成控制台接收人/);assert.match(shared.body,/合成接收范围观察/);
  const outsider=await adminBrowser.get(knowledge('shared'));assert.doesNotMatch(outsider.body,/合成接收范围观察/);
  const metadata=await adminBrowser.get('/console/team/'+owner.user.id);assert.equal(metadata.status,200,metadata.body);assert.match(metadata.body,/私人空间容量/);assert.doesNotMatch(metadata.body,/合成认证观察|合成待验证笔记|本文件夹条目/);

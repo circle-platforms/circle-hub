@@ -29,8 +29,6 @@ const SHELL_CSS = `
 [data-area-content] :is(.ch-section, .hub-stack) { margin: 0; }
 [data-area-content] > :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-6); }
 [data-knowledge-selection] { min-width: 0; }
-[data-grant-controls] { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
-[data-grant-controls]:has(option[value="administrators"]:checked) [data-member-input] { display: none; }
 .ch-inspector [data-area-content] :is(.ch-section, .hub-stack) + :is(.ch-section, .hub-stack) { margin-top: var(--space-5); }
 .ch-app-pane > *, .ch-inspector > *, [data-page-content] > * { min-width: 0; max-width: 100%; }
 .ch-inspector > :is(.ch-section, .hub-stack) { margin: 0; }
