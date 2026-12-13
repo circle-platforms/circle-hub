@@ -3,6 +3,7 @@ import type { RunRequestView } from '../../ports.ts';
 import { href, html, table, type Html } from './html.ts';
 import type { PageContext } from './context.ts';
 import { box, chip, count, when } from './ui.ts';
+import { BASE } from 'circle-design/base';
 
 /** The most kinds of request a page draws: a pack can ask something different of each of thousands of items, and a table of 30,000 rows was 13.8 MB of page. */
 const SHOWN_GROUPS = 100;
@@ -65,11 +66,11 @@ export async function awaitingRequests(ctx: PageContext, requests: readonly RunR
   const groups = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
   if (groups.length === 0) return html``;
   const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
-  const cut = groups.length > SHOWN_GROUPS ? html`<p class="ch-meta" data-cut>显示 ${SHOWN_GROUPS} / 共 ${count(groups.length)} 类</p>` : '';
+  const cut = groups.length > SHOWN_GROUPS ? html`<p class="${BASE.meta}" data-cut>显示 ${SHOWN_GROUPS} / 共 ${count(groups.length)} 类</p>` : '';
   const rows = await Promise.all(groups.slice(0, SHOWN_GROUPS).map(async (group, index) => {
     const names = await Promise.all(group.audiences.slice(0, NAMED_RECIPIENTS).map((id) => ctx.userName(id)));
     return [
-      html`<b${showTask ? html` id="request-kind-${index}"` : ''}>${group.missing}</b><p class="ch-meta">${group.next_action}</p>`,
+      html`<b${showTask ? html` id="request-kind-${index}"` : ''}>${group.missing}</b><p class="${BASE.meta}">${group.next_action}</p>`,
       uiLabelOf('request_kind', group.kind),
       html`${count(group.rows.length)} 条`,
       ...(showTask ? [tasksCell(group, index)] : []),

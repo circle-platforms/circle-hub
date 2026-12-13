@@ -4,7 +4,7 @@ import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts'
 import { html, href, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
 import { badge as designBadge } from 'circle-design/components/badge';
 import { accordion } from 'circle-design/components/accordion';
-import { linkButton } from 'circle-design/components/button';
+import { linkButton, btnClass } from 'circle-design/components/button';
 import { fragmentDialog, dialogLink } from 'circle-design/components/dialog';
 import { confirmDialog } from 'circle-design/components/confirm-dialog';
 import { radioGroupClass } from 'circle-design/components/radio';
@@ -119,7 +119,7 @@ export function field(label: string, control: Html, hint?: string, error?: Html)
   return fromDesign(designField({ title: hint, label: name, control: asChild(control), error: asChild(error), boxed: control instanceof SelectBox }));
 }
 
-export function commandLink(dialog:CommandDialog,label:unknown='查看命令…',cls='ch-btn ch-btn--secondary'):Html{
+export function commandLink(dialog:CommandDialog,label:unknown='查看命令…',cls=btnClass({ variant: 'secondary' })):Html{
   return fromDesign(dialogLink({ target: dialog.id, className: cls, children: asChild(label) }));
 }
 export function commandModal(dialog:CommandDialog):Html{

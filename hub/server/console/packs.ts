@@ -25,6 +25,9 @@ import { confirmation, dialog } from './presentation.ts';
 import { field } from './presentation.ts';
 import { notice, selectControl, postForm, segments, submitButton } from './components.ts';
 import { connectionsPath, knowledgePath, knowledgeProductsPath, operationsPackPath } from './routes.ts';
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
 
 export function stateOf(pack: PackListing): { text: string; tone: Tone | 'plain' } {
   if (pack.withdrawn) return { text: uiLabelOf('pack_status', 'retired'), tone: 'unchecked' };
@@ -210,7 +213,7 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
       const teamsApi = (ctx.deps.records as { teams?: { list(by: typeof ctx.principal): Promise<Array<{ id: string; name: string; deleted_at: string | null }>> } }).teams;
       const teams = teamsApi === undefined ? [] : (await teamsApi.list(ctx.principal)).filter((row) => row.id !== 'team' && row.deleted_at === null);
       accessForms.push(card({ title: '分配给团队' }, teams.length === 0
-        ? html`<p class="ch-meta">尚无团队。</p>`
+        ? html`<p class="${BASE.meta}">尚无团队。</p>`
         : postForm({
           action: '/console/admin/do/pack-assign-team',
           csrf,
@@ -224,18 +227,18 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
       // action while this version is not the installed one; uninstalling asks first and says what it changes.
       const install = installed.state === 'installed' ? '' : postForm({ action: '/console/admin/do/pack-install', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}@${pack.version}">`, submit: installed.state === 'other' ? '安装这个版本' : '安装', primary: true });
       const uninstallId = 'skill-uninstall';
-      const uninstall = installed.state === 'none' ? '' : html`<a class="ch-btn ch-btn--danger" href="#${uninstallId}">卸载…</a>`;
-      accessForms.push(html`<div class="ch-actions" data-skill-install>${install}${uninstall}</div>`);
+      const uninstall = installed.state === 'none' ? '' : html`<a class="${btnClass({ variant: 'danger' })}" href="#${uninstallId}">卸载…</a>`;
+      accessForms.push(html`<div class="${BASE.actions}" data-skill-install>${install}${uninstall}</div>`);
       if (installed.state !== 'none') confirmations.push(confirmation(uninstallId, `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true }), { tone: 'danger' }));
     }
     if (pack.kind === 'product' && !pack.withdrawn) {
       accessForms.push(card({ title: pack.active ? '停用产品知识来源' : '启用产品知识来源' },
         registeredActionForm(pack.active ? 'pack-deactivate' : 'pack-activate', csrf, pack.active ? '停用' : '启用', { values: { pack: pack.id }, primary: !pack.active })));
     }
-    const d = commands.packMaintainer(pack.id); dialogs.push(d); accessForms.push(html`<p class="ch-meta"><a href="#${d.id}">调整维护人…</a></p>`);
+    const d = commands.packMaintainer(pack.id); dialogs.push(d); accessForms.push(html`<p class="${BASE.meta}"><a href="#${d.id}">调整维护人…</a></p>`);
   }
-  const head = html`<section class="hub-stack" data-pack-head><p class="ch-meta" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
-<div class="ch-toolbar"><div class="ch-toolbar-row">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div></div>
+  const head = html`<section class="hub-stack" data-pack-head><p class="${BASE.meta}" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
+<div class="${toolbarClass()}"><div class="${TOOLBAR_PARTS.row}">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div></div>
 ${accessForms.length === 0 ? '' : html`<div class="hub-column" data-pack-admin>${accessForms}</div>`}
 </section>`;
   // Publishing a new version is the page's primary action except on a skill that waits to be installed: there installing is.

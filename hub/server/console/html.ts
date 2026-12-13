@@ -28,6 +28,7 @@ import { iconBtnClass } from 'circle-design/components/icon-button';
 import { liveIndicator } from 'circle-design/components/live-indicator';
 import { brand as designBrand } from 'circle-design/components/logo';
 import { segmented } from 'circle-design/components/segmented';
+import { BASE, AREA } from 'circle-design/base';
 import {
   botPath,
   connectionsPath,
@@ -209,7 +210,7 @@ export function table(headers: readonly (string|Html)[], rows: readonly unknown[
  * pattern it rewrites lives in the design library next to the table it matches.
  */
 export function nameTables<T>(part: T, name: string): T | Html {
-  if (!(part instanceof Html) || !part.text.includes('<caption class="ch-visually-hidden">表格</caption>') || !name.trim()) return part;
+  if (!(part instanceof Html) || !part.text.includes(`<caption class="${BASE.visuallyHidden}">表格</caption>`) || !name.trim()) return part;
   return new Html(designNameTables(part.text, name.trim(), '表格'), part.layout);
 }
 
@@ -228,7 +229,7 @@ export function section(title: string, body: unknown, hint?: string, count?: num
  * the job it shows when it shows one. It adds no box of its own (the library's ch-contents).
  */
 export function liveModule(id: string, events: readonly LiveEventName[], body: unknown, of: { run?: string; job?: string } = {}): Html {
-  return html`<div class="ch-contents" id="live-${id}" data-live="${events.join(' ')}"${of.run === undefined ? '' : html` data-live-run="${of.run}"`}${of.job === undefined ? '' : html` data-live-job="${of.job}"`}>${body}</div>`;
+  return html`<div class="${BASE.contents}" id="live-${id}" data-live="${events.join(' ')}"${of.run === undefined ? '' : html` data-live-run="${of.run}"`}${of.job === undefined ? '' : html` data-live-job="${of.job}"`}>${body}</div>`;
 }
 
 /** Monospace text, for digests, references and JSON. */
@@ -375,7 +376,7 @@ function htmlDocument(title: string, body: Html, script = false): Html {
   return html`<!doctype html>
 <html lang="zh-CN" data-notes="small"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>${title} · circle-hub</title><link rel="icon" type="image/svg+xml" href="/console/favicon.svg">${new Html(THEME_TAGS)}<link rel="stylesheet" href="${CONSOLE_CSS.path}" integrity="${CONSOLE_CSS.integrity}" crossorigin="anonymous"></head>
-<body class="hub ch-running-text">${body}${script ? new Html(LIVE_TAG) : ''}</body></html>`;
+<body class="hub ${BASE.runningText}">${body}${script ? new Html(LIVE_TAG) : ''}</body></html>`;
 }
 
 /** A page of the console: the side navigation and the signed-in account, then the title and the body. */
@@ -432,11 +433,11 @@ function brand(): Html {
  */
 export function themeSwitch(): Html {
   const choice = (value: string, label: string, checked = false) => ({ label, checked, attrs: { 'data-theme-choice': value } });
-  return html`${fromDesign(segmented({ label: '主题', attrs: { 'data-theme-switch': true, hidden: true }, choices: [choice('system', '跟随系统', true), choice('light', '浅色'), choice('dark', '深色')] }))}<noscript><span class="ch-meta">主题跟随系统</span></noscript>`;
+  return html`${fromDesign(segmented({ label: '主题', attrs: { 'data-theme-switch': true, hidden: true }, choices: [choice('system', '跟随系统', true), choice('light', '浅色'), choice('dark', '深色')] }))}<noscript><span class="${BASE.meta}">主题跟随系统</span></noscript>`;
 }
 
 function areaClass(active?: NavKey): string {
-  return active === 'knowledge' ? 'area-knowledge' : active === 'workflows' || active === 'skills' ? 'area-workflow' : active === 'tasks' ? 'area-task' : '';
+  return active === 'knowledge' ? AREA.knowledge : active === 'workflows' || active === 'skills' ? AREA.workflow : active === 'tasks' ? AREA.task : '';
 }
 
 /** Detail pages without a directory projection still offer scope links, without inventing counts or a selected scope. */

@@ -37,6 +37,9 @@ import { packHome, publication, publishingKind } from './pack-display.ts';
 import { buildRegisteredAction, registeredActionForm, type RegisteredActionName } from './command-form.ts';
 import { UsageError } from '../errors.ts';
 import { field } from './presentation.ts';
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { listClass } from 'circle-design/components/list-row';
 
 /** A form's fields, trimmed; absent fields are the empty string. */
 export type Form = { get(name: string): string };
@@ -590,11 +593,11 @@ export async function displayCommandLine(ctx: PageContext, argv: readonly string
 function outputStreams(run: CommandRun, scrub: boolean): Html {
   const stdout = scrub ? scrubInternalIds(run.stdout.join('\n')) : run.stdout.join('\n');
   const stderr = scrub ? scrubInternalIds(run.stderr.join('\n')) : run.stderr.join('\n');
-  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="ch-failed"><code>${stderr}</code></pre>` : ''}`;
+  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="${BASE.failed}"><code>${stderr}</code></pre>` : ''}`;
 }
 
 function runLines(run: CommandRun, once: string | null): Html {
-  return html`<p class="${run.code === 0 ? 'ok' : 'ch-failed'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
+  return html`<p class="${run.code === 0 ? 'ok' : BASE.failed}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
 ${once !== null && run.code === 0 ? html`${notice(html`${once}`)}` : ''}${outputStreams(run, true)}`;
 }
 
@@ -639,7 +642,7 @@ export function jobsSection(jobs: readonly Job[]): Html {
     when(job.started),
     link(`/console/admin/jobs/${job.id}`, `${job.title}：${job.argv.slice(2).join(' ')}`),
     job.by,
-    html`${jobState(job)}${job.finished === null ? '' : html` <span class="ch-meta">${when(job.finished)}</span>`}`,
+    html`${jobState(job)}${job.finished === null ? '' : html` <span class="${BASE.meta}">${when(job.finished)}</span>`}`,
   ]), '尚无后台任务'));
 }
 
@@ -710,7 +713,7 @@ export interface PublishStageResult {
 
 /** Renders an ordered pack list when staging or checking a multi-pack bundle. */
 export function bundleSummaryList(items: readonly StagedBundleItem[]): Html {
-  return html`<ul class="ch-list ch-list--plain">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
+  return html`<ul class="${listClass({ plain: true })}">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="${BASE.meta}">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
 }
 
 /**
@@ -824,7 +827,7 @@ const stagedSteps = (result: { stage: unknown; published: unknown }): Html =>
 export function stageForms(stage: StagedPack, csrf: string): Html {
   const options = { inline: true, kind: stage.kind };
   const id = html`<input type="hidden" name="stage" value="${stage.id}">`;
-  return html`<div class="ch-actions">${actionForm('pack-publish', csrf, id, '发布', { ...options, primary: false })}${actionForm('pack-discard', csrf, id, '放弃', options)}</div>`;
+  return html`<div class="${BASE.actions}">${actionForm('pack-publish', csrf, id, '发布', { ...options, primary: false })}${actionForm('pack-discard', csrf, id, '放弃', options)}</div>`;
 }
 
 function checkLines(run: CommandRun): Html {
@@ -875,17 +878,17 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
   if (kind === 'product') {
     return card({ title: '启用产品知识来源', hint: '启用后可在「导入公共知识」按产品来源导入。' }, html`${
       registeredActionForm('pack-activate', csrf, '启用', { values: { pack: stage.pack }, primary: true })
-    }<p class="ch-meta">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
+    }<p class="${BASE.meta}">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
   }
   if (kind === 'system') {
     return card({ title: '接入业务系统', hint: '用刚发布的业务系统接入创建连接。' },
-      html`<p><a class="ch-btn ch-btn--primary" href="/console/operations/system?system_pack=${encodeURIComponent(stage.pack)}">立即接入</a></p>`);
+      html`<p><a class="${btnClass({ variant: 'primary' })}" href="/console/operations/system?system_pack=${encodeURIComponent(stage.pack)}">立即接入</a></p>`);
   }
   if (kind === 'workflow') {
     const teamsApi = (ctx.deps.records as { teams?: { list(by: PageContext['principal']): Promise<Array<{ id: string; name: string; deleted_at: string | null }>> } }).teams;
     const teams = teamsApi === undefined ? [] : (await teamsApi.list(ctx.principal)).filter((row) => row.id !== 'team' && row.deleted_at === null);
     const teamField = teams.length === 0
-      ? html`<p class="ch-meta">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
+      ? html`<p class="${BASE.meta}">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
     return card({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通成员须通过团队或成员单独分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({

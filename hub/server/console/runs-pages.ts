@@ -15,6 +15,11 @@ import { countsLine, countsText } from '../text.ts';
 import { asChild, code, definitions, emptyAction, emptyBlock, fromDesign, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
 import { h, icon as designIcon } from 'circle-design/markup';
 import { Check, CircleDashed, Sparkles, X } from 'circle-design/icons';
+import { BASE } from 'circle-design/base';
+import { cardClass, CARD_PARTS } from 'circle-design/components/card';
+import { evidenceClass, EVIDENCE_PARTS } from 'circle-design/components/evidence';
+import { refusalsClass, REFUSALS_PARTS } from 'circle-design/components/refusal';
+import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
 import { pendingCount, phaseOf, dispositionOf, taskChip } from './status.ts';
 import { NOT_READ, TASK_RULE, owedOf, runsText, worksOf } from './work.ts';
 import { runStatistics } from '../../runs/api.ts';
@@ -34,8 +39,8 @@ const claimTerm = (label: string): string | Html => Object.hasOwn(CLAIM_TERM_NOT
  * left. where: the error's position, item and requirement too, for the result's full list. more: the line under the list.
  */
 function refusals(errors: readonly ProtocolError[], more: unknown = '', where = false): Html {
-  const fix = (text: unknown) => html`<span class="ch-refusals-fix">${text}</span>`;
-  return html`<div class="ch-refusals"><ul class="ch-refusals-list">${errors.map((e) => html`<li><code class="ch-refusals-code">${e.code}</code> ${e.message}${e.fix ? fix(`；修正：${e.fix}`) : ''}${where && e.path !== undefined ? fix(html`；位置：${code(e.path || '（整份）')}`) : ''}${where && e.item ? fix(`；条目：${e.item}`) : ''}${where && e.requirement ? fix(`；要求项：${e.requirement}`) : ''}${e.rounds_left !== undefined ? fix(`；剩余修复轮数 ${e.rounds_left}`) : ''}</li>`)}</ul>${more}</div>`;
+  const fix = (text: unknown) => html`<span class="${REFUSALS_PARTS.fix}">${text}</span>`;
+  return html`<div class="${refusalsClass()}"><ul class="${REFUSALS_PARTS.list}">${errors.map((e) => html`<li><code class="${REFUSALS_PARTS.code}">${e.code}</code> ${e.message}${e.fix ? fix(`；修正：${e.fix}`) : ''}${where && e.path !== undefined ? fix(html`；位置：${code(e.path || '（整份）')}`) : ''}${where && e.item ? fix(`；条目：${e.item}`) : ''}${where && e.requirement ? fix(`；要求项：${e.requirement}`) : ''}${e.rounds_left !== undefined ? fix(`；剩余修复轮数 ${e.rounds_left}`) : ''}</li>`)}</ul>${more}</div>`;
 }
 
 function errorsTable(errors: readonly ProtocolError[]): Html {
@@ -58,11 +63,11 @@ function evidenceBlock(claim: Claim, ruleWithdrawn: boolean): Html {
   const verdict = claim.statement.verdict, passed = verdict === VerdictSchema.enum.pass, failed = verdict === VerdictSchema.enum.fail, model = claim.warrant.producer === ProducerKindSchema.enum.model;
   const fields = technical(html`<div data-evidence>${definitions(claimFields(claim, ruleWithdrawn, INTERFACE_LABELS).map(([label,value])=>[claimTerm(label),/[a-f0-9]{32,}|(?:src|tree|rec):/.test(value)?technicalCode(value):value]))}</div>`,'查看主张');
   // The library colours a passed and a failed claim; any other verdict keeps its neutral rule.
-  return fromDesign(h('figure', { class: 'ch-evidence', 'data-verdict': passed || failed ? verdict : undefined },
-    h('figcaption', { class: 'ch-evidence-head' },
-      verdict === undefined ? null : h('span', { class: 'ch-evidence-verdict' }, designIcon((passed ? Check : failed ? X : CircleDashed).inner, { size: 13 }), uiLabelOf('verdict', verdict)),
-      h('span', { class: model ? 'ch-evidence-judge is-model' : 'ch-evidence-judge' }, model ? designIcon(Sparkles.inner, { size: 12 }) : null, uiLabelOf('producer_kind', claim.warrant.producer))),
-    claim.statement.text === '' ? null : h('p', { class: 'ch-evidence-why' }, h('b', null, '陈述'), h('span', { 'data-evidence': true }, claim.statement.text)),
+  return fromDesign(h('figure', { class: evidenceClass(), 'data-verdict': passed || failed ? verdict : undefined },
+    h('figcaption', { class: EVIDENCE_PARTS.head },
+      verdict === undefined ? null : h('span', { class: EVIDENCE_PARTS.verdict }, designIcon((passed ? Check : failed ? X : CircleDashed).inner, { size: 13 }), uiLabelOf('verdict', verdict)),
+      h('span', { class: model ? EVIDENCE_PARTS.judge + ' is-model' : EVIDENCE_PARTS.judge }, model ? designIcon(Sparkles.inner, { size: 12 }) : null, uiLabelOf('producer_kind', claim.warrant.producer))),
+    claim.statement.text === '' ? null : h('p', { class: EVIDENCE_PARTS.why }, h('b', null, '陈述'), h('span', { 'data-evidence': true }, claim.statement.text)),
     asChild(fields)));
 }
 
@@ -112,7 +117,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
   if (view === 'requests') {
     const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' }, { card: true })) : await awaitingRequests(ctx, requests, true);
-    const unread = cut ? html`<p class="ch-meta" data-list-facts>只列最近 ${TASK_WINDOW} 次运行下发的请求；更早的运行下发的请求在各自任务页的「${TASK_TAB_LABEL.requests}」标签里</p>` : '';
+    const unread = cut ? html`<p class="${BASE.meta}" data-list-facts>只列最近 ${TASK_WINDOW} 次运行下发的请求；更早的运行下发的请求在各自任务页的「${TASK_TAB_LABEL.requests}」标签里</p>` : '';
     return { status: 200, body: page(chrome, pageLayout(html`${tabs}${unread}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
   }
   const rows = await Promise.all(works.map(async (work) => {
@@ -121,17 +126,17 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
     // What lies on an earlier run is a link to the task's runs: the row itself opens the run the task speaks by.
     const there = (figure: Html | string): Html | string => owed.elsewhere ? html`<a href="${rounds}" title="在之前的运行中">${figure}</a>` : figure;
     return [
-      html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="ch-meta">${line}</p>` : ''}`,
+      html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="${BASE.meta}">${line}</p>` : ''}`,
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
-      html`${when(newest.run.started_at)}${work.rounds.length > 1 || cut ? html` <p class="ch-meta">${work.rounds.length > 1 ? html`<a href="${rounds}">${runsText(work.rounds.length, cut)}</a>` : runsText(work.rounds.length, cut)}${newest === task ? '' : `，最近一次${uiLabelOf('run_phase', 'abandoned')}`}${cut ? `，${NOT_READ}` : ''}</p>` : ''}`,
+      html`${when(newest.run.started_at)}${work.rounds.length > 1 || cut ? html` <p class="${BASE.meta}">${work.rounds.length > 1 ? html`<a href="${rounds}">${runsText(work.rounds.length, cut)}</a>` : runsText(work.rounds.length, cut)}${newest === task ? '' : `，最近一次${uiLabelOf('run_phase', 'abandoned')}`}${cut ? `，${NOT_READ}` : ''}</p>` : ''}`,
       work.items === 0 ? '' : `${count(work.delivered)} / ${count(work.items)}`,
-      html`${taskChip(task.statistics)}${owed.pending > 0 ? html` ${there(chip(`${count(owed.pending)} 项未决`, 'unknown'))}` : ''}${owed.requests > 0 ? html` <p class="ch-meta">${there(`${requestsText(owed.requests, owed.rows)}请求${uiLabelOf('request_status', 'waiting')}`)}</p>` : ''}`,
+      html`${taskChip(task.statistics)}${owed.pending > 0 ? html` ${there(chip(`${count(owed.pending)} 项未决`, 'unknown'))}` : ''}${owed.requests > 0 ? html` <p class="${BASE.meta}">${there(`${requestsText(owed.requests, owed.rows)}请求${uiLabelOf('request_status', 'waiting')}`)}</p>` : ''}`,
     ];
   }));
   const list = works.length === 0
     ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }, { card: true }))
     : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }, { fill: true, flush: true, columns: [undefined, { nowrap: true }] }), { flush: true });
-  const facts = works.length === 0 ? '' : html`<p class="ch-meta" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在「全部运行」`}</p>`;
+  const facts = works.length === 0 ? '' : html`<p class="${BASE.meta}" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在「全部运行」`}</p>`;
   // Before the first task there is nothing to switch between: the empty list stands alone.
   return { status: 200, body: page(chrome, pageLayout(html`${works.length === 0 ? '' : tabs}${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })) };
 }
@@ -157,11 +162,11 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
     return [
       runLink(task.run, when(task.run.started_at)),
       task.run.items.length,
-      html`${resultCell(task)}${waiting.kinds > 0 ? html` <p class="ch-meta">${requestsText(waiting.kinds, waiting.rows)}请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
+      html`${resultCell(task)}${waiting.kinds > 0 ? html` <p class="${BASE.meta}">${requestsText(waiting.kinds, waiting.rows)}请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
       work.holds.get(task.run.run) ?? 0,
     ];
   });
-  const facts = html`<p class="ch-meta" data-list-facts>${runsText(work.rounds.length, cut)}${cut ? `，${NOT_READ}` : ''}${work.items === 0 ? '' : ` · 已交付条目 ${count(work.delivered)} / ${count(work.items)}`} · ${tooltip('条目按哪次运行计', TASK_RULE + '。')}</p>`;
+  const facts = html`<p class="${BASE.meta}" data-list-facts>${runsText(work.rounds.length, cut)}${cut ? `，${NOT_READ}` : ''}${work.items === 0 ? '' : ` · 已交付条目 ${count(work.delivered)} / ${count(work.items)}`} · ${tooltip('条目按哪次运行计', TASK_RULE + '。')}</p>`;
   const list = box(null, table(['开始时间', '条目', '结果', tooltip('计入的条目', '任务按这次运行的结果计的条目数；为 0 时，这次运行的条目都按别的运行计，或者它还没有交回结果。')], rows, '没有运行', 'task-runs', { hrefs: work.rounds.map((task) => runPath(task.run.run)) }, { flush: true }), { flush: true });
   return {
     status: 200,
@@ -207,11 +212,11 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const rows = await Promise.all(shown.map(async (task) => {
     const run = task.run, waiting = waitingOf.get(run.run) ?? 0, line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
     return [
-      html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="ch-meta">${line}</p>` : ''}`,
+      html`${runLink(run, html`<b>${taskTitle(run, titles)}</b>`)}${line ? html` <p class="${BASE.meta}">${line}</p>` : ''}`,
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
       when(run.started_at),
       run.items.length,
-      html`${resultCell(task)}${waiting > 0 ? html`<p class="ch-meta">${count(waiting)} 条请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
+      html`${resultCell(task)}${waiting > 0 ? html`<p class="${BASE.meta}">${count(waiting)} 条请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
     ];
   }));
   const filters = pills([
@@ -229,7 +234,7 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
     : box(null, html`${table(['任务', '执行人', '开始时间', '条目', '结果'], rows, '本页没有符合筛选的任务','tasks',{hrefs:shown.map(task=>runPath(task.run.run))},{fill:true,flush:true,columns:[undefined,{nowrap:true}]})}`, { flush: true, ...(listing.next === null ? {} : { foot: next }) });
   const tabs = taskTabs('runs', pack);
   const content = empty ? html`<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`
-    : html`${tabs}<div class="ch-toolbar"><div class="ch-toolbar-row">${filters}${filter}</div></div><p class="ch-meta" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
+    : html`${tabs}<div class="${toolbarClass()}"><div class="${TOOLBAR_PARTS.row}">${filters}${filter}</div></div><p class="${BASE.meta}" data-list-facts>本页 ${count(tasks.length)} 次运行${filtering ? `，筛选后 ${count(shown.length)} 次` : ''} · 按开始时间排列</p><div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`;
   return {
     status: 200,
     body: page(ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT }), pageLayout(content,{inspector:null})),
@@ -338,7 +343,7 @@ async function submissionContent(ctx: PageContext, digest: string, runId: string
     shown = text.slice(0, end);
     const cut = `只显示前 ${count(end)} 个字符，共 ${count(text.length)} 个`;
     if (full) note = [note, `${cut}，全文在记录 ${digest}`].filter(Boolean).join('；');
-    else { note = [note, cut].filter(Boolean).join('；'); more = html` <a href="${whole!.href}">查看全文<span class="ch-visually-hidden">（${whole!.received} 的提交）</span></a>`; }
+    else { note = [note, cut].filter(Boolean).join('；'); more = html` <a href="${whole!.href}">查看全文<span class="${BASE.visuallyHidden}">（${whole!.received} 的提交）</span></a>`; }
   }
   return html`<details class="unverified" id="${submissionAnchor(digest)}"${whole?.full ? html` open` : ''}><summary>提交内容（未经平台验证）</summary>${note || more ? html`${notice(html`${note}${more}`)}` : ''}${pre(shown)}</details>`;
 }
@@ -428,13 +433,13 @@ ${section('错误与修正', errorsTable(result.errors))}`;
   const base = runPath(run.run);
   const groups = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
   const owing = groups.length === 0
-    ? html`<p class="ch-meta">没有${uiLabelOf('request_status', 'waiting')}的请求。</p>`
-    : html`<ul class="ch-card-owed">${groups.slice(0, 3).map((group) => html`<li><span class="ch-card-owed-count">${count(group.rows.length)}</span> <span><b>${group.missing}</b></span></li>`)}</ul>
-<p class="ch-meta">${groups.length > 3 ? `另有 ${count(groups.length - 3)} 类；` : ''}${link(base, '查看全部请求', { tab: 'requests' })}</p>`;
-  const outcome = html`<section class="ch-card ch-card-split" data-task-outcome><div><h2 class="ch-card-title">任务结果</h2>
-<div class="ch-actions">${resultCell({ statistics: runStatistics(detail), pending: pendingCount(detail) })}</div>
-${primary === null ? html`<p class="ch-meta">${factOnly ? '没有找到生产结果记录，原因见“条目”页签。' : '还没有校验结果。'}</p>` : html`<p><strong>${resultHeadline(primary.result)}</strong></p>`}</div>
-<div><h2 class="ch-card-title">还需处理${requests.length > 0 ? ` · ${count(requests.length)} 条请求${uiLabelOf('request_status', 'waiting')}` : ''}</h2>${owing}</div></section>`;
+    ? html`<p class="${BASE.meta}">没有${uiLabelOf('request_status', 'waiting')}的请求。</p>`
+    : html`<ul class="${CARD_PARTS.owed}">${groups.slice(0, 3).map((group) => html`<li><span class="${CARD_PARTS.owedCount}">${count(group.rows.length)}</span> <span><b>${group.missing}</b></span></li>`)}</ul>
+<p class="${BASE.meta}">${groups.length > 3 ? `另有 ${count(groups.length - 3)} 类；` : ''}${link(base, '查看全部请求', { tab: 'requests' })}</p>`;
+  const outcome = html`<section class="${cardClass({ split: true })}" data-task-outcome><div><h2 class="${CARD_PARTS.title}">任务结果</h2>
+<div class="${BASE.actions}">${resultCell({ statistics: runStatistics(detail), pending: pendingCount(detail) })}</div>
+${primary === null ? html`<p class="${BASE.meta}">${factOnly ? '没有找到生产结果记录，原因见“条目”页签。' : '还没有校验结果。'}</p>` : html`<p><strong>${resultHeadline(primary.result)}</strong></p>`}</div>
+<div><h2 class="${CARD_PARTS.title}">还需处理${requests.length > 0 ? ` · ${count(requests.length)} 条请求${uiLabelOf('request_status', 'waiting')}` : ''}</h2>${owing}</div></section>`;
   const notices = html`${sharedRunNotice(ctx,run)}${ruleWithdrawalNotice(detail)}
 ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${link(base,'任务',{})} ${technicalCode(detail.management.record)}。${detail.management.result?'下列为管理交付，技术终态沿用原记录，未重新验证；未知计数保留，旧缺字段只引用此次真实处置请求。':'管理交付投影尚未形成，Hub 将自动重试；旧技术结果仍在原记录中。'}</p>`):''}`;
   const counts: Partial<Record<TaskTab, number>> = { requirements: run.requirements.length, items: run.items.length, requests: requests.length, sources: run.sources.length };
@@ -477,13 +482,13 @@ ${run.criterion_changes?.length?section('判据变更声明',table(['声明 / �
         technicalCode(s.record),
         s.received_at,
         s.acceptance === null ? '未校验（Hub 中断）' : uiLabelOf('acceptance', s.acceptance),
-        s.errors.length === 0 ? '' : refusals(errors, errors.length < s.errors.length ? html`<p class="ch-refusals-more" data-more-errors>另有 ${count(s.errors.length - errors.length)} 条 · <a href="${whole}">查看全部<span class="ch-visually-hidden">错误（${s.received_at} 的提交）</span></a></p>` : ''),
+        s.errors.length === 0 ? '' : refusals(errors, errors.length < s.errors.length ? html`<p class="${REFUSALS_PARTS.more}" data-more-errors>另有 ${count(s.errors.length - errors.length)} 条 · <a href="${whole}">查看全部<span class="${BASE.visuallyHidden}">错误（${s.received_at} 的提交）</span></a></p>` : ''),
         s.result ? technicalCode(s.result) : '无',
         await submissionContent(ctx, s.record, run.run, { full, href: whole, received: s.received_at }),
       ]);
     }
     const submissions = table(['提交记录', '收到时间', axisUiLabel('acceptance'), '错误', '校验结果', '提交内容（未经平台验证）'], submissionRows, '没有提交记录');
-    const paging = detail.history === undefined ? html`` : html`<p class="ch-meta">本页列出 ${detail.submissions.length} 次提交，每页最多 ${detail.history.limit} 次，较早的在上${detail.history.pinned === undefined ? '' : '；第一行是当前结果对应的提交'}；撤回提示按本页列出的结果、当前结果和生产结果判断。${detail.history.next === null ? '' : html` ${link(base, '查看更早的提交', { tab: 'process', older: detail.history.next })}`}${before === null ? '' : html` ${link(base, '回到最近的提交', { tab: 'process' })}`}</p>`;
+    const paging = detail.history === undefined ? html`` : html`<p class="${BASE.meta}">本页列出 ${detail.submissions.length} 次提交，每页最多 ${detail.history.limit} 次，较早的在上${detail.history.pinned === undefined ? '' : '；第一行是当前结果对应的提交'}；撤回提示按本页列出的结果、当前结果和生产结果判断。${detail.history.next === null ? '' : html` ${link(base, '查看更早的提交', { tab: 'process', older: detail.history.next })}`}${before === null ? '' : html` ${link(base, '回到最近的提交', { tab: 'process' })}`}</p>`;
     const calls = await ctx.deps.records.callLog.query(ctx.principal, { runId: run.run, limit: 200, newestFirst: false, cursor:param(ctx,'call_cursor')??null });
     const process = await taskWaterfall(ctx, detail, param(ctx, 'call_cursor') === undefined ? calls.items : undefined);
     body = html`${process}
@@ -491,7 +496,7 @@ ${section('核对', html`${paging}${submissions}`)}
 ${section('调用日志',html`${callTable(calls.items, ctx.admin, await names(ctx, calls.items))}${pager({ info: html`分页：本页 ${calls.items.length} 条`, next: typeof calls.next==='string' ? { href: href(base,{tab:'process',call_cursor:calls.next}), label: '下一页' } : undefined })}`)}`;
   } else if (tab === 'sources') {
     const sourcePanels=[];for(const source of run.sources)sourcePanels.push(await sourceBlock(ctx,source.reference));
-    body = html`${box({title:'来源',meta:`${run.sources.length} 个`},sourcePanels.length?sourceList(sourcePanels):html`<p class="ch-meta">没有来源。</p>`)}
+    body = html`${box({title:'来源',meta:`${run.sources.length} 个`},sourcePanels.length?sourceList(sourcePanels):html`<p class="${BASE.meta}">没有来源。</p>`)}
 ${section('版本来源', basis)}`;
   } else {
     const items = table(
@@ -542,7 +547,7 @@ export function callTable(lines: readonly CallLogLine[], admin: boolean, users: 
         line.acceptance === null ? '' : uiLabelOf('acceptance', line.acceptance),
         line.error_code ?? '',
         line.duration_ms,
-        line.run === null ? '' : link(`/console/runs/${line.run}`, html`查看任务<span class="ch-visually-hidden">（${line.at} 的调用）</span>`),
+        line.run === null ? '' : link(`/console/runs/${line.run}`, html`查看任务<span class="${BASE.visuallyHidden}">（${line.at} 的调用）</span>`),
         ...(compact ? [] : [technicalCode(line.trace_id), line.session ?? '', html`${technicalCode(line.args_digest.slice(0, 16))}（${line.args_size}）`]),
       ];
       if (admin) row.push(line.admin_reasons?.length?html`${line.admin_note??''}${fold(`完整理由（${line.admin_reasons.length} 条）`,html`<ol>${line.admin_reasons.map(reason=>html`<li>${pre(reason)}</li>`)}</ol>`,{compact:true})}`:line.admin_note??'');

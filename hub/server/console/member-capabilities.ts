@@ -7,6 +7,7 @@ import { circleEntry, componentEntriesNote, originOf, neutralPage, type PageCont
 import { card, chip, when } from './ui.ts';
 import { evidence } from './presentation.ts';
 import { mePath } from './routes.ts';
+import { BASE } from 'circle-design/base';
 
 const EMPTY_TEAM = '请管理员把当前账户加入团队';
 
@@ -32,13 +33,13 @@ function connectClientSection(ctx: PageContext): Html {
   const entry = circleEntry(originOf(ctx), false);
   return card(
     { title: '连接新的客户端', meta: 'MCP 标准连接确认', hint: '用下面三步把新客户端接到这个 Hub。' },
-    html`<ol class="ch-meta">
+    html`<ol class="${BASE.meta}">
 <li>把下面的条目写入客户端的 MCP 配置（名字与占位符须与 Circle 的 /hub 说明一致）。</li>
 <li>在客户端发起连接；它会在浏览器中打开本 Hub。用设备码连接的客户端还会显示一串设备码，用授权码连接的客户端不显示。</li>
 <li>浏览器尚未登录时先用用户名和密码登录控制台，再输入客户端显示的设备码并确认连接；客户端没有显示设备码时，登录后直接在确认页确认。</li>
 </ol>
 ${commandBlock(entry)}${componentEntriesNote(ctx.deps, originOf(ctx))}
-<p class="ch-meta">忘记密码时由管理员在团队页重置。</p>`,
+<p class="${BASE.meta}">忘记密码时由管理员在团队页重置。</p>`,
   );
 }
 
@@ -51,7 +52,7 @@ function packRows(items: MemberCapabilities['workflows']): unknown[][] {
 }
 
 function displayDenials(rows: MemberCapabilities['denials']): Html {
-  if (rows.length === 0) return html`<p class="ch-meta">暂无已披露的限制。</p>`;
+  if (rows.length === 0) return html`<p class="${BASE.meta}">暂无已披露的限制。</p>`;
   return table(['原因', '下一步'], rows.map((row) => [row.reason, row.nextAction]));
 }
 
@@ -88,7 +89,7 @@ export function renderMemberCapabilities(
     ? emptyBlock({ title: EMPTY_TEAM })
     : table(['团队'], view.teams.map((name) => [name]));
   const heading = options.viewingOther
-    ? html`<p class="ch-meta">管理员按 ${view.member.name} 的视角查看。</p>`
+    ? html`<p class="${BASE.meta}">管理员按 ${view.member.name} 的视角查看。</p>`
     : html``;
   return html`<div class="hub-column" data-member-capabilities>
 ${heading}

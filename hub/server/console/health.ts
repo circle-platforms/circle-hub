@@ -14,6 +14,12 @@ import { isTraceOrigin, uiLabelOf } from '../../../contracts/generated/vocabular
 import { KIND_TEXT, MAX_CLIENT_NAMES, RETENTION_MS, type CurvePoint, type HealthReader, type HealthSummary, type NumericField, type ReleaseRun, type ReportSummary, type StoredProcessEvent } from '../../health/api.ts';
 import { BATCH_ROWS, FLUSH_MS, MAX_RELEASE_CALLS_READ, MAX_ROOTS_READ, MAX_ROUNDS_READ, QUEUE_ROWS, TIMED_BACKGROUND_STEPS, type BackgroundStep, type BackgroundTotal, type ClientTotal, type ClientTotals, type ReleaseTotal, type TraceReader, type WriterStats } from '../../telemetry/api.ts';
 import { TABLE_PARTS } from 'circle-design/components/data-table';
+import { BASE } from 'circle-design/base';
+import { FIGURE_PARTS } from 'circle-design/components/chart-parts';
+import { ROW_PARTS } from 'circle-design/components/list-row';
+import { SECTION_PARTS } from 'circle-design/components/section';
+import { statClass, statsClass, STAT_PARTS } from 'circle-design/components/stat';
+import { whenClass } from 'circle-design/components/time';
 import { curve, type Curve } from './charts.ts';
 import { hoverTime, size } from './format.ts';
 import { code, emptyBlock, href, html, page, table, type Html } from './html.ts';
@@ -57,8 +63,8 @@ const TIMED: ReadonlySet<string> = new Set(TIMED_BACKGROUND_STEPS);
 /** Node's own words for a fatal error; anything else is shown as it stands. */
 const CRASH_REASON: ReadonlyMap<string, string> = new Map([['Allocation failed - JavaScript heap out of memory', 'JavaScript 堆耗尽']]);
 
-const UNKNOWN = html`<span class="ch-unknown">未知</span>`;
-const unknown = (hint?: string): Html => (hint === undefined ? UNKNOWN : html`<span class="ch-unknown" title="${hint}">未知</span>`);
+const UNKNOWN = html`<span class="${BASE.unknown}">未知</span>`;
+const unknown = (hint?: string): Html => (hint === undefined ? UNKNOWN : html`<span class="${BASE.unknown}" title="${hint}">未知</span>`);
 const shown = <T>(value: number | null | undefined, format: (value: number) => T): T | Html => (value === null || value === undefined ? UNKNOWN : format(value));
 const percent = (ratio: number): string => `${Math.round(ratio * 100)}%`;
 const percent1 = (ratio: number): string => `${(ratio * 100).toFixed(1)}%`;
@@ -66,7 +72,7 @@ const gb = (value: number): string => (value === 0 ? '0' : (value / GB).toFixed(
 const two = (n: number): string => String(n).padStart(2, '0');
 const stamp = (at: string | number): Html => {
   const iso = typeof at === 'number' ? new Date(at).toISOString() : at;
-  return html`<time class="ch-when ch-when--mono" datetime="${iso}" title="${hoverTime(iso)}">${clock(iso)}</time>`;
+  return html`<time class="${whenClass({ mono: true })}" datetime="${iso}" title="${hoverTime(iso)}">${clock(iso)}</time>`;
 };
 /** A period as the table says it: one unit, since it is an observed median and not a setting. */
 function period(ms: number): string {
@@ -131,7 +137,7 @@ function dayCurve(points: readonly CurvePoint[], now: Date, lines: readonly Line
 
 /** A resource: its value now, what it is, the rest of its readings and its curves. The value is the first thing read. */
 function resourceCard(input: { title: string; value: unknown; unit?: string | null; label: unknown; note: unknown; failure?: string | null; figures: Html }): Html {
-  return html`<section class="hub-stack hub-resource"><h2 class="ch-section-label">${input.title}</h2><div class="ch-stat"><span class="ch-stat-value">${input.value}${input.unit ? html`<span class="ch-stat-unit"> ${input.unit}</span>` : ''}</span><span class="ch-stat-label">${input.label}</span><span class="ch-stat-note">${input.note}</span>${input.failure ? html`<span class="ch-stat-note">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
+  return html`<section class="hub-stack hub-resource"><h2 class="${SECTION_PARTS.label}">${input.title}</h2><div class="${statClass()}"><span class="${STAT_PARTS.value}">${input.value}${input.unit ? html`<span class="${STAT_PARTS.unit}"> ${input.unit}</span>` : ''}</span><span class="${STAT_PARTS.label}">${input.label}</span><span class="${STAT_PARTS.note}">${input.note}</span>${input.failure ? html`<span class="${STAT_PARTS.note}">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
 }
 
 function resourceCards(summary: HealthSummary | null, points: readonly CurvePoint[], crashes: readonly StoredProcessEvent[], now: Date): Html {
@@ -196,7 +202,7 @@ function resourceCards(summary: HealthSummary | null, points: readonly CurvePoin
   return html`<div data-cards>${main}${memory}${sandbox}${pool}${database}${disk}</div>`;
 }
 
-const unreadable = (what: string): Html => html`<p class="ch-meta">${unknown()} · 这次没有读出${what}，原因记在服务日志；刷新页面重读。这不是没有数据。</p>`;
+const unreadable = (what: string): Html => html`<p class="${BASE.meta}">${unknown()} · 这次没有读出${what}，原因记在服务日志；刷新页面重读。这不是没有数据。</p>`;
 
 function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): Html {
   const hint = '每轮后台任务都是一条追踪。行数和大小来自这一轮根步骤的用量，含它的子步骤。每轮的值是近 24 小时的平均。间隔是定时任务近 24 小时相邻两轮的中位数。';
@@ -218,7 +224,7 @@ function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): H
   });
   const capped = tasks.some((task) => task.capped) ? ` · 超过 ${count(MAX_ROUNDS_READ)} 轮的任务只算最新的 ${count(MAX_ROUNDS_READ)} 轮` : '';
   const share = total === 0 ? '' : ` · 合计 ${count(total)} 行，${TASK_LABEL[top.name]}占 ${percent1(top.db_rows / total)}`;
-  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { tight: true, columns: [{ nowrap: true }, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="ch-meta">${basis}</p>`);
+  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { tight: true, columns: [{ nowrap: true }, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="${BASE.meta}">${basis}</p>`);
 }
 
 /** When a process really ended: the report's time. `at` is when the next start found out. */
@@ -320,19 +326,19 @@ function crashBody({ event, points, names }: CrashDetail): Html {
   const who = first?.user === null || first?.user === undefined ? UNKNOWN : names?.get(first.user) ?? UNKNOWN;
   const finding = first === undefined
     ? requests === null
-      ? html`<p class="ch-row-more-text">当时在处理什么：${UNKNOWN}。在途请求日志里没有这个进程，这不等于当时没有请求；服务器重启会清掉这个日志。</p>`
-      : html`<p class="ch-row-more-text">当时没有在处理的请求。</p>`
-    : html`<p class="ch-row-more-text">运行最久的是 ${code(first.name)}（${who}），崩溃时已运行 ${duration(Math.max(0, crashAt - firstAt!))}。${heaps}</p>`;
+      ? html`<p class="${ROW_PARTS.moreText}">当时在处理什么：${UNKNOWN}。在途请求日志里没有这个进程，这不等于当时没有请求；服务器重启会清掉这个日志。</p>`
+      : html`<p class="${ROW_PARTS.moreText}">当时没有在处理的请求。</p>`
+    : html`<p class="${ROW_PARTS.moreText}">运行最久的是 ${code(first.name)}（${who}），崩溃时已运行 ${duration(Math.max(0, crashAt - firstAt!))}。${heaps}</p>`;
   const total = (requests?.length ?? 0) + event.requests_omitted;
-  const running = requests === null || total === 0 ? '' : html`<div class="hub-stack"><h3 class="ch-figure-title">当时在处理 ${count(total)} 个请求</h3><p class="ch-meta">显示 ${count(Math.min(requests.length, REQUESTS_SHOWN))} / 共 ${count(total)} · 先开始的在前</p>${requestTable(event, names)}</div>`;
-  const report = html`<div class="hub-stack"><h3 class="ch-figure-title">崩溃报告</h3>${event.reports === null ? html`<p class="ch-meta">崩溃报告文件夹读不出来，有没有报告：${UNKNOWN}</p>` : event.reports.length === 0 ? html`<p class="ch-meta">没有崩溃报告</p>` : ''}${crashFacts(event, lastSample)}</div>`;
+  const running = requests === null || total === 0 ? '' : html`<div class="hub-stack"><h3 class="${FIGURE_PARTS.title}">当时在处理 ${count(total)} 个请求</h3><p class="${BASE.meta}">显示 ${count(Math.min(requests.length, REQUESTS_SHOWN))} / 共 ${count(total)} · 先开始的在前</p>${requestTable(event, names)}</div>`;
+  const report = html`<div class="hub-stack"><h3 class="${FIGURE_PARTS.title}">崩溃报告</h3>${event.reports === null ? html`<p class="${BASE.meta}">崩溃报告文件夹读不出来，有没有报告：${UNKNOWN}</p>` : event.reports.length === 0 ? html`<p class="${BASE.meta}">没有崩溃报告</p>` : ''}${crashFacts(event, lastSample)}</div>`;
   const legend = first === undefined ? '' : markedAt !== null ? html`竖线是 ${code(first.name)} 开始的时间（${stamp(firstAt!)}）。` : early ? html`${code(first.name)} 开始于 ${stamp(firstAt!)}，早于这 5 分钟，图上没有它的竖线。` : '';
   const before = points === null
     ? unreadable('崩溃之前的样本')
     : event.boot === null || sampled.length === 0
-      ? html`<p class="ch-meta">这个进程崩溃之前 5 分钟没有样本。</p>`
-      : html`<p class="ch-meta">${legend}曲线断开的一段没有样本${reportOf(event)?.heap?.used_bytes === null || reportOf(event)?.heap?.used_bytes === undefined ? '' : '；红点是崩溃报告里的值'}。</p>${crashCurves(event, points, markedAt)}`;
-  return html`${finding}<div class="hub-event-top">${running}${report}</div><div class="hub-stack"><h3 class="ch-figure-title">崩溃前 5 分钟</h3>${before}</div>`;
+      ? html`<p class="${BASE.meta}">这个进程崩溃之前 5 分钟没有样本。</p>`
+      : html`<p class="${BASE.meta}">${legend}曲线断开的一段没有样本${reportOf(event)?.heap?.used_bytes === null || reportOf(event)?.heap?.used_bytes === undefined ? '' : '；红点是崩溃报告里的值'}。</p>${crashCurves(event, points, markedAt)}`;
+  return html`${finding}<div class="hub-event-top">${running}${report}</div><div class="hub-stack"><h3 class="${FIGURE_PARTS.title}">崩溃前 5 分钟</h3>${before}</div>`;
 }
 
 function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Date): Row | Html {
@@ -435,7 +441,7 @@ function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null,
     const deployed = new Date(first);
     return [
       // The deployment's time and 部署 keep to one line (the table's nowrap); 当前 may go under them.
-      html`<span class="${TABLE_PARTS.nowrap}"><time class="ch-when ch-when--mono" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
+      html`<span class="${TABLE_PARTS.nowrap}"><time class="${whenClass({ mono: true })}" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
       span,
       total === undefined ? UNKNOWN : total.capped ? `${count(total.calls)} 以上` : count(total.calls),
       p95 === null ? '无调用' : duration(p95),
@@ -450,12 +456,12 @@ function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null,
 function observation(writer: WriterStats | null, summary: HealthSummary | null, points: readonly CurvePoint[] | null): Html {
   const failed = points?.reduce((sum, point) => sum + point.failed, 0);
   const counted = (value: number | undefined): unknown => (value === undefined ? UNKNOWN : count(value));
-  const first = html`<section class="ch-stats ch-stats--plain">${kpi('写入延迟 p95', shown(writer?.writeDelayP95Ms, duration), { note: writer !== null && writer.writeDelayP95Ms === null ? '还没有写入过' : `每 ${FLUSH_MS / 1000} 秒或攒够 ${BATCH_ROWS} 行写一次`, hint: '一行从进队列到写进数据库等了多久，最新 1,000 行的 p95。' })}${kpi('队列', counted(writer?.queued), { unit: '行', note: `上限 ${count(QUEUE_ROWS)} 行` })}${kpi('丢弃', counted(writer?.dropped), { unit: '行', note: '队列满时丢弃' })}${kpi('写入失败', counted(writer?.failed), { unit: '行' })}</section>`;
-  const second = html`<section class="ch-stats ch-stats--plain">${kpi('已写入', counted(writer?.written), { unit: '行' })}${kpi('每批写入耗时', shown(writer?.lastBatchMs, duration), { note: '最近一批' })}${kpi('没有写入的样本', summary === null ? UNKNOWN : count(summary.dropped_samples), { unit: '个', note: '近 24 小时' })}${kpi('读取失败的样本', shown(failed, count), { unit: '个', note: '近 24 小时' })}</section>`;
+  const first = html`<section class="${statsClass({ plain: true })}">${kpi('写入延迟 p95', shown(writer?.writeDelayP95Ms, duration), { note: writer !== null && writer.writeDelayP95Ms === null ? '还没有写入过' : `每 ${FLUSH_MS / 1000} 秒或攒够 ${BATCH_ROWS} 行写一次`, hint: '一行从进队列到写进数据库等了多久，最新 1,000 行的 p95。' })}${kpi('队列', counted(writer?.queued), { unit: '行', note: `上限 ${count(QUEUE_ROWS)} 行` })}${kpi('丢弃', counted(writer?.dropped), { unit: '行', note: '队列满时丢弃' })}${kpi('写入失败', counted(writer?.failed), { unit: '行' })}</section>`;
+  const second = html`<section class="${statsClass({ plain: true })}">${kpi('已写入', counted(writer?.written), { unit: '行' })}${kpi('每批写入耗时', shown(writer?.lastBatchMs, duration), { note: '最近一批' })}${kpi('没有写入的样本', summary === null ? UNKNOWN : count(summary.dropped_samples), { unit: '个', note: '近 24 小时' })}${kpi('读取失败的样本', shown(failed, count), { unit: '个', note: '近 24 小时' })}</section>`;
   return card({ title: '观测自身', meta: '写入的计数从本次启动算起', hint: '写入观测数据不阻塞请求；队列满时丢弃并计数。进程异常退出时，还没写入的数据会丢失，不计入丢弃数。' }, html`${first}${second}`);
 }
 
-const SLOW_QUERIES = card({ title: '最慢的查询' }, html`<p class="ch-meta">这里还不显示。在运行 Hub 的服务器上执行 ${code('circle-hub db top')} 查看。</p>`);
+const SLOW_QUERIES = card({ title: '最慢的查询' }, html`<p class="${BASE.meta}">这里还不显示。在运行 Hub 的服务器上执行 ${code('circle-hub db top')} 查看。</p>`);
 const NO_SAMPLES = emptyBlock({ title: '近 24 小时没有资源样本', text: 'Hub 服务运行后每 10 秒写一个样本，这里会出现主线程、内存、沙箱、连接池、数据库、磁盘和请求的当前值和 24 小时曲线。' });
 const HINT = '主线程、内存、沙箱、连接池、数据库、磁盘和请求的当前值和曲线，后台任务，崩溃和重启。只有管理员可见。诊断数据保留 14 天，不作根据。';
 
@@ -522,7 +528,7 @@ async function collectAlerts(ctx: PageContext, summary: HealthSummary | null, ba
 
 function alertsPanel(hits: AlertHit[]): Html {
   if (hits.length === 0) {
-    return card({ title: '告警' }, html`<p class="ch-meta">当前没有已判定的告警（租约无到期、备份过期、磁盘不足、知识同步失败、需要重建）。读不到的数据不会标成正常。</p>`);
+    return card({ title: '告警' }, html`<p class="${BASE.meta}">当前没有已判定的告警（租约无到期、备份过期、磁盘不足、知识同步失败、需要重建）。读不到的数据不会标成正常。</p>`);
   }
   return card({ title: '告警', meta: count(hits.length) }, table(
     ['编号', '条件', '下一步'],

@@ -16,6 +16,10 @@ import {currentAudience,inScope,knowledgeContext,knowledgeTabs,selectedScope,spa
 import {MARKDOWN_FIELD} from './form-recovery.ts';
 import {containsDirectory,directoryName} from './audience.ts';
 import {grantDialog,checkTable,grantPreviewLocation} from './grant-dialog.ts';
+import { BASE } from 'circle-design/base';
+import { FORM_PARTS } from 'circle-design/components/form';
+import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { tagClass } from 'circle-design/components/tag';
 
 const location=(parameters:Record<string,string|undefined>={})=>'/console/knowledge?'+new URLSearchParams({view:'memory',...Object.fromEntries(Object.entries(parameters).filter((pair):pair is [string,string]=>pair[1]!==undefined))});
 function form(ctx: PageContext, action: string, fields: Html, label: string, disabled = false, danger = false, back?: string): Html {
@@ -27,7 +31,7 @@ function form(ctx: PageContext, action: string, fields: Html, label: string, dis
       fields,
       personalEpoch: ctx.personalEpoch,
       extra: ' data-memory-editor',
-      actions: html`<div class="ch-form-actions">${actionLink(back, '取消并返回')}${submitButton(label, { danger: isDanger, disabled })}</div>`,
+      actions: html`<div class="${FORM_PARTS.actions}">${actionLink(back, '取消并返回')}${submitButton(label, { danger: isDanger, disabled })}</div>`,
     });
   }
   return postForm({
@@ -67,7 +71,7 @@ export async function memoryPage(ctx:PageContext):Promise<PageResult>{
   if(editable&&ctx.url.searchParams.get('edit')==='1')return {status:200,body:page(ctx.chrome('编辑记忆',{active:'knowledge'}),await spaceLayout(ctx,pageLayout(memoryEditor(ctx,doc.space==='team'?'team':'personal',doc),{inspector:null})))};
   const audience=await currentAudience(ctx,doc.space,doc.path,false,undefined,true);
   const toggleForm=form(ctx,'write',html`<input type="hidden" name="space" value="${doc.space==='team'?'team':'personal'}"><input type="hidden" name="document" value="${document}"><input type="hidden" name="expected_version" value="${doc.current_version}"><input type="hidden" name="enabled" value="${doc.state==='enabled'?'false':'true'}"><input type="hidden" name="client_key" value="${newId('evt')}">`,actionLabel(doc.state==='enabled'?'disable_memory':'enable_memory'),false,doc.state==='enabled');
-  const manage=html`<footer class="ch-inspector-foot">${own||doc.space==='team'&&ctx.admin?actionLink('#memory-versions','版本记录','ghost'):''}${editable?actionLink('#memory-toggle',doc.state==='enabled'?'停用…':'启用…',doc.state==='enabled'?'danger':'secondary'):''}${own?actionLink(location({scope,document,share:'1'}),'分享到公共空间…'):''}${editable?actionLink(location({scope,document,edit:'1'}),'编辑','primary'):''}</footer>${editable?confirmation('memory-toggle',doc.state==='enabled'?'停用记忆':'启用记忆',html`<p>${doc.state==='enabled'?'停用后不再用于新会话；已有版本保留。':'启用后可用于符合读取权限的会话。'}</p>`,toggleForm,{tone:doc.state==='enabled'?'danger':undefined}):''}`;
+  const manage=html`<footer class="${INSPECTOR_PARTS.foot}">${own||doc.space==='team'&&ctx.admin?actionLink('#memory-versions','版本记录','ghost'):''}${editable?actionLink('#memory-toggle',doc.state==='enabled'?'停用…':'启用…',doc.state==='enabled'?'danger':'secondary'):''}${own?actionLink(location({scope,document,share:'1'}),'分享到公共空间…'):''}${editable?actionLink(location({scope,document,edit:'1'}),'编辑','primary'):''}</footer>${editable?confirmation('memory-toggle',doc.state==='enabled'?'停用记忆':'启用记忆',html`<p>${doc.state==='enabled'?'停用后不再用于新会话；已有版本保留。':'启用后可用于符合读取权限的会话。'}</p>`,toggleForm,{tone:doc.state==='enabled'?'danger':undefined}):''}`;
   const history=doc.current_version!==null&&(own||doc.space==='team'&&ctx.admin)?await memory.history(ctx.principal,document,ctx.url.searchParams.get('history_cursor')??undefined):null;
   const versions=history?card({title:actionLabel('history'),hint:'仅本人或管理员可浏览版本记录；切换版本不修改正文'},history.items.length===0?emptyBlock('没有记录'):versionList(actionLabel('history'),await Promise.all(history.items.map(async (row,index)=>({href:location({scope,document,version:row.version}),what:versionLabel('记忆版本',row.at,undefined,history.next?undefined:history.items.length-index),state:memoryState(row.state as typeof doc.state),who:html`${row.title} · ${exactSize(row.bytes)} · ${timestamp(row.at)} · 记录人 ${await ctx.userName(row.by)}`}))),{current:!ctx.url.searchParams.get('history_cursor'),older:history.next?{href:location({scope,document,history_cursor:history.next}),label:'更早的版本'}:undefined})):html``;
   let sharing=html``;
@@ -77,7 +81,7 @@ export async function memoryPage(ctx:PageContext):Promise<PageResult>{
    sharing=card({title:actionLabel('share_preview'),hint:'私人原文和分享设置保留；公共空间副本独立。预检不写记录，确认时重查管理员停用、大小、凭据和公共空间修改'},html`${plan.effect?html`<p>${uiLabelOf('memory_share_effect',plan.effect).replace('{title}',plan.title)}</p>`:''}<p>我的：保留不变 · ${audience.text}</p><p>公共空间：${uiLabelOf('audience_scope','team')}</p><form method="get" action="/console/knowledge"><input type="hidden" name="view" value="memory"><input type="hidden" name="document" value="${document}"><input type="hidden" name="share" value="1"><input type="hidden" name="client_key" value="${key}">${field('公共空间文件夹',html`<input name="team_path" value="${plan.target_path??''}" maxlength="2000">`)}${submitButton('重新预检', { secondary: true })}</form>${checkTable(plan.checks)}${form(ctx,'share',html`<input type="hidden" name="document" value="${document}"><input type="hidden" name="version" value="${doc.current_version}"><input type="hidden" name="team_path" value="${plan.target_path??''}"><input type="hidden" name="client_key" value="${key}">`,'确认分享到公共空间',!plan.ok)}`);
   }
   const editor=editable&&ctx.url.searchParams.get('edit')==='1'?memoryEditor(ctx,doc.space==='team'?'team':'personal',doc):html``;
-  content=html`${result}${card(null,html`<div class="ch-actions"><span class="ch-tag">${memoryLabel()}</span>${memoryState(doc.state)}</div><h2 class="ch-inspector-title" title="客户端会话偏好，不经事实验证，不作为任务的输入或来源">${evidence(doc.title)}</h2><p>分享范围：${audience.text}${audience.inherited.map(path=>html` · 同文件夹设置 · ${directoryName(path)}`)}</p><p>${number(doc.bytes)} 字节 · ${timestamp(doc.updated_at)} · ${directoryName(doc.path)}</p>${pre(doc.markdown)}`)}${editor}${sharing}${history?dialog('memory-versions','版本记录',versions):''}${manage}`;
+  content=html`${result}${card(null,html`<div class="${BASE.actions}"><span class="${tagClass()}">${memoryLabel()}</span>${memoryState(doc.state)}</div><h2 class="${INSPECTOR_PARTS.title}" title="客户端会话偏好，不经事实验证，不作为任务的输入或来源">${evidence(doc.title)}</h2><p>分享范围：${audience.text}${audience.inherited.map(path=>html` · 同文件夹设置 · ${directoryName(path)}`)}</p><p>${number(doc.bytes)} 字节 · ${timestamp(doc.updated_at)} · ${directoryName(doc.path)}</p>${pre(doc.markdown)}`)}${editor}${sharing}${history?dialog('memory-versions','版本记录',versions):''}${manage}`;
   const docs=await memory.items(ctx.principal,scope);
   const rows=await Promise.all(docs.map(async item=>[link(location({scope,document:item.document}),item.title),(await currentAudience(ctx,item.space,item.path,false,undefined,true)).text,memoryState(item.state),exactSize(item.bytes),timestamp(item.updated_at)]));
   content=pageLayout(html`${tabs}${table(['标题','分享','状态','大小','更新'],rows,'没有可读的记忆',undefined,{selected:docs.findIndex(item=>item.document===document),hrefs:docs.map(item=>location({scope,document:item.document}))})}`,{inspector:html`<div class="hub-stack" data-area-content data-inspector-content>${content}</div>`,detail:true,back:{href:href(location({scope})),label:'返回列表'}});

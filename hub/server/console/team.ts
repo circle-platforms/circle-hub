@@ -19,6 +19,10 @@ import {actionForm} from './manage.ts';
 import {RESOURCE_AUDIENCE} from './team-actions.ts';
 import {memberCapabilitiesHref} from './member-capabilities.ts';
 import type {Team,TeamAssignments,TeamMember,TeamRow,Teams} from '../../records/api.ts';
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { tagClass } from 'circle-design/components/tag';
 
 const EXECUTOR_OBJECT = /^exe_[0-9a-hjkmnp-tv-z]{26}$/;
 const isExecutorObject = (id: string): boolean => EXECUTOR_OBJECT.test(id);
@@ -146,9 +150,9 @@ export async function teamPage(ctx:PageContext,member?:string):Promise<PageResul
  if(selectedDevice){
   const revoke=commands.tokenRevoke(selectedDevice.token,selectedDevice.owner);
   if(ctx.admin)dialogs.push(revoke);
-  inspector=html`<div data-inspector-content>${clientInspector(selectedDevice)}<footer class="ch-inspector-foot">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):ownDisconnect(selectedDevice)}</footer></div>`;
+  inspector=html`<div data-inspector-content>${clientInspector(selectedDevice)}<footer class="${INSPECTOR_PARTS.foot}">${ctx.admin?commandLink(revoke,'断开…',btnClass({ variant: 'danger' })):ownDisconnect(selectedDevice)}</footer></div>`;
  }else if(selectedUser?.deleted_at){
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">成员</span>${chip(uiLabelOf('account_status','deleted'),'plain')}</div><h2 class="ch-inspector-title">${uiLabelOf('account_display_name','deleted_member')}</h2>${definitions([['成员编号',selectedUser.id],['删除时间',when(selectedUser.deleted_at)]])}${ctx.admin?await memberDeletionProgress(ctx,selectedUser.id):''}${await externalIdentityAuditCard(ctx,selectedUser.id)}</div>`;
+  inspector=html`<div data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">成员</span>${chip(uiLabelOf('account_status','deleted'),'plain')}</div><h2 class="${INSPECTOR_PARTS.title}">${uiLabelOf('account_display_name','deleted_member')}</h2>${definitions([['成员编号',selectedUser.id],['删除时间',when(selectedUser.deleted_at)]])}${ctx.admin?await memberDeletionProgress(ctx,selectedUser.id):''}${await externalIdentityAuditCard(ctx,selectedUser.id)}</div>`;
  }else if(selectedUser){
   const deletion=ctx.admin&&ctx.url.searchParams.get('deletion')==='preview'?await memberDeletionDialog(ctx,selectedUser.id,ctx.url.searchParams.get('handover_to')??undefined):html``;
   confirmations=html`${confirmations}${deletion}`;
@@ -189,7 +193,7 @@ ${boundIssuers.length>0?card({title:'外部扫码身份',meta:`已绑定 ${bound
 ${user.disabled?'':card({title:'签发客户端访问令牌',hint:'新令牌仅在结果页显示一次，只用于连接客户端。'},registeredActionForm('token-issue',csrf,'签发令牌',{values:{user:user.id,label:'客户端'},primary:true}))}
 ${card({title:'重置密码',hint:'生成仅显示一次的初始密码；下次登录必须修改。'},registeredActionForm('password-reset',csrf,'重置密码',{values:{user:user.id}}))}
 </div>`:'';
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">成员</span>${chip(uiLabelOf('account_status',user.deleted_at?'deleted':user.disabled?'disabled':'enabled'),user.disabled?'plain':'pass')}</div><h2 class="ch-inspector-title">${user.name}</h2>${fullNames.has(user.id)?html`<p class="ch-meta" data-full-name>姓名：${evidence(fullNames.get(user.id)!)}</p>`:''}${card({title:'权限'},html`${definitions(permissions)}${capacity}`)}${ctx.admin?html`<div class="ch-actions">${link(memberCapabilitiesHref(user.id),'按这个成员的视角看')}${commandLink(publish,'调整发布权…')}</div>`:''}${card({title:'工作流分配'},table([uiLabelOf('pack_kind','workflow'),'可使用'],rows,'尚无工作流',undefined,{selected:packs.findIndex(pack=>pack.id===workflow),hrefs:packs.map(pack=>href('/console/team/'+user.id,{workflow:pack.id}))}))}${selectedAssignment}${memberOps}${await externalIdentityAuditCard(ctx,user.id)}${card({title:'已连接的客户端'},table(CLIENT_COLUMNS,devices.filter(device=>device.token.user===user.id).map(device=>clientRow(device,link(href('/console/team',{circle:device.id}),clientLabel(device)))),noClients(ctx.admin)))}<footer class="ch-inspector-foot">${ctx.admin?html`${actionLink('/console/team/'+user.id+'?deletion=preview#'+deletionDialogId,'删除成员…','danger')}`:''}</footer></div>`;
+  inspector=html`<div data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">成员</span>${chip(uiLabelOf('account_status',user.deleted_at?'deleted':user.disabled?'disabled':'enabled'),user.disabled?'plain':'pass')}</div><h2 class="${INSPECTOR_PARTS.title}">${user.name}</h2>${fullNames.has(user.id)?html`<p class="${BASE.meta}" data-full-name>姓名：${evidence(fullNames.get(user.id)!)}</p>`:''}${card({title:'权限'},html`${definitions(permissions)}${capacity}`)}${ctx.admin?html`<div class="${BASE.actions}">${link(memberCapabilitiesHref(user.id),'按这个成员的视角看')}${commandLink(publish,'调整发布权…')}</div>`:''}${card({title:'工作流分配'},table([uiLabelOf('pack_kind','workflow'),'可使用'],rows,'尚无工作流',undefined,{selected:packs.findIndex(pack=>pack.id===workflow),hrefs:packs.map(pack=>href('/console/team/'+user.id,{workflow:pack.id}))}))}${selectedAssignment}${memberOps}${await externalIdentityAuditCard(ctx,user.id)}${card({title:'已连接的客户端'},table(CLIENT_COLUMNS,devices.filter(device=>device.token.user===user.id).map(device=>clientRow(device,link(href('/console/team',{circle:device.id}),clientLabel(device)))),noClients(ctx.admin)))}<footer class="${INSPECTOR_PARTS.foot}">${ctx.admin?html`${actionLink('/console/team/'+user.id+'?deletion=preview#'+deletionDialogId,'删除成员…','danger')}`:''}</footer></div>`;
  }else{
   const capacity=await teamCapacityUi(ctx);
   confirmations=html`${confirmations}${capacity.dialog}`;
@@ -221,7 +225,7 @@ async function teamCapacityUi(ctx: PageContext): Promise<{ line: Html; dialog: H
   if (ctx.admin && spaces) { try { usage = await spaces.usage(ctx.principal, 'team'); } catch { usage = null; } }
   if (!usage) return { line: html``, dialog: html`` };
   return {
-    line: html`<div class="hub-stack" data-team-capacity>${capacityMeter(usage, 'team')}<p class="ch-meta"><a href="#adjust-team-capacity">调整容量…</a></p></div>`,
+    line: html`<div class="hub-stack" data-team-capacity>${capacityMeter(usage, 'team')}<p class="${BASE.meta}"><a href="#adjust-team-capacity">调整容量…</a></p></div>`,
     dialog: await spaceCapacityDialog(ctx, 'team', usage),
   };
 }
@@ -257,7 +261,7 @@ export async function teamsPage(ctx: PageContext): Promise<PageResult> {
         hrefs: rows.map((row) => detailPath(row.id)),
       }, { flush: true }), { flush: true });
   const adminActions = ctx.admin && rows.length > 0
-    ? html`<div class="ch-actions">${rows.map((row) => actionLink(`#delete-team-${row.id}`, `删除 ${row.name}…`, 'danger'))}</div>`
+    ? html`<div class="${BASE.actions}">${rows.map((row) => actionLink(`#delete-team-${row.id}`, `删除 ${row.name}…`, 'danger'))}</div>`
     : html``;
   const visibleTabs = ctx.admin ? TEAM_TABS : (['teams'] as const);
   const tabs = segments('成员与团队', [...visibleTabs].map((key) => ({
@@ -350,7 +354,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
     { required: true, disabled: addCandidates.length === 0 },
   ))}`, '加入'));
   const unassignedBusiness = resources.filter((row) => !assignedBusinessIds.has(row.id));
-  const assignResource = card({ title: '批量分配业务系统', hint: '可一次勾选多个业务系统分给本团队。' }, actionForm('resource-assign', ctx.csrf ?? '', html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${unassignedBusiness.length === 0 ? html`<p class="ch-meta">没有未分配的业务系统。</p>` : html`${fieldGrid(unassignedBusiness.map((row) => checkbox({ name: 'resources', value: row.id, label: row.name, wide: true })))}`}`, '分配选中的业务系统', { primary: true }));
+  const assignResource = card({ title: '批量分配业务系统', hint: '可一次勾选多个业务系统分给本团队。' }, actionForm('resource-assign', ctx.csrf ?? '', html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${unassignedBusiness.length === 0 ? html`<p class="${BASE.meta}">没有未分配的业务系统。</p>` : html`${fieldGrid(unassignedBusiness.map((row) => checkbox({ name: 'resources', value: row.id, label: row.name, wide: true })))}`}`, '分配选中的业务系统', { primary: true }));
   const packCount = assignedPacks.size;
   const resourceCount = assignedBusiness.length;
   const environmentCount = assignedEnvironments.length;
@@ -367,7 +371,7 @@ ${card({ title: '概况' }, definitions([['名称', team.name], ['成员', count
 ${card({ title: '成员' }, table(['用户名', '姓名', '角色', '状态', '加入时间', ''], memberRows, '没有成员'))}
 ${addMember}
 ${card({ title: '工作流分配' }, table([uiLabelOf('pack_kind', 'workflow'), '状态', ''], packRows, '尚无工作流'))}
-${card({ title: '批量分配工作流', hint: '可一次勾选多个工作流分给本团队。' }, actionForm('pack-assign-team', ctx.csrf ?? '', html`${teamFields}${workflows.filter((pack) => !assignedPacks.has(pack.id)).length === 0 ? html`<p class="ch-meta">没有未分配的工作流。</p>` : html`${fieldGrid(workflows.filter((pack) => !assignedPacks.has(pack.id)).map((pack) => checkbox({ name: 'packs', value: pack.id, label: pack.title, wide: true })))}`}`, '分配选中的工作流', { primary: true }))}
+${card({ title: '批量分配工作流', hint: '可一次勾选多个工作流分给本团队。' }, actionForm('pack-assign-team', ctx.csrf ?? '', html`${teamFields}${workflows.filter((pack) => !assignedPacks.has(pack.id)).length === 0 ? html`<p class="${BASE.meta}">没有未分配的工作流。</p>` : html`${fieldGrid(workflows.filter((pack) => !assignedPacks.has(pack.id)).map((pack) => checkbox({ name: 'packs', value: pack.id, label: pack.title, wide: true })))}`}`, '分配选中的工作流', { primary: true }))}
 ${card({ title: '业务系统分配' }, table(['名称', '分配时间', ''], resourceRows, '尚未分配业务系统'))}
 ${assignResource}
 ${card({ title: '测试环境分配', hint: '测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。' }, table(['目标', '分配时间', ''], environmentRows, '尚未分配测试环境'))}

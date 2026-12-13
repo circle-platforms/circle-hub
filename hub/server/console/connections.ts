@@ -21,6 +21,10 @@ import { componentRows } from './components-page.ts';
 import { packWarrant } from '../../dispatch/api.ts';
 import { adminConnectionTabs, CONNECTION_TABS, CONNECTION_TAB_LABEL, type ConnectionTab } from './connection-tabs.ts';
 import { componentsPath, executorDefinitionPath } from './routes.ts';
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { tagClass } from 'circle-design/components/tag';
 
 export type Circle = ConnectedClient;
 
@@ -47,7 +51,7 @@ export function clientRow(item: ConnectedClient, name: Html): unknown[] {
 }
 /** One connection in the Inspector: what it reported and how it connected; where the name came from only in the details. */
 export function clientInspector(item: ConnectedClient): Html {
-  return html`<span class="ch-tag">客户端</span><h2 class="ch-inspector-title">${evidence(item.name)}</h2>${facts([['客户端版本', item.version ? evidence(item.version) : '未报告'], ['成员', item.owner], ['连接方式', connectionText(item)], ['最近凭据使用', item.token.last_used_at===null?'未记录':when(item.token.last_used_at)], ['最近报告名称', item.reported ? when(item.reported.at) : '未报告']])}<p class="ch-meta">此项来自有效凭据和客户端声明，不代表实时在线；未记录不表示离线。</p>${technical(facts([['名称来源', nameOrigin(item)], ['令牌', code(item.token.id)], ...(item.connection.kind === 'oauth' ? [['已登记的客户端', code(item.connection.client)] as [string, unknown]] : [])]))}`;
+  return html`<span class="${tagClass()}">客户端</span><h2 class="${INSPECTOR_PARTS.title}">${evidence(item.name)}</h2>${facts([['客户端版本', item.version ? evidence(item.version) : '未报告'], ['成员', item.owner], ['连接方式', connectionText(item)], ['最近凭据使用', item.token.last_used_at===null?'未记录':when(item.token.last_used_at)], ['最近报告名称', item.reported ? when(item.reported.at) : '未报告']])}<p class="${BASE.meta}">此项来自有效凭据和客户端声明，不代表实时在线；未记录不表示离线。</p>${technical(facts([['名称来源', nameOrigin(item)], ['令牌', code(item.token.id)], ...(item.connection.kind === 'oauth' ? [['已登记的客户端', code(item.connection.client)] as [string, unknown]] : [])]))}`;
 }
 
 const shortJob = (job: string): string => job.slice(0, 12);
@@ -87,10 +91,10 @@ export async function heldOccupancyForEnvironment(
 
 export function unassignOccupancyFields(occupancy: HeldOccupancy[] | null): Html {
   if (occupancy === null) {
-    return html`<p class="ch-meta" data-unassign-occupancy="unknown">当前占用暂不可读；撤回后预订仍留在持有人名下，可稍后用 circle-hub lease release 强制释放。</p>`;
+    return html`<p class="${BASE.meta}" data-unassign-occupancy="unknown">当前占用暂不可读；撤回后预订仍留在持有人名下，可稍后用 circle-hub lease release 强制释放。</p>`;
   }
   if (occupancy.length === 0) {
-    return html`<p class="ch-meta" data-unassign-occupancy="none">当前没有读到该账户或团队成员在此测试环境上的预订。</p>`;
+    return html`<p class="${BASE.meta}" data-unassign-occupancy="none">当前没有读到该账户或团队成员在此测试环境上的预订。</p>`;
   }
   return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后将在撤回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`测试环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
 }
@@ -114,18 +118,18 @@ function checkPresentation(check: EnvironmentLastCheck): { text: string; tone: T
 
 export function environmentCheckCell(view: ExecutorView): Html {
   const check = environmentLastCheck(view);
-  if (check === undefined) return html`<span class="ch-meta">尚无核对</span>`;
-  if (check === null) return html`<span class="ch-unknown">未知</span>`;
+  if (check === undefined) return html`<span class="${BASE.meta}">尚无核对</span>`;
+  if (check === null) return html`<span class="${BASE.unknown}">未知</span>`;
   const { text, tone } = checkPresentation(check);
   const failed = check.items.filter((item) => item.ok === false).length;
   const note = failed > 0 ? `${failed} 项错误` : check.items.some((item) => item.ok === null) ? '含未知项' : '各项正确';
-  return html`${when(check.at)}<div class="ch-meta">${chip(text, tone)} · ${note}</div>`;
+  return html`${when(check.at)}<div class="${BASE.meta}">${chip(text, tone)} · ${note}</div>`;
 }
 
 export function environmentCheckFacts(view: ExecutorView): Array<[string, unknown]> {
   const check = environmentLastCheck(view);
   if (check === undefined) return [['最近核对', '尚无核对']];
-  if (check === null) return [['最近核对', html`<span class="ch-unknown">未知</span>`]];
+  if (check === null) return [['最近核对', html`<span class="${BASE.unknown}">未知</span>`]];
   const { text, tone } = checkPresentation(check);
   const rows: Array<[string, unknown]> = [
     ['最近核对', html`${when(check.at)} ${chip(text, tone)}`],
@@ -133,7 +137,7 @@ export function environmentCheckFacts(view: ExecutorView): Array<[string, unknow
   for (const item of check.items) {
     const status = item.ok === true ? '已确认' : item.ok === false ? '错误' : '未知';
     const detail = [item.detail, item.next_action].filter(Boolean).join('；');
-    rows.push([item.name, detail ? html`${status}<div class="ch-meta">${detail}</div>` : status]);
+    rows.push([item.name, detail ? html`${status}<div class="${BASE.meta}">${detail}</div>` : status]);
   }
   return rows;
 }
@@ -200,11 +204,11 @@ const bySlot = ([a]: readonly [string, string], [b]: readonly [string, string]):
  */
 export function executorRegistrationFacts(view: ExecutorView): Array<[string, unknown]> {
   const documents = view.documents === undefined
-    ? html`<span class="ch-unknown">未知</span>`
+    ? html`<span class="${BASE.unknown}">未知</span>`
     : Object.keys(view.documents).length === 0
       ? '没有登记'
       : html`${Object.entries(view.documents).sort(bySlot).map(([slot, name]) => html`<div>${slot}：${evidence(name)}</div>`)}`;
-  const warrant = view.warrant === undefined ? html`<span class="ch-unknown">未知</span>` : view.warrant === null ? '没有指定' : code(view.warrant);
+  const warrant = view.warrant === undefined ? html`<span class="${BASE.unknown}">未知</span>` : view.warrant === null ? '没有指定' : code(view.warrant);
   return [['输入槽文档', documents], ['指定的核验函数', warrant]];
 }
 
@@ -246,7 +250,7 @@ function targetAssignForm(
   userChoices: Array<{ value: string; label: string }>,
 ): Html {
   if (teamChoices.length === 0 && userChoices.length === 0) {
-    return html`<p class="ch-meta">尚无团队或启用账户，无法分配。</p>`;
+    return html`<p class="${BASE.meta}">尚无团队或启用账户，无法分配。</p>`;
   }
   const boxes = rows.map((row) => checkbox({ name: 'executors', value: row.id, checked: true, label: technicalCode(row.id), hint: row.enabled ? undefined : '已停用', wide: true }));
   const teamField = teamChoices.length === 0
@@ -258,7 +262,7 @@ function targetAssignForm(
   return postForm({
     action: '/console/admin/do/executor-assign',
     csrf,
-    fields: html`<p class="ch-meta">目标 ${target}：勾选要一起分配的执行器，再选团队或账户之一。</p>${boxes}${teamField}${userField}`,
+    fields: html`<p class="${BASE.meta}">目标 ${target}：勾选要一起分配的执行器，再选团队或账户之一。</p>${boxes}${teamField}${userField}`,
     submit: '分配所选',
     primary: true,
   });
@@ -294,7 +298,7 @@ async function environmentAdminForms(ctx: PageContext, executors: readonly Execu
     }));
   const groups = executorsByTarget(executors ?? []);
   const grouped = groups.length === 0
-    ? html`<p class="ch-meta">尚无已登记的执行器。</p>`
+    ? html`<p class="${BASE.meta}">尚无已登记的执行器。</p>`
     : html`${groups.map(({ target, rows }) => card(
       { title: `测试环境 ${target}`, hint: '按执行器目标归组，一次可把同组多个执行器分给同一团队或账户。测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。' },
       html`${table(
@@ -304,7 +308,7 @@ async function environmentAdminForms(ctx: PageContext, executors: readonly Execu
           let gateway = row.endpoint;
           try { gateway = new URL(gateway).origin; } catch { }
           const { update, disable } = executorForms(csrf, row.id, row.enabled);
-          return [technicalCode(row.id), gateway, row.resources.length, chip(state.text, state.tone), html`<div class="hub-column" data-executor-ops>${update}${disable ?? html`<span class="ch-meta">已停用</span>`}</div>`];
+          return [technicalCode(row.id), gateway, row.resources.length, chip(state.text, state.tone), html`<div class="hub-column" data-executor-ops>${update}${disable ?? html`<span class="${BASE.meta}">已停用</span>`}</div>`];
         }),
       )}${targetAssignForm(csrf, target, rows, teamChoices, userChoices)}`,
     ))}`;
@@ -327,7 +331,7 @@ export function hostedComponentsCard(ctx: PageContext): Html {
       rows.map((row) => [
         row.title ?? `第 ${row.place} 个托管组件`,
         row.component === null ? chip('没有启动', 'fail') : chip('由本 Hub 提供', 'judgment'),
-        row.id === null ? html`<span class="ch-unknown">未知</span>` : code(componentEndpointPath(row.id)),
+        row.id === null ? html`<span class="${BASE.unknown}">未知</span>` : code(componentEndpointPath(row.id)),
         row.component === null ? '没有启动，原因记在管理员日志里。' : 'Circle 用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目自动出现；其他客户端把入口地址加成一个 MCP 条目，登录方式与 Hub 的条目相同。',
       ]),
     ),
@@ -384,31 +388,31 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const reads=tab==='systems'?await systemReads(ctx,resources.map(resource=>resource.id)):new Map<string,never>();
  const audienceById=new Map<string,string>();
  if(ctx.admin)for(const resource of resources)audienceById.set(resource.id,await resourceAudienceText(ctx,resource.id));
- const systems=ctx.admin?table(['系统',uiLabelOf('pack_kind','system'),'环境','使用范围','访问地址','访问方式','状态',tooltip('近 24 小时读取','读取次数取自读取清单，耗时为已完成读取从开始到结束的时间中位数。')],resources.map(resource=>{const state=systemState(resource);return [link('/console/connections',resource.name,{system:resource.id}),systemPackTitle(resource),isEnvironment(resource.environment)?uiLabelOf('environment',resource.environment):resource.environment,audienceById.get(resource.id)??'未知',resource.origins?html`${Object.entries(resource.origins).map(([role,origin])=>html`<div>${role}：${origin}${resource.allow_plaintext?.includes(origin)?html` <span class="ch-meta">明文 http</span>`:''}</div>`)}`:'未配置',html`${chip('只读','judgment')}${plaintextElsewhere(resource).length?html`<p class="ch-meta">明文 http：${plaintextElsewhere(resource).join('、')}</p>`:''}`,html`${chip(state.text,state.tone)}${resource.binding_error?errorLine(resource.binding_error.message):''}`,reads===null?'暂不可用':readsText(reads.get(resource.id))];}),'尚无业务系统',undefined,{selected:resources.findIndex(resource=>resource.id===systemId),hrefs:resources.map(resource=>href('/console/connections',{system:resource.id}))},{flush:true}):html`<p class="ch-meta">业务系统的配置仅管理员可见；任务中的读取显示在各任务的执行过程中。</p>`;
+ const systems=ctx.admin?table(['系统',uiLabelOf('pack_kind','system'),'环境','使用范围','访问地址','访问方式','状态',tooltip('近 24 小时读取','读取次数取自读取清单，耗时为已完成读取从开始到结束的时间中位数。')],resources.map(resource=>{const state=systemState(resource);return [link('/console/connections',resource.name,{system:resource.id}),systemPackTitle(resource),isEnvironment(resource.environment)?uiLabelOf('environment',resource.environment):resource.environment,audienceById.get(resource.id)??'未知',resource.origins?html`${Object.entries(resource.origins).map(([role,origin])=>html`<div>${role}：${origin}${resource.allow_plaintext?.includes(origin)?html` <span class="${BASE.meta}">明文 http</span>`:''}</div>`)}`:'未配置',html`${chip('只读','judgment')}${plaintextElsewhere(resource).length?html`<p class="${BASE.meta}">明文 http：${plaintextElsewhere(resource).join('、')}</p>`:''}`,html`${chip(state.text,state.tone)}${resource.binding_error?errorLine(resource.binding_error.message):''}`,reads===null?'暂不可用':readsText(reads.get(resource.id))];}),'尚无业务系统',undefined,{selected:resources.findIndex(resource=>resource.id===systemId),hrefs:resources.map(resource=>href('/console/connections',{system:resource.id}))},{flush:true}):html`<p class="${BASE.meta}">业务系统的配置仅管理员可见；任务中的读取显示在各任务的执行过程中。</p>`;
  const period=reads===null?undefined:[...reads.values()][0];
- const systemFacts=html`<p class="ch-meta" data-tab-facts>已启用 ${count(resources.filter(resource=>resource.enabled).length)} 个，共 ${count(resources.length)} 个${period?html` · 统计时段 ${when(period.since)} 至 ${when(period.until)}`:''}</p>`;
+ const systemFacts=html`<p class="${BASE.meta}" data-tab-facts>已启用 ${count(resources.filter(resource=>resource.enabled).length)} 个，共 ${count(resources.length)} 个${period?html` · 统计时段 ${when(period.since)} 至 ${when(period.until)}`:''}</p>`;
  const orderedExecutors=executors===null?null:executorsByTarget(executors).flatMap((group)=>group.rows);
  // Two executors of one environment differ in the workflow whose verification they run: the row names it.
  const workflowTitles=teamWorkflowTitles(listings);
- const executorPurpose=(executor:ExecutorView)=>{const title=workflowTitles.get(packWarrant(executor.warrant)?.pack??'');return title===undefined?'':html` <p class="ch-meta">用途：${title}</p>`;};
- const environmentRows=(orderedExecutors??[]).map(executor=>{const state=environmentState(executor),latest=executor.state?.latest,calls=executor.calls_24h;let gateway=executor.endpoint;try{gateway=new URL(gateway).origin;}catch{}return [html`${link('/console/connections',executor.target,{environment:executor.id})}${executorPurpose(executor)}`,technicalCode(executor.id),executor.state?.known.version?executor.state.reported_version?technicalCode(executor.state.reported_version):'未上报':'未知',gateway,executor.resources.length,environmentCheckCell(executor),executor.state?.known.latest?latest?html`${latest.run?link('/console/runs/'+latest.run,when(latest.at)):when(latest.at)}<div class="ch-meta">${uiLabelOf('effect_outcome',latest.outcome)}${latest.frozen?' · 执行结果未确认':''}</div>`:'尚无执行':'未知',calls?calls.calls===0&&!calls.partial?'近 24 小时无调用':html`${calls.partial?'至少 ':''}${calls.calls} 次<div class="ch-meta">中位 ${calls.median_ms===null?'未知':duration(calls.median_ms)} · 最慢 ${calls.slowest_ms===null?'未知':duration(calls.slowest_ms)}</div>`:'暂不可用',html`${chip(state.text,state.tone)}${state.detail.map(line=>html`<p class="ch-meta">${line}</p>`)}`];});
- const environmentTable=!ctx.admin?html`<p class="ch-meta">运行环境仅管理员可见；已分配的测试环境在「我能做的事」。${link('/console/me','打开')}</p>`:executors===null?html`<p class="ch-meta">${executorsFailed?'运行环境列表暂不可用。':'这个 Hub 进程未接入在运行环境上执行；运行环境在运行 Hub 的服务器上以 circle-hub executor 登记。'}</p>`:table(['运行环境','执行器','执行器版本','网关','资源','最近核对','最近执行','响应时间','状态'],environmentRows,{title:'尚无运行环境',text:'在运行 Hub 的服务器上以 circle-hub executor 登记后列在这里。'},undefined,{selected:orderedExecutors!.findIndex(executor=>executor.id===environmentId),hrefs:orderedExecutors!.map(executor=>href('/console/connections',{environment:executor.id}))},{flush:true});
- const readinessSection=html`<div class="hub-column" data-environment-readiness>${readinessTargets.length?readinessCards.map(card=>card.body):ctx.deps.dispatch?.readiness?html`<p class="ch-meta">${ctx.admin?'尚无运行环境目标。':'尚无已分配的运行环境；请管理员分配后重读。'}</p>`:readinessUnknownNotice()}${!ctx.deps.dispatch?.readiness&&readinessTargets.length?html`<p class="ch-meta">上列目标的只读报告尚未接线；页面不作许可判断。</p>`:''}</div>`;
+ const executorPurpose=(executor:ExecutorView)=>{const title=workflowTitles.get(packWarrant(executor.warrant)?.pack??'');return title===undefined?'':html` <p class="${BASE.meta}">用途：${title}</p>`;};
+ const environmentRows=(orderedExecutors??[]).map(executor=>{const state=environmentState(executor),latest=executor.state?.latest,calls=executor.calls_24h;let gateway=executor.endpoint;try{gateway=new URL(gateway).origin;}catch{}return [html`${link('/console/connections',executor.target,{environment:executor.id})}${executorPurpose(executor)}`,technicalCode(executor.id),executor.state?.known.version?executor.state.reported_version?technicalCode(executor.state.reported_version):'未上报':'未知',gateway,executor.resources.length,environmentCheckCell(executor),executor.state?.known.latest?latest?html`${latest.run?link('/console/runs/'+latest.run,when(latest.at)):when(latest.at)}<div class="${BASE.meta}">${uiLabelOf('effect_outcome',latest.outcome)}${latest.frozen?' · 执行结果未确认':''}</div>`:'尚无执行':'未知',calls?calls.calls===0&&!calls.partial?'近 24 小时无调用':html`${calls.partial?'至少 ':''}${calls.calls} 次<div class="${BASE.meta}">中位 ${calls.median_ms===null?'未知':duration(calls.median_ms)} · 最慢 ${calls.slowest_ms===null?'未知':duration(calls.slowest_ms)}</div>`:'暂不可用',html`${chip(state.text,state.tone)}${state.detail.map(line=>html`<p class="${BASE.meta}">${line}</p>`)}`];});
+ const environmentTable=!ctx.admin?html`<p class="${BASE.meta}">运行环境仅管理员可见；已分配的测试环境在「我能做的事」。${link('/console/me','打开')}</p>`:executors===null?html`<p class="${BASE.meta}">${executorsFailed?'运行环境列表暂不可用。':'这个 Hub 进程未接入在运行环境上执行；运行环境在运行 Hub 的服务器上以 circle-hub executor 登记。'}</p>`:table(['运行环境','执行器','执行器版本','网关','资源','最近核对','最近执行','响应时间','状态'],environmentRows,{title:'尚无运行环境',text:'在运行 Hub 的服务器上以 circle-hub executor 登记后列在这里。'},undefined,{selected:orderedExecutors!.findIndex(executor=>executor.id===environmentId),hrefs:orderedExecutors!.map(executor=>href('/console/connections',{environment:executor.id}))},{flush:true});
+ const readinessSection=html`<div class="hub-column" data-environment-readiness>${readinessTargets.length?readinessCards.map(card=>card.body):ctx.deps.dispatch?.readiness?html`<p class="${BASE.meta}">${ctx.admin?'尚无运行环境目标。':'尚无已分配的运行环境；请管理员分配后重读。'}</p>`:readinessUnknownNotice()}${!ctx.deps.dispatch?.readiness&&readinessTargets.length?html`<p class="${BASE.meta}">上列目标的只读报告尚未接线；页面不作许可判断。</p>`:''}</div>`;
  const dialogs:CommandDialog[]=[];let inspector:Html;
- if(chosen){const toggle=commands.resourceToggle(chosen),relogin=commands.resourceResetLogin(chosen);dialogs.push(toggle,relogin);inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">业务系统</span>${chip(systemState(chosen).text,systemState(chosen).tone)}</div><h2 class="ch-inspector-title">${chosen.name}</h2>${facts([['环境',isEnvironment(chosen.environment)?uiLabelOf('environment',chosen.environment):chosen.environment],['使用范围',audienceById.get(chosen.id)??'未知'],['访问方式','只读'],['访问地址',html`${Object.values(chosen.origins??{}).map(origin=>html`<p>${origin}</p>`)}`],['近 24 小时读取',reads===null?'暂不可用':readsText(reads.get(chosen.id))]])}${technical(html`${code(chosen.id)} ${code(chosen.system_pack)}`)}<footer class="ch-inspector-foot">${commandLink(toggle,chosen.enabled?'停用…':'启用…',chosen.enabled?'ch-btn ch-btn--danger':'ch-btn ch-btn--secondary')}${commandLink(relogin,'重新认证…')}</footer></div>`;
- }else if(circle){const revoke=commands.tokenRevoke(circle.token,circle.owner);if(ctx.admin)dialogs.push(revoke);inspector=html`<div data-inspector-content>${clientInspector(circle)}<footer class="ch-inspector-foot">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):ownDisconnect(circle)}</footer></div>`;
+ if(chosen){const toggle=commands.resourceToggle(chosen),relogin=commands.resourceResetLogin(chosen);dialogs.push(toggle,relogin);inspector=html`<div data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">业务系统</span>${chip(systemState(chosen).text,systemState(chosen).tone)}</div><h2 class="${INSPECTOR_PARTS.title}">${chosen.name}</h2>${facts([['环境',isEnvironment(chosen.environment)?uiLabelOf('environment',chosen.environment):chosen.environment],['使用范围',audienceById.get(chosen.id)??'未知'],['访问方式','只读'],['访问地址',html`${Object.values(chosen.origins??{}).map(origin=>html`<p>${origin}</p>`)}`],['近 24 小时读取',reads===null?'暂不可用':readsText(reads.get(chosen.id))]])}${technical(html`${code(chosen.id)} ${code(chosen.system_pack)}`)}<footer class="${INSPECTOR_PARTS.foot}">${commandLink(toggle,chosen.enabled?'停用…':'启用…',chosen.enabled?btnClass({ variant: 'danger' }):btnClass({ variant: 'secondary' }))}${commandLink(relogin,'重新认证…')}</footer></div>`;
+ }else if(circle){const revoke=commands.tokenRevoke(circle.token,circle.owner);if(ctx.admin)dialogs.push(revoke);inspector=html`<div data-inspector-content>${clientInspector(circle)}<footer class="${INSPECTOR_PARTS.foot}">${ctx.admin?commandLink(revoke,'断开…',btnClass({ variant: 'danger' })):ownDisconnect(circle)}</footer></div>`;
  }else if(environment){const state=environmentState(environment),{update,disable}=executorForms(ctx.csrf??'',environment.id,environment.enabled),actions:Html[]=[update,...(disable?[disable]:[]),button(executorDefinitionPath(),'下载定义',{params:{executor:environment.id},hint:'定义里的凭据只是密钥的名字，没有密钥的值；改好以后用上面的「更新」上传整份定义'})];
   if(environment.state?.bed_hold){const clear=commands.bedHoldClear(environment);dialogs.push(clear);actions.push(commandLink(clear,'确认已恢复…'));}
-  const frozen=environment.state?.holding?.find(job=>job.frozen);if(frozen){const dispose=commands.jobDispose(frozen.job);dialogs.push(dispose);actions.push(commandLink(dispose,'处置执行结果…','ch-btn ch-btn--danger'));if(frozen.run)actions.push(link('/console/runs/'+frozen.run,'查看任务'));}
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">运行环境</span>${chip(state.text,state.tone)}</div><h2 class="ch-inspector-title">${environment.target}</h2>${state.detail.map(line=>html`<p>${line}</p>`)}${facts([...environmentCheckFacts(environment),['资源',environment.resources.length],['网关',environment.endpoint],...executorRegistrationFacts(environment)])}${executorDocumentsForm(ctx.csrf??'',environment)}${technicalCode(environment.id)}<footer class="ch-inspector-foot">${actions}</footer></div>`;
+  const frozen=environment.state?.holding?.find(job=>job.frozen);if(frozen){const dispose=commands.jobDispose(frozen.job);dialogs.push(dispose);actions.push(commandLink(dispose,'处置执行结果…',btnClass({ variant: 'danger' })));if(frozen.run)actions.push(link('/console/runs/'+frozen.run,'查看任务'));}
+  inspector=html`<div data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">运行环境</span>${chip(state.text,state.tone)}</div><h2 class="${INSPECTOR_PARTS.title}">${environment.target}</h2>${state.detail.map(line=>html`<p>${line}</p>`)}${facts([...environmentCheckFacts(environment),['资源',environment.resources.length],['网关',environment.endpoint],...executorRegistrationFacts(environment)])}${executorDocumentsForm(ctx.csrf??'',environment)}${technicalCode(environment.id)}<footer class="${INSPECTOR_PARTS.foot}">${actions}</footer></div>`;
  }else inspector=html``;
  // Decision 151: with nothing selected there is no pane. The figures it repeated stand in the row at the top of the page.
  const selected=!!(chosen||circle||environment);
- const clients=liveModule('circles',['member.connected'],html`<p class="ch-meta" data-tab-facts>${tooltip(`24 小时内使用过 ${count(recent)} 个`,'每行对应有效凭据；名称优先取最近报告，其次登记名称或令牌标签。最近凭据使用不是在线状态，未记录不表示离线。')}</p>${box(null,table(CLIENT_COLUMNS,circles.map(item=>clientRow(item,link('/console/connections',clientLabel(item),{circle:item.token.id}))),noClients(ctx.admin),undefined,{selected:circles.findIndex(item=>item.token.id===circleId),hrefs:circles.map(item=>href('/console/connections',{circle:item.token.id}))},{flush:true}),{flush:true})}${ctx.admin?'':html`<p class="ch-meta">业务系统的配置仅管理员可见。测试环境与占用见 ${link("/console/me","我能做的事")}；只读就绪报告在「运行环境」页签，任务中的读取显示在各任务的执行过程中。</p>`}`);
+ const clients=liveModule('circles',['member.connected'],html`<p class="${BASE.meta}" data-tab-facts>${tooltip(`24 小时内使用过 ${count(recent)} 个`,'每行对应有效凭据；名称优先取最近报告，其次登记名称或令牌标签。最近凭据使用不是在线状态，未记录不表示离线。')}</p>${box(null,table(CLIENT_COLUMNS,circles.map(item=>clientRow(item,link('/console/connections',clientLabel(item),{circle:item.token.id}))),noClients(ctx.admin),undefined,{selected:circles.findIndex(item=>item.token.id===circleId),hrefs:circles.map(item=>href('/console/connections',{circle:item.token.id}))},{flush:true}),{flush:true})}${ctx.admin?'':html`<p class="${BASE.meta}">业务系统的配置仅管理员可见。测试环境与占用见 ${link("/console/me","我能做的事")}；只读就绪报告在「运行环境」页签，任务中的读取显示在各任务的执行过程中。</p>`}`);
  const content=tab==='clients'?clients
   :tab==='systems'?liveModule('systems',['system.added','system.status'],html`${systemFacts}${box(null,systems,{flush:true})}${ctx.admin?hostedComponentsCard(ctx):''}`)
   :tab==='packs'?await packSources(ctx,'system',resources,{listings,bare:true})
-  :liveModule('environments',['environment.status'],html`${executors?.length?html`<p class="ch-meta" data-tab-facts>${environmentNote(executors)}</p>`:''}${readinessSection}${box(null,environmentTable,{flush:true})}${ctx.admin?await environmentAdminForms(ctx,executors):''}`);
+  :liveModule('environments',['environment.status'],html`${executors?.length?html`<p class="${BASE.meta}" data-tab-facts>${environmentNote(executors)}</p>`:''}${readinessSection}${box(null,environmentTable,{flush:true})}${ctx.admin?await environmentAdminForms(ctx,executors):''}`);
  const body=html`<div class="hub-column" data-connections>${tabs}<div data-connection-tab="${tab}">${content}</div></div>`;
  return {status:200,body:page(ctx.chrome('连接',{active:'connections',hint:'业务系统只读访问，写操作尚未开放；运行环境就绪为本地只读观察；占用与冻结取执行记录；读取与响应时间接口仅提供近 24 小时，未推断更长时段。',actions:ctx.admin?html`${button('/console/operations/pack',`发布${uiLabelOf('pack_kind','system')}`,{params:{kind:'system'},icon:'upload'})}${button('/console/operations/system','接入业务系统',{primary:true,icon:'plus'})}`:html``}),pageLayout(body,{inspector:selected?liveModule('connection-inspector',['member.connected','system.added','system.status','environment.status'],html`${inspector}${dialogs.map(commandModal)}`):null,detail:selected,back:{href:href('/console/connections'),label:'返回连接'}}))};
 }

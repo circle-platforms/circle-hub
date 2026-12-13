@@ -19,7 +19,10 @@ import { sizeText, storageFacts } from './settings.ts';
 import { readsText, systemReads } from './trial.ts';
 import { box, kpi, rowList, tile, when, type Row } from './ui.ts';
 import { count, segments } from './components.ts';
-import { emptyClass } from 'circle-design/components/empty-state';
+import { emptyClass, EMPTY_PARTS } from 'circle-design/components/empty-state';
+import { boardClass, tilesClass } from 'circle-design/components/card';
+import { FIGURE_PARTS } from 'circle-design/components/chart-parts';
+import { statsClass } from 'circle-design/components/stat';
 import { rebuildNeededBanner } from './reset.ts';
 
 export const PERIODS = [7, 14, 30] as const;
@@ -132,7 +135,7 @@ export async function overviewPage(ctx: PageContext): Promise<PageResult> {
   const asked = groupRequests(requests, now), askedTotals = requestTotals(asked);
   const owed = new Map(works.map((work) => [work, owedOf(work, asked)]));
   // The four figures of the page; each says what it counts, and the first leads to the list it counts.
-  const kpis = html`<section class="ch-tiles" data-overview-kpis>
+  const kpis = html`<section class="${tilesClass()}" data-overview-kpis>
 ${tile(kpi('任务', count(works.length), { unit: '个', note: `${scope}共运行 ${count(tasks.length)} 次${awaiting > 0 ? ` · ${uiLabelOf('run_phase', 'awaiting')} ${count(awaiting)}` : ''}`, hint: TASK_RULE + '。', state: 'info' }), '/console/runs', '查看任务列表')}
 ${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
 ${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务按条目计入的运行里尚无结论的要求项；条目已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
@@ -146,7 +149,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
   });
   // The chart counts runs, a day at a time: a task run twice in a day is two of them, and the chart says 运行.
   const daily=chart('每日运行次数',columns.map((column)=>({label:column.label,values:[column.all]})),[{label:'运行',column:'运行次数',unit:'次运行'}],'bar',scope,undefined,{untitled:true});
-  const resultsTable=html`<details class="ch-figure-tableview"><summary>按结果以表格查看</summary>${table(['日期',...shown.map(phase=>uiLabelOf('run_phase',phase)),'结果暂不可用'],columns.map((column)=>[column.label,...column.parts,column.unread]))}</details>`;
+  const resultsTable=html`<details class="${FIGURE_PARTS.tableview}"><summary>按结果以表格查看</summary>${table(['日期',...shown.map(phase=>uiLabelOf('run_phase',phase)),'结果暂不可用'],columns.map((column)=>[column.label,...column.parts,column.unread]))}</details>`;
   const checks=checkCounts(currentTasks),checkTotal=checks.reduce((sum,item)=>sum+item.value,0);
   const checkCard=box({title:'检查项结果',meta:`共 ${count(checkTotal)} 项`,hint:scope+'各任务当前结果中的检查项；等待判定中不计入正确，未知与检查未完成单独统计，不计入错误。'},parts(checks.map(item=>({label:item.label,value:item.value,className:item.fill})),'检查项结果分布',{untitled:true}));
   const stuck=blockers(currentTasks);
@@ -155,7 +158,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     const resources = ctx.admin ? await ctx.deps.resources.list(ctx.principal) : [];
     return { resources, reads: await systemReads(ctx, resources.slice(0, 6).map((r) => r.id),now-since) };
   });
-  const systems = !ctx.admin ? html`` : box({ title: '业务系统读取', hint: '只读访问，不修改业务数据；'+scope+'的读取次数与耗时', tail: link('/console/connections', '查看全部业务系统') }, resources.length === 0 ? html`<p class="ch-empty-text">尚无业务系统。</p>` : rowList(resources.slice(0, 6).map((r) => ({ lead: dot(r.binding_error ? 'down' : r.enabled ? 'ok' : 'idle'), href: '/console/connections#systems', title: r.name, facts: [r.binding_error ? '配置有误' : r.enabled ? '启用' : '已停用', reads === null ? '暂不可用' : readsText(reads.get(r.id),scope)] })), { lined: true, flush: true }), { flush: resources.length > 0 });
+  const systems = !ctx.admin ? html`` : box({ title: '业务系统读取', hint: '只读访问，不修改业务数据；'+scope+'的读取次数与耗时', tail: link('/console/connections', '查看全部业务系统') }, resources.length === 0 ? html`<p class="${EMPTY_PARTS.text}">尚无业务系统。</p>` : rowList(resources.slice(0, 6).map((r) => ({ lead: dot(r.binding_error ? 'down' : r.enabled ? 'ok' : 'idle'), href: '/console/connections#systems', title: r.name, facts: [r.binding_error ? '配置有误' : r.enabled ? '启用' : '已停用', reads === null ? '暂不可用' : readsText(reads.get(r.id),scope)] })), { lined: true, flush: true }), { flush: resources.length > 0 });
   let state: Html;
   if (ctx.admin) {
     const facts = ctx.hub;
@@ -174,7 +177,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
       const rooted = await Promise.all(lines.map((line) => ctx.deps.knowledge.hasRoot ? ctx.deps.knowledge.hasRoot(line.id) : ctx.deps.knowledge.builds(line.id).then((builds) => builds.some((build) => build.root !== null))));
       return { lines, current: rooted.filter(Boolean).length };
     });
-    state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats ch-stats--plain">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
+    state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="${statsClass({ plain: true })}">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
   }
   const periods = segments('时间范围', PERIODS.map((n) => ({ href: `/console/overview?days=${n}`, label: `${n} 天`, current: n === days })));
   // One row a task, by the run it speaks by. First what waits for someone (a request or an undecided requirement), then
@@ -189,12 +192,12 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     // The row opens the run it speaks by, or the list of the task's runs when what it owes lies on another of them.
     return {href:owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run),title:taskTitle(task.run,titles),facts:[html`${who} · ${when(newest.run.started_at)}`,work.rounds.length>1||cut?`${runsText(work.rounds.length,cut)}${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}${cut?`，${NOT_READ}`:''}`:undefined],state:taskChip(task.statistics),owed:owing(work)||undefined} satisfies Row;
   }));
-  const taskList=html`<section class="hub-stack" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它读到的运行里开始得最晚、没有放弃的那次运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?rowList(rows,{lined:true,flush:true}):html`<section class="${emptyClass({card:true})}"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
+  const taskList=html`<section class="hub-stack" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它读到的运行里开始得最晚、没有放弃的那次运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?rowList(rows,{lined:true,flush:true}):html`<section class="${emptyClass({card:true})}"><h3 class="${EMPTY_PARTS.title}">所选时段没有任务</h3><p class="${EMPTY_PARTS.text}">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
   // One question per page (decision 151): what needs attention. The figures first, the tasks beside their statistics; no
   // folded sections and nothing that is only planned.
   const rebuild = ctx.rebuildNeeded ? rebuildNeededBanner(ctx.rebuildNeeded) : '';
   const body = html`${rebuild}${liveModule('overview-kpis', ['task.updated', 'request.updated'], kpis)}
-<div class="ch-board">${liveModule('overview-priority', ['task.updated','request.updated'],taskList)}
+<div class="${boardClass()}">${liveModule('overview-priority', ['task.updated','request.updated'],taskList)}
 <div class="hub-column" data-overview-side>${liveModule('overview-results', ['task.updated'], html`<div class="hub-column">${checkCard}${box({title:'每日运行',meta:scope},html`${daily}${resultsTable}`)}${stuckCard}</div>`)}
 ${liveModule('overview-state', ['task.updated', 'system.added', 'system.status', 'knowledge.published'], html`<div class="hub-column">${systems}${state}</div>`)}</div></div>`;
   return {

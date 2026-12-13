@@ -9,6 +9,9 @@ import {knowledgeSearchScopeLabel,knowledgeState,timestamp} from './knowledge-di
 import {sharingRows} from './sharing-history.ts';
 import {NO_TEAM_SHARES} from './feedback.ts';
 import type {EmptyState} from './html.ts';
+import { BASE } from 'circle-design/base';
+import { controlClass } from 'circle-design/components/text-field';
+import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
 
 /** What appears in an empty scope, and the one action that fills it (none for a reader who cannot write there). */
 function noEntries(ctx:PageContext,scope:string,local:boolean):EmptyState{
@@ -42,12 +45,12 @@ export async function knowledgeHome(ctx:PageContext):Promise<Html>{
   const location=[knowledgeSearchScopeLabel(group),...(group==='shared'?[await ctx.userName(space)]:[]),...(path==='/'?[]:[directoryName(path)])].join(' › ');
   return {at:entry.body.at,cells:[link('/console/knowledge/space',evidence(entry.body.content.statement),{space,path,entry:entry.row.entry,scope}),location,audience.text,knowledgeState(entry.row.status),timestamp(entry.body.at)]};
  }));
- const search=filterForm('/console/search', html`<input type="hidden" name="scope" value="${scope}">${filterField('关键词',html`<input class="ch-control" name="q" required maxlength="200">`,{grow:true})}`, '搜索');
- const controls=scope==='personal'&&!local?html`<div class="ch-actions">${button('/console/knowledge/space','导入我的知识',{params:{space:ctx.principal.id,path:'/',import:'1',scope},hint:'上传本人原文进入私人空间'})}${actionLink('/console/knowledge/space?'+new URLSearchParams({space:ctx.principal.id,path:'/',scope})+'#grant-knowledge','分享…')}${button('/console/knowledge/space','新建',{primary:true,params:{space:ctx.principal.id,path:'/',edit:'1',scope}})}</div>`:scope==='team'&&ctx.admin?button('/console/operations/knowledge','导入公共知识',{primary:true}):html``;
+ const search=filterForm('/console/search', html`<input type="hidden" name="scope" value="${scope}">${filterField('关键词',html`<input class="${controlClass()}" name="q" required maxlength="200">`,{grow:true})}`, '搜索');
+ const controls=scope==='personal'&&!local?html`<div class="${BASE.actions}">${button('/console/knowledge/space','导入我的知识',{params:{space:ctx.principal.id,path:'/',import:'1',scope},hint:'上传本人原文进入私人空间'})}${actionLink('/console/knowledge/space?'+new URLSearchParams({space:ctx.principal.id,path:'/',scope})+'#grant-knowledge','分享…')}${button('/console/knowledge/space','新建',{primary:true,params:{space:ctx.principal.id,path:'/',edit:'1',scope}})}</div>`:scope==='team'&&ctx.admin?button('/console/operations/knowledge','导入公共知识',{primary:true}):html``;
  const submissions=box({title:'分享到公共空间记录',hint:'显示本人提交的检查结果；我的原条目与分享保留'},table(['条目','提交时间','结果','公共空间位置或原因'],await sharingRows(ctx,history.items),NO_TEAM_SHARES,undefined,undefined,{flush:true}),{flush:history.items.length>0});
  // One list per page (decision 151): what is readable in this scope, newest change first, with its count in the head. No
  // side pane repeats the list; the pane is only the place where the sync setting opens.
  const list=box({title:scope==='all'?'最近变化':knowledgeSearchScopeLabel(scope),meta:`${count(recent.total)} 条`,hint:'按当前分享权限列出可读条目；时间为条目自身的写入时间'},table(['条目','位置','分享范围','状态','更新'],rows.map(row=>row.cells),noEntries(ctx,scope,local),'knowledge',undefined,{flush:true}),{flush:rows.length>0});
- const content=html`<div class="ch-toolbar"><div class="ch-toolbar-row">${knowledgeTabs(ctx)}${search}</div></div>${knowledgeContext(ctx,uiLabelOf('knowledge_view','knowledge'))}${knowledgeGuide()}${selectedSync?'':syncPanel}${capacity?capacityMeter(capacity,'personal'):''}${list}${scope==='all'?submissions:''}`;
+ const content=html`<div class="${toolbarClass()}"><div class="${TOOLBAR_PARTS.row}">${knowledgeTabs(ctx)}${search}</div></div>${knowledgeContext(ctx,uiLabelOf('knowledge_view','knowledge'))}${knowledgeGuide()}${selectedSync?'':syncPanel}${capacity?capacityMeter(capacity,'personal'):''}${list}${scope==='all'?submissions:''}`;
  return spaceLayout(ctx,pageLayout(content,{inspector:selectedSync?syncPanel:null,actions:controls,detail:selectedSync,back:{href:href('/console/knowledge',{scope}),label:'返回知识库'}}));
 }

@@ -1,4 +1,8 @@
 // Fixed, SRI-pinned DOM enhancement. It reads only server-rendered links, forms and chart readouts.
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
+import { TIP_PARTS, tipClass } from 'circle-design/components/tooltip';
 export const INTERACTION_SCRIPT = `(() => {
  if (!document.querySelector) return;
  let request = null, sequence = 0, changedHistory = false, activeDialog = null, dialogOpener = null, lastPath = location.pathname + location.search, tipCount = 0;
@@ -27,7 +31,7 @@ export const INTERACTION_SCRIPT = `(() => {
   if (node && visible(node)) node.focus({preventScroll:true});
  };
  window.circleHubView = {snapshot,restore};
- const announce = (text) => { let node = document.getElementById('interaction-state'); if (!node) { node = document.createElement('p'); node.id = 'interaction-state'; node.className = 'ch-meta'; node.setAttribute('role','status'); (currentDialog()?.querySelector('.ch-dialog-body,.ch-confirm-text') || document.querySelector('.ch-page-head') || document.body).append(node); } node.textContent = text; };
+ const announce = (text) => { let node = document.getElementById('interaction-state'); if (!node) { node = document.createElement('p'); node.id = 'interaction-state'; node.className = '${BASE.meta}'; node.setAttribute('role','status'); (currentDialog()?.querySelector('.ch-dialog-body,.ch-confirm-text') || document.querySelector('.ch-page-head') || document.body).append(node); } node.textContent = text; };
  const closeDialog = () => { const parent = dialogParents.get(location.hash.slice(1));const hash = parent && document.getElementById(parent.slice(1)) ? parent : '#_';location.replace(hash); };
  const syncDialog = () => {
   const next = currentDialog();
@@ -53,7 +57,7 @@ export const INTERACTION_SCRIPT = `(() => {
   const node = heading || selected; if (node) { if (heading) heading.tabIndex = -1; node.focus({preventScroll:true}); }
  };
  const focusOriginal=()=>{const hit=document.getElementById('quoted-text');if(hit&&location.hash==='#quoted-text')requestAnimationFrame(()=>{if(hit.isConnected){hit.scrollIntoView({block:'center',inline:'nearest'});hit.focus({preventScroll:true});}});};
- const controlTips=()=>{for(const control of document.querySelectorAll('button[title],a.ch-btn[title]')){if(control.closest('.ch-tip')||control.querySelector('.ch-tip-bubble'))continue;const description=control.getAttribute('title');let host=control;if(control.matches(':disabled,[aria-disabled="true"]')){host=document.createElement('span');control.replaceWith(host);host.append(control);host.tabIndex=0;}if(control.tagName==='BUTTON')control.dataset.actionLabel=control.textContent.trim();const bubble=document.createElement('span');bubble.id='tip-control-'+(++tipCount);bubble.className='ch-tip-bubble';bubble.setAttribute('role','tooltip');bubble.setAttribute('aria-hidden','true');bubble.textContent=description;host.classList.add('ch-tip');host.setAttribute('aria-describedby',[...(host.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),bubble.id].join(' '));host.append(bubble);}};
+ const controlTips=()=>{for(const control of document.querySelectorAll('button[title],a.ch-btn[title]')){if(control.closest('.ch-tip')||control.querySelector('.ch-tip-bubble'))continue;const description=control.getAttribute('title');let host=control;if(control.matches(':disabled,[aria-disabled="true"]')){host=document.createElement('span');control.replaceWith(host);host.append(control);host.tabIndex=0;}if(control.tagName==='BUTTON')control.dataset.actionLabel=control.textContent.trim();const bubble=document.createElement('span');bubble.id='tip-control-'+(++tipCount);bubble.className='${TIP_PARTS.bubble}';bubble.setAttribute('role','tooltip');bubble.setAttribute('aria-hidden','true');bubble.textContent=description;host.classList.add('${tipClass()}');host.setAttribute('aria-describedby',[...(host.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),bubble.id].join(' '));host.append(bubble);}};
  document.addEventListener('invalid',event=>{const node=event.target;if(!node.closest?.('[data-editor-foreground]'))return;for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;},true);
  let tocFrame=null;
  const syncContents=()=>{
@@ -183,7 +187,7 @@ export const INTERACTION_SCRIPT = `(() => {
   const box=document.createElement('div');box.className='hub-stack';box.dataset.postUncertain='';box.setAttribute('role','status');
   const message=document.createElement('p');message.textContent='未能确认保存结果。输入已保留，请先查看当前内容或记录，确认后再继续编辑；不会自动重发。';box.append(message);
   const current=document.createElement('a');current.href=location.href;current.target='_blank';current.rel='noopener';current.textContent='在新页面核对当前内容';box.append(current);
-  const resume=document.createElement('button');resume.type='button';resume.className='ch-btn ch-btn--secondary';resume.dataset.postResume='';resume.textContent='已核对结果，继续编辑';resume.addEventListener('click',()=>{pendingForms.delete(form);form.querySelectorAll('[data-submitter-copy]').forEach(node=>node.remove());box.remove();form.querySelector('input:not([type=hidden]),textarea,select')?.focus();});box.append(resume);form.prepend(box);resume.focus();
+  const resume=document.createElement('button');resume.type='button';resume.className='${btnClass()}';resume.dataset.postResume='';resume.textContent='已核对结果，继续编辑';resume.addEventListener('click',()=>{pendingForms.delete(form);form.querySelectorAll('[data-submitter-copy]').forEach(node=>node.remove());box.remove();form.querySelector('input:not([type=hidden]),textarea,select')?.focus();});box.append(resume);form.prepend(box);resume.focus();
  };
  const post = async (form,body,label,old,action) => {
   if(request)request.abort();const own=++sequence;
@@ -220,7 +224,7 @@ export const INTERACTION_SCRIPT = `(() => {
  });
  document.addEventListener('invalid',event => {
   const field = event.target;if (!(field instanceof HTMLElement)) return;
-  const container=field.closest('.ch-field')||field.parentElement;let node = container.querySelector('[data-field-error]');if(!node) { node=document.createElement('span');node.className='ch-field-error';node.dataset.fieldError='';node.id='field-error-'+Math.random().toString(36).slice(2);container.append(node); }
+  const container=field.closest('.ch-field')||field.parentElement;let node = container.querySelector('[data-field-error]');if(!node) { node=document.createElement('span');node.className='${FIELD_PARTS.error}';node.dataset.fieldError='';node.id='field-error-'+Math.random().toString(36).slice(2);container.append(node); }
   node.setAttribute('role','alert');node.textContent=field.validity?.valueMissing?'请填写此项。':'填写格式不正确，请核对字段提示。';field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',[...new Set([...(field.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),node.id])].join(' '));
  },true);
  document.addEventListener('input',event => { const field=event.target;if(field.form&&!['checkbox','radio'].includes(field.type))field.form.dataset.liveDirty='true';if(field.matches?.('[aria-invalid="true"]')&&field.validity.valid) { field.removeAttribute('aria-invalid');const node=(field.closest('.ch-field')||field.parentElement).querySelector('[data-field-error]');if(node)node.textContent=''; } });

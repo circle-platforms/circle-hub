@@ -9,6 +9,7 @@ import { errorLine, fieldGrid, postForm, selectControl } from './components.ts';
 import {capacityError} from './capacity.ts';
 import {field} from './presentation.ts';
 import type { PageContext, PageResult } from './context.ts';
+import { FIELD_PARTS } from 'circle-design/components/text-field';
 
 type Values={get(key:string):string|null|undefined};
 
@@ -38,7 +39,7 @@ export function recoverEditor(ctx:PageContext,action:string,values:Values,error:
  if(error instanceof KnowledgeError&&error.code==='MEMORY_DOCUMENT_LIMIT')invalid.add('markdown');
  const described=(name:string)=>invalid.has(name)?html` aria-invalid="true" aria-describedby="editor-${name}-error"`:html``;
  // What is wrong with the field, in the field's own terms (issue 234): a reader is not left to guess from a general line.
- const inline=(name:string)=>invalid.has(name)?html`<span class="ch-field-error" id="editor-${name}-error" data-field-error>${FIELD_PROBLEM[name]??'请核对此字段的格式、大小和填写要求。'}</span>`:html``;
+ const inline=(name:string)=>invalid.has(name)?html`<span class="${FIELD_PARTS.error}" id="editor-${name}-error" data-field-error>${FIELD_PROBLEM[name]??'请核对此字段的格式、大小和填写要求。'}</span>`:html``;
  const hidden=(name:string,value:string)=>html`<input type="hidden" name="${name}" value="${value}">`;
  const input=(label:string,name:string,value:string,required=false)=>field(label,html`<input name="${name}" value="${value}"${required?html` required`:''}${described(name)}>`,undefined,inline(name));
  // As high as the editors write them (陈述 5, 正文 8, the JSON and quotation boxes 2), one field a row as there.

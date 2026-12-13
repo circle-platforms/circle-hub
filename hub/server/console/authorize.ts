@@ -10,6 +10,9 @@ import { AUTHORIZATION_REQUEST_TTL_MS, DEVICE_PAGE, UNNAMED_CLIENT, formatUserCo
 import { errorLine, postForm, submitButton } from './components.ts';
 import { CONTENT_SECURITY_POLICY, code, definitions, html, page, type Html } from './html.ts';
 import { stepper } from './ui.ts';
+import { BASE } from 'circle-design/base';
+import { dotClass } from 'circle-design/components/badge';
+import { inputClass, FIELD_PARTS } from 'circle-design/components/text-field';
 
 const CONFIRM_STEPS = ['确认连接', '完成'] as const;
 const DEVICE_STEPS = ['设备码', ...CONFIRM_STEPS] as const;
@@ -72,7 +75,7 @@ function facts(request: AuthorizationRequest): Html {
 }
 
 function callout(tone: 'info' | 'warn', body: Html): Html {
-  return html`<p class="ch-meta" role="note"><span class="ch-dot ${tone === 'warn' ? 'ch-dot--warn' : 'ch-dot--info'}" aria-hidden="true"></span>${body}</p>`;
+  return html`<p class="${BASE.meta}" role="note"><span class="${dotClass({ tone })}" aria-hidden="true"></span>${body}</p>`;
 }
 
 /**
@@ -83,7 +86,7 @@ export function confirmPage(request: AuthorizationRequest, account: { id: string
   const decide = postForm({
     action: `/console/authorize/${request.id}`,
     csrf,
-    formClass: 'ch-actions',
+    formClass: BASE.actions,
     fields: html`<input type="hidden" name="step" value="decide"><input type="hidden" name="account" value="${account.id}">`,
     actions: html`${submitButton('拒绝', { secondary: true, name: 'decision', value: 'deny' })}
 ${submitButton('允许连接', { name: 'decision', value: 'approve' })}`,
@@ -113,15 +116,15 @@ ${error === null ? '' : errorLine(error)}
 ${postForm({
     action: DEVICE_PAGE,
     csrf: nonce,
-    fields: html`<div class="ch-field"><label class="ch-field-label" for="user-code">设备码</label><div class="ch-input"><input id="user-code" name="user_code" value="${typed}" autocomplete="off" autocapitalize="characters" spellcheck="false" size="12" maxlength="20" required placeholder="XXXX-XXXX"></div></div>`,
+    fields: html`<div class="${FIELD_PARTS.field}"><label class="${FIELD_PARTS.label}" for="user-code">设备码</label><div class="${inputClass()}"><input id="user-code" name="user_code" value="${typed}" autocomplete="off" autocapitalize="characters" spellcheck="false" size="12" maxlength="20" required placeholder="XXXX-XXXX"></div></div>`,
     submit: '继续',
   })}
-<p class="ch-meta">设备码 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效，Hub 重启后失效。</p>`);
+<p class="${BASE.meta}">设备码 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效，Hub 重启后失效。</p>`);
 }
 
 /** A request that does not exist for this browser (expired, a restart, another browser's). */
 export function expiredPage(message = `连接请求已过期、不存在，或不是由本浏览器发起的。连接请求 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效，Hub 重启后失效。`): Html {
-  return page(chrome('连接请求已失效'), html`<p>${message}</p><p class="ch-meta">请在客户端中重新连接，浏览器将打开新的连接确认页。</p>`);
+  return page(chrome('连接请求已失效'), html`<p>${message}</p><p class="${BASE.meta}">请在客户端中重新连接，浏览器将打开新的连接确认页。</p>`);
 }
 
 /** An authorization request the endpoint cannot answer at a redirect URI (unknown client, mismatched redirect URI). */

@@ -19,6 +19,8 @@ import { DAY_MS } from './params.ts';
 import { evidence, facts } from './presentation.ts';
 import { box, chip, count } from './ui.ts';
 import { adminConnectionTabs } from './connection-tabs.ts';
+import { BASE } from 'circle-design/base';
+import { SECTION_PARTS } from 'circle-design/components/section';
 
 /** How long the page waits for one component to list its tools, how many tools of one component it lists, and how many call-log lines it counts for one tool. */
 export const TOOLS_WAIT_MS = 5000;
@@ -30,8 +32,8 @@ const DESCRIPTION_CHARACTERS = 600;
 /** The key of a tool's own declaration that its calls ask the person first (Circle's convention; MCP has no annotation for it). */
 export const ASKS_FIRST = 'circle/requiresUserInteraction';
 
-const UNKNOWN = html`<span class="ch-unknown">未知</span>`;
-const unknown = (why: string): Html => html`<span class="ch-unknown" title="${why}">未知</span>`;
+const UNKNOWN = html`<span class="${BASE.unknown}">未知</span>`;
+const unknown = (why: string): Html => html`<span class="${BASE.unknown}" title="${why}">未知</span>`;
 
 /** One component of the page: where it stands in the assembly's list, what is known of its name, and the component itself when it is served. */
 export interface ComponentRow {
@@ -155,7 +157,7 @@ const kindCell = (tool: DeclaredTool): Html => {
   if (tool.readOnly === true) kinds.push(chip('只读', 'judgment'));
   else if (tool.readOnly === false) kinds.push(chip('会改动', 'incomplete'));
   if (tool.asksFirst) kinds.push(chip('先问使用者', 'judgment'));
-  return kinds.length === 0 ? unknown('这个工具没有声明它只读还是会改动') : html`<span class="ch-actions">${kinds.flatMap((kind, index) => (index === 0 ? [kind] : [' ', kind]))}</span>`;
+  return kinds.length === 0 ? unknown('这个工具没有声明它只读还是会改动') : html`<span class="${BASE.actions}">${kinds.flatMap((kind, index) => (index === 0 ? [kind] : [' ', kind]))}</span>`;
 };
 
 const countCell = (usage: ToolUsage | undefined, of: (usage: ToolUsage) => number): number | string | Html => {
@@ -172,7 +174,7 @@ async function toolsSection(ctx: PageContext, row: ComponentRow, since: string, 
     listed = await declaredTools(row.component!, ctx.principal);
   } catch (error) {
     log(`组件页没有读到组件「${row.component!.id}」的工具列表：${error instanceof Error ? error.name : 'Error'}`);
-    return html`<h3 class="ch-section-label">工具</h3><p class="ch-meta">${UNKNOWN} 没有读到这个组件的工具列表，原因记在管理员日志里。</p>`;
+    return html`<h3 class="${SECTION_PARTS.label}">工具</h3><p class="${BASE.meta}">${UNKNOWN} 没有读到这个组件的工具列表，原因记在管理员日志里。</p>`;
   }
   const usage = listed.tools.length === 0 ? new Map<string, ToolUsage>() : await toolUsage(ctx, listed.tools.map((tool) => tool.name), since, log);
   const rows = listed.tools.map((tool) => [
@@ -181,11 +183,11 @@ async function toolsSection(ctx: PageContext, row: ComponentRow, since: string, 
     kindCell(tool),
     countCell(usage?.get(tool.name), (value) => value.calls),
     countCell(usage?.get(tool.name), (value) => value.failed),
-    link('/console/records', html`打开记录<span class="ch-visually-hidden">：${tool.name}</span>`, { tool: tool.name, from: since }),
+    link('/console/records', html`打开记录<span class="${BASE.visuallyHidden}">：${tool.name}</span>`, { tool: tool.name, from: since }),
   ]);
   const shown = nameTables(table(['工具', '说明', '类别', '近 24 小时调用', uiLabelOf('call_result', 'error'), '调用记录'], rows, '这个组件没有声明工具'), `${title}${/[A-Za-z0-9]$/.test(title) ? ' ' : ''}的工具`);
-  return html`<h3 class="ch-section-label">工具</h3>
-<p class="ch-meta">这些工具只在这个组件的入口上提供，不在 Hub 自己的 /mcp 里。类别按工具自己的声明显示，没有声明的显示未知。次数来自调用日志，按工具名统计，日志里没有记组件，同名的工具算在一起；${uiLabelOf('call_result', 'error')}也含${uiLabelOf('call_result', 'transport_failure')}。${usage === null ? ' 调用日志暂时读不到，次数未知。' : ''}${listed.more ? ` 只列出前 ${MAX_TOOLS} 个。` : ''}</p>
+  return html`<h3 class="${SECTION_PARTS.label}">工具</h3>
+<p class="${BASE.meta}">这些工具只在这个组件的入口上提供，不在 Hub 自己的 /mcp 里。类别按工具自己的声明显示，没有声明的显示未知。次数来自调用日志，按工具名统计，日志里没有记组件，同名的工具算在一起；${uiLabelOf('call_result', 'error')}也含${uiLabelOf('call_result', 'transport_failure')}。${usage === null ? ' 调用日志暂时读不到，次数未知。' : ''}${listed.more ? ` 只列出前 ${MAX_TOOLS} 个。` : ''}</p>
 ${shown}`;
 }
 
@@ -193,8 +195,8 @@ const factValue = (value: HostedComponentFact['value']): unknown => (value === n
 
 /** What the component says of itself: its own facts as it gave them, or unknown when it could not say. */
 function ownFactsSection(given: readonly HostedComponentFact[] | null): Html {
-  if (given === null) return html`<h3 class="ch-section-label">组件自己报告</h3><p class="ch-meta">${UNKNOWN} 组件没有给出，原因记在管理员日志里。</p>`;
-  return html`<h3 class="ch-section-label">组件自己报告</h3>${given.length === 0 ? html`<p class="ch-meta">组件没有报告什么。</p>` : facts(given.map((fact) => [fact.label, factValue(fact.value)] as const))}`;
+  if (given === null) return html`<h3 class="${SECTION_PARTS.label}">组件自己报告</h3><p class="${BASE.meta}">${UNKNOWN} 组件没有给出，原因记在管理员日志里。</p>`;
+  return html`<h3 class="${SECTION_PARTS.label}">组件自己报告</h3>${given.length === 0 ? html`<p class="${BASE.meta}">组件没有报告什么。</p>` : facts(given.map((fact) => [fact.label, factValue(fact.value)] as const))}`;
 }
 
 async function componentBox(ctx: PageContext, row: ComponentRow, shared: { origin: string; since: string; log: (line: string) => void }): Promise<Html> {
@@ -202,7 +204,7 @@ async function componentBox(ctx: PageContext, row: ComponentRow, shared: { origi
   const served = row.component !== null;
   const address = row.id === null
     ? unknown('没有启动，装配也没有给它登记编号')
-    : html`${code(endpointOn(shared.origin, row.id))}<p class="ch-meta">${served ? '成员的客户端连接这个 Hub 时自己加上这个入口，不用手填。地址按现在打开控制台用的地址写；成员用别的地址连接，入口就在那个地址后面。' : '这个组件没有启动，Hub 的发现文档里没有它，成员的客户端不会加上这个入口。'}</p>`;
+    : html`${code(endpointOn(shared.origin, row.id))}<p class="${BASE.meta}">${served ? '成员的客户端连接这个 Hub 时自己加上这个入口，不用手填。地址按现在打开控制台用的地址写；成员用别的地址连接，入口就在那个地址后面。' : '这个组件没有启动，Hub 的发现文档里没有它，成员的客户端不会加上这个入口。'}</p>`;
   const state = served
     ? '在服务'
     : row.log === null

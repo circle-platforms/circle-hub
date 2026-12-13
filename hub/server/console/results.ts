@@ -13,6 +13,7 @@ import { code, definitions, href, html, link, page, section, table } from './htm
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { ruleWithdrawalNotice, claimBlockAtRead, sharedRunNotice, missingProductionResult } from './pages.ts';
 import { RUN_ID, param } from './params.ts';
+import { controlClass } from 'circle-design/components/text-field';
 /** What 生产结果 is: a product of the workflow, not a result from the production environment (issue 230). */
 const PRODUCTION_RESULT_HINT = '开始任务时由规则直接算出的结果，是工作流的产物，与生产环境无关';
 
@@ -25,7 +26,7 @@ export async function resultsPage(ctx: PageContext): Promise<PageResult> {
   const runs = listing.items.filter((run) => production(run) && (build === undefined || run.build === build));
   const partial=listing.next !== null || param(ctx,'cursor') !== undefined;
   const empty=partial ? `这一页的 ${listing.items.length} 个任务里没有符合筛选的生产结果` : '没有符合筛选的生产结果';
-  const filter = toolbar(filterForm('/console/results', html`${filterField('工作流', html`<input class="ch-control" name="pack" value="${pack ?? ''}">`)}${filterField('构建', html`<input class="ch-control" name="build" value="${build ?? ''}">`)}`));
+  const filter = toolbar(filterForm('/console/results', html`${filterField('工作流', html`<input class="${controlClass()}" name="pack" value="${pack ?? ''}">`)}${filterField('构建', html`<input class="${controlClass()}" name="build" value="${build ?? ''}">`)}`));
   const titles=await packTitles(ctx);
   const next = listing.next === null ? '' : nextPage('/console/results', { pack, build, cursor: listing.next });
   return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link('/console/runs', '任务')], hint: PRODUCTION_RESULT_HINT }), html`${filter}${partial || runs.length !== listing.items.length ? html`${notice(html`${partial?'部分：':''}本页检查了 ${listing.items.length} 个任务，列出 ${runs.length} 个有生产结果且符合筛选的任务${listing.next !== null ? '；继续查看下一页' : ''}`)}` : ''}${table(
