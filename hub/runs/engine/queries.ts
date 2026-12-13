@@ -65,6 +65,17 @@ async function selectedHead(ctx:EngineContext,user:Principal,stored:StoredRecord
   return {latest,...(management?{management:{record:management.digest,disposition:'abandon' as const,result:latest?.digest??null}}:{})};
 }
 
+/**
+ * The run as `getRun` gives it (the `run` of its detail), by the same rule of who may read it, and nothing of what was handed in
+ * to it. A caller that needs the frozen record asks here: `getRun` without a window reads every submission and every result of
+ * the run, and a run that 150 hand-ins went to answered a read of its record in half a minute (2026-12-13).
+ */
+export async function runView(ctx:EngineContext,user:Principal,run:string):Promise<RunDetail['run']|null>{
+  const stored=await visibleRun(ctx,user,run);if(stored===null)return null;
+  const notices=await criterionNotices(ctx,stored.body);
+  return {...await withRulingSummary(ctx,stored.body),...(notices.length?{criterion_changes:notices}:{})};
+}
+
 /** What a record-level read needs of a run: whether `getRun` would answer, and the fields `canSeeRun` decides on. Never reads the history. */
 export async function runHeader(ctx:EngineContext,user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'|'private_member_run'>|null>{
   const stored=await visibleRun(ctx,user,run);if(stored===null)return null;

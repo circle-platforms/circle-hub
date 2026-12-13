@@ -1307,8 +1307,9 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
     if (error instanceof McpError) throw error;
     reply = { answer: fromThrown(name, error, call) };
   }
-  const feedRun=call.state.runId?await deps.runs.getRun(call.principal,call.state.runId):null;
-  if(feedRun&&deps.knowledge.feeding)reply.answer={...reply.answer,feeding_objects:await deps.knowledge.feeding.usages(call.principal,feedRun.run.run),feeding_pending:await deps.knowledge.feeding.pending(call.principal,feedRun.run.run),...(feedRun.run.feeding_offset?{feeding_offset:feedRun.run.feeding_offset}:{})};
+  // The run of this call as it was frozen: what every answer names of it. Not its history, which a run with many hand-ins has megabytes of.
+  const feedRun=!call.state.runId?null:deps.runs.runView?await deps.runs.runView(call.principal,call.state.runId):(await deps.runs.getRun(call.principal,call.state.runId))?.run??null;
+  if(feedRun&&deps.knowledge.feeding)reply.answer={...reply.answer,feeding_objects:await deps.knowledge.feeding.usages(call.principal,feedRun.run),feeding_pending:await deps.knowledge.feeding.pending(call.principal,feedRun.run),...(feedRun.feeding_offset?{feeding_offset:feedRun.feeding_offset}:{})};
   const checked = definition.output.safeParse({ ...reply.answer, trace: call.context.traceId });
   if (!checked.success) {
     call.state.callResult = 'error';
@@ -1354,8 +1355,8 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
     }
   }
   // What the run's workflow calls its items: from the run the call names, else from the run a stored result belongs to (readReference).
-  const itemLabel = reply.text?.itemLabel ?? (feedRun ? await itemLabelOf(deps, feedRun.run, call.context.adminNote) : undefined);
-  const context: TextContext = { ...reply.text, paging: PAGING, items: feedRun?.run.items, ...(itemLabel === undefined ? {} : { itemLabel }), caller: { role, name: accountName } };
+  const itemLabel = reply.text?.itemLabel ?? (feedRun ? await itemLabelOf(deps, feedRun, call.context.adminNote) : undefined);
+  const context: TextContext = { ...reply.text, paging: PAGING, items: feedRun?.items, ...(itemLabel === undefined ? {} : { itemLabel }), caller: { role, name: accountName } };
   let text: string;
   try {
     text = toolText(name, value, context);

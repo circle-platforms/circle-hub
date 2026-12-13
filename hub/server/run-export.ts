@@ -106,7 +106,8 @@ export async function handleRunExport(request: IncomingMessage, response: Server
     }
     else {
       status = 404; bytes = ABSENT; note = '运行不可见';
-      const exported = await deps.runs.exportRun?.(principal, run) ?? null;
+      // Only the whole export hands the accepted result and its submission out; the run, its jobs, its successors, its knowledge and one of its sources need the run alone.
+      const exported = await deps.runs.exportRun?.(principal, run, { result: parts.length === 1 }) ?? null;
       if (exported && jobsOnly) {
         const listed = await deps.runs.exportJobs?.(principal, run) ?? null;
         if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-jobs@1', run, jobs: listed.jobs })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }

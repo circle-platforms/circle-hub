@@ -553,7 +553,7 @@ is used in fixtures because a child's JSON serialization has already normalized 
 ## Scenario 19 submission latency under load
 
 The earlier two-call 67-item sample measured reduced launches, not a structural fix for ten concurrent MCP deadlines.
-The committed hub/server/submit-load.test.ts now exercises the exact scenario-19 shape through the real MCP client:
+hub/server/submit-load.test.ts, retired with decision 217, exercised the exact scenario-19 shape through the real MCP client:
 ten distinct runs, 67 items each, all accepted receipts and one stored result per run. Synthetic CPU workers, two fewer than the
 machine's cores (at least one, at most eight), run throughout the submission phase. Setup/start_run time is excluded. It
 asserts a fixed number of physical sandbox launches per evaluation, whatever the item count: at the time of the samples
@@ -576,16 +576,35 @@ timeout as a ceiling for a hang or a gross regression; diagnostics report each c
 stop counts, worker count and loadavg. It drains observed server work even after a failing baseline so abandoned work
 cannot poison the next case. Owned load workers have a watchdog and are always terminated during cleanup.
 
-Batches never span evaluations, users, pack versions, modules or check declarations. A pure module is loaded once in its
+Batches never span users, pack versions, modules or check declarations. A pure module is loaded once in its
 isolated process and each eligible input is invoked and serialized independently, with per-item diagnostics and errors.
-Ordered subject and check inputs are split into consecutive batches whose serialized JSON arrays fit the call's UTF-8
-input-byte cap; an oversized item remains alone and keeps its individual error boundary. All namespace, tier, output and
-source checks still run through runCheck. OS/permission/import policy, memory, time, input/output and global child-slot
-caps stay unchanged. Boundary violations invalidate the physical batch; aggregate limits, timeout or violation trigger
-bounded individual fallback for that batch under the old caps, so one bad item cannot hide others.
-Stopping/cancellation is never revived by fallback. Ordinary per-item throws remain per-item outcomes. Skipped checks and
-failed subject construction explicitly complete their collector slot to avoid deadlock. The parent may stage item calls
-concurrently, but only the existing bounded sandbox pool executes children, and fallback uses CHECK_PARALLELISM.
+Since decision 240 the inputs of one function are shared out over children by `callOverInputs` (`function-batches.ts`), for the
+subject builders, the check functions and the catalog selection alike (the selection used to start one child for every item, one
+after another). Consecutive inputs go to one child while their serialized JSON stays within 2 MiB and within the call's UTF-8
+input-byte cap: small inputs all go to one child, however many, and large ones to several, which run up to CHECK_PARALLELISM at a
+time inside the existing bounded sandbox pool. A share that is too much for one child runs again in smaller shares, down to one input,
+which keeps its individual error boundary: in two halves when its aggregate output passed the limit (a child reports that at
+once), in as many parts as run at a time when it did not end in time (finding that out costs the whole time limit). The largest
+share that did fit in such a call is kept for that function for an hour, in bytes of input, so the next evaluation starts with
+shares that fit; nothing is kept from a call in which a single input did not end in time by itself, because that input takes
+every share it is in with it and says nothing about the others. An input whose own answer is too large is refused by itself
+inside the child it shares, as before. Until decision 240 such a batch fell back to one
+child for every input and the function was run that way for an hour: on 2026-12-13 one hand-in of 151 plans started 455 children
+and took 732 seconds. Any other failure of a shared child triggers bounded individual calls for that share under the old caps, so
+one bad item cannot hide others. All namespace, tier, output and source checks still run through runCheck. OS/permission/import
+policy, memory, time, input/output and global child-slot caps stay unchanged. Stopping/cancellation is never revived by a rerun.
+Ordinary per-item throws remain per-item outcomes. Skipped checks and failed subject construction explicitly complete their
+collector slot to avoid deadlock.
+
+What a pure function answered is kept in the Hub process by what went in: the digest of its pack, the function, the objects its
+child shares and the serialized input (as serialized text, at most 256 MiB counted at two bytes a character, the least recently
+used going first; lost at a restart; an answer that cannot be kept is given all the same). An input that
+comes again starts no child: the cases of an earlier hand-in when a later hand-in of the same run brings them again, and every
+input of the recheck before a dispatch. Everything around the function still runs each time (the subject, the claims bound to the
+submission at hand, runCheck's own checks of the answer); only the child is spared. For an input to come again unchanged, a
+function is given the texts its own subject quotes and no longer whatever other items had quoted before it in the same
+evaluation, which made its input depend on the order and on the other items. The catalog views of one check's items are read as
+one reading of the tree (`KnowledgePort.reading`), so a node, an entry or a composition is read once for all of them.
 
 Retain-only bound sources preserve their read tier through both runner and Hub readers. They are read once, never
 retried as transient faults, and are passed/stored as credential_unreadable; since decision 161 the missing fact is that
@@ -1149,7 +1168,7 @@ and stored run bytes stay unchanged.
 
 ## Run header for record reads (B1)
 
-`runHeader(user, run)` answers null exactly when `getRun` does (same `visibleRun` rule) and otherwise returns only `runner`, `host` and `pack_space`, the fields `canSeeRun` decides on. The server's record reader (`hub/server/readers.ts`, behind every `rec:` read of the tools) uses it instead of the full detail; the receipts are read only when someone other than the runner reads a submission, whose answer depends on them. An engine without the port keeps the full read.
+`runHeader(user, run)` answers null exactly when `getRun` does (same `visibleRun` rule) and otherwise returns only `runner`, `host` and `pack_space`, the fields `canSeeRun` decides on. `runView(user, run)` (decision 240) answers null by the same rule and otherwise the `run` of `getRun`'s detail, the frozen record with its ruling summary and criterion notices, without reading a submission or a result: the answer of every tool call and the routes of `/run-export` that need the run alone use it, and `exportRun(user, run, { result: false })` leaves the accepted result and its submission unread. `getRun` without a window reads every submission and every result of the run; a run 150 hand-ins had gone to took half a minute for it. The server's record reader (`hub/server/readers.ts`, behind every `rec:` read of the tools) uses it instead of the full detail; the receipts are read only when someone other than the runner reads a submission, whose answer depends on them. An engine without the port keeps the full read.
 ## Run visibility without history (B1)
 
 `runVisible(user, run)` answers whether `getRun` would answer for the run: it applies the same run-visibility rule (`visibleRun`: the account is enabled, the reader may view the run, and the run's grounds are readable) and reads neither submissions, results, requests nor withdrawal state. The console live stream asks it for every run event instead of reading the full detail once per subscriber and run; an engine without the port keeps the old `getRun(...) !== null` answer. The port keeps no verdict of its own (the stream's 30-second verdict cache is unchanged), so a revoked share is seen by the next question. It does not shorten the detail page, the export or the summary reads.
