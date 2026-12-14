@@ -21,6 +21,8 @@ export interface DeviceFailure { batch: number; at: number; rounds: number }
 export interface FlowRun {
   /** The member's work folder. */
   folder: string;
+  /** The booking the launches were given. */
+  booking: string;
   /** What each launch of the workflow returned, in order. */
   returns: Array<Record<string, unknown>>;
   /** The label and exit code of every command the workflow ran. */
@@ -39,16 +41,21 @@ const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
  * Compiles a synthetic mind map through the workflow, from the launch to its last return. A launch that stops saying
  * "start again with the same arguments" is started again, as a member's client does, `launches` times at most.
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; fail?: DeviceFailure[]; launches?: number }): Promise<FlowRun> {
-  const folder = mkdtempSync(join(bed.scratch, 'flow-'));
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; launches?: number }): Promise<FlowRun> {
+  const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
   if (!existsSync(commandTools)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'command-tools'), commandTools, { recursive: true });
   const original = mindmapOf(options.cases), token = bed.member.token, hubUrl = bed.world.hub.mcpUrl;
-  writeFileSync(join(folder, 'scope.md'), '# 使用者原话，由主会话记录\n\n把这份合成脑图的全部用例编成自动化用例并上机验证。\n');
+  // the member's words, kept as the main session keeps them: a later launch in the same folder adds its words below the earlier ones
+  const words = options.only ? `把这份合成脑图里的这 ${options.only.length} 条用例编成自动化用例并上机验证：${options.only.join('、')}` : '把这份合成脑图的全部用例编成自动化用例并上机验证。';
+  const card = join(folder, 'scope.md');
+  writeFileSync(card, (existsSync(card) ? readFileSync(card, 'utf8') : '# 使用者原话，由主会话记录\n') + '\n' + words + '\n');
+  const scopeFile = options.only ? `scope-${readdirSync(folder).filter((name) => /^scope-\d+\.json$/.test(name)).length + 1}.json` : undefined;
+  if (scopeFile) writeFileSync(join(folder, scopeFile), JSON.stringify({ words, cases: options.only }));
   const subject = await (await bed.connect(bed.member)).upload(original, 'synthetic-cases.json');
-  const booked = await bed.book();
-  assert.equal(booked.answer.isError, false, '预订：' + booked.answer.text);
+  // a launch that goes on with a compile still under way gives the booking that compile holds
+  const booking = options.booking ?? await (async () => { const booked = await bed.book(); assert.equal(booked.answer.isError, false, '预订：' + booked.answer.text); return booked.run; })();
 
   // The devices: a case named to fail does so each time it is sent, for its first rounds; the batches are known once the compile is open.
   const failing = new Map<string, number>();
@@ -148,12 +155,12 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   // the workflow script as the client loads it: one async function of what Circle gives it
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
-  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking: booked.run, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model' };
+  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
   const returns: FlowRun['returns'] = [];
   for (let launch = 1; launch <= (options.launches ?? 3); launch++) {
     const result = (await body(agent, execute, args, () => undefined, () => undefined)) as Record<string, unknown>;
     returns.push(result);
     if (!(result.status === 'stopped' && typeof result.reason === 'string' && result.reason.includes(AGAIN))) break;
   }
-  return { folder, returns, commands, agents, failed: [...failing.keys()] };
+  return { folder, booking, returns, commands, agents, failed: [...failing.keys()] };
 }

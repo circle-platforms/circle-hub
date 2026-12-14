@@ -7,7 +7,7 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { latestReturns, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -155,4 +155,23 @@ test('pipeline.ts position prints it as one line and needs neither a service nor
   const withChecks = await ask();
   assert.equal((withChecks.checkpoint as { node: string }).node, 'merge_step');
   assert.deepEqual(withChecks.state!.residue_checks, { booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:bed-topology', bed: 'bed-a', checks: [{ device: 'dev0', line: 'show w', out: join('device-reads', 'cleanup-dev0-show-w.txt') }] });
+});
+
+test('a launch is compared with the compile by the cases it names: the order, a repeat and the words do not count, the whole mind map is not a part of it', async () => {
+  const [a, b] = [autoid(0), autoid(1)];
+  assert.equal(namedCases({ scope: { words: '前两条', cases: [a, b] } }), namedCases({ scope: { words: '换一种说法', cases: [b, a, b] } }));
+  assert.equal(namedCases({ autoid: a }), namedCases({ scope: { cases: [a] } }));
+  assert.equal(namedCases({ exclude: [b, a] }), namedCases({ exclude: `${a}, ${b}` }));
+  assert.notEqual(namedCases({}), namedCases({ scope: { cases: [a, b] } }));
+  assert.notEqual(namedCases({ scope: { cases: [a] } }), namedCases({ scope: { cases: [a, b] } }));
+  assert.notEqual(namedCases({}), namedCases({ exclude: [a] }));
+
+  world(null, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, scope: { words: '前两条', cases: [a, b] } });
+  const asks = async (named: { scope?: string; autoid?: string; exclude?: string }) => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', asks: named })).opened.other_cases;
+  writeFileSync('same.json', JSON.stringify({ words: '同样两条', cases: [b, a] }));
+  writeFileSync('other.json', JSON.stringify({ words: '另一条', cases: [autoid(2)] }));
+  writeFileSync('broken.json', '{');
+  assert.deepEqual([await asks({ scope: 'same.json' }), await asks({ scope: 'other.json' }), await asks({}), await asks({ autoid: a }), await asks({ scope: 'same.json', exclude: b })], [undefined, true, true, true, true]);
+  // What cannot be read tells nothing, and a caller that does not say what the launch names is not compared.
+  assert.deepEqual([await asks({ scope: 'broken.json' }), await asks({ scope: 'missing.json' }), (await ask()).opened.other_cases], [undefined, undefined, undefined]);
 });

@@ -53,7 +53,8 @@ export interface Position {
   schema: 'compile-position@1';
   /** Whether the card of the user's words (scope.md) is in the working directory: no task file is written without it. */
   scope_card: boolean;
-  opened: { exists: boolean; record: Record<string, unknown> | null };
+  /** `other_cases`: this launch names other cases than the compile was opened for (asked only where the launch says what it names). */
+  opened: { exists: boolean; record: Record<string, unknown> | null; other_cases?: true };
   downloads: { recompose: boolean; plan: boolean };
   checkpoint?: Record<string, unknown>;
   state: null | {
@@ -249,14 +250,29 @@ async function deterministicResidueChecks(input: {
   return checks.length ? { booking, inventory, ...(bed ? { bed } : {}), checks } : undefined;
 }
 
-export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string }): Promise<Position> {
+/**
+ * The cases a launch names, in one form: one case, a set of them, or the whole mind map, less the ones left out. Two launches ask for the same cases
+ * when this text is the same; the order of a list, a case written twice and the words that go with the list do not count.
+ */
+export function namedCases(named: { autoid?: unknown; scope?: unknown; exclude?: unknown }): string {
+  const list = (value: unknown): string[] => [...new Set((Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []).map((one) => String(one).trim()).filter(Boolean))].sort();
+  const only = typeof named.autoid === 'string' && named.autoid.trim() ? [named.autoid.trim()] : isRecord(named.scope) && Array.isArray(named.scope.cases) ? list(named.scope.cases) : null;
+  return JSON.stringify({ only, without: list(named.exclude) });
+}
+
+/** `asks`: what this launch names (its scope file, its one case, the cases it leaves out); without it the launch is not compared with the compile. */
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string } }): Promise<Position> {
   const record = await readJson(input.open);
+  // A scope file that cannot be read tells nothing, and what cannot be told is not taken for changed (decision 232).
+  const scope = input.asks?.scope === undefined ? undefined : await readJson(input.asks.scope);
+  const told = input.asks !== undefined && (input.asks.scope === undefined || (isRecord(scope) && Array.isArray(scope.cases)));
+  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== namedCases(record);
   const raw = await readJson(input.state);
   const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
     schema: 'compile-position@1' as const,
     scope_card: existsSync('scope.md'),
-    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null },
+    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null, ...(other ? { other_cases: true as const } : {}) },
     downloads: { recompose: existsSync(join(input.recomposeDir, 'run.json')), plan: existsSync(join(input.planDir, 'run.json')) },
     ...(checkpoint ? { checkpoint } : {}),
   };

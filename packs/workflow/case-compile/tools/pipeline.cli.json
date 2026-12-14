@@ -252,6 +252,22 @@
       "multiple": false,
       "placeholder": "<nothing_delivered|not_opened>",
       "type": "text"
+    },
+    {
+      "name": "scope",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<范围文件>",
+      "type": "path"
+    },
+    {
+      "name": "exclude",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid,...>",
+      "type": "text"
     }
   ]
 }
