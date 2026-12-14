@@ -649,8 +649,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "cd49586d9a1b8e68b5fbb846dfad1d9737b18b641786518823580caa67faf43a",
-      "size": 27280
+      "sha256": "fb8eea1d941bff326b304886f451a724693b4e31842d4e8900ad7f24ff206747",
+      "size": 27616
     },
     {
       "path": "functions/runtime-contract.ts",
@@ -719,8 +719,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "c924333c3aa369341224482d54634f4f0fc412093d0f701f3c779d5e437e64a1",
-      "size": 10784
+      "sha256": "9119b7c4492f390760e02eef2cf8eded3ee16dadaf84e81207830aebf320527a",
+      "size": 11162
     },
     {
       "path": "functions/typed-authority.ts",
@@ -1239,8 +1239,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "15461203aa3efc587470ed1557d5046faffb89902cb1e2e7e85c84482cfa6fb5",
-      "size": 75559
+      "sha256": "3552bdb2d71401b5befab2a5a486ae75ad0fbb713f93f149ce07c20d34f65f41",
+      "size": 75447
     },
     {
       "path": "tools/open-merge.cli.json",

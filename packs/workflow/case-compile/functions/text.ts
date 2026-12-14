@@ -7,6 +7,8 @@ export const PACK = 'case-compile';
 export function isRecord(value: unknown): value is { [key: string]: unknown } {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+/** The shape of a scope file: the member's words and the cases they name. A launch's scope is taken from a file of this shape and from no other. */
+export const isScopeFile = (value: unknown): value is { words: string; cases: string[] } => isRecord(value) && typeof value.words === 'string' && Array.isArray(value.cases) && value.cases.every((one) => typeof one === 'string');
 
 const OBJECT_REF = /^[^@\s]+@([0-9a-f]{64})$/;
 export function objectRefSha256(ref: unknown): string | null {

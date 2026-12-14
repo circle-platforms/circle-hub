@@ -161,6 +161,8 @@ test('a launch is compared with the compile by the cases it names: the order, a 
   const [a, b] = [autoid(0), autoid(1)];
   assert.equal(namedCases({ scope: { words: '前两条', cases: [a, b] } }), namedCases({ scope: { words: '换一种说法', cases: [b, a, b] } }));
   assert.equal(namedCases({ autoid: a }), namedCases({ scope: { cases: [a] } }));
+  // a scope less the cases it leaves out is the cases that are compiled; of the whole mind map, the ones left out are what is named
+  assert.equal(namedCases({ scope: { cases: [a, b] }, exclude: [b] }), namedCases({ scope: { cases: [a] } }));
   assert.equal(namedCases({ exclude: [b, a] }), namedCases({ exclude: `${a}, ${b}` }));
   assert.notEqual(namedCases({}), namedCases({ scope: { cases: [a, b] } }));
   assert.notEqual(namedCases({ scope: { cases: [a] } }), namedCases({ scope: { cases: [a, b] } }));
@@ -171,7 +173,11 @@ test('a launch is compared with the compile by the cases it names: the order, a 
   writeFileSync('same.json', JSON.stringify({ words: '同样两条', cases: [b, a] }));
   writeFileSync('other.json', JSON.stringify({ words: '另一条', cases: [autoid(2)] }));
   writeFileSync('broken.json', '{');
+  writeFileSync('numbers.json', JSON.stringify({ words: '不是用例号', cases: [1, 2] }));
   assert.deepEqual([await asks({ scope: 'same.json' }), await asks({ scope: 'other.json' }), await asks({}), await asks({ autoid: a }), await asks({ scope: 'same.json', exclude: b })], [undefined, true, true, true, true]);
-  // What cannot be read tells nothing, and a caller that does not say what the launch names is not compared.
-  assert.deepEqual([await asks({ scope: 'broken.json' }), await asks({ scope: 'missing.json' }), (await ask()).opened.other_cases], [undefined, undefined, undefined]);
+  // A file the open tool would not take tells nothing, and a caller that does not say what the launch names is not compared.
+  assert.deepEqual([await asks({ scope: 'broken.json' }), await asks({ scope: 'missing.json' }), await asks({ scope: 'numbers.json' }), (await ask()).opened.other_cases], [undefined, undefined, undefined, undefined]);
+  // Through the command line, as the workflow asks: a launch without the three names the whole mind map.
+  const said = async (...words: string[]) => JSON.parse((await capturing(() => main(['position', '--state', 'pipeline.json', '--open', 'open-compile.json', ...words], async () => { throw new Error('no standard input'); }))).output).opened.other_cases;
+  assert.deepEqual([await said('--scope', 'same.json'), await said('--scope', 'other.json'), await said(), await said('--scope', 'same.json', '--exclude', b), await said('--autoid', a)], [undefined, true, true, true, true]);
 });
