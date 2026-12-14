@@ -7,6 +7,7 @@ export const meta = {
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
+    'node */tools/pipeline.ts answer *',
     'node */tools/pipeline.ts set-aside *',
     'node */tools/pipeline.ts inputs *',
     'node */tools/pipeline.ts checkpoint *',
@@ -153,9 +154,26 @@ async function runTransient(command, label, maxAttempts = 2) {
   for (let n = 1; n < maxAttempts && !ran.rejected && !ran.timedOut && ran.code === EX.UNAVAILABLE; n++) ran = await sh(command, label)
   return ran
 }
+// The answer of a tool. The client hands a workflow only the beginning of what a command prints (Circle: the first 80,000 bytes), so a tool keeps
+// an answer longer than that in files of the work folder and prints where (answer-parts@1): the parts are read back, one command each, and joined.
+async function whole(ran, label) {
+  const value = lastJson(ran.output)
+  if (value === null || value.schema !== 'answer-parts@1') return value
+  // Parts of another answer of the same name (a second launch in this folder, a tool run by hand in between) do not join to this one.
+  const broken = () => failure(WORD.unavailable, label + '的回答分 ' + value.parts + ' 段存在 ' + value.file + '，读回来拼不成一份', again)
+  let text = ''
+  for (let n = 1; n <= value.parts; n++) {
+    const got = await sh(nodeCmd('pipeline.ts') + ' answer --file ' + q(value.file) + ' --part ' + n, label + '（回答第 ' + n + '/' + value.parts + ' 段）'), part = lastJson(got.output)
+    if (got.code !== EX.OK) throw toolStop(got, 'pipeline.ts answer', again)
+    if (part === null || part.schema !== 'answer-part@1' || part.part !== n || part.parts !== value.parts || typeof part.text !== 'string') throw broken()
+    text += part.text
+  }
+  if (text.length !== value.chars) throw broken()
+  try { return JSON.parse(text) } catch { throw broken() }
+}
 async function pipeline(words, label, judge) {
   const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
-  const value = lastJson(ran.output)
+  const value = await whole(ran, label)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
   return value
 }
@@ -292,7 +310,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
   phase('合并')
   const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE()
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
-    const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = lastJson(ran.output), line = firstLine(ran.output)
+    const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = await whole(ran, '合并（第 ' + step + ' 步）'), line = firstLine(ran.output)
     if (ran.code === EX.OK) {
       if (op && op.done === false) {
         const meta = op.metadata && typeof op.metadata === 'object' ? op.metadata : {}, stepName = String(meta.step ?? step)
@@ -414,7 +432,7 @@ async function deliver(pos) {
   const given = launchBooking(rec?.booking)
   if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后两份预订都处理，各按它是不是这次编译自己预订的来释放')
   const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
-  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = lastJson(ran.output)
+  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = await whole(ran, '组交付目录')
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       log(String(value.message ?? '交付目录已组好'))

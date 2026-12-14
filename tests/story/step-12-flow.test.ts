@@ -97,3 +97,18 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
   assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
 });
+
+// On 2026-12-14 a compile of 156 cases wrote every case and then stopped: 28 cases had been declared skipped, each with a reason of several
+// hundred characters, and the position the workflow reads after every step had grown to 108,600 bytes. The client hands a workflow the first
+// 80,000 bytes of what a command prints, the workflow parsed half an answer, and every launch stopped at the same reading. The rehearsal of that
+// compile at its real size had passed: its host handed whole outputs back. The host now cuts them as the client does.
+test('S12 整条流程：二十多条用例被编写模型声明跳过、理由各有上千字，工具的回答超过客户端交回的长度，分段读回，其余用例照常交付', { skip, timeout: 1_500_000 }, async () => {
+  const ids = autoids(26), cases = standardCases(ids), skipped = ids.slice(2);
+  const reason = '资料定不了：' + '作者原句要的应答地址不在测试环境里，换成测试环境的地址就落不进作者写的网段，用例测的边界就没有了；'.repeat(26);
+  const ran = await runCompileFlow(bed, { cases, skip: { cases: skipped, reason } });
+  const failedCommands = ran.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动做完：' + JSON.stringify([ran.result.reason ?? ran.result.totals, failedCommands]).slice(0, 2000));
+  assert.deepEqual(ran.result.totals, { cases: 26, accepted: 2, failed: 0, unsettled: 0, unrun: 24 });
+  assert.ok(ran.commands.some((one) => /回答第 \d+\/\d+ 段/.test(one.label)), '有回答长过客户端交回的长度，分段读了回来');
+  assert.deepEqual(ran.submissions, [2], '写出来的两条上了机');
+});

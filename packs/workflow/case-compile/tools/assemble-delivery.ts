@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
+import { answerLine } from '../functions/answer.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { CONFLICT_FIX, conflictText, volumeOrder, volumeProblems, type MovedCase } from '../functions/channels.ts';
@@ -795,7 +796,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const bookingOutcomes = await carryOut(decisions, (run, inventory) => releaseBooking(hubTools(origin, bearer, RELEASE_TIMEOUT_MS), run, inventory), inventoryOrDefault);
     // The flow state is told what was released, so that a later delivery from the same state does not release it again; the delivery stands whether or not this is written.
     if (args.state !== undefined) await recordReleased(args.state, bookingOutcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run)).catch(() => undefined);
-    process.stdout.write(JSON.stringify({
+    process.stdout.write(await answerLine({
       out,
       totals: assembly.totals,
       ...(scopeSummary ? { scope: { source: 'hub_run_parameters', words: scopeSummary.words, cases: scopeSummary.cases }, in_scope_total: inScope.length, out_of_scope_total: scopeSummary.outOfScope.length } : {}),
@@ -808,7 +809,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
       reply: [replyText(out, Object.keys(files), assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
       message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
-    }) + '\n');
+    }, 'delivery') + '\n');
     return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
   } catch (error) { process.stderr.write(formatClientCallError(await withFinishedDelivery(error, outDirectory)) + '\n'); return clientErrorExitCode(error); }
 }

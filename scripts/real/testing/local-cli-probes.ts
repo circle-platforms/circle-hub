@@ -129,13 +129,14 @@ async function fixtureInvocations(
   };
 }
 
+const ANSWER_PART = { schema: 'answer-part@1', part: 1, parts: 1, text: '{"schema":"compile-position@1"}' };
 async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   const base = join(workRoot, 'pipeline');
   const k = (n: number) => String(n).padStart(2, '0'), autoid = (n: number) => `99000000000000${1000 + n}`;
   const row = (n: number, stage: string, attempts: { recompose: number; write: number }, extra: Record<string, unknown> = {}) => ({ k: k(n), autoid: autoid(n), title: `合成用例 ${k(n)}`, recompose: { index: k(n), item: `n/r${k(n)}` }, plan: { index: k(n), item: `doc:${k(n)}` }, stage, attempts, ...extra });
   const state = (cases: unknown[]) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 3, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', cases });
   const STOPPED = '脚本编写 3 次仍未通过：合成停下原因';
-  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), retry: join(base, 'retry'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside') };
+  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), retry: join(base, 'retry'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer') };
   for (const run of ['recompose-run', 'plan-run']) await mkdir(join(dirs.init, run, 'items'), { recursive: true });
   await writeFile(join(dirs.init, 'recompose-run', 'items', '00.json'), JSON.stringify({ id: 'n/r00', fields: { case_id: autoid(0), node: 'n/00' } }));
   await writeFile(join(dirs.init, 'plan-run', 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid: autoid(0), title: '合成用例 00' }, location: { selector: 'n/00' } }));
@@ -161,6 +162,8 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.note, 'returns-1', 'j', 'cases', autoid(0), 'log.txt'), '步骤 1\n% Unknown command: widget init\n');
   await writeFile(join(dirs.note, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: autoid(0), verdict: 'fail', log: join('j', 'cases', autoid(0), 'log.txt'), sessions: {} }] }] }));
   await mkdir(dirs.checkpoint, { recursive: true });
+  await mkdir(join(dirs.answer, 'tool-answers'), { recursive: true });
+  await writeFile(join(dirs.answer, 'tool-answers', 'position.1.json'), JSON.stringify(ANSWER_PART) + '\n');
   await mkdir(dirs.stop, { recursive: true });
   await mkdir(dirs.aside, { recursive: true });
   const line = (value: unknown) => JSON.stringify(value) + '\n';
@@ -197,6 +200,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     // A folder that holds no compile: nothing is asked of the Hub and nothing moves.
     { argv: ['inputs', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'inputs', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'compile-inputs@1', changed: [], unknown: [] }), stderr: '' }, empty: { status: 78, stdout: '' } },
     { argv: ['set-aside', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.aside, subcommand: 'set-aside', stdinValues: [], complete: { status: 0, stdout: line({ schema: 'compile-set-aside@1', into: null, moved: [] }), stderr: '' } },
+    { argv: ['answer', '--file', 'tool-answers/position', '--part', '1'], cwd: dirs.answer, subcommand: 'answer', stdinValues: [], complete: { status: 0, stdout: line(ANSWER_PART), stderr: '' } },
   ];
 }
 

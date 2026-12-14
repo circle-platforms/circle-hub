@@ -9,8 +9,8 @@ import {labelOf} from './generated/vocabulary.ts';
 import {planCommands,deviceCommandLines} from './plan-commands.ts';
 import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './channels.ts';
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
-import { authoredAddressTexts, type RunnerCovered } from './command-obligations.ts';
-import { licensedAddressTexts, standsWhole, replacementSourceText } from './replacement-source.ts';
+import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
+import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -162,10 +162,10 @@ export function checkAddresses(input: unknown): Outcome[] {
   // The author's own addresses (decision 115, as SyntheticReference): parsed from the case's command lines by the locked tree.
   const authoredTexts=authoredAddressTexts(s.command_catalog,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const authored=new Set(authoredTexts.keys());
-  // Decision 245: an address is the author's wherever the author wrote it. One the author's command carries inside a string parameter, or the
-  // author's sentence names, is not among the tree's address parameters; it is told by standing, whole, in the author's text of this case.
-  const caseTexts=Array.isArray(s.case_texts)?s.case_texts as string[]:[];
-  const authorWrote=(value:string):boolean=>{const key=addressKey(value);return key!==null&&(authored.has(key)||standsWhole(value,caseTexts));};
+  // Decision 245: an address is the author's wherever the author wrote it in the steps and expectations of the case. One the author's command
+  // carries inside a string parameter, or the author's sentence names, is not among the tree's address parameters: the text is read for it.
+  const written=writtenAddresses(Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
+  const authorWrote=(value:string):boolean=>{const key=addressKey(value);return key!==null&&(authored.has(key)||written.has(key));};
   // Decision 228: an author's address the recomposition licensed for rebinding may be replaced too, wherever the command carries it.
   const licensedTexts=licensedAddressTexts(isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
@@ -200,8 +200,8 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
     if(authorWrote(value)){if(!kept.includes(value))kept.push(value);continue;}
-    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者原文里的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者原文里的地址，或先取得本血缘租约后再编译',use.pointer));
-    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段，也不是作者原文里的地址。下一步：把计划地址改到有触发设备的网段，或用作者原文里的地址，或在该网段补一台触发设备后重新冻结清单再编译',use.pointer));
+    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者在步骤或期望里写的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者在步骤或期望里写的地址，或先取得本血缘租约后再编译',use.pointer));
+    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段，也不是作者在步骤或期望里写的地址。下一步：把计划地址改到有触发设备的网段，或用作者在步骤或期望里写的地址，或在该网段补一台触发设备后重新冻结清单再编译',use.pointer));
   }
   for(const [index,step]of slots.steps.entries()){
     const host=s.profile!.hosts.find(h=>h.object===step.object&&h.method===step.method);
@@ -212,12 +212,13 @@ export function checkAddresses(input: unknown): Outcome[] {
       for(const effect of a.effects)for(const address of hostProgramLine(effect.allowed_programs,String(v.value),cellInput(step)&&v.pointer.endsWith('/args/0'))?.addresses??[]){
         if(hostReaches(bed,host.device,address)!==false)continue;
         const reaching=s.profile!.hosts.filter(h=>hostReaches(bed,h.device,address)===true).map(h=>`${h.object}.${h.method}（${h.device}）`);
-        if(authorWrote(address)&&!reaching.length){if(!kept.includes(address))kept.push(address);continue;}
+        const key=addressKey(address);
+        if(key&&authored.has(key)&&!reaching.length){if(!kept.includes(address))kept.push(address);continue;}
         out.push(refute(s,'driver_no_path',`查询发不到目标：${step.object}.${step.method} 在清单设备 ${host.device} 上执行，它的接口（${interfacesOf(bed,host.device).join('、')||'清单未列'}）都不在 ${address} 所在网段，清单也没有声明路由；这一步的输出被断言读取，上机只会超时或网络不可达。下一步：改由与 ${address} 同网段的主机发起（${reaching.length?reaching.join('、'):'清单里没有这样的主机'}），或把目标换成 ${host.device} 所在网段上的被测设备接口地址`,v.pointer));
       }
     }
   }
-  const disclosed=kept.length?`；作者原文里的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${kept.join('、')}`:'';
+  const disclosed=kept.length?`；作者在步骤或期望里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${kept.join('、')}`:'';
   return out.length?out:[support(s,uses.length+' 个声明地址/掩码/前缀位置已按类型、用途和冻结范围核对；普通文字不扫描'+disclosed+(slots.steps.some(cellInput)?'；单格回填位置的实际值在上机时取得':''),{typed_positions:uses,replacements:slots.replacements,author_kept:kept})];
 }
 function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {

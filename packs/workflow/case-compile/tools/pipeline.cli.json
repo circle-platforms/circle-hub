@@ -34,7 +34,8 @@
     "checkpoint": [],
     "stop": [
       "%HUB_TOKEN%"
-    ]
+    ],
+    "answer": []
   },
   "options": [
     {
@@ -268,6 +269,22 @@
       "multiple": false,
       "placeholder": "<autoid,...>",
       "type": "text"
+    },
+    {
+      "name": "file",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "tool-answers/<名字>",
+      "type": "path"
+    },
+    {
+      "name": "part",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "1",
+      "type": "int"
     }
   ]
 }

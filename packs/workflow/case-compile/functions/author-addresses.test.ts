@@ -1,11 +1,11 @@
-// Author provenance of addresses (decision 115, as the reference implementation does it): an address the author wrote in the case's
-// own command lines stays when it is not on the environment and is disclosed; an address the plan made up is refused. A
-// replacement may only replace an address the locked tree parses out of the author's commands. When an inverse parses with
+// Author provenance of addresses (decision 115, as the reference implementation does it; decision 245): an address the author wrote in
+// the steps or the expectations of the case stays when it is not on the environment and is disclosed; an address the plan made up is
+// refused. A replacement may only replace an address the locked tree parses out of the author's commands. When an inverse parses with
 // several leading-parameter counts, the plan's own cleanup stands if it is one of them. Synthetic addresses only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAddresses, checkCommandsKnown } from './checks.ts';
-import { standsWhole } from './replacement-source.ts';
+import { writtenAddresses } from './command-obligations.ts';
 import { runtimeDigest } from './runtime-contract.ts';
 import { editSubjectDoc } from './test-support.ts';
 import { fixture, cleanup } from '../testing/inverse-alternatives.ts';
@@ -26,26 +26,35 @@ function peer(planned: string, authored: string, replacements: Array<{ case: str
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
   assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
-  assert.match(rows[0]!.statement, new RegExp(`作者原文里的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${OFF.replaceAll('.', '\\.')}`));
+  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或期望里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${OFF.replaceAll('.', '\\.')}`));
   const refused = checkAddresses(peer(OFF, '203.0.113.9'));
-  assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者原文里的地址/.test(row.statement)), JSON.stringify(refused));
+  assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者在步骤或期望里写的地址/.test(row.statement)), JSON.stringify(refused));
 });
 
-// On 2026-12-14 a real compile left ten cases unwritten for one reason. Each configures a rule whose trigger is a network the author wrote inside a
+// On 2026-12-14 a real compile left 28 cases unwritten for one reason. Each configures a rule whose trigger is a network the author wrote inside a
 // quoted string parameter, and expects an answer that carries an address of that network, which the author names in the sentence. The plan has to
 // put that address into a record on the upstream device, in an address parameter; the tree resolves no address parameter in the author's own
 // command, so the check took the author's address for one the plan had made up.
-test('an address the author wrote in a string parameter or in a sentence is the author’s too; one that only sits inside a longer address is not', () => {
-  const said = (planned: string, text: string) => { const value = peer(planned, '203.0.113.9'); (value.subject as unknown as Record<string, unknown>).case_texts = [text]; return checkAddresses(value); };
-  for (const text of [`demo rule "r1" 3 "${OFF}/32" 2，客户端查询，应答里的地址落在这个网段里`, `demo rule "r1" 3 "198.51.100.0/24" 2，客户端查询，应答附加记录包含${OFF}`, `应答里带 ${OFF}。`]) {
+test('an address the author wrote in a string parameter or in a sentence is the author’s too, by value; one inside a longer address or another word is not', () => {
+  const said = (planned: string, text: string, replacements: Array<{ case: string; bed: string }> = []) => { const value = peer(planned, '203.0.113.9', replacements); (value.subject as unknown as Record<string, unknown>).case_texts = [text]; return checkAddresses(value); };
+  for (const text of [`demo rule "r1" 3 "${OFF}/32" 2，客户端查询，应答里的地址落在这个网段里`, `demo rule "r1" 3 "198.51.100.0/24" 2，客户端查询，应答附加记录包含${OFF}`, `应答里带 ${OFF}。`, `应答里带 ${OFF}.`, `上游 ip:${OFF}`, `上游 pool-a:${OFF}`, `curl http://${OFF}:8080/`, `应答里带 ::ffff:${OFF}`]) {
     const rows = said(OFF, text);
     assert.equal(rows[0]?.verdict, 'pass', text + ' ' + JSON.stringify(rows));
     assert.deepEqual((rows[0]!.data as { author_kept?: string[] }).author_kept, [OFF], text);
+    assert.match(rows[0]!.statement, /作者在步骤或期望里写的 1 个地址不在本环境可达范围里，照原值保留/);
   }
-  for (const text of [`demo rule "r1" 3 "${OFF}0/32" 2`, `应答里带 1${OFF}`, `应答里带 ${OFF}.5`, '应答里带一个外部地址']) {
+  for (const text of [`demo rule "r1" 3 "${OFF}0/32" 2`, `应答里带 1${OFF}`, `应答里带 ${OFF}.5`, `应答里带 64:ff9b::${OFF}`, `主机 ip${OFF}`, `主机 ${OFF}a`, `主机 node1.${OFF}`, `主机 host.${OFF}`, `反查 ${OFF}.in-addr.arpa`, `名字 x_${OFF}`, '应答里带一个外部地址']) {
     assert.ok(said(OFF, text).some((row) => row.code === 'case-compile.address_off_bed'), text);
   }
-  assert.deepEqual([standsWhole('2001:db8:1::116', ['"2001:db8:1::116/128" 6']), standsWhole('2001:db8:1::116', ['2001:db8:1::1160']), standsWhole('2001:db8:1::116', ['a2001:db8:1::116']), standsWhole('不是地址', ['不是地址'])], [true, false, false, false]);
+  // By value, never by spelling; an address is read whole.
+  const key = (text: string) => [...writtenAddresses([text])];
+  assert.deepEqual(key('"2001:DB8:1::116/128" 6'), key('2001:db8:1:0::116'));
+  assert.equal(key('2001:db8::192.0.2.4').length, 1);
+  assert.notDeepEqual(key('2001:db8::192.0.2.4'), key('2001:db8::1'));
+  assert.deepEqual([key('a2001:db8:1::116x'), key('不是地址'), key('版本 1.2.3'), key('deed face')], [[], [], [], []]);
+  // What a replacement may replace is unchanged: an address the author only names in a sentence is not a source.
+  const replaced = said(ON, `应答里带 ${OFF}`, [{ case: OFF, bed: ON }]);
+  assert.ok(replaced.some((row) => row.code === 'case-compile.replacement_invalid'), JSON.stringify(replaced));
 });
 
 test('a replacement may replace an address of the author’s commands, and is refused, not left unknown, for any other source', () => {

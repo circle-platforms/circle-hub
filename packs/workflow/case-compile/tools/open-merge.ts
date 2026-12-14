@@ -10,6 +10,7 @@ import { fetchRunToDir } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { answerLine } from '../functions/answer.ts';
 import { readLateFile } from '../functions/late.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { submitPlansDir } from './submit-plans.ts';
@@ -258,7 +259,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const origin = parseHubOrigin(args.hub), lines = await readStdin();
     const token = await requireBearerToken(async () => lines[0] ?? '');
     const op = await openMergeStep(connect(origin, token), { hub: args.hub, origin, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token, ...(batch !== undefined ? { batch } : {}) }, deps);
-    process.stdout.write(JSON.stringify(op) + '\n');
+    process.stdout.write(await answerLine(op, 'merge') + '\n');
     return SYSEXITS.EX_OK;
   } catch (error) {
     const exitCode = clientErrorExitCode(error), message = formatClientCallError(error), refused = error instanceof MergeRefused ? error : null;
@@ -269,7 +270,8 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
         metadata: { schema: 'open-merge-operation@1', ...(planRun ? { plan_run: planRun } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}) },
         error: { code: exitCode, message, ...(refused.cases.length ? { cases: refused.cases } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}) },
       };
-      process.stdout.write(JSON.stringify(op) + '\n');
+      // A refusal lists every requirement of the batch that was not met, with the Hub's words: it can be longer than a client hands back.
+      process.stdout.write(await answerLine(op, 'merge') + '\n');
     }
     return exitCode;
   }

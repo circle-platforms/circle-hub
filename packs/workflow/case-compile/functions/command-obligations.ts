@@ -61,6 +61,29 @@ export function authoredAddressTexts(raw:unknown,sourceTexts:readonly string[]):
  for(const text of sourceTexts)for(const line of commandLines(text)){const identity=identityOf(commandIdentity(grammar,line.text));if(!identity)continue;for(const p of identity.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!out.has(key))out.set(key,written);}}
  return out;
 }
+/**
+ * The addresses the author's text carries, by value (decision 245): one that stands inside a string parameter of the author's command, or in the
+ * author's sentence, is the author's as much as one the tree resolves as an address parameter. A candidate is a maximal run of address
+ * characters. A full stop or a single colon at either end belongs to the sentence: the end of the sentence after it, a label and its colon
+ * before it. A run that a word goes on from, or that a word leads into without a colon between (a dotted name, a longer token), is no
+ * candidate. A run that is no address is read once more without a label before its colon and a port after it (`name:192.0.2.10:53`). An
+ * address inside a longer one is not a candidate: the run is read whole.
+ */
+export function writtenAddresses(sourceTexts:readonly string[]):Set<string>{
+ const out=new Set<string>(),word=/[0-9A-Za-z_]/;
+ for(const text of sourceTexts)for(const match of text.matchAll(/[0-9A-Fa-f:.]+/g)){
+  const start=match.index,end=start+match[0].length;
+  if(word.test(text[end]??''))continue;
+  let from=start,to=end,label=false;
+  while(to>from&&(text[to-1]==='.'||(text[to-1]===':'&&text[to-2]!==':')))to--;
+  while(from<to&&(text[from]==='.'||(text[from]===':'&&text[from+1]!==':'))){label=text[from]===':';from++;}
+  if(from>=to||(word.test(text[start-1]??'')&&!label))continue;
+  const run=text.slice(from,to),labelled=/^[0-9A-Fa-f]*:((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?::[0-9]{1,5})?$/.exec(run);
+  const key=addressKey(run)??addressKey(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$/.test(run)?run.slice(0,run.lastIndexOf(':')):labelled?labelled[1]:'');
+  if(key)out.add(key);
+ }
+ return out;
+}
 export function namedCommand(grammar:ReturnType<typeof compileGrammar>,text:string):{path:string;words:string}|null{
  const tokens=commandTokens(text);if(!tokens?.length)return null;
  let current=grammar.root,found:{path:string;at:number}|null=null;
