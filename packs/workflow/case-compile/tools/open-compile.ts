@@ -7,7 +7,7 @@ import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/ski
 import { requireBearerToken } from '../functions/hub-retry.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
-import { CallFailure, failCall, formatCallError, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
@@ -536,8 +536,8 @@ function scopeFrom(path: string | undefined): OpenOptions['scope'] {
   if (path === undefined) return undefined;
   let value: unknown;
   try { value = JSON.parse(readFileSync(resolve(path), 'utf8')); } catch { throw new NotReady(`--scope 文件 ${path} 读不出 JSON；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR); }
-  if (!isRecord(value) || typeof value.words !== 'string' || !Array.isArray(value.cases) || value.cases.some((v) => typeof v !== 'string')) throw new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR);
-  return { words: value.words, cases: value.cases as string[] };
+  if (!isScopeFile(value)) throw new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR);
+  return { words: value.words, cases: value.cases };
 }
 function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: string; booking?: string; out: string; autoid?: string; scope?: unknown; exclude?: string[]; reuse?: { run: string; record: string } }): { origin: string; judge: 'plumb' | 'jev' | 'model'; autoid?: string } {
   const judge = input.judge ?? 'plumb';

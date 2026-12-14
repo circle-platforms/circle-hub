@@ -1,0 +1,99 @@
+// Story step 12, the whole flow: the workflow script itself, with the real tools of the pack for every command it runs, on the
+// story's Hub and bed, and scripted subagents in the place of the models (support/flow.ts).
+//
+// On 2026-12-14 the first compile of more than one batch reached the devices on production. Both batches were judged, merged,
+// run and read back, sixteen failures were analysed, and the rework could not make one writer task: the brief tool pairs the plan
+// that ran with the device returns by their plan run, the rework stamped the plan with the compile's plan run, and since batches
+// are judged in plan runs of their own the job of a batch names another run. A retry then ended the whole call with a sentence
+// that named no cause and without saving the state, so every launch after it stopped at the same place. No test had run the
+// workflow, pipeline.ts, the brief tool and the Hub together: this one does, through the rework to the delivery.
+//
+// Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-flow.test.ts
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
+import { COMPILE_SKIP, autoids, closeCompileBed, openCompileBed, standardCases, type CompileBed } from './support/compile.ts';
+import { runCompileFlow } from './support/flow.ts';
+
+const skip = COMPILE_SKIP;
+let bed: CompileBed;
+
+before(async () => {
+  if (!skip) bed = await openCompileBed();
+}, { timeout: 300_000 });
+beforeEach(async () => {
+  if (!skip) await bed.tidy();
+});
+after(async () => {
+  await closeCompileBed();
+});
+
+const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+const all = (n: number) => ({ cases: n, accepted: n, failed: 0, unsettled: 0, unrun: 0 });
+
+test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没有通过；失败分析、返工、第二轮分批上机之后全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2;
+  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }] });
+  const failedCommands = ran.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
+  assert.deepEqual(ran.result.totals, all(count));
+  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, size, 2], 2], '两轮各分两批发到设备上，第一轮有两条在设备上没有通过');
+
+  // the rework: the two that did not pass were analysed and written again, each with the plan that ran, stamped with the run its batch was judged in
+  const analysed = ran.agents.filter((label) => label.startsWith('失败分析 ')), rewritten = ran.agents.filter((label) => label.startsWith('编写 '));
+  assert.deepEqual([analysed.length, rewritten.length], [2, count + 2], '两条做了失败分析，这两条各多写了一次');
+  const opened = json(join(ran.folder, 'open-compile.json')), merges = ['merge-1', 'merge-1-b2'].map((dir) => json(join(ran.folder, dir, 'open-merge.json')));
+  assert.deepEqual(merges.map((one) => [one.plan_run, one.batch]), [[opened.plan_run, 1], [opened.plan_run, 2]]);
+  const judged = merges.map((one) => one.batch_plan_run as string);
+  assert.ok(judged.every((run) => typeof run === 'string' && run !== opened.plan_run) && judged[0] !== judged[1], '每一批在自己的脚本编写运行里核对');
+  const state = json(join(ran.folder, 'pipeline.json'));
+  const stamps = ran.failed.map((autoid) => json(join(ran.folder, 'rework-2', 'prior-plans', state.cases.find((one: any) => one.autoid === autoid).plan.index + '.json')).plan_run as string);
+  assert.deepEqual(stamps, judged, '上一轮的计划各盖它那一批的脚本编写运行');
+
+  // the delivery: one Excel of all the cases, and nothing of the bed left held
+  const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
+  assert.ok(existsSync(join(delivery, 'case.xlsx')) && existsSync(join(delivery, 'delivery_report.md')), '交付目录里有 Excel 和报告：' + readdirSync(delivery).join(', '));
+  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+});
+
+// A launch asks for the cases it names. Two sequences are on record, both in one work folder and both after a delivery. On 2026-12-14 three cases
+// of a mind map were delivered and the whole mind map was asked for next, with the same workflow pack: the launch compared the mind map and the build
+// with the folder's compile, not the cases, and would have handed the delivery of the three back. On 2026-12-10 two cases were delivered and two
+// others asked for two and a half hours later, in another scope file: it went well by chance, the workflow pack having been replaced in between.
+test('S12 整条流程：交付之后在同一个目录里换用例再启动，上一次的编译收起，编的是这次写的用例；同样的用例再写一遍，不收起也不再上机', { skip, timeout: 1_200_000 }, async () => {
+  const ids = autoids(3), cases = standardCases(ids);
+  const first = await runCompileFlow(bed, { cases, only: [ids[0]!] });
+  assert.deepEqual([first.result.status, first.result.totals], ['done', all(1)], '第一次只编一条：' + JSON.stringify(first.result).slice(0, 1500));
+  const folder = first.folder, scopeOf = (dir: string): unknown => json(join(folder, dir, 'open-compile.json')).scope?.cases;
+
+  // then the whole mind map: no case named
+  const whole = await runCompileFlow(bed, { cases, folder });
+  assert.deepEqual([whole.result.status, whole.result.totals], ['done', all(3)], '第二次编的是全部三条：' + JSON.stringify(whole.result).slice(0, 1500));
+  assert.deepEqual([scopeOf('previous-compile-1'), scopeOf('.')], [[ids[0]], undefined], '只编一条的那次收在 previous-compile-1 里');
+  assert.notEqual(String(whole.result.delivery), String(first.result.delivery), '第二次有自己的交付目录');
+
+  // then two of the cases, named in another scope file
+  const other = await runCompileFlow(bed, { cases, only: [ids[1]!, ids[2]!], folder });
+  assert.deepEqual([other.result.status, other.result.totals], ['done', all(2)], '第三次编的是点名的两条：' + JSON.stringify(other.result).slice(0, 1500));
+  assert.deepEqual([scopeOf('previous-compile-2'), scopeOf('.')], [undefined, [ids[1], ids[2]]], '编全部的那次收在 previous-compile-2 里');
+
+  // the same two again, in a new scope file and the other order: the delivered compile answers
+  const again = await runCompileFlow(bed, { cases, only: [ids[2]!, ids[1]!], folder });
+  assert.deepEqual([again.result.status, again.result.totals, again.submissions, existsSync(join(folder, 'previous-compile-3'))], ['done', all(2), [], false], '同样的两条：不收起，不再上机：' + JSON.stringify(again.result).slice(0, 1500));
+});
+
+// The other side of the same rule, and its guard: a compile still under way is not put away by a launch that names other cases. No record shows
+// such a launch; a session that is asked to go on may leave the cases out, and putting the compile away would cost what it had already done.
+test('S12 整条流程：一次没做完的编译，再启动时没有写范围，接着做完原来那一条，不收起', { skip, timeout: 900_000 }, async () => {
+  const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
+  bed.gateway.behaviour.loginRefused.add(1);
+  const first = await runCompileFlow(bed, { cases, only: part });
+  assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，什么都没有发到设备上，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  bed.gateway.behaviour.loginRefused.clear();
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
+  assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
+  assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
+  assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
+});

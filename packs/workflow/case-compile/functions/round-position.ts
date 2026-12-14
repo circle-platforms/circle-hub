@@ -9,7 +9,7 @@ import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudge
 import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
-import { isRecord } from './text.ts';
+import { isRecord, isScopeFile } from './text.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 
@@ -53,7 +53,8 @@ export interface Position {
   schema: 'compile-position@1';
   /** Whether the card of the user's words (scope.md) is in the working directory: no task file is written without it. */
   scope_card: boolean;
-  opened: { exists: boolean; record: Record<string, unknown> | null };
+  /** `other_cases`: this launch names other cases than the compile was opened for (there when the caller says what the launch names, as pipeline.ts position always does). */
+  opened: { exists: boolean; record: Record<string, unknown> | null; other_cases?: true };
   downloads: { recompose: boolean; plan: boolean };
   checkpoint?: Record<string, unknown>;
   state: null | {
@@ -249,14 +250,34 @@ async function deterministicResidueChecks(input: {
   return checks.length ? { booking, inventory, ...(bed ? { bed } : {}), checks } : undefined;
 }
 
-export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string }): Promise<Position> {
+/**
+ * The cases a launch names, in one form: a set of cases (one case, or the cases of a scope less the ones it leaves out), or the whole mind map less the
+ * ones it leaves out. Two launches ask for the same cases when this text is the same; the order of a list, a case written twice and the words that go
+ * with the list do not count.
+ */
+export function namedCases(named: { autoid?: unknown; scope?: unknown; exclude?: unknown }): string {
+  const list = (value: unknown): string[] => [...new Set((Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []).map((one) => String(one).trim()).filter(Boolean))].sort();
+  const without = list(named.exclude);
+  const only = typeof named.autoid === 'string' && named.autoid.trim() ? [named.autoid.trim()] : isRecord(named.scope) && Array.isArray(named.scope.cases) ? list(named.scope.cases) : null;
+  return JSON.stringify(only === null ? { all_but: without } : { only: only.filter((one) => !without.includes(one)) });
+}
+
+/**
+ * `asks`: what this launch names (its scope file, its one case, the cases it leaves out). A caller that gives `asks` with none of the three names the
+ * whole mind map, which is what pipeline.ts position does for a launch without them; a caller that leaves `asks` out is not compared.
+ */
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string } }): Promise<Position> {
   const record = await readJson(input.open);
+  // A scope file that the open tool would not take tells nothing, and what cannot be told is not taken for changed (decision 232).
+  const scope = input.asks?.scope === undefined ? undefined : await readJson(input.asks.scope);
+  const told = input.asks !== undefined && (input.asks.scope === undefined || isScopeFile(scope));
+  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== namedCases(record);
   const raw = await readJson(input.state);
   const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
     schema: 'compile-position@1' as const,
     scope_card: existsSync('scope.md'),
-    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null },
+    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null, ...(other ? { other_cases: true as const } : {}) },
     downloads: { recompose: existsSync(join(input.recomposeDir, 'run.json')), plan: existsSync(join(input.planDir, 'run.json')) },
     ...(checkpoint ? { checkpoint } : {}),
   };
