@@ -13,7 +13,7 @@ export { BACKGROUND_STEPS, TIMED_BACKGROUND_STEPS, STEP_NAMES, USAGE_NAMES, ACCO
 export { createPool, Database, iso, normalizeTime, pageLimit, type Row, type PgTransaction } from './db.ts';
 export {historyUsage,chargedBytes,safeBytes,forgetCapacityCharges,type CapacityHistory,type CapacityUsage} from './personal-capacity.ts';
 export {INITIAL_PERSONAL_EPOCH,disclosedExistence,personalOwnerOf,recordExistence} from './personal-payloads.ts';
-export {MAX_GENERATED_INPUTS,ordinaryUploaderOf} from './artifacts.ts';
+export {MAX_GENERATED_INPUTS,RECORD_COPY_ENVELOPE_BYTES,ordinaryUploaderOf} from './artifacts.ts';
 import type {PgPersonalSync} from './personal-sync.ts';
 import type {PgPersonalPayloads} from './personal-payloads.ts';
 export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchRow } from './space-index.ts';
@@ -40,6 +40,7 @@ import type { RecordKind } from '../../contracts/generated/protocol.ts';
 import type { HubConfig } from '../config/index.ts';
 
 export type { HubConfig, DatabaseConfig, Limits } from '../config/index.ts';
+export { MAX_RECORD_BYTES_CEILING } from '../config/index.ts';
 export type { RecordKind } from '../../contracts/generated/protocol.ts';
 
 export { RecordVariables, VariableError, secretForms, validateChangeReason } from './variables.ts';
@@ -424,7 +425,8 @@ export interface ObjectInfo {
 
 /** Immutable content-addressed bytes. Personal originals use removable account/epoch-scoped payloads. */
 export interface ObjectStore {
-  put(bytes: Uint8Array, mediaType: string, tx?:Transaction, personalOwner?:string, accountOwned?:boolean): Promise<ObjectInfo & { created: boolean }>;
+  /** `maxBytes` raises the store's own limit for this one object: only the copy of a record a run reads is put with it. */
+  put(bytes: Uint8Array, mediaType: string, tx?:Transaction, personalOwner?:string, accountOwned?:boolean, maxBytes?:number): Promise<ObjectInfo & { created: boolean }>;
   /**
    * Null when absent. Throws IntegrityError when the stored bytes no longer hash to their name or when a registered object's
    * file is missing. No read-tier check: for trusted callers; readers go through Artifacts.source().
@@ -563,6 +565,11 @@ export interface ArtifactMasking { dictionary: string; rules: Array<{ rule: stri
 export type SourceArtifact = StoredRecord<SourceArtifactBody>;
 
 export interface IngestInput {
+  /**
+   * The bytes are the copy of a record this Hub stores, made for a run that reads the record as an input: bounded by the record
+   * limit (and the few fields around the body), not by the upload limit. Never serialized into a source body.
+   */
+  recordCopy?:boolean;
   /** Internal scope for personal original imports. */
   personalOwner?:string;
   /** Internal non-sync ownership; never serialized into source bodies. */

@@ -50,7 +50,8 @@ import { normalizeTime } from './db.ts';
 import type { Database } from './db.ts';
 import { digestOf, isSha256, sha256Hex } from './digest.ts';
 import { AccessError, ConflictError, IntegrityError, LimitError, RecordsError } from './errors.ts';
-import { isMediaType } from './objects.ts';
+import { RECORD_COPY_ENVELOPE_BYTES, isMediaType } from './objects.ts';
+export { RECORD_COPY_ENVELOPE_BYTES };
 import { CONTENT_SCANNER, scanContent } from './content-scan.ts';
 import { scanAllCredentials } from './scan.ts';
 import { CoverageContext } from './coverage.ts';
@@ -214,6 +215,8 @@ interface Choice {
 
 export interface ArtifactsOptions {
   maxBytes: number;
+  /** The limit of IngestInput.recordCopy bytes: the record limit and the envelope; without it they have the upload limit. */
+  maxRecordCopyBytes?: number;
   now: () => Date;
   onCredentialScan?: (byteLength: number) => void;
 }
@@ -245,6 +248,9 @@ export class RecordArtifacts implements Artifacts {
     this.#options = options;
   }
 
+  /** The upload limit, or for the copy of a record (which only the Hub generates) the record limit with its envelope. */
+  #limitOf(input:IngestInput):number{return input.recordCopy&&'generated'in input.origin?Math.max(this.#options.maxBytes,this.#options.maxRecordCopyBytes??0):this.#options.maxBytes;}
+
   capturePermissionSnapshot(principal: Principal, tx?: Transaction) { return captureRequestPermissions(this.#db,principal,this.#options.now(),tx); }
 
   ingest(input: IngestInput,tx?:Transaction): Promise<SourceArtifact> {
@@ -255,7 +261,8 @@ export class RecordArtifacts implements Artifacts {
     if(!(input.bytes instanceof Uint8Array))throw new TypeError('bytes must be a Uint8Array');
     if(!isMediaType(input.mediaType))throw new TypeError(`invalid media type ${JSON.stringify(input.mediaType)}`);
     const origin=validOrigin(input.origin),author=validAuthor(input.author),visibility=validVisibility(input.visibility,origin);
-    if(input.bytes.length>this.#options.maxBytes)throw new LimitError(`文件 ${input.bytes.length} 字节，超过上限 ${this.#options.maxBytes} 字节；不会截断保存`,{detail:{size:input.bytes.length,limit:this.#options.maxBytes}});
+    const limit=this.#limitOf(input);
+    if(input.bytes.length>limit)throw new LimitError(`文件 ${input.bytes.length} 字节，超过上限 ${limit} 字节；不会截断保存`,{detail:{size:input.bytes.length,limit}});
     let bytes:Uint8Array;if(consume&&input.bytes.buffer instanceof ArrayBuffer&&input.bytes.byteOffset===0&&input.bytes.byteLength===input.bytes.buffer.byteLength){try{bytes=structuredClone(input.bytes,{transfer:[input.bytes.buffer]});}catch(error){if((error as Error).name!=='DataCloneError')throw error;bytes=Uint8Array.from(input.bytes);}}else bytes=Uint8Array.from(input.bytes);
     const snapshot={...input,bytes,origin,author,visibility,...(input.capturedAt!==undefined?{capturedAt:normalizeTime(input.capturedAt,'capturedAt')}:{})};
     if(input.personalOwner)return snapshot;
@@ -292,8 +299,9 @@ export class RecordArtifacts implements Artifacts {
     if (run !== null && !RunId.safeParse(run).success) throw new TypeError('run must be a run id');
     const capturedAt = normalizeTime(input.capturedAt ?? this.#options.now(), 'capturedAt');
     const size = input.bytes.byteLength;
-    if (size > this.#options.maxBytes) {
-      throw new LimitError(`文件 ${size} 字节，超过上限 ${this.#options.maxBytes} 字节；不会截断保存`, { detail: { size, limit: this.#options.maxBytes } });
+    const limit = this.#limitOf(input);
+    if (size > limit) {
+      throw new LimitError(`文件 ${size} 字节，超过上限 ${limit} 字节；不会截断保存`, { detail: { size, limit } });
     }
     // Admission facts must describe the exact immutable snapshot written after asynchronous source checks.
     let bytes: Uint8Array;
@@ -357,7 +365,7 @@ export class RecordArtifacts implements Artifacts {
       ...('read' in origin ? [{ key: 'artifact.object', value: origin.read.object }] : []),
       ...(author.user === null ? [] : [{ key: 'artifact.author', value: author.user }]),
     ]);
-    await this.#objects.put(bytes, input.mediaType,outer,input.personalOwner,input.accountOwned);
+    await this.#objects.put(bytes, input.mediaType,outer,input.personalOwner,input.accountOwned,input.recordCopy?this.#limitOf(input):undefined);
     return this.#store.withTransaction(async (tx) => {
       await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [INGEST_LOCK_SPACE, dedupe], tx);
       const existing = await this.#store.find<SourceArtifactBody>({ key: 'artifact.dedupe', value: dedupe, kind: 'source_artifact', limit: 1 }, tx);

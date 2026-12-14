@@ -46,14 +46,17 @@ function handedBack(output: string): string {
   return bytes.length <= HANDED_BACK ? output : new TextDecoder().decode(bytes.subarray(0, HANDED_BACK)).replace(/\uFFFD+$/, '') + '\nOutput continues in /background_jobs/story/run.log';
 }
 const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+/** Text of about this many bytes: what a real record or plan carries beyond the standard one of the story. */
+const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(bytes / 21));
 
 /**
  * Launches the workflow once in a member's work folder, as the member's client does, and gives what it returned. `only` names
  * the cases of the mind map to compile (a scope file, as the main session writes one); without it the launch asks for all of them.
  * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
- * declares them skipped and the reason it gives.
+ * declares them skipped and the reason it gives, `weight` the bytes of text every recomposition record and every plan carries on top of the
+ * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each).
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string } }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number } }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -129,7 +132,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       // the lite record the story's recomposition is made from (compile.ts startCompile)
       const c = caseOf(k), st = state(), item = json(join(folder, st.recompose_dir, 'items', c.recompose.index + '.json'));
       const atoms = Array.isArray(item.fields?.atoms) ? item.fields.atoms : [];
-      put(join(st.records_dir, c.recompose.index + '.json'), { item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } });
+      put(join(st.records_dir, c.recompose.index + '.json'), { item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } });
       return 'done';
     }
     if (kind === '编写') {
@@ -148,7 +151,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const expectation = (proof.record?.traceability?.source_atoms ?? []).find((a: any) => a.kind === 'expectation');
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = expectation ? { reference: expectation.quote_ref, text: expectation.text } : { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
-      const plan: any = { text: '合成计划', quotes: [data.expects[0].quote], data };
+      const plan: any = { text: '合成计划' + heavy(options.weight?.plan), quotes: [data.expects[0].quote], data };
       attachRecompositionFields({ id: item.id, fields: { recomposition: proof } }, proof.receipt, plan.data);
       if (proof.late === true && plan.data.recomposition) plan.data.recomposition.record_sha256 = proof.record_sha256;
       delete plan.data.fidelity; // the fidelity audit writes it, never the writer

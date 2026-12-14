@@ -14,7 +14,7 @@ import type { InputBinding, SourceBinding } from '../../../contracts/src/run.ts'
 import { disclosedExistence, recordExistence, sha256Hex, type Principal, type VariableSnapshot } from '../../records/api.ts';
 import { EXTERNAL_ARTIFACT, type LoadedWorkflow, type ExternalReadContext } from '../../ports.ts';
 import { ReferenceSyntaxError, parseReference, parserKey, recognizeAsync, type Reference } from '../../refs/api.ts';
-import type { EngineContext } from './deps.ts';
+import { RECORD_COPY_GENERATOR, RECORD_PARSE_LIMITS, type EngineContext } from './deps.ts';
 import { Refusal, missingError, protocolError, unavailableError } from './errors.ts';
 import { recordBytes } from './exact.ts';
 import { identityOf, runOfRecord } from './readers.ts';
@@ -75,7 +75,7 @@ function recordMeta(digest: string, record: { kind: string; schema: string; crea
 export async function recordInput(ctx: EngineContext, slot: string, digest: string, record: { kind: string; schema: string; provenance: string; created_at: string; body: unknown }): Promise<BoundInput | null> {
   const bytes = recordBytes(record, undefined);
   if (bytes === null) return null;
-  const parsed = await recognizeAsync(ctx.parsers, bytes, 'application/json');
+  const parsed = await recognizeAsync(ctx.parsers, bytes, 'application/json', RECORD_PARSE_LIMITS);
   if (parsed === null) return null;
   const sha256 = sha256Hex(bytes);
   return { slot, external: null, sha256, media_type: 'application/json', parser: parserKey(parsed.parser), model: parsed.document.model, meta: recordMeta(digest, record, undefined, sha256) };
@@ -225,7 +225,8 @@ export async function bindInputs(
       const artifact = await artifacts.ingest({
         bytes,
         mediaType: 'application/json',
-        origin: { generated: { generator: 'runs.record@1', inputs: [reference] } },
+        origin: { generated: { generator: RECORD_COPY_GENERATOR, inputs: [reference] } },
+        recordCopy: true,
         author: { user: user.id },
         provenanceType: record.provenance,
         visibility: { readers: [user.id], admins: true, packs: [], shareable: false },
@@ -370,7 +371,7 @@ export async function bindInputs(
       else { schemaError(path, '输入只能是上传得到的 src: 引用、Hub 记录引用 rec: 或外部对象'); continue; }
       if (read === null) continue;
       let refusal: ProtocolError | null = null;
-      const parsed = await recognizeAsync(ctx.parsers, read.bytes, read.mediaType, {}, (error) => {
+      const parsed = await recognizeAsync(ctx.parsers, read.bytes, read.mediaType, read.record !== null ? RECORD_PARSE_LIMITS : {}, (error) => {
         refusal = protocolError('SOURCE_UNPARSEABLE', `${error.parser}：${error.message}`, { path, fix: error.fix });
       });
       if (parsed === null) {
