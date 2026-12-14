@@ -46,6 +46,8 @@ function handedBack(output: string): string {
   return bytes.length <= HANDED_BACK ? output : new TextDecoder().decode(bytes.subarray(0, HANDED_BACK)).replace(/\uFFFD+$/, '') + '\nOutput continues in /background_jobs/story/run.log';
 }
 const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+/** A call the client fails because the subagent ended without what it was to hand back: the workflow sees it, and it is not a fault of the story's stand-ins. */
+class AgentEnded extends Error {}
 /** Text of about this many bytes: what a real record or plan carries beyond the standard one of the story. */
 const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(bytes / 21));
 
@@ -54,9 +56,10 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * the cases of the mind map to compile (a scope file, as the main session writes one); without it the launch asks for all of them.
  * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
  * declares them skipped and the reason it gives, `weight` the bytes of text every recomposition record and every plan carries on top of the
- * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each).
+ * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each), `slip` the case (named like a
+ * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call).
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number } }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number } }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -96,7 +99,8 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   // What a stand-in throws is this story's own failure. The workflow would report it as a tool or a subagent that did not run, so the
   // first one is kept and thrown once the launch has returned.
   let broken: unknown;
-  const guarded = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => { try { return await run(...args); } catch (error) { broken ??= error; throw error; } };
+  const guarded = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => { try { return await run(...args); } catch (error) { if (!(error instanceof AgentEnded)) broken ??= error; throw error; } };
+  const slipped = new Map<string, number>();
 
   const commands: FlowRun['commands'] = [], agents: string[] = [];
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
@@ -171,6 +175,9 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
     if (kind === '失败分析') {
       // the device output of the case's last run, where the returns of a round keep it: the evidence is the line the device said, word for word
       const autoid = String(caseOf(k).autoid);
+      // what the client says when a subagent with a schema ends without its structured output (Circle 1.22.0)
+      const slipping = options.slip === undefined ? undefined : (json(join(folder, 'open-compile.json')).batches as Array<{ batch: number; cases: string[] }>).find((b) => b.batch === options.slip!.batch)?.cases[options.slip.at];
+      if (slipping === autoid && (slipped.get(autoid) ?? 0) < options.slip!.times) { slipped.set(autoid, (slipped.get(autoid) ?? 0) + 1); throw new AgentEnded("the agent's output did not fit its schema after 1 try: it ended without calling structured_output"); }
       const logs = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => !path.startsWith('previous-compile-') && path.endsWith(join('cases', autoid, 'log.txt'))).map((path) => join(folder, path));
       const newest = logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
       assert.ok(newest, label + '：这条用例有设备输出');
