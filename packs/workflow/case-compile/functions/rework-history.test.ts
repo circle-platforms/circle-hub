@@ -848,3 +848,16 @@ test('a refused command whose echo the device cut is known by its beginning when
   assert.equal(whole[0]!.echo_cut, undefined);
   assert.equal(findRepeatedDeviceRejection(planOf('widget host name www.short.example.org'), whole), null);
 });
+
+test('a command the device rejected for its syntax is another command once the word it marked is written in quotes', () => {
+  // The shape of the real compile of 2026-12-15: the author's command holds a wildcard, the plan sent it as written, the device marked the wildcard word and
+  // took nothing; the commands of the cases that had passed carry such an argument in quotes.
+  const planOf = (command: string) => ({ item: 'doc:00', slots: { plan: [{ data: { blocks: [{ id: 'b_add', kind: 'STEP', call: { object: 'dut0', method: 'cmd_config', args: [command], keywords: {} }, author_step_refs: ['1'] }], steps: [], expects: [] } }] } });
+  const sent = 'widget filter record r1 2 *.example 2';
+  const row = { schema: 'device-returns@1', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: CASE_ID, verdict: 'fail', syntax_rejected: [{ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, token: '*.example' }], execution_refused: [] }] }] };
+  const prior = extractPriorDeviceRejections({ returnsIndex: row, caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(sent), round: 1 });
+  assert.deepEqual(prior.map((one) => [one.source, one.normalized_command]), [['syntax_rejected', sent]]);
+  assert.equal(findRepeatedDeviceRejection(planOf(sent), prior)?.round, 1, 'the command sent again as it was is a repetition');
+  assert.equal(findRepeatedDeviceRejection(planOf('widget  filter record r1 2 *.example 2'), prior)?.round, 1, 'and so is the same command with other spacing');
+  assert.equal(findRepeatedDeviceRejection(planOf('widget filter record r1 2 "*.example" 2'), prior), null, 'with the marked word in quotes it is the change the rejection asks for');
+});

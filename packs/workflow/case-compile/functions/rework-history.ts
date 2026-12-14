@@ -1708,7 +1708,10 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
   const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
   for (const item of cmds) {
     const n = normWs(item.command), u = unquoteSimpleTokens(n);
-    const hit = priorRejections.find((r) => r.normalized_command === n || unquoteSimpleTokens(r.normalized_command) === u);
+    // What the device refused at execution is what the command says, and quotes around a plain word do not change that. A syntax rejection is about how the
+    // command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15 a device marked `*.com` in a command sent
+    // as the author wrote it; the writer put it in quotes, as the commands of the cases that had passed did, and was told five times that nothing had changed.
+    const hit = priorRejections.find((r) => r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u));
     if (hit) return hit;
   }
   return null;
