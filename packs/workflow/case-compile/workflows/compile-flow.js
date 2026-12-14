@@ -376,6 +376,7 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 async function analyze(g, s, rows) {
   phase('失败分析')
   const kept = new Set(), told = new Map()
+  let noting = Promise.resolve()
   for (let attempt = 1; attempt <= ANALYSIS_TRIES; attempt++) {
     const todo = rows.filter((r) => !kept.has(r.index) && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
     if (!todo.length) break
@@ -388,19 +389,24 @@ async function analyze(g, s, rows) {
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
-    let unmade
-    const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
+    // A conclusion is noted as soon as its subagent hands it back, one note at a time: a launch that ends before the others have answered keeps what was noted, and the
+    // next one analyses the rest. On 2026-12-15 one subagent of 122 ended without its conclusion, the launch ended, and the next one analysed all 122 again.
+    const unmade = []
+    await Promise.all(tasks.map(async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
+      let answer
+      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade.push({ label: '失败分析 ' + r.k, refused: saidBy(error) }); told.set(r.index, '上一次结束时没有交回结论'); return }
+      if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); return }
+      noting = noting.then(async () => {
+        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
+        else told.set(r.index, clip(firstLine(ran.output), 600))
+      })
+      await noting
     }))
-    if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
-    for (const [n, { row: r }] of tasks.entries()) {
-      const answer = answers[n]
-      if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
-      const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
-      if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
-      else told.set(r.index, clip(firstLine(ran.output), 600))
-    }
+    // A subagent Circle cannot make answers for no case at all. Where a case of this compile has its analysis, the subagent is there, and a call that ended
+    // without a conclusion is that case's own: it is asked once more, like a conclusion that was not taken.
+    if (unmade.length === tasks.length && kept.size === 0 && s.notes.have.length === 0) throw missingAgent('failure-attribution:failure-attributor', unmade[0].label, unmade[0].refused)
   }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析：' + kept.size + ' 条已记下' + (left.length ? '；' + left.join('、') + ' 没有得到可收下的结论，交付说明里只写流水线记下的事实' : ''))
