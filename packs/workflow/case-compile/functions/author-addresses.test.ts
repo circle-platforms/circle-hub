@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAddresses, checkCommandsKnown } from './checks.ts';
+import { standsWhole } from './replacement-source.ts';
 import { runtimeDigest } from './runtime-contract.ts';
 import { editSubjectDoc } from './test-support.ts';
 import { fixture, cleanup } from '../testing/inverse-alternatives.ts';
@@ -25,9 +26,26 @@ function peer(planned: string, authored: string, replacements: Array<{ case: str
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
   assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
-  assert.match(rows[0]!.statement, new RegExp(`作者原文命令里的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${OFF.replaceAll('.', '\\.')}`));
+  assert.match(rows[0]!.statement, new RegExp(`作者原文里的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${OFF.replaceAll('.', '\\.')}`));
   const refused = checkAddresses(peer(OFF, '203.0.113.9'));
-  assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者原文命令里的地址/.test(row.statement)), JSON.stringify(refused));
+  assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者原文里的地址/.test(row.statement)), JSON.stringify(refused));
+});
+
+// On 2026-12-14 a real compile left ten cases unwritten for one reason. Each configures a rule whose trigger is a network the author wrote inside a
+// quoted string parameter, and expects an answer that carries an address of that network, which the author names in the sentence. The plan has to
+// put that address into a record on the upstream device, in an address parameter; the tree resolves no address parameter in the author's own
+// command, so the check took the author's address for one the plan had made up.
+test('an address the author wrote in a string parameter or in a sentence is the author’s too; one that only sits inside a longer address is not', () => {
+  const said = (planned: string, text: string) => { const value = peer(planned, '203.0.113.9'); (value.subject as unknown as Record<string, unknown>).case_texts = [text]; return checkAddresses(value); };
+  for (const text of [`demo rule "r1" 3 "${OFF}/32" 2，客户端查询，应答里的地址落在这个网段里`, `demo rule "r1" 3 "198.51.100.0/24" 2，客户端查询，应答附加记录包含${OFF}`, `应答里带 ${OFF}。`]) {
+    const rows = said(OFF, text);
+    assert.equal(rows[0]?.verdict, 'pass', text + ' ' + JSON.stringify(rows));
+    assert.deepEqual((rows[0]!.data as { author_kept?: string[] }).author_kept, [OFF], text);
+  }
+  for (const text of [`demo rule "r1" 3 "${OFF}0/32" 2`, `应答里带 1${OFF}`, `应答里带 ${OFF}.5`, '应答里带一个外部地址']) {
+    assert.ok(said(OFF, text).some((row) => row.code === 'case-compile.address_off_bed'), text);
+  }
+  assert.deepEqual([standsWhole('2001:db8:1::116', ['"2001:db8:1::116/128" 6']), standsWhole('2001:db8:1::116', ['2001:db8:1::1160']), standsWhole('2001:db8:1::116', ['a2001:db8:1::116']), standsWhole('不是地址', ['不是地址'])], [true, false, false, false]);
 });
 
 test('a replacement may replace an address of the author’s commands, and is refused, not left unknown, for any other source', () => {

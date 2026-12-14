@@ -12,6 +12,16 @@ export function isDocumentationAddress(text: string): boolean {
   return v6 !== null && v6 >> 96n === 0x20010db8n;
 }
 
+/** Whether an address stands, whole, in one of the texts: not as part of a longer address. An IPv4 address may be followed by a port,
+ * a prefix length or the end of a sentence; an IPv6 one is bounded by what is not a hex digit or a colon. */
+export function standsWhole(literal: string, texts: readonly string[]): boolean {
+  const key = addressKey(literal);
+  if (!key) return false;
+  const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const whole = new RegExp(key.startsWith('ipv6') ? `(?<![0-9A-Fa-f:])${escaped}(?![0-9A-Fa-f:])` : `(?<![0-9.])${escaped}(?!\\.?[0-9])`);
+  return texts.some((text) => whole.test(text));
+}
+
 /** The author's addresses the recomposition licensed for rebinding (decision 228, SyntheticReference's rebindable literal): the
  * original_literal of a seat_address binding that reads as an IP address and stands, whole, in the author's text of this case. */
 export function licensedAddressTexts(record: unknown, caseTexts: readonly string[]): Map<string, string> {
@@ -21,10 +31,7 @@ export function licensedAddressTexts(record: unknown, caseTexts: readonly string
     if (!isRecord(binding) || binding.kind !== 'seat_address' || typeof binding.original_literal !== 'string') continue;
     const literal = binding.original_literal.trim(), key = addressKey(literal);
     if (!key || out.has(key)) continue;
-    const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Whole: not part of a longer address. An IPv4 address may be followed by a port or end a sentence; an IPv6 one is bounded by non-hex.
-    const whole = new RegExp(key.startsWith('ipv6') ? `(?<![0-9A-Fa-f:])${escaped}(?![0-9A-Fa-f:])` : `(?<![0-9.])${escaped}(?!\\.?[0-9])`);
-    if (caseTexts.some((text) => whole.test(text))) out.set(key, literal);
+    if (standsWhole(literal, caseTexts)) out.set(key, literal);
   }
   return out;
 }
