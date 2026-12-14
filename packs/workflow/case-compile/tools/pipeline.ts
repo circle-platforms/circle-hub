@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { answerLine, answerPart } from '../functions/answer.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
@@ -1389,7 +1390,8 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
     catch { throw new ExitFailure('invalid_parameters', `--result 不是 base64 编码的 JSON`, `把${what}编成 JSON 再取 base64 交给 --result`, { exitCode: SYSEXITS.EX_USAGE }); }
   };
-  const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(JSON.stringify(out) + '\n'); return SYSEXITS.EX_OK; };
+  // Every answer that grows with the number of cases goes through answerLine: longer than a client hands back, it is kept in parts (functions/answer.ts).
+  const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(await answerLine(out, command) + '\n'); return SYSEXITS.EX_OK; };
   try {
     if (command === 'init') {
       const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true, width: false }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
@@ -1417,7 +1419,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;
-      process.stdout.write(JSON.stringify(await collect((await readJson(a.state)) as PipelineState, a.out)) + '\n');
+      process.stdout.write(await answerLine(await collect((await readJson(a.state)) as PipelineState, a.out), 'collect') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'retry') {
@@ -1437,7 +1439,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     if (command === 'position') {
       const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>]') as Record<string, string | undefined>;
-      process.stdout.write(JSON.stringify(await position({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', asks: { scope: a.scope, autoid: a.autoid, exclude: a.exclude } })) + '\n');
+      process.stdout.write(await answerLine(await position({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', asks: { scope: a.scope, autoid: a.autoid, exclude: a.exclude } }), 'position') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'set-aside') {
@@ -1489,7 +1491,12 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(JSON.stringify(out) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、inputs、set-aside、note、checkpoint、stop', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    if (command === 'answer') {
+      const a = parseCliOptions(rest, { file: true, part: true }, 'pipeline.ts answer --file tool-answers/<名字> --part <第几段>') as Record<string, string>;
+      process.stdout.write(await answerPart(a.file, a.part) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');

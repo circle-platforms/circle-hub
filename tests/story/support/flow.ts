@@ -39,14 +39,21 @@ export interface FlowRun {
 }
 
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
+/** What the client hands a workflow of a command's output: its first 80,000 bytes, then a line that says where the rest is (Circle 1.22.0). */
+const HANDED_BACK = 80_000;
+function handedBack(output: string): string {
+  const bytes = Buffer.from(output);
+  return bytes.length <= HANDED_BACK ? output : new TextDecoder().decode(bytes.subarray(0, HANDED_BACK)).replace(/\uFFFD+$/, '') + '\nOutput continues in /background_jobs/story/run.log';
+}
 const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
 
 /**
  * Launches the workflow once in a member's work folder, as the member's client does, and gives what it returned. `only` names
  * the cases of the mind map to compile (a scope file, as the main session writes one); without it the launch asks for all of them.
- * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds.
+ * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
+ * declares them skipped and the reason it gives.
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[] }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string } }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -103,7 +110,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
         if (ended) return;
         ended = true; clearTimeout(timer);
         commands.push({ label: opts.label ?? '', code });
-        done({ code, output: (out + tail).trimEnd() });
+        done({ code, output: (handedBack(out) + tail).trimEnd() });
       };
       child.on('error', (error) => end(127, '\n' + String(error)));
       child.on('close', (code, signal) => end(timedOut ? 124 : (code ?? 1), timedOut ? '\nCommand ended: timeout' : signal ? '\nCommand ended: ' + signal : ''));
@@ -130,6 +137,8 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const c = caseOf(k), st = state(), item = json(join(folder, st.plan_dir, 'items', (c.run_index ?? c.plan.index) + '.json'));
       const spec = options.cases.find((one) => one.autoid === item.fields?.autoid);
       assert.ok(spec, label + '：这条用例在脑图里');
+      // a writer that declares the case skipped, each time it is asked, with the reason it gives
+      if (options.skip?.cases.includes(String(spec.autoid))) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
       const late = join(folder, st.plan_dir, 'late.json');
       const proof: any = item.fields?.recomposition ?? (existsSync(late) ? json(late).items?.find((row: any) => row.id === item.id)?.late?.recomposition : undefined);
       assert.ok(proof, label + '：工作目录里有这条用例的重组');
