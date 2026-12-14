@@ -2,10 +2,10 @@ import type { DeviceHelpResult, DeviceHelpTarget, DeviceObservation, DeviceReadR
 import type { ContributionLayer } from '../../knowledge/api.ts';
 // What the engine is built from: the records kit parts it writes and reads, the ports of the packages built beside it, the
 // parser registry, the sandbox options and the clock. createEngineContext adds the shared caches.
-import type { Principal, Principals, RecordsKit } from '../../records/api.ts';
+import { MAX_RECORD_BYTES_CEILING, RECORD_COPY_ENVELOPE_BYTES, type Principal, type Principals, type RecordsKit } from '../../records/api.ts';
 import type { ExternalReaderPort, KnowledgePort, PacksPort, WorkflowStore } from '../../ports.ts';
 import type { LeaseService } from '../../leases/api.ts';
-import { createDefaultRegistry, createDocumentCache, type DocumentCache, type ParserRegistry } from '../../refs/api.ts';
+import { createDefaultRegistry, createDocumentCache, type DocumentCache, type ParseOptions, type ParserRegistry } from '../../refs/api.ts';
 import type { SandboxLimits, SandboxOptions } from '../../rules/api.ts';
 import { createKeyedLock, wellFormed } from './util.ts';
 
@@ -76,11 +76,21 @@ export const CHECK_PARALLELISM = 8;
 export const CHECK_SANDBOX: Partial<SandboxLimits> = { memoryMb: 1024 };
 /**
  * The functions that read and write a whole run: the projection reads every bound input and writes every item, the refresh reads
- * a predecessor's whole result and writes every item's overlay. Their input and output grow with the run, so they get the most
- * the sandbox gives. On 2026-12-14 the refresh of a plan run of 156 real cases read 17 MB and wrote 7.3 MB, against a sandbox
- * default of 8 MiB of output, and the projection of a merge run writes about four times the size of its batch's plans.
+ * a predecessor's whole result and writes every item's overlay. Their input and output grow with the run, so they get the largest
+ * input and output the sandbox allows, and more time and memory than a function called for one item (the sandbox allows 120 s and
+ * 4,096 MB). On 2026-12-14 the refresh of a plan run of 156 real cases read 17 MB and wrote 7.3 MB, against a sandbox default of
+ * 8 MiB of output, and the projection of a merge run writes about four times the size of its batch's plans.
  */
 export const RUN_SANDBOX: Partial<SandboxLimits> = { timeoutMs: 60_000, memoryMb: 2048, outputBytes: 64 * 1024 * 1024, inputBytes: 128 * 1024 * 1024 };
+/** The generator of the copy the Hub makes of a record that a run binds as an input (the copy is a source the run can cite). */
+export const RECORD_COPY_GENERATOR = 'runs.record@1';
+/**
+ * The limits a record of this Hub, or its copy, is parsed with when a run reads it. A parser's own limits (16 MiB for JSON) bound
+ * a file somebody uploads; a record is bounded where it is stored (CIRCLE_HUB_MAX_RECORD_BYTES, at most 256 MiB), and what the Hub
+ * stored a later run must be able to read: on 2026-12-14 the result a merge run binds was 7.7 MB for a batch of small cases and
+ * about 20 MB for a batch of large ones (decision 247). The node and selector limits grow by the same sixteen times.
+ */
+export const RECORD_PARSE_LIMITS: ParseOptions = { maxBytes: MAX_RECORD_BYTES_CEILING + RECORD_COPY_ENVELOPE_BYTES, maxNodes: 32_000_000, maxSelectorChars: 1024 * 1024 * 1024 };
 /**
  * How long one evaluation keeps its documents readable. The call that hands a submission in and the recheck of that submission
  * before a dispatch read the same documents and take as long; the default of a document cache is the time of one read.

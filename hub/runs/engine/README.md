@@ -397,13 +397,17 @@ An aggregate that misses the expectation is `unattributed`; the three causes (è¢
   runs; a bound record is walked for model warrants up to 2,000,000 nodes.
 - A submission nests at most 64 levels; check outcome data at most 32. A result must fit one record (`maxRecordBytes`,
   default 256 MiB): larger targets are split into blocks.
-- One evaluation reads at most 1,024 distinct references and 256 MiB of source text in all (`read-budget.ts`), and hands one
-  check at most 1 MiB of one source (`MAX_CHECK_READ_BYTES`). The total equals the largest record a Hub can be set to store,
-  so a result a run bound is never too large to read; a text over the 1 MiB of one check is read, counted and graded too
-  large (decision 247).
+- One evaluation reads at most 1,024 distinct references and 256 MiB of source text in all (`read-budget.ts`); the total is
+  the largest record a Hub can be set to store (`MAX_RECORD_BYTES_CEILING`). A referenced text over the limit of the check that
+  reads it (`reads.max_bytes`, 1 MiB unless the check declares less) is read, counted and graded too large (decision 247).
+- A record a run binds as an input is copied into the objects and parsed with the limits of a record (`RECORD_PARSE_LIMITS`:
+  the record ceiling and its envelope, 32 million values), not with those of an uploaded file (the upload limit, 16 MiB of JSON):
+  at the start of the run, as a late-bound input, in the refresh, in the search for quotations and when a fragment of the copy
+  is resolved (decision 247).
 - The functions that read and write a whole run (projection, expected sources, the refresh of late-bound inputs) run with the
-  most the sandbox gives (`RUN_SANDBOX`: 128 MiB in, 64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the
-  sandbox defaults and are shared out over children (decision 240).
+  largest input and output the sandbox allows and with more time and memory than the defaults (`RUN_SANDBOX`: 128 MiB in,
+  64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the sandbox defaults and are shared out over children
+  (decision 240).
 - The not-accepted path runs the checks again (cost of an accepted submission).
 
 ## Tests

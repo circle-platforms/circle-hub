@@ -77,6 +77,8 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
 /** The credential scan decodes an upload to one string; 256 MiB stays far below V8's string limit (about 512 Mi characters). */
 const UPLOAD_RANGE = [1024, 256 * MIB] as const;
 const RECORD_RANGE = [64 * 1024, 256 * MIB] as const;
+/** The most CIRCLE_HUB_MAX_RECORD_BYTES can be set to: whatever reads a record whole makes room for this much. */
+export const MAX_RECORD_BYTES_CEILING: number = RECORD_RANGE[1];
 /** At least the request a 256 MiB upload needs (its base64 plus framing). */
 const REQUEST_MAX = 512 * MIB;
 /** macOS sun_path holds 104 bytes including the terminating NUL. */

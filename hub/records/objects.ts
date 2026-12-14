@@ -38,12 +38,13 @@ export class FileObjectStore implements ObjectStore {
     return join(this.root, sha256.slice(0, 2), sha256);
   }
 
-  async put(bytes: Uint8Array, mediaType: string,tx?:Transaction,personalOwner?:string,accountOwned=false): Promise<ObjectInfo & { created: boolean }> {
+  async put(bytes: Uint8Array, mediaType: string,tx?:Transaction,personalOwner?:string,accountOwned=false,maxBytes?:number): Promise<ObjectInfo & { created: boolean }> {
     if (!(bytes instanceof Uint8Array)) throw new TypeError('object bytes must be a Uint8Array');
     if (!isMediaType(mediaType)) throw new TypeError(`invalid media type ${JSON.stringify(mediaType)}`);
-    if (bytes.byteLength > this.#options.maxBytes) {
-      throw new LimitError(`文件 ${bytes.byteLength} 字节，超过上限 ${this.#options.maxBytes} 字节；不会截断保存`, {
-        detail: { size: bytes.byteLength, limit: this.#options.maxBytes },
+    const limit = Math.max(this.#options.maxBytes, maxBytes ?? 0);
+    if (bytes.byteLength > limit) {
+      throw new LimitError(`文件 ${bytes.byteLength} 字节，超过上限 ${limit} 字节；不会截断保存`, {
+        detail: { size: bytes.byteLength, limit },
       });
     }
     const sha256 = sha256Hex(bytes);

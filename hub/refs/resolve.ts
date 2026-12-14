@@ -7,7 +7,7 @@ import { labelOf, type PermissionRole, type ProducerKind, type ReadTier, type Re
 import type { RecordEnvelope } from '../../contracts/src/records.ts';
 import { canonicalJson, recordDigest, sha256Hex } from './canonical-json.ts';
 import { translateRecordPointer } from '../../contracts/src/stored-vocabulary.ts';
-import { ParseError, mediaTypeEssence, parserKey, parserCacheKey,parseDocument, type Fragment, type JsonObject, type JsonValue, type ParsedDocument, type ParserRegistry } from './parser.ts';
+import { ParseError, mediaTypeEssence, parserKey, parserCacheKey,parseDocument, type Fragment, type JsonObject, type JsonValue, type ParsedDocument, type ParseOptions, type ParserRegistry } from './parser.ts';
 import { quoteMatches } from './quote.ts';
 import { ReferenceSyntaxError, formatReference, parseReference, pointerTokens, type Reference } from './reference.ts';
 import { decodeDeclared, decodeHtmlText, decodeXmlText, removeNul } from './text-decoding.ts';
@@ -28,6 +28,8 @@ export interface SourceRead {
   mediaType: string;
   size: number;
   readTier: ReadTier;
+  /** Limits the reader states for these bytes in place of the parser's own: a Hub's copy of one of its records is bounded where the record is stored. */
+  parse?: ParseOptions;
 }
 
 /** Permission-aware access to stored source bytes; null means unavailable to this reader (absent or forbidden alike). */
@@ -573,7 +575,7 @@ export async function prefetchReferences(inputs: readonly string[], ctx: Resolve
       const cacheKey = `${group.sha}\u0000${parserCacheKey(parser)}\u0000${read.mediaType}`;
       document = ctx.documents?.get(cacheKey);
       if (!document) {
-        const parse = () => parseDocument(parser, read.bytes!, { mediaType: read.mediaType });
+        const parse = () => parseDocument(parser, read.bytes!, { ...read.parse, mediaType: read.mediaType });
         document = ctx.documents?.load ? await ctx.documents.load(cacheKey, parse) : await parse();
         ctx.documents?.set(cacheKey, document);
       }
@@ -693,7 +695,7 @@ async function resolveSource(
   let document = ctx.documents?.get(cacheKey);
   if (!document) {
     try {
-      const parse=()=>parseDocument(parser,bytes,{mediaType:read.mediaType});
+      const parse=()=>parseDocument(parser,bytes,{...read.parse,mediaType:read.mediaType});
       document = ctx.documents?.load?await ctx.documents.load(cacheKey,parse):await parse();
     } catch (cause) {
       if (!(cause instanceof ParseError)) throw cause;

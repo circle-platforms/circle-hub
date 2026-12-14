@@ -6,7 +6,7 @@ import { canSeeRun, digestOf, recordExistence, sha256Hex, type Principal, type S
 import type { LoadedWorkflow } from '../../ports.ts';
 import { parseReference, parserKey, recReference, recognizeAsync, type ReaderIdentity } from '../../refs/api.ts';
 import { SandboxError, callPackFunction, type SandboxOptions } from '../../rules/api.ts';
-import { RUN_SANDBOX, type EngineContext } from './deps.ts';
+import { RECORD_PARSE_LIMITS, RUN_SANDBOX, type EngineContext } from './deps.ts';
 import { describe } from './errors.ts';
 import { packIdOf } from './lineage.ts';
 import { abandonDecision } from './management.ts';
@@ -14,7 +14,7 @@ import { latestSubmittedResult } from './predecessor-defaults.ts';
 import { principalOf, sourceReader } from './readers.ts';
 import { keyOwner, runById, successorsOf } from './store.ts';
 import { isObject } from './util.ts';
-import { RECORD_PARSE_LIMITS, recordInput } from './inputs.ts';
+import { recordInput } from './inputs.ts';
 import { recordBytes } from './exact.ts';
 
 export interface LateEvaluation {

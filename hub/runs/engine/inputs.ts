@@ -13,8 +13,8 @@ import { ExternalObjectId } from '../../../contracts/src/reference.ts';
 import type { InputBinding, SourceBinding } from '../../../contracts/src/run.ts';
 import { disclosedExistence, recordExistence, sha256Hex, type Principal, type VariableSnapshot } from '../../records/api.ts';
 import { EXTERNAL_ARTIFACT, type LoadedWorkflow, type ExternalReadContext } from '../../ports.ts';
-import { ReferenceSyntaxError, parseReference, parserKey, recognizeAsync, type ParseOptions, type Reference } from '../../refs/api.ts';
-import type { EngineContext } from './deps.ts';
+import { ReferenceSyntaxError, parseReference, parserKey, recognizeAsync, type Reference } from '../../refs/api.ts';
+import { RECORD_COPY_GENERATOR, RECORD_PARSE_LIMITS, type EngineContext } from './deps.ts';
 import { Refusal, missingError, protocolError, unavailableError } from './errors.ts';
 import { recordBytes } from './exact.ts';
 import { identityOf, runOfRecord } from './readers.ts';
@@ -71,14 +71,6 @@ const VIEW_ID_FIX = '照该输入槽说明里的写法逐字填视图标识：kn
 function recordMeta(digest: string, record: { kind: string; schema: string; created_at: string }, pointer: string | undefined, source: string): Record<string, unknown> {
   return { record: digest, kind: record.kind, schema: record.schema, created_at: record.created_at, ...(pointer !== undefined ? { pointer } : {}), source };
 }
-
-/**
- * The limits a record of this Hub is parsed with when a run reads it as an input. A parser's own limits (16 MiB for JSON) bound
- * a file somebody uploads; a record is bounded where it is stored (CIRCLE_HUB_MAX_RECORD_BYTES, at most 256 MiB), and what the Hub
- * stored a later run must be able to read: on 2026-12-14 the result a merge run binds was 7.7 MB for a batch of small cases and
- * about 20 MB for a batch of large ones (decision 247). The node and selector limits grow by the same sixteen times.
- */
-export const RECORD_PARSE_LIMITS: ParseOptions = { maxBytes: 256 * 1024 * 1024 + 64 * 1024, maxNodes: 32_000_000, maxSelectorChars: 1024 * 1024 * 1024 };
 
 export async function recordInput(ctx: EngineContext, slot: string, digest: string, record: { kind: string; schema: string; provenance: string; created_at: string; body: unknown }): Promise<BoundInput | null> {
   const bytes = recordBytes(record, undefined);
@@ -233,7 +225,8 @@ export async function bindInputs(
       const artifact = await artifacts.ingest({
         bytes,
         mediaType: 'application/json',
-        origin: { generated: { generator: 'runs.record@1', inputs: [reference] } },
+        origin: { generated: { generator: RECORD_COPY_GENERATOR, inputs: [reference] } },
+        recordCopy: true,
         author: { user: user.id },
         provenanceType: record.provenance,
         visibility: { readers: [user.id], admins: true, packs: [], shareable: false },

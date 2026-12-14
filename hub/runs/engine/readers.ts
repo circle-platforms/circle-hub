@@ -10,6 +10,7 @@ import { disclosedExistence, recordExistence, requestRead, runIsSharedWith, canS
 import type { Artifacts, Principal, RecordStore, RecordsKit, Principals } from '../../records/api.ts';
 import type { ReaderIdentity, RecordReader, SourceReader } from '../../refs/api.ts';
 import { step } from '../../telemetry/api.ts';
+import { RECORD_COPY_GENERATOR, RECORD_PARSE_LIMITS } from './deps.ts';
 import { runById, actionOfSubmission } from './store.ts';
 
 export {canSeeRun,runOfRecord} from '../../records/api.ts';
@@ -38,7 +39,9 @@ export function sourceReader(artifacts: Artifacts, consumer: ProducerKind,bindin
         const scan=source.artifact?.body?.scan;
         // Accepted findings can come from a different capture of the same bytes, so never cache them as clean.
         const cacheable=source.acceptance===undefined&&scan?.inspected===true&&!scan.truncated&&scan.findings.length===0;
-        return { bytes: source.bytes, mediaType: source.mediaType, size: source.size, readTier: source.readTier, cacheable };
+        // the copy of a record a run binds is parsed with the limits of a record, not of an uploaded file
+        const origin=source.artifact?.body?.origin,copy=origin!==undefined&&'generated'in origin&&origin.generated.generator===RECORD_COPY_GENERATOR;
+        return { bytes: source.bytes, mediaType: source.mediaType, size: source.size, readTier: source.readTier, cacheable, ...(copy?{parse:RECORD_PARSE_LIMITS}:{}) };
       },{type:'retriever'}),source=>source?.cacheable ? source.bytes?.byteLength??0 : -1);
     },
     // Whether the Hub holds the source at all, so refs tells absent from forbidden (D05 R[3], decision 112).

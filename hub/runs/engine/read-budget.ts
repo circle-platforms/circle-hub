@@ -1,12 +1,13 @@
 // Process-wide source concurrency plus an evaluation-owned, deduplicated byte/reference budget.
 // A budget is reserved before I/O, so rejected work cannot occupy database connections.
+import {MAX_RECORD_BYTES_CEILING} from '../../records/api.ts';
 import {HubReadFailure} from './retry-read.ts';
 export const CHECK_READ_CONCURRENCY=4;
 export const CHECK_READ_REFERENCES=1024;
 // As much as one record may hold at most (the upper end of CIRCLE_HUB_MAX_RECORD_BYTES): a result this Hub stored is a source a
 // later run binds, and an evaluation that reads it must have room for it. Until 2026-12-14 the total was 16 MiB: the recomposition
 // result of a mind map of 156 cases was one record of 15.7 MB, every plan names it, and the first batch of plans was refused.
-export const CHECK_READ_TOTAL_BYTES=256*1024*1024;
+export const CHECK_READ_TOTAL_BYTES=MAX_RECORD_BYTES_CEILING;
 let active=0;
 const waiting:Array<()=>void>=[];
 async function limited<T>(work:()=>Promise<T>):Promise<T>{

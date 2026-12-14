@@ -9,7 +9,7 @@ import { mkdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { OpenRecordsOptions, RecordsConfig, RecordsKit } from './api.ts';
 import { VaultError } from './errors.ts';
-import { RecordArtifacts } from './artifacts.ts';
+import { RECORD_COPY_ENVELOPE_BYTES, RecordArtifacts } from './artifacts.ts';
 import { RecordAuthorizations } from './authorizations.ts';
 import { PgTeams } from './teams.ts';
 import { PgCallLog, argumentDigest, newSpanId } from './calllog.ts';
@@ -115,7 +115,7 @@ export async function openRecords(config: RecordsConfig, options: OpenRecordsOpt
     config: { dataDir: config.dataDir, logDir: config.logDir, limits: { ...config.limits } },
     store,
     objects,
-    artifacts: new RecordArtifacts(db, store, objects, authorizations, { maxBytes: config.limits.maxUploadBytes, now, onCredentialScan:options.onCredentialScan }),
+    artifacts: new RecordArtifacts(db, store, objects, authorizations, { maxBytes: config.limits.maxUploadBytes, maxRecordCopyBytes: config.limits.maxRecordBytes + RECORD_COPY_ENVELOPE_BYTES, now, onCredentialScan:options.onCredentialScan }),
     vault,
     variables,
     masking: new MaskingRules({ objects, principals, authorizations, now }),
