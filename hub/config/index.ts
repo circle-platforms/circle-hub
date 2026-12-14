@@ -64,7 +64,7 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   maxSyncBatchBytes:8*MIB,
   syncRequestsPerMinute:120,
   maxUploadBytes: 32 * MIB,
-  maxRecordBytes: 16 * MIB,
+  maxRecordBytes: 256 * MIB,
   maxRequestBytes: requestBytesFor(32 * MIB),
   maxEntryIndexBytes:MIB,
   maxSpaceIndexBytes:64*MIB,

@@ -10,7 +10,7 @@
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-flow.test.ts
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
@@ -111,4 +111,24 @@ test('S12 整条流程：二十多条用例被编写模型声明跳过、理由�
   assert.deepEqual(ran.result.totals, { cases: 26, accepted: 2, failed: 0, unsettled: 0, unrun: 24 });
   assert.ok(ran.commands.some((one) => /回答第 \d+\/\d+ 段/.test(one.label)), '有回答长过客户端交回的长度，分段读了回来');
   assert.deepEqual(ran.submissions, [2], '写出来的两条上了机');
+});
+
+// A compile reads its own earlier results, and their size grows with the mind map. On 2026-12-14 the whole mind map of 156 cases was written on
+// production for the first time, and the first batch of plans was refused: the recomposition result was one record of 15.7 MB (about 100 KB a
+// case), every plan names that record, and judging the batch read it whole against the 16 MiB one evaluation could read. The recomposition records
+// the plan run hands to its cases were 7.3 MB against the 8 MiB one pack function could write, and a result a later run binds was parsed with the
+// 16 MiB of an uploaded JSON file. The story reaches these sizes with fewer and heavier records: 26 cases whose records hold about 340 KB each.
+test('S12 整条流程：用例重组的结果有几十 MB、脚本编写运行带给各条用例的重组记录超过 8 MiB，每一批的脚本合并照常核对，全部交付', { skip, timeout: 1_500_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2;
+  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), weight: { record: 340_000, plan: 70_000 } });
+  const failedCommands = ran.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
+  assert.deepEqual(ran.result.totals, all(count));
+  assert.deepEqual(ran.submissions, [size, 2], '两批都上了机');
+  // the sizes were reached: what the plan run hands its cases of the recomposition, and the recomposition result every plan names
+  const state = json(join(ran.folder, 'pipeline.json')), late = join(ran.folder, state.plan_dir, 'late.json');
+  const result = await bed.world.hub.records.store.get(String(json(late).late.inputs[0].reference).slice('rec:'.length));
+  assert.ok(result !== null, '重组结果的记录在 Hub 里');
+  const MIB = 1024 * 1024, handed = statSync(late).size, stored = Buffer.byteLength(JSON.stringify(result.body));
+  assert.ok(handed > 8 * MIB && stored > 16 * MIB, `带给各条用例的重组记录 ${handed} 字节，重组结果 ${stored} 字节`);
 });

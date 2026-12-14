@@ -24,7 +24,7 @@ import { digestOf, type Principal, type VariableSnapshot } from '../../records/a
 import { EXTERNAL_ARTIFACT, type LoadedWorkflow, type ExternalReadContext } from '../../ports.ts';
 import { ReferenceSyntaxError, prefetchReferences, resolveReference, srcFragment } from '../../refs/api.ts';
 import { SandboxError, callPackFunction } from '../../rules/api.ts';
-import type { EngineContext } from './deps.ts';
+import { RUN_SANDBOX, type EngineContext } from './deps.ts';
 import { Refusal, describe, protocolError } from './errors.ts';
 import {isPersonalSpace,personalExternalAllowed,personalCapabilityError} from '../packs/personal-capabilities.ts';
 import { absenceLabel, withRevision, type BoundSource } from './inputs.ts';
@@ -64,7 +64,7 @@ export async function projectItems(
   const fn = workflow.workflow.projection;
   const input = ProjectionInput.parse({ inputs: bound.map((b) => b.input), parameters, context });
   let output: unknown;
-  const call = async () => (await callPackFunction({ packDir: workflow.pack.directory, module: fn.module, export: fn.export }, input, ctx.deps.sandboxLimits, ctx.deps.sandbox)).output;
+  const call = async () => (await callPackFunction({ packDir: workflow.pack.directory, module: fn.module, export: fn.export }, input, { ...RUN_SANDBOX, ...ctx.deps.sandboxLimits }, ctx.deps.sandbox)).output;
   try {
     try {
       output = await call();
@@ -208,7 +208,7 @@ export async function bindExpected(
   let output: unknown;
   try {
     const input = ExpectedSourcesInput.parse({ inputs: bound.map((b) => b.input), parameters, context, items: projected });
-    output = (await callPackFunction({ packDir: workflow.pack.directory, module: fn.module, export: fn.export }, input, ctx.deps.sandboxLimits, ctx.deps.sandbox)).output;
+    output = (await callPackFunction({ packDir: workflow.pack.directory, module: fn.module, export: fn.export }, input, { ...RUN_SANDBOX, ...ctx.deps.sandboxLimits }, ctx.deps.sandbox)).output;
   } catch (error) {
     ctx.log({ traceId, run: runId, what: 'expected_sources', detail: describe(error) });
     return { ...empty, warnings: [{ code: 'runs.expected_sources_failed', message: '期望来源函数没有给出结果，本次运行没有绑定期望来源' }] };

@@ -75,6 +75,13 @@ export const DEFAULT_CLIENT_KEY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const CHECK_PARALLELISM = 8;
 export const CHECK_SANDBOX: Partial<SandboxLimits> = { memoryMb: 1024 };
 /**
+ * The functions that read and write a whole run: the projection reads every bound input and writes every item, the refresh reads
+ * a predecessor's whole result and writes every item's overlay. Their input and output grow with the run, so they get the most
+ * the sandbox gives. On 2026-12-14 the refresh of a plan run of 156 real cases read 17 MB and wrote 7.3 MB, against a sandbox
+ * default of 8 MiB of output, and the projection of a merge run writes about four times the size of its batch's plans.
+ */
+export const RUN_SANDBOX: Partial<SandboxLimits> = { timeoutMs: 60_000, memoryMb: 2048, outputBytes: 64 * 1024 * 1024, inputBytes: 128 * 1024 * 1024 };
+/**
  * How long one evaluation keeps its documents readable. The call that hands a submission in and the recheck of that submission
  * before a dispatch read the same documents and take as long; the default of a document cache is the time of one read.
  */

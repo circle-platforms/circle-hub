@@ -396,7 +396,14 @@ An aggregate that misses the expectation is `unattributed`; the three causes (è¢
 - Locks are per process. Pack function calls in one evaluation run at most 8 at a time. A lineage is followed for at most 100
   runs; a bound record is walked for model warrants up to 2,000,000 nodes.
 - A submission nests at most 64 levels; check outcome data at most 32. A result must fit one record (`maxRecordBytes`,
-  default 16 MiB, about 2,000 items of the toy packs with one finding each): larger targets are split into blocks.
+  default 256 MiB): larger targets are split into blocks.
+- One evaluation reads at most 1,024 distinct references and 256 MiB of source text in all (`read-budget.ts`), and hands one
+  check at most 1 MiB of one source (`MAX_CHECK_READ_BYTES`). The total equals the largest record a Hub can be set to store,
+  so a result a run bound is never too large to read; a text over the 1 MiB of one check is read, counted and graded too
+  large (decision 247).
+- The functions that read and write a whole run (projection, expected sources, the refresh of late-bound inputs) run with the
+  most the sandbox gives (`RUN_SANDBOX`: 128 MiB in, 64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the
+  sandbox defaults and are shared out over children (decision 240).
 - The not-accepted path runs the checks again (cost of an accepted submission).
 
 ## Tests
