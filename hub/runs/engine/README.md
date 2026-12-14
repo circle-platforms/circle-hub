@@ -408,8 +408,9 @@ An aggregate that misses the expectation is `unattributed`; the three causes (è¢
   largest input and output the sandbox allows and with more time and memory than the defaults (`RUN_SANDBOX`: 128 MiB in,
   64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the sandbox's default input, output and time (checks
   with 1,024 MB of memory) and are shared out over children (decision 240).
-- A parsed document is kept for an evaluation within an estimate of 192 MiB (`hub/refs/resolve.ts`): the copy of a record of
-  about 80 MB is read, one of about 160 MB is not.
+- A parsed document is kept for an evaluation within an estimate of 192 MiB of memory (`hub/refs/resolve.ts`). How large a
+  copy of a record that admits depends on the shape of the JSON: made mostly of long strings, as the results of a compile are, a
+  copy of about 80 MB was kept and one of about 160 MB refused; dense with small values, 16 MB was kept and 32 MB refused.
 - The not-accepted path runs the checks again (cost of an accepted submission).
 
 ## Tests

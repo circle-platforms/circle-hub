@@ -28,7 +28,6 @@ export function principalOf(reader: ReaderIdentity): Principal {
   return { id: reader.user, name: reader.user, role: reader.role };
 }
 
-/** Preserve retained metadata and unexpected function-read failures; model-only byte withholding stays neutral. */
 /**
  * How the bytes of a stored source are parsed when they are the Hub's copy of a record a run binds: with the limits of a record, not
  * with those of an uploaded file (decision 247). Only the Hub generates such a copy. Empty for any other source.
@@ -40,6 +39,7 @@ export function recordCopyParse(source: object | null | undefined): { parse?: Pa
   return generated?.generator === RECORD_COPY_GENERATOR ? { parse: RECORD_PARSE_LIMITS } : {};
 }
 
+/** Preserve retained metadata and unexpected function-read failures; model-only byte withholding stays neutral. */
 export function sourceReader(artifacts: Artifacts, consumer: ProducerKind,bindings?:readonly SourceBinding[]): SourceReader {
   return {
     async read(sha256, reader) {
