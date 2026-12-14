@@ -50,7 +50,8 @@ import { normalizeTime } from './db.ts';
 import type { Database } from './db.ts';
 import { digestOf, isSha256, sha256Hex } from './digest.ts';
 import { AccessError, ConflictError, IntegrityError, LimitError, RecordsError } from './errors.ts';
-import { isMediaType } from './objects.ts';
+import { RECORD_COPY_ENVELOPE_BYTES, isMediaType } from './objects.ts';
+export { RECORD_COPY_ENVELOPE_BYTES };
 import { CONTENT_SCANNER, scanContent } from './content-scan.ts';
 import { scanAllCredentials } from './scan.ts';
 import { CoverageContext } from './coverage.ts';
@@ -212,9 +213,6 @@ interface Choice {
   acceptance?: EffectiveScanAcceptance;
 }
 
-/** What a record's copy holds around the record's body (kind, schema, provenance, time): far less than this. */
-export const RECORD_COPY_ENVELOPE_BYTES = 64 * 1024;
-
 export interface ArtifactsOptions {
   maxBytes: number;
   /** The limit of IngestInput.recordCopy bytes: the record limit and the envelope; without it they have the upload limit. */
@@ -250,8 +248,8 @@ export class RecordArtifacts implements Artifacts {
     this.#options = options;
   }
 
-  /** The upload limit, or for the copy of a record the record limit with its envelope. */
-  #limitOf(input:IngestInput):number{return input.recordCopy?Math.max(this.#options.maxBytes,this.#options.maxRecordCopyBytes??0):this.#options.maxBytes;}
+  /** The upload limit, or for the copy of a record (which only the Hub generates) the record limit with its envelope. */
+  #limitOf(input:IngestInput):number{return input.recordCopy&&'generated'in input.origin?Math.max(this.#options.maxBytes,this.#options.maxRecordCopyBytes??0):this.#options.maxBytes;}
 
   capturePermissionSnapshot(principal: Principal, tx?: Transaction) { return captureRequestPermissions(this.#db,principal,this.#options.now(),tx); }
 

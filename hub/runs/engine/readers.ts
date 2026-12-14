@@ -8,7 +8,7 @@ import type {SourceBinding} from '../../../contracts/src/run.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import { disclosedExistence, recordExistence, requestRead, runIsSharedWith, canSeeRun, mayReadRecord } from '../../records/api.ts';
 import type { Artifacts, Principal, RecordStore, RecordsKit, Principals } from '../../records/api.ts';
-import type { ReaderIdentity, RecordReader, SourceReader } from '../../refs/api.ts';
+import type { ParseOptions, ReaderIdentity, RecordReader, SourceReader } from '../../refs/api.ts';
 import { step } from '../../telemetry/api.ts';
 import { RECORD_COPY_GENERATOR, RECORD_PARSE_LIMITS } from './deps.ts';
 import { runById, actionOfSubmission } from './store.ts';
@@ -29,6 +29,17 @@ export function principalOf(reader: ReaderIdentity): Principal {
 }
 
 /** Preserve retained metadata and unexpected function-read failures; model-only byte withholding stays neutral. */
+/**
+ * How the bytes of a stored source are parsed when they are the Hub's copy of a record a run binds: with the limits of a record, not
+ * with those of an uploaded file (decision 247). Only the Hub generates such a copy. Empty for any other source.
+ */
+export function recordCopyParse(source: object | null | undefined): { parse?: ParseOptions } {
+  const origin = (source as { artifact?: { body?: { origin?: unknown } } } | null | undefined)?.artifact?.body?.origin;
+  if (typeof origin !== 'object' || origin === null || !('generated' in origin)) return {};
+  const generated = (origin as { generated?: { generator?: unknown } }).generated;
+  return generated?.generator === RECORD_COPY_GENERATOR ? { parse: RECORD_PARSE_LIMITS } : {};
+}
+
 export function sourceReader(artifacts: Artifacts, consumer: ProducerKind,bindings?:readonly SourceBinding[]): SourceReader {
   return {
     async read(sha256, reader) {
@@ -39,9 +50,7 @@ export function sourceReader(artifacts: Artifacts, consumer: ProducerKind,bindin
         const scan=source.artifact?.body?.scan;
         // Accepted findings can come from a different capture of the same bytes, so never cache them as clean.
         const cacheable=source.acceptance===undefined&&scan?.inspected===true&&!scan.truncated&&scan.findings.length===0;
-        // the copy of a record a run binds is parsed with the limits of a record, not of an uploaded file
-        const origin=source.artifact?.body?.origin,copy=origin!==undefined&&'generated'in origin&&origin.generated.generator===RECORD_COPY_GENERATOR;
-        return { bytes: source.bytes, mediaType: source.mediaType, size: source.size, readTier: source.readTier, cacheable, ...(copy?{parse:RECORD_PARSE_LIMITS}:{}) };
+        return { bytes: source.bytes, mediaType: source.mediaType, size: source.size, readTier: source.readTier, cacheable, ...recordCopyParse(source) };
       },{type:'retriever'}),source=>source?.cacheable ? source.bytes?.byteLength??0 : -1);
     },
     // Whether the Hub holds the source at all, so refs tells absent from forbidden (D05 R[3], decision 112).

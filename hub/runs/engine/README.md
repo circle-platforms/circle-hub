@@ -406,8 +406,10 @@ An aggregate that misses the expectation is `unattributed`; the three causes (è¢
   is resolved (decision 247).
 - The functions that read and write a whole run (projection, expected sources, the refresh of late-bound inputs) run with the
   largest input and output the sandbox allows and with more time and memory than the defaults (`RUN_SANDBOX`: 128 MiB in,
-  64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the sandbox defaults and are shared out over children
-  (decision 240).
+  64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the sandbox's default input, output and time (checks
+  with 1,024 MB of memory) and are shared out over children (decision 240).
+- A parsed document is kept for an evaluation within an estimate of 192 MiB (`hub/refs/resolve.ts`): the copy of a record of
+  about 80 MB is read, one of about 160 MB is not.
 - The not-accepted path runs the checks again (cost of an accepted submission).
 
 ## Tests

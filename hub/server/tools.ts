@@ -23,7 +23,7 @@ import {
   type ToolDefinition,
 } from '../../contracts/src/tools.ts';
 import type { CallContext, WorkflowStore } from '../ports.ts';
-import { findSubschema, localToolsOf, renderExpected } from '../runs/api.ts';
+import { findSubschema, localToolsOf, recordCopyParse, renderExpected } from '../runs/api.ts';
 import { IntegrityError, RecordsError, recordExistence, isSha256, decodeCursor, withReadScope, withRequestPermissions, type Principal } from '../records/api.ts';
 import { ParseLimitError, ParseSyntaxError, ParseEncodingError, ReferenceSyntaxError, UNAVAILABLE_MESSAGE, createDocumentCache, parseReference, resolveReference, sandboxReadDiagnostic, type ReaderIdentity, type Reference } from '../refs/api.ts';
 import { SandboxError } from '../rules/api.ts';
@@ -1213,7 +1213,7 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
     now:deps.now?.bind(deps),
     reader,
     parsers: deps.parsers,
-    sources:{exists:sources.exists,read:async(hash,identity)=>{const original=deps.knowledge.spaces?await deps.knowledge.spaces.source(call.principal,hash,identity?.run,'function'):await sources.read(hash,identity);return original??await deps.registry?.personal?.source(call.principal,hash,identity?.run)??null;}},
+    sources:{exists:sources.exists,read:async(hash,identity)=>{const original=deps.knowledge.spaces?await deps.knowledge.spaces.source(call.principal,hash,identity?.run,'function'):await sources.read(hash,identity);return original?{...original,...recordCopyParse(original)}:await deps.registry?.personal?.source(call.principal,hash,identity?.run)??null;}},
     trees: deps.knowledge.treeReader(),
     records: recordReaderFor(deps.records, deps.runs, call.principal, note, (deps.knowledge as typeof deps.knowledge & {layers?:{contributions:ContributionLayer}}).layers?.contributions),
     consumer: 'model',

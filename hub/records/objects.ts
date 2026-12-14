@@ -8,6 +8,12 @@ import { iso } from './db.ts';
 import type { Database } from './db.ts';
 import { isSha256, sha256Hex } from './digest.ts';
 import { IntegrityError, LimitError } from './errors.ts';
+import { MAX_RECORD_BYTES_CEILING } from '../config/index.ts';
+
+/** What a record's copy holds around the record's body (kind, schema, provenance, time): far less than this. */
+export const RECORD_COPY_ENVELOPE_BYTES = 64 * 1024;
+/** The most one object is ever let to hold whatever a caller asks: the copy of the largest record. */
+const OBJECT_BYTES_CEILING = MAX_RECORD_BYTES_CEILING + RECORD_COPY_ENVELOPE_BYTES;
 
 const MEDIA_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(\s*;\s*[A-Za-z0-9!#$&^_.+-]+=("[^"\\\r\n]*"|[A-Za-z0-9!#$&^_.+-]+))*$/;
 
@@ -41,7 +47,7 @@ export class FileObjectStore implements ObjectStore {
   async put(bytes: Uint8Array, mediaType: string,tx?:Transaction,personalOwner?:string,accountOwned=false,maxBytes?:number): Promise<ObjectInfo & { created: boolean }> {
     if (!(bytes instanceof Uint8Array)) throw new TypeError('object bytes must be a Uint8Array');
     if (!isMediaType(mediaType)) throw new TypeError(`invalid media type ${JSON.stringify(mediaType)}`);
-    const limit = Math.max(this.#options.maxBytes, maxBytes ?? 0);
+    const limit = Math.max(this.#options.maxBytes, Math.min(maxBytes ?? 0, OBJECT_BYTES_CEILING));
     if (bytes.byteLength > limit) {
       throw new LimitError(`文件 ${bytes.byteLength} 字节，超过上限 ${limit} 字节；不会截断保存`, {
         detail: { size: bytes.byteLength, limit },
