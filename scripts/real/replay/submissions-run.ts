@@ -88,13 +88,20 @@ export async function publishMissing(hub: AssembledHub, admin: Principal, repo: 
   for (let pass = 0; pass < 4 && pending.length > 0; pass += 1) {
     const next: PackDirectory[] = [];
     for (const directory of pending) {
-      if ((await hub.registry.getVersion(directory.id, directory.version)) !== null) continue;
+      const key = `${directory.id}@${directory.version}`;
+      // A later pass can publish a pack an earlier pass refused, or find that version already present. Drop this pack's own refusal. A pack that is still refused stays refused.
+      if ((await hub.registry.getVersion(directory.id, directory.version)) !== null) {
+        refused.delete(key);
+        continue;
+      }
       const staged = await stagePack(join(repo, directory.dir));
       try {
         const outcome = await hub.registry.publish(admin, staged);
-        if (outcome.ok) log(`候选的 ${directory.id}@${directory.version} 已发布`);
-        else {
-          refused.set(`${directory.id}@${directory.version}`, outcome.problems.slice(0, 3).map((p) => p.message).join('；'));
+        if (outcome.ok) {
+          refused.delete(key);
+          log(`候选的 ${directory.id}@${directory.version} 已发布`);
+        } else {
+          refused.set(key, outcome.problems.slice(0, 3).map((p) => p.message).join('；'));
           next.push(directory);
         }
       } finally {
