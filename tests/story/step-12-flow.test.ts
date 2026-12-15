@@ -152,6 +152,42 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
 });
 
+// The owner's rule, said again on 2026-12-16 (decision 254): the manuals and the other reference material of a product inform a compile and are no
+// condition of it; however they change while a compile is under way, nothing of the compile is refused, put away or made again. Until then a launch
+// asked the Hub whether a run opened now would seal the same knowledge root, and the root of a version line moves when a page of its manual gets a
+// new revision: on 2026-12-15 two pages did, six hours into a compile of 156 cases, and every launch after that would have put the compile away and
+// compiled from the start. What a compile depends on of the product's knowledge is what its workflow is bound to, the command catalog: the Hub now
+// answers "changed" for the knowledge when that catalog or the product pack changed, and says of the rest only that it did.
+test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动，接着做完，不收起；命令变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
+  const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
+  bed.gateway.behaviour.loginRefused.add(1);
+  const first = await runCompileFlow(bed, { cases, only: part });
+  assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  bed.gateway.behaviour.loginRefused.clear();
+  const opened = json(join(first.folder, 'open-compile.json')) as { recompose_run: string; plan_run: string };
+
+  // the description of a command gets a newer revision: another knowledge root, the same commands
+  const reference = await bed.newerReference();
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
+  assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
+  assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '参考资料有了新修订，这次编译没有被收起');
+  const told = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([told?.sealed.root, told?.now?.root, told?.changed, told?.reference_changed], [reference.before, reference.after, false, true], 'Hub 说这个运行依赖的资料没有变，变的是参考资料');
+  // every run of the compile, those the second launch opened too, locked the root the compile was opened on (decision 253)
+  const merges = readdirSync(first.folder).filter((name) => /^merge-\d+/.test(name) && existsSync(join(first.folder, name, 'open-merge.json'))).map((name) => json(join(first.folder, name, 'open-merge.json')) as { batch_plan_run?: string; merge_run: string });
+  const runs = [opened.recompose_run, json(join(first.folder, 'open-compile.json')).plan_run as string, ...merges.flatMap((one) => [...(one.batch_plan_run ? [one.batch_plan_run] : []), one.merge_run])];
+  assert.deepEqual([...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))], [reference.before], '这次编译的每个运行锁定的都是开编时的知识根');
+
+  // What the workflow is bound to is the command catalog. A command whose access level is another is another command for a compile (the
+  // level decides whether a step owes its undoing), and so is a tree with one command more: the Hub says the knowledge changed.
+  const access = await bed.newerAccess();
+  const levelled = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([levelled?.now?.root, levelled?.changed, levelled?.reference_changed], [access.after, true, undefined], '一条命令的权限级别变了，Hub 说这个运行依赖的资料变了');
+  const tree = await bed.newerKnowledge();
+  const after = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([after?.now?.root, after?.changed, after?.reference_changed], [tree.after, true, undefined], '命令树多了一条命令，Hub 说这个运行依赖的资料变了');
+});
+
 // On 2026-12-14 a compile of 156 cases wrote every case and then stopped: 28 cases had been declared skipped, each with a reason of several
 // hundred characters, and the position the workflow reads after every step had grown to 108,600 bytes. The client hands a workflow the first
 // 80,000 bytes of what a command prints, the workflow parsed half an answer, and every launch stopped at the same reading. The rehearsal of that
