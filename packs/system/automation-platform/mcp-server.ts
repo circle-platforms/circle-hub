@@ -1,5 +1,6 @@
 // Standard Streamable HTTP MCP server & client + Hub read-only HTTP routes for automation-platform (06-1).
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -360,7 +361,9 @@ async function authenticateRequest(req: IncomingMessage, deps: AutomationServerD
   return null;
 }
 
-export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: 'automation-platform', version: '1.1.0' }): Server {
+const manifest = JSON.parse(readFileSync(new URL('./pack.json', import.meta.url), 'utf8')) as { id: string; version: string };
+
+export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: manifest.id, version: manifest.version }): Server {
   const server = new Server(info, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

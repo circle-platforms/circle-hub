@@ -54,7 +54,7 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
-- 2026-12-16 Automation platform 1.2.1 test candidate. The pre-dispatch environment check lists services verified by the gateway in the current request. Structured replies can include `verified_services`. A separate text block maps names to source records. Workbook format and dispatch conditions are unchanged.
+- 2026-12-16 Automation platform 1.2.1 test candidate. The MCP handshake reports the name and version of the bundled pack. The pre-dispatch environment check lists services verified by the gateway in the current request. Structured replies can include `verified_services`. A separate text block maps names to source records. Workbook format and dispatch conditions are unchanged.
 
 - 2026-12-16 Gateway 0.6.1 test candidate verifies the same read-only archive over SCP and SFTP on one SSH port. Each application has its own reading, even when the files are identical.
 

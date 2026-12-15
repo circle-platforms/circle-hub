@@ -2,6 +2,7 @@
 // what it reads from the Hub's leases when asked, what it asks of dispatch before a release, and who it answers as. Members are real
 // accounts of the temporary Hub; each call builds a server for the member as the host does and closes it after the call.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -119,6 +120,8 @@ describe('the component hosted by a Hub', () => {
     const client = new Client({ name: 'synthetic', version: '0' });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
     t.after(() => client.close());
+    const manifest = JSON.parse(await readFile(new URL('./pack.json', import.meta.url), 'utf8'));
+    assert.deepEqual(client.getServerVersion(), { name: manifest.id, version: manifest.version });
     const listed = (await client.listTools()).tools.map((tool) => tool.name).sort();
     assert.deepEqual(listed, AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name).sort());
     assert.equal(listed.length, 15);
