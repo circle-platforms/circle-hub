@@ -249,9 +249,9 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
       cwd: workDir,
       packRoot: packDir,
     });
-    assert.ok(r2Brief.includes('当前轮次：第 2 轮'));
+    assert.ok(r2Brief.includes('Current round: 2'));
     assert.ok(r2Brief.includes('widget init-alpha'));
-    assert.ok(r2Brief.includes('这一步的设备输出不在保留的末尾 12,000 个字符内'));
+    assert.ok(r2Brief.includes('This step\'s device output is not in the retained trailing 12,000 characters'));
     assert.ok(r2Brief.includes('Error: object missing'));
     assert.ok(r2Brief.includes('SOME_GATE'));
     assert.ok(!r2Brief.includes('forbidden other cmd') && !r2Brief.includes('OTHER_CODE'));
@@ -289,13 +289,13 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     assert.ok(!r3Cli.stdout.includes('widget init-alpha') && !r3Cli.stdout.includes('先建对象再查询'));
     assert.ok(r3Cli.stdout.length <= 500);
     const r3TaskText = await readFile(join(workDir, 'briefs/r3-00.task.md'), 'utf8');
-    assert.ok(r3TaskText.includes('当前轮次：第 3 轮'));
-    assert.ok(r3TaskText.includes('最后一次机会'));
+    assert.ok(r3TaskText.includes('Current round: 3'));
+    assert.ok(r3TaskText.includes('last attempt this case has'));
     assert.ok(!r3TaskText.includes('FINAL attempt'));
-    assert.ok(r3TaskText.includes('连续 2 轮命中同类错误'));
+    assert.ok(r3TaskText.includes('same error 2 rounds in a row'));
     assert.ok(r3TaskText.includes('widget init-alpha') && r3TaskText.includes('widget init-beta'));
-    assert.ok(r3TaskText.includes('最近一次失败分析（轮次未记录）'));
-    assert.ok(!r3TaskText.includes('上一轮（第 2 轮）失败分析'));
+    assert.ok(r3TaskText.includes('Most recent failure analysis (round not recorded)'));
+    assert.ok(!r3TaskText.includes('Previous round (round 2) failure analysis'));
     assert.ok(r3TaskText.includes('confidence: "hypothesis"'));
     assert.ok(r3TaskText.includes('先建对象再查询'));
     assert.ok(!r3TaskText.includes('另一个用例的归因'));
@@ -313,7 +313,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
       cwd: workDir,
       packRoot: packDir,
     });
-    assert.ok(byRun.includes('当前轮次：第 2 轮'));
+    assert.ok(byRun.includes('Current round: 2'));
     assert.ok(byRun.includes('widget init-beta'));
     assert.match(byRun, /## 本次运行锁定的构建\n`Rel_ORBIT_1`（orbit 1\.0）：运行记录 run\.json 里的 `build` 就是这一项，核对设备返回的版本时对它。/);
     assert.ok(!r3TaskText.includes('本次运行锁定的构建'), 'a writer is not told it');
@@ -373,10 +373,10 @@ test('a rework task reads the previous plan with its length placeholders: its st
     await writeFile(join(caseDir, 'log.txt'), `dispatched widget host ${sent}\nError: name too long\n`, 'utf8');
     await writeFile(join(workDir, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'd'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE, verdict: 'fail', log: join('d'.repeat(12), 'cases', CASE, 'log.txt'), sessions: { 'dut0.txt': join('d'.repeat(12), 'cases', CASE, 'dut0.txt') }, execution_refused: [{ session: 'dut0.txt', prompt: 'seat#', command: `widget host ${sent}`, reply: ['Error: name too long'] }] }] }] }));
     const brief = await buildTaskBrief({ role: '脚本编写', caseRef: CASE, briefPath: 'run/briefs/00.md', outPath: 'plans/00.json', round: 2, priorPlans: 'prior-plans/00.json', priorReturns: 'returns-1', cwd: workDir, packRoot: packDir });
-    const summary = brief.slice(brief.indexOf('自动化用例全文摘要'), brief.indexOf('上机验证设备返回'));
+    const summary = brief.slice(brief.indexOf('automated-case summary'), brief.indexOf('device output, verbatim'));
     assert.ok(summary.includes('widget host {{domain:200|pfx|sfx}}'), summary);
     assert.ok(!summary.includes(sent), 'the plan is not said by the long name');
-    assert.ok(brief.includes('执行拒绝（execution_refused）') && brief.includes('Error: name too long'), 'the device words are all there');
+    assert.ok(brief.includes('Execution refused (execution_refused)') && brief.includes('Error: name too long'), 'the device words are all there');
     assert.ok(brief.includes(`widget host ${sent}`), 'and the command is quoted as the device printed it');
     assert.ok(!brief.includes('不属于同一次运行'));
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -532,8 +532,8 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
       cwd: workDir,
       packRoot: packDir,
     });
-    assert.ok(r2OnlyNote.includes('最近一次失败分析（轮次未记录）'));
-    assert.ok(!r2OnlyNote.includes('### 上一轮（第 1 轮）'));
+    assert.ok(r2OnlyNote.includes('Most recent failure analysis (round not recorded)'));
+    assert.ok(!r2OnlyNote.includes('### Previous round (round 1)'));
     assert.ok(r2OnlyNote.includes('所有用例均须从同构建手册查清语法'));
     assert.ok(r2OnlyNote.includes('A 要求校验 RSA 状态'));
     assert.ok(!r2OnlyNote.includes('B 专属秘密'));
@@ -592,8 +592,8 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     assert.ok(sourceRows.some((row) => JSON.parse(row).path === join('run', 'sources', 'contract.json')));
     assert.ok(!r3Unified.includes('run/contract.json'));
     assert.ok(!r3Unified.includes('B_ERR') && !r3Unified.includes('PPPPPP'));
-    assert.ok(r3Unified.includes('连续 2 轮命中同类错误'), 'D8: contract failure_markers loaded via task-brief.ts drove streak detection');
-    assert.ok(r3Unified.includes('最后一次机会') && !r3Unified.includes('FINAL attempt'));
+    assert.ok(r3Unified.includes('same error 2 rounds in a row'), 'D8: contract failure_markers loaded via task-brief.ts drove streak detection');
+    assert.ok(r3Unified.includes('last attempt this case has') && !r3Unified.includes('FINAL attempt'));
 
     const recAll = await buildTaskBrief({
       role: '用例重组',
@@ -792,7 +792,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
     const diskLines = onDisk.slice(0, -1).split('\n');
     assert.equal(diskLines.length, written.lineCount);
 
-    for (const prefix of ['- Note for this round: ', '- 失败分析结论（未确认）：', '- 建议下一步：']) {
+    for (const prefix of ['- Note for this round: ', '- Failure analysis (未确认): ', '- Suggested next step: ']) {
       const idx = diskLines.findIndex((line) => line.startsWith(prefix));
       assert.ok(idx >= 0, `missing ${prefix}`);
       assert.ok(diskLines[idx]!.length <= PROSE_WRAP_MAX_CHARS, `${prefix} exceeded wrap cap`);
@@ -804,7 +804,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
     for (const [label, expectedVerbatim] of [
       ['scope', longScopeLine],
       ['device5000', exactDevice5000],
-      ['evidenceQuote', `- 引用证据原句：${longEvidenceQuote}`],
+      ['evidenceQuote', `- Quoted evidence, verbatim: ${longEvidenceQuote}`],
     ] as const) {
       assert.ok(expectedVerbatim.length > VERBATIM_LINE_DISCLOSURE_THRESHOLD, label);
       const exactIdx = diskLines.indexOf(expectedVerbatim);
@@ -1100,7 +1100,7 @@ test('--run means one thing in task-brief.ts and cmd-lookup.ts: the run director
     assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('Look up an executor-contract method and a block kind'));
     let out = '', err = '';
     assert.equal(await lookupMain(['--run', 'plan-run', '--param', 'orbit beacon add'], { out: (text) => { out += text; }, err: (text) => { err += text; }, cwd: workDir }), 0, err);
-    assert.match(out, /^# 命令 orbit beacon add/);
+    assert.match(out, /^# Command orbit beacon add/);
 
     const refused = await buildTaskBrief({ ...given, runDir: 'plan-run/run.json' }).then(() => null, (error: unknown) => error);
     assert.ok(refused instanceof CallFailure && /^--run plan-run\/run\.json 不是普通目录/.test(refused.fact), String(refused));

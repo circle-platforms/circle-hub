@@ -30,7 +30,7 @@ function shown(answer: string): Shown[] {
     const body: string[] = [];
     let j = i + 1;
     for (; j < lines.length && !lines[j]!.startsWith('· 引用 ') && !lines[j]!.startsWith('# '); j++) body.push(lines[j]!);
-    found.push({ reference: h[1]!, statement: body.join('\n'), source: h[2] ?? null, lines: h[3] ?? null, node, partial: (lines[j] ?? '').startsWith('# （上一条共') });
+    found.push({ reference: h[1]!, statement: body.join('\n'), source: h[2] ?? null, lines: h[3] ?? null, node, partial: (lines[j] ?? '').startsWith('# (The entry above has') });
   }
   return found;
 }
@@ -42,21 +42,21 @@ test('heads lists command heads in tree order, self-commands first, respects bou
   hasLine(answer, 'orbit beacon add <arg1:string 1..40> <arg2:{fast|slow}> [<arg3:int 1..64="8">]');
   hasLine(answer, 'orbit beacon remove <arg1:string 1..40>');
   assert.ok(answer.indexOf('orbit beacon add <') < answer.indexOf('orbit beacon remove <'));
-  assert.match(answer, /共 2 条/); assert.match(answer, /下一词（2 个[^）]*）：add\(1\)、remove\(1\)/);
+  assert.match(answer, /2 in the command tree, all shown/); assert.match(answer, /Next words under orbit beacon \(2; the count in parentheses is the command heads under that word\): add\(1\), remove\(1\)/);
   noLine(answer, 'orbit link'); assert.match(answer, /--param/);
   assert.deepEqual(lookupHeads(source, 'orbit link').split('\n').filter((l) => l.startsWith('orbit link')), ['orbit link <arg1:string/ipv4>', 'orbit link off', 'orbit link on']);
   const bulk = lookupHeads(source, 'orbit bulk');
   assert.equal(bulk.split('\n').filter((l) => /^orbit bulk w\d\d /.test(l)).length, LOOKUP_BOUNDS.heads);
-  assert.match(bulk, new RegExp(`共 ${BULK} 条，显示前 60 条`)); assert.match(bulk, /还有 5 条没有列出/); assert.match(bulk, /更长的前缀/);
+  assert.match(bulk, new RegExp(`${BULK} in the command tree, the first 60 shown`)); assert.match(bulk, /5 more are not listed/); assert.match(bulk, /longer prefix/);
   noLine(bulk, 'orbit bulk w64 <arg1:string>');
   const miss = lookupHeads(source, 'orbit becon');
-  assert.match(miss, /没有命令头 orbit becon/); assert.match(miss, /orbit 之下的下一词（6 个）：beacon、bulk、link、probe、report、sync/); assert.match(miss, /以 becon 开头的下一词：无/);
-  assert.match(lookupHeads(source, 'orbit bea'), /以 bea 开头的下一词：beacon/);
+  assert.match(miss, /has no command head orbit becon/); assert.match(miss, /Next words under orbit \(6\): beacon, bulk, link, probe, report, sync/); assert.match(miss, /Next words starting with becon: none/);
+  assert.match(lookupHeads(source, 'orbit bea'), /Next words starting with bea: beacon/);
 });
 
 test('param answers definitions, longest matching head, unchecked constraints, forms count and subheads', () => {
   const answer = lookupParam(source, 'orbit beacon add "b1" fast 3');
-  assert.match(answer, /^# 命令 orbit beacon add/m);
+  assert.match(answer, /^# Command orbit beacon add/m);
   const definition = fixture.reference('/commands/orbit/beacon/add', 'orbit beacon add <arg1');
   const signature = fixture.reference('/commands/orbit/beacon/add', 'orbit beacon add <name>');
   const entries = shown(answer);
@@ -66,26 +66,26 @@ test('param answers definitions, longest matching head, unchecked constraints, f
   assert.equal(first.source, null);
   assert.deepEqual([entries.find((e) => e.reference === signature)!.statement, entries.find((e) => e.reference === signature)!.source, entries.find((e) => e.reference === signature)!.lines], ['orbit beacon add <name> <mode> [retries]', cli, '120']);
   assert.ok(first.reference.startsWith(`tree:${fixture.root}/commands/orbit/beacon/add@`));
-  assert.match(answer, /其余 3 个词.*按参数处理/); assert.doesNotMatch(answer, /种参数形式/); assert.doesNotMatch(answer, /之下还有/);
-  assert.match(lookupParam(source, 'orbit link'), /^# 命令树有 2 种参数形式/m);
-  assert.match(lookupParam(source, 'orbit link'), /^# orbit link 之下还有 2 条命令头（下一词 off、on）：--heads 'orbit link' 列出它们的语法行。$/m);
-  assert.equal(lookupParam(source, 'orbit beacon add'), answer.replace(/^# 其余 3 个词.*\n/m, ''));
-  assert.match(lookupParam(source, 'orbit link on'), /^# 命令 orbit link on/m);
-  assert.match(lookupParam(source, 'orbit link nonesuch'), /^# 命令 orbit link/m);
-  assert.match(lookupParam(source, 'orbit probe wait'), /arg1.*没有解读.*\[1-x\]/);
+  assert.match(answer, /The other 3 words.*treated as parameters/); assert.doesNotMatch(answer, /parameter forms/); assert.doesNotMatch(answer, /more command heads under/);
+  assert.match(lookupParam(source, 'orbit link'), /^# The command tree has 2 parameter forms/m);
+  assert.match(lookupParam(source, 'orbit link'), /^# 2 more command heads under orbit link \(next words off, on\): --heads 'orbit link' lists their syntax lines\.$/m);
+  assert.equal(lookupParam(source, 'orbit beacon add'), answer.replace(/^# The other 3 words.*\n/m, ''));
+  assert.match(lookupParam(source, 'orbit link on'), /^# Command orbit link on/m);
+  assert.match(lookupParam(source, 'orbit link nonesuch'), /^# Command orbit link/m);
+  assert.match(lookupParam(source, 'orbit probe wait'), /arg1.*does not interpret.*\[1-x\]/);
 });
 
 test('param renders manual windows, line pointers, extra parameter rows, bounded windows, bold anchors and missing signatures', () => {
   const answer = lookupParam(source, 'orbit beacon add');
-  const win = shown(answer.split('# 手册对这条命令')[0]!.trimEnd()).filter((e) => e.node.startsWith('/manual/cli-orbit') && e.source === cli);
+  const win = shown(answer.split("# Manual notes on this command's parameters")[0]!.trimEnd()).filter((e) => e.node.startsWith('/manual/cli-orbit') && e.source === cli);
   assert.deepEqual(win.map((e) => e.lines), ['121', '123-124', '126', '128', '129']);
   assert.deepEqual(win.map((e) => e.node), ['/manual/cli-orbit/信标管理', '/manual/cli-orbit/信标管理', '/manual/cli-orbit/信标管理/参数', '/manual/cli-orbit/信标管理/参数', '/manual/cli-orbit/信标管理/参数']);
   for (const e of win) assert.equal(e.statement, fixture.statements.get(e.reference));
   for (const absent of ['前一条命令的尾部说明。', '该命令用于删除一个信标。', 'orbit beacon purge', '该命令用于启用链路。']) noLine(answer, absent);
-  assert.match(answer, /共 5 条，全部显示/); assert.match(answer, new RegExp(`源 ${cli} 行 120`));
+  assert.match(answer, /5 entries, all shown/); assert.match(answer, new RegExp(`source ${cli} line 120`));
   const manual = fixture.files.get('manual.txt')!.toString('utf8').split('\n'), commands = fixture.files.get('commands.txt')!.toString('utf8').split('\n');
-  assert.equal(manual[Number(/\/manual\/cli-orbit\/信标管理  （knowledge\/manual\.txt 第 (\d+) 行起）/.exec(answer)![1]) - 1], '# /manual/cli-orbit/信标管理');
-  assert.equal(commands[Number(/\/commands\/orbit\/beacon\/add  （knowledge\/commands\.txt 第 (\d+) 行起）/.exec(answer)![1]) - 1], '# /commands/orbit/beacon/add');
+  assert.equal(manual[Number(/\/manual\/cli-orbit\/信标管理 {2}\(from line (\d+) of knowledge\/manual\.txt\)/.exec(answer)![1]) - 1], '# /manual/cli-orbit/信标管理');
+  assert.equal(commands[Number(/\/commands\/orbit\/beacon\/add {2}\(from line (\d+) of knowledge\/commands\.txt\)/.exec(answer)![1]) - 1], '# /commands/orbit/beacon/add');
   const tied = shown(answer).filter((e) => e.lines === '50');
   assert.equal(tied.length, 1); assert.equal(tied[0]!.statement, '| retries | 重试次数，1 到 64。 |');
   assert.equal(shown(answer).filter((e) => e.lines === '123-124').length, 1);
@@ -100,39 +100,39 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
   const rep = lookupParam(source, 'orbit report add');
   const repWin = shown(rep).filter((e) => e.source === cli && e.node === '/manual/cli-orbit/报告管理');
   assert.equal(repWin.length, LOOKUP_BOUNDS.windowEntries); assert.equal(repWin.at(-1)!.lines, '340');
-  assert.match(rep, new RegExp(`共 ${REPORT_ENTRIES} 条，显示前 40 条`)); noLine(rep, '另一个章节里恰好落在');
+  assert.match(rep, new RegExp(`${REPORT_ENTRIES} entries, the first 40 shown`)); noLine(rep, '另一个章节里恰好落在');
   const next = fixture.reference('/manual/cli-orbit/报告管理', '第 41 条说明。');
-  assert.ok(manual[Number(/没有显示的 10 条从 knowledge\/manual\.txt 第 (\d+) 行起/.exec(rep)![1]) - 1]!.startsWith(`· 引用 ${next}`));
+  assert.ok(manual[Number(/10 entries not shown start from line (\d+) of knowledge\/manual\.txt/.exec(rep)![1]) - 1]!.startsWith(`· 引用 ${next}`));
 
   const long = lookupFixture();
   const node = long.rows.find((r) => r.path === '/manual/cli-orbit/信标管理')!;
   node.entries.find((e: { statement: string }) => e.statement.startsWith('该命令用于创建一个信标。')).statement = `该命令用于创建一个信标。${'。'.repeat(LOOKUP_BOUNDS.windowChars + 10)}`;
-  assert.match(lookupParam(sourceOf(long, { text: false }), 'orbit beacon add'), /字数上限/);
-  assert.match(lookupParam(source, 'orbit sync peer'), /^# 手册：锁定树里没有这条命令的手册签名条目/m);
+  assert.match(lookupParam(sourceOf(long, { text: false }), 'orbit beacon add'), /character limit/);
+  assert.match(lookupParam(source, 'orbit sync peer'), /^# Manual: the locked tree has no manual signature entry/m);
 
-  const probeWin = shown(lookupParam(source, 'orbit probe run "p1"').split('# 手册里')[0]!.trimEnd()).filter((e) => e.node.startsWith('/manual/'));
+  const probeWin = shown(lookupParam(source, 'orbit probe run "p1"').split('# Manual: example')[0]!.trimEnd()).filter((e) => e.node.startsWith('/manual/'));
   assert.deepEqual(probeWin.map((e) => e.lines), ['600', '601', '603']);
-  assert.match(lookupParam(source, 'orbit probe wait'), /到同源下一条命令签名行（没有）即这份源文件末尾/);
+  assert.match(lookupParam(source, 'orbit probe wait'), /there is none, so through the end of that source file/);
 });
 
 test('param shows inverse policy, read-only, confirmations, misses, case sensitivity, branches, drift, fidelity, determinism and errors', () => {
-  assert.match(lookupParam(source, 'orbit beacon add'), /^# 逆操作（产品规则：no orbit beacon add）/m);
-  assert.match(lookupParam(source, 'orbit link on'), /^# 逆操作（产品声明的互逆取值 on\/off：同级的另一条命令 orbit link off）/m);
-  assert.match(lookupParam(source, 'no orbit beacon add'), /^# 逆操作（产品规则：orbit beacon add）/m);
-  assert.match(lookupParam(source, 'show orbit beacon'), /^# 这条命令在产品声明的只读前缀 \/commands\/show 下/m);
-  assert.match(lookupParam(source, 'orbit probe run x'), /^# 确认提示（产品声明）：提示符 proceed:，应答 YES/m);
-  assert.match(lookupParam(sourceOf(fixture, { policy: null }), 'orbit beacon add'), /^# run\.json 里没有产品声明的命令规则（command_policy）/m);
-  assert.match(lookupParam(sourceOf(fixture, { policy: { schema: 'command-policy@1', read_only: 'x' } }), 'orbit beacon add'), /^# run\.json 的 command_policy 读不出来/m);
+  assert.match(lookupParam(source, 'orbit beacon add'), /^# Inverse \(product rule: no orbit beacon add\)/m);
+  assert.match(lookupParam(source, 'orbit link on'), /^# Inverse \(paired values the product declares, on\/off: the sibling command orbit link off\):/m);
+  assert.match(lookupParam(source, 'no orbit beacon add'), /^# Inverse \(product rule: orbit beacon add\)/m);
+  assert.match(lookupParam(source, 'show orbit beacon'), /^# This command is under the read-only prefix \/commands\/show the product declares/m);
+  assert.match(lookupParam(source, 'orbit probe run x'), /^# Confirmation prompt \(declared by the product\): prompt proceed:, answer YES/m);
+  assert.match(lookupParam(sourceOf(fixture, { policy: null }), 'orbit beacon add'), /^# run\.json has no command rules declared by the product \(command_policy\)/m);
+  assert.match(lookupParam(sourceOf(fixture, { policy: { schema: 'command-policy@1', read_only: 'x' } }), 'orbit beacon add'), /^# command_policy in run\.json cannot be read/m);
 
   const typo = lookupParam(source, 'orbit becon add');
-  assert.match(typo, /走到 orbit，下一个词 becon 不是它的下一词/); assert.match(typo, /以 becon 开头的下一词：无/);
-  assert.match(lookupParam(source, 'orbit beacon ad'), /以 ad 开头的下一词：add/);
-  assert.match(lookupParam(source, 'beacon orbit add'), /词相同、顺序不同或多一个词的命令头/);
+  assert.match(typo, /Reached orbit; the next word becon is not one of its next words/); assert.match(typo, /Next words starting with becon: none/);
+  assert.match(lookupParam(source, 'orbit beacon ad'), /Next words starting with ad: add/);
+  assert.match(lookupParam(source, 'beacon orbit add'), /same words in another order, or one extra word/);
   assert.match(lookupParam(source, 'peer sync'), /^  orbit sync peer <arg1:string>$/m);
-  assert.match(lookupParam(source, 'rollback peer'), /^# 第 1 个词 rollback 不是命令树的顶层命令词/m);
-  assert.match(lookupParam(source, 'ORBIT beacon add'), /^# 命令词区分大小写，命令树不折叠：这里的词是 orbit，写的是 ORBIT。$/m);
-  assert.match(lookupParam(source, 'orbit sync'), /^# 命令树里没有命令 orbit sync：它是分支，不是完整命令/m);
-  assert.match(lookupParam(source, 'orbit beacon purge'), /手册有以它为签名行的段落，命令树没有这条命令/);
+  assert.match(lookupParam(source, 'rollback peer'), /^# The first word rollback is not a top-level command word/m);
+  assert.match(lookupParam(source, 'ORBIT beacon add'), /^# Command words are case-sensitive and are not folded: the tree has orbit, and this query wrote ORBIT\.$/m);
+  assert.match(lookupParam(source, 'orbit sync'), /^# The command tree has no command orbit sync: it is a branch, not a complete command/m);
+  assert.match(lookupParam(source, 'orbit beacon purge'), /The manual has a paragraph signed with this line, and the command tree has no such command/);
 
   for (const q of ['orbit beacon add', 'orbit link on', 'orbit report remove', 'orbit beacon purge', 'orbit sync']) {
     for (const e of shown(lookupParam(source, q))) {
@@ -141,8 +141,8 @@ test('param shows inverse policy, read-only, confirmations, misses, case sensiti
     }
   }
   const bare = lookupParam(sourceOf(fixture, { text: false }), 'orbit beacon add');
-  assert.ok(!/第 \d+ 行起/.test(bare));
-  assert.equal(bare.split('\n').filter((l) => !l.startsWith('# /') && !l.startsWith('# （上一条共') && !l.startsWith('# 这些示例')).join('\n'), lookupParam(source, 'orbit beacon add').split('\n').filter((l) => !l.startsWith('# /') && !l.startsWith('# （上一条共') && !l.startsWith('# 这些示例')).join('\n'));
+  assert.ok(!/from line \d+ of knowledge/.test(bare));
+  assert.equal(bare.split('\n').filter((l) => !l.startsWith('# /') && !l.startsWith('# (The entry above has') && !l.startsWith('# The label lines of these examples')).join('\n'), lookupParam(source, 'orbit beacon add').split('\n').filter((l) => !l.startsWith('# /') && !l.startsWith('# (The entry above has') && !l.startsWith('# The label lines of these examples')).join('\n'));
   assert.equal(lookupParam(source, 'orbit beacon add'), lookupParam(source, 'orbit beacon add'));
   assert.throws(() => lookupParam(source, 'orbit beacon add "b1'), (e: Error & { category?: string }) => e.category === 'invalid_parameters');
   assert.throws(() => lookupHeads(source, 'orbit "beacon"'), (e: Error & { category?: string }) => e.category === 'invalid_parameters');
@@ -177,8 +177,8 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
 
   const qa = lookupCommandQa(source, { mode: 'param', query: 'orbit beacon add' });
   const domainParam = lookupParam(withDomain, 'orbit beacon add');
-  assert.match(domainParam, /^# 参数取值范围：arg1\(string: 长度 1\.\.40\)/m);
-  assert.match(domainParam, /^# 参数取值限制（value_domains，共 1 条）：\n# · 参数 arg1：禁用字符 !\n· 引用 tree:/m);
+  assert.match(domainParam, /^# Parameter ranges: arg1\(string: length 1\.\.40\)/m);
+  assert.match(domainParam, /^# Parameter value limits \(value_domains, 1\):\n# · parameter arg1: forbidden characters !\n· 引用 tree:/m);
   assert.ok(domainParam.includes('| name | 禁用 ! |'));
   const domainQa = lookupCommandQa(withDomain, { mode: 'param', query: 'orbit beacon add' });
   assert.ok(domainQa.references.some((r) => r.reference === claimRef && r.kind === 'value_domain'));
@@ -199,7 +199,7 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
 test('08-7 dual-track answers strip inline provenance tags for members and disclose zero-hit searches explicitly', () => {
   const srcRef = `src:${'a'.repeat(64)}/doc@1/n/1`;
   const treeRef = `tree:${'b'.repeat(64)}/manual/section@${'c'.repeat(64)}`;
-  const cleaned = stripInlineProvenanceTags(`设置命令如下 [src:${'a'.repeat(64)}/doc@1]：\n· 引用 ${treeRef}\norbit link on [${'rec'.padEnd(3)}:${'d'.repeat(64)}]\n# 核对正确：orbit link on\n  路径：/commands/orbit/link/on；只读无需逆操作；引用：${treeRef}\n`);
+  const cleaned = stripInlineProvenanceTags(`Set the command [src:${'a'.repeat(64)}/doc@1]:\n· 引用 ${treeRef}\norbit link on [${'rec'.padEnd(3)}:${'d'.repeat(64)}]\n# Check passed: orbit link on\n  path: /commands/orbit/link/on; read-only, no inverse; references: ${treeRef}\n`);
   assert.ok(!cleaned.includes('src:'), cleaned);
   assert.ok(!cleaned.includes('tree:'), cleaned);
   assert.ok(!cleaned.includes('rec:'), cleaned);

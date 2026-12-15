@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseSiblings, commandWords, neededShapes, planCommandLines, siblingNote } from './sibling-reference.ts';
 
-const brief = ['# 编写简报 03：合成', '', '## 重组记录点到的命令（2 条）', '', '### alpha zone sign', '# /commands/alpha/zone/sign', '· 引用 tree:…', '### show alpha zone', '', '## 这条用例的计划文件外壳', '### not a command of the record'].join('\n');
+const brief = ['# Writing brief 03: 合成', '', '## Commands the recomposition names (2)', '', '### alpha zone sign', '# /commands/alpha/zone/sign', '· 引用 tree:…', '### show alpha zone', '', '## Plan-file shell for this case', '### not a command of the record'].join('\n');
 const record = { receipt: 'rec:synthetic', record: { preconditions: [{ atom_id: 'a1', status: 'missing', prerequisites: ['alpha on', 'alpha listen 192.0.2.70', 'alpha pool name "p" 1', '由测试环境提供上级服务'], source_refs: [] }] } };
 const flat = (...lines: string[]) => ({ slots: { plan: [{ data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line] })) } }] } });
 const blocks = (...lines: string[]) => ({ slots: { plan: [{ data: { steps: [], blocks: lines.map((line, index) => ({ id: 'b' + index, kind: 'CONFIG', call: { object: 'dut0', method: 'cmd_config', args: [line] } })) } }] } });
@@ -40,8 +40,8 @@ test('plans that share at least two command shapes are offered, the device-judge
   assert.deepEqual(chosen.map((row) => row.path), ['cases/01/plan/01.json', 'cases/00/plan/00.json']);
   assert.equal(chosen[0].devicePassed, true);
   const note = siblingNote(chosen)!;
-  assert.match(note, /cases\/01\/plan\/01\.json（相同命令 2 种，已上机通过）、cases\/00\/plan\/00\.json（相同命令 4 种）/);
-  assert.match(note, /^供参考：/);
-  assert.doesNotMatch(note, /必须|一定|不要|不得|禁止|严禁|务必|应当|照抄|可以照/);
+  assert.match(note, /cases\/01\/plan\/01\.json \(2 shared command shapes, passed on the device\), cases\/00\/plan\/00\.json \(4 shared command shapes\)/);
+  assert.match(note, /^For reference:/);
+  assert.doesNotMatch(note, /\b(?:must|never|always)\b|do not|copy this/i);
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });

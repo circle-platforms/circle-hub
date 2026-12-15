@@ -28,6 +28,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { policyOf } from '../functions/authoring-brief.ts';
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
@@ -246,11 +247,12 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   if (!reads) return undefined;
   const brief = await readFile(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), 'utf8').catch(() => null);
   if (brief === null) return undefined;
+  const prefixes = await declaredReadOnlyOf(state.plan_dir);
   const now = Date.now(), asked = reads.asked ?? (reads.asked = {});
   const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
   const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
   const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [];
-  for (const line of readableLines(brief, 12)) {
+  for (const line of readableLines(brief, prefixes, 12)) {
     if (have.length + coming.length >= READ_LINES_PER_CASE) break;
     const kept = reads.lines[line];
     if (kept === undefined) {
@@ -266,6 +268,12 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
     else if (now - (asked[line] ?? 0) <= READ_WAIT_MS) coming.push({ line, file: kept });
   }
   return deviceReadNote(reads.device, have, coming);
+}
+async function declaredReadOnlyOf(planDir: string): Promise<string[]> {
+  try {
+    const run: unknown = JSON.parse(await readFile(join(planDir, 'run.json'), 'utf8'));
+    return policyOf(isRecord(run) ? run.command_policy : null)?.read_only.filter((prefix) => prefix.startsWith('/')) ?? [];
+  } catch { return []; }
 }
 async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
   const text = (path: string) => readFile(path, 'utf8').catch(() => null);

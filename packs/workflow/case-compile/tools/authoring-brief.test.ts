@@ -133,27 +133,27 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.deepEqual(brief.others, ['/manual/guide/two%20words', '/manual/guide/whole%20chapter']);
   assert.deepEqual(brief.missing, ['/commands/widget/gone']);
   const text = brief.text;
-  assert.match(text, /^# 编写简报 00：合成用例\n/);
+  assert.match(text, /^# Writing brief 00: 合成用例\n/);
   assert.match(text, /facts only: not a judgment and not a plan/);
-  assert.ok(text.includes(`条目 doc-1:c-1；锁定根 ${ROOT}。`));
-  assert.ok(text.includes('只读前缀 /commands/show；互逆取值 on/off。核验认逆操作的顺序：'));
+  assert.ok(text.includes(`Item doc-1:c-1. Locked root ${ROOT}.`));
+  assert.ok(text.includes('read-only prefixes /commands/show; paired values on/off. Order in which a check accepts an inverse:'));
   const commands = await readFile(join(directory, 'knowledge', 'commands.txt'), 'utf8');
   const block = nodeBlock(knowledge.nodes.get('/commands/widget/name')!).join('\n');
   assert.ok(commands.includes(block + '\n\n') && text.includes('### widget name\n' + block + '\n'));
-  assert.ok(text.includes(`### widget name\n${block}\n逆操作（产品规则 /commands → /commands/no）：\n# /commands/no/widget/name\n· 引用 tree:${ROOT}/commands/no/widget/name@${digest(200)}\nno widget name <arg1:string>\n`));
-  assert.ok(text.includes('只读前缀 /commands/show 下同样的词走到的命令：\n（/commands/show/widget 的条目已在上文）\n'), 'the words end one level up, at a command; shown once');
-  assert.match(text, /同级命令（\/commands\/widget 下另有 4 个，用 cmd-lookup\.ts --heads 'widget' 查询）：\n· widget off\n· widget on\n· widget reset\n· widget sync …（下面有 2 个子节点）\n/);
+  assert.ok(text.includes(`### widget name\n${block}\nInverse (Product rule /commands → /commands/no):\n# /commands/no/widget/name\n· 引用 tree:${ROOT}/commands/no/widget/name@${digest(200)}\nno widget name <arg1:string>\n`));
+  assert.ok(text.includes('The same words under the read-only prefix /commands/show:\n(/commands/show/widget is already above)\n'), 'the words end one level up, at a command; shown once');
+  assert.match(text, /Sibling commands \(4 more under \/commands\/widget; query with cmd-lookup\.ts --heads 'widget'\):\n· widget off\n· widget on\n· widget reset\n· widget sync … \(2 child nodes below\)\n/);
   assert.ok(text.includes(`### widget on\n# /commands/widget/on\n· 引用 tree:${ROOT}/commands/widget/on@${digest(200)}\nwidget on\n`));
-  assert.ok(text.includes(`逆操作（产品声明的互逆取值 on/off：同级的另一条命令）：\n# /commands/widget/off\n· 引用 tree:${ROOT}/commands/widget/off@${digest(200)}\nwidget off\n`), 'the declared pair comes before the prefix rule');
-  assert.ok(text.includes('逆操作（产品规则 /commands → /commands/no）：\n按这条规则算出的 /commands/no/widget/reset 不在锁定命令树里。\n'));
-  assert.ok(text.includes(`逆操作（产品规则 /commands/widget/sync/to → /commands/widget/sync/rollback，逆操作带这条命令的前 1 个参数）：\n# /commands/widget/sync/rollback\n· 引用 tree:${ROOT}/commands/widget/sync/rollback@${digest(200)}\nwidget sync rollback <arg1:string>\n`));
+  assert.ok(text.includes(`Inverse (Paired values the product declares, on/off: the sibling command):\n# /commands/widget/off\n· 引用 tree:${ROOT}/commands/widget/off@${digest(200)}\nwidget off\n`), 'the declared pair comes before the prefix rule');
+  assert.ok(text.includes('Inverse (Product rule /commands → /commands/no):\nThe command this rule produces, /commands/no/widget/reset, is not in the locked command tree.\n'));
+  assert.ok(text.includes(`Inverse (Product rule /commands/widget/sync/to → /commands/widget/sync/rollback, and the inverse keeps the first 1 parameters of this command):\n# /commands/widget/sync/rollback\n· 引用 tree:${ROOT}/commands/widget/sync/rollback@${digest(200)}\nwidget sync rollback <arg1:string>\n`));
   assert.ok(text.includes(`### show widget\n# /commands/show/widget\n· 引用 tree:${ROOT}/commands/show/widget@${digest(200)}\nshow widget [<arg1:string="">]\n`));
-  assert.ok(text.includes('这条命令在产品声明的只读前缀下。'));
+  assert.ok(text.includes('This command is under a read-only prefix the product declares.'));
   assert.ok(!text.includes('/commands/widget/off@' + entry) && !text.includes(OTHER_ROOT), 'nothing of another root');
-  assert.match(text, /## 重组记录点到的其它节点（2 个）\n\n预选摘录（锁定知识树引用）：\n# \/manual\/guide\/two words\n· 引用 tree:a{64}\/manual\/guide\/two words@[0-9a-f]{64}\n合成手册句：部件默认关闭。\n/);
-  assert.match(text, /# \/manual\/guide\/whole chapter\n（超出简报内联字节上限；缺项请用 cmd-lookup\.ts 查询，严禁整文件读或 grep 原始 knowledge\/\*\.txt）\n/);
+  assert.match(text, /## Other nodes the recomposition names \(2\)\n\nQuoted extract \(locked knowledge tree\):\n# \/manual\/guide\/two words\n· 引用 tree:a{64}\/manual\/guide\/two words@[0-9a-f]{64}\n合成手册句：部件默认关闭。\n/);
+  assert.match(text, /# \/manual\/guide\/whole chapter\n\(Over the inline byte limit\. Query the gap with cmd-lookup\.ts\. Do not read or grep the raw knowledge\/\*\.txt files whole\.\)\n/);
   assert.ok(!text.includes('到 knowledge/ 里搜') && !text.includes('knowledge/manual.txt 第') && !text.includes('knowledge/commands.txt 第'));
-  assert.ok(text.includes('## 记录点到、锁定根里没有的路径\n- /commands/widget/gone\n\n## 这条用例的计划文件外壳\n'));
+  assert.ok(text.includes('## Paths the record names that the locked root does not hold\n- /commands/widget/gone\n\n## Plan-file shell for this case\n'));
 });
 
 test('a brief lists under a command the manual rows that state its parameters, word for word with their references', async () => {
@@ -166,14 +166,14 @@ test('a brief lists under a command the manual rows that state its parameters, w
   const block = nodeBlock(knowledge.nodes.get('/commands/widget/sync/to')!).join('\n');
   assert.ok(text.includes([
     '### widget sync to', block,
-    '手册对这条命令各参数的说明（2 行，原文）：',
+    'Manual notes on this command\'s parameters (2 lines, verbatim):',
     `· 引用 tree:${ROOT}/manual/guide/parameters@${digest(200)}`, '| peer_name | 合成参数说明：特殊字符仅支持“._-”。 |',
     `· 引用 tree:${ROOT}/manual/guide/parameters@${digest(201)}`, '| mode | 合成参数说明：取值为 full 或 delta。 |',
-    '逆操作（产品规则 /commands/widget/sync/to → /commands/widget/sync/rollback，逆操作带这条命令的前 1 个参数）：',
+    'Inverse (Product rule /commands/widget/sync/to → /commands/widget/sync/rollback, and the inverse keeps the first 1 parameters of this command):',
   ].join('\n') + '\n'), text);
   assert.ok(!text.includes('不是参数行') && !text.includes('不完整数据'), 'only rows that state a parameter of a command the brief lists');
   const on = text.slice(text.indexOf('### widget on\n'));
-  assert.ok(!on.slice(0, on.indexOf('\n### ', 1)).includes('手册对这条命令各参数的说明'), 'a command whose parameters no row states gets no such list');
+  assert.ok(!on.slice(0, on.indexOf('\n### ', 1)).includes('Manual notes on this command\'s parameters'), 'a command whose parameters no row states gets no such list');
 });
 
 test('the brief ends with the envelope of the plan file: the Hub’s shape, the item’s identities filled in, the writer’s parts empty', async () => {
@@ -196,24 +196,24 @@ test('the brief ends with the envelope of the plan file: the Hub’s shape, the 
   for (const key of Object.keys(statement.data as object)) assert.ok(Object.hasOwn(schema.data.properties, key), key);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY), 'bed-a')!.text;
   assert.ok(text.endsWith('\n```json\n' + JSON.stringify(envelope, null, 2) + '\n```\n'));
-  assert.match(text, /## 这条用例的计划文件外壳\n\n一个条目一份 JSON 文件。Hub 收的形状是：plan 槽是只有一条陈述的列表，陈述是 \{text, quotes, data\}/);
-  assert.ok(text.includes('bucket（本运行配置选定的自动化测试环境）、重组回执') && text.includes('空着的不填会被拒。'));
+  assert.match(text, /## Plan-file shell for this case\n\nOne JSON file for one item\. The shape the Hub accepts: the plan slot is a list of one statement, the statement is \{text, quotes, data\}/);
+  assert.ok(text.includes('bucket (the automated test environment this run selected), the recomposition receipt') && text.includes('An empty required field is refused.'));
   const open = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
-  assert.ok(open.includes('"bucket": ""') && !open.includes('bucket（本运行配置选定的自动化测试环境）'));
+  assert.ok(open.includes('"bucket": ""') && !open.includes('bucket (the automated test environment this run selected)'));
   assert.equal(planEnvelope({ fields: {} }, 'bed-a'), null, 'an item without an id has no file to name');
 });
 
 test('without a declared policy no inverse is stated; without a record there is no brief; siblings cap at 8 with cmd-lookup guidance', async () => {
   const knowledge = (await readKnowledge(await downloaded([])))!;
   const plain = authoringBrief(ITEM, '00', knowledge, null)!;
-  assert.ok(plain.text.includes('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。'));
-  assert.ok(!plain.text.includes('逆操作（') && !plain.text.includes('只读前缀 /commands/show 下'));
+  assert.ok(plain.text.includes('run.json has no command rules declared by the product (command_policy), so inverses and read-only commands are not listed below.'));
+  assert.ok(!plain.text.includes('Inverse (') && !plain.text.includes('The same words under the read-only prefix /commands/show'));
   assert.equal(authoringBrief({ id: 'doc-1:c-2', fields: { title: '没有重组记录' } }, '01', knowledge, policyOf(POLICY)), null);
   const none = authoringBrief({ id: 'doc-1:c-3', fields: { title: '没有点到命令', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-3' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成步骤' }] }, test_inputs: { actions: [] }, preconditions: [], open_issues: [] } } } }, '02', knowledge, policyOf(POLICY))!;
-  assert.ok(none.text.includes("## 重组记录点到的命令（0 条）\n\n重组记录没有点到命令树里的命令；需要命令写法时调用 cmd-lookup.ts --heads '<命令词前缀>' 与 --param '<命令词>' 查询，不搜原始 knowledge/ 文件。"));
+  assert.ok(none.text.includes("## Commands the recomposition names (0)\n\nThe recomposition names no command in the locked tree. For a command form, run cmd-lookup.ts --heads '<prefix>' and --param '<command words>'. Do not search the raw knowledge/ files."));
   const wide = structuredClone(knowledge), parent = wide.nodes.get('/commands/widget')!;
   for (let at = 0; at < 10; at++) { const path = `/commands/widget/extra${at}`; parent.children.push({ name: `extra${at}`, path }); wide.nodes.set(path, { path, children: [], entries: [{ kind: 'definition', statement: `widget extra${at}`, reference: `tree:${ROOT}${path}@${entry}` }] }); }
-  assert.match(authoringBrief(ITEM, '00', wide, policyOf(POLICY))!.text, /同级命令（\/commands\/widget 下另有 14 个，用 cmd-lookup\.ts --heads 'widget' 查询）：\n(?:· [^\n]+\n){8}（还有 6 个未列出；用 --heads 列出）\n/);
+  assert.match(authoringBrief(ITEM, '00', wide, policyOf(POLICY))!.text, /Sibling commands \(14 more under \/commands\/widget; query with cmd-lookup\.ts --heads 'widget'\):\n(?:· [^\n]+\n){8}\(6 more are not listed; list them with --heads\)\n/);
 });
 
 test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains inject bounds/refs while compile-writer logs 0 greps and 0 raw manual/commands reads', async () => {
@@ -233,7 +233,7 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   await writeFile(join(directory, 'scope.md'), '# 使用者原话\n全部用例。\n');
   assert.equal((await writeBriefs(directory)).briefs, 1);
   const briefMd = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
-  assert.ok(briefMd.includes('参数取值范围：peer_name(string: 长度 1..32)') && briefMd.includes('手册取值限制（value_domains，共 1 条）：') && briefMd.includes(domainRef));
+  assert.ok(briefMd.includes('Parameter ranges: peer_name(string: length 1..32)') && briefMd.includes('Manual value limits (value_domains, 1):') && briefMd.includes(domainRef));
   const compiled = buildSingleCaseStructuredBrief({ ctx: (await loadRunStructuredContext(directory))!, item: ITEM, index: '00', round: 1 })!;
   assert.ok(!('local_corpus' in compiled.materials.commands_and_manual) && compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'widget sync to')?.value_domains?.[0]?.reference === domainRef);
 
@@ -273,7 +273,7 @@ test('the tool writes one brief per item that carries a record, beside items/ an
   assert.ok(kept.record && typeof kept.record === 'object');
   assert.match(first, /The full recomposition record is records\/00\.json/);
   assert.match(first, /Do not read late\.json again/);
-  assert.match(first, /长度占位的展开是确定的/);
+  assert.match(first, /A length placeholder expands deterministically/);
   assert.equal(first, authoringBrief(ITEM, '00', (await readKnowledge(directory))!, policyOf(POLICY), 'bed-a')!.text, 'the policy and the bed are the run record’s');
   await writeFile(join(directory, 'briefs', '00.md'), '写手自己的批注');
   assert.deepEqual(await writeBriefs(directory), { briefs: 0, kept: 1, without_record: 1 });
@@ -324,17 +324,17 @@ test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban wri
   const parsed = parseRuntimeContract(contractDoc);
   assert.ok(parsed.ok && parsed.contract.cleanup);
   const withPolicy = authoringBrief(saveItem, '00', knowledge, policyOf(POLICY), 'bed-a', parsed.contract.cleanup)!;
-  assert.match(withPolicy.text, /执行器自动清理（lib\/demo\/clear\.py@eeeeeeeeeeee）：对清配对象 widget-seat，自第 2 条用例开始前及整本关闭连接时/);
-  assert.match(withPolicy.text, /以下动作放收尾末尾：demo save/);
-  assert.match(withPolicy.text, /另受运行器自动清理涵盖（清配对象 widget-seat 命中规则 1（lib\/demo\/clear\.py 第 120 行），前缀“demo save”，触发清理命令 “demo save”，收尾阶段末尾执行），非已声明互逆取值时，在清配对象上可省略 cleanup:true，禁止把运行器收尾清理或保存命令写入 cleanup:true/);
+  assert.match(withPolicy.text, /Runner cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\): for cleanup objects widget-seat, before case 2 and when the workbook closes/);
+  assert.match(withPolicy.text, /these actions run at the end of cleanup: demo save/);
+  assert.match(withPolicy.text, /also covered by runner cleanup \(cleanup objects widget-seat hit rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", cleanup command "demo save", runs at the end of cleanup\)\. Unless the value is a declared pair, cleanup:true may be omitted on a cleanup object\. Do not write the runner's closing clear or save command in cleanup:true/);
   const noRulePolicy = { schema: 'command-policy@1' as const, read_only: [], inverse_rules: [], inverse_alternatives: [] };
   const withoutInverse = authoringBrief(saveItem, '00', knowledge, policyOf(noRulePolicy), 'bed-a', parsed.contract.cleanup)!;
-  assert.match(withoutInverse.text, /执行器收尾（无需手写 cleanup:true）：清配对象 widget-seat 命中规则 1（lib\/demo\/clear\.py 第 120 行），前缀“demo save”，触发清理命令 “demo save”，收尾阶段末尾执行；禁止写入 cleanup:true（需在用例过程内执行时只写进 main）/);
-  assert.doesNotMatch(withoutInverse.text, /### demo save[\s\S]*产品没有为这条命令声明唯一的逆操作规则/);
+  assert.match(withoutInverse.text, /Runner cleanup \(do not hand-write cleanup:true\): cleanup objects widget-seat hit rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", cleanup command "demo save", runs at the end of cleanup; Do not write it in cleanup:true\./);
+  assert.doesNotMatch(withoutInverse.text, /### demo save[\s\S]*The product declares no single inverse rule for this command/);
   assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
   const written = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
-  assert.match(written, /执行器自动清理（lib\/demo\/clear\.py@eeeeeeeeeeee）/);
-  assert.match(written, /禁止把运行器收尾清理或保存命令写入 cleanup:true/);
+  assert.match(written, /Runner cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\)/);
+  assert.match(written, /Do not write the runner's closing clear or save command in cleanup:true/);
 });
 
 test('both writer brief formats retain declared paired inverses despite automatic runner clearing',async()=>{
@@ -342,10 +342,10 @@ test('both writer brief formats retain declared paired inverses despite automati
  const {buildCompileBrief}=await import('../functions/authoring-brief.ts');
  const runner={source:'fixture/clear',sha256:'e'.repeat(64),objects:['widget-seat'],pinned:false,rules:[{prefixes:['widget'],clears:['clear widget all'],line:7}]};
  const text=authoringBrief(ITEM,'00',knowledge,policy,'bed-a',runner)!.text;
- assert.ok(text.includes('仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除'));
+ assert.ok(text.includes('still write the same-device inverse in cleanup:true first, then leave the rest to the runner'));
  const brief=buildCompileBrief({item:ITEM,index:'00',knowledge,policy,runnerCleanup:runner})!;
  const detail=brief.materials.commands_and_manual.named_commands.find(command=>command.path==='/commands/widget/on')!.inverse;
- assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除/);assert.doesNotMatch(detail.detail,/可省略 cleanup:true/);
+ assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/still write the same-device inverse in cleanup:true first, then leave the rest to the runner/);assert.doesNotMatch(detail.detail,/cleanup:true may be omitted/);
  assert.ok(detail.node_block.join('\n').includes('widget off'));
 });
 

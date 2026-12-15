@@ -134,10 +134,12 @@ test('a recomposed case is checked, submitted alone and, once the Hub accepts it
   assert.deepEqual(after.ready, ['00']);
 });
 
-const READ_BRIEF = ['产品声明的命令规则（run.json 的 command_policy）：只读前缀 /commands/show；互逆取值 on/off。', '', '### widget name', '# /commands/widget/name', 'widget name <name:string>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/name', 'show widget name', '', '### widget size', '# /commands/widget/size', 'widget size <n:int>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/size', 'show widget size [<unit:string>]'].join('\n');
+const READ_BRIEF = ['The writer typed: read-only prefixes /commands/widget;', '', '### widget status', '# /commands/widget/status', 'widget status', '', '### widget name', '# /commands/widget/name', 'widget name <name:string>', '# /commands/show/widget/name', 'show widget name', '', '### widget size', '# /commands/widget/size', 'widget size <n:int>', '# /commands/show/widget/size', 'show widget size [<unit:string>]'].join('\n');
+const READ_POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 async function readWorld(onStart: (line: string, out: string) => void) {
   await world(7);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
+  await writeFile(join('plan-run', 'run.json'), JSON.stringify({ command_policy: READ_POLICY }));
   await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
   const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
   const run: RunTool = async (skill, tool, args, stdin) => { const got = await t.run(skill, tool, args, stdin); if (tool === 'refresh-late.ts') await writeFile(join('plan-run', 'briefs', '00.md'), READ_BRIEF); return got; };
@@ -157,14 +159,15 @@ test('before a case is written the booked device is asked, without waiting, for 
   assert.deepEqual(step.actions.map((a) => a.label), ['编写 00']);
   assert.equal(w.calls.some((c) => c.tool === 'case-compile/device-read.ts'), false, 'no read is waited for: the dispatch is not held');
   assert.deepEqual(w.started.map((s) => [s.tool, s.args, s.stdin]), ['show widget name', 'show widget size'].map((line) => ['case-compile/device-read.ts', ['--hub', 'http://127.0.0.1:9/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:selected-inventory', '--device', 'dev0', '--line', line, '--out', join('device-reads', line.replaceAll(' ', '-') + '.txt'), '--bed', 'bed-a'], 'synthetic-token-1234\n']), 'the command with only optional parameters is asked for as its words alone; the token goes on standard input');
-  assert.match(w.noteOf()!, /供参考：设备 dev0 对本条简报里这些只读命令的输出，“show widget name”读到后在 device-reads[\\/]show-widget-name\.txt，“show widget size”读到后在 device-reads[\\/]show-widget-size\.txt；刚发出读取的，稍后没有这个文件就是没读成。/);
+  assert.ok(!w.started.some((s) => s.args.includes('widget status')), 'the sentence read-only prefixes /commands/widget does not authorize a read');
+  assert.match(w.noteOf()!, /For reference: device dev0 output for these read-only commands in this brief, "show widget name" will be in device-reads[\\/]show-widget-name\.txt after the read, "show widget size" will be in device-reads[\\/]show-widget-size\.txt after the read; a read just sent has no file yet when it did not succeed\./);
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const later = await w.again({ ...gates(w.run), start: w.start });
   assert.equal(w.started.length, 2, 'each line is asked for once a compile');
-  assert.match(later!, /“show widget name”在 device-reads[\\/]show-widget-name\.txt（2 行），“show widget size”读到后在 device-reads[\\/]show-widget-size\.txt；/);
+  assert.match(later!, /"show widget name" is in device-reads[\\/]show-widget-name\.txt \(2 lines\), "show widget size" will be in device-reads[\\/]show-widget-size\.txt after the read;/);
   w.state.device_reads!.asked['show widget size'] = Date.now() - 200_000;
   const last = await w.again({ run: w.run });
-  assert.match(last!, /“show widget name”在 device-reads[\\/]show-widget-name\.txt（2 行）。读的时候/);
+  assert.match(last!, /"show widget name" is in device-reads[\\/]show-widget-name\.txt \(2 lines\)\. The device had none/);
   assert.doesNotMatch(last!, /show widget size/);
 });
 test('a test bed that offers no read is not asked again once three lines had their time with no output, and a start that breaks never stops the dispatch', async () => {
@@ -178,7 +181,7 @@ test('a test bed that offers no read is not asked again once three lines had the
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const note = await w.again({ ...gates(w.run), start: (_skill, _tool, args) => { quiet.push(args.join(' ')); } });
   assert.deepEqual(quiet, [], 'three lines had their time and none was read: the bed offers no read');
-  assert.doesNotMatch(note ?? '', /供参考：设备/);
+  assert.doesNotMatch(note ?? '', /For reference: device/);
 });
 
 test('a record the Hub refuses goes back to a recomposer with the Hub words, and stops at the attempt limit (five unless said otherwise)', async () => {

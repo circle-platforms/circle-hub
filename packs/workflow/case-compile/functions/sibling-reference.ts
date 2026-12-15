@@ -15,7 +15,7 @@ function shapesOf(line: string): string[] {
 
 export function neededShapes(briefText: string, record: unknown): Set<string> {
   const lines: string[] = [];
-  const section = /^## 重组记录点到的命令[^\n]*\n([\s\S]*?)(?=^## )/m.exec(briefText)?.[1] ?? '';
+  const section = /^## Commands the recomposition names[^\n]*\n([\s\S]*?)(?=^## )/m.exec(briefText)?.[1] ?? '';
   for (const heading of section.matchAll(/^### (.+)$/gm)) lines.push(heading[1]);
   const states = isRecord(record) && isRecord(record.record) && Array.isArray(record.record.preconditions) ? record.record.preconditions : [];
   for (const state of states) {
@@ -46,6 +46,6 @@ export function chooseSiblings(needed: ReadonlySet<string>, siblings: readonly S
 
 export function siblingNote(chosen: ReadonlyArray<{ path: string; shared: number; devicePassed: boolean }>): string | undefined {
   if (chosen.length === 0) return undefined;
-  const listed = chosen.map((row) => `${row.path}（相同命令 ${row.shared} 种${row.devicePassed ? '，已上机通过' : ''}）`).join('、');
-  return `供参考：同一次编译里已过全部关口、与本条用到相同命令的用例计划有 ${listed}。各条计划都带自己的完整配置，设备在每条用例开始前会被清理`;
+  const listed = chosen.map((row) => `${row.path} (${row.shared} shared command shapes${row.devicePassed ? ', passed on the device' : ''})`).join(', ');
+  return `For reference: plans in this compile that already passed every gate and use the same commands as this case: ${listed}. Each plan carries its own full configuration. The device is cleared before each case starts`;
 }
