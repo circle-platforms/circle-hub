@@ -484,7 +484,11 @@ export class DispatchService {
     }
     if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再上机验证` }; }
     if (!released.length) {
-      if (!candidates.length) return { started: false, reason: '没有为该任务包登记的启用执行器，上机验证没有发出；等管理员登记执行器' };
+      if (!candidates.length) {
+        const fact = `工作流 ${pack} 没有已启用的执行器，本次没有派发作业`;
+        const next_action = '请管理员登记或启用覆盖本次预订的执行器，并核对它的使用授权';
+        return { started: false, reason: `${fact}。${next_action}`, member_missing_facts: [{ fact, next_action }], call_error_category: 'temporarily_unavailable' };
+      }
       const runner = await this.options.records.principals.get(detail.run.runner);
       return {
         started: false,

@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-15 本地候选 `case-compile` 3.33.0 支持 `install_run`，开编译工具对应 `--install-run`。按预订核对 `bed-install` 的请求、作业和目标设备版本，沿用 `run-jobs@1` 和 `run-inputs@1`。网关 0.5.2 增加 `cexg check --upgrade`，检查本地升级脚本和设备对应关系，实际派发前重复核对。0.5.3 在指定镜像摘要时先核对文件内容，失败时不启动升级用例。先核对网关与执行器登记，再更新 Hub 任务包及客户端技能。未发布。
+
 - 2026-12-15 本地候选 `case-compile` 3.32.0、网关 0.5.1 和独立运行器 1.5.0。受管任务校验身份映射、运行器及网关实际源码的摘要。按认证声明可用 `initialization_sha256` 将整卷准备放在执行要求表，旧单表路径不变。执行器可登记 `result.execution_progress` 读取未完成的步骤。`run-jobs@1` 的行可携带原判、受管独立核对和按步骤保存的摘要。观察规则可指定有效数值范围、通过范围和明确的失败条件。先核对运行器与网关，再登记与之相符的运行环境及任务包。本地测试版本没有现场认证。
 
 - 2026-12-15 本地候选。先更新 `runner-workbook` 1.1.0、`command-tools` 1.1.9、`automation-platform` 1.1.1 和 `test-bed` 1.4.8，再更新 `recompose` 1.4.3、`recompose-authority` 与 `recompose-adjudication` 1.1.29、`case-compile` 3.31.1。执行器配置新增可选的 `execution_precheck`、`premises.execution_contexts` 和 `result.execution_contexts`。运行环境的 `runtime.certification` 绑定实现版本、源码摘要和各项能力。新协议 `ist.excel.runtime@2` 保留九列，在 H1 声明最低运行器版本并增加“执行要求”表。旧协议继续按单表读取。新格式须由执行器完成认证后启用。多卷按实际验证的原文件交付。没有发布或部署。

@@ -69,6 +69,10 @@
 - `functions/manifest.ts` 暂留 `test-bed` 清单精简副本，待包间共享模块后合并；`functions/quote.ts`（配 `quote-width.ts` Unicode 17.0.0 表）在沙箱执行 `quote@1` 并用 `hub/rules/quote-vectors.json` 对拍；`tables/runtime-contract-format.json` 与运行器同步。
 - `pack.json` 由 `node packs/workflow/case-compile/pack-files.ts --write` 维护（`--check` 校验、`--stage` 暂存）；测试只用合成数据，沙箱无系统网络隔离时跳过、跳过不算通过：`node --test "packs/workflow/case-compile/**/*.test.ts"`、`npx tsc --noEmit -p .`。
 
+## 目标构建与安装回执
+
+3.33.0 在开编译前查询原预订的后继运行。只有一个装构建运行时自动核对，多次安装时由调用方用 `install_run` 指定。开编译工具只读这些运行，装构建仍由同一预订下的 `bed-install` 工作流执行。它核对预订、设备清单、目标构建、请求摘要、升级用例和已结束的作业，再通过原预订读取设备版本。辅助设备的版本与被测设备分别处理。共享设备的执行器报告保留原有的限定，不能替代版本回读。装构建未就绪时不开重组、不派发、不自动释放当前预订。
+
 ## Files of the previous version in a work folder (model 97)
 
 A compile that was going on when the Hub and the packs were upgraded finds files the previous version wrote. They are neither read as current nor converted: `device-returns@1` is now format 3 (`functions/returns-format.ts`; `download-run.ts` downloads a folder of another format again, and `round-position.ts`, `rework-inputs.ts` and `assemble-delivery.ts` refuse one, by file, with the next step: download the returns again, the Hub gives their rows in the current words); a `history.json` whose rows still carry `dynamic_terminal` is named as the previous version's by `authoring-brief.ts`; a `recompose-record@1` in the parts `seal-recompose.ts` is given is refused as such (the compile is redone on the new version: `start_run` with the run as predecessor).
