@@ -1,6 +1,7 @@
 import { checkedProgress, matchesExecutionReceipt, observationVerdict, runtimeReady } from './execution-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
+import { canUseEnvironment, currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
+import type { RunRecord } from '../../contracts/src/run.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
 import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
@@ -1375,6 +1376,43 @@ export class DispatchService {
    * lease; nothing is dispatched. Each observation is recorded and returned; what could not be looked at is said in `missing`.
    */
   async observeDevices(by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> { return deviceOperations.observeDevices.call(this.deviceContext(), by, run, targets); }
+
+  /** An acquisition with no reader has no seat identities to replay. A later registration may supply the
+   * identities, never a build. Require its exact inventory and the original lease of every resource. */
+  async observeLateBooking(by: Principal, booking: RunRecord): Promise<DeviceObservation[] | null> {
+    if (booking.runner !== by.id) return null;
+    const grants = new Map((booking.leases ?? []).flatMap(grant =>
+      grant.op === undefined || grant.op === 'acquire' ? grant.keys.map(key => [key, grant.lease] as const) : []));
+    const eligible: RegisteredExecutor[] = [];
+    for (const entry of await this.registry.probed()) {
+      const d = entry.definition;
+      if (!d.resources.length || !d.resources.every(key => grants.has(key)) ||
+          !booking.sources.some(s => s.reference === 'src:' + d.manifest_sha256) ||
+          !await canUseEnvironment(this.options.records, by, entry.id)) continue;
+      eligible.push(entry);
+    }
+    if (eligible.length !== 1) return null;
+    const entry = eligible[0]!, d = entry.definition, seats = d.probes!.seats;
+    const targets = new Map<string, { label: string }>();
+    for (const seat of seats) {
+      const label = d.target + '/' + seat.seat;
+      if (!d.resources.some(key => key.endsWith('/' + label))) return null;
+      targets.set(d.manifest_sha256 + '#' + seat.manifest.device, { label });
+    }
+    if (!targets.size || targets.size !== seats.length || new Set(seats.map(s => s.seat)).size !== seats.length) return null;
+    const held = async () => {
+      const rows = await this.options.leases.holderSnapshot(d.resources);
+      return rows.length === d.resources.length && leasesLive(rows, this.now().getTime()) &&
+        rows.every(row => row.run === booking.run && row.user === by.id && row.lease === grants.get(row.key)) &&
+        (await this.registry.get(entry.id))?.resolved_digest === entry.resolved_digest &&
+        await canUseEnvironment(this.options.records, by, entry.id) && !(await this.activeLeaseJobs(d.resources)).length;
+    };
+    if (!await held()) return null;
+    this.#bookingReadings.getStore()?.delete(entry.id);
+    const { observed, failed } = await this.observeSeats(by, booking.run, entry, seats, targets);
+    if (failed.length || observed.length !== seats.length || observed.some(row => !row.build) || !await held()) return null;
+    return observed;
+  }
 
   /** The component reads the devices and starts the booking in one call. Only that booking can reuse its readings. */
   withBookingReadings<T>(book: () => Promise<T>): Promise<T> {

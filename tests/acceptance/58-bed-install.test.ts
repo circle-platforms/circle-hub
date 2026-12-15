@@ -125,6 +125,39 @@ beforeEach(async () => {
 });
 
 describe('scenario 58: installing a build on a whole booked bed from the published install profile (decisions 117, 144)', { skip }, () => {
+  test('a booking made before its reader was enabled gets a fresh build without inventing its baseline', async () => {
+    const registry = dispatch().registry, admin = bed.hub.admin.principal;
+    const installer = (await registry.sources(admin)).find(row => row.source.proof.package === 'bed-install')!;
+    const readNow = hubInputsReader(bed.hub.url, bed.user.token);
+    await registry.disable(admin, installer.id);
+    try {
+      const booking = await wholeBed();
+      const empty = await readNow(booking);
+      assert.equal((empty?.devices as { changed: unknown }).changed, null);
+      await registry.update(admin, installer.id, installer.source);
+      const attempt = await install(booking, { ...REQUEST, attempt: 91 });
+      await settled(attempt.run, attempt.result.dispatch?.[0]);
+      const record = await hubRunReader(bed.hub.url, bed.user.token)(attempt.run);
+      const binding = installBinding(attempt.run, booking, TARGET, record);
+      const prior = await readNow(booking);
+      assert.throws(() => verifyInstalledBuild(binding, prior));
+      runningBuild = TARGET;
+      const fresh = await readNow(booking);
+      verifyInstalledBuild(binding, fresh);
+      const devices = fresh?.devices as { changed: unknown; sealed: unknown; now: Array<{ reference: string }> };
+      assert.equal(devices.sealed, null);
+      assert.equal(devices.changed, null);
+      assert.ok(devices.now.length >= 2 && devices.now.every(d => /^src:[0-9a-f]{64}$/.test(d.reference)));
+      assert.equal(sent.length, 1);
+      const keys = (await bed.hub.leases.view('bed/')).entries.map(entry => entry.key);
+      await bed.hub.leases.forceRelease({ keys: keys.filter(key => key.endsWith('/console0')), by: admin.id, reason: '合成测试释放一台辅助设备' });
+      const released = await readNow(booking);
+      assert.throws(() => verifyInstalledBuild(binding, released));
+    } finally {
+      await registry.update(admin, installer.id, installer.source);
+    }
+  });
+
   test('an accepted request with no enabled installer never reserves a job, even on replay', async (t) => {
     const booking = await wholeBed();
     const registry = dispatch().registry, admin = bed.hub.admin.principal;

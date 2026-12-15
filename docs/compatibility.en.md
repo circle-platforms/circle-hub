@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 Test candidates. For bookings made without a version reader, `run-inputs@1` can read current builds through a single authorized reader registered later. The original inventory, holder and leases must still match. These `devices.now` entries include `reference` and `observed_at`, and `changed` stays unknown. Update the Hub before installing `case-compile` 3.33.2 and its client files. Separately, undeployed gateway 0.5.9 recognizes waits for reboot even if the enable-mode transport leaves the command field blank.
+
 - 2026-12-15 Test candidates. Automation platform 1.1.3 includes each target's registered build in the match text and separates suitability from availability. `case-compile` 3.33.1 associates installation results by case ID and blocks compilation when evidence is incomplete. Update the test Hub before the local workflow. Gateway 0.5.8 optionally accepts `upgrade.recovery` to check per-device builds, scripts and request digests after a partial installation. Ordinary readiness still requires a uniform build. No Hub tools were added.
 
 - 2026-12-15 Automation platform 1.1.2. With `target_build`, `bed/match` returns per-bed `build_checks` with each dispatch target's registered build and a match result (`null` when unknown). Selection and booking require every dispatch target to match. Auxiliary devices do not participate. This takes effect when the hosting Hub is updated.

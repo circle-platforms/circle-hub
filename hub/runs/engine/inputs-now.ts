@@ -73,6 +73,14 @@ export async function inputsNowOf(ctx: EngineContext, user: Principal, stored: S
     const locked = run.build === undefined ? null : typeof lockedBase === 'string' ? lockedBase : run.build;
     const sealed = locked ?? ([...new Set(booked.map((one) => one.name).filter((name): name is string => name !== null))].join('、') || null);
     try {
+      if (!booked.length) {
+        const late = booking.device_observations!.some(claim => claim.statement.data?.kind === 'no_command_devices')
+          ? await ctx.deps.observations.observeLateBooking?.(user, booking) : null;
+        // A current reading cannot establish whether a build changed since a booking with no baseline.
+        const now = (late ?? []).map(({ label, build, base, reference, observed_at }) => ({ label, build, base, reference, observed_at }));
+        devices = { sealed, now, changed: null, ...(now.length ? {} : { reason: '原预订没有构建读数，当前也未取得完整回读' }) };
+        return { schema: 'run-inputs@1', run: run.run, pack, knowledge, sources, devices };
+      }
       const looked = await ctx.deps.observations.observe(user, booking.run, booked.map(({ inventory, device, label }) => ({ inventory, device, label })));
       const now = looked.observed.map((seen) => ({ label: seen.label, build: seen.build, base: seen.base }));
       const differs = looked.observed.some((seen) => {

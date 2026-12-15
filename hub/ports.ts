@@ -385,7 +385,7 @@ export interface RunInputsNow {
   /** Each source the run read from an external system, read again without the revision it was read at. */
   sources: Array<{ slot: string | null; external: string; changed: boolean | null }>;
   /** The build on the devices the booking of the run's lineage holds, read from the devices now; `sealed` is the build the run is locked to (for a booking, the build seen when it was taken). Null for a run with no booking. */
-  devices: { sealed: string | null; now: Array<{ label: string; build: string | null; base: string | null }>; changed: boolean | null; reason?: string } | null;
+  devices: { sealed: string | null; now: Array<{ label: string; build: string | null; base: string | null; reference?: string; observed_at?: string }>; changed: boolean | null; reason?: string } | null;
 }
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {

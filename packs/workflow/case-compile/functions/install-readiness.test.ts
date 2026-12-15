@@ -68,3 +68,14 @@ test('an old, missing, duplicate or foreign device read cannot confirm the insta
   for (const bad of [null, { ...live, run }, { ...live, devices: { ...live.devices, reason: 'missing' } },
     { ...live, devices: { ...live.devices, changed: null } }]) assert.throws(() => verifyInstalledBuild(binding, bad));
 });
+
+test('a new reader supplies per-target observed evidence but cannot replace a missing comparison', () => {
+  const readings = current.map((r,i) => ({ ...r, reference: 'src:' + String(i).repeat(64), observed_at: '2026-01-01T00:00:00Z' }));
+  const devices = { now: readings, changed: null, sealed: null };
+  verifyInstalledBuild(binding, { ...live, devices });
+  for (const partial of [{ ...devices, sealed: build }, { ...devices, now: current },
+    { ...devices, now: [readings[0], { ...readings[1], reference: 'src:missing' }] },
+    { ...devices, now: [readings[0], { ...readings[1], observed_at: '' }] }]) {
+    assert.throws(() => verifyInstalledBuild(binding, { ...live, devices: partial }));
+  }
+});
