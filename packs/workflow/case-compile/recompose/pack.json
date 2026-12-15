@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.3.10",
+  "version": "1.4.0",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -47,6 +47,11 @@
       "path": "functions/client-cli.ts",
       "sha256": "f2598622b28072a87f4b93c3604f97b252df24ff8ecf56581327bd79eb751ce8",
       "size": 2152
+    },
+    {
+      "path": "functions/execution-context.ts",
+      "sha256": "94c938f86d5ede4e336da224a5e5553a760f1e2bc36b917a36d88305d883feb8",
+      "size": 3060
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
@@ -110,18 +115,18 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "28468759aaa45eee7846c80f8339190eae359f6ded25be353c55ea08ee8d1ee6",
-      "size": 5861
+      "sha256": "b7233ea66ed11f534e75b86d664872c699c32919c04fbfde0e3cd0d240b7ed6e",
+      "size": 6577
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "a33b7e48d405ec89e675018ba4191552c586c8c50dc03dfaca8405ac49cd0dbc",
-      "size": 40639
+      "sha256": "d6988911026e17bb4f44fa49544195122c43d7f451b2b4855a27ce2515a670ff",
+      "size": 42110
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "d6a049608ab37538696ff2db770aa1ab3848dc16c4e9195b7fe5297ae3d49c4f",
-      "size": 5325
+      "sha256": "43190aec8547a7fcd125f2f9ad7a8e3a475d72df7bca98023a11fdf17a0c1fd8",
+      "size": 5342
     },
     {
       "path": "functions/record-shape.ts",
@@ -195,8 +200,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "f7e940aa7cb5ab8a04d6bf0bc1bacc958176f30e77847f73c123bf0b186a4b79",
-      "size": 26795
+      "sha256": "13088d428b5b5dc73af7b67ef7f73af13622cf92ef446456dbe7fae0238ec955",
+      "size": 30586
     },
     {
       "path": "tables/codes.json",
@@ -220,8 +225,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "904ce279a5ee58285de11c4b59e5ada1be0b1e4aa28658e938e114ec8aae7865",
-      "size": 21637
+      "sha256": "464f9381a55ad73f93c4d66ae2b2646669b231e355f6b7562903887c6ece1f1d",
+      "size": 24750
     },
     {
       "path": "tools/check-record.cli.json",
@@ -250,8 +255,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "33c1c1ea6eea73fa124dd649341518430accc4ad1a1d5f8dc8bd8d3f42a50991",
-      "size": 18523
+      "sha256": "d94b50f1ab16540f5e0cab06c3dfab510b801ed55e9cd86dd493f88bd6253f47",
+      "size": 18811
     },
     {
       "path": "workflow.json",
