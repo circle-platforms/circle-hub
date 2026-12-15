@@ -54,6 +54,7 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 Executors can declare `premises.execution_contexts` certification and a `result.execution_contexts` receipt pointer. Identity-scoped jobs require request and workbook binding, row-level execution and restoration observations. Legacy jobs lack this evidence.
 - 2026-12-15 `automation-platform` 1.1.0 accepts optional `services` in environment registrations. Matching uses the service name, application protocol and optional file digest. Availability remains unknown without readings before dispatch. `test-bed` 1.4.7 accepts `need.services` and reserves the hosts of the requested services. Existing manifests remain valid.
 - 2026-12-15 `case-compile` 3.30.31 checks negative block assertions during validation, result review and delivery. An explicit author declaration or a verified removal still permits an absence check. Other negative assertions require a typed criterion and evidence for the original expectation from the same observation.
 
