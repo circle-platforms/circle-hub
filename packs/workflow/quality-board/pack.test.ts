@@ -102,7 +102,7 @@ describe('the pack files', () => {
 
   it('declares every code the functions give', () => {
     const codes = json('tables/codes.json') as { violations: Array<{ code: string }>; refusals: Array<{ code: string }>; warnings: Array<{ code: string }>; checks: Array<{ code: string }> };
-    // undeclared_tag 写在 checks 段，和 template-gap、case-review 一样，不在 violations 里。
+    // undeclared_tag is declared under checks, as in template-gap and case-review, not under violations.
     const declared = new Set([...codes.violations, ...codes.refusals, ...codes.warnings, ...codes.checks].map((c) => c.code));
     const used = new Set<string>();
     const sources = ['functions/project.ts', 'functions/views.ts', 'functions/board.ts', 'functions/thresholds.ts', 'functions/totals.ts'].map(text).join('\n');

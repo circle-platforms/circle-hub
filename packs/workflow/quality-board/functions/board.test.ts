@@ -61,7 +61,7 @@ describe('groupBoard', () => {
         facetRow({ line: '10.6.1', module: 'SSL', priority: 'P2', has_expected: false, vague_expected: false, negative: false }, 3),
         facetRow({ line: '10.6.1', module: 'SSL', priority: 'P1', has_expected: true, vague_expected: true, negative: true }, 1),
       ],
-      // by 最多 6 个，且必须含 test_type_status。vague_expected 已不是必填字段，让位给 priority。
+      // by has at most 6 fields and must include test_type_status. vague_expected is no longer required; priority takes its place.
       { by: ['line', 'module', 'priority', 'has_expected', 'negative', 'test_type_status'] },
     );
     const [group] = groupBoard(withPriority);
