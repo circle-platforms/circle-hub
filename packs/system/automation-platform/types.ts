@@ -36,15 +36,17 @@ export const BedServiceSchema = z.strictObject({
   application: ServiceName,
   host: z.string().regex(DEVICE_NAME),
   ip: z.union([z.ipv4(), z.ipv6()]),
-  proto: z.union([z.literal('tcp'), z.literal('udp')]),
-  port: z.number().int().min(1).max(65535),
+  proto: z.union([z.literal('tcp'), z.literal('udp'), z.literal('local')]).describe('Transport, or local for a file on the named device'),
+  port: z.number().int().min(0).max(65535).describe('Network port, or zero only for a local file'),
   auth_ref: z.string().regex(/^vault:[a-zA-Z0-9_.-]{1,100}$/).optional().describe('Executor-local credential reference only'),
   file: z.strictObject({
     path: z.string().min(1).max(512).regex(/^[^?#@:\\\x00-\x1f]+$/).refine(v => !v.split('/').includes('..')),
     bytes: z.number().int().nonnegative(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   }).optional(),
-});
+}).refine(s => s.proto === 'local'
+  ? s.port === 0 && s.application === 'file' && s.auth_ref === undefined && !!s.file && /^\/[^/]/.test(s.file.path)
+  : s.port > 0 && s.application !== 'file');
 export type BedService = z.infer<typeof BedServiceSchema>;
 
 export const AutomationBedInventorySchema = z.strictObject({

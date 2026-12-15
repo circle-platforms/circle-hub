@@ -153,8 +153,10 @@ export interface AutoFixCheckProbe {
 }
 
 export interface ServiceReading {
+  ok?: boolean;
+  clientProtocols?: string[];
   absent?: boolean;
-  available: boolean;
+  available: boolean | null;
   authenticated?: boolean;
   file?: { bytes: number; sha256: string };
   reference: string;
@@ -163,6 +165,13 @@ export interface ServiceReading {
 export function serviceFinding(service: BedService, reading?: ServiceReading): PrecheckFinding {
   const identity = service.name + ' (' + service.application + ')';
   const key = 'bed_service';
+  if (service.proto === 'local' && reading?.clientProtocols?.length && /^src:[0-9a-f]{64}$/.test(reading.reference) &&
+      !reading.clientProtocols.includes(service.application)) {
+    return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
+      severity: '严重问题', remediation_kind: 'human_action',
+      evidence: identity + ' 设备客户端声明的协议列表不含 ' + service.application + '。本机文件状态未核实。' + reading.reference,
+      next_action: '核对设备客户端的协议支持' };
+  }
   if (!reading || !/^src:[0-9a-f]{64}$/.test(reading.reference) || typeof reading.available !== 'boolean' ||
       (reading.available && service.auth_ref && typeof reading.authenticated !== 'boolean') ||
       (reading.available && (!service.auth_ref || reading.authenticated) && service.file && !reading.absent &&
@@ -172,7 +181,7 @@ export function serviceFinding(service: BedService, reading?: ServiceReading): P
   const problem = !reading.available ? '服务不可用' : service.auth_ref && !reading.authenticated ? '认证未通过' :
     service.file && reading.absent ? '文件不存在' :
     service.file && (reading.file?.sha256 !== service.file.sha256 || reading.file?.bytes !== service.file.bytes)
-      ? '测试文件长度或摘要不符' : null;
+      ? '测试文件长度或摘要不符' : reading.ok === false ? '服务未完成协议核验' : null;
   return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
     severity: problem ? '严重问题' : '正常', remediation_kind: problem ? 'human_action' : 'notify_only',
     evidence: identity + ' ' + (problem ?? '读数与登记一致') + ' ' + reading.reference,

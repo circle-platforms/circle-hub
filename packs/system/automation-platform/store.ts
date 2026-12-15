@@ -19,7 +19,7 @@ import {
 } from './precheck.ts';
 import { interfacesAfter } from './device-readings.ts';
 import { inventoryDocumentOf } from './inventory-document.ts';
-import { listText, localMinute, ownBookingText, ownBookingsText, type OccupancyView, type OwnBooking } from './occupancy-text.ts';
+import { listedServices, listText, localMinute, ownBookingText, ownBookingsText, serviceText, type OccupancyView, type OwnBooking } from './occupancy-text.ts';
 import type { CallErrorCategory, KnowledgeGrantAction } from '../../../contracts/generated/vocabulary.ts';
 import type {
   AutomationBedInventory,
@@ -340,6 +340,7 @@ export class AutomationPlatformStore {
       ips: bed.inventory.devices.map((d) => d.management_ip),
       installed_builds: [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))],
       licenses: [...bed.inventory.capabilities.licenses],
+      services: listedServices(bed.inventory.services),
       occupancy: this.#occupancyView(bed, options.own === true ? caller : undefined),
       devices: bed.inventory.devices.map((d) => ({ name: d.name, role: d.role, model: d.model, management_ip: d.management_ip, health: d.health })),
     }));
@@ -475,6 +476,7 @@ export class AutomationPlatformStore {
         ...(evaluated.buildChecks === undefined ? {} : { build_checks: evaluated.buildChecks }),
         licenses: [...bed.inventory.capabilities.licenses],
         capability_labels: { ...bed.inventory.capabilities.labels },
+        services: listedServices(bed.inventory.services),
         eligible: evaluated.eligible,
         occupancy: occ,
         _missingDevices: evaluated.missingDevices,
@@ -514,6 +516,12 @@ export class AutomationPlatformStore {
           ? `${row.device} 未登记构建`
           : `${row.device} 登记为 ${JSON.stringify(row.installed_build)}，${row.matched ? '匹配' : '不匹配'}`);
         summaryText += `\n${bed.bed_id} ${bed.eligible ? '符合本次需求' : '不符合本次需求'}。${readings?.join('。') || '没有被测设备'}。`;
+      }
+    }
+    const requestedServices = need.services?.length || need.cases?.some(c => c.services?.length) || need.case_requirements?.some(c => c.services?.length);
+    for (const bed of outBeds) {
+      if (bed.services.length || requestedServices) {
+        summaryText += '\n' + bed.bed_id + ' ' + serviceText(bed.services);
       }
     }
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);

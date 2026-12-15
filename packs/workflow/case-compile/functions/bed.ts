@@ -82,6 +82,9 @@ export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = T
     }
   }
   for (const service of bed.services) {
+    if (service.proto === 'local') continue;
+    if (backends.some(fact => fact.device === service.host && addressKey(fact.address) === addressKey(service.ip) &&
+        fact.service === `${service.host}:${service.port}/${service.proto}`)) continue;
     const bare = backends.findIndex((fact) => addressKey(fact.address) === addressKey(service.ip) && fact.service === null);
     if (bare >= 0) backends.splice(bare, 1);
     backends.push({ device: service.host, address: service.ip, service: `${service.host}:${service.port}/${service.proto}` });

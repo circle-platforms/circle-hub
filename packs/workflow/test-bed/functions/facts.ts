@@ -123,11 +123,13 @@ export function bedFacts(bed: ManifestBed): BedFacts {
       for (const iface of addresses) backends.push({ device: device.name, address: iface.address, service: null });
     }
   }
-  // A service address that is also a server's interface address appears once, as the service entry.
+  // Keep every distinct listener on an interface, without listing a local file as a backend.
   for (const service of bed.services) {
-    const at = backends.findIndex((b) => b.device === service.host && b.address === service.ip);
-    if (at >= 0) backends[at] = { device: service.host, address: service.ip, service: `${service.host}:${service.port}/${service.proto}` };
-    else backends.push({ device: service.host, address: service.ip, service: `${service.host}:${service.port}/${service.proto}` });
+    if (service.proto === 'local') continue;
+    const entry = { device: service.host, address: service.ip, service: `${service.host}:${service.port}/${service.proto}` };
+    const at = backends.findIndex(b => b.device === entry.device && b.address === entry.address && (b.service === null || b.service === entry.service));
+    if (at >= 0) backends[at] = entry;
+    else backends.push(entry);
   }
   const segmentFacts: SegmentFact[] = [...segments.entries()]
     .map(([subnet, held]) => {

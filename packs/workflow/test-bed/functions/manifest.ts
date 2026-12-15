@@ -21,7 +21,7 @@ export const LIMITS = {
   maxBytes: 2 * 1024 * 1024,
 } as const;
 
-export const PROTOCOLS = ['tcp', 'udp'] as const;
+export const PROTOCOLS = ['tcp', 'udp', 'local'] as const;
 
 export interface InterfaceAddress {
   family: Family;
@@ -51,7 +51,7 @@ export interface ManifestService {
   file?: { path: string; bytes: number; sha256: string };
   host: string;
   ip: string;
-  proto: 'tcp' | 'udp';
+  proto: 'tcp' | 'udp' | 'local';
   port: number;
 }
 
@@ -297,13 +297,21 @@ export function parseManifest(input: unknown): ParsedManifest {
         } else if (device !== undefined && ![...device.ipv4, ...device.ipv6].some((a) => a.value === parsedIp)) {
           problems.push({ pointer: `${at}/ip`, message: `服务的 ip ${ip} 不是设备 ${host} 的接口地址`, fix: `从设备 ${host} 的 ipv4/ipv6 列表里选一个地址（不带前缀）` });
         }
-        if (proto !== 'tcp' && proto !== 'udp') {
-          problems.push({ pointer: `${at}/proto`, message: `proto 要写 tcp 或 udp，收到 ${JSON.stringify(String(proto ?? ''))}`, fix: 'proto 写 "tcp" 或 "udp"' });
+        if (proto !== 'tcp' && proto !== 'udp' && proto !== 'local') {
+          problems.push({ pointer: `${at}/proto`, message: `proto 要写 tcp、udp 或 local，收到 ${JSON.stringify(String(proto ?? ''))}`, fix: '网络服务用 tcp 或 udp，设备本机文件用 local' });
+          return;
         }
-        if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+        if (proto === 'local' || rawService.application === 'file') {
+          if (proto !== 'local' || port !== 0 || rawService.application !== 'file' || rawService.auth_ref !== undefined ||
+              !isRecord(rawService.file) || typeof rawService.file.path !== 'string' || !/^\/[^/]/.test(rawService.file.path)) {
+            problems.push({ pointer: at, message: '设备本机文件的声明无效', fix: '应用填 file，协议填 local，端口填 0，使用绝对路径且不设网络认证引用' });
+            return;
+          }
+        } else if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
           problems.push({ pointer: `${at}/port`, message: `端口要写 1 到 65535 的整数，收到 ${JSON.stringify(String(port ?? ''))}`, fix: 'port 写 1-65535 的整数' });
+          return;
         }
-        if (device !== undefined && parsedIp !== null && (proto === 'tcp' || proto === 'udp') && typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535) {
+        if (device !== undefined && parsedIp !== null) {
           const service: ManifestService = { host, ip: formatIp(parseIpv4ish(ip) ? 4 : 6, parsedIp), proto, port };
           const { name, application, auth_ref, file } = rawService;
           if (name !== undefined || application !== undefined || auth_ref !== undefined || file !== undefined) {

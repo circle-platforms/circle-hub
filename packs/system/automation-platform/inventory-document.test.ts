@@ -96,6 +96,32 @@ test('a service declaration follows its registered interface through search and 
   assert.equal(AutomationBedInventorySchema.safeParse(inventory({ services: [{...service, file: {...service.file, path: '../file'}}] })).success, false);
 });
 
+test('local file bindings have no network endpoint and sibling listeners on the same interface survive', async () => {
+  const { AutomationBedInventorySchema } = await import('./types.ts');
+  const { bedFacts } = await import('../../workflow/test-bed/functions/facts.ts');
+  const file = { path: '/sample.txt', bytes: 320, sha256: 'b'.repeat(64) };
+  const local = { name: 'input', application: 'file', proto: 'local' as const, host: 'lb0', ip: '192.0.2.10', port: 0, file };
+  const socket = { name: 'peer', application: 'telnet', proto: 'tcp' as const, host: 'client_0', ip: '192.0.2.80', port: 1024 };
+  const source = inventory({ services: [local, socket, { ...socket, name: 'archive', port: 1025, application: 'scp', auth_ref: 'vault:synthetic', file }] });
+  const made = inventoryDocumentOf(AutomationBedInventorySchema.parse(source));
+  assert.ok(made.ok);
+  const parsed = parseManifest(made.manifest);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.beds[0].services,source.services);
+  assert.deepEqual(bedFacts(parsed.beds[0]).backends.map(b => b.service).sort(), ['client_0:1024/tcp','client_0:1025/tcp']);
+  for (const patch of [{ port: 20 }, { proto: 'tcp' }, { application: 'http' }, { auth_ref: 'vault:test' },
+    { file: undefined }, { file: { ...file, path: 'relative' } }, { file: { ...file, path: '//outside' } }]) {
+    const bad = { ...local, ...patch };
+    assert.ok(!AutomationBedInventorySchema.safeParse({ ...source, services: [bad] }).success);
+    assert.ok(!parseManifest({ ...made.manifest, beds: [{ ...made.manifest.beds[0], services: [bad] }] }).ok);
+  }
+  const { serviceFinding } = await import('./precheck.ts');
+  const reading = { reference: 'src:' + 'a'.repeat(64), available: null, ok: false, clientProtocols: ['http'] };
+  assert.equal(serviceFinding(local, reading).severity, '严重问题');
+  assert.equal(serviceFinding(local, { ...reading, clientProtocols: ['file'] }).unknown_from_checker_error, true);
+  assert.equal(serviceFinding(socket, { ...reading, available: true }).severity, '严重问题');
+});
+
 test('a declared endpoint alone cannot attest to authentication, transfer size or content', async () => {
   const { serviceFinding } = await import('./precheck.ts');
   const file = { path: '/blob', bytes: 8192, sha256: 'a'.repeat(64) };

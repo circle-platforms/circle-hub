@@ -33,7 +33,7 @@ export interface ManifestService {
   file?: {path:string; bytes:number; sha256:string};
   host: string;
   ip: string;
-  proto: 'tcp' | 'udp';
+  proto: 'tcp' | 'udp' | 'local';
   port: number;
 }
 
@@ -247,9 +247,15 @@ export function parseManifest(input: unknown): ParsedManifest {
           if (host === undefined) problems.push(problem(`${sat}/host`, `服务的主机 ${rawService.host} 不是这自动化测试环境的设备`, 'host 写这自动化测试环境 devices 里的设备名'));
           const onHost = host !== undefined && [...host.ipv4, ...host.ipv6].some((iface) => addressKey(iface.address) === addressKey(rawService.ip as string));
           if (host !== undefined && !onHost) problems.push(problem(`${sat}/ip`, `服务的地址 ${rawService.ip} 不是 ${rawService.host} 的接口地址`, 'ip 写该设备的接口地址（不带前缀）'));
-          const proto = rawService.proto === 'udp' ? 'udp' : rawService.proto === 'tcp' ? 'tcp' : null;
-          if (proto === null) problems.push(problem(`${sat}/proto`, `服务的协议 ${String(rawService.proto)} 不是 tcp 或 udp`, 'proto 写 tcp 或 udp'));
-          const port = typeof rawService.port === 'number' && Number.isInteger(rawService.port) && rawService.port >= 1 && rawService.port <= 65535 ? rawService.port : null;
+          const proto = rawService.proto === 'udp' || rawService.proto === 'tcp' || rawService.proto === 'local' ? rawService.proto : null;
+          if (proto === null) problems.push(problem(`${sat}/proto`, `服务的协议 ${String(rawService.proto)} 不是 tcp、udp 或 local`, '网络服务用 tcp 或 udp，设备本机文件用 local'));
+          const local = proto === 'local';
+          if (local !== (rawService.application === 'file') || (local && (rawService.port !== 0 || rawService.auth_ref !== undefined ||
+              !isRecord(rawService.file) || typeof rawService.file.path !== 'string' || !/^\/[^/]/.test(rawService.file.path)))) {
+            problems.push(problem(sat, '设备本机文件的声明无效', '应用填 file，协议填 local，端口填 0，使用绝对路径且不设网络认证引用'));
+            continue;
+          }
+          const port = local ? 0 : typeof rawService.port === 'number' && Number.isInteger(rawService.port) && rawService.port >= 1 && rawService.port <= 65535 ? rawService.port : null;
           if (port === null) problems.push(problem(`${sat}/port`, `服务的端口 ${String(rawService.port)} 不是 1 到 65535 的整数`, 'port 写 1 到 65535 的整数'));
           if (host !== undefined && proto !== null && port !== null) {
             const service: ManifestService = {host:rawService.host, ip:rawService.ip, proto, port};

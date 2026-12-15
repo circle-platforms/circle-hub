@@ -557,9 +557,16 @@ export function createHubAutomationBacking(deps: {
         if (rows.length !== 1) continue;
         const row = rows[0];
         const binding = [service.host,service.ip,service.port,service.application,service.auth_ref ?? null,service.file?.path ?? null];
-        if (row.binding_sha256 !== sha256Hex(JSON.stringify(binding)) || typeof row.available !== 'boolean') continue;
+        if (row.binding_sha256 !== sha256Hex(JSON.stringify(binding)) || row.registered === false) continue;
+        if (service.proto === 'local' && row.source_device === service.host && row.client_supports_protocol === false &&
+            row.ok === false && row.available === null && Array.isArray(row.client_protocols) && row.client_protocols.length > 0 &&
+            row.client_protocols.every(p => typeof p === 'string' && /^[a-z0-9]{1,32}$/.test(p)) && !row.client_protocols.includes(service.application)) {
+          readings.set(service.name, { reference: result.reference, available: null, ok: false, clientProtocols: row.client_protocols });
+          continue;
+        }
+        if (typeof row.available !== 'boolean' || typeof row.ok !== 'boolean') continue;
         const file = row.file as Record<string,unknown> | undefined;
-        readings.set(service.name, {available:row.available,reference:result.reference,
+        readings.set(service.name, {available:row.available,reference:result.reference,ok:row.ok,
           ...(typeof row.authenticated === 'boolean' ? {authenticated:row.authenticated} : {}),
           ...(row.status === 404 && service.file ? {absent:true} : {}),
           ...(file && typeof file.bytes === 'number' && typeof file.sha256 === 'string'

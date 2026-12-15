@@ -1103,6 +1103,10 @@ const base = z.strictObject({
     runtime: pointer.refine(v=>v!=='').describe('Pointer to verified protocol, version, interface and implementation digests.'),
     services: pointer.refine(v=>v!=='').describe('Pointer to current readings of the registered services used by this job.'),
   }).optional(),
+  service_probe: z.strictObject({
+    call,
+    services: pointer.refine(v => v !== '').describe('Registered service readings obtained under the gateway lease, without a job or a runtime attestation.'),
+  }).optional(),
   precheck_context: z.record(z.string(), z.unknown()).default({}),
   resources: z.array(z.string().regex(/^[a-z0-9][a-z0-9:._/-]{0,199}$/)).max(100).default([]),
   max_run_ms: z.number().int().min(1).max(86400000), max_bytes: z.number().int().min(256).max(8388608).default(4194304),
@@ -1146,6 +1150,13 @@ const definition=base.superRefine((d, ctx) => {
   if (u.protocol === 'https:') try { new X509Certificate(d.ca); } catch { ctx.addIssue({ code: 'custom', path: ['ca'], message: 'HTTPS 需要固定 CA 证书' }); }
   if (new Set(d.resources).size !== d.resources.length || new Set(d.allowed_tools).size !== d.allowed_tools.length) ctx.addIssue({ code: 'custom', message: '资源键和允许工具不得重复' });
   const bedCalls = d.bed_state?.items.map(item => item.call) ?? [];
+  if (d.service_probe) {
+    const probe = d.service_probe.call;
+    if (['lease_id', 'lease_token', 'required_services'].some(key => countBindings(probe.arguments, key) !== 1) ||
+        !d.allowed_tools.includes(probe.tool) || probe.tool === d.calls.submit.tool || countPayloadBindings(probe.arguments)) {
+      ctx.addIssue({code:'custom', path:['service_probe', 'call'], message:'服务探测须用已登记的只读工具，各绑定一次租约、租约令牌和服务名列表，不得携带工作内容'});
+    }
+  }
   const helpCalls = d.probes?.help ? [d.probes.help.call] : [];
   for (const c of [...Object.values(d.calls), ...d.precheck_reads, ...(d.probes ? [d.probes.call] : []), ...helpCalls, ...bedCalls]) if (!d.allowed_tools.includes(c.tool)) ctx.addIssue({ code: 'custom', message: '生命周期调用不在允许工具清单内' });
   if (d.refused_tools.some(name=>d.allowed_tools.includes(name))) ctx.addIssue({code:'custom',message:'同一工具不能既被允许又被拒绝'});

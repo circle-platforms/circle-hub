@@ -430,14 +430,17 @@ export async function readSeat(this: DeviceContext, by: Principal, run: string, 
 
 /** One authorized precheck under the same lease as the device probes. Only return the declared resource projection. */
 export async function readTargetServices(this: DeviceContext, by: Principal, target: string, names: string[]) {
-  const entries = (await this.registry.probed()).filter(e => e.definition.target === target && e.definition.execution_precheck);
+  const entries = (await this.registry.probed()).filter(e => e.definition.target === target && (e.definition.service_probe || e.definition.execution_precheck));
   if (entries.length !== 1 || !names.length) return null;
   const [registered] = entries, d = registered.definition;
   return this.queued(registered.id, async () => {
     if ((await this.activeLeaseJobs(d.resources)).length) return null;
     return withLease(this,probeBinding(by,registered),d,async (client,leased) => {
-      const result = await client.call('precheck',{ ...await leased(), required_services: names });
-      const rows = at(result.value,d.execution_precheck!.services);
+      const context = { ...await leased(), required_services: names };
+      const result = d.service_probe
+        ? await client.declaredRead(d.service_probe.call, context, 'service_probe')
+        : await client.call('precheck', context);
+      const rows = at(result.value, d.service_probe?.services ?? d.execution_precheck!.services);
       return Array.isArray(rows) ? { rows: rows as unknown[], reference: result.source } : null;
     });
   });

@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-16 Test candidates. Automation platform 1.2.0 includes registered services in `bed/list` and `bed/match` and omits credential references. An executor may declare a read-only `service_probe` so the Hub can read named services under a lease. Gateway 0.6.0 supports `services_only` in `env_prepare`. Both `test-bed@1.5.0` and `case-compile@3.35.0` recognize a device-local file (`application=file`, `proto=local`, port 0). Update the gateway, Hub and both workflows before registering local files. Older executors can continue using their job precheck.
+
 - 2026-12-16 Test candidate `case-compile@3.34.0`. A runtime profile can bind a managed object registered in the contract to an existing device through `managed_seats`. The compiler expands plan blocks before grouping workbooks by identity, device and resource. The optional `runtime.cell_output_type` in `runtime-contract@2` declares an address family for selected cells. The verifier receives it as `selection.address_family`. Update the verifier and runner before enabling these fields. Older workbooks without an address family keep their exact text semantics.
 
 - 2026-12-15 Test candidates. For bookings made without a version reader, `run-inputs@1` can read current builds through a single authorized reader registered later. The original inventory, holder and leases must still match. These `devices.now` entries include `reference` and `observed_at`, and `changed` stays unknown. Update the Hub before installing `case-compile` 3.33.2 and its client files. Separately, undeployed gateway 0.5.9 recognizes waits for reboot even if the enable-mode transport leaves the command field blank.

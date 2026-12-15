@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-16 测试候选。自动化平台 1.2.0 的 `bed/list` 和 `bed/match` 返回已登记服务，不显示认证引用。执行器可单独登记只读的 `service_probe`，由 Hub 持租约按名称读取当前服务状态。网关 0.6.0 的 `env_prepare` 支持 `services_only`。`test-bed@1.5.0` 与 `case-compile@3.35.0` 共同识别设备本机文件（`application=file`、`proto=local`、端口 0）。先更新网关、Hub 和两份工作流，再登记本机文件。旧执行器仍可沿用原有的作业预检。
+
 - 2026-12-16 测试候选 `case-compile@3.34.0`。运行环境配置可用 `managed_seats` 把合约中登记的受管对象绑定到已有设备。分卷前先展开计划块，按身份、设备和资源分组。`runtime-contract@2` 可用 `runtime.cell_output_type` 声明取格结果的地址族，执行要求的 `selection.address_family` 随之传给核验方。先更新核验方与运行器，再启用这些字段。未声明地址族的旧工作簿仍逐字取值。
 
 - 2026-12-15 测试候选。预订时没有可用的版本读取通道时，`run-inputs@1` 可通过后来接入的唯一授权执行器补读。要求原始清单、持有人和有效租约仍一致。此时 `devices.now` 的读数带 `reference` 和 `observed_at`，`changed` 保持未知。`case-compile` 3.33.2 逐台核对这些读数和安装回执。先更新 Hub，再更新任务包和客户端。网关 0.5.9 另行修正普通管理模式下命令字段为空的重启等待记录识别，未部署。

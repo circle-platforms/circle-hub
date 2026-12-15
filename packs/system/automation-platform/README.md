@@ -1,5 +1,7 @@
 # automation-platform
 
+1.2.0 在环境列表和匹配结果中列出已登记的服务、对应设备、文件和是否需要认证。登记信息不证明服务当前可用。验证程序可按租约只读核对服务。核对项包括协议响应、认证结果和文件长度与摘要。设备本机文件用 `local` 和端口 0，不能拿跳板机上的同名文件证明设备能读到。设备声明的协议列表、服务端的响应和用例的执行结果分别保留。
+
 With a requested `target_build`, `bed/match` and `bed/acquire` check every dispatch target in the registered inventory. A single matching device cannot qualify a mixed bed, even for a held booking or a partial case selection. The optional per-bed `build_checks` in the match answer lists the device, registered build and whether it matches. A missing value has `matched: null` and prevents selection. Auxiliary hosts do not participate. Use the read-only checks to distinguish a registration from an actual device observation.
 
 Generic 5th platform (`system@1` system pack + Streamable HTTP MCP Server) for managing test beds (`06-1`, `09-2`, `09-4`, `11-2`, `11-3`, `11-4`, `13-2`, `14-1`–`14-3`, `09-3` collaboration).

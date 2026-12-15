@@ -124,6 +124,29 @@ describe('the component hosted by a Hub', () => {
     assert.equal(listed.length, 15);
   });
 
+  test('list and match disclose declared file and protocol bindings to their owner without a credential name or a readiness claim', async t => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    const file = { path: '/sample.txt', bytes: 61, sha256: '0'.repeat(64) };
+    const bed = inventory('bed-files');
+    bed.services = [
+      { name: 'bulk', application: 'scp', host: 'client0', ip: '192.0.2.10', proto: 'tcp', port: 2022, auth_ref: 'vault:synthetic-private', file },
+      { name: 'resident', application: 'file', host: 'dut0', ip: '192.0.2.20', proto: 'local', port: 0, file },
+    ];
+    assert.ok(!(await ask(component, hub.owner, 'bed/register', { inventory: bed })).isError);
+    for (const tool of ['bed/list', 'bed/match']) {
+      const answer = await ask(component, hub.owner, tool);
+      assert.ok(!answer.isError);
+      const entries = answer.data.beds as Array<{ services: Record<string,unknown>[] }>;
+      assert.deepEqual(entries[0].services.map(row => [row.name, row.requires_authentication, row.file]), [
+        ['bulk', true, file], ['resident', false, file],
+      ]);
+      assert.ok(!JSON.stringify(answer).includes('synthetic-private'));
+      assert.ok(entries[0].services.every(row => !('available' in row) && !('auth_ref' in row)));
+      assert.ok(!JSON.stringify(await ask(component, hub.outsider, tool)).includes('sample.txt'));
+    }
+  });
+
   test('a member sees the environments that are his or shared with him and no others; an administrator sees all; nobody is shown the jump host or the gateway', async (t) => {
     const hub = await launch(t);
     const component = await hub.start();

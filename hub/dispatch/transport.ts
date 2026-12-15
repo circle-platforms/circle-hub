@@ -74,6 +74,8 @@ export class RpcClient {
       if (!Array.isArray(page.value.tools)) throw new Error('目标工具清单无效');
       for (const tool of page.value.tools) if (object(tool) && typeof tool.name === 'string') {
         if (this.definition.refused_tools.includes(tool.name)) throw new CapabilityPolicyError();
+        if (tool.name === this.definition.service_probe?.call.tool &&
+            (!object(tool.annotations) || tool.annotations.readOnlyHint !== true)) throw new InvocationDefinitionError();
         if(!object(tool.inputSchema))throw new Error('目标工具的参数声明无效；尚未调用工具');
         this.#schemas.set(tool.name,tool.inputSchema);
         seen.add(tool.name);
