@@ -4,5 +4,5 @@ description: Independently check whether an automated case, written by a person 
 ---
 
 # Scenario fidelity (`scenario-fidelity-brief@2`; no model call, read-only input, new output mode `0600`)
-- `node '<skill directory>/tools/fidelity-audit.ts' brief --original '<original case JSON>' --plan '<automated case JSON>' --out '<brief JSON>'`: write a blind brief that includes `literal_lengths` and `mechanical.exemptions`.
-- `node '<skill directory>/tools/fidelity-audit.ts' check --file '<judgment JSON>' --brief '<brief JSON>'`: check the judgment fields, `brief_sha256`, step coverage and structured `rows`.
+- `node '<技能目录>/tools/fidelity-audit.ts' brief --original '<原始用例JSON>' --plan '<自动化用例JSON>' --out '<简报JSON>'`: write a blind brief that includes `literal_lengths` and `mechanical.exemptions`.
+- `node '<技能目录>/tools/fidelity-audit.ts' check --file '<判断JSON>' --brief '<简报JSON>'`: check the judgment fields, `brief_sha256`, step coverage and structured `rows`.
