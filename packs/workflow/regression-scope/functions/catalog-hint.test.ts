@@ -1,5 +1,5 @@
-// 绑定的影响视图必须限定到命令目录（catalog=commands@1，决定 11）：没有带或带了别的目录的视图在投影时拒绝，
-// 不再只给一句提示；带 catalog=commands@1 的视图照常投影。视图的 catalog 字段也照名字@主版本号核验。
+// A bound impact view must be limited to the command catalogue (catalog=commands@1, decision 11). A view with no catalogue, or with another one, is refused at projection,
+// not merely hinted. A view with catalog=commands@1 projects as before. The catalog field is checked as name@major.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { projectItems } from './test-support.ts';

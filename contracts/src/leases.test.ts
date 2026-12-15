@@ -1,5 +1,5 @@
-// C1 的合约测试：动作种类“租约”、三个错误码、context 键 leases、工作流声明 leases、投影结果
-// lease_requests、RunRecord.leases、租约动作 body。全部先写（改前失败）。
+// C1 contract test: action kind "租约", three error codes, context key leases, the workflow's leases declaration, and the projected
+// lease_requests, RunRecord.leases, and lease-action body. Written first; they failed before the change.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
