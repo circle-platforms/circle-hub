@@ -340,7 +340,7 @@ test('a block kind that is not there is an answer: the kinds and members that st
   const listed = lineWith(all, '全部块种类（13 个）');
   for (const row of BLOCKS.kinds) assert.ok(listed.includes(row.enabled ? row.kind : `${row.kind}（未启用）`), row.kind);
   assert.ok(listed.includes('OBSERVE_DIST（未启用）') && !listed.includes('CONFIG（未启用）'));
-  hasLine(all, '# 全部计划成员（10 个）：bucket、steps、expects、replacements、command_identities、block_context、criteria、obligations、recomposition、fidelity。');
+  hasLine(all, '# 全部计划成员（11 个）：bucket、steps、expects、replacements、command_identities、block_context、criteria、obligations、recomposition、fidelity、execution_requirements。');
   hasLine(all, "# 下一步：--block '<块种类或计划成员>' 看它的必填和可选字段。");
   assert.match(lookupBlock(blockSource(), 'blocks'), /^# 本次运行冻结的计划结构里没有块种类或计划成员 blocks。/m, 'the array of blocks is the kinds, not a member');
 });

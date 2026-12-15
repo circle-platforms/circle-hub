@@ -353,7 +353,7 @@ async function authenticateRequest(req: IncomingMessage, deps: AutomationServerD
   return null;
 }
 
-export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: 'automation-platform', version: '1.0.0' }): Server {
+export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: 'automation-platform', version: '1.1.0' }): Server {
   const server = new Server(info, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

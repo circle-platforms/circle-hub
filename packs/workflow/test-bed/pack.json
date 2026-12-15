@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "test-bed",
-  "version": "1.4.6",
+  "version": "1.4.8",
   "kind": "workflow",
   "title": "自动化测试环境",
   "description": "读管理员发布的自动化测试环境清单（命名文档），按需求搜索自动化测试环境（空闲状态、构建一致性、缺什么）、算环境事实（监听候选、盲地址、后端候选、空闲地址数）、预订自动化测试环境（租约键 bed/<自动化测试环境>/<设备>，可带地址分配，没有时长限额，由运行持有到释放）；只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -78,8 +78,8 @@
     },
     {
       "path": "functions/conclude.ts",
-      "sha256": "75f39e5c71acc174b7b6d22673d93b688da815e1f309335384270d6aba90b6fc",
-      "size": 29767
+      "sha256": "331e819d458cbf4186065308f80f611ed8f3fd1492da88fbd3dfadc67adcbbdb",
+      "size": 30478
     },
     {
       "path": "functions/facts.ts",
@@ -88,13 +88,13 @@
     },
     {
       "path": "functions/manifest.ts",
-      "sha256": "c78d94f5ab6724cc38ed3bd4a2a6d567d86d1762220d98652a8178e034dc0e4c",
-      "size": 24185
+      "sha256": "da0084be02dc55be593b0f6e6d1eb36975473a0d703efef6f54b62b8c02855fc",
+      "size": 26181
     },
     {
       "path": "functions/match.ts",
-      "sha256": "a5ce5f10d8c391443f024ea76b149b364fcc0bd90142731f898ae8d058b17b2c",
-      "size": 11545
+      "sha256": "721a74212a9c58556276d22e99ba388df675da6c78939042685d0cfd05d27967",
+      "size": 12076
     },
     {
       "path": "functions/ownership.ts",
@@ -238,8 +238,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "0dab25e45ec26376dd5bcd59e836045e68aeaf28fc3a097efc6fe2ba3e9a61bd",
-      "size": 5623
+      "sha256": "e3b0991b7cdbd9e977663d20d629a3a6f8b71b094b162545f509159ccb0517dc",
+      "size": 5730
     }
   ]
 }

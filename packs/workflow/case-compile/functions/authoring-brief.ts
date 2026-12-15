@@ -1,3 +1,5 @@
+import { sameContext } from './execution-context.ts';
+import { requiredContext, type ManagedSession } from './managed-sessions.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
 import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
@@ -374,7 +376,7 @@ function commandExtrasLines(cmd: Pick<NamedCommandEntry, 'parameter_bounds' | 'v
 }
 
 export const RECORDS_DIRECTORY = 'records';
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null): AuthoringBrief | null {
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = []): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -389,8 +391,15 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     `条目 ${String(item.id ?? '')}；锁定根 ${knowledge.root}。`,
     '',
-    '执行器规则关掉的动作按同一构建已开放的设备命令方法实现并说明对应；expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
+    '设备方法须保持原始用例的调用方式和执行身份。expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
   ];
+  if (Array.isArray(fields.path)) out.push('原始用例路径 ' + JSON.stringify(fields.path));
+  const context = requiredContext(fields.execution_context, recomposition, sessions);
+  if (context === null || (!context && sessions.length)) out.push('原始用例的执行身份尚未核实。');
+  if (context) {
+    const calls = sessions.filter(session => (Array.isArray(context) ? context : [context]).some(part => sameContext(part, session))).map(({ object, method, id }) => ({ object, method, keywords: { context: id } }));
+    out.push(`${fields.execution_context ? '作者声明' : '重组模型提出'}的执行范围：${JSON.stringify(context)}`, `运行环境配置中与该范围匹配的调用：${JSON.stringify(calls)}`);
+  }
   if (policy) out.push(`产品声明的命令规则（run.json 的 command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${policy.inverse_alternatives.map((pair) => pair.join('/')).join('、') || '无'}。`
     + (policy.inverse_alternatives.length ? '核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。' : ''));
   else out.push('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。');

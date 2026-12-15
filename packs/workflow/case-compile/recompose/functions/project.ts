@@ -1,3 +1,4 @@
+import { executionContextsOf } from './execution-context.ts';
 import { readMindmapCases } from './generated/skills/mindmap-format/case-structure/index.ts';
 
 const MAX_SCOPE_CASES = 1024;
@@ -27,10 +28,21 @@ export default function (input: any): RecomposeProjection {
   const context = input.context ?? {};
   const read = readMindmapCases({ model: subject.model, sha256: subject.sha256, depths: input.parameters?.case_depths, rule: 'marked' });
   const report = read.structure;
+  const contextOf = executionContextsOf(subject.model);
+  const nodes = subject.model.nodes;
+  const parents = new Map<number,number>();
+  for (const [index, node] of nodes.entries()) for (const child of node.children ?? []) parents.set(child, index);
+  const casePath = (index: number, length: number) => {
+    const path = [];
+    for (let at: number | undefined = index; at !== undefined && path.length < length; at = parents.get(at)) {
+      path.push({ selector: nodes[at].selector, text: nodes[at].text });
+    }
+    return path.reverse();
+  };
   const dupIds = new Set(read.duplicate_autoids);
   const dupCases = read.cases.filter((c) => !c.excluded.length && c.autoid !== null && dupIds.has(c.autoid));
   const unnumberedCases = read.cases.filter((c) => !c.excluded.length && c.unnumbered);
-  const allSelected = report.cases.filter((c) => !c.excluded.length && c.autoid !== null && !dupIds.has(c.autoid));
+  const allSelected = read.cases.filter((c) => !c.excluded.length && c.autoid !== null && !dupIds.has(c.autoid));
   const excluded = report.cases.filter((c) => c.excluded.length);
 
   const scopeAsked = input.parameters?.scope;
@@ -87,6 +99,9 @@ export default function (input: any): RecomposeProjection {
       fields: {
         case_id: c.autoid ?? c.id,
         title: c.atoms.find((a: any) => a.kind === 'intent')?.text ?? undefined,
+        path: c.path,
+        path_nodes: casePath(c.node, c.path.length),
+        ...contextOf(c.node),
         source_ref: 'src:' + subject.sha256,
         node: c.selector,
         atoms: c.atoms,

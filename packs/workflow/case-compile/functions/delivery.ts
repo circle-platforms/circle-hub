@@ -136,7 +136,9 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '原始用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的上机验证记录');
   if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次上机验证', '请提供同一文档范围内、互不重复的上机验证记录');
   for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `上机验证包含不在这份原始用例清单里的原始用例 ${item}`, '请提供同一文档范围内、互不重复的上机验证记录');
-  const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.verdict === 'pass');
+  const passedWhole = (d: Dispatch) => d.items.length > 0 && d.items.length === d.rows.length &&
+    new Set(d.rows.map(row => row.item)).size === d.items.length &&
+    d.rows.every(row => d.items.includes(row.item) && !row.not_executed && row.verdict === 'pass');
   const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.verdict === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
   let passRuns: Dispatch[] | undefined;
@@ -176,6 +178,27 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   const totals = { cases: cases.length, accepted: 0, failed: 0, unsettled: 0, unrun: 0 } as Assembly['totals'];
   for (const c of cases) totals[c.status]++;
   return { cases, pass, ...(passRuns ? { passRuns } : {}), unsuccessful, totals };
+}
+
+/** Counts are by original id. A plan with no dispatch, a runner pass and a confirmed observation are separate facts. */
+export function deliveryEvidence(assembly: Assembly, compiled: Iterable<string>, workbooks: readonly Dispatch[]) {
+  const originals = new Set(assembly.cases.map(c => c.autoid));
+  const generated = new Set([...compiled].filter(id => originals.has(id)));
+  const matching = new Map<string, Dispatch>();
+  for (const book of workbooks) for (const item of book.items) {
+    if (!originals.has(item) || matching.has(item)) failCall('invalid_parameters', '交付工作簿的原始编号重复或超出范围', '逐份核对上机工作簿');
+    matching.set(item, book);
+  }
+  let executed = 0, runnerPassed = 0, confirmed = 0, delivered = 0;
+  for (const c of assembly.cases) {
+    const last = c.history.at(-1);
+    if (c.history.some(row => row.log || Object.keys(row.sessions ?? {}).length)) executed++;
+    if ((last?.reported_verdict ?? last?.verdict) === 'pass') runnerPassed++;
+    if (last?.verdict === 'pass' && last.accepted_as_fact === true && last.qualifier?.epistemic === 'verified' &&
+        (last.log || Object.keys(last.sessions ?? {}).length)) confirmed++;
+    if (c.status === 'accepted' && matching.has(c.autoid)) delivered++;
+  }
+  return { original: originals.size, compiled: generated.size, executed, runner_passed: runnerPassed, confirmed, delivered };
 }
 
 export function auditPasses(dispatches: readonly Dispatch[], hits: ReadonlyMap<string, RowAudit>): Dispatch[] {
@@ -535,8 +558,7 @@ function head(input: ReportInput): string[] {
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    // Cases verified in several workbooks are delivered in one: the report says how they were verified, and that the one delivered did not run as a whole.
-    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，分 ${passRuns.length} 份 Excel 上机验证，每份全部通过；合在一起的这一份没有整份上机验证。` : `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。`) : '没有上机验证通过的自动化用例 Excel。',
+    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `共 ${passCount} 条原始用例。交付的 ${passRuns.length} 份工作簿逐份与上机文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。`) : '没有上机验证通过的自动化用例 Excel。',
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);

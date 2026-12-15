@@ -62,13 +62,14 @@ export function renderWorkbookXlsx(options: {
   identity: Record<string, string>;
   description: string;
   cases: readonly WorkbookCaseRowsInput[];
+  requirements?: string[][];
   maxRows: number;
   maxCellChars: number;
 }): Uint8Array {
   const rows: Array<Array<string | number>> = [['', '', 0, options.description]];
   for (const item of options.cases) rows.push(...assembleCaseRows(item), []);
   rows.push(closingRow(options.book.closing_row));
-  if (rows.length > options.maxRows) {
+  if (rows.length > options.maxRows || (options.requirements?.length ?? 0) > options.maxRows) {
     throw new WorkbookCellError('/rows', `工作簿 ${rows.length} 行，超过本包上限 ${options.maxRows} 行；把脑图拆成几份分别上传、各开一次运行，或填 autoid 一次编一条`);
   }
   try {
@@ -83,7 +84,7 @@ export function renderWorkbookXlsx(options: {
       if (Buffer.byteLength(m.name, 'utf8') > 65535 || m.bytes.length > 0xffffffff) throw new WorkbookCellError('/profile/workbook/template', '运行器模板的 ZIP 成员名或字节超过 ZIP32 STORE 上限');
       seen.add(m.name);
     }
-    return fillTemplate(template, options.identity, rows, (text, at) => escapeWorkbookCell(text, at, options.maxCellChars));
+    return fillTemplate(template, options.identity, rows, (text, at) => escapeWorkbookCell(text, at, options.maxCellChars), options.requirements);
   } catch (error) {
     if (error instanceof TemplateError) throw new WorkbookCellError('/profile/workbook/template', error.message);
     throw error;

@@ -4,6 +4,7 @@
     "quoteLocator": "引文的位置"
   },
   "notes": {
+    "execution_requirements": "受管步骤的结构化判据。after 为步骤序号，expectation 引用原始期望，criterion 为该方法认证的判据版本。逐项覆盖全部期望时，expects 为空",
     "schema": "写这个值，check-plan.ts 和提交工具就按 plan-ir@1 读这份文件，由程序下沉成 Hub 收的形状",
     "item": "这条用例的条目编号（items/<n>.json 的 id）",
     "handling": "handled：写出计划；skipped：这条用例不编写，另写 reason，计划内容不写",

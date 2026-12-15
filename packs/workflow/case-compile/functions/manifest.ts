@@ -27,6 +27,10 @@ export interface ManifestDevice {
 }
 
 export interface ManifestService {
+  name?: string;
+  application?: string;
+  auth_ref?: string;
+  file?: {path:string; bytes:number; sha256:string};
   host: string;
   ip: string;
   proto: 'tcp' | 'udp';
@@ -247,7 +251,27 @@ export function parseManifest(input: unknown): ParsedManifest {
           if (proto === null) problems.push(problem(`${sat}/proto`, `服务的协议 ${String(rawService.proto)} 不是 tcp 或 udp`, 'proto 写 tcp 或 udp'));
           const port = typeof rawService.port === 'number' && Number.isInteger(rawService.port) && rawService.port >= 1 && rawService.port <= 65535 ? rawService.port : null;
           if (port === null) problems.push(problem(`${sat}/port`, `服务的端口 ${String(rawService.port)} 不是 1 到 65535 的整数`, 'port 写 1 到 65535 的整数'));
-          if (host !== undefined && proto !== null && port !== null) services.push({ host: rawService.host, ip: rawService.ip, proto, port });
+          if (host !== undefined && proto !== null && port !== null) {
+            const service: ManifestService = {host:rawService.host, ip:rawService.ip, proto, port};
+            const {name,application,auth_ref,file} = rawService;
+            if ([name,application,auth_ref,file].some(v => v !== undefined)) {
+              const valid = (v: unknown): v is string => typeof v === 'string' && /^[a-z][a-z0-9_.-]{0,63}$/.test(v);
+              if (!valid(name) || !valid(application) || services.some(s => s.name === name) ||
+                  (auth_ref !== undefined && (typeof auth_ref !== 'string' || !/^vault:[a-zA-Z0-9_.-]{1,100}$/.test(auth_ref))) ||
+                  (file !== undefined && (!isRecord(file) || typeof file.path !== 'string' || !file.path || file.path.length > 512 ||
+                    /[?#@:\\\x00-\x1f]/.test(file.path) || file.path.split('/').includes('..') ||
+                    !Number.isSafeInteger(file.bytes) || Number(file.bytes) < 0 ||
+                    typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)))) {
+                problems.push(problem(sat,'服务、文件或认证引用无效','核对环境清单中的服务声明'));
+                continue;
+              }
+              service.name = name;
+              service.application = application;
+              if (auth_ref !== undefined) service.auth_ref = auth_ref;
+              if (file !== undefined) service.file = {path:file.path as string, bytes:file.bytes as number, sha256:file.sha256 as string};
+            }
+            services.push(service);
+          }
         }
       }
     }

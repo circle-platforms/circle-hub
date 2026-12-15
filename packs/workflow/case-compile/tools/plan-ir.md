@@ -39,6 +39,10 @@ steps: 列表 — 线性写法的步骤，与 expects 配套；有 blocks 时不
   description: string（非空）
   author_step_refs: 列表（至少 1 项，至多 32 项），每项 string（非空）
   precondition_locator: 引文的位置（写法见文末） — 这一步是补齐的前提步骤时，它的来源的位置（下沉后是 precondition_source，说明见计划字段一览）
+execution_requirements: 列表（至少 1 项） — 受管步骤的结构化判据。after 为步骤序号，expectation 引用原始期望，criterion 为该方法认证的判据版本。逐项覆盖全部期望时，expects 为空，每项：
+  after*: integer（1..）
+  expectation*: string（非空）
+  criterion*: string（非空）
 expects: 列表 — 线性写法的期望，与 steps 配套；有 blocks 时不读它，每项：
   id: string（非空）
   op: "not_found"

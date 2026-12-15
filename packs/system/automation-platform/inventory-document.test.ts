@@ -70,3 +70,44 @@ test('the names are the workflow\'s: letters, digits and hyphens for an environm
   for (const good of ['afamx0', 'client_0', '0abc', 'a-b']) assert.ok(DEVICE_NAME.test(good), good);
   for (const bad of ['', 'DUT0', '_a', 'a.b', 'a/b', 'a'.repeat(65)]) assert.ok(!DEVICE_NAME.test(bad), bad);
 });
+
+test('a service declaration follows its registered interface through search and acquisition', async () => {
+  const { acquirePlan, readParameters } = await import('../../workflow/test-bed/functions/conclude.ts');
+  const { AutomationBedInventorySchema } = await import('./types.ts');
+  const service = { name: 'files', host: 'client_0', ip: '192.0.2.80', proto: 'tcp' as const, port: 8443,
+    application: 'https', auth_ref: 'vault:client', file: { path: '/blob', bytes: 8_000_000_000, sha256: 'a'.repeat(64) } };
+  const checked = AutomationBedInventorySchema.parse(inventory({ services: [service] }));
+  const made = inventoryDocumentOf(checked);
+  assert.ok(made.ok);
+  const parsed = parseManifest(made.manifest);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.beds[0].services, [service]);
+  const wanted = readParameters({ action: 'acquire', need: { services: ['files'] } });
+  assert.ok('need' in wanted);
+  const take = (services: string[]) => acquirePlan(parsed.beds, { devices: [], services }, null, null, {},
+    '2026-02-01T00:00:00Z', { installed: {}, builds: {} });
+  const acquired = take(wanted.need.services!);
+  assert.ok(acquired.ok);
+  assert.deepEqual(acquired.plan.devices, ['client_0']);
+  assert.equal(take(['missing']).ok, false);
+  assert.equal(inventoryDocumentOf(inventory({ services: [{...service, ip: '192.0.2.11'}] })).ok, false);
+  assert.equal(inventoryDocumentOf(inventory({ services: [service, service] })).ok, false);
+  assert.equal(AutomationBedInventorySchema.safeParse(inventory({ services: [{...service, auth_ref:'embedded'}] })).success, false);
+  assert.equal(AutomationBedInventorySchema.safeParse(inventory({ services: [{...service, file: {...service.file, path: '../file'}}] })).success, false);
+});
+
+test('a declared endpoint alone cannot attest to authentication, transfer size or content', async () => {
+  const { serviceFinding } = await import('./precheck.ts');
+  const file = { path: '/blob', bytes: 8192, sha256: 'a'.repeat(64) };
+  const service = { name: 'files', application: 'sftp', host: 'client_0', ip: '192.0.2.80', port: 22, proto: 'tcp' as const, auth_ref: 'vault:client', file };
+  const reading = { reference: 'src:' + 'b'.repeat(64), available: true, authenticated: true, file };
+  assert.equal(serviceFinding(service).unknown_from_checker_error, true);
+  assert.equal(serviceFinding(service, { ...reading, file: undefined }).unknown_from_checker_error, true);
+  assert.equal(serviceFinding(service, { ...reading, reference: '' }).unknown_from_checker_error, true);
+  for (const change of [{ available: false }, { authenticated: false }, { file: { ...file, bytes: 8191 } }, { file: { ...file, sha256: 'c'.repeat(64) } }]) {
+    const actual = serviceFinding(service, { ...reading, ...change });
+    assert.equal(actual.severity, '严重问题');
+    assert.ok(!actual.unknown_from_checker_error);
+  }
+  assert.equal(serviceFinding(service, reading).severity, '正常');
+});

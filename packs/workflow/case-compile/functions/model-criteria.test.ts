@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {fixture,plan,call,assertion,EXPECTED_REF,BLOCK_ROOT} from '../testing/blocks.ts';
 import {checkExpectedSources} from './checks.ts';
+import { reviewRecipes } from './generate-workbook.ts';
 import {readSlots} from './slots.ts';
 import {labelOf} from './generated/vocabulary.ts';
 import type {PlanSlots} from './slots.ts';
@@ -133,4 +134,40 @@ test('a model-written checkpoint states its reason: a blank rationale is refused
   assert.equal(readSlots(flatPlan(LITERAL,{rationale:blank})).ok,false,JSON.stringify(blank));
   const out=check(block);assert.ok(out.every(row=>row.verdict!=='pass'),JSON.stringify(blank));
  }
+});
+
+test('absence alone cannot prove an undeclared outcome, even with a matching model criterion', () => {
+ const data=blockPlan();
+ const assertion=data.blocks[0].assertions[0];
+ assertion.op='not_found';
+ data.criteria![0].operator='not_found';
+ assert.ok(verdicts(data).includes('inconc'));
+ data.criteria![0].literal='OTHER';
+ assert.ok(verdicts(data).includes('fail'));
+ delete assertion.criterion;
+ delete data.criteria;
+ assert.ok(verdicts(data).includes('inconc'));
+});
+
+test('a positive observation and a typed exclusion must refer to the same original expectation and output', () => {
+ const data=blockPlan(),block=data.blocks[0];
+ const absent={...block.assertions[0],id:'a_absent',op:'not_found',literal:'OTHER',criterion:'c_absent'};
+ block.assertions.push(absent);
+ data.obligations![0].assertions.push(absent.id);
+ data.criteria!.push(criterion({id:'c_absent',operator:'not_found',literal:'OTHER'}));
+ assert.deepEqual(verdicts(data),['pass']);
+ data.criteria![1].scope_root='e'.repeat(64);
+ assert.ok(verdicts(data).includes('fail'));
+});
+
+test('device review does not exempt the failure text of a negative assertion', () => {
+ const data = blockPlan();
+ data.blocks[0].assertions[0].op = 'not_found';
+ data.criteria![0].operator = 'not_found';
+ const parsed = readSlots(data);
+ assert.ok(parsed.ok);
+ const fields = { ...f.fields, command_catalog: f.catalog, expected_nodes: nodes() };
+ const review = reviewRecipes([{ slots: parsed.slots, fields, contract: f.contract, profile: f.profile, plan_run: 'synthetic', build: 'synthetic' }]);
+ assert.deepEqual([...review.unverified], [fields.autoid]);
+ assert.deepEqual(review.assertions.get(fields.autoid), []);
 });

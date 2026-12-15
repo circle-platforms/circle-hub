@@ -111,7 +111,7 @@ export function createHubTokenCallerResolver(
 export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
+  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'readTargetServices' | 'withBookingReadings'>>;
   /**
    * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
    * component the Hub hosts is always handed it; an instance of its own, with no Hub to run anything, is not, and takes what it takes by lease rows.
@@ -542,6 +542,30 @@ export function createHubAutomationBacking(deps: {
       });
       if (started.call_result !== 'ok' || started.run === undefined) return refusedByRun(bed.inventory.bed_id, started.errors, '预订');
       return { ok: true, bookingId: started.run.run };
+    },
+
+    async readServices({ bed, caller }) {
+      const readings = new Map<string,import('./precheck.ts').ServiceReading>();
+      const services = bed.inventory.services ?? [];
+      const principal = await principalOf(caller.user_id);
+      if (!principal || !services.length || bed.known !== undefined) return readings;
+      const result = await deps.dispatch?.readTargetServices?.(principal,bed.inventory.bed_id,services.map(s => s.name));
+      if (!result) return readings;
+      for (const service of services) {
+        const rows = result.rows.filter((value): value is Record<string,unknown> => value !== null && typeof value === 'object' &&
+          'name' in value && value.name === service.name);
+        if (rows.length !== 1) continue;
+        const row = rows[0];
+        const binding = [service.host,service.ip,service.port,service.application,service.auth_ref ?? null,service.file?.path ?? null];
+        if (row.binding_sha256 !== sha256Hex(JSON.stringify(binding)) || typeof row.available !== 'boolean') continue;
+        const file = row.file as Record<string,unknown> | undefined;
+        readings.set(service.name, {available:row.available,reference:result.reference,
+          ...(typeof row.authenticated === 'boolean' ? {authenticated:row.authenticated} : {}),
+          ...(row.status === 404 && service.file ? {absent:true} : {}),
+          ...(file && typeof file.bytes === 'number' && typeof file.sha256 === 'string'
+            ? {file:{bytes:file.bytes,sha256:file.sha256}} : {})});
+      }
+      return readings;
     },
 
     async readDevices({ bed, caller }) {

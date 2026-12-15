@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { coreModel, digest, workbookCheckInput } from '../testing/workbook-model.ts';
+import { AUTOID, bedsOf, contractOf, goodData, MANIFEST_DOC, MINDMAP_MODEL } from './test-support.ts';
+import { parseProfile } from './profile.ts';
+import { executionContextGaps, executionContextProof, managedSession, requiredContext, verifiedContext } from './managed-sessions.ts';
+import { checkCommandsKnown, checkContractShape } from './checks.ts';
+import { generateWorkbook, generateWorkbookSet, executionVolumes } from './generate.ts';
+import { projectItems } from './project.ts';
+import { planSubject } from './subject.ts';
+import check, { readWorkbook } from './workbook.ts';
+
+import { required, session, other, documents, fixture } from '../testing/managed.ts';
+
+test('the seat exposes only registered contexts from its enabled method and declared enum', () => {
+  const { contractDoc, profileDoc } = documents();
+  const parse = (execution_contexts: unknown) => parseProfile({ ...profileDoc, execution_contexts }, contractOf(contractDoc), bedsOf());
+  const result = parse(profileDoc.execution_contexts);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(managedSession(result.profile, session.object, session.method, session.id), session);
+  assert.equal(managedSession(result.profile, session.object, 'configure', session.id), undefined);
+  assert.equal(managedSession(result.profile, 'widget-host', session.method, session.id), undefined);
+  for (const invalid of [null, [session, session], [{ ...session, id: 'other' }], [{ ...session, method: 'configure' }],
+    [{ ...session, extra: 'unlisted' }], [session, { ...session, id: other.id }], [session, { ...other, id: session.id }]]) {
+    assert.equal(parse(invalid).ok, false);
+  }
+  const preparation = [{ object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } }];
+  assert.equal(parseProfile({ ...profileDoc, preparation }, contractOf(contractDoc), bedsOf()).ok, false);
+});
+
+test('a managed selector with an alias cannot bypass the profile by omitting the authorization list', () => {
+  const { contractDoc, profileDoc } = documents('unbound');
+  assert.equal(parseProfile({ ...profileDoc, execution_contexts: undefined }, contractOf(contractDoc), bedsOf()).ok, false);
+});
+
+test('a declared ancestor context is frozen for the case and is not selected from a plan', () => {
+  const { contractDoc, profileDoc } = documents();
+  const model = structuredClone(MINDMAP_MODEL);
+  Object.assign(model.nodes[1].data, { execution_context: required });
+  const run = projectItems({ inputs: [
+    { slot: 'subject', parser: 'kityminder@1', sha256: 'a'.repeat(64), model },
+    { slot: 'profile', model: profileDoc }, { slot: 'inventory', model: MANIFEST_DOC }, { slot: 'contract', model: contractDoc },
+  ], parameters: { autoid: AUTOID }, context: { leases: { entries: [] } } }) as { items: unknown[]; groups: typeof profileDoc[] };
+  assert.deepEqual(run.groups[0].execution_contexts, profileDoc.execution_contexts);
+  assert.deepEqual(planSubject({ item: run.items[0], context: run, execution_context: other }).execution_context, required);
+});
+
+test('an interpretation needs citation fields and cannot overwrite an authored context', () => {
+  const claim = { record: { execution_context: { ...required, depth: 1, quote: 'area-a / observer' } } };
+  assert.deepEqual(requiredContext(undefined, claim), required);
+  assert.equal(requiredContext(required, claim), null);
+  assert.equal(requiredContext(null, claim), null);
+  assert.equal(requiredContext(undefined, { record: { execution_context: required } }), null);
+  assert.deepEqual(verifiedContext(undefined, required), { execution_context: required });
+  assert.deepEqual(verifiedContext(required, undefined), { execution_context: null });
+  assert.deepEqual(verifiedContext(required, { ...required, identity: 'other' }), { execution_context: null });
+});
+
+test('a managed command cannot fall back to the global method, another context or an unbound cleanup', () => {
+  const { recipe, input } = fixture();
+  const accepted = checkCommandsKnown(input);
+  assert.deepEqual(accepted.map(row => row.verdict), ['pass']);
+  assert.deepEqual(accepted[0].data?.execution_context, required);
+  for (const change of ['global', 'different', 'missing', 'cleanup']) {
+    const slots = structuredClone(recipe.slots);
+    if (change === 'global') slots.steps[0] = goodData().steps[0];
+    if (change === 'different') slots.steps[0].keywords.context = other.id;
+    if (change === 'missing') delete slots.steps[0].keywords.context;
+    if (change === 'cleanup') slots.steps.push({ ...goodData().steps[0], cleanup: true });
+    const attempt = { ...input, subject: { ...input.subject, data: slots } };
+    assert.ok(checkContractShape(attempt).some(row => row.verdict === 'fail'), change);
+    assert.throws(() => generateWorkbook({ ...recipe, slots }));
+  }
+  for (const absent of [null, undefined, { ...required, identity: 'unknown' }]) {
+    const attempt = { ...input, subject: { ...input.subject, execution_context: absent } };
+    assert.deepEqual(checkCommandsKnown(attempt).map(row => row.verdict), ['inconc']);
+  }
+});
+
+test('a managed method still refuses parameters declared as credentials', () => {
+  const { input } = fixture();
+  const catalog = input.subject.command_catalog as { policy: Record<string, unknown> };
+  catalog.policy = { ...catalog.policy, credentials: [{ command_prefix: '/commands/widget/health/interval', parameter: 0, source: 'synthetic parameter' }] };
+  assert.ok(checkCommandsKnown(input).some(row => row.verdict === 'fail'));
+});
+
+test('an unrelated keyword on the global method is not disclosed as a managed context identifier', () => {
+  const { input, recipe } = fixture();
+  recipe.slots.steps[0] = { ...goodData().steps[0], keywords: { context: 'unrelated-value' } };
+  const result = checkCommandsKnown(input);
+  assert.ok(result.some(row => row.verdict === 'fail'));
+  assert.ok(!JSON.stringify(result).includes('unrelated-value'));
+});
+
+test('the workbook check binds actual decoded row, case, context and command, with no inferred register content', () => {
+  const { recipe, input } = fixture();
+  const bytes = generateWorkbook(recipe), base = workbookCheckInput(bytes);
+  const proof = { row: 8, object: session.object, method: session.method, context: session.id, ...required, command_sha256: digest(Buffer.from(recipe.slots.steps[0].args[0])) };
+  const checked = check({ subject: { ...base.subject, ...input.subject, fields: recipe.fields }, objects: input.objects });
+  assert.deepEqual(checked.map(r => r.verdict), ['pass'], JSON.stringify(checked));
+  const contexts = checked[0].data?.execution_contexts as Record<string, unknown>;
+  assert.deepEqual(contexts[AUTOID], [proof]);
+  const otherCase = { ...recipe, fields: { ...recipe.fields, autoid: '990000000000000032' } };
+  const model = coreModel(generateWorkbookSet([recipe, otherCase]));
+  const read = readWorkbook(model, [recipe, otherCase]);
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.deepEqual(read.execution_contexts?.[otherCase.fields.autoid], [{ ...proof, row: 13 }]);
+  const row = read.executions[0], template = 'widget health interval {0}';
+  assert.deepEqual(executionContextProof(recipe.profile, recipe.contract, { ...row, i: 'saved', args: [template] }),
+    { ...proof, input_register: 'saved', command_sha256: digest(Buffer.from(template)) });
+  const g = model.sheets[0].rows.flatMap(r => r.cells).find(c => c.reference === 'G8')!;
+  g.text = g.text.replace(session.id, other.id);
+  assert.equal(readWorkbook(model, [recipe, otherCase]).ok, false);
+});
+
+test('both parts of one original action are required and must be bound to separate sessions', () => {
+  const { recipe } = fixture();
+  const parts = [{ ...required, atom_id: 'a1' }, { identity: other.identity, segment: other.segment, atom_id: 'a1' }];
+  const one = { ...recipe.slots.steps[0], author_step_refs: ['a1'] };
+  const two = { ...one, keywords: { context: other.id } };
+  assert.deepEqual(executionContextGaps(recipe.profile, [one, two], parts), []);
+  for (const steps of [[one], [one, { ...two, cleanup: true }], [one, { ...two, author_step_refs: ['a2'] }], [one, goodData().steps[0]]])
+    assert.ok(executionContextGaps(recipe.profile, steps, parts).length > 0);
+  const second = { ...recipe, fields: { ...recipe.fields, autoid: 'case-two', execution_context: parts } };
+  assert.deepEqual(executionVolumes([recipe, second]).map(book => book.length), [1, 1]);
+  assert.throws(() => generateWorkbookSet([recipe, second]));
+});
+
+test('an environment with managed identities cannot take an uncited global fallback', () => {
+  const { recipe } = fixture();
+  assert.deepEqual(executionContextGaps(recipe.profile, goodData().steps, undefined).map(gap => gap.verdict), ['inconc']);
+});
+
+test('global scope is explicit and a verified multipart scope cannot be swapped or truncated',()=>{
+  const {contractDoc,profileDoc} = documents();
+  const global = {...session,segment:null,channel:'console'};
+  const parsed = parseProfile({...profileDoc,execution_contexts:[global,other]},contractOf(contractDoc),bedsOf());
+  assert.ok(parsed.ok);
+  const first = {atom_id:'a1',segment:null,identity:global.identity};
+  const second = {atom_id:'a2',segment:other.segment,identity:other.identity};
+  assert.deepEqual(verifiedContext([first,second],[first,second]),{execution_context:[first,second]});
+  assert.deepEqual(verifiedContext([first,second],[second,first]),{execution_context:null});
+  assert.deepEqual(verifiedContext([first,second],first),{execution_context:null});
+  const one = {...fixture().recipe.slots.steps[0],author_step_refs:['a1']};
+  const two = {...one,keywords:{context:other.id},author_step_refs:['a2']};
+  assert.deepEqual(executionContextGaps(parsed.profile,[one,two],[first,second]),[]);
+  assert.ok(executionContextGaps(parsed.profile,[one,two,{...two,author_step_refs:['a1']}],[first,second]).length);
+});
+
+test('declared global and partitioned identities are assigned separate stable batches before exclusions',()=>{
+  const {contractDoc, profileDoc} = documents(), model = structuredClone(MINDMAP_MODEL);
+  const nodes = model.nodes.filter((n: any) => n.data.autoid);
+  const scopes = [{...required,segment:null},required];
+  nodes.forEach((node:any,i:number)=>{node.data.execution_context = scopes[i];});
+  const project = (batch:number,exclude?:string[]) => projectItems({inputs:[
+    {slot:'subject',parser:'kityminder@1',sha256:'a'.repeat(64),model},
+    {slot:'profile',model:profileDoc},{slot:'inventory',model:MANIFEST_DOC},{slot:'contract',model:contractDoc},
+  ],parameters:{batch,...(exclude?{exclude}:{})},context:{leases:{entries:[]}}}) as {
+    items:{fields:{autoid:string;execution_context:unknown}}[];
+    groups:{batches:{batch:number;total:number;count:number}[]}[];
+  };
+  const first=project(1), second=project(2);
+  assert.equal(first.items.length,1);
+  assert.equal(second.items.length,1);
+  assert.deepEqual(first.items[0].fields.execution_context,scopes[0]);
+  assert.deepEqual(second.items[0].fields.execution_context,scopes[1]);
+  const remaining = project(2,[first.items[0].fields.autoid]);
+  assert.deepEqual(remaining.groups[0].batches.map(b=>[b.batch,b.total,b.count]),[[2,2,1]]);
+  assert.equal(remaining.items[0].fields.autoid,second.items[0].fields.autoid);
+});
+
+test('an approved scope with no actor may bind only the sole authorized identity in that scope',()=>{
+  const claim = {record:{execution_context:{segment:session.segment,quote:session.segment,depth:0}}};
+  const global = {...session,segment:null};
+  assert.equal(requiredContext(undefined,claim,[global]),null);
+  assert.deepEqual(requiredContext(undefined,claim,[global,session,other]),required);
+  assert.equal(requiredContext(undefined,claim,[session,{...session,identity:'another'}]),null);
+  assert.equal(requiredContext(null,claim,[session]),null);
+});

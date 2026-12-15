@@ -2,12 +2,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, lowerPlanIr, specializePlanIrSchema,
-  type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringPolicy, type LoweringProfile,
+  type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringProfile,
   type PlanLoweringContext, type PlanLoweringProblem, type PlanReviewFlag,
 } from './generated/skills/command-tools/plan-lowering/index.ts';
-import { readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
-import { commandDefinitions } from './command-obligations.ts';
+import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand } from './cell-commands.ts';
+import { identityKey } from './typed-contract.ts';
+import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
+import { commandDefinitions, proposedInverses, type Operation } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -16,9 +19,9 @@ import { fetchLate } from './refresh-late.ts';
 import { expandValue } from './length-literals.ts';
 import { readLateFile, recompositionOf, recompositionRecordOf, type RunLate } from './late.ts';
 import { parseManifest } from './manifest.ts';
-import { parseProfile } from './profile.ts';
+import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
-import { parseRuntimeContract } from './runtime-contract.ts';
+import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { CallFailure, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
@@ -62,16 +65,52 @@ function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Rec
 
 /** Whether a device line writes configuration, when the product declares its configuration access levels: the line is parsed against the
  * locked catalog and its signature's declared level decides. A line the catalog cannot place counts as writing. */
-export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): ((line: string) => boolean) | undefined {
+export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): PlanLoweringContext['configures'] {
   if (!policy?.configuration_access || !catalog) return undefined;
-  return (line) => {
+  return (line, register) => {
     const selected = selectedCatalog(catalog, { base: '/commands', lines: [line] });
     if (!('entries' in selected)) return true;
     const definitions = commandDefinitions({ root: catalog.root, entries: selected.entries });
-    const identity = commandIdentity(compileGrammar(definitions), line);
+    const identity = register ? commandTemplate(definitions, line, register) : commandIdentity(compileGrammar(definitions), line);
     if (!identity) return true;
     const signatures = definitions.filter((definition) => definition.path === identity.path).flatMap((definition) => definition.signatures);
     return writesConfiguration(policy, identity.path, signatureAccess(signatures, String(identity.signature)));
+  };
+}
+
+/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. */
+export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile): NonNullable<PlanLoweringContext['requiredInverses']> {
+  return entries => {
+    const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
+    if (!policy || !catalog) return unresolved();
+    const lines = [...new Set(entries.map(e => e.line))];
+    const selected = selectedCatalog(catalog, { base: '/commands', lines: [...lines, ...inverseLines(policy, lines)] });
+    if (!('entries' in selected)) return unresolved();
+    const groups = new Map<string, Operation[]>();
+    for (const e of entries) {
+      const key = JSON.stringify([e.object, e.session?.segment, e.session?.identity]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
+    }
+    const proposed = new Map<string, ResolvedCommand | null>();
+    const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
+    for (const ops of groups.values()) {
+      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup)) proposed.set(ptr, inverse);
+    }
+    const required = new Map<string, string | null>();
+    for (const { object, method, ptr } of entries) {
+      const candidate = proposed.get(ptr);
+      if (candidate === undefined) continue;
+      const target = runtimeMethod(contract, object, method);
+      const first = target?.parameters.find(p => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
+      const permitted = candidate && first && !first.redacted && allowedCall(profile, object, method)?.parameters[first.name] === 'device_cli'
+        && target?.authority?.parameters[first.name]?.role === 'device_cli'
+        && !accessRefusal(contract, profile, raw, candidate, object, method)
+        && target.authority.effects.some(effect => effect.budget > 0 && effect.roles.includes('device_cli') && scopeAllows(contract, effect, candidate.path)
+          && (!effect.commands || (!isCommandTemplate(candidate) && effect.commands.some(c => identityKey(c) === identityKey(candidate)))));
+      required.set(ptr, permitted && candidate ? resolvedLine(candidate) : null);
+    }
+    return required;
   };
 }
 
@@ -88,7 +127,7 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
   }));
   const expectedSlots = isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots.filter(isRecord).map((s) => String(s.slot_id ?? '')).filter(Boolean) : undefined;
   const caseId = isRecord(rec) && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' ? rec.test_case_identifier.id : '';
-  const configures = configuringLine(readCommandPolicy(run.command_policy), catalog);
+  const policy = readCommandPolicy(run.command_policy);
   return {
     problems: [],
     ctx: {
@@ -98,8 +137,8 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
       now: typeof leases.now === 'string' ? leases.now : undefined,
       knowledgeTexts: collectKnowledgeTexts(run, catalog), atoms,
       ...(recomp && typeof recomp.receipt === 'string' ? { recomposition: { receipt: recomp.receipt, ...(recomp.late === true && typeof recomp.record_sha256 === 'string' ? { record_sha256: recomp.record_sha256 } : {}), case_id: caseId, expected_slots: expectedSlots } } : {}),
-      policy: readCommandPolicy(run.command_policy) as LoweringPolicy | null, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
-      ...(configures ? { configures } : {}),
+      policy, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
+      requiredInverses: requiredInverses(policy, catalog?.root === run.root ? catalog : undefined, g.contract, g.profile),
     },
   };
 }

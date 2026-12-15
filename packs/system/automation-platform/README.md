@@ -78,3 +78,11 @@ The owner's rule of 2026-12-04, after a member's compile of four hours was refus
 node packs/system/automation-platform/api.ts check
 node --test packs/system/automation-platform/*.test.ts
 ```
+
+## Service registration and availability
+
+A member can register named services on the interfaces of the environment. Each service has a unique name, an application protocol, a host device, an interface IP, a transport and a port. The optional `auth_ref` identifies an executor-local credential. A file has a path, a byte count and the SHA-256 of the whole file. The component passes the declaration to the booking inventory. The runtime profile contains no credential values.
+
+`bed/match` and individual case requirements match a service name, application and optional file digest. `test-bed` includes the host in the booking when `need.services` names the service. A match describes the registration. The pre-dispatch check needs an executor reading for that service, including authentication and the whole file where applicable. The hosted component has no live reader yet. Its finding stays unknown and blocks readiness. A member's JSON cannot supply a reading function.
+
+命名服务登记区分传输协议、应用协议和执行器本地认证引用。文件登记含路径、长度和 SHA-256。匹配和预订只核对声明，派发还需要执行器提供本次读取的证据。缺少服务读数、认证结果或文件校验时不能据此认定环境就绪。测试环境的占用、租约、授权条件不变。

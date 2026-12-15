@@ -12,6 +12,7 @@ export interface NeedDevice {
 }
 
 export interface Need {
+  services?: string[];
   devices: NeedDevice[];
   build?: string;
   hours?: number;
@@ -95,6 +96,12 @@ export function matchNeed(
         spare += have - count;
       }
     }
+    const hosts = new Set<string>();
+    for (const name of need.services ?? []) {
+      const service = bed.services.find(s => s.name === name);
+      if (!service) missing.push('环境未登记服务 ' + name);
+      else hosts.add(service.host);
+    }
     const devicesOk = missing.length === 0;
     // The pick of needed devices (free first) decides the build verdict and the earliest-free time.
     const picks: string[] = [];
@@ -106,7 +113,11 @@ export function matchNeed(
         leaseEnds.push(...pick.leasedUntil);
       }
     }
-    if(need.devices.length===0)for(const device of bed.devices){const row=leases[bedDeviceKey(bed.name,device.name)];if(row&&(row.until===null||Date.parse(row.until)>Date.parse(now)))leaseEnds.push(row.until);}
+    for (const host of hosts) if (!picks.includes(host)) {
+      const lease = leases[bedDeviceKey(bed.name, host)];
+      if (lease && (lease.until === null || Date.parse(lease.until) > Date.parse(now))) leaseEnds.push(lease.until);
+    }
+    if(need.devices.length===0&&!hosts.size)for(const device of bed.devices){const row=leases[bedDeviceKey(bed.name,device.name)];if(row&&(row.until===null||Date.parse(row.until)>Date.parse(now)))leaseEnds.push(row.until);}
     const occupied=leaseEnds.length>0;
     const earliestFree=leaseEnds.length===0||leaseEnds.includes(null)?null:(leaseEnds as string[]).reduce((a,b)=>a>b?a:b);
     // Build: over the picked devices of the load-balancer type (the device under test), or every picked device

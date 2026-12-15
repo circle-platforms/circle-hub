@@ -233,3 +233,7 @@ fidelity: 对象：
     request_sha256: 同 plan.data.fidelity.steps[].model_judgment.request_sha256
     prompt_version: string（非空，至多 128 字符）
     review_required_steps: 列表（至多 256 项），每项 string（非空，至多 64 字符）
+execution_requirements: 列表（至少 1 项），每项：
+  after*: integer（1..）
+  expectation*: string（非空）
+  criterion*: string（非空）

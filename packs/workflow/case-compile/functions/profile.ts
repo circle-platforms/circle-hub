@@ -1,3 +1,4 @@
+import { PROTOCOL, validCertification, type Certification } from './runner-version.ts';
 // The deployment profile selects a subset of the published contract; it cannot invent type, role or effect authority.
 import DISPATCH from '../tables/dispatch-roles.json' with {type:'json'};
 import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' };
@@ -5,6 +6,7 @@ import { isRecord } from './text.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry, type Problem } from './runtime-contract.ts';
 import { readAuthority } from './typed-contract.ts';
 import type { ManifestBed } from './manifest.ts';
+import { readManagedSessions, type ManagedSession } from './managed-sessions.ts';
 import { readTemplate, TemplateError } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 export interface AllowedCall { reviewed?:boolean; object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }
 export interface RuntimeProfile {
@@ -12,6 +14,7 @@ export interface RuntimeProfile {
   synthetic: boolean;
   max_wait_seconds: number | null;
   runtimeVersion: string;
+  certification?: Certification;
   digest: string;
   bed: string;
   device_count: number;
@@ -20,6 +23,7 @@ export interface RuntimeProfile {
   seats: Array<{ object: string; device: string; ordinal: number }>;
   hosts: Array<{ object: string; method: string; device: string; ordinal?:number }>;
   allowed: AllowedCall[];
+  execution_contexts?: ManagedSession[];
   denied?: { device: string[]; host: string[] };
   /** Calls the deployment declares to run once before the first case of every workbook (cleaning the devices): each an allowed
    *  device call on a seat, with the arguments as they are to be written. Absent means none. */
@@ -79,7 +83,10 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   }
   const runtime = isRecord(value.runtime) ? value.runtime : {};
   if (runtime.minimum_version !== contract.runtimeVersion) issue('/runtime/minimum_version', '运行时版本与合约不符');
-  for (const key of Object.keys(runtime)) if (key !== 'minimum_version') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version');
+  const certified = validCertification(runtime.certification, contract);
+  if ((runtime.certification !== undefined || contract.runtimeVersion === PROTOCOL) && !certified)
+    issue('/runtime/certification', '执行要求缺少与合约一致的运行器认证');
+  for (const key of Object.keys(runtime)) if (key !== 'minimum_version' && key !== 'certification') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version 和 certification');
   if (!Number.isSafeInteger(value.device_count) || (value.device_count as number) < 1) issue('/device_count', '缺少只读预检的正整数设备数');
   const bed = beds.find((v) => v.name === value.bed);
   if (!bed) issue('/bed', '配置的自动化测试环境不在清单里');
@@ -158,6 +165,11 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       if (role === 'host_shell' && !hosts.some((v) => v.object === raw.object && v.method === raw.method)) issue(pat, '主机 shell 参数没有匹配的主机方法');
       if (typeof role === 'string') parameters[name] = role;
     }
+    const managed = Object.entries(method?.authority?.parameters ?? {}).filter(([, parameter]) => parameter.role === 'execution_context');
+    const selectors = Object.keys(parameters).filter(name => parameters[name] === 'execution_context');
+    if ((managed.length || selectors.length) && (managed.length !== 1 || managed[0][0] !== 'context' || selectors.length !== 1 || selectors[0] !== 'context' || !Object.values(parameters).includes('device_cli'))) {
+      issue(`${at}/parameters`, '受管设备方法必须在合约和运行环境中以唯一的 context 参数声明 execution_context 角色');
+    }
     allowed.push({ object: String(raw.object), method: String(raw.method), parameters, ...(raw[FORMAT.method_review_field]===true?{reviewed:true}:{}), ...(omitted.names.length?{unsupplied:omitted.names}:{}) });
   }
   if(value.block_model!==undefined&&typeof value.block_model!=='boolean')issue('/block_model','block_model 必须是显式布尔声明');
@@ -184,14 +196,16 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   if (hasWait && (!Number.isSafeInteger(value.max_wait_seconds) || (value.max_wait_seconds as number) < 1)) issue('/max_wait_seconds', '等待角色必须配置明确的正整数秒数上限');
   if(value.denied!==undefined)issue('/denied','拒绝词表已退役；删除该字段，按 runtime-contract@2 的闭集角色、完整命令与效果授权重发');
   const preparation: NonNullable<RuntimeProfile['preparation']> = [];
+  const contexts = readManagedSessions(value.execution_contexts, contract, allowed, issue);
   if (value.preparation !== undefined && (!Array.isArray(value.preparation) || value.preparation.length < 1 || value.preparation.length > FORMAT.max_preparation_calls)) issue('/preparation', `上机前的调用必须是 1 至 ${FORMAT.max_preparation_calls} 项的列表；没有就不写这个字段`);
   for (const [i, raw] of (Array.isArray(value.preparation) ? value.preparation : []).entries()) {
     const at = `/preparation/${i}`;
     const call = isRecord(raw) ? allowed.find((v) => v.object === raw.object && v.method === raw.method) : undefined;
+    if (call?.parameters.context === 'execution_context') { issue(at, '工作簿的上机前调用不能使用用例的受管会话'); continue; }
     if (!isRecord(raw) || Object.keys(raw).some((key) => !['object', 'method', 'args', 'keywords'].includes(key)) || !call || !seats.some((seat) => seat.object === raw.object) || !Object.values(call.parameters).includes('device_cli')) { issue(at, '上机前的调用只写 object、method、args 和 keywords，必须是座位对象上带设备命令参数的允许组合'); continue; }
     const keywords = raw.keywords === undefined ? {} : raw.keywords;
     if (!Array.isArray(raw.args) || !raw.args.length || raw.args.some((item) => !oneLine(item)) || !isRecord(keywords) || Object.values(keywords).some((item) => typeof item === 'number' ? !Number.isSafeInteger(item) : !oneLine(item))) { issue(at, '上机前的调用的 args 必须是非空的单行文字列表，keywords 的值必须是单行文字或整数'); continue; }
     preparation.push({ object: String(raw.object), method: String(raw.method), args: raw.args as string[], keywords: keywords as Record<string, string | number> });
   }
-  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
+  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

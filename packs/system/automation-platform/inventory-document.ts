@@ -57,7 +57,7 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
         // The addresses again, as the programs that read a device's interfaces from the inventory name them.
         interfaces: [...device.interfaces],
       })),
-      services: [],
+      services: structuredClone(inventory.services ?? []),
       reserved: inventory.reserved_ips.map(reservedRange),
     }],
   };

@@ -112,3 +112,78 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   assert.equal(srvPick.ok && (srvPick.payload.slots!.plan[0].data as any).steps[0].args[0], 'echo 192.0.2.90');
   assert.equal(deriveInverseCommand('show widget health', ctx().policy), null);
 });
+
+function managedContext() {
+  const c = ctx();
+  c.profile!.allowed.push(...['managed', 'remove'].map(method => ({
+    method, object: 'seat0', parameters: { line: 'device_cli', context: 'execution_context', option: 'runner_option' },
+  })));
+  c.profile!.execution_contexts = [
+    { object: 'seat0', method: 'managed', id: 'seat-a', segment: 'segment-a', identity: 'member' },
+    { object: 'seat0', method: 'remove', id: 'cleanup-a', segment: 'segment-a', identity: 'member' },
+    { object: 'seat0', method: 'remove', id: 'seat-a', segment: 'segment-a', identity: 'admin' },
+  ];
+  return c;
+}
+
+const managed = (line: string) => ({ object: 'seat0', method: 'managed', args: [line], keywords: { context: 'seat-a', option: 'not-inherited' } });
+const base = { schema: 'plan-ir@1', item: 'synthetic', handling: 'handled' };
+
+test('automatic inverses keep only the registered context of each operation and any required input register', () => {
+  for (const blocks of [false, true]) {
+    const call = managed(blocks ? 'widget health {} 5' : 'widget health example 5');
+    const lowered = lowerPlanIr({ ...base, ...(blocks ? { blocks: [{ kind: 'CONFIG', id: 'change', call, input_register: 'selected' }] } : { steps: [call] }) }, managedContext());
+    assert.ok(lowered.ok);
+    const data = lowered.payload.slots!.plan[0].data;
+    const cleanup = (data[blocks ? 'blocks' : 'steps'] as Record<string, any>[])[1];
+    assert.deepEqual((cleanup.call ?? cleanup).keywords, { context: 'seat-a' });
+    assert.equal(cleanup.input_register, blocks ? 'selected' : undefined);
+  }
+  const normal = lowerPlanIr({ ...base, steps: [{ ...managed('widget health example 5'), method: 'command', keywords: { other: 'unused' } }] }, managedContext());
+  assert.ok(normal.ok);
+  assert.deepEqual((normal.payload.slots!.plan[0].data.steps as Record<string, unknown>[])[1].keywords, {});
+  const noRegistration = managedContext();
+  noRegistration.profile!.execution_contexts = [];
+  for (const c of [ctx(), noRegistration]) assert.equal(lowerPlanIr({ ...base, steps: [managed('widget health p 5')] }, c).ok, false);
+});
+
+test('manual inverses use the destination method’s unique registration for the original device, segment and identity', () => {
+  const call = managed('widget custom example');
+  const lower = (blocks: boolean, method: string, context?: string, env = managedContext()) => lowerPlanIr({
+    ...base, cleanup_mode: 'manual',
+    ...(blocks ? { blocks: [{ kind: 'CONFIG', id: 'change', call }] } : { steps: [{ id: 'change', ...call }] }),
+    manual_cleanup_blocks: [{ step_or_block_id: 'change', reason: 'synthetic', rationale: 'synthetic',
+      call: { object: 'seat0', method, args: ['clear example'], keywords: { option: 'not-copied', ...(context ? { context } : {}) } } }],
+  }, env);
+  for (const blocks of [false, true]) {
+    for (const [method, expected] of [['managed', 'seat-a'], ['remove', 'cleanup-a']]) {
+      for (const value of [expected, undefined]) {
+        const result = lower(blocks, method, value);
+        assert.ok(result.ok);
+        const cleanup = (result.payload.slots!.plan[0].data[blocks ? 'blocks' : 'steps'] as Record<string, any>[])[1];
+        assert.deepEqual((cleanup.call ?? cleanup).keywords, { context: expected });
+        if (blocks) assert.notEqual(cleanup.id, 'change');
+      }
+    }
+    assert.equal(lower(blocks, 'remove', 'seat-a').ok, false);
+    assert.equal(lower(blocks, 'command').ok, false);
+    const ambiguous = managedContext();
+    ambiguous.profile!.execution_contexts = [...ambiguous.profile!.execution_contexts!, { object: 'seat0', method: 'remove', id: 'another', segment: 'segment-a', identity: 'member' }];
+    assert.equal(lower(blocks, 'remove', undefined, ambiguous).ok, false);
+  }
+});
+
+test('a unique declared route is filled once without losing timeout or turning an ambiguous route into a default', () => {
+  const c = managedContext();
+  const [firstRoute,...others] = c.profile!.execution_contexts!;
+  c.profile!.execution_contexts = [{ ...firstRoute, segment: null },...others];
+  const call = { ...managed('widget health example 5'), keywords:{timeout:120} };
+  const ir = { ...base, steps:[call] };
+  const first = lowerPlanIr(ir,c);
+  assert.ok(first.ok,JSON.stringify(first));
+  const steps = first.payload.slots!.plan[0].data.steps as Record<string,unknown>[];
+  assert.deepEqual(steps[0].keywords,{context:'seat-a',timeout:120});
+  assert.deepEqual(call.keywords,{timeout:120});
+  c.profile!.execution_contexts = [...c.profile!.execution_contexts, {...firstRoute, segment:null, id:'test',identity:'other'}];
+  assert.equal(lowerPlanIr(ir,c).ok,false);
+});
