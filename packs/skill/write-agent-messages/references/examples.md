@@ -62,11 +62,12 @@ Do not copy the label list into a new table. The words are already written down:
 
 `labelOf('attribution','data_gap')` is 数据缺口. The axis name is 原因归类. Do not write the interface word in place of that label.
 
-A compile report uses the verdict words `caseConclusion` already writes. 通过, 未通过 and 无结论 are three different results. 未运行 is `uiLabelOf('verdict','none')`. It is not 无结论, and the report does not substitute one for the other.
+`terminalLabel` names one verdict: 通过, 未通过, 无结论, 未运行, 检查出错. `caseParts` writes a different sentence for each recorded branch. A missing record is not a record that the case did not run. 未运行 is only `terminalLabel('none')`.
 
-- 原始用例 17 下载文件：上机验证通过。
-- 原始用例 17 下载文件：上机验证未通过。
-- 原始用例 17 下载文件：没有在设备上执行，无结论。原因：缺少文件服务器的接收记录。
+- Passed, `status` accepted: 原始用例 17 下载文件：上机验证通过。
+- The expectation and the device output disagree (`device_defect`, one run on the device): 原始用例 17 下载文件：上机 1 次，原始用例的期望与设备输出不一致（模型的判断，未经确认）。原因：期望“下载完成”，设备实际输出“第 3 步断言没有命中”。下一步：由使用者核对原始用例、手册和设备输出后裁定。
+- The reception record is missing, and `not_executed` was not recorded. The verdict is 无结论. That gap does not say the case never ran: 原始用例 17 下载文件：无结论。缺少文件服务器的接收记录，无法确认请求是否到达。
+- `not_executed` is recorded because an earlier case stopped the workbook: 原始用例 17 下载文件：没有在设备上执行，无结论。原因：同一份自动化用例 Excel 中排在前面的原始用例 16 登录 在第 9 步出现异常，运行器中止了整本，本条没有在设备上执行。下一步：修正前一条后重新上机；本次不算本条的一次上机。
 
 ## The sentence a model reads
 
