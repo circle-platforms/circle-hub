@@ -1739,6 +1739,14 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target a
   const suppSummary = JSON.parse(await readFile(join(suppOut, 'delivery.json'), 'utf8'));
   assert.deepEqual(suppSummary.pass_volume.runs, [FINAL, SUPP_VER]);
   assert.deepEqual(suppSummary.pass_volume.items, CASES.slice(0, 3));
+  assert.equal(suppSummary.pass_volume.workbooks.length, 2);
+  for (const volume of suppSummary.pass_volume.workbooks) {
+    const bytes = await readFile(join(suppOut, volume.file));
+    assert.equal(sha256(bytes), volume.sha256);
+    assert.equal(volume.sha256, volume.run === FINAL ? sha256(plan2.workbook) : sha256(suppPlan.workbook));
+  }
+  assert.equal(suppSummary.progress.compiled, 3);
+  assert.equal(suppSummary.progress.delivered, 3);
 });
 
 test('assemble-delivery emits junit.xml with 1:1 count parity to delivery.json and redacts secrets / control chars / CDATA breakouts', async (t) => {

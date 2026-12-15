@@ -53,6 +53,7 @@
 
 ## 历史
 
+- 2026-12-15 `case-compile` 3.30.34 分批交付时保留各份已验证工作簿的字节，`pass_volume.workbooks` 列出每份文件的作业和摘要。单份文件的字段不变。`progress` 按原始编号分别统计编译、有设备输出、运行器报通过、证据确认和交付。
 - 2026-12-15 `command-tools` 1.1.8 和 `case-compile` 3.30.33 在工作簿生成、逐行回读及清理时保留受管身份和动态参数来源。`recompose` 1.4.1 同步内嵌的命令工具。运行环境仅能选择执行器合约已启用且明确声明身份参数的方法。
 - 2026-12-15 `recompose` 1.4.0 保留原始路径，核对继承的执行范围和模型引用的身份。对应的 `case-compile` 3.30.32、`recompose-authority` 和 `recompose-adjudication` 1.1.27 识别新的重组版本。
 - 2026-12-15 执行器声明可提供 `premises.execution_contexts` 认证和 `result.execution_contexts` 回执位置。带执行身份要求的作业必须绑定请求号和工作簿摘要，逐行核对身份及恢复记录。旧作业没有这项证据。
