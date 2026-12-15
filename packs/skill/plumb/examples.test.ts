@@ -103,7 +103,7 @@ function questionProblems(question: Body, shared?: unknown): string[] {
     else problems.push("'step_n' must be an integer >= 1");
   }
   if (family === 'sequence' && typeof state === 'string') {
-    const described = /\[当前作者步骤 (\d+)\]/u.exec(state);
+    const described = /\[current author step (\d+)\]/u.exec(state);
     if (described !== null && Number(described[1]) !== stepN) problems.push(`step_n is ${stepN} but the state describes author step ${described[1]}`);
   }
 
@@ -180,7 +180,7 @@ describe('the gateway shape rules these examples are held to', () => {
       ['a node on a sequence task', { task: 'sequence', node: { line: 'v1', title: '配置接口地址' } }, "'node' is only supported for 'match' and 'choice' tasks, not 'sequence'"],
       ['a node without a line', { task: 'choice', node: { title: '配置接口地址' }, candidates: ['ip address'] }, "'node.line' must be a non-empty string"],
       ['a definition on a choice task', { task: 'choice', state: step, candidates: ['ip address'], definition: '说明' }, "'definition' is only supported for 'match' tasks, not 'choice'"],
-      ['a sequence whose step_n is left at 1 for author step 2', { task: 'sequence', state: '[当前作者步骤 2]\n配置接口地址\n\n[候选命令块]\nblock[0] (STEP, host=dut1)\n  ip address 192.0.2.30/24' }, 'step_n is 1 but the state describes author step 2'],
+      ['a sequence whose step_n is left at 1 for author step 2', { task: 'sequence', state: '[current author step 2]\n配置接口地址\n\n[candidate command blocks]\nblock[0] (STEP, host=dut1)\n  ip address 192.0.2.30/24' }, 'step_n is 1 but the state describes author step 2'],
       ['a task with no rule here', { task: 'placement', state: step, candidates: ['a'] }, "Task 'placement' has no shape rule in this test; port its rule from the gateway before adding an example for it"],
     ];
     for (const [what, body, problem] of refused) assert.deepEqual(requestProblems(body), [problem], what);

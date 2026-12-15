@@ -74,7 +74,6 @@ packs/workflow/case-location/samples/negative/trees-that-are-no-facts.json	10.9.
 packs/workflow/case-location/testing/examples.json	10.6.2.31	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-review-report/examples/submit-result.json	run_01m5h9zm2nhzbz2hrfjfb6azta	已发布示例编号	已公开发布包的文档或示例编号；按 Boss 决定待随下次升版替换
 packs/workflow/case-review-verify/examples/submit-result.json	run_01m5h9zm2nhzbz2hrfjfb6azta	已发布示例编号	已公开发布包的文档或示例编号；按 Boss 决定待随下次升版替换
-packs/workflow/case-review-verify/SKILL.md	run_01m5h9zm2nhzbz2hrfjfb6azta	已发布示例编号	已公开发布包的文档或示例编号；按 Boss 决定待随下次升版替换
 packs/workflow/case-review/examples/submit-result.json	run_01m5h9zm2nhzbz2hrfjfb6azta	已发布示例编号	已公开发布包的文档或示例编号；按 Boss 决定待随下次升版替换
 packs/workflow/case-review/functions/expected-sources.test.ts	10.6.1.32	合成产品版本号	合成软件版本号或版本线规则测试夹具
 packs/workflow/case-review/SKILL.md	run_01m5h9zm2nhzbz2hrfjfb6azta	已发布示例编号	已公开发布包的文档或示例编号；按 Boss 决定待随下次升版替换

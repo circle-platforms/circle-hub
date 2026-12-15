@@ -9,12 +9,13 @@ test('the skill uses available Hub tools and requests the command-tree identity'
   assert.ok(text.includes('start_run'));
   const fields = 'fields=document,node,commands,command_identities,title,path_labels,object,command_tree_root';
   assert.equal(text.split(fields).length - 1, 2);
-  assert.ok(text.includes('投影可能在后台继续'));
+  assert.ok(text.includes('The projection may continue in the background'));
 });
 
 test('the skill says when it applies and names only what the installed packs have: shipped tables, and tools with the options they declare', () => {
   const text = readFileSync(new URL('./SKILL.md', import.meta.url), 'utf8');
-  assert.match(text, /^---\nname: template-gap\ndescription: [^\n]*时使用[^\n]*\n---\n/);
+  // Decision 217: the description is for the model and is English.
+  assert.match(text, /^---\nname: template-gap\ndescription: Check whether a test mind map[^\n]*\n---\n/);
   assert.ok(!text.includes('README'), 'the README is not installed with the pack');
   for (const table of text.match(/tables\/[\w.-]+\.json/g) ?? []) assert.ok(existsSync(new URL(`./${table}`, import.meta.url)) || existsSync(new URL(`../knowledge-contribution/${table}`, import.meta.url)), table);
   assert.ok(text.includes('`tables/template-v3-coverage.json`'));

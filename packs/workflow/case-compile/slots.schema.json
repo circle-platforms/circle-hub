@@ -78,7 +78,7 @@
                     },
                     "cleanup": {
                       "type": "boolean",
-                      "description": "true 将步骤标为末尾清理段；仅放置非只读、正文未净抵消且未命中 contract.cleanup 运行器自动清理的改配步骤，按产品声明逆序执行对应逆操作，不能从文字猜测；存盘等由执行器在收尾时做的命令禁止标为 cleanup:true"
+                      "description": "true marks the step as the trailing cleanup section. Put there only a configuration change that is not read-only, is not netted out in the body, and is not covered by the runner automatic cleanup in contract.cleanup. Run the inverse the product declares, in reverse order. Do not guess it from the wording. A command the executor runs when it closes, such as a save, must not be cleanup:true."
                     },
                     "input_register": {
                       "type": "string",
@@ -93,12 +93,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -234,12 +234,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -310,12 +310,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -389,12 +389,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -553,12 +553,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -635,12 +635,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -754,12 +754,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -834,12 +834,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -910,7 +910,7 @@
                     },
                     "cleanup": {
                       "type": "boolean",
-                      "description": "true 将步骤标为末尾清理段；仅放置非只读、正文未净抵消且未命中 contract.cleanup 运行器自动清理的改配步骤，按产品声明逆序执行对应逆操作，不能从文字猜测；存盘等由执行器在收尾时做的命令禁止标为 cleanup:true"
+                      "description": "true marks the step as the trailing cleanup section. Put there only a configuration change that is not read-only, is not netted out in the body, and is not covered by the runner automatic cleanup in contract.cleanup. Run the inverse the product declares, in reverse order. Do not guess it from the wording. A command the executor runs when it closes, such as a save, must not be cleanup:true."
                     },
                     "input_register": {
                       "type": "string",
@@ -925,12 +925,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -1008,12 +1008,12 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                      "description": "Ids of the author steps this block carries out. Omit it when the block carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one block that names its id; check-plan refuses and names the one that has none. Fidelity locates the step by this id. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                     },
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -1042,7 +1042,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -1069,7 +1069,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -1096,7 +1096,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+                      "description": "One line of Chinese saying what this block does. It is not a copy of the author step. It is written into workbook column D. One line, no leading or trailing space, and it does not start with =. It is only a label: not a command, an assertion, or the basis of an expectation. The fidelity check does not see it."
                     }
                   },
                   "required": [
@@ -1152,12 +1152,12 @@
                 },
                 "cleanup": {
                   "type": "boolean",
-                  "description": "true 将步骤标为末尾清理段；仅放置非只读、正文未净抵消且未命中 contract.cleanup 运行器自动清理的改配步骤，按产品声明逆序执行对应逆操作，不能从文字猜测；存盘等由执行器在收尾时做的命令禁止标为 cleanup:true"
+                  "description": "true marks the step as the trailing cleanup section. Put there only a configuration change that is not read-only, is not netted out in the body, and is not covered by the runner automatic cleanup in contract.cleanup. Run the inverse the product declares, in reverse order. Do not guess it from the wording. A command the executor runs when it closes, such as a save, must not be cleanup:true."
                 },
                 "precondition_source": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 preconditions 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免",
+                  "description": "Where a precondition step came from, optional. When this step was added from the manual or an example so the author command or the trigger can take effect, including its cleanup:true inverse, and the recomposition preconditions do not list it, write the reference and the verbatim text of the locked knowledge/ manual passage or example. The Hub checks the quotation and lists it as a fidelity exemption.",
                   "properties": {
                     "reference": {
                       "type": "string",
@@ -1182,12 +1182,12 @@
                     "minLength": 1,
                     "maxLength": 64
                   },
-                  "description": "本步实现的作者步骤编号列表（本步不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一步写它的编号，没有的 check-plan 拒绝并点名；写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+                  "description": "Ids of the author steps this step carries out. Omit it when the step carries out none. Write the action atom ids from this case's recomposition record (kind action in the atoms of items/<n>.json, for example [\"a2\"] or [\"a2\", \"a3\"]), not ordinals. Every author action needs at least one step that names its id; check-plan refuses and names the one that has none. An id that does not exist is named and refused when the fidelity brief is built. It does not change what the command means."
                 },
                 "description": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "这一步做什么的一句话，写进工作簿 D 列，运行报告按它显示步骤"
+                  "description": "One sentence of what this step does. It is written into workbook column D, and the run report shows the step by it."
                 }
               }
             }
@@ -1239,7 +1239,7 @@
                 },
                 "basis": {
                   "type": "string",
-                  "description": "显式声明 model_judgment 时 text 是模型选择的设备可观察检查文字；不写时维持引文片段规则",
+                  "description": "When model_judgment is declared, text is the observable device check the model chose. When it is omitted, the quotation-fragment rule stays.",
                   "enum": [
                     "model_judgment"
                   ]
@@ -1247,7 +1247,7 @@
                 "rationale": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "model_judgment 的非空理由；声明是模型判断，Hub 不断言其语义正确"
+                  "description": "A non-empty reason for model_judgment. The declaration is a model judgment. The Hub does not assert that its meaning is correct."
                 }
               }
             }
@@ -1275,7 +1275,7 @@
           },
           "command_identities": {
             "type": "array",
-            "description": "可选的模型身份声明；通常省略。Hub 从 steps 的完整设备命令行按锁定树解析 CommandIdentity，不要求模型填写类型值。若主动声明，commands_known 逐项核结构并与 Hub 解析身份集合完全比对，不一致记违规；不得用声明代替解析",
+            "description": "Optional declaration of command identity. Usually omit it. The Hub parses CommandIdentity from the full device command line of steps against the locked tree, and does not ask the model for a type. If it is declared, commands_known checks each item's shape and compares the set with the identities the Hub parsed. A difference is a violation. A declaration does not replace the parse.",
             "items": {
               "type": "object"
             }

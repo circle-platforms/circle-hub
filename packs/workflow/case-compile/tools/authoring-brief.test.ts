@@ -134,7 +134,7 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.deepEqual(brief.missing, ['/commands/widget/gone']);
   const text = brief.text;
   assert.match(text, /^# 编写简报 00：合成用例\n/);
-  assert.match(text, /只有事实，没有判断，也不是计划/);
+  assert.match(text, /facts only: not a judgment and not a plan/);
   assert.ok(text.includes(`条目 doc-1:c-1；锁定根 ${ROOT}。`));
   assert.ok(text.includes('只读前缀 /commands/show；互逆取值 on/off。核验认逆操作的顺序：'));
   const commands = await readFile(join(directory, 'knowledge', 'commands.txt'), 'utf8');
@@ -162,7 +162,7 @@ test('a brief lists under a command the manual rows that state its parameters, w
   assert.deepEqual([...knowledge.parameters!.keys()].sort(), ['widget sync from', 'widget sync to'], 'by the words of each command form a row names; a row without a whole statement names none');
   assert.deepEqual(parameterRows(knowledge.nodes.values()).get('widget sync from')!.map((row) => row.name), ['peer_name']);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
-  assert.match(text, /参数取值范围与 value_domains 限制、手册对各参数的说明、产品声明的逆操作/);
+  assert.match(text, /parameter ranges and value_domains limits, the manual note for each parameter, the inverses the product declares/);
   const block = nodeBlock(knowledge.nodes.get('/commands/widget/sync/to')!).join('\n');
   assert.ok(text.includes([
     '### widget sync to', block,
@@ -271,8 +271,8 @@ test('the tool writes one brief per item that carries a record, beside items/ an
   const kept = JSON.parse(await readFile(join(directory, 'records', '00.json'), 'utf8'));
   assert.equal(typeof kept.receipt, 'string');
   assert.ok(kept.record && typeof kept.record === 'object');
-  assert.match(first, /重组记录全文在 records\/00\.json/);
-  assert.match(first, /不用再读 late\.json/);
+  assert.match(first, /The full recomposition record is records\/00\.json/);
+  assert.match(first, /Do not read late\.json again/);
   assert.match(first, /长度占位的展开是确定的/);
   assert.equal(first, authoringBrief(ITEM, '00', (await readKnowledge(directory))!, policyOf(POLICY), 'bed-a')!.text, 'the policy and the bed are the run record’s');
   await writeFile(join(directory, 'briefs', '00.md'), '写手自己的批注');

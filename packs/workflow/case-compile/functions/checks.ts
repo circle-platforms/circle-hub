@@ -1,5 +1,5 @@
 import {recompositionGaps} from './recomposition.ts';
-import {refusalText} from './refusal-form.ts';
+import {PLAN_DATA, refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
@@ -11,6 +11,7 @@ import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './cha
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
 import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
+import { parameterConfirms, positionalSlot } from './address-position.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -149,6 +150,9 @@ export function checkContractShape(input: unknown): Outcome[] {
   const cleanup = s.contract!.cleanup;
   return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用合约，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已核对；单格实际值在上机时取得':'参数角色、签名和值规则均已核对'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
+function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
+  return parameterConfirms(slots, row.slot, row.to);
+}
 export function checkAddresses(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
@@ -178,14 +182,31 @@ export function checkAddresses(input: unknown): Outcome[] {
   };
   const kept:string[]=[];
   const from=new Set<string>(),to=new Set<string>();
+  const record=isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition;
+  const refuseUse=(fromText:string,toText:string,at:string,place:string)=>{
+    const source=addressKey(fromText),target=addressKey(toText);
+    if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));return;}
+    if(!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place}),at));
+    if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
+    else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+  };
+  const checked=new Set<string>();
   for(const [i,replacement]of slots.replacements.entries()){
     const source=addressKey(replacement.case),target=addressKey(replacement.bed),at='/data/replacements/'+i;
     if(!source||!target||from.has(source)||to.has(target)||source.split(':')[0]!==target.split(':')[0])out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));
-    if(source&&!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement,index:i,allowed:allowedSources(),record:isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,catalog:s.command_catalog}),at));
     if(source&&target&&source!==target&&slots.replacements.some((other,j)=>j!==i&&addressKey(other.case)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
     if(source)from.add(source);if(target)to.add(target);
-    if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
-    else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+    refuseUse(replacement.case,replacement.bed,at,`${PLAN_DATA}/replacements/${i}`);
+    if(source&&target)checked.add(`${source}\0${target}`);
+  }
+  for(const [i,row] of (slots.recomposition?.rebindings??[]).entries()){
+    const at='/data/recomposition/rebindings/'+i;
+    if(positionalSlot(row.slot)&&!useMeasured(slots,row)){out.push(refute(s,'replacement_invalid','记录指向的参数位置上不是声明换成的地址',at));continue;}
+    if(!useMeasured(slots,row))continue;
+    const source=addressKey(row.from),target=addressKey(row.to);
+    if(source&&target&&checked.has(`${source}\0${target}`))continue;
+    if(source&&target&&source!==target&&(slots.recomposition?.rebindings??[]).some((other,j)=>j!==i&&useMeasured(slots,other)&&addressKey(other.from)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
+    refuseUse(row.from,row.to,at,`${PLAN_DATA}/recomposition/rebindings/${i}`);
   }
   for(const use of uses){
     if(use.value===null){
@@ -195,7 +216,9 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(use.kind!=='ipv4'&&use.kind!=='ipv6')continue;
     // A role that says the address is not on the environment is not checked; a missing use is checked like a member (decision 115).
     if(use.bed_member===false)continue;
-    const value=String(use.value);if(slots.replacements.some(r=>addressKey(r.case)===addressKey(value)&&addressKey(r.case)!==addressKey(r.bed)))out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
+    const value=String(use.value),key=addressKey(value);
+    const declared=key!==null&&(slots.replacements.some(r=>addressKey(r.case)===key&&addressKey(r.case)!==addressKey(r.bed))||(slots.recomposition?.rebindings??[]).some(r=>addressKey(r.from)===key&&addressKey(r.from)!==addressKey(r.to)));
+    if(declared)out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
     const off=readAddress(bed,s.leases,s.now,value).kind==='off_bed',blind=!off&&inBlindSegment(bed,value,triggerTypes);
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.

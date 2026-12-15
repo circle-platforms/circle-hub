@@ -1,8 +1,8 @@
 ---
 name: html-format
-description: 读取并解析通用 HTML 文档块盒与链接原文结构时使用：提供规范块选择器与逐字引文，不承担工作角色判断。
+description: Read a general HTML document and parse its block boxes and links, giving a canonical block selector and a verbatim quotation; do not judge a work role.
 ---
 
-# HTML 格式读取
+# HTML read
 
-提供通用 HTML 文档块盒结构、块选择器（`b/<k>`, `b/<a>-<b>`）、链接选择器（`a/<k>`）与原文引文，不承担工作角色判断。由管理员安装；工作包声明依赖并在运行中锁定包摘要。格式不成立返回结构化解析失败，不猜测、不分类正文。
+Gives the block-box structure of a general HTML document, block selectors (`b/<k>`, `b/<a>-<b>`), link selectors (`a/<k>`) and a quotation of the original. It does not judge a work role. An administrator installs it. A work pack declares the dependency and the run locks the pack digest. A format that does not hold returns a structured parse failure. It does not guess and it does not classify the body.

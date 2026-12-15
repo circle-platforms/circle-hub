@@ -88,5 +88,5 @@ test('a responder output that is a saved name is refused here with the observati
 
 test('the writer is told that the claim of a plan carries a text, the field run 33 left out',()=>{
  const writer=SUBAGENT_ROLES.find(role=>role.key==='plan')!;
- assert.match(writer.body,/slots\.plan 恰好一条 \{text,quotes\?,data\}，text 必填/);
+ assert.match(writer.body,/slots\.plan, exactly one \{text,quotes\?,data\}, and text is required/);
 });

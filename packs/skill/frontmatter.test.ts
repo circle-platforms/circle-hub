@@ -44,16 +44,20 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['workflow/traceability/SKILL.md', 'traceability'],
 ];
 
-test('every skill a client loads names itself and says in Chinese when it applies', () => {
+// Decision 217: the Chinese applicability formula and a per-skill clause table are not the meaning of the description. A model-facing description is one clear English sentence that names the task and the object. A second sentence (". " plus a capital) fails this check. Each pack's own tests keep the procedure's rendered obligations. The 1024-character maximum stays.
+test('every skill a client loads names itself in one description', () => {
+  const seen = new Set<string>();
   for (const [path, name] of SKILLS) {
     const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     const head = /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
     assert.ok(head, `${path}: frontmatter`);
-    assert.equal(head![1], name, path);
-    const description = head![2]!;
-    assert.match(description, /\p{Script=Han}/u, path);
-    assert.match(description, /时使用|内嵌使用|用于/, `${path}: when it applies`);
-    assert.doesNotMatch(description, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, `${path}: no English sentence`);
-    assert.ok(description.length <= 1024, path);
+    assert.equal(head[1], name, path);
+    const description = head[2];
+    assert.ok(description.length > name.length, `${path}: description`);
+    assert.ok(description.length <= 1024, `${path}: ${description.length}`);
+    assert.equal(/\.\s+[A-Z]/.test(description), false, `${path}: one sentence`);
+    assert.ok(/[A-Za-z]{3}/.test(description), path);
+    assert.equal(seen.has(description), false, path);
+    seen.add(description);
   }
 });

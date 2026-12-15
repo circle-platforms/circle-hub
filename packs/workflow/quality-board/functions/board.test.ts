@@ -30,7 +30,7 @@ describe('groupBoard', () => {
     const groups = groupBoard(view);
     assert.equal(groups.length, 2);
     const ssl = groups.find((g) => g.id === '10.6.1/SSL')!;
-    // 含糊期望不从 vague_expected 累加；这 13 条都是已声明的布尔负向，所以负向分母等于用例数。
+    // A vague expectation is not added up from vague_expected. These 13 are declared boolean negatives, so the negative denominator equals the case count.
     assert.deepEqual(ssl.counts, { cases: 13, missing: 3, vague: 0, negative: 2, negative_denominator: 13, type_unclassified: 0 });
     assert.deepEqual(ssl.ratios, { missing: { num: 3, den: 13 }, vague: { num: 0, den: 0 }, negative: { num: 2, den: 13 } });
     assert.deepEqual(ssl.line, '10.6.1');
@@ -61,7 +61,7 @@ describe('groupBoard', () => {
         facetRow({ line: '10.6.1', module: 'SSL', priority: 'P2', has_expected: false, vague_expected: false, negative: false }, 3),
         facetRow({ line: '10.6.1', module: 'SSL', priority: 'P1', has_expected: true, vague_expected: true, negative: true }, 1),
       ],
-      // by 最多 6 个，且必须含 test_type_status。vague_expected 已不是必填字段，让位给 priority。
+      // by has at most 6 fields and must include test_type_status. vague_expected is no longer required; priority takes its place.
       { by: ['line', 'module', 'priority', 'has_expected', 'negative', 'test_type_status'] },
     );
     const [group] = groupBoard(withPriority);
@@ -70,7 +70,7 @@ describe('groupBoard', () => {
   });
 
   it('a field that is neither true nor false counts toward cases but neither missing, vague nor negative', () => {
-    // 未声明必须配 negative null。字符串 'yes' 与声明状态不一致，视图会拒，不能拿来当未分类。
+    // Undeclared must come with negative null. The string 'yes' does not match the declaration, the view refuses it, and it cannot stand in for unclassified.
     const view = viewOf([facetRow({ line: '10.6.1', module: 'SSL', has_expected: null, vague_expected: false, negative: null }, 4)]);
     const [group] = groupBoard(view);
     assert.deepEqual(group.counts, { cases: 4, missing: 0, vague: 0, negative: 0, negative_denominator: 0, type_unclassified: 4 });
@@ -126,7 +126,7 @@ describe('groupBoard', () => {
       const held = expected.get(key) ?? { cases: 0, missing: 0, vague: 0, negative: 0, negative_denominator: 0, type_unclassified: 0 };
       held.cases++;
       if (entry.has_expected === false) held.missing++;
-      // 独立对照与看板同一条规则：vague_expected 不计入含糊数。
+      // The independent comparison and the board use the same rule: vague_expected is not counted as vague.
       if (typeof entry.negative === 'boolean') {
         held.negative_denominator++;
         if (entry.negative === true) held.negative++;

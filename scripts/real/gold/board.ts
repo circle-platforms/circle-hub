@@ -47,7 +47,7 @@ export function boardGold(options: { product: string; build: string; tree: unkno
     if (!location) notInTree++;
     // The board groups follow the product pack's own locate rule (README 177-180), not the case-location rule: the
     // line is the nearest line label above the first train (a version mismatch is only a note there), and modules
-    // like Build工具/缺陷管理 stay modules.
+    // A name such as a build tool or a defect area stays a module.
     const boardLocation = location === undefined ? null : boardLocate([location.title, ...location.ancestors].slice(1));
     let doc;
     try { doc = caseGold([map], { caseRule: options.caseRule }).documents[0]; }

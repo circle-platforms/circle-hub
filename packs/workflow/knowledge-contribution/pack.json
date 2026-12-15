@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "knowledge-contribution",
-  "version": "1.3.26",
+  "version": "1.3.27",
   "kind": "workflow",
   "title": "知识回注",
   "description": "Circle 整合技能回注，Hub 按锁定根核对原文和归位，不改变原文或根",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "96623188803a25fa26e4fa98b7fbe4a53e2e81c0ad2e0a90feab5689559da930",
-      "size": 6599
+      "sha256": "fa89d93068dc4ffabe269d75b1b1bab8acc6503bbf6dee7fb2d42475445da95e",
+      "size": 7915
     },
     {
       "path": "checks.json",
@@ -93,8 +93,8 @@
     },
     {
       "path": "tools/jev/SKILL.md",
-      "sha256": "37bd37c6023a78b84a72df350916c8ceba09a40d6e1ecfaae2de0ea9a92b5e91",
-      "size": 6287
+      "sha256": "c005a4394072c891153997c3e0c85e37425765ee9bafc9176043325667c5cc89",
+      "size": 7356
     },
     {
       "path": "tools/jev/egress.json",
@@ -113,7 +113,7 @@
     },
     {
       "path": "tools/jev/generated.json",
-      "sha256": "5c5b560931167bb4afdc42a60967fff74ad6586a82e907ddcbbb59e5118b14af",
+      "sha256": "c7a4fb0876af30f2bb3c5d7dc1b1463d9c3770dbd9490a297dca57778ffb3cd2",
       "size": 1639
     },
     {
@@ -208,8 +208,8 @@
     },
     {
       "path": "tools/operation-capture/SKILL.md",
-      "sha256": "616cd9f923d6e5a33ac876a53e9571764753d408dadfa434049b20e604766a62",
-      "size": 7084
+      "sha256": "1a2dee73b7656c265ed750a0e3412ea17265575e557bae55375cf0e4d2981b68",
+      "size": 7844
     },
     {
       "path": "tools/operation-capture/egress.json",
@@ -218,7 +218,7 @@
     },
     {
       "path": "tools/operation-capture/generated.json",
-      "sha256": "e79095af52f446d6a0f29fd5ad376968c24cd4d4d46869f0184c4778ef290ed2",
+      "sha256": "5ed696abc4f747742627b87f1df1812a91f6539908826245fb8b5497e2cc028b",
       "size": 392
     },
     {

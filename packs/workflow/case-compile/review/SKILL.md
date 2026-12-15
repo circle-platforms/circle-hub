@@ -1,12 +1,12 @@
 ---
 name: case-compile-criterion-review
-description: 由非作者账号依据原文引文独立复核 case-compile 提交的类型化判据声明时使用：只作 accept 或 reject 复核。
+description: An account that is not the author reviews, against the original quotation, a typed criterion declaration that case-compile submitted, and the review is only accept or reject.
 ---
 
-# 类型化判据独立复核
+# Independent review of a typed criterion
 
-只复核声明的判据类型、字面/次数/捕获关系是否忠实覆盖作者期望，不编写设备命令、不修改原期望，不签设备结果。
+Review only whether the declared criterion type, and the literal, count or capture relation, faithfully cover the author's expectation. Do not write a device command, do not change the original expectation, and do not sign a device result.
 
-以原 case-compile 声明运行为 predecessor，declaration 绑定原提交 rec:，evidence 绑定原作者期望原件。确认实际前驱与原声明运行一致；由作者之外的账号逐项接受或拒绝，写理由和逐字 quote。没有证据保持未知，不勉强选择一种类型。
+The predecessor is the case-compile run that declared it. `declaration` is bound to the original submission `rec:`. `evidence` is bound to the original of the author's expectation. Confirm the actual predecessor is that declaring run. An account other than the author accepts or rejects each item, with a reason and a verbatim quote. With no evidence, leave it unknown. Do not force a type.
 
-提交 review 的 code=accept/reject，location 原样取该条目位置，data.reason 写理由，quotes 逐字抄原 criterion.quote。把本复核的运行快照 rec: 和已受理结果 rec: 都交回主包；主包核实际前驱、独立性与声明全字段，不接受上传 JSON 自述。
+A review submits `code=accept` or `reject`. `location` is the item's position as given. `data.reason` is the reason. `quotes` copy `criterion.quote` verbatim. Hand both this review's run snapshot `rec:` and the accepted result `rec:` back to the main pack. The main pack checks the actual predecessor, independence and every declared field. It does not accept a JSON upload's own account of itself.

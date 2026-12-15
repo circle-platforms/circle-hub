@@ -88,7 +88,7 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
   return places;
 }
 
-export function replacementSourceText(input: { replacement: { case: string; bed: string }; index: number; allowed: readonly string[]; record: unknown; catalog: unknown }): string {
+export function replacementSourceText(input: { replacement: { case: string; bed: string }; index: number; allowed: readonly string[]; record: unknown; catalog: unknown; place?: string }): string {
   const { replacement, index, allowed } = input, source = replacement.case, bed = replacement.bed;
   const places = recordPlaces(input.record, input.catalog, source, bed);
   const commands = places.filter((place) => place.how === 'command'), sentences = places.filter((place) => place.how === 'sentence');
@@ -110,7 +110,7 @@ export function replacementSourceText(input: { replacement: { case: string; bed:
       : '删掉这一行；计划里要用的测试环境地址直接写进步骤命令；replacements 只留作者原文命令里的地址（上面「允许」里的），没有就写 []';
   return refusalText({
     what: `替换的来源 ${source} 不是作者命令里的地址${places.length ? `，是重组记录里${documentation ? '暂用的文档保留地址' : '写到的地址'}` : ''}`,
-    place: `${PLAN_DATA}/replacements/${index}`,
+    place: input.place ?? `${PLAN_DATA}/replacements/${index}`,
     seen: shownValue({ case: source, bed }),
     allowed,
     also,

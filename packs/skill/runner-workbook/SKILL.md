@@ -1,8 +1,8 @@
 ---
 name: runner-workbook
-description: 工作流内嵌使用，不单独加载：读写自动化运行器的用例工作簿（运行器模板、确定性打包、G 列语法、回读模型）；不判断内容。
+description: Embedded in a workflow and not loaded on its own: read and write the automation runner's case workbook, including its template, a deterministic pack, G-column syntax and the read-back model; do not judge content.
 ---
 
-# 运行器工作簿
+# Runner workbook
 
-读写自动化运行器的用例工作簿：用运行器自己的模板填行、确定性打包、G 列语法、回读模型。计划怎么变成行是工作流的事，这里不读计划。Hub 不生成内容：客户端用它生成工作簿，Hub 用同一份代码重算核对。
+Read and write the automation runner's case workbook: fill rows from the runner's own template, pack them deterministically, use the G-column syntax and the read-back model. How a plan becomes rows is the workflow's concern. This pack does not read a plan. The Hub does not generate content. The client uses this code to build a workbook, and the Hub recomputes the check with the same code.

@@ -1,24 +1,19 @@
 ---
 name: traceability
-description: 核对构建修复缺陷在用例索引中是否已追溯时使用：不绑定产品线。
+description: Check whether a defect fixed in a build is already traced in the case index.
 ---
 
-# 追溯矩阵
+Each release-note defect: whether an indexed case carries its id. Do not submit a result.
 
-Hub 直接算出一个构建的缺陷到用例的追溯矩阵：构建的 release notes 列出的每个缺陷，有没有已索引的用例携带它的编号。不需要你提交结果。
+0. Ids are the fix list. Read `{"pack":"source-read","product":"<product>","build":"<build>","inputs":{"build_page":{"external":"buildsite:file:<link>"}}}` (`<link>`: the entry's link, no scheme or host). Both `product` and `build`, or they miss this build's feed. If the projection is running, `get_nodes` that run, then start. If the original is absent, relay that. Do not reread.
+1. `pack`=`traceability`. `inputs.defects`=`{"external":"knowledge:index:<product>:<build>?kind=defect&key=bug"}`. `inputs.cases`=`{"external":"knowledge:index:<product>:<build>?kind=case&key=defects"}`. Ids: the fix list plus defects already in the root. Same root. No `only=` or `fields=` on the ids. Do not ask the user for a defect id, and do not list `only=` yourself. The Hub adds `only=` and `fields=` (`case`, `defects`, `document`, `node`, `system`, `title`) and keeps a caller's. No `product`/`version`/`build`: the ids name them, so the run does not lock another build. `statuses` `["fixed"]` or `["known"]`; omit and both count.
+2. `expected_sources` sorts ids, drops duplicates, groups by 50: `plm:bugs:<id>+…`. Only explicit `plm` is queried. Unknown or Bugzilla is not. Bugzilla is 「状态未读：系统未接入」 (a definite gap). Any other unread status is unknown with its cause. Never assume not closed.
+3. Item id is system+id, or the id if the system was not given. Summary 「状态；用例数」. Read `result.reference`. The end note lists what was omitted.
+4. Join on (system, id). Same id, two systems: two items and a definite collision. No system on a case: join only if the id is in exactly one read system. Do not force a collision onto either system.
+5. Relay as it stands, starting 「缺陷 X（发布说明：…；缺陷系统：…）：…」. 「支持」: first 5 (`<document>:<node>`, 30 title characters), then 「另有 M 个」. 「未知（缺输入）」 is not "no case"; the note has unread sources and truncation. 「状态矛盾」: the defect system wins; traced cases stay.
+6. `counts` in `cross_item`: defects, traced, untraced, closed and how many of those are traced (`tables/closed-statuses.json`, initial `closed`), status-unknown, contradictions, each view's total, truncation, unread sources. Truncation covers only the listed part.
+7. `submit_result` does not change the matrix.
 
-0. 缺陷编号来自该构建的修复清单。开始前先让 Hub 读一次：`{"pack":"source-read","product":"<产品>","build":"<构建>","inputs":{"build_page":{"external":"buildsite:file:<链接>"}}}`，<链接> 是构建站列表页上该构建条目的修复缺陷清单链接（去掉协议和主机）。product 和 build 两项都写，读到的缺陷才按这个构建进喂入层。回执显示投影进行中时，稍后用该运行号 get_nodes 查看，完成后再开始；回执写明原件缺失的事实时照实转述，不重复读。
-1. 开始运行：pack 写 traceability。inputs.defects 写 `{"external": "knowledge:index:<产品>:<构建>?kind=defect&key=bug"}`，inputs.cases 写 `{"external": "knowledge:index:<产品>:<构建>?kind=case&key=defects"}`。两个视图要指向同一个知识根（构建名写任一名称族的写法都可以）。不要在这两个标识里写 only= 或 fields=，也不要向用户索取缺陷编号。编号是第 0 步读进喂入层的修复清单（以及知识根里已有的缺陷条目），Hub 绑定 cases 时按这些编号自动加上 only=，并加上追溯用到的 fields=（case、defects、document、node、system、title）。这个工作流不绑定产品线：不要写 product、version、build（顶层和 parameters 都不要）——输入里的外部标识已经写明产品和构建，运行不会去锁定别的构建。可选参数 statuses 写 `["fixed"]` 或 `["known"]` 只看一种状态的缺陷，不写则两个都算。
-2. 缺陷系统状态与期望来源：开始运行时由 expected_sources 将缺陷编号按数值排序去重后分组（每组至多 50 个）生成外部标识 `plm:bugs:<编号>+<编号>+…` 批量查询缺陷系统状态（只查询系统明确包含 plm 的缺陷；系统不明或为 bugzilla 的不查，避免张冠李戴）。Bugzilla 明确写“状态未读：系统未接入”，这是确定的数据缺口，不算临时未知。其他读不到状态时记未知并写明原因（缺陷系统不明不按编号查、整份缺陷系统来源不可用、记录中无状态、编号未返回），绝不假定为未关闭。
-3. 结果在开始运行时就算好了：每个条目是一个缺陷（已知系统时条目编号是系统加缺陷编号，系统未给出时保留编号），摘要是“状态；用例数”，完整结论在 result.reference 指向的校验结果里。逐条结论用 get_nodes 读取：条目多时回答放不下所有条目，末尾的说明会写明略去了哪些、怎么接着读，照它读完再转述。矩阵按（系统，编号）连接，两个系统的同号分别列项并记确定的撞号反驳。用例系统未给出时，仅在编号唯一归属一个已读系统时连接；撞号用例须补取系统来源，不能强行归到任一系统。
-4. 原样转述每个条目的结论，结论文字均以“缺陷 X（发布说明：…；缺陷系统：…）：…”开头，不补全、不猜测：
-   - “支持”：结论文字按文档数值、同一文档用例号升序列出前 5 个已索引用例（<文档>:<节点> 标题前 30 个字符），超过 5 个时注明“另有 M 个”；全部用例在数据里和 get_nodes 完整结果的引用里。
-   - “未知（缺输入）”：没有已索引的用例标出这个缺陷。这不等于没有用例——用例索引按构造不完整（只收录了能读到、能解析的文档），说明里会写出还有多少列出的来源没有读取、索引视图是否被截断。不要把“未知”说成“没有追溯用例”的结论。
-   - “状态矛盾”：这个缺陷在来源里既列为已修复又列为已知，以缺陷系统为准；追溯到的用例照列。
-5. 运行级的计数（要求项 counts）在结果的 cross_item 里：缺陷数、已追溯数、未追溯数、已关闭缺陷数及其中已追溯/未追溯数（按 tables/closed-statuses.json 定义的已关闭状态计算，初值 closed）、缺陷系统状态未知数（不算已关闭也不算未关闭）、状态矛盾数，以及两个视图各自声明的总数、有没有截断、有没有列出的来源没有读取。视图被截断时计数只覆盖列出的部分，转述时照写。
-6. submit_result 不是必需的；要补充看法时可以提交，看法记为模型转述的判断，不改变 Hub 算出的矩阵。
+Unread source, missing entry, and a zero chosen status are the receipt. Do not guess the notes are absent. An absence refute waits on hub-view-scope / hub-read-absence. Do not treat this unknown as acceptance.
 
-不要向用户索取缺陷编号，也不要自己列举 only=。cases 的 only= 和 fields= 由 Hub 按构建修复清单补上；调用方已经写了 only= 或 fields= 时 Hub 保留原样。来源未读、条目内容缺失和所选状态为零分别按回执事实处理，不猜发布说明不存在。
-当前完整范围和缺席观察仍待 hub-view-scope / hub-read-absence；未追溯的确定缺席反驳在这两个接口合入后完成，不将当前未知当作验收通过。
-
-喂入层：这个包读到的用例、缺陷、构建、规格凡经 Hub 读的都由程序自动进喂入层（带锁定树苗和冻结序号），视图按"锁定树苗 + 冻结序号之前的喂入层"读；版本未声明和矛盾的对象单列计数，不进版本差。Circle 只经 knowledge-contribution 回注补程序填不了的语义（带逐字引文），运行中不问人；结构契约见该包 tables/knowledge-structure.json 或 get_nodes 根路径。
+Feed: see `tables/knowledge-structure.json` (locked sprout, frozen sequence).

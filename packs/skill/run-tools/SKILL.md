@@ -1,7 +1,7 @@
 ---
 name: run-tools
-description: 工作流内嵌使用，不单独加载：客户端本地工具取运行导出、分文件提交，并共用指数退避、Retry-After 与端点断路器；不判断内容。
+description: Embedded in a workflow and not loaded on its own: local client tools fetch a run export and submit files, share backoff, Retry-After and an endpoint circuit breaker, and do not judge content.
 ---
 
-# 运行工具
-围绕 Hub 运行与客户端外调提供共享内嵌模块：`hub-client`（下载运行、知识根与分文件提交）及 `http-resilience`（指数退避 Full Jitter、`Retry-After`、HTTP 状态分类、`EndpointCircuitBreaker` 与脱敏格式工具）。所有内容检查仍在 Hub，本包不判断内容。
+# Run tools
+Shared embedded modules for a Hub run and for calls the client makes outward: `hub-client` (download a run, the knowledge root and file-by-file submit) and `http-resilience` (exponential backoff with full jitter, `Retry-After`, HTTP status classes, `EndpointCircuitBreaker` and redaction). Every content check stays on the Hub. This pack does not judge content.

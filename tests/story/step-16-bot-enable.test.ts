@@ -44,9 +44,9 @@ const NOT_ENABLED = { '说明还没有启用': /尚未.{0,6}启用|还没.{0,6}�
 
 // ------------------------------------------------------------------------------------------------------------------ S16-1
 
-// S16-1 管理员还没有给他启用机器人。
-// 目标：Circle 里说明还没有机器人，要管理员在 Hub 的「Bot 管理」页给他启用。（授权）
-// 今天（能）：「我的机器人」页显示已停用，并提示联系 Hub 管理员启用。
+// S16-1 The administrator has not enabled the bot for him.
+// Target: Circle says there is no bot yet, and that the administrator enables it for him on the Hub's 「Bot 管理」 page. (authorization)
+// Today (holds): the 「我的机器人」 page shows it stopped, and says to ask a Hub administrator to enable it.
 
 test('S16-1 管理员还没有给他启用机器人：他给机器人发话，回答（503）说明还没有启用、要管理员启用，他的话没有转给机器人（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -112,8 +112,8 @@ test('S16-1 还没有启用时，回答里点名「Bot 管理」页：要管理�
   assert.match(answer.said, /Bot 管理/, '回答里要点名「Bot 管理」页。成员看到的回答：\n' + answer.said);
 });
 
-// S16-1 的另一半：只给一部分成员启用。管理员在「Bot 管理」页选择给哪些成员启用（页上的表单，或者 circle-hub bot scope selected 加
-// circle-hub bot member-enable），被启用的成员才有机器人。下面用命令写一遍，用页上的表单再写一遍。
+// The other half of S16-1: enable it for only some members. The administrator chooses them on the 「Bot 管理」 page (the form, or `circle-hub bot scope selected` plus
+// `circle-hub bot member-enable`). Only those members have a bot. The cases below do it once by command and once by the form.
 
 test('S16-1 管理员只给成员甲启用：甲给机器人发话，得到回答，话送到了他自己的机器人', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -244,9 +244,9 @@ test('S16-1 没有给乙启用：他在登录一台电脑时申请机器人的�
 
 // ------------------------------------------------------------------------------------------------------------------ S16-2
 
-// S16-2 这台电脑能不能用他的机器人。
-// 目标：不用他单独同意，由 Hub 控制：「Bot 管理」页给他启用了，他在插件里登录以后就能用。
-// 今天（部分）：登录时要单独同意这台电脑使用机器人；没同意的，打开机器人时会提示重新登录。
+// S16-2 Whether this computer can use his bot.
+// Target: he does not consent separately. The Hub decides: once the 「Bot 管理」 page has enabled it, signing in through the plugin is enough.
+// Today (partial): sign-in still asks him to consent for this computer; without that consent, opening the bot asks him to sign in again.
 
 test('S16-2 管理员给他启用了：他在一台电脑上登录（标准授权，不勾任何同意），这台电脑就能用机器人', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
@@ -289,9 +289,9 @@ test('S16-2 他有两台电脑：每台登录都不用单独同意，打开机�
 
 // ------------------------------------------------------------------------------------------------------------------ S16-3
 
-// S16-3 机器人用哪个大模型。
-// 目标：由管理员在 Hub 的「Bot 管理」页配置 API，和他电脑上 Circle 连的那个无关。密钥只在 192.0.2.90 上。
-// 今天（能）：同目标
+// S16-3 Which model the bot uses.
+// Target: the administrator configures the API on the Hub's 「Bot 管理」 page. It is not the model Circle on his computer is connected to. The key stays only on 192.0.2.90.
+// Today (holds): the same.
 
 test('S16-3 管理员在「Bot 管理」页上配置机器人用的大模型（服务地址、模型、密钥）：那一页上有填这些的表单', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
@@ -363,9 +363,9 @@ test('S16-3 普通成员改不了这份配置：提交保存的表单被拒绝�
 
 // ------------------------------------------------------------------------------------------------------------------ S16-4
 
-// S16-4 他电脑上的 Circle 没有连大模型。
-// 目标：照样能用机器人。
-// 今天（能）：同目标
+// S16-4 Circle on his computer is not connected to a model.
+// Target: the bot still works.
+// Today (holds): the same.
 
 test('S16-4 电脑上的 Circle 连的是别的大模型：机器人用哪个由 Hub 定，请求里带上自己的模型地址或密钥被拒绝，机器人用的仍是管理员配的（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -382,10 +382,10 @@ test('S16-4 电脑上的 Circle 连的是别的大模型：机器人用哪个由
 
 // ------------------------------------------------------------------------------------------------------------------ S16-5
 
-// S16-5 他用的是终端版 Circle。
-// 目标：终端版和桌面版一样，能看到机器人。
-// 今天（不能）：今天只有桌面版的侧边栏有「我的机器人」，终端版没有入口。
-// 终端版的窗口里有没有入口是 Circle 一侧的事，这里写不了；Hub 一侧要成立的是：终端版用设备码登录得到的令牌，和桌面版一样能用机器人。
+// S16-5 He uses the terminal build of Circle.
+// Target: the terminal build sees the bot the same way the desktop build does.
+// Today (does not hold): only the desktop sidebar has 「我的机器人」; the terminal build has no entry.
+// Whether the terminal window has that entry is Circle's. What has to hold on the Hub side: a token from a device-code sign-in on the terminal build can use the bot the same way a desktop token can.
 
 test('S16-5 终端版 Circle 用设备码登录（不勾任何同意）：同样能用机器人，看到的会话和桌面版的是同一个', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
@@ -415,9 +415,9 @@ test('S16-5 终端版 Circle 用设备码登录：在终端里说的话，桌面
 
 // ------------------------------------------------------------------------------------------------------------------ S16-6
 
-// S16-6 每个人在 192.0.2.90 上的工作区。
-// 目标：每个人有自己的一块工作区（workspace）。机器人在里面干活，他的文件、会话和编译结果都在里面，别人看不到。
-// 今天（部分）：今天每个成员在服务器上有自己的目录和文件区，但机器人还不能在里面干活。
+// S16-6 Each person's workspace on 192.0.2.90.
+// Target: each person has a workspace of their own. The bot works in it, and that person's files, sessions and compile results stay there, unseen by anyone else.
+// Today (partial): each member already has a directory and a file area on the server, but the bot cannot yet work inside it.
 
 test('S16-6 每个成员在 Hub 上有自己的文件空间：甲放进去的文件，乙和管理员都读不到（404），甲自己读得到（今天已有）', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
@@ -449,9 +449,9 @@ test('S16-6 工作区按成员分开，会话也一样：甲的会话编号，�
   assert.ok(!JSON.stringify(host.messagesOf(b.user.id)).includes('只有甲知道的话'), '甲的话没有进乙的会话');
 });
 
-// S16-6 的另一半：机器人在他自己的工作区里干活。Hub 一侧能看到的是：Hub 给机器人宿主的每次调用，带着调用的这个人自己的工作区
-// （Hub 那台机器上他自己的一块文件夹）；他发给机器人的文件放进这一块；别人在参数里点名他的文件或他的工作区，都被拒绝。机器人在里面
-// 怎么编译、编译结果怎么留，是宿主（Circle 一侧）的事，这里没有入口可检查。
+// The other half of S16-6: the bot works in his own workspace. What the Hub can see: every call it hands the bot host carries that caller's own workspace
+// (his folder on the Hub machine). Files he sends the bot go into that folder. Someone else naming his file or his workspace in a parameter is refused. How the bot
+// compiles there, and where the result stays, is the host's (Circle's). This test has no way to look at that.
 
 /** The sentence a case fails with when the Hub hands the host no workspace at all. */
 const NO_WORKSPACE = '这个提交没有给每个成员一块工作区：Hub 转给机器人宿主的调用里没有工作区';

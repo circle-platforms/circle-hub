@@ -184,7 +184,7 @@ describe('pack checks', () => {
     });
 
     it('refutes an expected result with no quotation, quote at case level, or quote missing reference', () => {
-      // 缺 quote
+      // missing quote
       const noQuote = {
         ...makeGoodDraft(),
         expected: [{ text: '健康检查正常', quote: null as never }],
@@ -201,7 +201,7 @@ describe('pack checks', () => {
       assert.ok(outcomes1[0].statement.includes('"reference":'));
       assert.equal(outcomes1[0].pointer, '/slots/cases/0/data/expected/0/quote');
 
-      // quote 放在用例一级
+      // quote sits on the case, not on an expectation
       const caseLevel = {
         ...makeGoodDraft(),
         expected: [{ text: '用例一级带引文' }],
@@ -227,7 +227,7 @@ describe('pack checks', () => {
       assert.ok(outcomes2[0].statement.includes('"reference":'));
       assert.equal(outcomes2[0].pointer, '/slots/cases/0/data/expected/0/quote');
 
-      // quote 缺 reference
+      // quote has no reference
       const missingRef = {
         ...makeGoodDraft(),
         expected: [

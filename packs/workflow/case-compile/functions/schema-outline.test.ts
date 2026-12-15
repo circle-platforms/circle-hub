@@ -18,25 +18,25 @@ test('fields are listed with type, required mark, values and the schema\'s own d
   };
   assert.deepEqual(schemaOutline(schema, 'plan.data'), [
     'kind*: "flat" | "block"',
-    'note: string（非空，至多 80 字符） — 一行说明',
-    'wait: integer（1..600）',
-    'steps*: 列表（至少 1 项，至多 9 项），每项：',
-    '  下列之一',
-    '    · kind="SEND"：对象：',
-    '      kind*: 固定为 "SEND"',
-    '      call*: 对象；可带其它键：',
-    '        args*: 列表，每项 string',
-    '        keywords: 对象；其余键的值：string | integer（0..）',
-    '    · kind="PICK"：对象：',
-    '      kind*: 固定为 "PICK"',
-    '      from*: string（形如 /^[a-z]+$/）',
+    'note: string (non-empty, at most 80 characters) — 一行说明',
+    'wait: integer (1..600)',
+    'steps*: list (at least 1 item, at most 9 items), each item:',
+    '  one of',
+    '    · kind="SEND": object:',
+    '      kind*: fixed as "SEND"',
+    '      call*: object; other keys allowed:',
+    '        args*: list, each item string',
+    '        keywords: object; other keys\' values: string | integer (0..)',
+    '    · kind="PICK": object:',
+    '      kind*: fixed as "PICK"',
+    '      from*: string (matches /^[a-z]+$/)',
   ]);
 });
 
 test('a structure written out before is named where it comes again, not repeated', () => {
   const quote = { type: 'object', additionalProperties: false, required: ['reference', 'text'], properties: { reference: { type: 'string', minLength: 1, description: '引用的来源，形如 tree:<根>/<路径>@<条目>；由 Hub 逐字核对' }, text: { type: 'string', minLength: 1, description: '引用的原文，逐字' } } };
   const lines = schemaOutline({ type: 'object', properties: { first: { type: 'object', properties: { quote } }, second: { type: 'object', properties: { quote } } } }, 'data');
-  assert.deepEqual(lines.filter((line) => line.includes('quote')), ['    quote: 对象：', '    quote: 同 data.first.quote']);
+  assert.deepEqual(lines.filter((line) => line.includes('quote')), ['    quote: object:', '    quote: same as data.first.quote']);
   assert.equal(lines.filter((line) => line.includes('引用的原文')).length, 1);
 });
 
@@ -75,15 +75,15 @@ test('the plan-ir field list names a titled definition at its uses and writes it
   const notes = { kind: '格式名', names: '起名字', 'names.*.role': '远近', rows: '各行', 'rows[].where': '这一行的位置', '$defs.place': '位置的两种写法', '$defs.place.line': '第几行' };
   const text = planIrOutline(schema, { titles: { place: '位置' }, notes });
   const lines = text.split('\n');
-  assert.ok(lines.includes('kind*: 固定为 "demo@1" — 格式名'));
-  assert.deepEqual(lines.slice(lines.indexOf('names: 对象 — 起名字：'), lines.indexOf('names: 对象 — 起名字：') + 3), ['names: 对象 — 起名字：', '  <名字>: 对象：', '    role*: "near" | "far" — 远近']);
-  assert.ok(lines.includes('  where*: 位置（写法见文末） — 这一行的位置'), text);
-  assert.ok(lines.includes('    verb*: string（非空）'), 'a definition without a title is set in where it is used');
-  assert.deepEqual(lines.slice(lines.indexOf('## 位置')), ['## 位置', '下列之一 — 位置的两种写法', '  · 形状 1：对象：', '    line*: integer（1..） — 第几行', '  · 形状 2：对象：', '    mark*: string（非空）', '']);
-  assert.throws(() => planIrOutline(schema, { notes: { ...notes, 'rows[].absent': '没有这个字段' } }), /rows\[\]\.absent 对不上/);
+  assert.ok(lines.includes('kind*: fixed as "demo@1" — 格式名'));
+  assert.deepEqual(lines.slice(lines.indexOf('names: object — 起名字:'), lines.indexOf('names: object — 起名字:') + 3), ['names: object — 起名字:', '  <name>: object:', '    role*: "near" | "far" — 远近']);
+  assert.ok(lines.includes('  where*: 位置 (written at the end) — 这一行的位置'), text);
+  assert.ok(lines.includes('    verb*: string (non-empty)'), 'a definition without a title is set in where it is used');
+  assert.deepEqual(lines.slice(lines.indexOf('## 位置')), ['## 位置', 'one of — 位置的两种写法', '  · shape 1: object:', '    line*: integer (1..) — 第几行', '  · shape 2: object:', '    mark*: string (non-empty)', '']);
+  assert.throws(() => planIrOutline(schema, { notes: { ...notes, 'rows[].absent': '没有这个字段' } }), /rows\[\]\.absent does not match/);
   const { rows: _rows, 'rows[].where': _where, ...withoutRows } = notes;
-  assert.throws(() => planIrOutline(schema, { notes: withoutRows }), /顶层字段 rows 没有说明/);
-  assert.throws(() => planIrOutline(schema, { titles: { absent: '没有' }, notes }), /没有的定义 absent/);
+  assert.throws(() => planIrOutline(schema, { notes: withoutRows }), /top-level field rows has no note/);
+  assert.throws(() => planIrOutline(schema, { titles: { absent: '没有' }, notes }), /definition that is not there: absent/);
 });
 
 test('the plan-ir field list the pack ships is the one of the schema and the notes it ships', () => {

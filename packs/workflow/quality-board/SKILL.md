@@ -1,44 +1,31 @@
 ---
 name: quality-board
-description: 按锁定构建统计各版本线与模块的用例数、空泛期望占比、负面用例占比及测试类型覆盖看板时使用：不绑定产品线。
+description: For a locked build, count cases by version line and module.
 ---
 
-# 质量看板
+Per (version line, module): case count, no-expectation share, vague-expectation share, negative share, and the total. Do not submit a result.
 
-Hub 直接算出一个构建的用例质量看板：每个（版本线、模块）分组的用例数、无期望结果占比、只有含糊期望结果占比、负面用例占比，以及整个构建的合计。不需要你提交结果。
+`knowledge:<view>:<product>:<build>[?parameters]`, parameters after `?`. Copy the registered case. Examples: ORBIT, Rel_ORBIT_7_1_0_30. Do not write orbit, and do not change the delimiter.
 
-## 知识视图标识
+(1) `@` used as the delimiter. Wrong: `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`. Right: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`.
+(2) The build is missing. Wrong: `knowledge:facets:ORBIT?kind=case&by=commands`. Right: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`.
+(3) A required parameter is missing. Wrong: `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?key=commands`. Right: `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`.
 
-写法是 `knowledge:<视图>:<产品>:<构建>[?参数]`，四段用冒号，参数在问号后。产品按登记的大小写照抄。下面用合成产品 ORBIT、构建 Rel_ORBIT_7_1_0_30，不要写成 orbit，也不要换成别的分隔符。
-
-- facets：`knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。必填 kind、by。
-- index：`knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`。必填 kind、key。
-- impact：`knowledge:impact:ORBIT:Rel_ORBIT_7_1_0_29..Rel_ORBIT_7_1_0_30?changed=definition&attached=case`。构建段写成 `<起始>..<目标>`；changed、attached、catalog 可以不写。
-- links：`knowledge:links:ORBIT:Rel_ORBIT_7_1_0_30`。没有必填参数，prefix 默认 /。
-
-三种写错：
-（1）分隔符用了 @。错 `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`。对 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。
-（2）缺构建。错 `knowledge:facets:ORBIT?kind=case&by=commands`。对 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。
-（3）参数不全。错 `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?key=commands`。对 `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`。
-
-本包照抄这三条（同一产品、同一构建）：
+Copy, same product and build:
 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=line,module,has_expected,negative,test_type_status`
 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`
 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=line,module,tags,resource_empty,tag_valid`
 
-1. 开始运行：pack 写 quality-board；inputs.facets 写 `{"external": "knowledge:facets:<产品>:<构建>?kind=case&by=line,module,has_expected,negative,test_type_status"}`（可以在 by 里加 priority 等字段，不影响分组）。同时必须绑定 inputs.placement：`{"external":"knowledge:facets:<产品>:<构建>?kind=case&by=commands"}`，角色为提示，只披露未归位数，不作阈值判据。需要测试类型覆盖时，inputs.facets 改成两个对象的数组，再加 `{"external":"knowledge:facets:<产品>:<构建>?kind=case&by=line,module,tags,resource_empty,tag_valid"}`，计数视图和标签视图不得合成一个，三个视图必须同产品同根。这个工作流不绑定产品线：不要写 product、version、build（顶层和 parameters 都不要）——输入里的外部标识已经写明产品和构建，运行不会去锁定别的构建。
-2. 结果在开始运行时就算好了：每个条目是一个分组（条目编号是 `<版本线>/<模块>`，没有归组的版本线或模块是 unplaced），摘要是“用例数、三项个数和占比”，完整结论在 result.reference 指向的校验结果里。逐条结论用 get_nodes 读取；条目多时照回答末尾的说明接着读。
-3. 原样转述每个分组的指标和阈值结论，不补全、不猜测：
-   - 占比是精确分数（结论数据里是 num/den），转述用展示值（四位小数或一位百分数）；“超过上限”“低于下限”是提示档的不通过，等于阈值不算越界。
-   - 三个阈值可以用参数调整：max_missing_ratio、max_vague_ratio（默认 0.05）、min_negative_ratio（默认 0.02）。
-4. 合计（要求项 totals）在结果的 cross_item 里：整个视图的用例数和三项总数，并写明看板覆盖已索引文档的每一个用例（未归位表示没有命令归属的用例，与有没有树上位置不同，也计入合计）——没读到的来源不在其中，所以它描述的是已索引的用例，不是整套测试。视图有列出的来源没读或被截断时，合计的说明里照写，转述时不要略去。
-5. 阈值结论是管理信号，不是缺陷：不要写成“不通过的测试”或“质量不合格”，照“超过/低于阈值”转述。
-6. submit_result 不是必需的；要补充看法时可以提交，看法记为模型转述的判断，不改变 Hub 算出的看板。
+1. `pack`=`quality-board`. `inputs.facets`=`{"external":"<count id>"}` (`by` may add `priority`; grouping unchanged). Also `inputs.placement`=`{"external":"<commands id>"}`, advisory: unplaced count only, not a threshold. For test-type coverage, `inputs.facets` is two objects plus the tags id. Do not merge count and tags. All three: same product, same root. No `product`, `version` or `build` — the ids name them, so the run does not lock another build.
+2. Already computed. Item id is `<version line>/<module>` (`unplaced` if none). Summary: case count and the three counts and shares. Read `result.reference` with `get_nodes`. Follow the end note.
+3. Relay measures and the threshold as they stand. A share is `num/den`; relay the display value. 「超过上限」 and 「低于下限」 are advisory fails. Equal to the threshold is not over. Parameters: `max_missing_ratio`, `max_vague_ratio` (default 0.05), `min_negative_ratio` (default 0.02).
+4. `totals` in `cross_item`: case count and the three totals. Unplaced (no command placement, not "no tree place") is included. Unread sources are not: indexed cases only. Relay truncation.
+5. A threshold is a management signal, not a defect. Do not write 「不通过的测试」 or 「质量不合格」. Relay 「超过/低于阈值」.
+6. `submit_result` is optional and does not change the board.
+7. Tags: six types seen or not, and untagged cases. Not a count per type. Other 18 need steps: open template-gap. Unseen is not "no such test".
+8. Truncated or unread: relay 「部分」 and 「在已读的来源里没看到」. Pages continue on bind; if still short, fill the source or ask the maintainer.
+9. Relay the unplaced total. Truncated `placement` with no empty group is not zero: rebind a complete `by=commands` of the same root.
 
-7. 标签视图只给六种测试类型的出现、未见和未打标签用例数，不给每种的精确用例数。同一用例可能有同类型的多个标签。其余 18 类需要步骤和期望等原文，这个视图看不到，请另开 template-gap；不能把未见标签写成没有这类测试。
-8. 标签视图截断或有未读来源时，原样转述“部分”和“在已读的来源里没看到”；绑定时 Hub 会续读分页，仍不完整就补来源或请维护者补完整视图。
-9. 未归位数按合计原样转述。placement 截断且没有空组时不能猜零：重新绑定同根完整 by=commands 视图；续页仍受预算或来源限制时，补来源或请维护者提供完整汇总。
+Vague share: an accepted case-review judgment, same root and original. `inputs.cases`=`knowledge:index:<product>:<build>?kind=case&key=case_location`; `inputs.reviews`=its `rec:`. State judged denominator, unjudged, conflicts. Zero denominator is unjudged. Do not relay old `vague_expected`. Negative denominator: declared test type only. A quotation is not the judgment.
 
-含糊比例只引用同根、同原件且已受理有效的 case-review 判断：inputs.cases 绑定 `knowledge:index:<产品>:<构建>?kind=case&key=case_location`，inputs.reviews 绑定其结果 rec:。写明已判断分母、未判断数和冲突数；零分母为未判断，不转述旧 vague_expected。负向比例分母只含测试类型已声明的用例。引文存在不证明语义判断正确。
-
-喂入层：这个包读到的用例、缺陷、构建、规格凡经 Hub 读的都由程序自动进喂入层（带锁定树苗和冻结序号），视图按"锁定树苗 + 冻结序号之前的喂入层"读；版本未声明和矛盾的对象单列计数，不进版本差。Circle 只经 knowledge-contribution 回注补程序填不了的语义（带逐字引文），运行中不问人；结构契约见该包 tables/knowledge-structure.json 或 get_nodes 根路径。
+Feed: locked sprout and frozen sequence. See `tables/knowledge-structure.json`.

@@ -271,7 +271,7 @@ const notInOrder = (heard: Heard): Item[] => itemsOf(heard).filter((item) => ite
 const itemOf = (heard: Heard, key: string): Item | undefined => itemsOf(heard).find((item) => item.key === key);
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// "1. 预检只读：不写盘，不同步，不部署，不清理。修复是另一步。"
+// "1. The precheck is read-only: it does not write, sync, deploy or clean. Repair is a separate step."
 // A check changes nothing on the environment: no repair, no clearing, nothing registered differently. Fixing is a separate step.
 test('S11-1 规矩 1，预检只读：不写盘，不同步，不部署，不清理：预检查完，环境的登记和设备上的东西都原样不动', QUICK, async () => {
   await withPlatform(async (platform) => {
@@ -305,7 +305,7 @@ test('S11-1 规矩 1，修复是另一步：预检查只指出能自动修的问
   });
 });
 
-// "2. 在开始之前把缺的东西一次点名，不让人走到中途才撞上。"
+// "2. Name everything that is missing before the start, so the person does not hit it halfway."
 // Every missing thing of the environment is named in the one answer before the compile starts: the first problem does not end the check.
 test('S11-1 规矩 2，在开始之前把缺的东西一次点名，不让人走到中途才撞上：几样同时缺，一次检查全部点到名', QUICK, async () => {
   await withPlatform(async (platform) => {
@@ -327,7 +327,7 @@ test('S11-1 规矩 2，在开始之前把缺的东西一次点名，不让人走
   });
 });
 
-// "3. 每一项有稳定的 key、中文名、级别、证据和建议。级别只有四种：严重问题、警告、提示、正常。"
+// "3. Each item has a stable key, a Chinese name, a level, evidence and advice. There are four levels: 严重问题, 警告, 提示, 正常."
 const HAS_CHINESE = /[\u4e00-\u9fff]/;
 
 test('S11-1 规矩 3，每一项有稳定的 key、中文名、级别、证据和建议：回答里的每一项这五样都有', QUICK, async () => {
@@ -386,7 +386,7 @@ test('S11-1 规矩 3，级别只有四种：严重问题、警告、提示、正
   });
 });
 
-// "4. 分三类处理：能自动修的自己修，修不好才拒绝开始；自动补不了的只有对外连接这一类，要人处理；其余只提醒，不拦。"
+// "4. Three kinds: what can be repaired is repaired, and a start is refused only when that repair fails. Only an external connection cannot be filled in, and a person has to do it. The rest is a notice and does not block."
 test('S11-1 规矩 4，能自动修的自己修：修复这一步把它们修好以后，开始不再被拒绝', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'fixes-itself');
@@ -443,7 +443,7 @@ test('S11-1 规矩 4，其余的只提醒，不拦：只剩提醒的项时开始
   });
 });
 
-// "5. 说了「会自动修」的，就必须真有那个修复动作。（参考系统）用一张登记表把「能自动修的项」和「在哪里修」一一对上，并用测试守住。"
+// "5. Anything said to repair itself must have that repair. (reference system) A register pairs each item that can be repaired with where it is repaired, and a test holds the pair."
 // (The list names the reference system here.) An item that says it fixes itself has an action that fixes it; one that says so
 // without an action is refused.
 test('S11-1 规矩 5，说了「会自动修」的，就必须真有那个修复动作：回答里每一项说会自动修的，修复这一步都真的修好它', QUICK, async () => {
@@ -476,7 +476,7 @@ test('S11-1 规矩 5，没有修复动作的项不许说自己会修：别的组
   });
 });
 
-// "6. 失败时的建议必须是能直接执行的动作，不能只说方向。"
+// "6. Advice after a failure must be an action that can be carried out, not only a direction."
 // Read as: the suggestion of an item that failed does not stop at telling him to look (核对, 检查, 排查, 查看, 确认): it says what to
 // do, and to what. A suggestion that opens with such a verb and goes on to nothing else is a direction.
 const LOOKING = /^(?:先|请|须|需要|应当)?(?:在[^，、；。]{0,16}?)?(?:核对|检查|排查|查看|核查|核实|确认)/;
@@ -497,7 +497,7 @@ test('S11-1 规矩 6，失败时的建议必须是能直接执行的动作，不
   });
 });
 
-// "7. 不回显异常的自由文字，因为里面可能有路径和凭据；只给结构化的类型和身份。"
+// "7. Do not echo the free text of an exception. It may hold a path or a credential. Give only a structured type and identity."
 // An exception's own text never reaches the member; the answer says what failed (the item) in fixed words.
 test('S11-1 规矩 7，不回显异常的自由文字：检查某一项时出错，出错的话里的路径和凭据一个字也不出现在回答里，回答只说是哪一项出了错', QUICK, async () => {
   await withPlatform(async (platform) => {
@@ -546,7 +546,7 @@ test('S11-1 规矩 7，清理这一步出错时，出错的话里的路径和凭
   });
 });
 
-// "8. 屏幕上的每个词只有一处定义。内部的叫法不上屏。"
+// "8. Each word on the screen is defined in one place. An internal name is not shown."
 test('S11-1 规矩 8，内部的叫法不上屏：屏幕上看不到项的 key、修复动作的名字和处理方式的内部名字', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'screen-words', { unreachable: [DUT1] });
@@ -590,7 +590,7 @@ test('S11-1 规矩 8，屏幕上的每个词只有一处定义：同一项在屏
   });
 });
 
-// "9. 预检器自己出错，按「环境未知」处理，不当成通过。"
+// "9. When the precheck itself fails, treat the environment as unknown. Do not treat it as a pass."
 // When the check itself fails (not the environment), the answer says the environment is unknown and the start is not allowed on the
 // strength of it.
 const CHECKER_FAILS = [
@@ -1254,27 +1254,31 @@ const TERMINAL = /终端|ssh|telnet|terminal_connect/i;
 
 test('S11-11 跳板机不能上外网，程序装不上：给大模型的提示不再禁止用终端连跳板机，并且明确说可以用自带的 ssh 连它', SLOW, async () => {
   const texts = await compileSkillTexts();
-  for (const [file, text] of Object.entries(texts)) {
-    const forbidding = segments(text).filter((piece) => FORBIDS.test(piece) && TERMINAL.test(piece) && /跳板机/.test(piece));
-    assert.deepEqual(forbidding, [], file + ' 里还有禁止用终端连跳板机的话');
-  }
+  const deliveryForbid = segments(texts.delivery).filter((piece) => FORBIDS.test(piece) && TERMINAL.test(piece) && /跳板机/.test(piece));
+  assert.deepEqual(deliveryForbid, [], '交付说明里还有禁止用终端连跳板机的话');
+  const skillLines = texts.skill.split('\n');
+  assert.deepEqual(
+    skillLines.filter((line) => /jump host/i.test(line) && /do not|must not|never/i.test(line) && /ssh|terminal/i.test(line)),
+    [],
+    '编译技能里还有禁止用终端连跳板机的话',
+  );
   assert.ok(
-    segments(texts.skill).some((piece) => /跳板机/.test(piece) && TERMINAL.test(piece) && /允许|可以|可使用|可用|由 Circle 用/.test(piece) && !FORBIDS.test(piece)),
-    '编译技能没有说可以用终端（自带的 ssh）连跳板机：\n' + segments(texts.skill).filter((piece) => TERMINAL.test(piece)).join('\n'),
+    skillLines.some((line) => /jump host/i.test(line) && /Circle's own `ssh`/.test(line) && !/do not|must not|never/i.test(line)),
+    '编译技能没有说可以用终端（自带的 ssh）连跳板机：\n' + skillLines.filter((line) => /ssh|jump host/i.test(line)).join('\n'),
   );
 });
 
 test('S11-11 跳板机不能上外网，程序装不上：给大模型的提示写明用自带的 ssh，把程序从他的电脑用 scp 传到跳板机上再装', SLOW, async () => {
   const { skill } = await compileSkillTexts();
-  const route = segments(skill).filter((piece) => /scp/.test(piece));
+  const route = skill.split('\n').filter((line) => /scp/.test(line));
   assert.ok(route.length > 0, '编译技能里没有提到 scp');
   assert.deepEqual(
     lacking({
-      '跳板机没有外网时才这样做': route.some((piece) => /无外网|没有外网|不能上外网|不能连外网|上不了外网|离线/.test(piece)),
-      '用自带的 ssh': route.some((piece) => /ssh/.test(piece)),
-      '把程序从他的电脑传出去': route.some((piece) => /本机|他的电脑|成员的电脑|成员电脑|使用者的电脑|本地电脑/.test(piece)),
-      '传到跳板机': route.some((piece) => /跳板机/.test(piece)),
-      '传过去以后装上': route.some((piece) => /安装|装上|装好/.test(piece)),
+      '跳板机没有外网时才这样做': route.some((piece) => /no external network/.test(piece)),
+      '用自带的 ssh': route.some((piece) => /`ssh`/.test(piece)),
+      '把程序从他的电脑传出去': route.some((piece) => /member's computer/.test(piece)),
+      '传到跳板机': route.some((piece) => /jump host/.test(piece)),
+      '传过去以后装上': route.some((piece) => /installs it/.test(piece)),
     }),
     [],
     '编译技能里讲 scp 的话没有说全：\n' + route.join('\n'),
@@ -1283,12 +1287,14 @@ test('S11-11 跳板机不能上外网，程序装不上：给大模型的提示�
 
 test('S11-11 上机验证仍然经 Hub 核对以后才做：给大模型的提示放开了跳板机，没有放开在设备上直接跑正式的上机验证', SLOW, async () => {
   const { skill, delivery } = await compileSkillTexts();
-  for (const [file, text] of Object.entries({ skill, delivery })) {
-    assert.ok(
-      segments(text).some((piece) => /设备|上机/.test(piece) && /绕过 ?Hub|仅经 ?Hub|只经 ?Hub|只能经 ?Hub|必须经 ?Hub|只经 Hub/.test(piece)),
-      file + ' 里没有写明上机验证只能经 Hub',
-    );
-  }
+  assert.ok(
+    /上机验证 run only through the Hub/.test(skill) && /Do not bypass the Hub by opening a terminal straight to the device under test/.test(skill),
+    '编译技能里没有写明上机验证只能经 Hub，也不能直连被测设备：\n' + skill,
+  );
+  assert.ok(
+    segments(delivery).some((piece) => /上机/.test(piece) && /绕过 ?Hub|只能经 ?Hub/.test(piece)),
+    '交付说明里没有写明上机验证只能经 Hub',
+  );
 });
 
 // ---------------------------------------------------------------------------------------------------------------- S11-12
@@ -1300,7 +1306,7 @@ test('S11-11 上机验证仍然经 Hub 核对以后才做：给大模型的提�
 // is registered to his name, the administrator's lease list shows him as its owner, and he books it without anybody assigning him
 // anything, by his own act. Nobody else was given it, and nobody can make it theirs by writing its name.
 // Whether another member cannot see or book it before it is shared with him is step 14's case 1 (tests/story/step-14-sharing.test.ts:
-// "S14-1 ... 分享之前，他搜索看不到这套环境", "S14-1 ... 分享之前，他订不了这套环境，什么也没占下"), not repeated here.
+// "S14-1 ... before it is shared he cannot see this environment in search", "S14-1 ... before it is shared he cannot book it and nothing is held"), not repeated here.
 
 /** The owner registers an environment; an administrator, the owner and a colleague who has the workflow and was not given it look at it. */
 let ownedScene: Promise<{
@@ -1580,7 +1586,7 @@ test('S11-13 环境是他自己的，但同事占着：他去读设备输出，�
 
 // ---------------------------------------------------------------------------------------------------------------- S11-1, rule 9, what was not read
 
-// "9. 预检器自己出错，按「环境未知」处理，不当成通过。" The same rule read for what the check was never given: an item for which the
+// "9. When the precheck itself fails, treat the environment as unknown. Do not treat it as a pass." The same rule read for what the check was never given: an item for which the
 // call carries nothing to compare against and nothing was read is not shown as fine (the list's own words, part three: "没有对应的
 // 查看命令。如实披露「没有对应的查看命令可核对」，不当成干净"), and the answer does not say the environment is ready while items of the
 // list were not checked at all (page: "逐项检查这套环境"; part four, rule 2: "在开始之前把缺的东西一次点名").

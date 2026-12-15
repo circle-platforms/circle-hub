@@ -33,7 +33,7 @@ test('explicit role declarations need the pack schema and origin, may leave the 
  assert.ok(produced.warnings.some(warning=>warning.includes('origin')),JSON.stringify(produced.warnings));
 });
 test('the help string is kept as a description and never changes a declared type',()=>{
- // famx README (命令语法): 类型只按原始 `type` 精确字段和本包的 ARGUMENT_TYPES 定义；help 只保留说明，不能改变类型。
+ // famx README (命令语法): a type comes only from the original `type` field and this pack's ARGUMENT_TYPES; help is kept as the description and never changes the type.
  const v4=produceCommandEntries(tree('<arg type="DOTTEDIP" help_string="IPv4 address or hostname"/>'));
  assert.deepEqual(data(v4).signatures.map(signature=>signature.params[0].type),['ipv4']);
  assert.equal(data(v4).signatures[0].params[0].description,'IPv4 address or hostname');

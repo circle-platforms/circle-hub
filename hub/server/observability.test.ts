@@ -52,7 +52,7 @@ test('ordinary MCP initialization leads to a bundled, version-pinned skill', asy
   assert.match(list.content[0].text ?? '', /^本次查询找到 1 个可用技能。\nHub 调用观测\n/);
   const { member_capabilities: _capabilities, ...listed } = list.structuredContent;
   const { packs: [pack] } = ListTaskPacksOutput.parse(listed);
-  assert.equal(pack.pack, 'hub-observability@1.0.0');
+  assert.equal(pack.pack, `hub-observability@${manifest.version}`);
   assert.equal(pack.digest, sha256Hex(canonicalBytes(manifest)));
   const read = await client.call('get_nodes', { pack: pack.pack, file: 'SKILL.md' });
   const file = GetNodesOutput.parse(read.structuredContent).skill_file;

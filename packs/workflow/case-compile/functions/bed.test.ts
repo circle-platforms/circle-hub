@@ -41,7 +41,7 @@ describe('自动化测试环境事实', () => {
   });
 
   it('只有服务器触发设备的网段不算盲网段（server 默认有触发能力）', () => {
-    // dut1（192.0.2.130）的网段上只有 dut1 与 server0（192.0.2.190，合成）：server 默认可触发，不盲。
+    // On dut1 (192.0.2.130) the subnet holds only dut1 and server0 (192.0.2.190, synthetic). A server can trigger by default, so the subnet is not blind.
     const doc = structuredClone(bedsOf());
     const bed = { ...doc[0], devices: [...doc[0].devices.filter((d) => d.type !== 'console' && d.name !== 'router0' && d.name !== 'client0'), { ...doc[0].devices.find((d) => d.name === 'server0')!, ipv4: [{ family: 'ipv4' as const, address: '192.0.2.190', subnet: '192.0.2.128/26', prefix: 26, value: 0n }] }] };
     const facts = bedFacts(bed);
@@ -52,10 +52,10 @@ describe('自动化测试环境事实', () => {
   it('部署按自动化测试环境座位收窄触发类型后，只剩 server 的网段又算盲；没有任何触发座位的网段仍盲', () => {
     const doc = bedsOf();
     const bed = { ...doc[0], devices: [...doc[0].devices.filter((d) => d.type !== 'console' && d.name !== 'router0' && d.name !== 'client0'), { ...doc[0].devices.find((d) => d.name === 'server0')!, ipv4: [{ family: 'ipv4' as const, address: '192.0.2.190', subnet: '192.0.2.128/26', prefix: 26, value: 0n }] }] };
-    // 部署声明本自动化测试环境 server 没有可用的主机 shell 座位：只有 server 的网段回到盲。
+    // The deployment says this test bed's server has no usable host-shell seat, so a subnet that has only the server is blind again.
     const narrowed = bedFacts(bed, new Set(['router', 'client']));
     assert.ok(narrowed.blind.some((f) => f.device === 'dut1'), JSON.stringify(narrowed.blind));
-    // dut0 的网段上有 router0 被删掉了：整张床没有任何 router/client/server 以外……
+    // router0 was removed from dut0's subnet. The bed has no trigger seat outside router, client and server.
     const none = bedFacts(bed, new Set<string>());
     assert.deepEqual(none.listeners, [], '没有任何触发座位时没有监听候选');
     assert.ok(none.blind.length >= 2, JSON.stringify(none.blind));
@@ -107,6 +107,7 @@ describe('declared address positions in runtime-contract@2', () => {
  });
  it('replacements must be bijective and targets must belong to the bed',()=>{
   const duplicate=addressInput('192.0.2.90',{source:'192.0.2.200',replacements:[{case:'192.0.2.200',bed:'192.0.2.90'},{case:'192.0.2.200',bed:'192.0.2.90'}]});assert.ok(checkAddresses(duplicate).some(v=>v.code==='case-compile.replacement_invalid'));
+  const twoPairs=addressInput('192.0.2.90',{source:'192.0.2.200',replacements:[{case:'192.0.2.200',bed:'192.0.2.90'},{case:'192.0.2.200',bed:'192.0.2.10'}]});assert.ok(checkAddresses(twoPairs).some(v=>v.code==='case-compile.replacement_invalid'));
   assert.ok(checkAddresses(addressInput('192.0.2.250',{source:'192.0.2.200',replacements:[{case:'192.0.2.200',bed:'192.0.2.250'}]})).some(v=>v.code==='case-compile.address_off_bed'));
  });
  it('an unchanged declared source is not treated as its replacement',()=>assert.ok(checkAddresses(addressInput('192.0.2.10',{replacements:[{case:'192.0.2.10',bed:'192.0.2.90'}]})).some(v=>v.code==='case-compile.replacement_missing')));

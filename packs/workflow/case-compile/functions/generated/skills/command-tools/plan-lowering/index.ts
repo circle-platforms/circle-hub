@@ -73,7 +73,11 @@ const addressKeyOf = (text: string): { family: AddressFamily; key: string; value
 };
 const isRfc3849Literal = (text: string): boolean => { const v6 = parseV6(text); return v6 !== null && (v6 >> 96n) === 0x20010db8n; };
 const extractIpTokens = (text: string): string[] => [...text.matchAll(/(?<![0-9a-fA-F:.])((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*)(?![0-9a-fA-F:.])/g)].map((m) => m[1]!).filter(Boolean);
-const splitTokens = (line: string): string[] => [...line.trim().matchAll(/'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g)].map((m) => m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(["\\])/g, '$1') : m[3]!));
+const COMMAND_TOKEN = /'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g;
+const splitTokens = (line: string): string[] => {
+  COMMAND_TOKEN.lastIndex = 0;
+  return [...line.trim().matchAll(COMMAND_TOKEN)].map((m) => m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(["\\])/g, '$1') : m[3]!));
+};
 const formatTokens = (tokens: readonly string[]): string => tokens.map((t) => (/[\s"'\\]/.test(t) || t === '' ? `"${t.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"` : t)).join(' ');
 const pathFromPrefix = (prefix: string): string[] => prefix.split('/').slice(2).map((s) => decodeURIComponent(s));
 const isReadOnlyCommand = (line: string, policy: LoweringPolicy | null | undefined): boolean => Boolean(policy?.read_only.some((prefix) => { const w = pathFromPrefix(prefix), t = splitTokens(line); return w.length > 0 && t.length >= w.length && w.every((x, i) => t[i] === x); }));
@@ -180,45 +184,117 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
   return problems;
 }
 
-function pickAddressCandidate(spec: AddressBindingSpec, reqSubnet: string | null, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): { ip: string; subnet: string | null } | null {
+/** Same numeric prefix test as the bed helpers: the address is on the interface subnet when the prefix bits match. */
+function onInterfaceSubnet(iface: LoweringIface, value: bigint): boolean {
+  const hostBits = (iface.family === 'ipv4' ? 32n : 128n) - BigInt(iface.prefix);
+  return (iface.value >> hostBits) === (value >> hostBits);
+}
+
+/** The one interface subnet that contains the address, or null when none or more than one does. */
+function soleInterfaceSubnet(ifaces: readonly LoweringIface[], family: AddressFamily, value: bigint): string | null {
+  const found = new Set<string>();
+  for (const iface of ifaces) if (iface.family === family && onInterfaceSubnet(iface, value)) found.add(iface.subnet);
+  return found.size === 1 ? [...found][0]! : null;
+}
+
+type AddressCandidate = { ip: string; subnet: string | null };
+
+/**
+ * Addresses this binding can use, in the existing seat / device / value order.
+ * A service keeps the one subnet of an interface on its host. A lease or a custom literal keeps the one inventory subnet that contains it.
+ * A subnet that is not that unique interface subnet stays null and is not asserted.
+ * Each binding is listed once; the same_subnet_as choice below does not list it again.
+ */
+function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): AddressCandidate[] {
+  const bedIfaces = ctx.bed?.devices.flatMap((dev) => [...dev.ipv4, ...dev.ipv6]) ?? [];
   if (spec.role === 'custom') {
-    const p = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
-    return p && p.family === spec.family ? { ip: spec.literal!, subnet: null } : null;
+    const parsed = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
+    if (!parsed || parsed.family !== spec.family) return [];
+    return [{ ip: spec.literal!, subnet: soleInterfaceSubnet(bedIfaces, spec.family, parsed.value) }];
   }
-  if (!ctx.bed) return null;
+  if (!ctx.bed) return [];
   const excluded = new Set(spec.exclude_seats ?? []);
   if (spec.role === 'leased_ip') {
     const prefix = `bed/${ctx.bed.name}/ip/`, nowMs = Date.parse(ctx.now ?? new Date(0).toISOString());
-    const cands = (ctx.leases ?? []).filter((l) => l.mine === true && (l.until === null || Date.parse(l.until) > nowMs) && l.key.startsWith(prefix))
+    return (ctx.leases ?? []).filter((l) => l.mine === true && (l.until === null || Date.parse(l.until) > nowMs) && l.key.startsWith(prefix))
       .map((l) => ({ ip: l.key.slice(prefix.length), parsed: addressKeyOf(l.key.slice(prefix.length)) }))
       .filter((c): c is { ip: string; parsed: NonNullable<ReturnType<typeof addressKeyOf>> } => Boolean(c.parsed) && c.parsed!.family === spec.family)
-      .sort((a, b) => (a.parsed.value < b.parsed.value ? -1 : a.parsed.value > b.parsed.value ? 1 : 0));
-    return cands[0] ? { ip: cands[0].ip, subnet: reqSubnet } : null;
+      .sort((a, b) => (a.parsed.value < b.parsed.value ? -1 : a.parsed.value > b.parsed.value ? 1 : 0))
+      .map((c) => ({ ip: c.ip, subnet: soleInterfaceSubnet(bedIfaces, spec.family, c.parsed.value) }));
   }
   const cands: Array<{ ordinal: number; device: string; value: bigint; ip: string; subnet: string | null }> = [];
   for (const dev of ctx.bed.devices) {
     if ((spec.device && dev.name !== spec.device) || excluded.has(dev.name)) continue;
     const okRole = spec.role === 'dut_interface' ? dev.type === 'load-balancer' : spec.role === 'backend_server' ? dev.type === 'server' : dev.type !== 'load-balancer' && dev.type !== 'console';
     if (!okRole) continue;
-    for (const iface of spec.family === 'ipv4' ? dev.ipv4 : dev.ipv6) if (!reqSubnet || iface.subnet === reqSubnet) cands.push({ ordinal: seatOrdinal.get(dev.name) ?? 9999, device: dev.name, value: iface.value, ip: iface.address, subnet: iface.subnet });
+    for (const iface of spec.family === 'ipv4' ? dev.ipv4 : dev.ipv6) cands.push({ ordinal: seatOrdinal.get(dev.name) ?? 9999, device: dev.name, value: iface.value, ip: iface.address, subnet: iface.subnet });
   }
   if (spec.role === 'backend_server') {
     for (const svc of ctx.bed.services) {
       if ((spec.device && svc.host !== spec.device) || excluded.has(svc.host)) continue;
       const hostDev = ctx.bed.devices.find((d) => d.name === svc.host);
       if (hostDev && hostDev.type !== 'server') continue;
-      const p = addressKeyOf(svc.ip);
-      if (p && p.family === spec.family) cands.push({ ordinal: 9999, device: svc.host, value: p.value, ip: svc.ip, subnet: reqSubnet });
+      const parsed = addressKeyOf(svc.ip);
+      if (!parsed || parsed.family !== spec.family) continue;
+      const subnet = soleInterfaceSubnet(hostDev ? (spec.family === 'ipv4' ? hostDev.ipv4 : hostDev.ipv6) : [], spec.family, parsed.value);
+      if (subnet === null) continue;
+      cands.push({ ordinal: 9999, device: svc.host, value: parsed.value, ip: svc.ip, subnet });
     }
   }
   cands.sort((a, b) => a.ordinal - b.ordinal || (a.device < b.device ? -1 : a.device > b.device ? 1 : 0) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
-  return cands[0] ? { ip: cands[0].ip, subnet: cands[0].subnet } : null;
+  return cands.map(({ ip, subnet }) => ({ ip, subnet }));
+}
+
+/**
+ * One pass over same_subnet_as. A component with a single root shares the intersection of its proved subnets.
+ * The root's existing candidate order picks that subnet. A cycle has no root and is left to the dependency loop.
+ * A binding alone keeps its first candidate, including a custom literal whose subnet cannot be proved.
+ */
+function sameSubnetChoices(bindings: Record<string, AddressBindingSpec>, candidates: ReadonlyMap<string, AddressCandidate[]>): Map<string, AddressCandidate | null> {
+  const next = new Map<string, string[]>();
+  for (const key of Object.keys(bindings)) next.set(key, []);
+  for (const [key, spec] of Object.entries(bindings)) {
+    const other = spec.same_subnet_as;
+    if (!other || other === key || !Object.hasOwn(bindings, other)) continue;
+    next.get(key)!.push(other);
+    next.get(other)!.push(key);
+  }
+  const choice = new Map<string, AddressCandidate | null>(), seen = new Set<string>();
+  for (const start of Object.keys(bindings)) {
+    if (seen.has(start)) continue;
+    const members: string[] = [];
+    const stack = [start];
+    while (stack.length > 0) {
+      const key = stack.pop()!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      members.push(key);
+      for (const name of next.get(key) ?? []) if (!seen.has(name)) stack.push(name);
+    }
+    const roots = members.filter((key) => { const dep = bindings[key]!.same_subnet_as; return !dep || !members.includes(dep); });
+    if (roots.length !== 1) continue;
+    const root = roots[0]!;
+    if (members.length === 1) { choice.set(root, candidates.get(root)?.[0] ?? null); continue; }
+    let shared: Set<string> | null = null;
+    for (const key of members) {
+      const mine = new Set<string>();
+      for (const cand of candidates.get(key) ?? []) if (cand.subnet !== null) mine.add(cand.subnet);
+      if (shared === null) shared = mine;
+      else for (const subnet of [...shared]) if (!mine.has(subnet)) shared.delete(subnet);
+    }
+    const chosen = (candidates.get(root) ?? []).find((cand) => cand.subnet !== null && shared!.has(cand.subnet));
+    for (const key of members) choice.set(key, chosen ? (candidates.get(key) ?? []).find((cand) => cand.subnet === chosen.subnet) ?? null : null);
+  }
+  return choice;
 }
 
 function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
-  const resolved = new Map<string, { ip: string; subnet: string | null }>(), replacements: Array<{ case: string; bed: string }> = [], problems: PlanLoweringProblem[] = [];
-  if (!bindings) return { resolved, replacements, problems };
-  const remaining = new Set(Object.keys(bindings).sort()), seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
+  const resolved = new Map<string, { ip: string; subnet: string | null }>(), problems: PlanLoweringProblem[] = [];
+  if (!bindings) return { resolved, problems };
+  const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
+  const candidates = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
+  const choice = sameSubnetChoices(bindings, candidates);
+  const remaining = new Set(Object.keys(bindings).sort());
   while (remaining.size > 0) {
     let progressed = false;
     for (const key of [...remaining]) {
@@ -226,28 +302,170 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
       if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `同网段引用 ${spec.same_subnet_as} 未声明或成环` });
       else {
-        const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null, pick = pickAddressCandidate(spec, reqSubnet, ctx, seatOrdinal);
-        if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
-        else {
-          resolved.set(key, pick);
-          if (spec.author_case_literal) {
-            const ak = addressKeyOf(spec.author_case_literal), bk = addressKeyOf(pick.ip);
-            if (ak && bk && ak.family === bk.family && !replacements.some((r) => r.case === spec.author_case_literal)) replacements.push({ case: spec.author_case_literal, bed: pick.ip });
-          }
-        }
+        const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
+        const pick = choice.get(key) ?? null;
+        if (!pick || (reqSubnet !== null && pick.subnet !== reqSubnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
+        else resolved.set(key, pick);
       }
       remaining.delete(key); progressed = true;
     }
     if (!progressed) { for (const k of remaining) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${k}`, message: 'address_bindings 存在同网段依赖环' }); break; }
   }
-  return { resolved, replacements, problems };
+  return { resolved, problems };
 }
 
-function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[]): T {
-  if (typeof value === 'string') return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => resolved.get(k)?.ip ?? (problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }), m)) as unknown as T;
-  if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, `${pointer}/${i}`, problems)) as unknown as T;
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, `${pointer}/${k}`, problems)])) as unknown as T;
+type AddressUse = { key: string; pointer: string; nth: number; ip: string };
+
+/** Command arguments and keyword parameters. A description, an assertion, or any other prose is not one. */
+function isExecutableParameter(pointer: string): boolean {
+  return /\/(?:steps\/\d+|blocks\/\d+\/call|manual_cleanup_blocks)\/(?:args\/\d+|keywords\/[^/]+)$/.test(pointer);
+}
+
+const WHOLE_URL = /^(https?:\/\/)(\[[^\]]+\]|\$\{addr:[a-zA-Z0-9_]+\}|[^\/?#:]+)(:\d+)?(\/.*)?$/;
+
+/** The command token, from the same split this module already uses, that contains [index, index+length). */
+function tokenCovering(text: string, index: number, length: number): string | null {
+  COMMAND_TOKEN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMMAND_TOKEN.exec(text))) {
+    const end = match.index + match[0].length;
+    if (index < match.index || index + length > end) continue;
+    return match[1] ?? (match[2] !== undefined ? match[2].replace(/\\(["\\])/g, '$1') : match[3] ?? '');
+  }
+  return null;
+}
+
+/** The token is exactly placeholder/prefix, and the prefix is inside 0..32 or 0..128 for this family. Same acceptance as manifest.parseInterface. */
+function cidrHolds(token: string, placeholder: string, family: 'ipv4' | 'ipv6'): boolean {
+  const slash = token.indexOf('/');
+  if (slash < 0 || token.slice(0, slash) !== placeholder || token.includes('/', slash + 1)) return false;
+  const prefixText = token.slice(slash + 1);
+  if (!/^\d{1,3}$/.test(prefixText)) return false;
+  const prefix = Number(prefixText);
+  const bits = family === 'ipv4' ? 32 : 128;
+  return Number.isInteger(prefix) && prefix >= 0 && prefix <= bits;
+}
+
+/** A placeholder is an address use when its command token is that placeholder, one URL whose host is that placeholder, or one CIDR whose address is that placeholder. */
+function isAddressPosition(text: string, index: number, length: number, family: 'ipv4' | 'ipv6'): boolean {
+  const token = tokenCovering(text, index, length);
+  if (token === null) return false;
+  const placeholder = text.slice(index, index + length);
+  if (token === placeholder) return true;
+  const match = WHOLE_URL.exec(token);
+  if (match) {
+    let host = match[2] ?? '';
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    return host === placeholder;
+  }
+  return cidrHolds(token, placeholder, family);
+}
+
+/** A token that is already an address, a whole URL, or an address/prefix. A placeholder is not one: it is counted only when it occupies an address position. */
+function fixedAddress(token: string): string | null {
+  const match = WHOLE_URL.exec(token);
+  if (match) {
+    let host = match[2] ?? '';
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    if (!addressKeyOf(host)) return null;
+    try {
+      const url = new URL(token);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+      const parsed = url.hostname.startsWith('[') && url.hostname.endsWith(']') ? url.hostname.slice(1, -1) : url.hostname;
+      if (parsed !== host) return null;
+    } catch { return null; }
+    return host;
+  }
+  if (token.includes('://')) return null;
+  if (addressKeyOf(token)) return token;
+  const slash = token.indexOf('/');
+  if (slash < 0 || token.includes('/', slash + 1)) return null;
+  const address = token.slice(0, slash), prefixText = token.slice(slash + 1), parsed = addressKeyOf(address);
+  if (!parsed || !/^\d{1,3}$/.test(prefixText)) return null;
+  const prefix = Number(prefixText), bits = parsed.family === 'ipv4' ? 32 : 128;
+  return Number.isInteger(prefix) && prefix >= 0 && prefix <= bits ? address : null;
+}
+
+/**
+ * Index of an address-position placeholder among address occurrences in this parameter.
+ * An occurrence is a fixed address token or an earlier placeholder that itself occupies an address position, in token order.
+ * A placeholder that is only a query value is not an occurrence. This is the index the lowered text's confirmed addresses use.
+ */
+function addressOccurrenceIndex(text: string, offset: number, resolved: ReadonlyMap<string, { ip: string }>): number {
+  let count = 0;
+  COMMAND_TOKEN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMMAND_TOKEN.exec(text))) {
+    const start = match.index, raw = match[0], end = start + raw.length;
+    if (start >= offset) break;
+    const value = match[1] ?? (match[2] !== undefined ? match[2].replace(/\\(["\\])/g, '$1') : match[3] ?? '');
+    const placeholders = [...raw.matchAll(/\$\{addr:([a-zA-Z0-9_]+)\}/g)];
+    let symbolic = 0;
+    for (const found of placeholders) {
+      const at = start + found.index;
+      if (at >= offset) break;
+      const family = addressKeyOf(resolved.get(found[1] ?? '')?.ip ?? '')?.family;
+      if (family && isAddressPosition(text, at, found[0].length, family)) symbolic += 1;
+    }
+    if (symbolic > 0) count += symbolic;
+    else if (end <= offset && fixedAddress(value)) count += 1;
+    if (end > offset) break;
+  }
+  return count;
+}
+
+/** Expand every `${addr:key}` the walker already visits. Record a use only for an address position in an executable parameter. */
+function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[], uses: AddressUse[]): T {
+  if (typeof value === 'string') {
+    return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (match, k: string, offset: number) => {
+      const ip = resolved.get(k)?.ip;
+      if (!ip) { problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }); return match; }
+      const family = addressKeyOf(ip)?.family;
+      if (family && isExecutableParameter(pointer) && isAddressPosition(value, offset, match.length, family)) uses.push({ key: k, pointer, nth: addressOccurrenceIndex(value, offset, resolved), ip });
+      return ip;
+    }) as unknown as T;
+  }
+  if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, `${pointer}/${i}`, problems, uses)) as unknown as T;
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, `${pointer}/${k}`, problems, uses)])) as unknown as T;
   return value;
+}
+
+/** An equal address is unchanged. A different key of the same family is a change; a different family is not one this recorder can state. */
+function changedLiteral(spec: AddressBindingSpec, ip: string): { from: string; source: string; target: string } | null {
+  const from = spec.author_case_literal, source = from ? addressKeyOf(from) : null, target = addressKeyOf(ip);
+  if (!from || !source || !target || source.family !== target.family || source.key === target.key) return null;
+  return { from, source: source.key, target: target.key };
+}
+
+/**
+ * Executable uses become positional rebindings and, when the pairs are one-to-one, replacements.
+ * An explicit author literal with no such use stays a rebinding and is not a replacement.
+ * The slot of that row is the author literal: there is no parameter position, and no check reads the slot text.
+ */
+function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefined, resolved: ReadonlyMap<string, { ip: string }>, uses: readonly AddressUse[]): { replacements: Array<{ case: string; bed: string }>; rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }> } {
+  const rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }> = [], pairs: Array<{ case: string; bed: string }> = [], seen = new Set<string>(), used = new Set<string>();
+  for (const use of uses) {
+    const spec = bindings?.[use.key], change = spec ? changedLiteral(spec, use.ip) : null;
+    if (!spec || !change) continue;
+    used.add(use.key);
+    rebindings.push({ slot: `${use.pointer}#${use.nth}`, from: change.from, to: use.ip, source_of_value: spec.role });
+    const pair = `${change.source}\0${change.target}`;
+    if (!seen.has(pair)) { seen.add(pair); pairs.push({ case: change.from, bed: use.ip }); }
+  }
+  const pending = Object.entries(bindings ?? {}).flatMap(([key, spec]) => {
+    if (used.has(key)) return [];
+    const ip = resolved.get(key)?.ip, change = ip ? changedLiteral(spec, ip) : null;
+    return change ? [{ spec, from: change.from, to: ip! }] : [];
+  }).sort((a, b) => (a.spec.role < b.spec.role ? -1 : a.spec.role > b.spec.role ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  for (const row of pending) rebindings.push({ slot: row.from, from: row.from, to: row.to, source_of_value: row.spec.role });
+  const sourceCount = new Map<string, number>(), targetCount = new Map<string, number>();
+  for (const row of pairs) {
+    const source = addressKeyOf(row.case)!.key, target = addressKeyOf(row.bed)!.key;
+    sourceCount.set(source, (sourceCount.get(source) ?? 0) + 1);
+    targetCount.set(target, (targetCount.get(target) ?? 0) + 1);
+  }
+  const replacements = pairs.filter((row) => sourceCount.get(addressKeyOf(row.case)!.key) === 1 && targetCount.get(addressKeyOf(row.bed)!.key) === 1);
+  return { replacements, rebindings };
 }
 
 function resolveQuoteLocator(locator: QuoteLocator, ctx: PlanLoweringContext, pointer: string, problems: PlanLoweringProblem[]): { reference: string; text: string } | null {
@@ -284,8 +502,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const problems: PlanLoweringProblem[] = [], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
+  const uses: AddressUse[] = [];
   const addQuote = (q: { reference: string; text: string } | null) => { if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) quotes.push(q); };
-  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems);
+  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems, uses);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => { if (!isRecord(obj[key])) return undefined; const q = resolveQuoteLocator(obj[key] as QuoteLocator, ctx, `${ptr}/${key}`, problems); addQuote(q); return q; };
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   const deriveCleanups = (entries: ReadonlyArray<{ id: string; object: string; line: string; method: string; refs?: string[]; ptr: string }>) => {
@@ -346,11 +565,13 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   }
   if (problems.length) return { ok: false, problems };
   const slotsMap = ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] }));
+  const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
+  const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses);
   const data: Record<string, unknown> = {
-    bucket: ctx.profileBed, blocks, steps, expects, replacements: addrResult.replacements,
+    bucket: ctx.profileBed, blocks, steps, expects, replacements: applied.replacements,
     ...(blockContext ? { block_context: blockContext } : {}), ...(criteria ? { criteria } : {}),
-    ...(ir.obligations ? { obligations: sub(ir.obligations, '/obligations') } : {}),
-    ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: [] } } : {}),
+    ...(obligations ? { obligations } : {}),
+    ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: applied.rebindings } } : {}),
   };
   return { ok: true, payload: { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } }, review_flags };
 }

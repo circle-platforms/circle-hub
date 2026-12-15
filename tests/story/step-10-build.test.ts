@@ -298,7 +298,7 @@ test('S10-2 搭到一半拿不准（地址怎么配）：文档里有地址一�
 
 test('S10-2 Circle 查 Hub 的文档技能回答，他问到多细就讲到多细：技能的说明要求按他追问的细度逐步展开，不一次全部读出', async () => {
   const doc = await hubDoc();
-  assert.match(doc.entry, /追问|问到多细|逐步展开|粒度/, '技能的说明里没有要求按追问的细度展开。Circle 读到的说明：\n' + doc.entry);
+  assert.match(doc.entry, /expand only as far as the question[\s\S]{0,280}expand step by step to the grain the user asked \(as fine as the question, and no finer than the document\)/, '技能的说明里没有要求按追问的细度展开。Circle 读到的说明：\n' + doc.entry);
 });
 
 test('S10-2 搭到一半拿不准：文档里没有的细节（比如某个型号设备的命令），技能要求直说文档里没有写，不凭空编', async () => {

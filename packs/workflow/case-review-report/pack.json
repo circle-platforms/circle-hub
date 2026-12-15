@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review-report",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "kind": "workflow",
   "title": "评审终稿",
   "description": "按已受理复核记录与目标原文确定性排出测试子项对照表，核对简短终稿的整体结论和等级",
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "6e0d85b2a59f1eca8246b1981392cb1410a69b25dadd1517681d8cde7e42dbf2",
-      "size": 6800
+      "sha256": "781dfc2f7651f110aa8ee68b7dc5b425d0d8715f0f72bf24d97ccf0878d3274f",
+      "size": 8103
     },
     {
       "path": "checks.json",
@@ -48,8 +48,8 @@
     },
     {
       "path": "functions/projection.ts",
-      "sha256": "6a16749cfcd78c709e1f6b376c8b44252617778a45b8546906f6b0671a09145d",
-      "size": 29776
+      "sha256": "da0cd535d1fb81a911445bf3aa98d7d2b0302f6058dd84f52077eabf880fb511",
+      "size": 29800
     },
     {
       "path": "functions/review-scope.ts",

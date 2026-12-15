@@ -19,14 +19,14 @@
 
 1. **合法路径范围（`PackPath`）**：仅允许顶层必需声明文件以及单层规范目录（如 `references/`、`scripts/`、`tools/`、`functions/`、`tables/`、`policies/`、`samples/positive/`、`samples/negative/` 等）；分段名不可包含 `..`、前导点或空白，单个包内文件列表须写入 `pack.json`。`README.md`、`api.ts`、`testing/` 与 `*.test.ts` 属于开发辅助文件，不收入 `pack.json` 的 `files`。
 2. **`SKILL.md` Frontmatter 与长度上限**：
-   - 文件开头必须有标准 YAML frontmatter，声明精确匹配的 `name: <包ID>` 与中文 `description`：
+   - 文件开头必须有标准 YAML frontmatter，声明精确匹配的 `name: <包ID>`。`description` 是给模型的，写英文，说明何时使用；`pack.json` 的 `title` 和 `description` 是成员在控制台看到的，仍写中文：
      ```md
      ---
      name: my-pack
-     description: 用于说明该技能或工作流在什么场景下使用。内嵌使用规则。
+     description: Use this skill to verify that an automated test preserves the original steps and expected results.
      ---
      ```
-   - `description` 须为中文（含「……时使用」「用于」或「内嵌使用」），总长不超过 `1024` 字符，且**不要包含整段英文句子**。
+   - `description` 是给模型的一句清楚的英文，点明要做的事和对象。可以写成 “Use this skill to verify that an automated test preserves the original steps and expected results.” 优先把这件事说完，不必并成一个很长的从句。最长 1024 个字符。不要求它含「时使用」「用于」或「内嵌使用」。
    - 整个 `SKILL.md` **严格不超过 `500` 行**（推荐 `100`~`300` 行）：入口只保留目的、红线、参考索引与关键流程，复杂字段说明、参数表与操作细节拆入单层 `references/<主题>.md`，按需用 `get_nodes` 逐篇读取。
 
 ---

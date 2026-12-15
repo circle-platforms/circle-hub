@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "run-tools",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "kind": "skill",
   "title": "运行工具",
   "description": "客户端本地工具围绕 Hub 运行要做的事：取运行导出、分文件提交。工作流内嵌使用，不判断内容",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "3b683d56c811cf286ae6e6c402ade2edfd061f10ad999338140a00cae5c48033",
-      "size": 545
+      "sha256": "09ce86860e25bef07a4554ae0721fed79f6c437715fc07b35388043373230c65",
+      "size": 604
     },
     {
       "path": "functions/modules/http-resilience/index.ts",

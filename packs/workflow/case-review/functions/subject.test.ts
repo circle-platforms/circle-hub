@@ -34,7 +34,7 @@ describe('toStructureSubject', () => {
     assert.equal(subject.kind, 'case');
     assert.equal(subject.location, `src:${SOURCE}/kityminder@1/${reviewProjection().items.find((item) => item.fields.title === 'relay endpoint weight 192.0.2.21 101')?.location.selector}`);
     assert.equal(subject.priority, 2);
-    // 标签原文保留。Negative 不是闭集原文 negative，所以没有类别、不是反向。
+    // The tag text is kept. Negative is not the closed-set text negative, so there is no category and it is not a negative.
     assert.deepEqual(subject.tags, ['Negative']);
     assert.deepEqual(subject.categories, []);
     assert.deepEqual(subject.categoryTags, []);
@@ -50,7 +50,7 @@ describe('toStructureSubject', () => {
 
   it('separates category tags from release-specific ones', () => {
     const subject = toStructureSubject(hubItems().find((item) => item.fields.title === 'relay log level debug 后记录每次探测'));
-    // Configuration 不是精确原文 configuration。R2ADD 在闭集里但不是测试类型，两者都留在 otherTags。
+    // Configuration is not the exact text configuration. R2ADD is in the closed set but is not a test type. Both stay in otherTags.
     assert.deepEqual(subject.categoryTags, []);
     assert.deepEqual(subject.otherTags, ['Configuration', 'R2ADD']);
   });
@@ -192,7 +192,7 @@ describe('the tag check (checks.ts tagSpelling): tag spellings consistent within
     const subjects = toStructureSubjects(hubItems());
     const outcomes = tagOutcomes(subjects);
     const refuted = outcomes.filter((outcome) => outcome.verdict === 'fail');
-    // 不再按文档里的常见拼写互相比较。不在闭集里的原文直接 tag_variant，指针在 resource。
+    // Common spellings in the document are no longer compared with each other. Text outside the closed set is tag_variant, and the pointer is resource.
     assert.ok(refuted.every((outcome) => outcome.code === 'case-review.tag_variant' && outcome.tier === 'advisory' && outcome.pointer?.endsWith('/resource')));
     assert.ok(refuted.length > 0);
     const configure = refuted.find((outcome) => outcome.statement.includes('Configure'));
@@ -205,13 +205,13 @@ describe('the tag check (checks.ts tagSpelling): tag spellings consistent within
     const item = (id: string, document: string, tags: string[]) => ({ id, location: `src:${SOURCE}`, fields: { document, title: id, tags, expected: ['x'], path: [] } });
     const exact = toStructureSubjects([item('a', 'd1', ['functional']), item('b', 'd1', ['functional', 'R2ADD'])]);
     assert.deepEqual(refutations(tagOutcomes(exact)), []);
-    // Function 和 功能都不是闭集原文，写得再一致也要指出，不再当成同一种拼写。
+    // Function and 功能 are both outside the closed set. Matching each other is still reported, and they are not one spelling.
     const folded = toStructureSubjects([item('a', 'd1', ['Function']), item('b', 'd1', ['功能'])]);
     assert.deepEqual(refutations(tagOutcomes(folded)).map((outcome) => outcome.code), ['case-review.tag_variant', 'case-review.tag_variant']);
   });
 
   it('is total on odd subjects', () => {
-    // 没有 resource 是未声明，结论是 unknown，不能算已核对通过。
+    // No resource means undeclared. The conclusion is unknown, and it is not a check that passed.
     assert.deepEqual(tagSpelling({ subject: { subjects: [null, { id: 'x', tagVariants: [{ tag: 1 }] }] } }).map((o) => o.verdict), ['inconc']);
     assert.deepEqual(tagSpelling(null), []);
   });

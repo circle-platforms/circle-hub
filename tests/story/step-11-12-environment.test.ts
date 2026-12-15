@@ -72,7 +72,7 @@ test('S12-主线 对照：同一个成员、同样的用例，在管理员登记
   assert.ok(control.job !== null && control.job.ended === 'done' && (control.job.rows ?? []).every((row) => row.verdict === 'pass'), '作业结束，每条用例通过：' + JSON.stringify(control.job?.rows));
 });
 
-// ================================================================ the member's own environment: S11-主线 and S12-主线
+// ================================================================ the member's own environment: the S11 main line and the S12 main line
 
 /** One member registers an environment through the component, takes it, and says compile. */
 interface Own {

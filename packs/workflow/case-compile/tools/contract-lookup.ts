@@ -10,18 +10,18 @@ import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
 
 const OPTIONS: Record<string, boolean> = { run: true, method: false, methods: false, block: false }, FORMS = ['method', 'methods', 'block'] as const;
-const USAGE = "node '<技能目录>/tools/contract-lookup.ts' --run '<运行目录>' 加 --method '<对象>.<方法>'、--methods '<对象>' 或 --block '<块种类>' 之一";
-const RETRY_SOURCES = '用 tools/download-run.ts 重新下载本次运行，run.json、sources.json 与 sources/ 留在同一个目录里';
+const USAGE = "node '<技能目录>/tools/contract-lookup.ts' --run '<运行目录>' with one of --method '<对象>.<方法>', --methods '<对象>' or --block '<块种类>'";
+const RETRY_SOURCES = 'Download this run again with tools/download-run.ts. Keep run.json, sources.json and sources/ in the same directory';
 export interface ContractLookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 const missing = (e: unknown): e is NodeJS.ErrnoException => e instanceof Error && ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR');
 const parseJson = (bytes: Uint8Array, what: string): unknown => {
   let text: string;
-  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new CallFailure('invalid_parameters', `${what} 不是完整的 UTF-8`, RETRY_SOURCES); }
-  try { return JSON.parse(text); } catch (e) { throw e instanceof CallFailure ? e : new CallFailure('invalid_parameters', `${what} 不是完整的 JSON`, RETRY_SOURCES); }
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new CallFailure('invalid_parameters', `${what} is not complete UTF-8`, RETRY_SOURCES); }
+  try { return JSON.parse(text); } catch (e) { throw e instanceof CallFailure ? e : new CallFailure('invalid_parameters', `${what} is not complete JSON`, RETRY_SOURCES); }
 };
 async function readRun(directory: string): Promise<{ [key: string]: unknown }> {
   const run = parseJson(await readFile(join(directory, 'run.json')), 'run.json');
-  if (!isRecord(run) || typeof run.run !== 'string') throw new CallFailure('invalid_parameters', 'run.json 缺少 run，不是运行导出的原件', RETRY_SOURCES);
+  if (!isRecord(run) || typeof run.run !== 'string') throw new CallFailure('invalid_parameters', 'run.json has no run field, so it is not an exported run', RETRY_SOURCES);
   return run;
 }
 export async function readMethodSource(directory: string): Promise<MethodSource> {
@@ -33,11 +33,11 @@ export async function readMethodSource(directory: string): Promise<MethodSource>
     if (info !== null) manifest = await readSourceManifest(directory);
     for (const slot of ['contract', 'profile', 'inventory']) {
       const row = manifest?.find((c) => c.slot === slot);
-      documents[slot] = parseJson(await readSourceBytes(directory, slot), `来源 ${slot}`);
+      documents[slot] = parseJson(await readSourceBytes(directory, slot), `source ${slot}`);
       files[slot] = { file: row?.file ?? `${slot}.json`, reference: row?.reference ?? null };
     }
   } catch (e) {
-    if (missing(e)) throw new CallFailure('not_found', `下载目录里缺来源文件${e.path === undefined ? '' : `：${e.path}`}，来源清单指向的文件读不到`, RETRY_SOURCES);
+    if (missing(e)) throw new CallFailure('not_found', `The download directory is missing a source file${e.path === undefined ? '' : `: ${e.path}`}. The file the source manifest names cannot be read`, RETRY_SOURCES);
     throw e;
   }
   return methodSourceOf({ contract: documents.contract, profile: documents.profile, inventory: documents.inventory }, { contract: files.contract!, profile: files.profile!, inventory: files.inventory! });
@@ -54,7 +54,7 @@ function sampleOf(kind: string): BlockExample | null {
 }
 export async function readBlockSource(directory: string): Promise<BlockSource> {
   const slots = (await readRun(directory)).slots;
-  if (!isRecord(slots) || !isRecord(slots.schema)) throw new CallFailure('invalid_parameters', 'run.json 里没有冻结的 slots.schema，查不了块种类', RETRY_SOURCES);
+  if (!isRecord(slots) || !isRecord(slots.schema)) throw new CallFailure('invalid_parameters', 'run.json has no frozen slots.schema, so a block kind cannot be looked up', RETRY_SOURCES);
   return { schema: slots.schema, schemaSha256: typeof slots.sha256 === 'string' ? slots.sha256 : null, table: BLOCKS as unknown as Record<string, unknown>, example: sampleOf };
 }
 function once(error: unknown): unknown {
@@ -66,7 +66,7 @@ export async function main(argv: string[], io: ContractLookupIo = {}): Promise<n
   const out = io.out ?? ((t: string) => { process.stdout.write(t); }), err = io.err ?? ((t: string) => { process.stderr.write(t); });
   try {
     const args = parseCliOptions(argv, OPTIONS, USAGE), given = FORMS.filter((name) => args[name] !== undefined);
-    if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? '缺少 --method、--methods 或 --block，必须写一个' : '--method、--methods 与 --block 只能写一个', `请按 ${USAGE} 重试`);
+    if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? 'One of --method, --methods or --block is required' : 'Write only one of --method, --methods and --block', `Retry as ${USAGE}`);
     const run = resolveRun(args.run!, resolveCwdRoots(io.cwd), RETRY_SOURCES), form = given[0]!;
     if (form === 'block') out(lookupBlock(await readBlockSource(run.directory.canonical), args.block!));
     else { const src = await readMethodSource(run.directory.canonical); out(form === 'method' ? lookupMethod(src, args.method!) : lookupMethods(src, args.methods!)); }

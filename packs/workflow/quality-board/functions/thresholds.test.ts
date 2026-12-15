@@ -28,7 +28,7 @@ function subjectOf(rows: Parameters<typeof facetViewOf>[0], options: { parameter
 
 const byId = (outcomes: CheckOutcome[], id: string): CheckOutcome[] => outcomes.filter((o) => o.item === id);
 
-/** 含糊阈值的分母是已受理期望质量判断，不是分面 vague_expected。比较测试在投影后写入这个分母，否则零分母会把比较短路成 unknown。 */
+/** The vague threshold's denominator is accepted expectation-quality judgments, not the vague_expected facet. The comparison test writes that denominator after projection, or a zero denominator short-circuits the comparison to unknown. */
 function judged(fields: Record<string, unknown>, vague = 0): void {
   const counts = fields.counts as { cases: number; vague: number };
   const ratios = fields.ratios as { vague: { num: number; den: number } };
@@ -47,7 +47,7 @@ describe('boardOutcomes', () => {
     assert.equal(outcomes.length, 1);
     const [outcome] = outcomes;
     assert.deepEqual([outcome.verdict, outcome.tier, outcome.item, outcome.pointer], ['pass', 'advisory', '10.6.1/SSL', '/items/0/fields']);
-    // 没有期望质量判断时，含糊数保持 0，并写明未判断和有效声明分母。
+    // With no expectation-quality judgment the vague count stays 0, and the note says nothing was judged and what the declared denominator is.
     assert.equal(outcome.statement, '用例 25 个；无期望结果 2 个（8.0%）；含糊期望 0 个（未判断，已判断 0 个）；未判断 25 个；负面用例 2 个（8.0%；有效声明分母 25；类型未声明 0）');
     const data = outcome.data as { counts: { cases: number; missing: number }; ratios: { missing: { num: number; den: number } }; display: { missing: number } };
     assert.deepEqual(data.counts, { cases: 25, missing: 2, vague: 0, negative: 2, negative_denominator: 25, type_unclassified: 0 });

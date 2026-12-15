@@ -69,7 +69,10 @@ describe('the pack files', () => {
       { id: 'candidates', title: '构建候选与写出名核对', function: { module: 'functions/candidates.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'subject', tier: 'advisory' },
     ]);
     assert.deepEqual(SlotsFile.parse(json('slots.schema.json')), { schema: 'slots@1', item: {}, run: {} });
-    assert.ok(/\p{Script=Han}/u.test(text('SKILL.md')) && text('SKILL.md').length < 3100, 'a short Chinese procedure (it is in every start_run answer)');
+    // Decision 217: the Chinese wording pin is removed. start_run still returns this one procedure.
+    assert.ok(text('SKILL.md').length < 3100, 'one procedure, returned by start_run');
+    assert.match(text('SKILL.md'), /Do not submit a result/);
+    assert.match(text('SKILL.md'), /Do not write orbit, and do not change the delimiter/);
   });
 
   it('declares parameter schemas the engine can enforce (no regular expressions, zod reads them)', () => {

@@ -1,3 +1,4 @@
+import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
 import { isRecord, failCall, localMinute, reportStatement } from './text.ts';
 import { movedText, type MovedCase } from './channels.ts';
 import type { DeliveryDisposition } from '../../../../contracts/generated/vocabulary.ts';
@@ -366,9 +367,9 @@ export function authorRewritesOf(record: unknown): AuthorRewrite[] {
 }
 /**
  * What the plan of a case discloses beside its result (decision 228): the preconditions it declared unmet, which the environment gave nothing
- * to prove and which therefore did not hold the case back, and the author's addresses it replaced with addresses of the environment.
+ * to prove and which therefore did not hold the case back, the author's addresses a confirmed position actually replaced, and replacement rows the commands do not show.
  */
-export interface PlanDisclosures { unmet: string[]; replacements: Array<{ case: string; bed: string }> }
+export interface PlanDisclosures { unmet: string[]; replacements: Array<{ case: string; bed: string }>; claims: Array<{ case: string; bed: string }> }
 export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosures {
   const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
   const plans = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan : [];
@@ -376,8 +377,29 @@ export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosu
   const preconditions = data && isRecord(data.block_context) && Array.isArray(data.block_context.preconditions) ? data.block_context.preconditions : [];
   const named = (row: Record<string, unknown>): string => [row.missing, isRecord(row.quote) ? row.quote.text : undefined, row.id].find((value): value is string => typeof value === 'string' && value.trim() !== '')?.trim() ?? '';
   const unmet = [...new Set(preconditions.flatMap((row): string[] => (isRecord(row) && row.state === 'unmet' ? [named(row)].filter(Boolean) : [])))];
-  const replacements = (data && Array.isArray(data.replacements) ? data.replacements : []).flatMap((row): Array<{ case: string; bed: string }> => (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string' && row.case !== row.bed ? [{ case: row.case, bed: row.bed }] : []));
-  return { unmet, replacements };
+  const declared = (data && Array.isArray(data.replacements) ? data.replacements : []).flatMap((row): Array<{ case: string; bed: string }> => (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string' && row.case !== row.bed ? [{ case: row.case, bed: row.bed }] : []));
+  const texts = data ? executableParameterTexts(data) : [];
+  const replacements: Array<{ case: string; bed: string }> = [], claims: Array<{ case: string; bed: string }> = [];
+  const rebindings = data && isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings : [];
+  const pointed = (from: string, to: string): Array<Record<string, unknown>> => rebindings.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.slot === 'string' && positionalSlot(row.slot) && typeof row.from === 'string' && typeof row.to === 'string' && sameAddress(row.from, from) && sameAddress(row.to, to));
+  for (const row of declared) {
+    const rows = data ? pointed(row.case, row.bed) : [];
+    // A recorded parameter that does not hold this address is not applied, even when the address occurs somewhere else.
+    if (rows.length > 0 && !rows.every((rebinding) => parameterConfirms(data!, String(rebinding.slot), row.bed))) { claims.push(row); continue; }
+    (texts.length > 0 && replacementApplied(texts, row.case, row.bed) ? replacements : claims).push(row);
+  }
+  const positions = texts.flatMap(confirmedAddresses);
+  const listed = (from: string, to: string) => replacements.some((row) => sameAddress(row.case, from) && sameAddress(row.bed, to));
+  for (const row of rebindings) {
+    if (!data || !isRecord(row)) continue;
+    const slot = row.slot, from = row.from, to = row.to;
+    if (typeof slot !== 'string' || typeof from !== 'string' || typeof to !== 'string' || sameAddress(from, to)) continue;
+    if (positions.some((value) => sameAddress(value, from))) continue;
+    if (!parameterConfirms(data, slot, to)) continue;
+    if (listed(from, to)) continue;
+    replacements.push({ case: from, bed: to });
+  }
+  return { unmet, replacements, claims };
 }
 /** Who judged the command checks and the scenario audits of the compile: what its open record says (no field means Plumb). */
 export type JudgeMode = 'plumb' | 'jev' | 'model';
@@ -423,6 +445,7 @@ export interface ReportInput {
   checkpoints?: Record<string, ModelCheckpoint[]>;
   rewrites?: Record<string, AuthorRewrite[]>;
   replacements?: Record<string, Array<{ case: string; bed: string }>>;
+  claims?: Record<string, Array<{ case: string; bed: string }>>;
   unmet?: Record<string, string[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
@@ -465,6 +488,7 @@ const bareSentence = (sentence: string): string => publicWords(sentence).replace
 const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
   ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句「${bareSentence(rewrite.original)}」${rewrite.rewritten ? `改写为「${bareSentence(rewrite.rewritten)}」` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
   ...(input.replacements?.[outcome.autoid] ?? []).map((row) => `- 作者写的地址 ${row.case} 换成测试环境的 ${row.bed}`),
+  ...(input.claims?.[outcome.autoid] ?? []).map((row) => `- 声明把作者地址 ${row.case} 换成 ${row.bed}，未核实该位置的实际换址`),
 ];
 function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {
   const items = rewriteItems(input, outcome);

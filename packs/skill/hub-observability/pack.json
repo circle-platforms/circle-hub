@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "hub-observability",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "skill",
   "title": "Hub 调用观测",
   "description": "按账号读取 Hub 会话调用、工具使用和追踪用量",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "eab063fc72715664173d5e8c8a483b3fb1ab781d76282fe4ac4b8c5f9ddbc84c",
-      "size": 1783
+      "sha256": "ee71fd6dca24d7b9d2abbf0933e5c16447dc8d39488fe4356073d9efe95aa09d",
+      "size": 2110
     },
     {
       "path": "skill.json",

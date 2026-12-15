@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-location",
-  "version": "1.4.15",
+  "version": "1.4.16",
   "kind": "workflow",
   "dependencies": [
     {
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "9a630a14404426a5e51833db4e2a49aec1910349cfa711f57708ce78a2eef307",
-      "size": 6347
+      "sha256": "910bee0e81adad5c7787ca35b55edbe1072f30f7f246f27db8bbc213e92d8ddc",
+      "size": 3191
     },
     {
       "path": "checks.json",

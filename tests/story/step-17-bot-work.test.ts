@@ -52,13 +52,13 @@ after(async () => {
 
 // ------------------------------------------------------------------------------------------------------------------ S17-1
 
-// S17-1 机器人能做的事。
-// 目标：和他电脑上的 Circle 一样：问答、查脑图、占用环境、编译、上机验证。第 08 到 15 步里的每一种情况，对机器人同样适用。
-// 今天（不能）：同目标
-// Hub 一侧：机器人代他做事，用的是 Hub 在每次调用里转给机器人宿主的一份凭据；宿主拿着它走 Hub 的 MCP 入口，和他电脑上的 Circle 走的是
-// 同一条路。要检查的是：这份凭据是他自己的；用它调用工具、开始工作流、读业务系统、问 Hub 里的知识，得到的和他电脑上的 Circle 一样；
-// 机器人做的事记在他名下，别人读不到。第 08 到 15 步的每一个情况不在这里重写一遍：这里选三种调用逐一对照。占用测试环境、编译和上机验证
-// 要接上自动化平台和环境清单，只有第 09 到 12 步的场景里有，那里没有机器人宿主，这里没有写。
+// S17-1 What the bot can do.
+// Target: the same as Circle on his computer: questions, mind maps, holding an environment, compiling, and running on the test bed. Every case in steps 08 through 15 applies to the bot as well.
+// Today (does not hold): the same target.
+// On the Hub side the bot acts for him with a credential the Hub hands the bot host on each call. The host takes that credential to the Hub's MCP entry, the same path Circle on his computer uses.
+// What to check: the credential is his own; calling a tool, starting a workflow, reading a business system or asking the Hub's knowledge with it returns what his Circle would get;
+// what the bot does is recorded under his name, and nobody else can read it. The cases of steps 08 through 15 are not rewritten here: three calls are compared one by one. Holding a test environment, compiling and running on the bed
+// need the automation platform and the environment inventory. Only the scenes of steps 09 through 12 have those, and they have no bot host, so they are not written here.
 
 test('S17-1 机器人能做和他电脑上的 Circle 一样的事：Hub 把代他做事的凭据转给机器人宿主，每个人的调用带的是他自己的，宿主拿着它走 Hub 的 MCP 入口，看到的是这个人自己被分配的工作流', SLOW, async (t) => {
   const { story, host } = await openWorkHub(t, { postgres, packs: ['source-read'] });
@@ -139,14 +139,14 @@ test('S17-1 机器人做的事和他本人做的一样记在他名下，第 08 �
 });
 
 
-// ------------------------------------------------------------------------------------------------------------------ S17-1, 已定：他存在自己电脑 Circle 里的密码
+// ------------------------------------------------------------------------------------------------------------------ S17-1, settled: passwords he stored in Circle on his own computer
 
-// 已定：他存在自己电脑 Circle 里的密码（跳板机、设备的），机器人也可以用。任务 17-4：密码加密后同步到他的工作区，大模型仍然只看到名字，管理员看不到。
-// 页面上这一条没有情况的序号：这里算在「机器人能做和他电脑上的 Circle 一样的事」（S17-1）里，他的 Circle 能用的密码，机器人也能用。
-// Hub 一侧：他的 Circle 把加密以后的密码放在 Hub 上（Hub 读不了密文，不收密钥，也不收密码的值）；他的 Circle 每次调用机器人，在请求头里带着密钥；Hub 把他自己的密文
-// 和这次调用带来的密钥一起转给宿主，宿主打开，得到的就是他存的密码；密钥 Hub 哪里也不留。机器人用这些密码登录设备，是宿主（Circle 一侧）的事，这里的宿主是替身，
-// 它只做一件事：用转给它的密钥打开转给它的密文。要检查的是：宿主拿到的是他自己的，打开得到的就是他存的；别的成员的不会转给他的宿主；管理员读得到的地方没有密钥，
-// 也没有密码的值；他删掉一份，宿主就没有这一份了。
+// Settled: the bot may also use the passwords he stored in Circle on his own computer (jump host, device). Task 17-4: after encryption they sync into his workspace; the model still sees only the name, and the administrator does not see them.
+// The page gives this no case number. It belongs with "the bot can do what Circle on his computer can do" (S17-1): a password his Circle can use, the bot can use.
+// On the Hub side his Circle stores the encrypted password on the Hub (the Hub cannot read the ciphertext, and it accepts neither the key nor the password value). Each time his Circle calls the bot, the request header carries the key. The Hub hands the host his ciphertext
+// together with the key from that call. The host opens it and gets the password he stored. The Hub keeps the key nowhere. Logging in to a device with those passwords is the host's (Circle's). The host here is a stand-in.
+// It does one thing: open the ciphertext it was given, with the key it was given. What to check: the host receives his own, and opening it yields what he stored; another member's is not handed to his host; nowhere an administrator can read is there a key
+// or a password value; when he deletes one, the host no longer has it.
 
 /** The passwords the story's members saved in their own Circle: the value of each is only in the host's hands once it opens it. */
 const PASSWORDS = {
@@ -282,9 +282,9 @@ test('S17-已定 他存的密码只有他自己读得到、改得到：别的成
 
 // ------------------------------------------------------------------------------------------------------------------ S17-2
 
-// S17-2 他关掉电脑，或者断了网。
-// 目标：机器人在 192.0.2.90 上继续编。他回来以后看到进度和结果。
-// 今天（不能）：同目标（今天机器人不编译；回答在 Hub 一侧生成，电脑断了不影响，这一半今天就成立）
+// S17-2 He turns the computer off, or the network drops.
+// Target: the bot keeps compiling on 192.0.2.90. When he comes back he sees the progress and the result.
+// Today (does not hold): the same target (today the bot does not compile; answers are produced on the Hub side, so a dropped computer does not affect that half, and that half already holds).
 
 test('S17-2 他关掉电脑（话刚发出去，连接就断了）：Hub 不撤回转给机器人的活，机器人做完，他换一台电脑回来，读得到当时的话、中途的进度和最后的回答（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -310,8 +310,8 @@ test('S17-2 他关掉电脑（话刚发出去，连接就断了）：Hub 不撤�
   assert.equal(host.cancelled, 0, 'Hub 没有因为这台电脑断了，就撤回转给机器人的活');
 });
 
-// S17-2 的另一半：机器人在 192.0.2.90 上继续编译。Hub 一侧：机器人用他的名义开始的运行留在 Hub 上，不跟哪台电脑的连接绑在一起。
-// 要检查的是：他的电脑都不在线时机器人开始的运行，他回来在另一台电脑上读得到它和它读到的内容；他断开一台电脑，不影响机器人用的凭据。
+// The other half of S17-2: the bot keeps compiling on 192.0.2.90. On the Hub side a run the bot started in his name stays on the Hub and is not tied to one computer's connection.
+// What to check: a run the bot starts while none of his computers is online is readable, with what it read, when he comes back on another computer; disconnecting one computer does not affect the credential the bot uses.
 
 test('S17-2 他关掉电脑、断了网，机器人继续做：机器人在他不在的时候开始的运行留在 Hub 上，他回来在另一台电脑上登录，自己的任务页和自己的 Circle 读得到这次运行和它读到的内容，乙看不到', SLOW, async (t) => {
   const { story, systems, host } = await openWorkStory(t, { postgres });
@@ -352,11 +352,11 @@ test('S17-2 他丢了电脑，在 Hub 上断开它（令牌作废）：机器人
 });
 
 
-// S17-2 的另一半：机器人在他不在的时候继续做，做的时间比第一份凭据的有效期还长。Hub 一侧：机器人宿主代他调用 Hub 用的凭据有效期很短，Hub 只在他自己调用的时候给宿主一份；
-// 他的电脑都关着的时候没有他的调用，Hub 在他交代的活还排着队或在做的时候，自己给宿主新的凭据，一直给到活做完。要检查的是：第一份过期以后，宿主手里的凭据仍然以他本人的
-// 身份走 Hub 的 MCP 入口，开始的运行记在他名下，别人名下没有，也读不到别人的；活做完，Hub 就不再给，宿主手里的最后一份到期就不能用了（机器人用的权限不比他多）。
-// Hub 的时钟、凭据的有效期和 Hub 问宿主谁有活的间隔，都是这个场景自己定的（support/bot-credentials.ts）：不等分钟，只把时钟往前拨。宿主这时是替身，它说谁有活在做，
-// 收到新的凭据就收下，用它走 Hub 的 MCP 入口。
+// The other half of S17-2: the bot keeps working while he is away, for longer than the first credential lasts. On the Hub side the credential the bot host uses to call the Hub for him is short-lived, and the Hub hands the host one only when he himself calls.
+// While every computer of his is off there is no call from him. While work he assigned is still queued or running, the Hub itself hands the host a new credential, until the work is finished. What to check: after the first one expires, the credential the host holds still enters the Hub's MCP as him,
+// the run it starts is recorded under his name, it is not under anyone else's, and it cannot read anyone else's; when the work is finished the Hub stops handing them out, and the last one the host holds stops working when it expires (the bot's rights are not wider than his).
+// The Hub's clock, the credential lifetime and how often the Hub asks the host who still has work are set by this scene (support/bot-credentials.ts): it does not wait out the minutes, it moves the clock forward. The host here is a stand-in. It says who has work in progress,
+// accepts a new credential, and uses it at the Hub's MCP entry.
 
 /** Two members who may both read the synthetic PLM, the bot enabled for both. The Hub's credential is short-lived, its clock is the test's, and his calls to the bot go to that second address. */
 async function awayFromComputers(t: { after(fn: () => Promise<void>): void }) {
@@ -480,12 +480,12 @@ test('S17-6 管理员想取消成员甲的机器人，而他的活还在做：�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-3
 
-// S17-3 机器人要执行命令、登录设备，需要他同意。
-// 目标：机器人页就是移植过来的 Circle 对话页，审批设置和 Circle 一样，默认自动：自动模式不问；手动模式把要同意的事留在会话里，他在任何一台电脑上点同意。
-// 今天（不能）：同目标
-// Hub 一侧：审批设置、待同意的事和他的决定，都是 Hub 为他这个会话记着的状态，他在任何一台电脑上读、改、点同意，都走机器人的入口（POST /api/bot/v1）。
-// 要检查的是：设置和决定送到他自己的机器人；他的另一台电脑读得到；别人读不到、点不了；机器人宿主自己的凭据替他点不了。
-// 机器人什么时候要问他、问了以后怎么接着做，是宿主（Circle 一侧）的事：这里的宿主是 support/bot-work.ts 里的替身，只在 Hub 转给它的设置下才问他。
+// S17-3 The bot needs his consent before it runs a command or signs in to a device.
+// Target: the bot page is the Circle conversation page brought across. Approval settings match Circle and default to automatic: automatic mode does not ask; manual mode leaves what needs consent in the session, and he consents from any computer.
+// Today (does not hold): the same target.
+// On the Hub side the approval setting, what is waiting for consent, and his decision are state the Hub keeps for this session. Reading, changing and consenting from any computer all go through the bot entry (POST /api/bot/v1).
+// What to check: the setting and the decision reach his own bot; his other computer can read them; nobody else can read or consent; the bot host's own credential cannot consent for him.
+// When the bot asks him, and how it continues after he answers, is the host's (Circle's). The host here is the stand-in in support/bot-work.ts, and it asks him only under the setting the Hub handed it.
 
 /** What the bot needs his approval for: the question the host keeps in the conversation, and the thing it would then do. */
 const ASK = { prompt: '要登录设备 192.0.2.77，他同意吗', command: '登录设备 192.0.2.77' };
@@ -642,8 +642,8 @@ test('S17-3 机器人宿主这时不在：他在另一台电脑上仍然读得�
 });
 
 
-// S17-3 的另一半：他点了同意，这个答案却没有送到机器人（宿主这时不在）。页面上写的是：要同意的事留在会话里，他在任何一台电脑上点同意，机器人才做。答案没有到机器人，
-// 机器人就还没有同意可做，这件事还在等他；他得到的要是没做成，不是做成了。页面没有写他能不能改答案，也没有写同一个答案送两次怎么办，这里不测这两件事。
+// The other half of S17-3: he consents, but the answer does not reach the bot (the host is away). The page says what needs consent stays in the session, and the bot acts only after he consents from any computer. If the answer never reaches the bot,
+// the bot still has no consent to act on, and the matter is still waiting for him. What he gets must be that it was not done, not that it was. The page does not say whether he can change an answer, or what a second delivery of the same answer does, so those two are not tested here.
 
 test('S17-3 他点了同意，但这个答案没有送到机器人（宿主这时不在）：他得到的不是成功，机器人没有做；宿主回来以后，他在另一台电脑上读得到这件要同意的事，再点同意，机器人才做，只做一次', SLOW, async (t) => {
   const scene = await approvalScene(t);
@@ -679,8 +679,8 @@ test('S17-3 他点了同意，但这个答案没有送到机器人（宿主这�
   assert.equal(pendingId(stateIn(away.body, conversation)), interaction, '机器人没有收到他的答案，这件事还在等他；他在另一台电脑上读到的状态里没有它：' + away.text);
 });
 
-// S17-3, 审批设置在宿主不在的时候设的。设置是 Hub 为这个会话记着的状态，页面上说手动模式把要同意的事留在会话里：他设了手动，宿主回来以后手动还得算数。
-// 这里的宿主是会报告自己审批设置的那一种（support/bot-work.ts 的 reportsMode）：宿主刚起来，不知道它不在的时候他设了什么，它说的是默认的自动。
+// S17-3, the approval setting is made while the host is away. The setting is state the Hub keeps for this session. The page says manual mode leaves what needs consent in the session: if he set manual, manual still counts when the host comes back.
+// The host here is the kind that reports its own approval setting (reportsMode in support/bot-work.ts). It has just started, does not know what he set while it was away, and reports the default, automatic.
 /** A member with two computers and a conversation; the host says its approval mode in every answer. */
 async function awayScene(t: { after(fn: () => Promise<void>): void }) {
   const { story, host } = await openWorkHub(t, { postgres, host: { reportsMode: true } });
@@ -740,12 +740,12 @@ test('S17-3 宿主不在的时候，别的成员拿他的会话编号改审批�
   assert.equal(pendingId(stateIn(sent.body, conversation)), null, '乙改的设置没有对甲生效，机器人照默认的自动做：' + sent.text);
 });
 
-// 管理员取消成员的机器人（circle-hub bot member-disable，或「Bot 管理」页上的表单），而机器人正在做他交代的活。所有者 2026-11-29 定了：成员的机器人在跑的时候不允许取消。
-// Hub 一侧：命令和页上的表单都被拒绝，给出同一个回答——是谁的机器人、Hub 最近一次记下它在运行是什么时候、管理员可以怎么办（等任务结束；成员自己可以停止他的任务）。
-// 被拒绝的取消不动他的机器人：他照常说话，也照常说停；活做完或他停下以后，同样的取消就做得了；没有在做活的成员照常被取消。宿主不回答的时候 Hub 不知道有没有活在做，
-// 同样不取消，回答写明缺的是什么、下一步做什么；宿主这台机器上根本没有（没有进程在听）就没有活在做，取消照旧。取消的是机器人，不是他的账号。
-// 所有者 2026-11-30 又定了：换模型连接（`bot set`）、停用账号（`user disable`）、删除账号（`user delete`）和重置（`reset`）同样在机器人做活的时候拒绝（重置在 hub/server/reset 的测试里）；
-// 宿主在而没有人听（套接字还留着）或没有按时回答，算宿主已经停止，照常做，并在回答里说宿主没有回答、已当作停止。
+// An administrator cancels a member's bot (`circle-hub bot member-disable`, or the form on the 「Bot 管理」 page) while the bot is doing work he assigned. The owner decided on 2026-11-29: a member's bot may not be cancelled while it is running.
+// On the Hub side both the command and the form are refused, with the same answer: whose bot it is, when the Hub last recorded it running, and what the administrator can do (wait until the task ends; the member can stop his own task).
+// A refused cancellation leaves his bot alone: he can still talk, and he can still say stop. After the work finishes or he stops it, the same cancellation succeeds. A member with nothing in progress is cancelled as usual. When the host does not answer, the Hub does not know whether work is in progress,
+// so it does not cancel either, and the answer says what is missing and what to do next. If the host is not on this machine at all (no process is listening), nothing is in progress, and cancellation proceeds. What is cancelled is the bot, not his account.
+// The owner decided again on 2026-11-30: changing the model connection (`bot set`), disabling an account (`user disable`), deleting an account (`user delete`) and reset (`reset`) are refused the same way while the bot is working (reset is covered in the hub/server/reset tests).
+// A host that is present but nobody is listening (the socket is still there), or that does not answer in time, counts as already stopped. The action proceeds, and the answer says the host did not answer and was treated as stopped.
 /** Two members with the bot, each with a long job running on the host; the administrator is about to cancel the first one's bot. */
 async function runningScene(t: { after(fn: () => Promise<void>): void }) {
   const { story, host } = await openWorkHub(t, { postgres });
@@ -953,7 +953,7 @@ test('S17-5 「只有启用的成员才有机器人」和「停用机器人模�
   for (const member of [s.a, s.b, s.c]) assert.equal((await discover(s.story, member.token)).status, 503, member.user.name + ' 没有启用');
 });
 
-// 所有者 2026-11-30 把换模型连接从「不是取消」里拿出来（issue 381 的「机器人」一节）：下面这条原先说换模型连接（换密钥）在机器人做活的时候保存得了，现在说被拒绝。
+// On 2026-11-30 the owner took changing the model connection out of "not a cancellation" (the 「机器人」 section of issue 381). The case below used to say a model-connection change (a new key) could be saved while the bot was working. It now says that change is refused.
 test('S17-5 换模型连接也不允许：甲和乙的机器人在做活的时候，管理员保存新的模型连接（换密钥）被拒绝，回答点他们两位的名、说明这次操作会换掉什么、什么时候再试，新密钥不在回答里；他们的机器人和活照常；活做完以后保存得了', SLOW, async (t) => {
   const s = await runningScene(t);
   const key = newModelKey();
@@ -1009,9 +1009,9 @@ test('S17-5 停用账号也不允许：管理员停用甲的账号，而甲的�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-4
 
-// S17-4 机器人编到一半有问题要问他。
-// 目标：问题留在会话里。他在任何一台电脑上回答，机器人接着做。
-// 今天（部分）：今天机器人可以在对话里向他提问。
+// S17-4 The bot is halfway through a compile and has a question for him.
+// Target: the question stays in the session. He answers from any computer, and the bot continues.
+// Today (partial): today the bot can ask him a question in the conversation.
 
 test('S17-4 机器人编到一半有问题要问他：问题留在会话里，他在另一台电脑上读得到，在那台电脑上回答，回答写明是回答哪个问题，机器人接着做（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1033,9 +1033,9 @@ test('S17-4 机器人编到一半有问题要问他：问题留在会话里，�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-5
 
-// S17-5 他想让机器人停下。
-// 目标：在任何一台电脑上说停就停，和第 12 步一样说明停在哪里。
-// 今天（部分）：今天能让机器人停下正在进行的回答。
+// S17-5 He wants the bot to stop.
+// Target: saying stop from any computer stops it, and, as in step 12, says where it stopped.
+// Today (partial): today he can stop an answer the bot is in the middle of.
 
 test('S17-5 他在另一台电脑上说停：Hub 把停止转给他这个会话的机器人（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1052,8 +1052,8 @@ test('S17-5 他在另一台电脑上说停：Hub 把停止转给他这个会话�
   assert.equal(asked[0]?.op.conversation, conversation, '停的是他这个会话');
 });
 
-// S17-5 的另一半：说停以后，机器人像第 12 步那样说明停在哪里（做到了哪一步、哪些已经做完不会撤销、哪些没做）。Hub 一侧：他在任何一台电脑上说停，
-// 停止送到他自己的机器人，别人停不了；宿主说明的停点，他在两台电脑上读到的都一样。机器人怎么停、停在哪一步，是宿主的事，这里的宿主是替身。
+// The other half of S17-5: after he says stop, the bot says where it stopped, as in step 12 (which step it reached, which finished steps will not be undone, which were not done). On the Hub side, saying stop from any computer
+// delivers the stop to his own bot, and nobody else can stop it. The stop point the host states reads the same on both of his computers. How the bot stops, and at which step, is the host's. The host here is a stand-in.
 
 test('S17-5 他在任何一台电脑上说停就停，和第 12 步一样说明停在哪里：他在另一台电脑上说停，机器人的活停下来，两台电脑上读到的说明都写明停在哪一步、哪些已经做完不会撤销、哪些没做', SLOW, async (t) => {
   const { story, host } = await openWorkHub(t, { postgres });
@@ -1097,9 +1097,9 @@ test('S17-5 别人停不了他的机器人：乙和管理员说停，落空，�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-6
 
-// S17-6 机器人用谁的权限。
-// 目标：和他这个 Hub 成员的权限保持一致。他能读 PLM，机器人才能读；他能用的环境和工作流，机器人才能用。不多也不少。
-// 今天（不能）：今天机器人只能聊天、读他发的附件，用不了他的环境和工作流。
+// S17-6 Whose rights the bot uses.
+// Target: the same rights as this Hub member. The bot can read PLM only if he can. The bot can use an environment or a workflow only if he can. No more and no less.
+// Today (does not hold): today the bot can only chat and read attachments he sent. It cannot use his environments or workflows.
 
 test('S17-6 机器人以成员的身份调用 Hub：成员没被分配的工作流和业务系统，机器人也看不到、用不了；分配以后，机器人马上能用，和他本人电脑上的 Circle 得到一模一样的回答（今天已有；机器人一侧用他的第二个登录代替）', SLOW, async (t) => {
   // The bot's calls into the Hub have no door of their own yet. Whatever it is, it can only call as the member, with the member's own
@@ -1141,8 +1141,8 @@ test('S17-6 机器人以成员的身份调用 Hub：成员没被分配的工作�
   assert.equal(everything[0].isError, false, '分配业务系统以后，两边马上都读得到：\n' + everything[0].said);
 });
 
-// S17-6 的另一半：机器人自己的调用路径。机器人代他调 Hub 用的是 Hub 转给宿主的那份凭据，三件事要同时成立：他没有被分配的，机器人用不了；分配以后，
-// 机器人马上能用，不用换凭据；机器人不比他本人多。下面分开写。凭据是 Hub 在每次调用里转给机器人宿主的（support/bot-work.ts 的 botCredential）。
+// The other half of S17-6: the bot's own call path. When the bot calls the Hub for him it uses the credential the Hub handed the host. Three things hold together: what was not assigned to him, the bot cannot use; once it is assigned,
+// the bot can use it at once, without a new credential; the bot cannot do more than he can. The cases below split those. The credential is what the Hub hands the bot host on each call (botCredential in support/bot-work.ts).
 
 test('S17-6 机器人代他调用 Hub 时，权限和他本人一致：他没被分配的工作流和业务系统，机器人也用不了，和他电脑上的 Circle 得到一样的回答', SLOW, async (t) => {
   const { story, systems, host } = await openWorkStory(t, { postgres });
@@ -1226,9 +1226,9 @@ test('S17-6 机器人拿到的凭据只属于他一个人：改动过的凭据�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-7
 
-// S17-7 交付的文件在哪里。
-// 目标：在 192.0.2.90 上他自己的空间里，从任何一台电脑都能下载。
-// 今天（部分）：今天会话里可以收发文件：保留 30 天，每人最多 256 份或 512 MiB。
+// S17-7 Where a delivered file is.
+// Target: in his own space on 192.0.2.90, downloadable from any computer.
+// Today (partial): a session can already send and receive files: kept for 30 days, at most 256 files or 512 MiB per person.
 
 test('S17-7 机器人交付的文件在 Hub 上他自己的空间里：他从任何一台电脑都能下载，内容一字不差；别的成员和管理员下载不到（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1260,15 +1260,15 @@ test('S17-7 他在一台新登录的电脑上（没有勾选任何同意）也�
   assert.deepEqual(got.bytes, content);
 });
 
-// S17-7 的限额：保留 30 天，每人最多 256 份或 512 MiB，已有测试断言了（hub/server/bot-files.test.ts：'bot-files exports quota/retention constants, prunes/rejects expired files, ...'），这里不重写。
+// The S17-7 limits, kept for 30 days and at most 256 files or 512 MiB per person, are already asserted (hub/server/bot-files.test.ts: 'bot-files exports quota/retention constants, prunes/rejects expired files, ...') and are not rewritten here.
 
 test.todo('S17-7 他在另一台电脑上看得到某一次请求做出来的文件有哪些，再下载（缺入口：Hub 的合约里没有按会话或按请求列出文件的操作，只有按摘要下载的 GET /api/bot/v1/files/<摘要>；摘要要靠会话里的话告诉他，而宿主写进会话的话里怎么写文件，Hub 的合约没有定）');
 
 // ------------------------------------------------------------------------------------------------------------------ S17-8
 
-// S17-8 机器人用的大模型额度用完，或者密钥失效。
-// 目标：在会话里说明，要管理员在 Hub 上处理。处理好以后接着做。（外部系统）
-// 今天（部分）：会话里有一行提示：密钥失效时说模型拒绝了凭据；额度用完没有专门的提示。不提管理员，修好以后要他自己重发。
+// S17-8 The model quota the bot uses is exhausted, or the key no longer works.
+// Target: the session says so, and that an administrator has to deal with it on the Hub. After that, the work continues. (an external system)
+// Today (partial): the session has one line. A dead key says the model refused the credential. An exhausted quota has no line of its own. The administrator is not named, and after the repair he has to send the message again himself.
 
 test('S17-8 模型的密钥失效或模型不可用：成员收到的回答说明是机器人的模型出了问题、要管理员在 Hub 上处理，不泄露密钥和宿主的原话（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1314,10 +1314,10 @@ test('S17-6 机器人用的凭据只有宿主拿得到：管理员的页面、�
   assert.deepEqual(found, [control], '凭据只在转给机器人宿主的调用里，不能出现在别的地方');
 });
 
-// S17-8 的额度用完：宿主报「额度用完」用的错误码，Hub 一侧认的是 model_quota_exhausted（hub/server/personal-bot.ts 的 mapHostError）。要检查的是：
-//   - 成员收到的回答说明模型额度用完了，要管理员处理（不泄露密钥和宿主的原话）；
-//   - 处理好以后，同一个会话里他的下一句话接着做，不用重新开会话，Hub 不会一直记着「额度用完」；
-//   - 管理员在 Hub 上换了密钥，Hub 马上通知宿主，不用等他再发一句话。
+// S17-8, quota exhausted: the error code the host uses for 「额度用完」 is what the Hub accepts as model_quota_exhausted (mapHostError in hub/server/personal-bot.ts). What to check:
+//   - the member's answer says the model quota is exhausted and that an administrator has to deal with it (it does not leak the key or the host's own words);
+//   - after that, his next sentence in the same session continues, without opening another session, and the Hub does not keep remembering 「额度用完」;
+//   - when the administrator replaces the key on the Hub, the Hub tells the host at once, without waiting for him to send another sentence.
 
 test('S17-8 机器人用的大模型额度用完：成员收到的回答说明是机器人的模型额度用完、要管理员处理，不泄露密钥和宿主的原话', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1369,9 +1369,9 @@ test('S17-8 管理员在 Hub 上换了密钥：Hub 马上把新的模型连接�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-9
 
-// S17-9 好几个人同时让各自的机器人编译。
-// 目标：各编各的，互相看不到。192.0.2.90 忙不过来时排队，并告诉他排在第几。
-// 今天（不能）：今天机器人不能编译，也没有排队。各人的对话互相看不到。
+// S17-9 Several people have their own bots compile at the same time.
+// Target: each compiles its own, and none can see another's. When 192.0.2.90 cannot keep up, the work queues and he is told his place in the queue.
+// Today (does not hold): today the bot cannot compile, and there is no queue. Conversations already cannot see each other.
 
 test('S17-9 好几个人同时用各自的机器人：各人的会话互相看不到，每个人只读得到自己说的话和机器人给他的回答（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1412,9 +1412,9 @@ test('S17-9 一个人的机器人正忙：别的成员的话照样当场转给�
   assert.equal((await busy).status, 200);
 });
 
-// S17-9 的排队：192.0.2.90 忙不过来时，编译排队，并告诉他排在第几。Hub 一侧：管理员定下机器人同时做的上限（circle-hub bot limit，或「Bot 管理」页上的表单），
-// Hub 在每次调用里把它转给宿主；宿主排队，把每个人的名次告诉这个人，Hub 把它送到他手上。要检查的是：上限到得了宿主；名次随着前面的做完往前走；
-// 名次只告诉本人，不说是谁在前面；排队时他说停，说停以后不再占名次。排队本身是宿主的事，这里的宿主是 support/bot-work.ts 里的替身，按 Hub 转给它的上限排。
+// The queue in S17-9: when 192.0.2.90 cannot keep up, compiles queue and he is told his place. On the Hub side the administrator sets how many bots may work at once (`circle-hub bot limit`, or the form on the 「Bot 管理」 page).
+// The Hub hands that limit to the host on each call. The host queues, tells each person their place, and the Hub delivers that to him. What to check: the limit reaches the host; a place moves forward as the work ahead finishes;
+// a place is told only to that person, without saying who is ahead; if he says stop while queued, he no longer holds a place. Queuing itself is the host's. The host here is the stand-in in support/bot-work.ts, and it queues by the limit the Hub handed it.
 
 /** Three members, the limit at one, the host working in the background: the first one's job runs, the other two wait. */
 async function queueScene(t: { after(fn: () => Promise<void>): void }) {
@@ -1542,9 +1542,9 @@ test('S17-9 好几个人同时让各自的机器人开始运行：各是各的�
 
 // ------------------------------------------------------------------------------------------------------------------ S17-10
 
-// S17-10 他一边让机器人编，一边在自己电脑上用 Circle 做别的。
-// 目标：互不影响。
-// 今天（部分）：机器人的回答在 Hub 那边生成，不影响他电脑上 Circle 的其他会话。但机器人今天不能编译。
+// S17-10 He has the bot compile while he uses Circle on his own computer for something else.
+// Target: neither affects the other.
+// Today (partial): the bot's answer is produced on the Hub and does not affect Circle's other sessions on his computer. The bot still cannot compile today.
 
 test('S17-10 机器人正在干他交代的活，他在自己电脑上用 Circle 照常调用 Hub 的工具：工具调用不用等机器人，机器人的活也不受工具调用影响（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -1571,8 +1571,8 @@ test('S17-10 机器人正在干他交代的活，他在自己电脑上用 Circle
   assert.equal(host.cancelled, 0, '工具调用没有打断机器人的活');
 });
 
-// S17-10 的另一半：机器人在编译。Hub 一侧：机器人用他的凭据开始的运行，和他在自己电脑上的 Circle 开始的运行，是同一个人名下的两份运行，各是各的。
-// 要检查的是：两份运行读到的内容不串；一边失败、或者他停掉机器人，另一边不受影响。
+// The other half of S17-10: the bot is compiling. On the Hub side a run the bot starts with his credential, and a run Circle on his computer starts, are two runs under the same person, each its own.
+// What to check: what the two runs read does not cross; one failing, or him stopping the bot, leaves the other alone.
 
 test('S17-10 他一边让机器人编，一边在自己电脑上用 Circle 做别的，互不影响：机器人和他的 Circle 同时各开始一个运行，两份运行是各自的，读到的内容不串', SLOW, async (t) => {
   const { story, systems, host } = await openWorkStory(t, { postgres });
@@ -1613,9 +1613,9 @@ test('S17-10 他一边让机器人编，一边在自己电脑上用 Circle 做�
   assert.equal(again.isError, false, '他的 Circle 还能开始新的运行：' + again.text);
 });
 
-// S17-10 的占用测试环境：他和机器人各占一个测试环境。Hub 一侧：他的 Circle 占的环境，和机器人用他的凭据占的环境，是同一个人名下的两份占用，各是各的；
-// 一边释放或被停掉，另一边的租约原样不动。场景是实验室的 Hub（support/environments.ts）加上机器人宿主（support/bot-work.ts），两样合在 support/bot-environments.ts：
-// 机器人的调用是宿主拿 Hub 转给它的凭据走 Hub 的 MCP 入口，租约表是管理员读到的那一张。
+// S17-10, holding a test environment: he and the bot each hold one. On the Hub side the environment his Circle holds, and the one the bot holds with his credential, are two holdings under the same person, each its own.
+// Releasing or stopping one leaves the other's lease as it was. The scene is the laboratory Hub (support/environments.ts) plus the bot host (support/bot-work.ts), joined in support/bot-environments.ts:
+// the bot's call is the host taking the credential the Hub handed it to the Hub's MCP entry, and the lease table is the one an administrator reads.
 let botLab: Promise<BotLab> | null = null;
 const labOfBot = (): Promise<BotLab> => (botLab ??= openBotLab());
 after(async () => {

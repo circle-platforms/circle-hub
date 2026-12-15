@@ -1,25 +1,25 @@
 {
   "schema": "pack@1",
   "id": "failure-attribution",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "kind": "skill",
   "title": "上机失败归因分析",
   "description": "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表核对模型失败分析结论与逐字引文",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "aaa23a21b7a3d692034c3586c3cea3dac115909d63dc89205e12b10e3d08e752",
-      "size": 1229
+      "sha256": "25d178e7dc89bc4cc6f99d3a8a5a8211804943d22f721c6fb7f6c08fbb0f0687",
+      "size": 1372
     },
     {
       "path": "agents/failure-attributor.md",
-      "sha256": "83ef34cff44826e8947824757803668e641906354339da7a14a32377abe097a8",
-      "size": 5575
+      "sha256": "3afd453431ab497933bfb9c1c6160a24f93b820445e9f17bc79aa10eecb51ab3",
+      "size": 6192
     },
     {
       "path": "functions/modules/attribution/agent.ts",
-      "sha256": "e5ca61c3a6396759147ef2c0ce5aaa063f7b7ca517a20508893cf8d97cbee436",
-      "size": 6226
+      "sha256": "c441a6b90fef3b08189c4a88b360a1fc45d1f5670cc173d49201f8558538e070",
+      "size": 6955
     },
     {
       "path": "functions/modules/attribution/core.ts",
