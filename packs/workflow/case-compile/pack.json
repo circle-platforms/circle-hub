@@ -60,7 +60,7 @@
     },
     {
       "pack": "failure-attribution",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "attribution"
     }
   ],
@@ -74,13 +74,13 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "15f9af3c3e4052ca9631f1c77172dc28214a241310939498a1f7cf36a8118011",
-      "size": 8327
+      "sha256": "89f833a846b5ea95cba970836a73056f94ef46eb192d5dc4e7ae3b827c58792f",
+      "size": 8925
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "dd4a7d944e4acc82ca6f3a11b5f4f6f4f62a962e46b31803382e1baf0f927f15",
-      "size": 15595
+      "sha256": "cd392f2289cdc212fc33cd36e936e0eb7bcfc8dd7367c44fee0c7573f91b6e68",
+      "size": 17124
     },
     {
       "path": "checks.json",
@@ -369,8 +369,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
-      "sha256": "6147483c2cbbb9019401704caeb1ed9a486d8adf0bb0c328f2f7388bb6dd7205",
-      "size": 3478
+      "sha256": "461a96b5a0848f63d63cce82e626b5ac7eb5e97f0f6d1022b82be99d5f132f85",
+      "size": 3509
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
@@ -429,8 +429,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "e5ca61c3a6396759147ef2c0ce5aaa063f7b7ca517a20508893cf8d97cbee436",
-      "size": 6226
+      "sha256": "c441a6b90fef3b08189c4a88b360a1fc45d1f5670cc173d49201f8558538e070",
+      "size": 6955
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -714,8 +714,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "af49e6e9cfc19deb8e17ca40b542b8c89cdbf0c9f19815559d5776401a5ced2e",
-      "size": 41313
+      "sha256": "d5d2b88072ea5fb9c2c665bf275b7ea844687af853d368c5afc05063f1cba1e3",
+      "size": 43514
     },
     {
       "path": "functions/subject.ts",

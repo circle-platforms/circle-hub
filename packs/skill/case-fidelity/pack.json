@@ -13,13 +13,13 @@
     },
     {
       "path": "agents/fidelity-auditor.md",
-      "sha256": "49577c4ebdc5c9f581175474e1c216c8f9c6642d7e2c1e2b9242a1ad80c7a112",
-      "size": 2919
+      "sha256": "b408d3cfe2ea0e66c7f78028d23cd1b49b581cd5d5378582cea1b7cc5a8dd7a4",
+      "size": 2963
     },
     {
       "path": "functions/modules/fidelity-audit/agent.ts",
-      "sha256": "6147483c2cbbb9019401704caeb1ed9a486d8adf0bb0c328f2f7388bb6dd7205",
-      "size": 3478
+      "sha256": "461a96b5a0848f63d63cce82e626b5ac7eb5e97f0f6d1022b82be99d5f132f85",
+      "size": 3509
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",

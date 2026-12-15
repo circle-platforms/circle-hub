@@ -71,7 +71,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     assert.ok(writerBrief.includes(join(packDir, 'tools', 'delivery.md')));
     assert.ok(writerBrief.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file`));
     assert.ok(!writerBrief.includes('<技能目录>'));
-    assert.ok(writerRole.body.includes('按测试环境改写、前置与清理'));
+    assert.ok(writerRole.body.includes('Test bed, preconditions and cleanup'));
     assert.ok(!writerBrief.includes(writerRole.body));
     assert.ok(writerBrief.includes('本轮补充：先查前置配置'));
 
@@ -102,7 +102,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     });
     assert.ok(attrBrief.includes('failure-attributor'));
     assert.ok(attrBrief.includes('index.json'));
-    assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('文件名见 `index.json` 的 `sessions`'), 'the device sessions are found by the index, not by a product file name');
+    assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('the file names are `sessions` in `index.json`'), 'the device sessions are found by the index, not by a product file name');
     assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('log.txt'));
     assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.forbiddenTools.includes('execute'));
   } finally {
@@ -969,25 +969,25 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   const attributor = roleByKey('attribute');
 
   assert.ok(skill.length <= 9630, `SKILL.md length ${skill.length} exceeds 9630`);
-  assert.ok(writer.includes('adapted` 与原始步骤只是等价动作描述，不是步骤白名单') && writer.includes('precondition_source'));
-  assert.ok(writer.includes('preconditions') && writer.includes('原始用例明确要测“前置不存在/未配置”的反向场景时保留该无配置前提'));
-  assert.ok(recomposer.includes('不替换作者的被测对象、被测动作或边界条件') && recomposer.includes('配置示例'));
+  assert.ok(writer.includes('adapted` and the original steps are equivalent action descriptions, not a whitelist of steps') && writer.includes('precondition_source'));
+  assert.ok(writer.includes('preconditions') && writer.includes('When the original case explicitly tests the reverse case that the precondition is absent or not configured, keep that unconfigured precondition'));
+  assert.ok(recomposer.includes("Do not replace the author's object under test, action under test or boundary") && recomposer.includes('configuration examples'));
   assert.ok(recomposeSkill.includes('preconditions`（`status="missing"`') && recomposeSkill.includes('配置示例'));
-  assert.ok(fidelity.includes('mechanical.exemptions') && fidelity.includes('added_precondition') && fidelity.includes('无 `mechanical.exemptions` 依据'));
+  assert.ok(fidelity.includes('mechanical.exemptions') && fidelity.includes('added_precondition') && fidelity.includes('no `mechanical.exemptions` ground'));
 
   for (const [label, text] of [['compile-writer', writer], ['SKILL.md', skill]] as const) {
     assert.equal(text.includes(['作者没写的对象或动作','不自己加'].join('')), false, `${label} still has unqualified blocker`);
     assert.equal(text.includes('不能加原始用例没写的对象或动作'), false, `${label} still has unqualified blocker`);
   }
 
-  for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', deliveryDoc]] as const) {
-    assert.ok(text.includes('证伪上一轮假设') || text.includes('证伪上轮假设') || text.includes('假设已证伪'), `${label} missing falsification rule`);
-    assert.ok(text.includes('缺资料'), `${label} missing 缺资料 narrow rule`);
-  }
-  assert.ok(attributor.includes('尚有轮次时，下一轮返工必须优先测试该假设，不得借“缺资料”或“剩一次机会”拦住不试'));
-  assert.ok(attributor.includes('轮次已用完时不建议再开轮'));
-  assert.ok(attributor.includes('尚有轮次时供下一轮先试；轮次用完时作为下一步交使用者决定'));
-  assert.ok(attributor.includes('只有在锁定手册正文、示例、命令树与环境声明均没有任何来源支持任何未试假设时，才可归为“缺资料”'));
+  assert.ok(attributor.includes('falsifies the previous hypothesis'), 'failure-attributor missing falsification rule');
+  assert.ok(attributor.includes(labelOf('attribution', 'data_gap')), 'failure-attributor missing the narrow missing-data cause');
+  assert.ok(deliveryDoc.includes('证伪上一轮假设') || deliveryDoc.includes('证伪上轮假设') || deliveryDoc.includes('假设已证伪'), 'delivery.md missing falsification rule');
+  assert.ok(deliveryDoc.includes('缺资料'), 'delivery.md missing 缺资料 narrow rule');
+  assert.ok(attributor.includes('while rounds remain, the next rework must try that hypothesis first'));
+  assert.ok(attributor.includes('When the rounds are used up, do not open another round'));
+  assert.ok(attributor.includes('try it next while rounds remain; when the rounds are used up, that is the next step for the user'));
+  assert.ok(attributor.includes('Call the cause'));
   assert.ok(!skill.includes('仅缺工作簿') && !skill.includes('工作簿一致'));
   assert.ok(deliveryDoc.includes('即使“剩一次机会”也必须继续修改重测'));
   assert.ok(deliveryDoc.includes('轮次已用完时不开第 4 轮'));
@@ -999,20 +999,22 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
 test('attribution instructions disclose marker observations and consume generated reason labels', () => {
   const body = resolveSubagentRole('attribute')!.body;
   for (const code of ATTRIBUTION) assert.ok(body.includes(labelOf('attribution', code)), code);
-  assert.ok(body.includes('不证明原因属于'));
-  assert.ok(body.includes('缺少可区分的证据时保留未知'));
+  assert.ok(body.includes('do not prove the cause is'));
+  assert.ok(body.includes('When the evidence does not distinguish, leave it unknown'));
   assert.ok(!body.includes('属于本条自动化用例自己的命令顺序'));
 });
 
 test('the failure analysis takes the length of a long name from names[].chars of the returns index, in the role text and in the delivery guide', async () => {
   const attributor = renderAgentDefinition(resolveSubagentRole('attribute')!);
   const guide = await readFile(new URL('./delivery.md', import.meta.url), 'utf8');
-  for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', guide]] as const) {
-    assert.ok(text.includes('names[].chars') && text.includes('syntax_rejected') && text.includes('不凭眼估，也不按计划本意假定'), label);
-    assert.ok(text.includes('读设备输出索引') && !text.includes('取回传'), `${label} says in plain words where the lengths are read`);
-    assert.ok(text.includes('`chars` 数的是名字本身的字符，不含名字外面的引号、括号和句末标点') && text.includes('`final_dot: true`'), `${label} says what the number counts and where a dot left off the end is said`);
-    assert.equal(text.split('names[].chars').length - 1, 1, `${label} says it once`);
-  }
+  assert.ok(attributor.includes('names[].chars') && attributor.includes('syntax_rejected') && attributor.includes('Do not estimate by eye and do not assume the length the plan intended'));
+  assert.ok(attributor.includes('read from the device-output index') && !attributor.includes('取回传'));
+  assert.ok(attributor.includes('`chars` counts the characters of the name itself, not the quotes, brackets or sentence punctuation around it') && attributor.includes('`final_dot: true`'));
+  assert.equal(attributor.split('names[].chars').length - 1, 1);
+  assert.ok(guide.includes('names[].chars') && guide.includes('syntax_rejected') && guide.includes('不凭眼估，也不按计划本意假定'), 'delivery.md');
+  assert.ok(guide.includes('读设备输出索引') && !guide.includes('取回传'), 'delivery.md says in plain words where the lengths are read');
+  assert.ok(guide.includes('`chars` 数的是名字本身的字符，不含名字外面的引号、括号和句末标点') && guide.includes('`final_dot: true`'), 'delivery.md says what the number counts');
+  assert.equal(guide.split('names[].chars').length - 1, 1, 'delivery.md says it once');
   assert.equal(await readFile(new URL('../../../skill/failure-attribution/agents/failure-attributor.md', import.meta.url), 'utf8'), attributor, 'the agent file is the rendered role');
 });
 
@@ -1054,10 +1056,10 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(!bare.includes('<下载目录>/run.json'));
 
     const writer = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
-    assert.ok(writer.includes('`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）'));
-    assert.ok(writer.includes("先跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全"));
-    assert.ok(writer.includes("跑 `contract-lookup.ts --method '<对象>.<方法>'`，列某对象的方法用 `--methods '<对象>'`，查块种类的必填、可选字段和示例用 `--block '<块种类>'`"));
-    assert.ok(writer.includes('不在 `knowledge/commands.txt`、`manual.txt`、`contract.json`、`profile.json`、`slots.schema.json`、`tables/blocks-format.json` 里逐段 grep 或分页读'));
+    assert.ok(writer.includes('a `check-plan.ts --file` local check, a `command-tools` `cmd-lookup.ts` query (`--param`/`--heads`/`--check` for the command form and its check) and a `contract-lookup.ts` query (`--method`/`--methods`/`--block` for the executor rules and block fields)'));
+    assert.ok(writer.includes("First run the task's `cmd-lookup.ts --param '<command words>'` once, with every argument"));
+    assert.ok(writer.includes("is `contract-lookup.ts --method '<object>.<method>'`. List one object's methods with `--methods '<object>'`. Required fields, optional fields and an example of a block kind are `--block '<block kind>'`"));
+    assert.ok(writer.includes('Do not grep or page through `knowledge/commands.txt`, `manual.txt`, `contract.json`, `profile.json`, `slots.schema.json` or `tables/blocks-format.json`'));
 
     for (const [key, turns] of [['recompose', 80], ['plan', 100], ['fidelity', 25], ['attribute', 60]] as const) {
       const spec = SUBAGENT_ROLES.find((role) => role.key === key)!;
@@ -1066,8 +1068,8 @@ test('the writer is taught the command lookup: its task file prints the command 
     }
     const recomposer = SUBAGENT_ROLES.find((role) => role.key === 'recompose')!;
     const recomposerRole = renderAgentDefinition(recomposer);
-    assert.ok(recomposerRole.includes('只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）'));
-    assert.ok(recomposerRole.includes("可以跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全"));
+    assert.ok(recomposerRole.includes('There are two: a `check-record.ts --file` local check, and a `command-tools` `cmd-lookup.ts` query (`--param`/`--heads`/`--check` for the command form and its check)'));
+    assert.ok(recomposerRole.includes("run the task's `cmd-lookup.ts --param '<command words>'` once, with the arguments"));
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<命令词，可带参数>'\``), recomposerTask);
     assert.ok(recomposerTask.includes("换成 `--heads '<命令词前缀>'` 列某个前缀下的命令头"));
