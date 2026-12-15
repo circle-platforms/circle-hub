@@ -1428,6 +1428,30 @@ export function catalogCanon(data: Record<string, unknown>): string | null {
   return canonicalize({ words: parsed.words, signatures });
 }
 
+/**
+ * What the checks of a workflow read of an entry's catalog data (decision 254, W03 R[9]): its syntax as catalogCanon gives it and, with
+ * it, the access level of each signature and the native type of each parameter, by their names and grammars. Left out: the descriptive
+ * fields, the per-root ids and references, and the grounds of those two declarations (they name the source file, which is another
+ * file once any line of it changed). Null when the data is not catalog data.
+ */
+export function catalogUse(data: Record<string, unknown>): string | null {
+  const parsed = catalogData(data);
+  if (parsed === null) return null;
+  const signatures = parsed.signatures.map((signature) => ({
+    ...(signature.access ? { access: { name: signature.access.name, grammar: signature.access.grammar } } : {}),
+    params: signature.params.map((param) => {
+      const { description: _dropped, native_type: nativeType, ...rest } = param;
+      return {
+        ...rest,
+        ...(nativeType ? { native_type: { name: nativeType.name, grammar: nativeType.grammar } } : {}),
+        ...(rest.unchecked_constraints ? { unchecked_constraints: rest.unchecked_constraints.map(({ path: _path, next_action: _action, ...constraint }) => constraint).sort((a, b) => compareText(canonicalize(a), canonicalize(b))) } : {}),
+      };
+    }),
+  }));
+  signatures.sort((a, b) => compareText(canonicalize(a), canonicalize(b)));
+  return canonicalize({ words: parsed.words, signatures });
+}
+
 interface ProduceActionInput {
   startedAt: string;
   sync: string | null;

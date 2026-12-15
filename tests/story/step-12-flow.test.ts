@@ -158,7 +158,7 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
 // new revision: on 2026-12-15 two pages did, six hours into a compile of 156 cases, and every launch after that would have put the compile away and
 // compiled from the start. What a compile depends on of the product's knowledge is what its workflow is bound to, the command catalog: the Hub now
 // answers "changed" for the knowledge when that catalog or the product pack changed, and says of the rest only that it did.
-test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动，接着做完，不收起；命令树变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
+test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动，接着做完，不收起；命令变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
   bed.gateway.behaviour.loginRefused.add(1);
   const first = await runCompileFlow(bed, { cases, only: part });
@@ -178,10 +178,14 @@ test('S12 整条流程：一次没做完的编译，产品的参考资料有了�
   const runs = [opened.recompose_run, json(join(first.folder, 'open-compile.json')).plan_run as string, ...merges.flatMap((one) => [...(one.batch_plan_run ? [one.batch_plan_run] : []), one.merge_run])];
   assert.deepEqual([...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))], [reference.before], '这次编译的每个运行锁定的都是开编时的知识根');
 
-  // the command tree of the build gets a newer revision: that is what the workflow is bound to, and the Hub says the knowledge changed
+  // What the workflow is bound to is the command catalog. A command whose access level is another is another command for a compile (the
+  // level decides whether a step owes its undoing), and so is a tree with one command more: the Hub says the knowledge changed.
+  const access = await bed.newerAccess();
+  const levelled = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([levelled?.now?.root, levelled?.changed, levelled?.reference_changed], [access.after, true, undefined], '一条命令的权限级别变了，Hub 说这个运行依赖的资料变了');
   const tree = await bed.newerKnowledge();
   const after = (await bed.inputsNow(opened.recompose_run)).knowledge;
-  assert.deepEqual([after?.now?.root, after?.changed, after?.reference_changed], [tree.after, true, undefined], '命令树变了，Hub 说这个运行依赖的资料变了');
+  assert.deepEqual([after?.now?.root, after?.changed, after?.reference_changed], [tree.after, true, undefined], '命令树多了一条命令，Hub 说这个运行依赖的资料变了');
 });
 
 // On 2026-12-14 a compile of 156 cases wrote every case and then stopped: 28 cases had been declared skipped, each with a reason of several

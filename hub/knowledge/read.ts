@@ -39,7 +39,7 @@ import { mapLimited } from './concurrency.ts';
 import type { KnowledgeContext } from './context.ts';
 import { readableProducts } from './readable-products.ts';
 import { canonicalSize, compareText, cutText, entryDigest, type EntryContent } from './digest.ts';
-import { catalogCanon, catalogData } from './produce.ts';
+import { catalogCanon, catalogData, catalogUse } from './produce.ts';
 import type { LinkReading } from './links.ts';
 import { Lru, type ProduceAction } from './store.ts';
 
@@ -842,6 +842,50 @@ export class TreeReading {
       return { declaration, members };
     }
     return null;
+  }
+
+  /**
+   * Whether a catalog is the same in two roots for what a workflow's checks read of it (decision 254, W03 R[9]): the same declaration
+   * (kind, producer, completeness, case), and at every path whose entries differ between the roots the same members by catalogUse (the
+   * syntax, the access level and the native types; not the descriptive fields). Members are taken as catalog() takes them. Only the
+   * nodes that differ between the roots are read, so the cost follows the difference and not the size of the catalog. Null when a root
+   * is unknown or has no production that declares the catalog.
+   */
+  async sameCatalog(from: string, to: string, catalogId: string): Promise<boolean | null> {
+    const declared = async (root: string): Promise<{ view: CompositionView; declaration: RootCatalog } | null> => {
+      if (!SHA256.test(root)) return null;
+      const productions = await this.#context.store.productionsOfRoot(root);
+      for (let i = productions.length - 1; i >= 0; i--) {
+        const view = await this.#view(productions[i]);
+        const declaration = view?.body.catalogs.find((c) => c.id === catalogId);
+        if (view !== null && declaration !== undefined) return { view, declaration };
+      }
+      return null;
+    };
+    const [a, b] = await Promise.all([declared(from), declared(to)]);
+    if (a === null || b === null) return null;
+    const [x, y] = [a.declaration, b.declaration];
+    if (x.entry_kind !== y.entry_kind || (x.producer ?? null) !== (y.producer ?? null) || x.complete !== y.complete || x.declared_complete !== y.declared_complete || x.case_sensitive !== y.case_sensitive || x.members !== y.members) return false;
+    const nodes = await this.changedNodes(from, to);
+    if (nodes === null) return null;
+    const members = async (side: { view: CompositionView; declaration: RootCatalog }, path: string, entries: readonly string[]): Promise<string[]> => {
+      if (entries.length === 0) return [];
+      const rows = await side.view.rowsAt(path);
+      const out: string[] = [];
+      for (const entry of entries) {
+        const row = rows.get(entry);
+        if (row === undefined || row.kind !== side.declaration.entry_kind || (side.declaration.producer !== undefined && !row.producers.includes(side.declaration.producer))) continue;
+        const content = row.content ?? (await this.#context.store.entry(entry));
+        const use = content === null || content === undefined ? null : catalogUse(content.data);
+        if (use !== null) out.push(use);
+      }
+      return out.sort(compareText);
+    };
+    for (const node of nodes) {
+      const [before, after] = await Promise.all([members(a, node.path, node.before), members(b, node.path, node.after)]);
+      if (before.length !== after.length || before.some((use, index) => use !== after[index])) return false;
+    }
+    return true;
   }
 
   // ------------------------------------------------------------ diffs

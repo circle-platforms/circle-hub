@@ -34,14 +34,20 @@ export async function inputsNowOf(ctx: EngineContext, user: Principal, stored: S
         else {
           const now = { root: target.root.root, product_pack: target.product.digest };
           const packChanged = sealed.product_pack !== null && now.product_pack !== sealed.product_pack;
-          // Decision 254: of the product's knowledge a run depends on what its workflow is bound to, the catalogs it names (W03); the rest of
-          // the tree, the manuals among it, is reference and no condition of a run. A root that differs from the sealed one in no member of a
-          // bound catalog is the same knowledge for the run, however its manuals changed. A workflow bound to no catalog keeps the root as its measure.
-          const bound = workflow.workflow.product.catalogs;
-          let sameCatalogs = !packChanged && now.root !== sealed.root && bound.length > 0 && ctx.deps.knowledge.sameCatalog !== undefined;
+          // Decision 254: of the product's knowledge a run depends on what its workflow is bound to, the catalogs it names (W03 R[9]); the rest
+          // of the tree, the manuals among it, is reference and no condition of a run. A root that differs from the sealed one in nothing a
+          // bound catalog holds is the same knowledge for the run, however its manuals changed. The root stays the measure wherever that cannot
+          // be said: a workflow bound to no catalog, a run that did not record its product pack, a run that bound a view of the knowledge (it
+          // follows the root), a catalog one of the roots does not declare, a comparison that could not be read.
+          const bound = [...new Set([...workflow.workflow.product.catalogs, ...(workflow.knowledge?.requires ?? []).map((one) => one.catalog)])];
+          const viewBound = (run.sources ?? []).some((source) => source.external?.startsWith('knowledge:') === true);
+          let sameCatalogs = !packChanged && sealed.product_pack !== null && now.root !== sealed.root && bound.length > 0 && !viewBound && ctx.deps.knowledge.sameCatalog !== undefined;
           for (const id of bound) {
             if (!sameCatalogs) break;
-            sameCatalogs = await ctx.deps.knowledge.sameCatalog!(sealed.root, now.root, id) === true;
+            sameCatalogs = await ctx.deps.knowledge.sameCatalog!(sealed.root, now.root, id).then((same) => same === true, (error: unknown) => {
+              ctx.log({ traceId, run: run.run, what: 'inputs_now', detail: `the catalog ${id} could not be compared between the sealed root and the root now: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500) });
+              return false;
+            });
           }
           knowledge = { sealed, now, changed: packChanged || (now.root !== sealed.root && !sameCatalogs), ...(sameCatalogs ? { reference_changed: true as const } : {}) };
         }

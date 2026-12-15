@@ -529,6 +529,8 @@ export interface CompileBed {
    * reads it: the build has another knowledge root from now on, and its command catalog has the members it had. Gives the root before and after.
    */
   newerReference(): Promise<{ before: string; after: string }>;
+  /** The access level of one command gets another name in the command tree and the sync reads it: another root, and a command that is not the one it was. */
+  newerAccess(): Promise<{ before: string; after: string }>;
   /** What the Hub answers of a run when a client asks whether a run opened now would seal the same inputs (/run-export/<run>/inputs). */
   inputsNow(run: string, as?: TestUser): Promise<{ knowledge: { sealed: { root: string }; now: { root: string } | null; changed: boolean | null; reference_changed?: true } | null }>;
   /** One local tool of the compile pack run in a work folder, as the compile workflow runs it there (paths relative to the folder; the member's token on standard input when the tool reads one). */
@@ -972,6 +974,17 @@ async function buildBed(): Promise<CompileBed> {
         files[treeKey] = { ...files[treeKey], body: Buffer.from(described, 'latin1') };
         const after = await rootNow();
         assert.notEqual(after, before, 'the newer description gave the build another knowledge root');
+        return { before, after };
+      },
+      async newerAccess() {
+        const before = await rootNow();
+        const tree = Buffer.from(files[treeKey].body).toString('latin1');
+        // the item retries alone: its level, as the command tree declares it for the command
+        const levelled = tree.replace(/(<item name="retries"[^>]*user_level=")DEMO_LEVEL_CONFIG(")/, (_all, head: string, tail: string) => head + 'DEMO_LEVEL_ENABLE' + tail);
+        assert.notEqual(levelled, tree, 'the synthetic command tree gives the command retries the level DEMO_LEVEL_CONFIG');
+        files[treeKey] = { ...files[treeKey], body: Buffer.from(levelled, 'latin1') };
+        const after = await rootNow();
+        assert.notEqual(after, before, 'the other access level gave the build another knowledge root');
         return { before, after };
       },
       async inputsNow(run, as = member) {

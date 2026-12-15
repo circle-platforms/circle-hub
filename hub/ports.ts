@@ -600,8 +600,9 @@ export interface KnowledgePort {
   /** Every composition record of a root digest (equal content from different builds shares one root). */
   rootInfo(root: string): Promise<RootInfo<KnownBuild | null>[]>;
   /**
-   * Whether a catalog has the same members in two roots, compared by syntax as the impact view compares them (a member that differs only
-   * in its descriptive fields is the same); null when one of the roots does not declare the catalog. Absent on older ports.
+   * Whether a catalog is the same in two roots for what a workflow's checks read of it: the same declaration and, where the roots differ,
+   * the same members by syntax, access level and native types (a member that differs only in its descriptive fields is the same); null when
+   * one of the roots is unknown or does not declare the catalog. Absent on older ports.
    */
   sameCatalog?(from: string, to: string, catalogId: string): Promise<boolean | null>;
   /** The closed catalog declared by the product pack, built from the entries of the root; null when the root has none of that id. */

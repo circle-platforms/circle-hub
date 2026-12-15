@@ -771,14 +771,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       return out;
     }),
     catalog: (root, catalogId, selection): Promise<CatalogView | null> => withReadCache(()=>reading.catalog(root, catalogId, selection)),
-    sameCatalog: (from, to, catalogId): Promise<boolean | null> => withReadCache(async () => {
-      const [a, b] = await Promise.all([reading.catalogMembers(from, catalogId), reading.catalogMembers(to, catalogId)]);
-      if (a === null || b === null) return null;
-      // Members by path and syntax, as the impact view counts a change of a catalog (views.ts impact): the descriptive fields of a member are not its syntax.
-      const keys = (members: ReadonlyMap<string, { path: string; canon: string }>): string[] => [...members.values()].map((member) => member.path + '\u0000' + member.canon).sort();
-      const [x, y] = [keys(a.members), keys(b.members)];
-      return a.declaration.entry_kind === b.declaration.entry_kind && x.length === y.length && x.every((key, index) => key === y[index]);
-    }),
+    sameCatalog: (from, to, catalogId): Promise<boolean | null> => withReadCache(() => reading.sameCatalog(from, to, catalogId)),
     reading: <T>(operation: () => Promise<T>): Promise<T> => withReadCache(operation),
     treeReader: (lock?: TreeLock | null): TreeReader => {
       const productTree=reading.treeReader(lock??null), scoped=spaces.treeReader();
