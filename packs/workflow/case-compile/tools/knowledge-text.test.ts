@@ -233,7 +233,9 @@ describe('the words that explain the files to a model', () => {
     for (const key of ['recompose', 'plan'] as const) {
       const role = SUBAGENT_ROLES.find((candidate) => candidate.key === key)!;
       assert.ok(role.body.includes(heading), `the ${key} role names the heading line`);
-      assert.ok(role.body.includes('不是手册') || role.body.includes('不是原文'), `the ${key} role says what is not the text`);
+      // Decision 217: the Chinese pins are removed. The rendered role still says the heading is not the text and that an entry without 源 is not in manual order.
+      assert.match(role.body, /not the text/, `the ${key} role says the heading is not the text`);
+      assert.match(role.body, /not (?:in |the )manual/, `the ${key} role says an entry without a source line is not in manual order`);
     }
     const nodes = new Map(NODES.map((node): [string, BriefNode] => [canonicalPath(node.path), {
       path: node.path,
@@ -244,7 +246,7 @@ describe('the words that explain the files to a model', () => {
     const cited = referenceOf(example.path, example.entries[0]);
     const item = { id: 'doc-1:c-1', fields: { title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [cited] } }] }, open_issues: [] } } } };
     const brief = authoringBrief(item, '00', { root: ROOT, nodes, lines: new Map() }, null)!;
-    assert.ok(brief.text.includes('· 引用 tree:…') && brief.text.includes('那是标注，不是原文') && brief.text.includes('按这个原文行号排列') && brief.text.includes('不是手册里的先后'), 'the brief head says what the heading line is, what the source lines on it are for, and when the order is not the manual\'s');
+    assert.ok(brief.text.includes('· 引用 tree:…') && /label, not the text/.test(brief.text) && /source line numbers/.test(brief.text) && /not the manual's order/.test(brief.text), 'the brief head says what the heading line is, what the source lines on it are for, and when the order is not the manual\'s');
     assert.ok(brief.text.includes(nodeBlock(nodes.get(canonicalPath(example.path))!).join('\n')), 'and quotes the node as the file has it');
   });
 });

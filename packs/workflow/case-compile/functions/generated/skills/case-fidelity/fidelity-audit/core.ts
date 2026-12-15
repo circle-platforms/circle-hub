@@ -204,16 +204,16 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown): F
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
       });
   const exemptions = preconditionExemptions(normalized.preconditions, data, planSteps, planBlocks);
-  const base = '没有步骤结构层，机械比对没有做；作者的每一步都列在 author_steps 里，findings 为空。';
+  const base = 'No step-structure comparison was done. Every author step is listed in author_steps, and findings is empty.';
   const note = exemptions.length
-    ? `${base}mechanical.exemptions 列出了 ${exemptions.length} 条前置步骤豁免依据（added_precondition：来自重组 record.preconditions 或经 Hub 原文校验的锁定手册引文），请结合配对 cleanup:true 逆清理一并审核。`
-    : `${base}mechanical.exemptions 为空：未登记且无锁定手册引文依据的新增前置步骤不得凭编写文字说明放行。`;
+    ? `${base} mechanical.exemptions lists ${exemptions.length} added_precondition grounds (from recomposition record.preconditions, or from a locked manual quotation the Hub checked). Judge each one together with its cleanup:true inverse.`
+    : `${base} mechanical.exemptions is empty: an added precondition with no registered ground and no locked manual quotation is not exempt because the writer described it.`;
   const body = {
     schema: BRIEF_SCHEMA, item, intent: cut(normalized.intent, LIMITS.intent), author_steps: normalized.steps,
     expectations: normalized.expectations,
     blocks, replacements: Array.isArray(data.replacements) ? data.replacements : [], rebindings: [...normalized.bindings, ...(isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings.filter(isRecord) : [])],
     literal_lengths: literalLengths(blocks),
-    mechanical: { status: 'unavailable' as const, reason: '没有步骤结构层', findings: [] as [], exemptions, note },
+    mechanical: { status: 'unavailable' as const, reason: 'no step-structure comparison', findings: [] as [], exemptions, note },
     verdicts: FIDELITY_VERDICTS, policy: POLICY, rules: AUDIT_RULES,
   };
   return { ...body, brief_sha256: sha(body) };

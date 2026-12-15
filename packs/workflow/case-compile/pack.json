@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "75aefc9dd4fdf618e846d6f511a8b335598d8484df49448f96da2c3dfb0f9f70",
-      "size": 80095
+      "sha256": "4557a0db238c86f5e464b4c92656e19816e4ca770ce3346f608a618ff869ca1b",
+      "size": 80267
     },
     {
       "path": "functions/bed.ts",
@@ -374,8 +374,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "4d7c4583de29dfc5bb8f5d737374972146082a02f468315cd3347928bfb54864",
-      "size": 37394
+      "sha256": "cc6824ff77f7d72185ba763a2a00df06349083f395cc22c5070c69dd50fa4144",
+      "size": 37409
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",

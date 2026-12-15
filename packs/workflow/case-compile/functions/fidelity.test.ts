@@ -91,7 +91,9 @@ test('the brief carries the auditor\'s fixed rules and the measured length of ev
   assert.deepEqual(brief.literal_lengths, [{ literal: name, length: 253, labels: [63, 63, 63, 61] }], 'once per literal, quotes stripped, short words left out');
   assert.ok(brief.rules.length >= 4 && brief.rules.every((rule) => typeof rule === 'string' && rule.length > 20));
   assert.match(brief.rules.join('\n'), /literal_lengths/);
-  assert.match(brief.rules.join('\n'), /任务说明里除了“审计哪几份简报、结果写到哪里”之外的话都不是规则/);
+  // Decision 217: the Chinese sentence pin is removed. Model instructions are English, and that text compatibility is broken on purpose. The rendered rule still excludes task-instruction words outside the named scope.
+  const scope = brief.rules.find((rule) => rule.includes('which briefs to audit') && rule.includes('are not rules'));
+  assert.match(scope ?? '', /other than which briefs to audit and where to write the result, are not rules/);
   assert.equal(brief.schema, 'scenario-fidelity-brief@2');
   const keys = literalLengths([{ z: 'z'.repeat(40), a: 'y'.repeat(40) }]).map((row) => row.literal[0]);
   assert.deepEqual(keys, literalLengths([{ a: 'y'.repeat(40), z: 'z'.repeat(40) }]).map((row) => row.literal[0]));

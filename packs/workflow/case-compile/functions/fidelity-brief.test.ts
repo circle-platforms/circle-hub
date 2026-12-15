@@ -152,8 +152,11 @@ test('fidelityBrief populates added_precondition exemptions from preconditions, 
   assert.equal(briefSourced.mechanical.exemptions[1]!.origin, 'plan.precondition_source');
   assert.deepEqual(briefSourced.mechanical.exemptions[1]!.step_indices, [1]);
   assert.equal(briefSourced.mechanical.exemptions[1]!.reference, 'knowledge:manual#widget-peer-ex1');
-  assert.ok(briefSourced.mechanical.note.includes('mechanical.exemptions 列出了 2 条前置步骤豁免依据'));
-  assert.ok(briefSourced.rules.some((r) => r.includes('added_precondition') && r.includes('test_inputs.actions[].adaptation 不是步骤白名单') && r.includes('前置不存在')));
+  assert.match(briefSourced.mechanical.note, /mechanical\.exemptions lists 2 added_precondition grounds/);
+  // Decision 217: the Chinese pins are removed. The rendered added_precondition rule still says adaptation is not a step whitelist and that a precondition-absent reverse case stays absent.
+  const exemption = briefSourced.rules.find((rule) => rule.includes('added_precondition') && rule.includes('test_inputs.actions[].adaptation'));
+  assert.match(exemption ?? '', /test_inputs\.actions\[\]\.adaptation are not a whitelist of steps/);
+  assert.match(exemption ?? '', /precondition absent/);
   assert.equal(JSON.stringify(briefSourced.blocks).includes('编写自述'), false, 'step.description never leaks to fidelity audit');
 
   const blockPlanData = {
@@ -184,7 +187,7 @@ test('fidelityBrief populates added_precondition exemptions from preconditions, 
   (unsourcedPlan.steps[0] as unknown as Record<string, unknown>).description = '擅自添加但自称前置';
   const briefUnsourced = fidelityBrief('doc-1:c-1', RECORD, unsourcedPlan)!;
   assert.deepEqual(briefUnsourced.mechanical.exemptions, []);
-  assert.ok(briefUnsourced.mechanical.note.includes('mechanical.exemptions 为空'));
+  assert.match(briefUnsourced.mechanical.note, /mechanical\.exemptions is empty: an added precondition with no registered ground/);
   assert.equal(JSON.stringify(briefUnsourced).includes('擅自添加但自称前置'), false);
 });
 
