@@ -1,3 +1,5 @@
+import { checkBlockExpected } from './block-expected.ts';
+import { configuredExpectedSources } from './flat-expected.ts';
 import { CallFailure, isRecord } from './text.ts';
 import { readSourceBytes } from './source-materials.ts';
 import { planStateOf } from './plan-state.ts';
@@ -91,10 +93,25 @@ export function contractFailureMarkers(contract: Uint8Array): string[] {
   return [];
 }
 /** Re-reading a pass needs the recipes of the run, so it throws when they cannot be computed (another tool version, a plan not verified). */
-export function passReviewInputs(input: Parameters<typeof satisfiedRecipes>[0]): { markers: string[]; assertions: Map<string, string[]> } {
-  const markers = contractFailureMarkers(input.contract);
-  if (!markers.length) return { markers, assertions: new Map() };
-  return { markers, assertions: new Map(satisfiedRecipes(input).map((recipe) => [String(recipe.fields.autoid), recipe.slots.expects.map((expect) => expect.text).filter((text): text is string => typeof text === 'string' && text.length > 0)])) };
+export function reviewRecipes(recipes: GenerationInput[]) {
+  const assertions = new Map<string, string[]>(), unverified = new Set<string>(), blocks = new Set<string>();
+  for (const { slots, fields, contract, profile } of recipes) {
+    const item = fields.autoid;
+    const root = isRecord(fields.command_catalog) ? fields.command_catalog.root : undefined;
+    const checks = checkBlockExpected(slots, fields.expected_nodes, fields.criteria_review, root, item, () => {
+      const result = configuredExpectedSources(contract, profile, slots, fields.command_catalog);
+      return result.problems.length ? [] : result.sources;
+    });
+    if (slots.blocks.length) blocks.add(item);
+    if (checks.some(check => check.verdict !== 'pass')) unverified.add(item);
+    // A string the plan explicitly excludes cannot excuse that string in a failure response.
+    assertions.set(item, slots.expects.filter(check => check.operator !== 'not_found' && check.op !== 'not_found')
+      .map(check => check.text).filter(text => typeof text === 'string' && text.length > 0));
+  }
+  return { assertions, unverified, blocks };
+}
+export function passReviewInputs(input: Parameters<typeof satisfiedRecipes>[0]) {
+  return { markers: contractFailureMarkers(input.contract), ...reviewRecipes(satisfiedRecipes(input)) };
 }
 export interface GeneratedWorkbookResult {
   sha256: string;

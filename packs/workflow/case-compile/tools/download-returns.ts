@@ -206,7 +206,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     let refused = 0, unexecuted = 0, unreached = 0, aborted = 0;
     // What the returns of one plan run are read with: the failure markers of its own contract, and, when its recipes can be computed,
     // the assertions of its cases for re-reading a pass. A string is the reason nothing could be read.
-    type PlanReview = { markers: string[]; assertions: Map<string, string[]> } | { markers: string[]; assertions: null; recipesFact: string };
+    type PlanReview = ReturnType<typeof passReviewInputs> | { markers: string[]; assertions: null; recipesFact: string; blocks: Set<string> };
     const reviews = new Map<string, PlanReview | string>();
     const titles = new Map<string, Map<string, string>>();
     const reviewOf = async (planRun: string): Promise<PlanReview | string> => {
@@ -222,7 +222,13 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           // Which commands the device refused needs only the markers of this run's own contract, a source the run bound and the Hub checked
           // by digest, and the device sessions. Only re-reading a pass needs the recipes, which another version of this tool cannot compute.
           const markers = plan === undefined ? [] : contractFailureMarkers(plan.originals.contract);
-          reviews.set(planRun, markers.length ? { markers, assertions: null, recipesFact: fact } : fact);
+          const blocks = new Set<string>();
+          if (Array.isArray(plan?.submission.items) && Array.isArray(plan?.run.items)) {
+            const ids = new Set(plan.submission.items.filter(row => Array.isArray(row.slots?.plan?.[0]?.data?.blocks) &&
+              row.slots.plan[0].data.blocks.length).map(row => row.item));
+            for (const item of plan.run.items) if (ids.has(item.id)) blocks.add(item.fields.autoid);
+          }
+          reviews.set(planRun, markers.length || blocks.size ? { markers, assertions: null, recipesFact: fact, blocks } : fact);
         }
       }
       return reviews.get(planRun)!;
@@ -253,7 +259,11 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           if (!bytes) passReview.wordless++;
           else { passReview.read++; dropped = failureLine({ 运行日志: new TextDecoder().decode(bytes) }, review.markers, review.assertions.get(row.item) ?? []); if (dropped) passReview.downgraded++; }
         }
-        const verdict = dropped ? 'inconc' : row.verdict;
+        const unverified = row.verdict === 'pass' && review && typeof review !== 'string' &&
+          (review.blocks.has(row.item) && (!log || !review.assertions) ||
+           review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item)));
+        if (unverified && !dropped) passReview.downgraded++;
+        const verdict = dropped || unverified ? 'inconc' : row.verdict;
         const sessions: Record<string, string | null> = {};
         for (const [k, [name, reference]] of Object.entries(row.evidence?.sessions ?? {}).entries()) {
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
@@ -274,7 +284,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         unexecuted += failed.length;
         const logBytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
         built.push({
-          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped || unverified ? { runner_verdict: row.verdict } : {}), ...(dropped ? { pass_review: dropped } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }

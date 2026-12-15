@@ -241,7 +241,16 @@ export function checkExpectedSources(input: unknown): Outcome[] {
   const read = slotsOf(s); if (read.errors) return read.errors;
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const out: Outcome[] = [];
-  if(blockMeta(slots)){const echoed=assertionsInCommand(s,slots);const judged=checkBlockExpected(slots,s.expected_nodes,s.criteria_review,isRecord(s.command_catalog)?s.command_catalog.root:undefined,s.item);return echoed.length?[...echoed,...judged.filter(o=>o.verdict!=='pass')]:judged;}
+  if (blockMeta(slots)) {
+    const echoed = assertionsInCommand(s, slots);
+    let configured: ReturnType<typeof configuredExpectedSources> | undefined;
+    const undone = () => {
+      configured ??= configuredExpectedSources(s.contract!, s.profile!, slots, s.command_catalog);
+      return configured.problems.length ? [] : configured.sources;
+    };
+    const judged = checkBlockExpected(slots, s.expected_nodes, s.criteria_review, isRecord(s.command_catalog) ? s.command_catalog.root : undefined, s.item, undone);
+    return echoed.length ? [...echoed, ...judged.filter(o => o.verdict !== 'pass')] : judged;
+  }
   if (!slots.expects.length) return [refute(s, 'expect_without_source', '至少一条期望结果必须带逐字来源并指明它判断的步骤', '/data/expects')];
   const byCriterion: Array<{ at: number; criterion: FrozenItemCriterion }> = [];
   const configured:Array<{at:number;source:ReturnType<typeof configuredExpectedSources>['sources'][number]}>=[];
