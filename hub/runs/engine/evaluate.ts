@@ -20,7 +20,7 @@ import { ieee1044ForAttribution, isUnknownVerdict, summarizeVerdicts } from '../
 import type { LoadedWorkflow } from '../../ports.ts';
 import { publishCheckMarks } from '../packs/marks.ts';
 import { sha256Hex, type Principal } from '../../records/api.ts';
-import { MAX_REFERENCE_LENGTH, parseReference, resolveReference, type ResolveContext, type Unresolved } from '../../refs/api.ts';
+import { MAX_REFERENCE_LENGTH, formatReference, parseReference, resolveReference, type ResolveContext, type Unresolved } from '../../refs/api.ts';
 import { SandboxError, callPackFunction, runCheck, type CatalogView, type CheckOutcome, type SourceView, type FragmentReadFailure, type UnreadSource, type SandboxOptions, type SandboxBatchItem, type PackFunctionTarget } from '../../rules/api.ts';
 import { mapLimited, receivedDigest } from './util.ts';
 import { getInterpreter } from '../../rules/api.ts';
@@ -35,7 +35,7 @@ import { callOverInputs, createFunctionBatches } from './function-batches.ts';
 import { SubjectCopyError, createSubjectBuilder, subjectKey } from './subjects.ts';
 import { describe, fixOf } from './errors.ts';
 import { declarationGroundsRefusal } from '../../knowledge/api.ts';
-import { buildScope, scopeProblem, emptyEvidence, type ExactResult, type ItemEvidence } from './exact.ts';
+import { buildScope, lockedAddresses, scopeProblem, emptyEvidence, type ExactResult, type ItemEvidence } from './exact.ts';
 import { independenceOf, warrantIndependence, type AuthorOrigin, type ProducerOrigin } from './independence.ts';
 import { partitionItems, type PartitionInput } from './partitions.ts';
 import { identityOf, principalOf, sourceReader } from './readers.ts';
@@ -571,7 +571,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         } catch {
           return { why: 'malformed' };
         }
-        const finish = async (r: Awaited<ReturnType<typeof resolveReference>>): Promise<GradedFragment> => {
+        const finish = async (r: Awaited<ReturnType<typeof resolveReference>>, at: typeof ref = ref): Promise<GradedFragment> => {
           if (!r.resolved) {
             // By the resolver's own code: REFERENCE_UNRESOLVED means the reference resolves to nothing inside the
             // bound thing (no such fragment — the model can fix the selector or the quote); SOURCE_UNAVAILABLE means
@@ -580,7 +580,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
             return { why: r.code === 'REFERENCE_UNRESOLVED' ? 'no_fragment' : 'unavailable' };
           }
           if (!r.groundable) return { why: 'not_groundable' };
-          const named = await declarationGroundsRefusal(ref, r.grounds, digest => ctx.deps.records.store.get(digest));
+          const named = await declarationGroundsRefusal(at, r.grounds, digest => ctx.deps.records.store.get(digest));
           if (named) return { why: 'not_groundable', rule: named };
           if (r.readTier === 'retain_only') return { why: 'retain_only', unread: {reason:'credential_unreadable', missing_fact:'此前按凭据扫描只保留的来源不放开', next_action:'请管理员按原对象重新读取，得到可读的新记录后重新核验'} };
           if (r.text === null) return { why: 'no_fragment' };
@@ -590,20 +590,39 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         // Share the boundary's scope, including predecessor results and the ban on standalone entries.
         const scope = await (fragmentScope ??= buildScope(ctx, run, workflow, principalOf(resolveCtx.reader), 'function', retryAttempts, late?.inputs));
         if (ref.scheme === 'entry') return { why: 'entry_unaddressed' };
-        if (scopeProblem(ref, scope) !== null) return { why: 'not_bound' };
-        let result: Awaited<ReturnType<typeof resolveReference>>;
-        try {
-          result = await retryRead(() => readReference(reference,ref), value => !value.resolved
-            && value.reason !== undefined ? {reason:value.reason,retry:true} : null,
-            attempt => { if(attempt.retry || attempt.attempt > 1) retryAttempts.push(attemptEvidence('read',ENGINE_COMPONENT,attempt,{reference})); });
-        } catch(error) {
-          if(error instanceof HubReadFailure)throw error;
-          onError(error,'graded fragment');
-          throw new HubReadFailure(reference,'check_error',retryAttempts);
+        /**
+         * One read for this reference, at the address given: a read that could not be made ends the evaluation, it is no answer.
+         * The budget counts the reference as written, once, at whichever address it is read (readReference).
+         */
+        const read = async (named: string, at: typeof ref): Promise<Awaited<ReturnType<typeof resolveReference>>> => {
+          let result: Awaited<ReturnType<typeof resolveReference>>;
+          try {
+            result = await retryRead(() => readReference(reference,at), value => !value.resolved
+              && value.reason !== undefined ? {reason:value.reason,retry:true} : null,
+              attempt => { if(attempt.retry || attempt.attempt > 1) retryAttempts.push(attemptEvidence('read',ENGINE_COMPONENT,attempt,{reference:named})); });
+          } catch(error) {
+            if(error instanceof HubReadFailure)throw error;
+            onError(error,'graded fragment');
+            throw new HubReadFailure(named,'check_error',retryAttempts);
+          }
+          if(!result.resolved && result.reason !== undefined)
+            throw new HubReadFailure(named,result.reason,retryAttempts);
+          return result;
+        };
+        if (scopeProblem(ref, scope) !== null) {
+          // B03 R[10], as at the boundary (exact.ts lockedAddresses): a tree reference to a root this run did not lock is read at the
+          // same path of the roots the run did lock, the entry it names where that stands there, else the node as it is: a check reads
+          // a fragment to look for words in it, and it is given what the locked tree holds at that place. A place without it is passed
+          // over. A root of a knowledge space is not a root of the version line: a reference to one stays unbound here, as it was.
+          const spaces = ctx.deps.knowledge.spaces;
+          const elsewhere = ref.scheme === 'tree' && !(spaces && await spaces.version(ref.root)) ? lockedAddresses(ref, scope, true) : [];
+          for (const there of elsewhere) {
+            const result = await read(formatReference(there), there);
+            if (result.resolved || result.code !== 'REFERENCE_UNRESOLVED') return finish(result, there);
+          }
+          return { why: 'not_bound' };
         }
-        if(!result.resolved && result.reason !== undefined)
-          throw new HubReadFailure(reference,result.reason,retryAttempts);
-        return finish(result);
+        return finish(await read(reference, ref));
       })();
       fragmentCache.set(reference, pending);
     }

@@ -87,6 +87,13 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
 // the new root: the workflow compares the root of the recomposition with its own (functions/recomposition.ts) and refuses every case whose
 // recomposition was accepted on the other one. A run that takes the accepted results of earlier runs now locks the root they locked (K01 R[6],
 // hub/runs/engine/target.ts): the batches before the revision go on with the knowledge they were recomposed with, the batches after it have the newer one.
+//
+// That left the writers. Every plan of a compile is written in the plan run the compile was opened with, so what a writer cites of the product's
+// knowledge names the root that run locked, whichever batch the case is in. On 2026-12-16 the fifth batch of that compile, opened after the revision,
+// was judged in a run that had locked the new root, and its 24 plans were refused whole: 1,378 references to manual pages and commands whose content
+// was the same in both roots. This story did not see it, because its scripted writer cited the mind map alone. It now cites the entry of the command
+// a case configures as a real writer does (support/flow.ts), and a reference to a root the run did not lock is read at the same path of the root it
+// did lock (B03 R[10], hub/runs/engine/exact.ts): the revision here makes every command entry anew, with another digest and the same words.
 test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，第一批仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2;
   const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], revision: { batch: 2 } });
@@ -106,6 +113,8 @@ test('S12 整条流程：编到第二批时产品资料有了新修订、这个�
   assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, ...first.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行锁定的都是开编时的知识根');
   // The second batch was opened after the revision: its runs locked the newer root, in both rounds.
   assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.after], '第二批的每个运行锁定的都是新修订的知识根');
+  // The writers of both batches work in the plan run the compile was opened with: what they cite of the product's knowledge names the root that run locked.
+  assert.deepEqual(ran.cited, [roots.before], '两批的计划引用的命令条目，都是在开编时的知识根下读到的');
 
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
   assert.ok(existsSync(join(delivery, 'case.xlsx')) && existsSync(join(delivery, 'delivery_report.md')), '交付目录里有 Excel 和报告：' + readdirSync(delivery).join(', '));

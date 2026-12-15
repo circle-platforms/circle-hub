@@ -38,6 +38,7 @@ import {
   type ReaderIdentity,
   type Reference,
   type Resolved,
+  type TreeReference,
 } from '../../refs/api.ts';
 import { SandboxError, type CatalogView } from '../../rules/api.ts';
 import { parseExternal } from '../../connectors/api.ts';
@@ -306,13 +307,23 @@ export interface ResolvedValue {
   digest: string;
   /** ResolvedEvidence.source: the stored source the reference resolves into. */
   source: string | null;
+  /**
+   * B03 R[10]: what was read is the whole node at the path of the reference in a root this scope locked, because the reference
+   * names another root and the entry it names is not at that path here. This is what is wrong with the reference as written, and
+   * what is answered when the quotation is not in the node either.
+   */
+  asWritten?: string;
 }
 
 export type ValueOutcome = { ok: true; value: ResolvedValue } | { ok: false; message: string; code?: ProtocolCode; fix?: string; retryable?: boolean };
 
 export interface Resolver {
-  /** Resolves inside the run scope; `scoped: false` only for the predecessor's statements a carry-over brings along. */
-  resolve(reference: string, options?: { scoped?: boolean; grounds?: boolean }): Promise<ValueOutcome>;
+  /**
+   * Resolves inside the run scope; `scoped: false` only for the predecessor's statements a carry-over brings along.
+   * `quoted`: the reference is the place of a quotation, whose words the caller looks for in what is read (B03 R[10]).
+   * `sameRoot`: a tree reference is taken only in the root it names (the contribution layer, K03 R[5]).
+   */
+  resolve(reference: string, options?: { scoped?: boolean; grounds?: boolean; quoted?: boolean; sameRoot?: boolean }): Promise<ValueOutcome>;
   /** Loads every selector of one submission's sources before the per-quote checks. */
   prefetch(references: readonly string[], options?: { scoped?: boolean }): Promise<void>;
 }
@@ -341,6 +352,22 @@ export function scopeProblem(ref: Reference, scope: RunScope): string | null {
     case 'entry':
       return '知识条目不能单独引用，请写它的知识树地址 tree:<根>/<路径>@<条目>';
   }
+}
+
+/**
+ * Where a tree reference is read when the root it names is not one this scope locked (B03 R[10]): in the roots the scope did lock,
+ * at the same path. A node of the tree is addressed by its path in every root of a version line (K03 R[5]), and the root written
+ * in a reference is the tree its writer read: a run that locked the root of a later revision takes what was read in the root before.
+ *
+ * First the entry the reference names, where it stands at that path: an entry is its content, named by its digest, so it is the
+ * same there. Then, for the place of a quotation (`whole`), the node at that path as it is: the caller looks for the quoted words
+ * in what the locked tree holds there, which is what a quotation is checked for, and an entry made again from a source file that
+ * changed elsewhere has another digest and the same words.
+ */
+export function lockedAddresses(ref: TreeReference, scope: Pick<RunScope, 'root' | 'unversionedRoot'>, whole = false): TreeReference[] {
+  const roots = [...new Set([scope.root, scope.unversionedRoot ?? null])].filter((root): root is string => root !== null && root !== ref.root);
+  const { entry, ...node } = ref;
+  return [...(entry === undefined ? [] : roots.map((root) => ({ ...ref, root }))), ...(whole ? roots.map((root) => ({ ...node, root })) : [])];
 }
 
 export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Extract<ProducerKind, 'function' | 'model'>, attempts: Array<Record<string, unknown>> = []): Resolver {
@@ -372,7 +399,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
     documents: ctx.documents,
     onDiagnostic: (diagnostic: {reference:string;message:string}) => ctx.log({traceId:null,run:scope.reader.run ?? null,what:'exact source',detail:`${diagnostic.reference}: ${diagnostic.message}`}),
   } as const;
-  const run = async (reference: string, scoped: boolean, grounds: boolean, onResolved?: (result: Resolved) => void): Promise<ValueOutcome> => {
+  const run = async (reference: string, scoped: boolean, grounds: boolean, onResolved?: (result: Resolved) => void, quoted = false, sameRoot = false): Promise<ValueOutcome> => {
     let ref: Reference;
     let canonical: string;
     try {
@@ -385,14 +412,23 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
     if (ref.scheme !== 'src' && resolving.has(canonical)) {
       return { ok: false, message: `成环的引用：${canonical}` };
     }
-    if (ref.scheme !== 'src') resolving.add(canonical);
+    // What is read below may be the same path of a root this run locked (B03 R[10]); what is being resolved stays the reference as written.
+    const written = canonical;
+    if (ref.scheme !== 'src') resolving.add(written);
     try {
+      /** The places a tree reference to a root this scope did not lock is read at instead, and what is answered when the entry is at none of them. */
+      let elsewhere: { addresses: TreeReference[]; problem: string } | null = null;
       if (scoped) {
         const spaceRoot=ref.scheme==='tree'&&spaces?await spaces.version(ref.root):null;
         let problem = scopeProblem(ref, scope);
         if(spaceRoot&&scope.reader.run&&ref.scheme==='tree')problem=await spaces!.runAllows({id:scope.reader.user!,role:scope.reader.role,name:''},ref.root,ref.path,scope.reader.run)?null:(scopeProblem(ref,scope)??'引用的知识树根不是本次运行锁定的根');
         if(ref.scheme==='src'&&spaces&&scope.reader.run&&await spaces.spaceSource({id:scope.reader.user!,role:scope.reader.role,name:''},ref.sha256,scope.reader.run))problem=null;
         if(problem!==null&&ref.scheme==='src'&&scope.reader.run&&await ctx.deps.personalPacks?.source({id:scope.reader.user!,role:scope.reader.role,name:''},ref.sha256,scope.reader.run))problem=null;
+        // A run only (a reading against a named root keeps to that root), and no root of a knowledge space: those have runAllows.
+        if (problem !== null && ref.scheme === 'tree' && !sameRoot && !spaceRoot && scope.reader.run !== undefined) {
+          const addresses = lockedAddresses(ref, scope, quoted);
+          if (addresses.length > 0) { elsewhere = { addresses, problem }; problem = null; }
+        }
         if (problem !== null) return { ok: false, code:'REFERENCE_UNRESOLVED', message: await ownUploadProblem(ref) ?? problem };
         if(ref.scheme==='rec'&&scope.indexedFeedingRecords?.has(ref.record)){
           const position=await store.position?.(ref.record),feeding=ctx.deps.knowledge.feeding;
@@ -404,21 +440,43 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
           if(!stored||stored.kind!=='claim'||stored.provenance!=='projected'||warrant?.producer!=='function'||!parsed.success||parsed.data.schema!=='fed-case@1'||parsed.data.root!==scope.root||state?.validity!=='valid')return {ok:false,code:'REFERENCE_UNRESOLVED',message:'索引中的喂入用例不是当前可读、有效的同根投影；核对来源和撤回状态后重读索引'};
         }
       } else if (ref.scheme === 'entry') return { ok: false, message: scopeProblem(ref, scope) ?? '' };
-      let result: Awaited<ReturnType<typeof resolveReference>>;
-      try {
-        result = await retryRead(() => resolveReference(ref, context), result => !result.resolved
-          && result.reason !== undefined ? { reason: result.reason, retry: true } : null,
-          attempt => { if (attempt.retry || attempt.attempt > 1) attempts.push(attemptEvidence('read', ENGINE_COMPONENT, attempt, {reference:canonical})); });
-      } catch (error) {
-        // A sandbox failure can carry plugin-controlled output and paths in its details.
-        ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: error instanceof SandboxError ? sandboxReadDiagnostic(error).admin : error instanceof ParseError ? `技能包解析失败：${error.code}` : describe(error) });
-        if (consumer === 'function') throw new HubReadFailure(canonical, 'check_error', attempts);
-        if (error instanceof SandboxError) { const diagnostic=sandboxReadDiagnostic(error); return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: diagnostic.message, fix: error.detail.limit==='document_cache_bytes' ? diagnostic.fix : `${diagnostic.fix}；恢复后重新解析该引用` }; }
-        if (error instanceof ParseError) return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: '来源片段暂时未核对：技能包解析未完成', fix: '管理员核对技能包和原件格式，修正后重新解析该引用' };
-        return { ok: false, message: `引用解析不出（${UNAVAILABLE_MESSAGE}）` };
+      /** One read of a reference: what it resolved to, or the answer of a read that could not be made. */
+      const read = async (at: Reference, named: string): Promise<Awaited<ReturnType<typeof resolveReference>> | Extract<ValueOutcome, { ok: false }>> => {
+        try {
+          return await retryRead(() => resolveReference(at, context), result => !result.resolved
+            && result.reason !== undefined ? { reason: result.reason, retry: true } : null,
+            attempt => { if (attempt.retry || attempt.attempt > 1) attempts.push(attemptEvidence('read', ENGINE_COMPONENT, attempt, {reference:named})); });
+        } catch (error) {
+          // A sandbox failure can carry plugin-controlled output and paths in its details.
+          ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: error instanceof SandboxError ? sandboxReadDiagnostic(error).admin : error instanceof ParseError ? `技能包解析失败：${error.code}` : describe(error) });
+          if (consumer === 'function') throw new HubReadFailure(named, 'check_error', attempts);
+          if (error instanceof SandboxError) { const diagnostic=sandboxReadDiagnostic(error); return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: diagnostic.message, fix: error.detail.limit==='document_cache_bytes' ? diagnostic.fix : `${diagnostic.fix}；恢复后重新解析该引用` }; }
+          if (error instanceof ParseError) return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: '来源片段暂时未核对：技能包解析未完成', fix: '管理员核对技能包和原件格式，修正后重新解析该引用' };
+          return { ok: false, message: `引用解析不出（${UNAVAILABLE_MESSAGE}）` };
+        }
+      };
+      let result: Awaited<ReturnType<typeof resolveReference>> | undefined, asWritten: string | undefined;
+      if (elsewhere === null) {
+        const got = await read(ref, canonical);
+        if ('ok' in got) return got;
+        result = got;
+      } else {
+        // The same path in the roots this scope locked (lockedAddresses): the reference is the one of the first of them that has what
+        // it names, and is read there. A place without it is passed over; a read that could not be made is the answer, as for any
+        // reference of that root (unknown stays unknown). At none of them: the reference names a root that is not locked.
+        for (const there of elsewhere.addresses) {
+          const named = formatReference(there), got = await read(there, named);
+          if ('ok' in got) return got;
+          if (!got.resolved && got.code === 'REFERENCE_UNRESOLVED' && got.reason === undefined) continue;
+          // The node was read in place of an entry, or of the node of another root: whether it holds the quoted words is still to be seen.
+          if (there.entry === undefined) asWritten = elsewhere.problem;
+          ref = there; canonical = named; result = got;
+          break;
+        }
+        if (result === undefined) return { ok: false, code:'REFERENCE_UNRESOLVED', message: elsewhere.problem };
       }
       if (!result.resolved && result.reason !== undefined) {
-        ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: `bound source ${canonical}: ${result.reason}` });
+        ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: `bound source ${canonical}${canonical === written ? '' : ` (written as ${written})`}: ${result.reason}` });
         if (consumer === 'function') throw new HubReadFailure(canonical, result.reason, attempts);
       }
       if (!result.resolved) return { ok: false, code:result.code, message: result.code === 'SOURCE_UNAVAILABLE' ? `引用解析不出（${UNAVAILABLE_MESSAGE}）` : result.message };
@@ -439,9 +497,9 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
         }
       }
       onResolved?.(result);
-      return { ok: true, value: valueOf(result, ref, scope) };
+      return { ok: true, value: { ...valueOf(result, ref, scope), ...(asWritten === undefined ? {} : { asWritten }) } };
     } finally {
-      resolving.delete(canonical);
+      resolving.delete(written);
     }
   };
   return {
@@ -511,10 +569,12 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
       }catch{/* The ordinary path reports read errors and deadline exhaustion. */}
       return run(reference, scoped, options.grounds === true);
       }
-      if(ref?.scheme==='tree'&&spaces&&await spaces.version(ref.root))return run(reference,scoped,options.grounds===true);
-      const key = `${scoped ? 's' : 'u'}${options.grounds ? 'g' : 't'}\u0000${reference}`;
+      // Only a tree reference is read differently as the place of a quotation, or when it is kept to its own root.
+      const quoted = options.quoted === true && ref?.scheme === 'tree', sameRoot = options.sameRoot === true && ref?.scheme === 'tree';
+      if(ref?.scheme==='tree'&&spaces&&await spaces.version(ref.root))return run(reference,scoped,options.grounds===true,undefined,quoted,sameRoot);
+      const key = `${scoped ? 's' : 'u'}${options.grounds ? 'g' : 't'}${quoted ? 'q' : ''}${sameRoot ? 'r' : ''}\u0000${reference}`;
       let found = cache.get(key);
-      if (!found) cache.set(key, (found = run(reference, scoped, options.grounds === true)));
+      if (!found) cache.set(key, (found = run(reference, scoped, options.grounds === true, undefined, quoted, sameRoot)));
       return found;
     },
   };
@@ -728,7 +788,7 @@ export async function resolveStatement(
   }
   const quoted: QuotePlace[] = [];
   for (const [k, quote] of (claim.quotes ?? []).entries()) {
-    const r = await resolver.resolve(quote.reference, { scoped, grounds: true });
+    const r = await resolver.resolve(quote.reference, { scoped, grounds: true, quoted: true });
     if (!r.ok) {
       const isCycle = r.message.startsWith('成环的引用：');
       fail('REFERENCE_UNRESOLVED', `${at}/quotes/${k}/reference`, `引文的引用解析不出：${r.message}`, undefined, isCycle ? r.message : undefined);
@@ -739,7 +799,9 @@ export async function resolveStatement(
       continue;
     }
     if (!quoteMatches(r.value.text, quote.text)) {
-      fail('QUOTE_MISMATCH', `${at}/quotes/${k}/text`, `引文不在所引片段里：“${[...quote.text].slice(0, 60).join('')}”`);
+      // The node of the locked root at that path does not hold the words either: the reference stays one of a root this run did not lock.
+      if (r.value.asWritten !== undefined) fail('REFERENCE_UNRESOLVED', `${at}/quotes/${k}/reference`, `引文的引用解析不出：${r.value.asWritten}`);
+      else fail('QUOTE_MISMATCH', `${at}/quotes/${k}/text`, `引文不在所引片段里：“${[...quote.text].slice(0, 60).join('')}”`);
       continue;
     }
     const narrowed = pinned(r.value.reference, r.value.text, quote.text);
