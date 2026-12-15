@@ -523,13 +523,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(); let markerCount: number | null = null, read = 0, wordless = 0;
     for (const d of dispatches) {
-      const { markers, assertions: assertionsOf } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
-      if (!markers.length) continue;
-      markerCount = Math.max(markerCount ?? 0, markers.length);
+      const { markers, assertions: assertionsOf, unverified, blocks } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
+      if (markers.length) markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
         if (row.verdict !== 'pass') continue;
+        if (unverified.has(row.item) || !assertionsOf.has(row.item)) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
+        if (!markers.length && !blocks.has(row.item)) continue;
         const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null;
-        if (text === null) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
+        if (!text) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
         read++;
         const hit = failureLine({ 运行日志: text }, markers, assertionsOf.get(row.item) ?? []);
         if (hit) hits.set(auditKey(d.run, row.item), hit);
@@ -537,7 +538,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const audited = auditPasses(dispatches, hits).map(d => ({ ...d, rows: d.rows.map(row => missingOutputs.has(auditKey(d.run, row.item)) ? {
       ...row, reported_verdict: row.verdict, verdict: 'inconc',
-      missing_fact: '缺少已声明执行失败规则所需的完整设备输出，交付资格尚未核验；请从原作业补齐原件后重评',
+      missing_fact: '原始期望或设备输出尚未核实，未计入交付',
     } : row) }));
     dispatches.splice(0, dispatches.length, ...audited);
     const reached = (row: JobRow) => Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0;

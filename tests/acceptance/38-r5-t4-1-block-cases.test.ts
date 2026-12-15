@@ -39,3 +39,16 @@ test('five synthetic block plans compile, round-trip a workbook, and the VIP cas
     if (item.kind === 'RESTORE_FROM' && read.ok) assert.ok(read.executions.some((row) => row.method === 'restore_checked'));
   }
 });
+
+test('an absence assertion needs an explicit declaration or evidence of the removal', async () => {
+  const { checkExpectedSources } = await import('../../packs/workflow/case-compile/functions/checks.ts');
+  const { plan, call, assertion, EXPECTED_REF } = await import('../../packs/workflow/case-compile/testing/blocks.ts');
+  const bed = fixture();
+  const quote = { reference: EXPECTED_REF, text: '合成原始期望' };
+  const absent = { ...assertion('absent', 'observe', 'not_found'), literal: 'synthetic-record', quote };
+  const data = plan([{ kind: 'OBSERVE_ASSERT', id: 'observe', call: call(), assertions: [absent] }]);
+  const check = (node: object) => checkExpectedSources(bed.subject(data, { expected_nodes: [node] })).map(o => o.verdict);
+  assert.deepEqual(check(quote), ['inconc']);
+  assert.deepEqual(check({ ...quote, declaration: { op: 'not_found', literal: absent.literal } }), ['pass']);
+  assert.deepEqual(check({ ...quote, declaration: { op: 'not_found', literal: 'other' } }), ['fail']);
+});
