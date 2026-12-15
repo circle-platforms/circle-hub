@@ -49,9 +49,10 @@ test('the contribution example and skill both require a declared target and the 
   const start=StartRunInput.parse(JSON.parse(readFileSync(new URL('./examples/start-run.json',import.meta.url),'utf8')));
   assert.ok(start.product&&start.build);
   const skill=readFileSync(new URL('./SKILL.md',import.meta.url),'utf8');
-  assert.ok(skill.includes('在 start_run 顶层写已确认的 product'));
-  assert.ok(skill.includes('核对回执里的 product、build 和 root'));
-  assert.ok(skill.includes('目标或根缺失时记未知'));
+  // Decision 217: the same three obligations, in the English procedure.
+  assert.ok(skill.includes('Write the confirmed product at the top level of start_run'));
+  assert.ok(skill.includes('Check product, build and root on the receipt'));
+  assert.ok(skill.includes('When the target or the root is missing, record unknown'));
   assert.ok(!skill.includes('不要给 start_run 的 product、version、build'));
 });
 test('manifest projection is deterministic and refuses malformed input with a correction',()=>{
