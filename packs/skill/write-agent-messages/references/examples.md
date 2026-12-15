@@ -52,44 +52,37 @@ function emptyPageMessage(firstPage: boolean, next: string | null): string {
 
 小结果可以直接交给模型。多页关联适合让程序计算，把计数单位、覆盖、缺口和可复查的出处交给下一步。若此接口约定同一请求重放时返回同一受理身份，读到同一回执两遍，只能算一笔受理。两笔独立请求都已受理、输入字节相同，只能确认两笔受理、一种输入。若两笔写入后来均被拒，此次成功保存为零。若其中一笔有可归属的保存回执，则至少有一份内容已保存。相同文件名不构成内容相同的证据。
 
-## 中文用词
+## Terms a member reads
 
-成员和管理员看到的句子用登记过的标签。有 `labelOf` 的，以它为准，不另造近义词。下面的表只收现在仍有效的换词，每格是一句中文。决定 158 的三十九行是当时的改动记录，不是第二份词表；后出的决定压过那张表，也压过设计系统「文字」里已被替换的例子。设计系统仍把同步范围写成「我的 / 团队 / 与我共享」，Hub 里全体共用的知识空间不沿用那一格。
+Do not copy the label list into a new table. The words are already written down:
 
-| 现在写 | 例句 | 不再写 |
-|---|---|---|
-| 原因归类 | 原因归类：缺资料。 | 归责 |
-| 常见误区 | 这一条是常见误区。 | 教训 |
-| 退役 | 退役这个版本。 | 下架 |
-| 确认 | 确认为团队来源。 | 署名 |
-| 完整记录，以它为准 | 控制台的任务页是完整记录，以它为准。 | 权威视图 |
-| 仅保存在客户端设备 | 同步方式是仅保存在客户端设备。 | 在 Hub 网页上把 local 写成仅保存在本机 |
-| 公共空间 | 这条在公共空间。 | 团队空间 |
-| 团队 | 把工作流分配给这个团队。 | 用团队称呼公共空间 |
-| 自动化测试环境 | 在自动化测试环境上跑。 | 台架 |
-| 来源 | 来源是这份手册。 | 出处、依据 |
-| 类型 | 类型是步骤。 | 种类 |
-| 文件夹 | 这个文件夹是空的。 | 目录 |
-| 正在读取 1 个文件 | 正在读取 1 个文件。 | 读取你的文件中 |
-| 3 个请求等待处理 | 3 个请求等待处理。 | 3 个请求等待你处理 |
-| 等待回应中 | 等待回应中。 | Circle 已把它交给你 |
-| 脚本合并 | 做脚本合并，由 Hub 核对，得到自动化用例 Excel，再上机验证。 | 整卷、交卷 |
+- The screen wording is the 文字 section of `docs/design/circle-design-system/README.md`.
+- Decision 110 and decision 158, including which rows were not changed, are in `docs/hub-r4-progress.md`. The thirty-nine-row comparison is the historical record of decision 158. A later decision wins.
+- A registered label is `labelOf`. The interface word, when one exists, is `uiLabelOf`. Read the axis with `node tools/show-element.ts --vocab <axis>`. `docs/design/generic-model.md` says which of the two a screen shows and which a model is given.
 
-取值代码不变。`attribution` 的标签是「原因归类」，`pitfall` 是「常见误区」。同步方式 `local` 的界面用语是「仅保存在客户端设备」，标签仍是「仅保存在本机」；Circle 客户端自己的界面仍写「仅保存在本机」。不用「你」「他」作主语。按钮写动作：「新建」「分享…」。给人看的句子里把任务叫「任务」；「运行状况」「运行环境」、命令行和协议里的「运行」不动。
+`labelOf('attribution','data_gap')` is 数据缺口. The axis name is 原因归类. Do not write the interface word in place of that label.
 
-## 写法
+A compile report uses the verdict words `caseConclusion` already writes. 通过, 未通过 and 无结论 are three different results. 未运行 is `uiLabelOf('verdict','none')`. It is not 无结论, and the report does not substitute one for the other.
 
-换词不决定分支。程序按登记字段和词表取值决定，再按读者挑可见的词。
+- 原始用例 17 下载文件：上机验证通过。
+- 原始用例 17 下载文件：上机验证未通过。
+- 原始用例 17 下载文件：没有在设备上执行，无结论。原因：缺少文件服务器的接收记录。
 
-给模型单独看的技能说明是一句英文，点明触发和能观察到的结果；边界用分号留在同一句。工具说明写用途、值从哪来、结果和限度。角色说明写目标、依据、做法、产出和真正停下的条件。
+## The sentence a model reads
 
-| 写在哪里 | 例句 |
+The table above does not choose a branch. The program branches on registered fields and vocabulary values, then shows the words that reader may see.
+
+A skill description is one clear English sentence that names the task and the object. A usable shape is "Use this skill to [action] [object] when [trigger]." Prefer that to a long compound clause.
+
+| Where | Example |
 |---|---|
-| 技能说明 | Read one platform original on an allow-listed read-only route and return the quotation and the projection; do not guess or rewrite the source. |
-| 工具 | Read the locked command tree for one command head. The head comes from the case text, not from a guess. The result is the declared parameters and the inverse, or unknown when the tree has no such head. |
-| 参数 | `--build` is the build the operator already named. It locks the run. It is not written into the proposal. |
-| 角色 | Check whether the automated case keeps the author's scenario. Read only the brief. Judge each author step once. Stop when every step has one verdict, or when the brief digest no longer matches. |
+| Skill | Use this skill to verify that an automated test preserves the original steps and expected results. |
+| Tool | Use cmd-lookup to read the declared parameters and the inverse of one command from the locked command tree when the command words come from the case. |
+| Parameter | `--build` is the build the operator already named, and it locks the run. |
+| Role | Use this role to judge whether an automated case keeps the original steps and expected results when the brief is the only input. |
 
-参数被拒按 `refusalText` 写：何事、位置、看到的值、允许的值、下一步。例句：位置：/kind；看到：plugin；允许：skill、workflow。凭据不写入句子：位置：/token；看到：已隐藏；允许：一行令牌。决定 220 只约束要不要另加警告或建议：没有真实使用记录，或者到了这一步也不会造成撤不回的事、丢掉的结果或读者走不出去，就不另加。协议标记和检索原文留在各自的字段，不写进给成员的句子。
+`refusalText` always includes `what` and `next`. When `--run` is not a frozen-run object, the sentence is `--run 读到的不是冻结运行；位置：--run；看到：顶层不是 JSON 对象；下一步：--run 指向本次计划运行下载的运行目录（目录里的 run.json 是冻结运行），不是计划、判断或别的 JSON；重新下载，不手写`.
 
-事实、未知和模型判断分开写。这份预订的设备输出已读回。这一页没有读完，总数未知。模型判断：这一步改写了原句。未经作者确认。
+`list_task_packs` refuses `kind` with the schema sentence, and the allowed values are the whole `pack_kind` axis: 参数无效：/kind 收到的是 "plugin"；允许的取值只有 product、workflow、system、skill.
+
+Decision 220 is the limit on adding a warning or a next step: without a record that real use reaches the state, and without an action that cannot be taken back, a lost result, or a reader with no way on, do not add one. A protocol marker and a search hit stay in their own fields.

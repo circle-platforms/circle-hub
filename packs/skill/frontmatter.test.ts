@@ -44,7 +44,7 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['workflow/traceability/SKILL.md', 'traceability'],
 ];
 
-// Decision 217: the Chinese applicability formula and the later per-skill clause table are not the meaning of the description. A model-facing description is one English sentence (a second sentence would be ". " plus a capital). Each pack's own tests keep the procedure's rendered obligations. The 1024-character maximum stays.
+// Decision 217: the Chinese applicability formula and a per-skill clause table are not the meaning of the description. A model-facing description is one clear English sentence that names the task and the object. A second sentence (". " plus a capital) fails this check. Each pack's own tests keep the procedure's rendered obligations. The 1024-character maximum stays.
 test('every skill a client loads names itself in one description', () => {
   const seen = new Set<string>();
   for (const [path, name] of SKILLS) {

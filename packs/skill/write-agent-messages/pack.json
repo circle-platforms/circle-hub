@@ -13,13 +13,13 @@
     },
     {
       "path": "references/examples.md",
-      "sha256": "925597494a74e821f1d525401ff39b6ed21b9863552e99339ad8a22a1965f1d8",
-      "size": 8997
+      "sha256": "7b06856539e46c36804b455d946ce8c4117eed8e4197dfd4bb740db120402263",
+      "size": 8031
     },
     {
       "path": "references/hub.md",
-      "sha256": "f283859d75be9529df1500ce13740a001e052655bf1694450d223582dbd33404",
-      "size": 5859
+      "sha256": "ba424b320baefc9edd124b029a9334c78740620adebf5e41498dfeafb8ad2ab8",
+      "size": 7006
     },
     {
       "path": "skill.json",

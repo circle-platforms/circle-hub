@@ -1,35 +1,35 @@
-# 在 Circle Hub 中使用
+# Using this in Circle Hub
 
-以下路径从正在开发的 Hub 仓库根目录查找。功能属于核心、组件、产品包、系统包或工作流包，都按相同的读者与证据原则编写。实际接口以本次检出的设计模型、契约和所属包为准。
+The paths below are from the Hub repository that is under development. A feature in the core, a component, a product pack, a system pack or a workflow pack follows the same rules for the reader and the evidence. The interface that applies is the design model, the contract and the owning pack in this checkout.
 
-## 先找权威来源
+## Find the authority first
 
-- 从 `AGENTS.md` 与 `contracts/model.json` 查用语、内容归属和披露条件。从设计模型的 `displayRules` 查适用的显示条件，用 `node tools/show-element.ts D05` 查看 D05 的读取与调用规则，用 `node tools/show-element.ts --vocab <axis>` 核对实际词表。正式主张、调用拒绝和交付摘要各有适用规则。新增业务名字或规则放在相应所有者的包中。
-- 给模型单独看的技能 `description` 是一句英文：触发或要做的事，加上对象或能观察到的结果；使用边界用分号留在同一句。工具和参数的模型说明、代码注释写英文。成员与管理员看到的文字写中文。枚举、错误码和词表标签采用现有登记。自然语言可以按语序组织这些值，说清对象、动作和范围。词表按正确的轴使用 `labelOf`，协议或核心错误用已登记的类型化错误和码，包错误取该包的登记。按 D05 R[9] 的调用错误规则区分类别、错误码和业务判定。只对登记且适用的拒绝保留类别。未定时不从错误文字猜类别。需要新码走合约维护流程。改契约来源后按项目方法生成，生成文件不手改。
-- Hub 负责核验、存储和确定性呈现。需要模型判断的内容由客户端或相应生产者提供，并保留归属。修成员首段时追到生成这句话的实际层，一次客户端输入预检可能根本没有调用 Hub。
+- Read the terms, where content belongs, and what may be disclosed from `AGENTS.md` and `contracts/model.json`. Read `displayRules` for the display condition that applies. `node tools/show-element.ts D05` shows the read and call rules. `node tools/show-element.ts --vocab <axis>` shows the vocabulary that is registered. A claim, a call refusal and a delivery summary each have their own rule. A new business name or rule goes in the pack that owns it.
+- A skill `description` the model reads is one clear English sentence that names the task and the object. A usable shape is "Use this skill to verify that an automated test preserves the original steps and expected results." Prefer that to a long compound clause. A tool or parameter description, and a code comment, are English. Text a member or an administrator reads is Chinese. An enumeration, an error code and a vocabulary label stay the registered ones. A sentence may arrange those values in the reader's language and name the object, the action and the range. Use `labelOf` on the right axis. A protocol or core error uses the registered typed error and code. A pack error uses that pack's code. D05 R[9] separates the category, the code and the business judgment. Keep a category only when it is registered and applies. Do not guess a category from the wording. A new code goes through the contracts owner. After a contract source changes, generate by the project's method. Do not edit a generated file by hand.
+- The Hub verifies, stores and presents deterministically. A model's judgment comes from the client or the producer that owns it, and the attribution stays. When changing the member's first paragraph, follow the layer that actually produced that sentence. A client's own check of the input may never have called the Hub.
 
-Hub 项目的决定 220 约束新增的警告、下一步和拒绝中的建议。先找调用日志、工作目录或追踪，说明实际使用怎样到达这一处，再说明使用者会失去什么结果、做出什么无法撤回的动作，或在哪一步再也走不下去。缺少其中一项时，已有的失实提示可以删去。判断仍按登记字段，参数被拒时仍回答出错位置、收到的值和允许值。
+Decision 220 limits a new warning, a new next step and advice inside a refusal. First find a call log, a work folder or a trace that shows real use reaching this state, then what the member would lose, what action could not be taken back, or where the reader would have no way on. When either is missing, an untrue prompt that is already there can be deleted. The decision still follows registered fields. A refused parameter still answers with the position, the value received and the values allowed.
 
-## 读取现有返回的约定
+## How an existing return is read
 
-主 MCP 的声明和初始化说明可从 `contracts/src/tools.ts` 进入。回执组装与中文渲染可从 `hub/server/tools.ts`、`hub/server/text.ts` 进入。角色修法另查 `hub/server/fix-by-role.ts`、`hub/server/call-error-category.ts`。组件有自己的入口与契约，控制台、CLI 和包内工具也有各自的消费者。
+The main MCP declaration and its initialization text start at `contracts/src/tools.ts`. The receipt and the Chinese rendering start at `hub/server/tools.ts` and `hub/server/text.ts`. A fix that depends on the caller's role is in `hub/server/fix-by-role.ts` and `hub/server/call-error-category.ts`. A component, the console, the CLI and a tool inside a pack each have their own reader.
 
-主 MCP 当前同时提供结构化结果和文本。现有回包末段的“供模型引用”承载下游需要的标识，已有文本解析器按这个固定标记取回执。改这类输出时，追查调用方实际选择了哪个表示，分别核对中文首段、引用数据和需要兼容的解析路径。遵守初始化说明的转述约定，客户端补充的解释另标归属。检查成员首段、引用数据和凭据各自允许的接收方，避免在展示首段或记录诊断时带出其他通道的内容。设计新接口时，依据新接口的读者决定字段和版式。
+The main MCP returns both a structured result and text. The closing section marked 供模型引用 carries the identifiers the next step needs. An existing parser takes the receipt back from that fixed marker. When that output changes, see which representation the caller actually used, and check the Chinese first paragraph, the reference data and the parse that has to keep working. Follow the relay rule in the initialization text. An explanation the client adds is attributed to the client. Check who may receive the member's first paragraph, the reference data and a credential, and do not copy another channel into the paragraph or into a diagnostic record. A new interface takes its fields and its layout from its own reader.
 
-## 判断对谁能披露、谁能处理
+## Who may be told, and who can act
 
-按 D05 R[3] 的失败读取规则先确定对象类型、拒绝来自哪一方、当前账户获准知道什么。公共空间或产品资料有确证时可以区分缺失和无读取权限。他人的个人空间以及规定保持中性的凭据或身份故障，对调用者保持中性。私有对象的身份、路径、引用、总数或补救提示也可能泄露其存在。共同使用的业务系统还要分清未分配 Hub 资源与外部系统拒绝 Hub 所用账户，这两种情况的处理人不同。按规则保留给管理员的真实原因只进入获准的管理记录。凭据只经契约指定的通道交给获准的调用方，勿复制到普通回显、日志或快照。
+Under D05 R[3], first settle the kind of object, which side refused, and what this account is allowed to know. When the fact is established, 公共空间 content and product material can distinguish absent from not permitted. Another member's personal space, and a credential or login failure that must stay neutral, stay neutral for the caller. The identity, path, reference, total or remedy of a private object can also show that it exists. On a shared business system, a Hub resource that was not assigned and an external system that rejected the Hub's account are handled by different people. A cause that the rule keeps for an administrator goes only into the administration record that may hold it. A credential goes only through the channel the contract names. Do not copy it into ordinary text, a log or a snapshot.
 
-用语遵循项目已有区分。例如面向成员写“公共空间”，内部身份仍按契约传递。“团队”指创建的团队。面向管理员的建议也要区分 Hub 管理、部署配置和外部系统权限。只读页面可以用于核对，改动要指出该角色真正拥有的管理入口。命令能运行、表单成功跳转或工具返回受理，都须按各自实际能证明的范围表述。
+Use the distinction the project already has. A member reads 公共空间. The internal identity stays what the contract passes. 团队 is a team that was created. Advice for an administrator separates Hub administration, deployment configuration and a permission on an external system. A read-only page can be used to check. A change names the administration entry that role actually has. A command that ran, a form that moved on, and a tool that accepted a request each say only what that result can show.
 
-## 改对参数，还要办对原来的事
+## Fix the parameter, and still do the original thing
 
-成员要列出技能。Hub 的 `list_task_packs` 收到 `kind="plugin"`，错误位置是 `/kind`。如果修法只说改用 `workflow` 或去掉筛选，改后请求虽然合法，却回答了另一个问题。
+The member wants the skills listed. `list_task_packs` received `kind="plugin"`. The error is at `/kind`. A repair that only says to send `workflow`, or to drop the filter, makes a legal request and answers a different question.
 
-- **给模型的说明**可以写成 “Use `skill` when the user wants skills. Omit `kind` to list every kind visible to this account.” 返回实际登记的错误码、字段位置和允许值，保留协议中 `skill` 的拼写。
-- **给成员的答复**取决于他何时看到消息。若在 Hub 更改首段，保留登记的拒绝类别，事实句可写“请求里的包类型无效，这次查询被拒。”若客户端已按原意在授权范围内完成只读重查，最终答复可报告实际查到的技能及其可见范围。沿用原接口对转述的约定。
-- **验收**分别给“只看技能”和“看所有可用包”两个目标。除了检查请求能通过校验，还要检查采用的筛选条件与返回集合。
+- The note for the model can say "Use this when the member wants skills. Omit `kind` to list every kind this account can see." Return the registered code, the field position and the allowed values. The allowed values are the whole `pack_kind` axis: product, workflow, system, skill.
+- What the member reads, when the Hub writes the first paragraph, keeps the registered category and the values that were allowed. The sentence is 参数无效：/kind 收到的是 "plugin"；允许的取值只有 product、workflow、system、skill. When the client has already repeated the read inside the authorization and matched the member's intent, the final answer can report the skills that were found and who can see them. Follow the relay rule of the current interface.
+- Check both goals: skills only, and every pack this account can see. A request that validates is not enough. Check the filter that was used and the set that came back.
 
-## 选择与改动相称的检查
+## Check at the size of the change
 
-在临时环境、合成资料和脚本模型上核对当前功能。可从 `hub/server/observability.test.ts` 看成员和管理员可见范围，从 `hub/server/console/` 下对应页面的测试核对人实际看到的文字。模型输入有变化时，再追到受支持客户端下一轮的工具消息。若只验证到 Hub 返回，评审说明就写明这一点。协议字段、引用值及受兼容约束的文本应精确核对，普通中文允许等义改写。
+Check the current behaviour on a temporary environment, synthetic material and a scripted model. `hub/server/observability.test.ts` shows what a member and an administrator can see. The test of the matching page under `hub/server/console/` shows the text a person sees. When the model's input changes, follow the tool message the supported client sends on the next turn. When the check stops at the Hub's return, say so. A protocol field, a reference and text that a parser depends on are checked exactly. Ordinary Chinese may be reworded to the same meaning.

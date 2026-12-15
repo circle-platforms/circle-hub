@@ -1,11 +1,11 @@
 ---
 name: source-read
-description: Read a platform original on an allow-listed read-only route from any workflow and return the quotation and the projection; do not guess or rewrite the source.
+description: Use this skill to read one allow-listed original, such as a defect, a requirement, a build or a manual file, and return its quotation when a workflow needs that original.
 ---
 
-# Read a platform original (source-read)
+# Read one allow-listed original (source-read)
 
-From any workflow, read a platform original on an allow-listed route: a defect, a requirement, a build, a mind map, a build page, a specification listing, a manual file, or an SVN file.
+From any workflow, read one allow-listed original: a defect, a requirement, a build, a mind map, a build page, a specification listing, a manual file, or an SVN file.
 
 No product line. No requirements. On start_run the Hub reads through the system-pack connector, returns `src:<sha256>`, and starts the feed projection. The projection may continue in the background. Completion, the version binding and contradictions are whatever a later feed receipt says.
 

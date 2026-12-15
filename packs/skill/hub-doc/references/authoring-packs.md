@@ -23,10 +23,10 @@
      ```md
      ---
      name: my-pack
-     description: Say when this skill or workflow applies, in one English sentence.
+     description: Use this skill to verify that an automated test preserves the original steps and expected results.
      ---
      ```
-   - `description` 是给模型的一句英文：点明触发或要做的事，以及对象或能观察到的结果；不该用它的边界用分号接在同一句里，不要另起一句。最长 1024 个字符。不要求它含「时使用」「用于」或「内嵌使用」。
+   - `description` 是给模型的一句清楚的英文，点明要做的事和对象。可以写成 “Use this skill to verify that an automated test preserves the original steps and expected results.” 优先把这件事说完，不必并成一个很长的从句。最长 1024 个字符。不要求它含「时使用」「用于」或「内嵌使用」。
    - 整个 `SKILL.md` **严格不超过 `500` 行**（推荐 `100`~`300` 行）：入口只保留目的、红线、参考索引与关键流程，复杂字段说明、参数表与操作细节拆入单层 `references/<主题>.md`，按需用 `get_nodes` 逐篇读取。
 
 ---
