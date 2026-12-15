@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "case-compile-criterion-review",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "workflow",
   "title": "编译判据独立复核",
   "description": "由非作者账号复核类型化判据，机械核原声明与逐字引文",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "267b683b93769a328f18a5b526d4e8e9f63eaa3a3008ad59577b8c95428c8473",
-      "size": 988
+      "sha256": "71b1d43cf0016847fa6cb3a53b525dc9e8dcebd2124bf06eb5977dc8fc8ca5d8",
+      "size": 1304
     },
     {
       "path": "checks.json",

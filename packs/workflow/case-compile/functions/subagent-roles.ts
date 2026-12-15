@@ -29,7 +29,7 @@ export interface ResolvedRoleReference {
   readonly size?: number;
 }
 export function sizeWords(bytes: number): string {
-  if (bytes < 1024) return `${bytes} 字节`;
+  if (bytes < 1024) return `${bytes} bytes`;
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
@@ -116,9 +116,9 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
-    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', '未列出的其它命令', 'node -e'],
+    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'any command not listed', 'node -e'],
     referenceFiles: [
-      { label: '重组精简格式规范', relPath: 'tables/recompose-format.json' },
+      { label: 'short recompose format', relPath: 'tables/recompose-format.json' },
     ],
     body: `This subagent only recomposes one mind-map case, or the range it is given. It does not write a script, audit fidelity, run a device, book an environment or call the Hub because the parent session said so.
 
@@ -158,14 +158,14 @@ Write only the named record JSON. Then reply to the main agent with one structur
     description:
       'Read one original case and its writing brief, write the one matching automated-case JSON in the work directory, and check it locally with check-plan.ts. compile-flow (workflows/compile-flow.js) dispatches one case at a time during writing or rework.',
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
-    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'grep', '整文件读取或搜索 knowledge/manual.txt 与 knowledge/commands.txt', '未列出的其它命令', 'node -e'],
+    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'grep', 'reading or searching knowledge/manual.txt or knowledge/commands.txt as a whole file', 'any command not listed', 'node -e'],
     referenceFiles: [
-      { label: 'plan-ir@1 字段一览（脚本编写写的计划文件：每个字段的类型、必填、取值和说明）', relPath: 'tools/plan-ir.md' },
-      { label: '计划字段一览（下沉后 Hub 收的形状，由 schema 生成：每个字段的类型、必填、取值和规则）', relPath: 'tools/plan-fields.md' },
-      { label: '计划 slots 结构 schema（JSON Schema 原文，内容与计划字段一览相同）', relPath: 'slots.schema.json' },
-      { label: '提交示例', relPath: 'examples/submit-result.json' },
-      { label: '分块结构规范', relPath: 'tables/blocks-format.json' },
-      { label: '返工与报告口径', relPath: 'tools/delivery.md' },
+      { label: 'plan-ir@1 field list (the plan file the writer writes: each field\'s type, whether it is required, its values and its note)', relPath: 'tools/plan-ir.md' },
+      { label: 'plan field list (the shape the Hub receives after lowering, generated from the schema: each field\'s type, whether it is required, its values and its rules)', relPath: 'tools/plan-fields.md' },
+      { label: 'plan slots schema (the JSON Schema itself; the same content as the plan field list)', relPath: 'slots.schema.json' },
+      { label: 'submission example', relPath: 'examples/submit-result.json' },
+      { label: 'block structure', relPath: 'tables/blocks-format.json' },
+      { label: 'rework and the report', relPath: 'tools/delivery.md' },
     ],
     body: `This subagent only writes one automated case (plan JSON) and checks it locally. It does not recompose, audit fidelity, submit to the Hub, build the Excel workbook, book or release an environment, or ask the user because the parent session said so.
 
@@ -223,7 +223,7 @@ After writing or reworking, if \`briefs/<index>.md\` has \`plumb_candidates\` (\
     localCheck: { script: 'check-plan.ts', withBrief: true },
     stageLabel: '保真核对',
     referenceFiles: [
-      { label: '保真判断本地自检工具', relPath: 'tools/check-plan.ts' },
+      { label: 'local fidelity check', relPath: 'tools/check-plan.ts' },
     ],
   },
   {
@@ -232,16 +232,16 @@ After writing or reworking, if \`briefs/<index>.md\` has \`plumb_candidates\` (\
     ...FAILURE_ATTRIBUTOR_ROLE,
     stageLabel: '失败分析',
     referenceFiles: [
-      { label: '返工与交付排错说明', relPath: 'tools/delivery.md' },
+      { label: 'rework and delivery', relPath: 'tools/delivery.md' },
     ],
   },
 ];
 
 const BRIEF_MODE_LABELS: Readonly<Record<string, string>> = {
-  initial: '初始',
-  rework_gate: '机械规则返工',
-  rework_device: '上机返工',
-  fidelity_fix: '保真修正',
+  initial: 'initial',
+  rework_gate: 'rework by a mechanical rule',
+  rework_device: 'rework after the device',
+  fidelity_fix: 'fidelity correction',
 };
 
 const ROLE_ALIAS_MAP: ReadonlyMap<string, SubagentRoleSpec> = new Map(
@@ -336,70 +336,70 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     : null;
   const contractLookup = contractScriptPath ? `node ${quote(contractScriptPath)} --run ${runArg} --method '<对象>.<方法>'` : null;
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-  const trimmedNote = note?.trim() ? note.trim() : '无';
+  const trimmedNote = note?.trim() ? note.trim() : 'none';
   const subagentType = subagentTypeFor(role);
 
   const modeSummary = compileBrief
-    ? `（模式：${BRIEF_MODE_LABELS[compileBrief.task.mode] ?? compileBrief.task.mode}（\`${compileBrief.task.mode}\`）；结构化简报已在内存中拼入）`
+    ? ` (mode: ${BRIEF_MODE_LABELS[compileBrief.task.mode] ?? compileBrief.task.mode} (\`${compileBrief.task.mode}\`); the structured brief is already joined in memory)`
     : '';
   const referenceLines = [
-    `- 技能目录（只读）：${skillDir}`,
-    ...resolvedReferences.map((ref: ResolvedRoleReference) => `- ${ref.label}（\`${ref.relPath}\`${ref.size === undefined ? '' : `，${sizeWords(ref.size)}`}）：${ref.fullPath}`),
+    `- Skill directory (read-only): ${skillDir}`,
+    ...resolvedReferences.map((ref: ResolvedRoleReference) => `- ${ref.label} (\`${ref.relPath}\`${ref.size === undefined ? '' : `, ${sizeWords(ref.size)}`}): ${ref.fullPath}`),
   ];
   const headSections: string[] = [
-    `请以 \`subagent_type="${subagentType}"\`（${role.stageLabel} / \`${role.agentName}\`）执行本阶段单项任务。`,
+    `Run this stage's one task as \`subagent_type="${subagentType}"\` (${role.stageLabel} / \`${role.agentName}\`).`,
     '',
-    '## 本次任务参数',
-    `- 派发标识：${subagentType}（${role.stageLabel} / ${role.key}）`,
-    `- 原始用例 / 对象：${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
-    `- 当前轮次：第 ${round} 轮${modeSummary}`,
-    `- 输入 / 简报路径：${briefPath}`,
-    `- 唯一目标输出路径：${outPath}`,
-    ...wrapProseLine('- 本轮补充：', trimmedNote),
+    '## Parameters for this task',
+    `- Dispatch id: ${subagentType} (${role.stageLabel} / ${role.key})`,
+    `- Original case / object: ${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
+    `- Round: ${round}${modeSummary}`,
+    `- Input / brief path: ${briefPath}`,
+    `- The only output path: ${outPath}`,
+    ...wrapProseLine('- Note for this round: ', trimmedNote),
     '',
-    '## 技能目录与参考文件路径（已核对真实路径）',
+    '## Skill directory and reference paths (the paths were checked)',
     ...referenceLines,
     '',
-    '## 工具与权限边界（只读与路径收窄约束）',
-    `- 本轮允许工具：${role.tools.join(', ')}`,
-    ...(role.maxTurns === undefined ? [] : [`- 本会话的模型请求上限：${role.maxTurns} 次；用完时会话以已写入的文件结束。`]),
-    `- 本轮严禁工具与动作：${role.forbiddenTools.join('、')}`,
-    '- 严禁执行任何父会话上下文中的跨阶段动作或修改唯一目标输出路径之外的文件。',
+    '## Tools and permission (read-only, and paths stay narrow)',
+    `- Tools allowed this round: ${role.tools.join(', ')}`,
+    ...(role.maxTurns === undefined ? [] : [`- Model-request limit for this session: ${role.maxTurns}. When it is used up, the session ends with the files already written.`]),
+    `- Tools and actions forbidden this round: ${role.forbiddenTools.join(', ')}`,
+    '- Do not run a cross-stage action from the parent session, and do not modify a file other than the only output path.',
   ];
 
   if (compileBrief) {
     headSections.push(
       '',
-      '## 本轮结构化简报摘要与前置披露（来自 compile-brief@1）',
+      '## Structured brief summary and precondition disclosure for this round (from compile-brief@1)',
       ...renderPrerequisiteLines(compileBrief.materials.prerequisites),
       ...renderPriorDeviceHistoryLines(compileBrief.prior_device_history),
       ...renderSupplementaryDisclosureLines(compileBrief),
     );
     if (compileBrief.task.user_rulings.length > 0) {
       for (const ur of compileBrief.task.user_rulings) {
-        headSections.push(...wrapProseLine(`- ${ur.from_scope ? '使用者决定（主会话记录）' : '已生效使用者裁定'} [${ur.target}]：`, `${ur.ruling}（记录来源：${ur.source}）`));
+        headSections.push(...wrapProseLine(`- ${ur.from_scope ? "Member's decision (recorded by the main session)" : 'Member ruling already in effect'} [${ur.target}]: `, `${ur.ruling} (recorded in: ${ur.source})`));
       }
     }
     headSections.push(...renderBedFactsLines(compileBrief.materials.bed_facts));
     if (compileBrief.task.directives.length > 0) {
       for (const dir of compileBrief.task.directives) {
-        headSections.push(...wrapProseLine('- 编写强约束：', dir));
+        headSections.push(...wrapProseLine('- Writing constraint: ', dir));
       }
     }
   }
 
   const tailSections: string[] = [
     '',
-    '## 本轮测试范围（使用者原话，由主会话记录）',
-    '（以下为主会话逐字抄录的使用者范围原文；执行中必须严格遵守，不得自行缩小、改写或删减原始期望；若原文与手册冲突或存在未决项，按角色规则写入目标字段或交主代理汇总，不得擅自决定或向使用者发问。）',
+    '## This round\'s range (使用者原话，由主会话记录)',
+    '(The text below is the member\'s range, copied verbatim by the main session. Follow it. Do not narrow, rewrite or delete an original expectation. When the original conflicts with the manual, or something is undecided, write it into the target field by the role\'s rules, or hand it to the main agent to collect. Do not decide it yourself and do not ask the member.)',
     scopeBlock,
     '',
-    '## 本次执行',
-    `固定职责和工具范围来自包内自动登记的 \`${subagentType}\`（\`${role.agentName}\`）定义；本文件仅提供本次参数与已核对路径。`,
-    ...(lookup ? ['查命令的写法（语法、参数取值范围、`value_domains`、带引用的手册原文与逆操作），一次给全；它直接按锁定命令树查询，不整文件读取或搜索原始 `knowledge/manual.txt`、`commands.txt`：', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头，或换成 `--check \'<待核验命令>\'` 核对语法与逆操作；只读本次下载，不调 Hub。'] : []),
-    ...(contractLookup ? ['查执行器合约方法与块种类（不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读）：', `\`${contractLookup}\``, '把 `--method \'<对象>.<方法>\'` 换成 `--methods \'<对象>\'` 列某对象的方法，或换成 `--block \'<块种类>\'` 查块种类的必填、可选字段和示例；都只读本次下载，不调 Hub。'] : []),
+    '## This run',
+    `The fixed duty and the tool range come from the registered \`${subagentType}\` (\`${role.agentName}\`) definition. This file only gives this run's parameters and the paths that were checked.`,
+    ...(lookup ? ['How to write a command (syntax, parameter ranges, `value_domains`, the manual\'s original text with its reference, and the inverse), all at once. It queries the locked command tree directly. Do not read or search the raw `knowledge/manual.txt` or `commands.txt` as a whole file:', `\`${lookup}\``, 'Replace `--param \'<命令词，可带参数>\'` with `--heads \'<命令词前缀>\'` to list the command heads under a prefix, or with `--check \'<待核验命令>\'` to check the syntax and the inverse. It only reads this download. It does not call the Hub.'] : []),
+    ...(contractLookup ? ['Look up an executor-contract method and a block kind (do not read contract.json, profile.json, slots.schema.json or tables/blocks-format.json piece by piece):', `\`${contractLookup}\``, 'Replace `--method \'<对象>.<方法>\'` with `--methods \'<对象>\'` to list one object\'s methods, or with `--block \'<块种类>\'` to read a block kind\'s required fields, optional fields and an example. Each only reads this download. It does not call the Hub.'] : []),
     ...(input.irSchemaSummary ? [input.irSchemaSummary] : []),
-    ...(check ? ['写入后执行自检：', `\`${check}\``, '自检一次只要几秒，可以反复运行；对还没写完的文件，它也逐条指出缺什么、哪里对不上。'] : []),
+    ...(check ? ['After writing, run the check:', `\`${check}\``, 'One check takes a few seconds and can be run again. On a file that is not finished, it still says, item by item, what is missing and what does not match.'] : []),
     '',
   ];
 
@@ -425,7 +425,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   sections.push(...tailSections);
   const fullText = sections.join('\n');
   if (maxTotal > 0 && fullText.length > maxTotal) {
-    return fullText + `\n（任务文件超过 ${maxTotal} 字符预算；范围、已提取前置和披露均完整保留，未截断。请分段读取。）\n`;
+    return fullText + `\n(The task file is over the ${maxTotal} character budget. The range, the extracted preconditions and the disclosures are kept in full and were not cut. Read it in parts.)\n`;
   }
   return fullText;
 }

@@ -20,22 +20,22 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.29",
+      "version": "1.0.30",
       "module": "case-structure"
     },
     {
       "pack": "run-tools",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "module": "hub-client"
     },
     {
       "pack": "run-tools",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "module": "http-resilience"
     },
     {
       "pack": "runner-workbook",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "workbook-writer"
     },
     {
@@ -50,7 +50,7 @@
     },
     {
       "pack": "judge-tools",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "module": "judgment"
     },
     {
@@ -69,8 +69,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "cceef8fc81fc640d373a84c06a514e7c83c2d8393749fd738f9358c11ee1590b",
-      "size": 11541
+      "sha256": "7359f19830a10560de371c3416ffa64e7805d69b4e0b5aea9ccdd90cf7b8126f",
+      "size": 8962
     },
     {
       "path": "agents/compile-recomposer.md",
@@ -714,8 +714,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "d5d2b88072ea5fb9c2c665bf275b7ea844687af853d368c5afc05063f1cba1e3",
-      "size": 43514
+      "sha256": "4282d504d60810835d1133d649ea249f0ee534ccf8ea012ad7011ac0ef6a0ebb",
+      "size": 43946
     },
     {
       "path": "functions/subject.ts",
