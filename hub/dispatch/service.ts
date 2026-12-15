@@ -1,3 +1,4 @@
+import { matchesExecutionReceipt } from './execution-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
@@ -581,6 +582,7 @@ export class DispatchService {
       if (!held) throw new Error('同一作业的观察仍在进行；请等它结束，或在原进程退出后用 circle-hub job resume 只读继续');
       unlockObservation = held;
       await session.connect();
+      if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
       remote = await this.acquire(binding, d, session, this.context(binding));
       pulse = this.heartbeat(binding,d,session,remote);stop=pulse.stop;
       const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token, payload_base64: Buffer.from(source?.bytes??[]).toString('base64') };
@@ -1562,6 +1564,7 @@ export class DispatchService {
     await stopHeartbeat();
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
     const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):(await this.journal.events(binding.job)).some(e=>e.body.detail.lease_interrupted===true);
+    const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');
     const attribution=d.result.ownership;
     const ownershipReported=attribution?at(response.value,attribution.pointer):undefined;
@@ -1582,10 +1585,13 @@ export class DispatchService {
       const resolution=reportOutcome(response.value,d,id,stop,deviceDown),{row,reported}=resolution;
       if(!resolution.check.resolved)try{this.options.adminLog?.({traceId:null,run:binding.input?.run??binding.run??null,what:'result interpretation '+binding.job,detail:JSON.stringify(resolution.check)});}catch{}
       const log = d.result.log ? at(row,d.result.log) : undefined;
-      const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
+      const expected = input.execution_contexts && Object.hasOwn(input.execution_contexts, id) ? input.execution_contexts[id] : undefined;
+      const receipt = d.result.execution_contexts && at(row, d.result.execution_contexts);
+      const checked = expected && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id);
+      const disposition = dynamicDisposition(reported,{...(expected ? { execution_contexts: checked === true } : {}),owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
       const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重交'};
-      return {item:id,reported_verdict:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
+      return {item:id,reported_verdict:reported,...disposition,...(expected ? { execution_contexts: { checked, source: response.source } } : {}),report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
     });
     const savedLogs = Array.isArray(rows) ? rows.flatMap(row=>[
       ...(d.result.log && typeof at(row,d.result.log)==='string' ? [String(at(row,d.result.log))] : []),
@@ -1801,6 +1807,7 @@ export class DispatchService {
     if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5, 'FENCING_STALE', '派发前围栏已变；请重新证明基线'));
     const currentProof = await verifyInput(by, run, d, this.options.records, this.options.runs, this.options.workflows, this.now());
     if (!same({ ...input, result: null }, { ...currentProof, result: null })) throw new InputVerificationError('只读核对期间这个运行的最新核验结果改变了，没有提交');
+    if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
     const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
     const sequence = (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(event => (event.body as { detail?: { phase?: string } }).detail?.phase === 'intent').length + 1;
     const attempt = 1;

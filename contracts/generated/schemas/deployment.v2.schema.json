@@ -314,6 +314,31 @@
                 "default": {},
                 "type": "object",
                 "properties": {
+                  "execution_contexts": {
+                    "description": "The target version enforces scoped identity, validates runtime arguments and reports entry, execution and restoration from its own observations.",
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "evidence": {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^src:[a-f0-9]{64}$"
+                        }
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "evidence"
+                    ],
+                    "additionalProperties": false
+                  },
                   "request_journal": {
                     "type": "object",
                     "properties": {
@@ -1343,6 +1368,11 @@
               "result": {
                 "type": "object",
                 "properties": {
+                  "execution_contexts": {
+                    "description": "Per-item pointer to the execution receipt for managed sessions.",
+                    "type": "string",
+                    "maxLength": 500
+                  },
                   "ownership": {
                     "type": "object",
                     "properties": {
