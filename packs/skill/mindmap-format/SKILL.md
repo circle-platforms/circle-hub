@@ -1,6 +1,6 @@
 ---
 name: mindmap-format
-description: Read and tidy a KityMinder, XMind or Markdown test mind map. Give the original structure, counts by module, cases with steps, expectations and autoid, structural problems at a node, clues the platform can fill, a workspace scan, what a search hit or missed, and the byte span of a quotation. Read by an agile-platform document number, a workspace path or a local file.
+description: Read and tidy a KityMinder, XMind or Markdown test mind map, by an agile-platform document number, a workspace path or a local file, and give the original structure, module counts, cases, node problems, search hits and the byte span of a quotation.
 ---
 
 # Reading a mind-map format

@@ -1,6 +1,6 @@
 ---
 name: operation-capture
-description: In a client session the user has explicitly shared, a tool hook redacts, saves and uploads the full tool output, then hands the model's observation, step or common mistake, with a verbatim quotation, to a contribution run. For recording an operation that was done. Not for generating a fact, inferring a version, or capturing a session that was not shared.
+description: In a client session the user has explicitly shared, a tool hook redacts, saves and uploads the full tool output, then hands the model's observation, step or common mistake, with a verbatim quotation, to a contribution run; for recording an operation that was done, not for generating a fact, inferring a version, or capturing a session that was not shared.
 ---
 
 # Capture an operation and integrate it

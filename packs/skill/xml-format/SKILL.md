@@ -1,6 +1,6 @@
 ---
 name: xml-format
-description: Read an ordered XML element tree and parse its original structure and position spans. Give a canonical selector and a verbatim quotation. Do not judge a work role.
+description: Read an ordered XML element tree and parse its original structure and position spans, giving a canonical selector and a verbatim quotation; do not judge a work role.
 ---
 
 # XML read

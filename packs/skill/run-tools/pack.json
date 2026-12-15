@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "6b716e5e97e4a81e7b5a30479f9d82df3d46b05633e09ec68a769447c00ef92f",
-      "size": 621
+      "sha256": "09ce86860e25bef07a4554ae0721fed79f6c437715fc07b35388043373230c65",
+      "size": 604
     },
     {
       "path": "functions/modules/http-resilience/index.ts",

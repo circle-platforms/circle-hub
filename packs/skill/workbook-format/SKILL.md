@@ -1,6 +1,6 @@
 ---
 name: workbook-format
-description: Read an XLSX workbook and parse its original structure, canonical selectors and cell spans. Extract only that structure. Do not judge a work role.
+description: Read an XLSX workbook and parse its original structure, canonical selectors and cell spans, extracting only that structure; do not judge a work role.
 ---
 
 # Workbook read

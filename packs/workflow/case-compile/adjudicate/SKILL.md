@@ -1,6 +1,6 @@
 ---
 name: recompose-adjudication
-description: An independent account decides a recomposition disagreement or an unknown from the frozen original and the real record. Decide only on that evidence. Do not guess a replacement answer.
+description: An independent account decides a recomposition disagreement or an unknown from the frozen original and the real record, and only on that evidence; do not guess a replacement answer.
 ---
 
 # recompose-adjudication

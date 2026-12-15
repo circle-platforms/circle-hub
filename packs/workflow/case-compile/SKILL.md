@@ -1,6 +1,6 @@
 ---
 name: case-compile
-description: Turn the original cases of a test mind map into an automated-case workbook. Recompose, write the script, let the Hub check it, run it on the test bed, rework failures, and deliver the workbook and the report. Needs the mind map's document number on the agile platform and a test-bed booking.
+description: Turn the original cases of a test mind map into an automated-case workbook by recomposing, writing the script, letting the Hub check it, running it on the test bed, reworking failures, and delivering the workbook and the report; needs the mind map's document number on the agile platform and a test-bed booking.
 ---
 
 # Automated cases

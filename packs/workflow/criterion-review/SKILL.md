@@ -1,6 +1,6 @@
 ---
 name: criterion-review
-description: An account that is not the author reviews a submitted criterion change against the original quotation. The declaration and the original reference must be bound explicitly. Not bound to a product line.
+description: An account that is not the author reviews a submitted criterion change against the original quotation, with the declaration and the original reference bound explicitly; not bound to a product line.
 ---
 
 # Review of a declared criterion change

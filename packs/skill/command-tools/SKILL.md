@@ -1,6 +1,6 @@
 ---
 name: command-tools
-description: Answer how to write a command from the locked command tree (--param/--heads), check syntax and parameter values, and derive the inverse. Also the embedded command check for a workflow above it. Local and read-only. Do not write a command and do not call an external system.
+description: Answer how to write a command from the locked command tree (--param/--heads), check syntax and parameter values, and derive the inverse; also the embedded command check for a workflow, local and read-only, and do not write a command or call an external system.
 ---
 
 # Command tools and command questions (command-tools)

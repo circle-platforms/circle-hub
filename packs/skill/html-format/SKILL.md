@@ -1,6 +1,6 @@
 ---
 name: html-format
-description: Read a general HTML document and parse its block boxes and links. Give a canonical block selector and a verbatim quotation. Do not judge a work role.
+description: Read a general HTML document and parse its block boxes and links, giving a canonical block selector and a verbatim quotation; do not judge a work role.
 ---
 
 # HTML read

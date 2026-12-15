@@ -1,6 +1,6 @@
 ---
 name: write-agent-messages
-description: Write or review something a model or a person will read. Prompts, tool and parameter descriptions, receipts, errors, screens, notices and reports, and the old text after a change of permission, data range or state.
+description: Write or review a prompt, tool or parameter description, receipt, error, screen, notice or report that a model or a person will read, including the old text after a change of permission, data range or state.
 ---
 
 # Writing a message a model or a person reads

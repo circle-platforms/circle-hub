@@ -15,8 +15,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "0fa2d4bf2b102ee2fbcd59bda11d3d10bd439b1bda89a01c8664457b102a6a20",
-      "size": 1798
+      "sha256": "c14be00784fcc556c295411d2a9094d2655d09a0a7e649e0a6483553c9307438",
+      "size": 1794
     },
     {
       "path": "examples/choice-node.json",

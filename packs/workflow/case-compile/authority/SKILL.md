@@ -1,6 +1,6 @@
 ---
 name: recompose-authority
-description: Check and confirm that a recomposition's authority baseline is bound to the frozen original. When a fact is missing, name the exit. Do not treat a model's inference as a fact.
+description: Check and confirm that a recomposition's authority baseline is bound to the frozen original, and name the exit when a fact is missing; do not treat a model's inference as a fact.
 ---
 
 # recompose-authority

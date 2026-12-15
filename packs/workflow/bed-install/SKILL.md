@@ -1,6 +1,6 @@
 ---
 name: bed-install
-description: Before reproducing a defect or running a case, the automated test environment is installing a build that is not the target. Install the target build on the whole booked environment. Not bound to a product line.
+description: Before reproducing a defect or running a case, install the target build on the whole booked automated test environment when it is not already that build; not bound to a product line.
 ---
 
 # Installing a build on an automated test environment

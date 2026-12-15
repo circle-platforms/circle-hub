@@ -1,6 +1,6 @@
 ---
 name: plumb
-description: On the client, look up Plumb's models and whether it is ready, wake an idle backend, or submit a discrimination question. The result is a model judgment and is not confirmed. A workflow uses the same client through an embedded module. This skill does not call a model for the Hub.
+description: On the client, look up Plumb's models and whether it is ready, wake an idle backend, or submit a discrimination question; the result is an unconfirmed model judgment, a workflow uses the same client through an embedded module, and this skill does not call a model for the Hub.
 ---
 
 # Plumb judgment client

@@ -1,6 +1,6 @@
 ---
 name: case-review
-description: Run an independent first review of a test mind map by the team's review method, submit each finding and give a level. It has to be checked again with case-review-verify.
+description: Run an independent first review of a test mind map by the team's review method, submit each finding and give a level; it has to be checked again with case-review-verify.
 ---
 
 # First review of a test mind map

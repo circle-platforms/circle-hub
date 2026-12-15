@@ -1,6 +1,6 @@
 ---
 name: knowledge-contribution
-description: The client has decided to contribute a local reading of an observation, a step or a common mistake as a fact into the knowledge layer. The Hub checks the original text and the placement against the locked root. It does not change the original or the root.
+description: The client has decided to contribute a local reading of an observation, a step or a common mistake as a fact into the knowledge layer, and the Hub checks the original text and the placement against the locked root; it does not change the original or the root.
 ---
 
 # Contribute a checked reading

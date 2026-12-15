@@ -1,6 +1,6 @@
 ---
 name: test-bed
-description: Search, book, release or register an automated test environment, read environment facts, or ask how to write one command or read one read-only command on a device you have booked. Reads the test-environment inventory an administrator published. Not bound to a product line.
+description: Search, book, release or register an automated test environment, read environment facts, or ask how to write one command or read one read-only command on a booked device, from the inventory an administrator published; not bound to a product line.
 ---
 
 # Registering, booking and releasing an automated test environment

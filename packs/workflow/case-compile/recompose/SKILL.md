@@ -1,6 +1,6 @@
 ---
 name: recompose
-description: Recompose original cases on their own, or as section 1 of case-compile. Turn original cases into recomposed cases, keeping the original meaning and sentences, the rewritten steps, the concrete values and what is missing. Handle the whole set or a given range. Needs the mind map document number on the agile platform.
+description: Recompose original cases on their own, or as section 1 of case-compile, keeping the original meaning and sentences, the rewritten steps, the concrete values and what is missing, for the whole set or a given range; needs the mind map document number on the agile platform.
 ---
 
 # Recomposition

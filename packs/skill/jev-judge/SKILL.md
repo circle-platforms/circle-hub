@@ -1,6 +1,6 @@
 ---
 name: jev-judge
-description: In a client home where the integrator has allowed this tool, hand material and yes/no, single-choice or score questions to TypeSafe Jev and take back a model judgment with a probability. The answer is a model judgment, not confirmed, and is only a reference while checking. A workflow that uses Jev as its judge already embeds the same client and does not need this skill installed. This skill does not call a model for the Hub.
+description: In a client home where the integrator has allowed this tool, hand material and yes/no, single-choice or score questions to TypeSafe Jev and take back a model judgment with a probability; the answer is unconfirmed and only a reference, a workflow that already embeds Jev does not need this skill, and this skill does not call a model for the Hub.
 ---
 
 # Jev judgment client

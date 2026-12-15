@@ -1,6 +1,6 @@
 ---
 name: jev
-description: On the client, ask Jev a yes/no, a single choice or a score, and record the version and the probability. After calibration it may propose where knowledge should sit. An independent contribution run hands that to the Hub to check. For classification, semantic comparison and ranking. Not for generating content or proving a fact.
+description: On the client, ask Jev a yes/no, a single choice or a score, record the version and the probability, and after calibration propose where knowledge should sit for an independent contribution run to hand to the Hub; for classification, semantic comparison and ranking, not for generating content or proving a fact.
 ---
 
 Jev judges. It does not write. Classification, and whether two passages say the same thing, use ask. Ranking is one score question per item, ordered by the expected rank, and stays with this task. Do not contribute it. Do not use Jev to write, extract a field, count, pick a device command, or set an expectation. A probability is not a fact.

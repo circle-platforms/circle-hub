@@ -1,6 +1,6 @@
 ---
 name: case-compile-criterion-review
-description: An account that is not the author reviews, against the original quotation, a typed criterion declaration that case-compile submitted. The review is only accept or reject.
+description: An account that is not the author reviews, against the original quotation, a typed criterion declaration that case-compile submitted, and the review is only accept or reject.
 ---
 
 # Independent review of a typed criterion

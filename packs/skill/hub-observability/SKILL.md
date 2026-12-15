@@ -1,6 +1,6 @@
 ---
 name: hub-observability
-description: When someone asks what a Hub session called, which call failed, where it was slow or how much it used. Through a signed-in Hub connection, read the session's calls, tool use, failures, time and resource use.
+description: When someone asks what a Hub session called, which call failed, where it was slow or how much it used, read that session's calls, tool use, failures, time and resource use through a signed-in Hub connection.
 ---
 
 # Hub call observation

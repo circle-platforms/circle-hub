@@ -1,6 +1,6 @@
 ---
 name: run-tools
-description: Embedded in a workflow and not loaded on its own. Local client tools fetch a run export and submit files, and share exponential backoff, Retry-After and an endpoint circuit breaker. They do not judge content.
+description: Embedded in a workflow and not loaded on its own: local client tools fetch a run export and submit files, share backoff, Retry-After and an endpoint circuit breaker, and do not judge content.
 ---
 
 # Run tools

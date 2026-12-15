@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d789cb35614c12a9eb281e8873809f67394c2b7beebe9b7a48aec6073b044681",
-      "size": 863
+      "sha256": "fafad6189375076a7e6e702a47ed5a09d3a72384abaa25c14288c0e7a743dbb7",
+      "size": 789
     },
     {
       "path": "agents/fidelity-auditor.md",

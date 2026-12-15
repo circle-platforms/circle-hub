@@ -1,6 +1,6 @@
 ---
 name: adoc-format
-description: Walk an AsciiDoc book directory at one fixed revision and list every source. Do not parse the body or guess from a product's naming rules. The product pack declares how the directory is laid out.
+description: Walk an AsciiDoc book directory at one fixed revision and list every source; do not parse the body or guess from a product's naming rules, because the product pack declares how the directory is laid out.
 ---
 
 # AsciiDoc directory read

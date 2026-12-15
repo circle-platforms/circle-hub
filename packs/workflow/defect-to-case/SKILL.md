@@ -1,6 +1,6 @@
 ---
 name: defect-to-case
-description: Draft regression cases from one or more defects. The model drafts from the symptom and the fix. The Hub checks the case structure, the command and its parameters, the quotation behind each expectation, and whether an indexed case already says it. Needs the defect id and the locked build.
+description: Draft regression cases from one or more defects, from the symptom and the fix, while the Hub checks the case structure, the command and its parameters, the quotation behind each expectation, and whether an indexed case already says it; needs the defect id and the locked build.
 ---
 
 # Draft regression cases from defects

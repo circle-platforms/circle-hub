@@ -1,6 +1,6 @@
 ---
 name: hub-doc
-description: Answer how to add a Hub member, set a team and a role, connect and test a business system, configure and use the automated test platform, or stand up a test environment, including the jump host and how a different device is judged. Read this skill's reference files before answering. Do not invent from memory.
+description: Answer how to add a Hub member, set a team and a role, connect and test a business system, configure the automated test platform, or stand up a test environment, by reading this skill's reference files first; do not invent from memory.
 ---
 
 # Hub documentation skill

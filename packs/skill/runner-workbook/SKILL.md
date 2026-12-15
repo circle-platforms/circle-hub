@@ -1,6 +1,6 @@
 ---
 name: runner-workbook
-description: Embedded in a workflow and not loaded on its own. Read and write the automation runner's case workbook (the runner's template, a deterministic pack, G-column syntax and the read-back model). Do not judge content.
+description: Embedded in a workflow and not loaded on its own: read and write the automation runner's case workbook, including its template, a deterministic pack, G-column syntax and the read-back model; do not judge content.
 ---
 
 # Runner workbook

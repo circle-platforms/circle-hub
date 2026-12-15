@@ -1,6 +1,6 @@
 ---
 name: case-fidelity
-description: Independently check whether an automated case, written by a person or produced by a tool, keeps the original case scenario. Build a blind brief with precondition-exemption grounds, render the question within the length budget, and check the structure of an independent auditor's or model's judgment.
+description: Independently check whether an automated case, written by a person or produced by a tool, keeps the original case scenario, by building a blind brief and checking the structure of an independent auditor's or model's judgment.
 ---
 
 # Scenario fidelity (`scenario-fidelity-brief@2`; no model call, read-only input, new output mode `0600`)

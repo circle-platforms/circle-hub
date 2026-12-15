@@ -51,3 +51,33 @@ function emptyPageMessage(firstPage: boolean, next: string | null): string {
 一次调用、一笔被受理的请求、一份已经保存的内容，是三种计数单位。要数已保存的文件，先用能对应这笔请求的写入成功记录或持久化读回来确认保存，再按已核实的内容身份去重。只读到部分记录时说明覆盖。缺写入结果时，给已确认的下限或说明尚无法确定。
 
 小结果可以直接交给模型。多页关联适合让程序计算，把计数单位、覆盖、缺口和可复查的出处交给下一步。若此接口约定同一请求重放时返回同一受理身份，读到同一回执两遍，只能算一笔受理。两笔独立请求都已受理、输入字节相同，只能确认两笔受理、一种输入。若两笔写入后来均被拒，此次成功保存为零。若其中一笔有可归属的保存回执，则至少有一份内容已保存。相同文件名不构成内容相同的证据。
+
+## 一句说明和中文界面的例句
+
+出处是现有权威，不另立词表：设计系统 `docs/design/circle-design-system/README.md` 的「文字」、`docs/hub-r4-progress.md` 决定 110、158（W1–W39）、220、228、245，`contracts/model.json` 的 `displayRules` 与生成的 `labelOf`，`packs/workflow/case-compile/functions/refusal-form.ts` 与 `terms.test.ts`，以及本技能的 `references/hub.md`。后出的决定压过设计系统里的旧界面例子：全体共用的知识空间写「公共空间」，「团队」只指管理员新建的团队。
+
+给模型单独看的技能说明是一句英文，点明触发和能观察到的结果；边界用分号留在同一句，不按技能去钉死原文。
+
+| 写在哪里 | 例句 |
+|---|---|
+| 技能说明 | Read one platform original on an allow-listed read-only route and return the quotation and the projection; do not guess or rewrite the source. |
+| 工具 | Read the locked command tree for one command head. The head comes from the case text, not from a guess. The result is the declared parameters and the inverse, or unknown when the tree has no such head. |
+| 参数 | `--build` is the build the operator already named. It locks the run. It is not written into the proposal. |
+| 角色 | Check whether the automated case keeps the author's scenario. Read only the brief. Judge each author step once. Stop when every step has one verdict, or when the brief digest no longer matches. |
+
+成员和管理员看到的中文按登记的词和 `labelOf`，动作用动词。产品自己正在做的是「正在读取 1 个文件」；在等别人或外部条件是「等待回应中」。不用「你」「他」作主语。按钮写「新建」「分享…」。
+
+| 情形 | 给成员的一句 | 不写 |
+|---|---|---|
+| 正在做 | 正在读取 1 个文件。 | 读取你的文件中 |
+| 在等 | 3 个请求等待处理。 | 3 个请求等待你处理 |
+| 参数被拒 | 位置：/kind；看到：plugin；允许：skill、workflow。 | 你传错了 |
+| 凭据被拒 | 位置：/token；看到：已隐藏；允许：一行令牌。 | 把令牌写进句子 |
+| 事实 | 这份预订的设备输出已读回。 | 模型判断中 |
+| 未知 | 这一页没有读完，总数未知。 | 没有失败 |
+| 模型判断 | 模型判断：这一步改写了原句。未经作者确认。 | 把判断写成 Hub 已核对 |
+| 公共空间 | 这条在公共空间。 | 团队空间 |
+| 团队 | 把工作流分配给这个团队。 | 用团队称呼公共空间 |
+| 步骤名 | 做脚本合并，由 Hub 核对，得到自动化用例 Excel，再上机验证。 | 整卷、交卷、台架 |
+
+参数被拒的形状以 `refusalText` 为准：何事、位置、看到的值、允许的值、下一步。能披露的值才写入「看到」；凭据写「已隐藏」。决定 220：没有真实使用记录，或者到了这一步也不会造成撤不回的事、丢掉的结果或读者走不出去，就不另加警告或下一步。协议标记和检索原文与给成员的句子分开，不把检索命中写成已经核对的事实。`displayRules` 要求模型判断、脚本事实和实际观察分开展示。

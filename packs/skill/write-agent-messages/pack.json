@@ -8,18 +8,18 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "dd3a799e3ad6555f45f19434a39e26c4e08b191eddb1312699f69af0322f0fdd",
-      "size": 8405
+      "sha256": "aac0c579703fc8ea6d09aaa4f327c370eba7100dfebaedf9bca0fd0e5425e84f",
+      "size": 8398
     },
     {
       "path": "references/examples.md",
-      "sha256": "12eebf3d72b177a1cce1c3e7f4691ff77fd2c5f3acde752cf0fcdd8f05bc60bb",
-      "size": 4968
+      "sha256": "86e5079c2cdbd987f7d64bdb9f486f7058ac73d8b158660460033f9679fff629",
+      "size": 8156
     },
     {
       "path": "references/hub.md",
-      "sha256": "f391089ef9698f514235e2fa1a3db61b20926981c0cc278575262161b74e3e8a",
-      "size": 5697
+      "sha256": "f283859d75be9529df1500ce13740a001e052655bf1694450d223582dbd33404",
+      "size": 5859
     },
     {
       "path": "skill.json",

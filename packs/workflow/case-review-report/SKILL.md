@@ -1,6 +1,6 @@
 ---
 name: case-review-report
-description: After each mind-map review, gather the accepted review records and the original, and check the final comparison and the overall conclusion. Not bound to a product line.
+description: After each mind-map review, gather the accepted review records and the original, and check the final comparison and the overall conclusion; not bound to a product line.
 ---
 
 # Final report (case-review-report)

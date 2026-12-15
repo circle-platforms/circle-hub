@@ -8,13 +8,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "e9b295a735d5eb1743d3542d3d4a639a93a63383dce560980fed408e05d0c2bc",
-      "size": 7540
+      "sha256": "81825622290588df3be903e3fe1c2dc2e1e2627c862462e7c7db1a81651a70b6",
+      "size": 7465
     },
     {
       "path": "references/authoring-packs.md",
-      "sha256": "43de06725eaeb5922ef707fdd0d0eb680979b970b0a6af340099d04bca4f8ec4",
-      "size": 15726
+      "sha256": "191d5d008e19d22649d985b5a5fe24f059b19ab60dec915ddc8efd025da8a400",
+      "size": 15858
     },
     {
       "path": "references/authoring-system-adapters.md",

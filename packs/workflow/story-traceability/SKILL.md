@@ -1,6 +1,6 @@
 ---
 name: story-traceability
-description: Check whether a set of requirement ids, or the requirement range of one build record, has cases in the locked build's case index. The Hub gives a traceability matrix by requirement id. It checks facts, does not generate cases, and is not bound to a product line.
+description: Check whether a set of requirement ids, or the requirement range of one build record, has cases in the locked build's case index, and the Hub gives a traceability matrix by requirement id; it checks facts, does not generate cases, and is not bound to a product line.
 ---
 
 # Requirement-to-case trace

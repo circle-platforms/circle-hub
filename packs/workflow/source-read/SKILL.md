@@ -1,6 +1,6 @@
 ---
 name: source-read
-description: Read a platform original on an allow-listed read-only route from any workflow, and return the quotation and the projection. No requirements. Do not guess or rewrite the source.
+description: Read a platform original on an allow-listed read-only route from any workflow and return the quotation and the projection; do not guess or rewrite the source.
 ---
 
 # Read a platform original (source-read)
