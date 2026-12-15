@@ -2,7 +2,7 @@
   "schema": "deployment@2",
   "packs": [
     {
-      "ref": "test-bed@1.4.8",
+      "ref": "test-bed@1.5.0",
       "directory": "../../packs/workflow/test-bed"
     }
   ],
