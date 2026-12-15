@@ -1,12 +1,14 @@
 // The run target (W03 R[0], R[5], W06 F[6], K01 R[6], R[10]): the product line (any of its names, one line), the version
 // line and the build, each with its basis as a claim. A build the caller names is a declaration; otherwise the product pack's
 // select_build rule chooses (projected), or, when the product has none, the newest released build of the line with a root
-// (the documented default), with alternatives the caller may name instead. The run locks the root of the chosen build.
+// (the documented default), with alternatives the caller may name instead. The run locks the root of the chosen build: the
+// current one, or the one the runs it takes accepted results from locked (K01 R[6], decision 253).
 import type { ProvenanceType } from '../../../contracts/generated/vocabulary.ts';
 import type { ProtocolCode } from '../../../contracts/generated/protocol.ts';
 import { Claim, type Warrant } from '../../../contracts/src/claim.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import { SelectBuildInput, SelectBuildOutput, type KnownBuild } from '../../../contracts/src/product.ts';
+import type { RunRecord } from '../../../contracts/src/run.ts';
 import type { StartRunInput } from '../../../contracts/src/tools.ts';
 import type { z } from 'zod';
 import type { Principal } from '../../records/api.ts';
@@ -218,7 +220,40 @@ export function selectCandidate(build: KnownBuild): KnownBuild {
   return { ...build, sources: Object.fromEntries(Object.entries(build.sources).filter(([, value]) => typeof value === 'string')) };
 }
 
-export async function resolveTarget(ctx: EngineContext, user: Principal, workflow: LoadedWorkflow, input: Input, at: string, traceId: string): Promise<Target> {
+/** A root as a run's basis records it. */
+interface Recorded { root: string; composition: string }
+
+/**
+ * The roots these runs locked, when they all locked the same ones: the versioned root with the composition each basis gives for it,
+ * and the product-wide root with it (null when none of them had one). Null when they differ in either, or when a basis does not
+ * give the composition of what its run locked: the two roots are locked together (K01 R[6]), so nothing is said of one alone.
+ */
+export function lockedTogether(runs: readonly Pick<RunRecord, 'target_basis' | 'root' | 'unversioned_root'>[]): { root: Recorded; unversioned: Recorded | null } | null {
+  const composed = (run: (typeof runs)[number], field: 'build' | 'unversioned_root', root: string): string | null => {
+    for (const claim of run.target_basis) {
+      const data = claim.statement.data;
+      if (data?.field === field && data.root === root && typeof data.composition === 'string') return data.composition;
+    }
+    return null;
+  };
+  const one = (field: 'build' | 'unversioned_root', pick: (run: (typeof runs)[number]) => string | undefined): Recorded | null | undefined => {
+    const seen = new Set(runs.map((run) => { const root = pick(run); return root === undefined ? '' : root + ' ' + (composed(run, field, root) ?? '?'); }));
+    const [only] = seen;
+    if (seen.size !== 1 || only === undefined || only.endsWith(' ?')) return undefined;
+    if (only === '') return null;
+    const [root, composition] = only.split(' ') as [string, string];
+    return { root, composition };
+  };
+  const root = one('build', (run) => run.root), unversioned = one('unversioned_root', (run) => run.unversioned_root);
+  return root === undefined || root === null || unversioned === undefined ? null : { root, unversioned };
+}
+
+/**
+ * `taken` are the runs whose results the new run is bound to by run number through slots declared from_runs
+ * (defaultPredecessorInputs). Where those of them that locked a root of this product line are all runs of the build resolved here,
+ * made with the same version of the product pack, and all locked the same roots, the new run locks those roots instead of the current ones.
+ */
+export async function resolveTarget(ctx: EngineContext, user: Principal, workflow: LoadedWorkflow, input: Input, at: string, traceId: string, taken: readonly RunRecord[] = []): Promise<Target> {
   const { packs, knowledge } = ctx.deps;
   const binding = workflow.workflow.product;
   const readable = await packs.readableProducts(user);
@@ -432,11 +467,48 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     }
   }
   const read = knowledge.rootForRead ? await knowledge.rootForRead(pid, { build: buildName, line: build.line }) : null;
-  const root = knowledge.rootForRead
+  const current = knowledge.rootForRead
     ? read?.info ?? null
     : await knowledge.seedlingRoot?.(pid, build.line) ?? await knowledge.rootOfBuild(pid, buildName);
+  const currentUnversioned = await knowledge.unversionedRoot?.(pid) ?? null;
+  // K01 R[6]: start_run locks the current roots by default. The results a run takes from earlier runs were verified on the tree those
+  // runs locked, and a workflow that compares the two targets root for root can never be satisfied once the pointer has moved (on
+  // 2026-12-15 a manual got a new revision while a compile of a day was under way: every run opened after it locked the new root and
+  // refused the recompositions accepted on the old one). So a run bound to the results of earlier runs of the same product line, build
+  // and product pack version locks the roots they all locked, the versioned one and the product-wide one together; an old root is
+  // kept (K01 R[6]). A run among them of another build or product pack version, or runs that locked different roots, leave the default.
+  const named = (name: string): string => name.normalize('NFC').toLowerCase();
+  const rooted = taken.filter((run) => run.product === pid && run.root !== undefined);
+  let base: string | null | undefined;
+  let sameTarget = rooted.length > 0;
+  for (const run of rooted) {
+    if (!sameTarget) break;
+    if (run.product_pack_digest !== product.digest || run.build === undefined) sameTarget = false;
+    // The same name, or another name of the build whose tree this one uses (both followed to the end of their aliases).
+    else if (named(run.build) !== named(buildName)) {
+      base ??= (await knowledge.resolveBuild(pid, buildName))?.base ?? null;
+      sameTarget = base !== null && (await knowledge.resolveBuild(pid, run.build))?.base === base;
+    }
+  }
+  const theirs = sameTarget ? lockedTogether(rooted) : null;
+  let root = current, unversionedRoot: RootInfo<null> | null = currentUnversioned;
+  if (theirs !== null) {
+    const versioned = theirs.root.root === current?.root
+      ? current
+      : (await knowledge.rootInfo(theirs.root.root)).find((row): row is RootInfo => row.product === pid && row.build !== null && row.composition === theirs.root.composition);
+    const productWide = theirs.unversioned === null ? null
+      : theirs.unversioned.root === currentUnversioned?.root ? currentUnversioned
+        : (await knowledge.rootInfo(theirs.unversioned.root)).find((row): row is RootInfo<null> => row.product === pid && row.build === null && row.composition === theirs.unversioned!.composition);
+    // Both or neither: a root that cannot be found by the composition its run recorded leaves the default for the two.
+    if (versioned !== undefined && productWide !== undefined) { root = versioned; unversionedRoot = productWide; }
+  }
+  const bound = rooted.map((run) => run.run);
+  const kept = root !== null && root.root !== current?.root, keptUnversioned = (unversionedRoot?.root ?? null) !== (currentUnversioned?.root ?? null);
   // Which tree the run reads (B01 qualifier): the line's seedling root or the build's own sync root, and the build it was produced from.
-  if (root !== null && read !== null) {
+  if (root !== null && kept) {
+    const now = current === null ? '' : `；${read?.source === 'seedling' ? `版本线 ${build.line} 现在的树苗根` : '这个构建现在的同步根'}是 ${current.root.slice(0, 12)}，没有锁定`;
+    buildText += `；锁定的是知识根 ${root.root.slice(0, 12)}：本运行按运行号绑定了运行 ${bound.join('、')} 的结果，这些运行锁定的是这个根${now}`;
+  } else if (root !== null && read !== null) {
     const from = root.build !== null && root.build.name !== buildName && root.build.name !== build.base ? `，这个根产自构建 ${root.build.name}` : '';
     buildText += read.source === 'seedling'
       ? `；锁定的是版本线 ${build.line} 的树苗根 ${root.root.slice(0, 12)}${from}${read.sync ? `；这个构建另有同步根 ${read.sync.root.slice(0, 12)}，没有锁定` : ''}`
@@ -478,6 +550,7 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
         line: build.line,
         root: root.root,
         composition: root.composition,
+        ...(kept ? { root_from_runs: bound } : {}),
         ...(alternatives.length > 0 ? { alternatives } : {}),
       },
       provenance: input.build !== undefined ? 'declared' : 'projected',
@@ -487,12 +560,14 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
       at,
     }),
   );
-  const unversionedRoot = await knowledge.unversionedRoot?.(pid) ?? null;
-  if (unversionedRoot !== null && (unversionedRoot.product !== pid || unversionedRoot.build !== null)) throw unresolved('/product', '不分版本的根与产品范围不符', [], '请管理员修复产品根指针后重开运行');
+  if (currentUnversioned !== null && (currentUnversioned.product !== pid || currentUnversioned.build !== null)) throw unresolved('/product', '不分版本的根与产品范围不符', [], '请管理员修复产品根指针后重开运行');
+  const unversionedNow = currentUnversioned === null ? '' : `；现在的根是 ${currentUnversioned.root.slice(0, 12)}，没有锁定`;
   basis.push(basisClaim({
     field: 'unversioned_root',
-    text: unversionedRoot === null ? '这条产品线还没有不分版本的根；下一步：管理员同步这条产品线（circle-hub knowledge sync）' : '产品线不分版本的当前根',
-    data: { value: unversionedRoot?.root ?? null, root: unversionedRoot?.root ?? null, composition: unversionedRoot?.composition ?? null },
+    text: keptUnversioned
+      ? unversionedRoot === null ? `没有锁定产品线不分版本的根：本运行按运行号绑定其结果的运行没有锁定它${unversionedNow}` : `产品线不分版本的根 ${unversionedRoot.root.slice(0, 12)}：与本运行按运行号绑定其结果的运行锁定的相同${unversionedNow}`
+      : unversionedRoot === null ? '这条产品线还没有不分版本的根；下一步：管理员同步这条产品线（circle-hub knowledge sync）' : '产品线不分版本的当前根',
+    data: { value: unversionedRoot?.root ?? null, root: unversionedRoot?.root ?? null, composition: unversionedRoot?.composition ?? null, ...(keptUnversioned ? { root_from_runs: bound } : {}) },
     provenance: 'projected', warrant: { producer: 'function', id: 'runs.unversioned_root@1' },
     grounds: unversionedRoot === null ? [] : [treeReference(unversionedRoot.root, '/')],
     bound: unversionedRoot === null ? [product.digest] : [product.digest, unversionedRoot.root, unversionedRoot.composition], at,

@@ -677,7 +677,7 @@ async function startFresh(
   const defaulted=await defaultPredecessorInputs(ctx,workflow,predecessor,input.inputs,user);
   input={...input,inputs:defaulted.inputs};
   if (predecessor !== null) await checkLineage(ctx, user, workflow, input, predecessor.body);
-  const target = await step('resolve-target', () => resolveTarget(ctx, user, workflow, input, startedAt, call.traceId));
+  const target = await step('resolve-target', () => resolveTarget(ctx, user, workflow, input, startedAt, call.traceId, defaulted.taken));
   if(workflow.knowledge?.requires.length){
     const missing=[] as string[];
     for(const requirement of workflow.knowledge.requires){

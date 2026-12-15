@@ -81,6 +81,37 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   assert.deepEqual(await bed.held(), [], '测试环境已释放');
 });
 
+// On 2026-12-15 a compile of a mind map of 156 cases was in its fourth batch, six hours in, when two pages of the product's manual got a new
+// revision: the Hub read it at the next start_run, and from then on the version line had another knowledge root. The runs of the first four batches
+// had locked the root before. The plan run a batch is judged in, its merge run and the runs of a rework are opened later, and a run opened then locked
+// the new root: the workflow compares the root of the recomposition with its own (functions/recomposition.ts) and refuses every case whose
+// recomposition was accepted on the other one. A run that takes the accepted results of earlier runs now locks the root they locked (K01 R[6],
+// hub/runs/engine/target.ts): the batches before the revision go on with the knowledge they were recomposed with, the batches after it have the newer one.
+test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，第一批仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2;
+  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], revision: { batch: 2 } });
+  const failedCommands = ran.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
+  assert.deepEqual(ran.result.totals, all(count));
+  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, size, 2], 2], '两轮各分两批发到设备上，第一轮有两条在设备上没有通过');
+  const roots = ran.roots;
+  assert.ok(roots !== undefined && roots.before !== roots.after, '编到第二批时这个构建换了知识根');
+
+  const rootsOf = async (runs: string[]) => [...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))];
+  const opened = json(join(ran.folder, 'open-compile.json')), second = json(join(ran.folder, 'open-compile.batches.json')).batches['2'] as { recompose_run: string; late_run: string };
+  const mergesOf = (dir: string, named: RegExp) => readdirSync(join(ran.folder, dir)).filter((name) => named.test(name) && existsSync(join(ran.folder, dir, name, 'open-merge.json'))).map((name) => json(join(ran.folder, dir, name, 'open-merge.json')) as { batch_plan_run: string; merge_run: string });
+  const first = [...mergesOf('.', /^merge-\d+$/), ...mergesOf('rework-2', /^merge-\d+$/)], later = [...mergesOf('.', /^merge-\d+-b2$/), ...mergesOf('rework-2', /^merge-\d+-b2$/)];
+  assert.deepEqual([first.length, later.length], [2, 2], '每一批在第一轮和返工那一轮各合并一次');
+  // The first batch: the runs the compile was opened with, and every run opened for it after the revision (the plan run it is judged in and its merge run, in both rounds).
+  assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, ...first.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行锁定的都是开编时的知识根');
+  // The second batch was opened after the revision: its runs locked the newer root, in both rounds.
+  assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.after], '第二批的每个运行锁定的都是新修订的知识根');
+
+  const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
+  assert.ok(existsSync(join(delivery, 'case.xlsx')) && existsSync(join(delivery, 'delivery_report.md')), '交付目录里有 Excel 和报告：' + readdirSync(delivery).join(', '));
+  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+});
+
 // A launch asks for the cases it names. Two sequences are on record, both in one work folder and both after a delivery. On 2026-12-14 three cases
 // of a mind map were delivered and the whole mind map was asked for next, with the same workflow pack: the launch compared the mind map and the build
 // with the folder's compile, not the cases, and would have handed the delivery of the three back. On 2026-12-10 two cases were delivered and two

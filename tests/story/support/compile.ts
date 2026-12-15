@@ -519,6 +519,11 @@ export interface CompileBed {
   openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string; /** Names no build, as a member who says only "compile this" does: the tool finds it out. */ noBuild?: boolean }): Promise<OpenedByTool>;
   /** The specification as the manual store serves it from now on (the original text when none is given). */
   rewriteSpec(body?: string): void;
+  /**
+   * The command tree of the product's build gets a newer revision on the build site (one more command, nothing a case uses) and the
+   * administrator's sync reads it: the build has another knowledge root from now on. Gives the root before and the root after.
+   */
+  newerKnowledge(): Promise<{ before: string; after: string }>;
   /** One local tool of the compile pack run in a work folder, as the compile workflow runs it there (paths relative to the folder; the member's token on standard input when the tool reads one). */
   inFolder(folder: string, tool: string, argv: string[], as?: TestUser): Promise<ToolRun>;
   /** Puts the bed back as a test found it: the gateway is normal and nobody holds the bed. */
@@ -624,6 +629,8 @@ async function buildBed(): Promise<CompileBed> {
   let specStore: StubServer | undefined;
   /** What the manual store serves now: a test that rewrites the specification changes this, and the stub answers from it. */
   const specFiles: Record<string, string> = { [SPEC_PAGE.path]: SPEC_PAGE.body };
+  /** How many newer revisions of the command tree the build site has served (newerKnowledge). */
+  let revisions = 0;
   try {
     const hub = world.hub;
     const admin = hub.admin;
@@ -940,6 +947,23 @@ async function buildBed(): Promise<CompileBed> {
         return { ...ran, folder, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },
       rewriteSpec(body) { specFiles[SPEC_PAGE.path] = body ?? SPEC_PAGE.body; },
+      async newerKnowledge() {
+        // The administrator's sync with --recheck: the sources of a build that has a root are read again, and it is produced again when one changed.
+        const rootNow = async (): Promise<string> => {
+          const again = await hub.knowledgeSync(product.line, { options: { case_index: false }, recheck: true, maxAgeSeconds: 0 });
+          assert.equal(again.error, null, JSON.stringify(again));
+          const found = again.builds.find((build) => build.name === site.RELEASED)?.root;
+          assert.ok(found, 'the synthetic build is in the knowledge');
+          return found;
+        };
+        const before = await rootNow();
+        revisions += 1;
+        const tree = Buffer.from(files[treeKey].body).toString('latin1');
+        files[treeKey] = { ...files[treeKey], body: Buffer.from(tree.replace('</scope>', () => '<menu name="revision"><item name="mark' + String(revisions) + '"><arguments><arg name="note" type="STRING"/></arguments></item></menu></scope>'), 'latin1') };
+        const after = await rootNow();
+        assert.notEqual(after, before, 'the newer command tree gave the build another knowledge root');
+        return { before, after };
+      },
       inFolder(folder, tool, argv, as) {
         return runTool([stagedTool(tool), ...argv.map((word) => (word === '%HUB_URL%' ? hub.mcpUrl : word))], as === undefined ? '' : as.token + '\n', folder);
       },
