@@ -57,9 +57,10 @@ describe('the pack files', () => {
     assert.match(text('SKILL.md'), /Do not submit a result/);
     assert.match(text('SKILL.md'), /Do not write orbit, and do not change the delimiter/);
     for (const example of [
-      '(1) `@` used as the delimiter. Wrong: `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`. Right: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`.',
-      '(2) The build is missing. Wrong: `knowledge:facets:ORBIT?kind=case&by=commands`. Right: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`.',
+      '(1) `@` used as the delimiter. Wrong: `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`.',
+      '(2) The build is missing. Wrong: `knowledge:facets:ORBIT?kind=case&by=commands`.',
       '(3) A required parameter is missing. Wrong: `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?key=commands`. Right: `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`.',
+      'Copy: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_29?kind=case&by=commands`',
     ]) {
       assert.ok(text('SKILL.md').includes(example), example);
     }
@@ -156,7 +157,7 @@ test('only the facets slot opts in to unknown entries, and the skill says them a
 });
 
 test('skill distinguishes exact unplaced counts from skipped-source lower bounds',()=>{
- const skill=text('SKILL.md').split('6. The client must')[1]!;
+ const skill=text('SKILL.md').split('7. The client must')[1]!;
  assert.match(skill,/truncated=false` and `skipped=0/);assert.match(skill,/skipped>0/);assert.match(skill,/至少 N 个用例没有解析出命令/);assert.match(skill,/另有 K 份来源未读，其中的用例不知道/);assert.match(skill,/N=0 still must not/);assert.match(skill,/reproduce the root/);assert.match(skill,/reread automatically/);
 });
 
@@ -165,11 +166,14 @@ test('the skill says what an item is, what to do with the case whose command was
   assert.match(skill, /Each item is one case in the previous version \(the start build\), with its title and automation id \(autoid\)\. An autoid means it is an automated case compiled for that previous version/);
   const removed = skill.split('\n').find((line) => line.includes('command_removed')) ?? '';
   assert.match(removed, /cannot run on the new version/, 'the reason: the old steps cannot run on the new version');
-  assert.match(removed, /Rewrite the case to the replacement command, or retire it/);
+  assert.match(removed, /Rewrite the automated case to a replacement from the new version's command tree, or retire it and tell the member/);
   const changed = skill.split('\n').find((line) => line.includes('command_changed')) ?? '';
+  assert.match(changed, /the command remains and its definition differs/);
   assert.match(changed, /compiled against the old definition/, 'the reason');
-  assert.match(changed, /A glance is not enough/, 'it is not only a hint');
-  assert.match(skill, /Recompile the rewritten cases on the new version with case-compile, and put their autoids in the scope/);
+  assert.match(changed, /Rewrite it against those differences/);
+  assert.match(changed, /Do not stop after reading them/);
+  assert.match(skill, /Recompile those automated cases on the new version with case-compile, autoids in the scope/);
+  assert.match(skill, /The command check uses that command tree/);
   assert.ok(skill.includes('attached_fields=autoid,document,node,title'), 'the id asks for the automation number');
   assert.doesNotMatch(skill, /attached_fields=document,node,title/);
 });

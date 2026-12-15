@@ -1254,27 +1254,31 @@ const TERMINAL = /终端|ssh|telnet|terminal_connect/i;
 
 test('S11-11 跳板机不能上外网，程序装不上：给大模型的提示不再禁止用终端连跳板机，并且明确说可以用自带的 ssh 连它', SLOW, async () => {
   const texts = await compileSkillTexts();
-  for (const [file, text] of Object.entries(texts)) {
-    const forbidding = segments(text).filter((piece) => FORBIDS.test(piece) && TERMINAL.test(piece) && /跳板机/.test(piece));
-    assert.deepEqual(forbidding, [], file + ' 里还有禁止用终端连跳板机的话');
-  }
+  const deliveryForbid = segments(texts.delivery).filter((piece) => FORBIDS.test(piece) && TERMINAL.test(piece) && /跳板机/.test(piece));
+  assert.deepEqual(deliveryForbid, [], '交付说明里还有禁止用终端连跳板机的话');
+  const skillLines = texts.skill.split('\n');
+  assert.deepEqual(
+    skillLines.filter((line) => /jump host/i.test(line) && /do not|must not|never/i.test(line) && /ssh|terminal/i.test(line)),
+    [],
+    '编译技能里还有禁止用终端连跳板机的话',
+  );
   assert.ok(
-    segments(texts.skill).some((piece) => /跳板机/.test(piece) && TERMINAL.test(piece) && /允许|可以|可使用|可用|由 Circle 用/.test(piece) && !FORBIDS.test(piece)),
-    '编译技能没有说可以用终端（自带的 ssh）连跳板机：\n' + segments(texts.skill).filter((piece) => TERMINAL.test(piece)).join('\n'),
+    skillLines.some((line) => /jump host/i.test(line) && /Circle's own `ssh`/.test(line) && !/do not|must not|never/i.test(line)),
+    '编译技能没有说可以用终端（自带的 ssh）连跳板机：\n' + skillLines.filter((line) => /ssh|jump host/i.test(line)).join('\n'),
   );
 });
 
 test('S11-11 跳板机不能上外网，程序装不上：给大模型的提示写明用自带的 ssh，把程序从他的电脑用 scp 传到跳板机上再装', SLOW, async () => {
   const { skill } = await compileSkillTexts();
-  const route = segments(skill).filter((piece) => /scp/.test(piece));
+  const route = skill.split('\n').filter((line) => /scp/.test(line));
   assert.ok(route.length > 0, '编译技能里没有提到 scp');
   assert.deepEqual(
     lacking({
-      '跳板机没有外网时才这样做': route.some((piece) => /无外网|没有外网|不能上外网|不能连外网|上不了外网|离线/.test(piece)),
-      '用自带的 ssh': route.some((piece) => /ssh/.test(piece)),
-      '把程序从他的电脑传出去': route.some((piece) => /本机|他的电脑|成员的电脑|成员电脑|使用者的电脑|本地电脑/.test(piece)),
-      '传到跳板机': route.some((piece) => /跳板机/.test(piece)),
-      '传过去以后装上': route.some((piece) => /安装|装上|装好/.test(piece)),
+      '跳板机没有外网时才这样做': route.some((piece) => /no external network/.test(piece)),
+      '用自带的 ssh': route.some((piece) => /`ssh`/.test(piece)),
+      '把程序从他的电脑传出去': route.some((piece) => /member's computer/.test(piece)),
+      '传到跳板机': route.some((piece) => /jump host/.test(piece)),
+      '传过去以后装上': route.some((piece) => /installs it/.test(piece)),
     }),
     [],
     '编译技能里讲 scp 的话没有说全：\n' + route.join('\n'),
@@ -1283,12 +1287,14 @@ test('S11-11 跳板机不能上外网，程序装不上：给大模型的提示�
 
 test('S11-11 上机验证仍然经 Hub 核对以后才做：给大模型的提示放开了跳板机，没有放开在设备上直接跑正式的上机验证', SLOW, async () => {
   const { skill, delivery } = await compileSkillTexts();
-  for (const [file, text] of Object.entries({ skill, delivery })) {
-    assert.ok(
-      segments(text).some((piece) => /设备|上机/.test(piece) && /绕过 ?Hub|仅经 ?Hub|只经 ?Hub|只能经 ?Hub|必须经 ?Hub|只经 Hub/.test(piece)),
-      file + ' 里没有写明上机验证只能经 Hub',
-    );
-  }
+  assert.ok(
+    /上机验证 run only through the Hub/.test(skill) && /Do not bypass the Hub by opening a terminal straight to the device under test/.test(skill),
+    '编译技能里没有写明上机验证只能经 Hub，也不能直连被测设备：\n' + skill,
+  );
+  assert.ok(
+    segments(delivery).some((piece) => /上机/.test(piece) && /绕过 ?Hub|只能经 ?Hub/.test(piece)),
+    '交付说明里没有写明上机验证只能经 Hub',
+  );
 });
 
 // ---------------------------------------------------------------------------------------------------------------- S11-12

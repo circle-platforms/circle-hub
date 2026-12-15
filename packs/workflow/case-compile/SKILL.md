@@ -7,7 +7,10 @@ description: Turn the original cases of a test mind map into an automated-case w
 
 Steps: 用例重组, 脚本编写, 脚本合并, 上机验证, 失败分析. `compile-flow` (`<技能目录>/workflows/compile-flow.js`) starts runs, dispatches subagents, runs gates, merges, waits, analyzes, reworks, and assembles delivery. The lead only obtains the booking, starts the workflow, answers it, and reports. It does not read tool source or type the workflow's commands. The model writes. The Hub checks and recomputes. It does not generate or call a model. Do not fill an old version from memory.
 
-Tools live in `<技能目录>`, installed into this home's `skills` (a guard elsewhere refuses). Paths are relative to the work directory. Do not write outside it (`/tmp` included). One local command line, single quotes, no `=`. The client expands `%HUB_URL%` and the token; the token is not stored. A real compile and 上机验证 go only through the Hub, `test-bed`, or the automation platform. Do not open a terminal to the device under test. A jump host may use its own `ssh`. With no external network, Circle uses `ssh` and `scp` from the member's machine, then checks the installed version.
+Tools live in `<技能目录>`, installed into this home's `skills` (a guard elsewhere refuses). Paths are relative to the work directory. Do not write outside it (`/tmp` included). One local command line, single quotes, no `=`. The client expands `%HUB_URL%` and the token; the token is not stored. A formal compile and 上机验证 run only through the Hub, `test-bed`, or the automation platform.
+Do not bypass the Hub by opening a terminal straight to the device under test for that formal run.
+A jump host used for access or offline maintenance may use Circle's own `ssh`.
+When that jump host has no external network and the program cannot be installed there, Circle connects with `ssh` and copies the program from the member's computer onto the jump host with `scp`, then installs it and checks the version.
 
 ## 1. Before starting
 
