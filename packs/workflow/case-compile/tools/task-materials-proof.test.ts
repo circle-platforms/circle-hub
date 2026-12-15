@@ -50,7 +50,7 @@ test('T1b #36 complete prerequisite bytes survive the task history budget', () =
   const last = '最后一条合成前置必须保留';
   const output = task(makeBrief([...Array.from({ length: 30 }, (_, i) => `前置${i}：${'合成事实'.repeat(300)}`), last]), 2048);
   assert.ok(output.includes(last));
-  assert.ok(output.includes('本轮测试范围'));
+  assert.ok(output.includes("This round's range"));
   assert.ok(output.includes(process.platform === 'win32' ? '--file "plans/00.json"' : "--file 'plans/00.json'"));
   assert.ok(output.length > 2048);
   assert.ok(output.endsWith('\n'));

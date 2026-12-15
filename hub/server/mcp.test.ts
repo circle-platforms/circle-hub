@@ -374,7 +374,8 @@ describe('list_task_packs', () => {
     // The version of the bundled documentation skill is its manifest's: it moves when the skill's text does.
     const hubDocVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-doc/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
     assert.match(all.content[1].text ?? '', new RegExp('hub-doc@' + hubDocVersion.replaceAll('.', '\\.')));
-    assert.match(all.content[1].text ?? '', /hub-observability@1\.0\.0/);
+    const hubObservabilityVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-observability/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
+    assert.match(all.content[1].text ?? '', new RegExp('hub-observability@' + hubObservabilityVersion.replaceAll('.', '\\.')));
     const products = await client.call('list_task_packs', { kind: 'product' });
     assert.deepEqual(products.structuredContent.packs, []);
     const bad = await client.call('list_task_packs', { kind: 'plugin' });
