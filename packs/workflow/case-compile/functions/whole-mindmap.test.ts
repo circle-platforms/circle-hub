@@ -253,6 +253,35 @@ test('more cases than one dispatch takes are split into batches with an estimate
   assert.equal(full.error, undefined, JSON.stringify(full.error)); assert.equal(full.items.length, DISPATCH.max_items);
 });
 
+// Decision 252: from its second batch on a batch has a recomposition run of its own, so a batch must stay within that run. The batches
+// are cut before the exclusions: a case that is excluded later (a stopped case, when the plan run is opened again) leaves its batch.
+test('a batch is cut before the exclusions: an excluded case leaves its batch and no other case changes batch; a batch with every case excluded is not listed', () => {
+  const size = DISPATCH.max_items, autoidOf = (k: number) => String(990000000000000100n + BigInt(k));
+  const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: autoidOf(k) })));
+  type Projected = { error?: { code: string; message: string; fix?: string }; items: Array<{ fields: { autoid: string } }>; groups: Array<{ batches: Array<{ batch: number; total: number; count: number; cases: string[] }> }> };
+  const n = size * 2 + 3, whole = project(recomposedStartInput(cases(n))) as unknown as Projected;
+  // two cases of the first batch and the whole third batch are excluded
+  const exclude = [autoidOf(0), autoidOf(5), autoidOf(size * 2), autoidOf(size * 2 + 1), autoidOf(size * 2 + 2)];
+  const reopened = project(recomposedStartInput(cases(n), { exclude })) as unknown as Projected;
+  assert.equal(reopened.error, undefined, JSON.stringify(reopened.error));
+  assert.deepEqual(reopened.groups[0].batches.map((b) => [b.batch, b.total, b.count]), [[1, 3, size - 2], [2, 3, size]]);
+  assert.deepEqual(reopened.groups[0].batches[1]!.cases, whole.groups[0].batches[1]!.cases, 'the second batch holds the cases it held');
+  assert.deepEqual(reopened.groups[0].batches[0]!.cases, whole.groups[0].batches[0]!.cases.filter((autoid) => !exclude.includes(autoid)));
+  const second = project(recomposedStartInput(cases(n), { exclude, batch: 2 })) as unknown as Projected;
+  assert.deepEqual(second.items.map((item) => item.fields.autoid), whole.groups[0].batches[1]!.cases);
+  const gone = project(recomposedStartInput(cases(n), { exclude, batch: 3 })) as unknown as Projected;
+  assert.equal(gone.error?.code, 'case-compile.invalid_parameter', 'the batch whose cases are all excluded cannot be asked for');
+  assert.ok(JSON.stringify(gone.error).includes('1、2'), 'the refusal names the batches there are: ' + JSON.stringify(gone.error));
+  // A pasted case keeps the node id of its source: the two are two cases, each in the batch of its own place, and no batch grows past its size.
+  const pasted = parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: k === size + 6 ? 'case-3' : `case-${k}`, autoid: autoidOf(k) })));
+  const withPasted = project(recomposedStartInput(pasted)) as unknown as Projected;
+  assert.equal(withPasted.error, undefined, JSON.stringify(withPasted.error));
+  assert.deepEqual(withPasted.groups[0].batches.map((b) => [b.batch, b.count]), [[1, size], [2, size], [3, 3]]);
+  assert.deepEqual(withPasted.groups[0].batches.map((b) => b.cases), whole.groups[0].batches.map((b) => b.cases));
+  const secondOfPasted = project(recomposedStartInput(pasted, { batch: 2 })) as unknown as Projected;
+  assert.deepEqual(secondOfPasted.items.map((item) => item.fields.autoid), whole.groups[0].batches[1]!.cases);
+});
+
 test('whole mindmap skips duplicate or missing autoid cases with title warnings when valid cases remain, while all-duplicate still refuses (Batch 3 09-5)', () => {
   const THIRD = '990000000000000033';
   const dupMixed = parsed([

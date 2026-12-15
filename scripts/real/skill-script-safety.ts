@@ -20,6 +20,12 @@ export interface ScriptAudit { files: number; issues: ScriptIssue[]; reviewed: C
 
 /** Only this source fragment was reviewed; no filesystem operation is exempt as a whole. */
 export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
+  file: 'packs/workflow/case-compile/functions/batch-runs.ts',
+  operation: 'rename', call: 'rename(staged, path)',
+  snippetSha256: '37cb2f5370fd078966df0ba77b761bdf98a0de6273406784751e1510450d83c9',
+  reviewer: 'Claude', date: '2026-12-15',
+  reason: '临时文件由本方法用 wx 新建为普通文件，路径是目标文件名加进程号后缀，与目标同目录；rename 只作这一个登记文件的原子替换，失败时删除临时文件；不能创建链接，也不改名目录。',
+}, {
   file: 'packs/workflow/case-compile/functions/refresh-late.ts',
   operation: 'rename', call: 'rename(staged, target)',
   snippetSha256: '79411553b8a7a0d246b1675da7ae2137bc60233f25676695ce8d44bb602ddcd6',
@@ -70,9 +76,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(name, join(into, name))',
-  snippetSha256: '9a611d82b2605130169484cbe29773e36087e23d87883d6e1a2aa56cf1de3183',
-  reviewer: 'Claude', date: '2026-12-09',
-  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。',
+  snippetSha256: 'b4ef4d66dc41ca7f439ee3e2769dd8f47cde3b17a943ed9cd3e0626edd62f1d7',
+  reviewer: 'Claude', date: '2026-12-15',
+  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。',
 }, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',

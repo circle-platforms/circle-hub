@@ -10,10 +10,11 @@
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-flow.test.ts
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
+import { openBatchRunsToFile } from '../../packs/workflow/case-compile/functions/open-batch.ts';
 import { COMPILE_SKIP, autoids, closeCompileBed, openCompileBed, standardCases, type CompileBed } from './support/compile.ts';
 import { runCompileFlow } from './support/flow.ts';
 
@@ -51,6 +52,28 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   const state = json(join(ran.folder, 'pipeline.json'));
   const stamps = ran.failed.map((autoid) => json(join(ran.folder, 'rework-2', 'prior-plans', state.cases.find((one: any) => one.autoid === autoid).plan.index + '.json')).plan_run as string);
   assert.deepEqual(stamps, judged, '上一轮的计划各盖它那一批的脚本编写运行');
+
+  // Decision 252: the second batch has a recomposition run and a plan run of its own, kept beside the open record. Its cases were handed
+  // in to that run alone and its plans were judged against it in both rounds; the first batch stayed on the runs the compile was opened with.
+  const second = json(join(ran.folder, 'open-compile.batches.json')).batches['2'] as { plan_run: string; recompose_run: string; recompose_record: string; late_run: string };
+  assert.deepEqual([second.plan_run, second.recompose_run !== opened.recompose_run, judged[1]], [opened.plan_run, true, second.late_run], '第二批第一次就在它自己的脚本编写运行里核对');
+  const scopeOf = async (run: string) => ((await bed.runRecord(run)).parameters as { scope?: { cases?: string[] } } | undefined)?.scope?.cases;
+  assert.deepEqual(await scopeOf(second.recompose_run), opened.batches[1].cases, '第二批的用例重组运行只有这一批的用例');
+  const boundTo = async (run: string) => ((await bed.runRecord(run)).sources as Array<{ slot: string; reference?: string }>).find((source) => source.slot === 'recomposition_run')?.reference;
+  const laterMerge = readdirSync(join(ran.folder, 'rework-2')).filter((name) => /^merge-\d+-b2$/.test(name) && existsSync(join(ran.folder, 'rework-2', name, 'open-merge.json')));
+  assert.equal(laterMerge.length, 1, '返工那一轮第二批合并了一次：' + readdirSync(join(ran.folder, 'rework-2')).join(', '));
+  const again = json(join(ran.folder, 'rework-2', laterMerge[0]!, 'open-merge.json')).batch_plan_run as string;
+  assert.ok(again !== second.late_run, '返工那一轮为第二批新开了核对的运行');
+  assert.deepEqual([await boundTo(judged[0]!), await boundTo(judged[1]!), await boundTo(again)], [opened.recompose_record, second.recompose_record, second.recompose_record], '各批的自动化用例对着各自的用例重组运行核对，返工那一轮也是');
+  const recordOf = (autoid: string) => state.cases.find((one: any) => one.autoid === autoid).recompose.index + '.json';
+  const handedIn = (dir: string) => readdirSync(join(ran.folder, dir)).filter((name) => /^\d+\.json$/.test(name)).sort();
+  const ofSecond = (opened.batches[1].cases as string[]).map(recordOf).sort();
+  assert.deepEqual([handedIn('records-submit').filter((name) => ofSecond.includes(name)), handedIn('records-submit-b2')], [[], ofSecond], '第二批的重组记录只提交到它自己的用例重组运行');
+  // A call that opened the runs of a batch and lost the answer gets the same runs when it is sent again: here no register answers for it.
+  const lost = mkdtempSync(join(bed.scratch, 'lost-answer-'));
+  copyFileSync(join(ran.folder, 'open-compile.json'), join(lost, 'open-compile.json'));
+  const replayed = await openBatchRunsToFile({ hub: bed.world.hub.mcpUrl, bearer: bed.member.token, openFile: join(lost, 'open-compile.json'), batch: 2 });
+  assert.deepEqual([replayed.recompose_run, replayed.late_run], [second.recompose_run, second.late_run], '回答丢了的那次调用再发一遍，得到的是同一对运行');
 
   // the delivery: one Excel of all the cases, and nothing of the bed left held
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));

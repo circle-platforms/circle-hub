@@ -6,12 +6,26 @@ import type {EngineContext} from './deps.ts';
 import {putRequest,recordResultRequests,RequestBodySchema,type RequestBody} from './requests.ts';
 import {isUnsettled} from './terminals.ts';
 
+const layersOf=(result:ValidationResult):LayerResult[]=>Object.values(result.partitions).flat().flatMap(item=>item.requirements.flatMap(requirement=>requirement.layers));
+/** An unsettled layer of an older result that names a reason and lacks its exit or its missing fact: restoreLegacyRequests asks for it. */
+const lacksRecordedExit=(layer:LayerResult):layer is LayerResult&{reason:NonNullable<LayerResult['reason']>}=>isUnsettled(layer)&&Boolean(layer.reason)&&!(layer.exit&&layer.missing);
+/** A layer whose complete exit is a request to a named user: restoreRecordedRequests looks for its queue record. */
+const namesUserRequest=(layer:LayerResult):boolean=>recordedRequestGaps(layer).some(gap=>gap.exit.action==='request'&&'user'in gap.exit.audience);
+/**
+ * Whether the two restores below can have anything to do for this result. The run and the result alone decide it, so a
+ * caller may keep the answer by the result's digest.
+ */
+export function mayRestoreRequests(run:RunRecord,result:ValidationResult):boolean{
+  const layers=layersOf(result);
+  return Boolean(run.runner??run.configurer)&&layers.some(lacksRecordedExit)||layers.some(namesUserRequest);
+}
+
 /** Batch the same request identity that putRequest uses; due time is not part of that identity. */
 export async function restoreLegacyRequests(ctx:EngineContext,stored:StoredRecord<RunRecord>,latest:StoredRecord<ValidationResult>):Promise<void>{
   const runner=stored.body.runner??stored.body.configurer;if(!runner)return;
   const planned:Array<{input:RequestBody;key:string}>=[];
   for(const [partition,items] of Object.entries(latest.body.partitions))for(const [i,item] of items.entries())for(const [j,requirement] of item.requirements.entries())for(const [k,layer] of requirement.layers.entries()){
-    if(!isUnsettled(layer)||!layer.reason||layer.exit&&layer.missing)continue;
+    if(!lacksRecordedExit(layer))continue;
     const path='/partitions/'+partition+'/'+i+'/requirements/'+j+'/layers/'+k;
     const input:RequestBody={run:stored.body.run,kind:'repair',audience:runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),source:latest.digest,code:layer.reason,item:item.item,requirement:requirement.requirement,missing:'旧结果 rec:'+latest.digest+' '+path+'：'+(!layer.exit?EXIT_NOT_RECORDED+'；':'')+(!layer.missing?MISSING_NOT_RECORDED:''),next_action:'原提交者带 Circle-Session-Id 用 submit_result 原样重交，Hub 追加重评结果；旧运行或作者缺会话时，以原工作为 predecessor 开带会话的新修订后重新复核。旧记录不回填'};
     const {due:_,...identity}=input;planned.push({input,key:digestOf(identity)});
@@ -37,9 +51,7 @@ function recordedRequestGaps(layer:LayerResult){
 /** Older accepted results may name a complete exit without its corresponding queue record. */
 export async function restoreRecordedRequests(ctx:EngineContext,stored:StoredRecord<RunRecord>,latest:StoredRecord<ValidationResult>):Promise<void>{
   const result=latest.body;
-  const candidates=Object.values(result.partitions).flat().some(item=>item.requirements.some(requirement=>requirement.layers.some(layer=>
-    recordedRequestGaps(layer).some(gap=>gap.exit.action==='request'&&'user'in gap.exit.audience))));
-  if(!candidates)return;
+  if(!layersOf(result).some(namesUserRequest))return;
   // Read the run's indexed request bodies in pages; resolving each answer separately is unnecessary here.
   const existing=new Set<string>();let cursor:string|null=null;
   do{

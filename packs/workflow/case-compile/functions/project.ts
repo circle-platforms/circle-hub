@@ -133,12 +133,22 @@ export function projectItems(input: unknown): unknown {
   const outOfScopeCases = scoped ? active.filter((c) => c.autoid !== null && !c.malformed_autoid && !dupAutoids.has(c.autoid) && !scoped.has(c.autoid)).map((c) => ({ autoid: c.autoid as string, title: c.title })) : [];
   const dupSkippedCases = whole ? active.filter((c) => c.autoid !== null && !c.malformed_autoid && dupAutoids.has(c.autoid) && !excluded.has(c.autoid) && (!scoped || scoped.has(c.autoid))) : [];
   const unnumberedActive = whole ? active.filter((c) => c.unnumbered) : [];
-  const selected = active.filter((c) => whole ? c.autoid !== null && !c.malformed_autoid && !dupAutoids.has(c.autoid) && !excluded.has(c.autoid) && (!scoped || scoped.has(c.autoid)) : c.autoid === parameters.autoid).map((c: ReadMindmapCase) => ({
-    ...c, id: c.case_id, expected_nodes: c.expected_nodes,
-    steps: c.atoms.filter((a) => a.kind === 'action').map((a) => ({ text: a.text, expected: c.atoms.filter((e) => e.kind === 'expectation' && e.after.includes(a.id)).map((e) => e.text) })),
-    expected: c.atoms.filter((a) => a.kind === 'expectation' && !a.after.length).map((a) => a.text),
-    projection_unknowns: c.missing, source_atoms: c.atoms,
-  }));
+  // A batch is a fixed slice of the cases the scope takes, cut before the exclusions: a case that is excluded later leaves its
+  // batch and no other case changes batch. A batch therefore stays within the recomposition run its cases were handed in to.
+  const taken = active.filter((c) => whole ? c.autoid !== null && !c.malformed_autoid && !dupAutoids.has(c.autoid) && (!scoped || scoped.has(c.autoid)) : c.autoid === parameters.autoid);
+  // The batch of a case is its place among the cases taken. It is kept by the row and not by the node id: a pasted case keeps the node id of its source.
+  const batchOf = new Map<object, number>();
+  const selected = taken.flatMap((c: ReadMindmapCase, index) => {
+    if (whole && c.autoid !== null && excluded.has(c.autoid)) return [];
+    const row = {
+      ...c, id: c.case_id, expected_nodes: c.expected_nodes,
+      steps: c.atoms.filter((a) => a.kind === 'action').map((a) => ({ text: a.text, expected: c.atoms.filter((e) => e.kind === 'expectation' && e.after.includes(a.id)).map((e) => e.text) })),
+      expected: c.atoms.filter((a) => a.kind === 'expectation' && !a.after.length).map((a) => a.text),
+      projection_unknowns: c.missing, source_atoms: c.atoms,
+    };
+    batchOf.set(row, Math.floor(index / DISPATCH.max_items) + 1);
+    return [row];
+  });
   if (selected.length === 0 && excluded.size > 0) return refusal('invalid_parameter', 'exclude 排除了本次能编译的全部用例', 'exclude 至少留下一条要编译的用例，改正后重新开始运行', [], '/parameters/exclude');
   if (selected.length === 0 && dupSkippedCases.length > 0) return refusal('autoid_ambiguous', '整份文档里有重复的 autoid，工作簿和派发结果无法一一对应用例', '作者修正重复编号并重新上传文档，再开始新运行');
   if (selected.length === 0) return whole ? refusal('autoid_not_found', `整份文档里按规则取不到带文字 autoid 的自动化用例（${read.unnumbered_autoids.length} 个用例没有 autoid）`, '核对用例文档和 case_rule：自动化用例要有文字 autoid 且没有声明不自动化') : refusal('autoid_not_found', '指定 autoid 在按规则抽取的用例里找不到', '核对用例文档和 case_rule，取得该用例原始 autoid 文字后重新开始运行');
@@ -148,19 +158,18 @@ export function projectItems(input: unknown): unknown {
       return refusal('invalid_parameter', 'parameters.batch 必须是从 1 开始的整数批号', '传 1..64 的整数批号', [], '/parameters/batch');
     }
   }
-  const batchesMeta = (() => {
-    const batchSize = DISPATCH.max_items;
-    const total = Math.max(1, Math.ceil(selected.length / batchSize));
-    return Array.from({ length: total }, (_, idx) => {
-      const slice = selected.slice(idx * batchSize, (idx + 1) * batchSize);
-      return { batch: idx + 1, total, count: slice.length, cases: slice.map((c) => String(c.autoid)) };
-    });
-  })();
+  const totalBatches = Math.max(1, Math.ceil(taken.length / DISPATCH.max_items));
+  // A batch whose cases are all excluded is not listed; the others keep their numbers.
+  const batchesMeta = Array.from({ length: totalBatches }, (_, idx) => {
+    const cases = selected.filter((c) => batchOf.get(c) === idx + 1);
+    return { batch: idx + 1, total: totalBatches, count: cases.length, cases: cases.map((c) => String(c.autoid)) };
+  }).filter((row) => row.count > 0);
   const fullSelectedCount = selected.length;
   const requestedBatch = typeof parameters.batch === 'number' ? parameters.batch : null;
   if (requestedBatch !== null) {
-    if (requestedBatch > batchesMeta.length) return refusal('invalid_parameter', `parameters.batch=${requestedBatch} 超出总批数 ${batchesMeta.length}`, `请传 1 至 ${batchesMeta.length} 之间的批号`, [], '/parameters/batch');
-    selected.splice(0, selected.length, ...selected.slice((requestedBatch - 1) * DISPATCH.max_items, requestedBatch * DISPATCH.max_items));
+    if (requestedBatch > totalBatches) return refusal('invalid_parameter', `parameters.batch=${requestedBatch} 超出总批数 ${totalBatches}`, `请传 1 至 ${totalBatches} 之间的批号`, [], '/parameters/batch');
+    if (!batchesMeta.some((row) => row.batch === requestedBatch)) return refusal('invalid_parameter', `parameters.batch=${requestedBatch}：这一批的用例都在 exclude 里，这次没有这一批`, `请传这些批号之一：${batchesMeta.map((row) => row.batch).join('、')}`, [], '/parameters/batch');
+    selected.splice(0, selected.length, ...selected.filter((c) => batchOf.get(c) === requestedBatch));
   }
   if (workbook && selected.length > DISPATCH.max_items) return refusal('too_many_cases', `文档选出 ${selected.length} 个自动化用例，超过一次派发最多 ${DISPATCH.max_items} 个（派发政策 max_items）`, `把脑图拆成几份、每份至多 ${DISPATCH.max_items} 个自动化用例，分别上传并各开一次运行；或填 parameters.autoid 一次只编一条；或按 batches 传 parameters.batch 分批`);
   const documentId = read.document_id;
@@ -290,10 +299,9 @@ export function projectItems(input: unknown): unknown {
     }
   }
   const batchSize = DISPATCH.max_items;
-  const totalBatches = batchesMeta.length;
   const batches = batchesMeta;
   const estimatedMinutes = Math.max(1, Math.ceil(fullSelectedCount * 0.5));
-  const batchNote = totalBatches > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${totalBatches} 批（每批至多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
+  const batchNote = batches.length > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${batches.length} 批（每批至多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
   const scopeNote = frozenScope ? `（按开运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
   const message = `文档 ${documentId} 选出 ${items.length} 个用例（${read.rule_summary}）${scopeNote}${skipped}${batchNote}。配置声明决定核对依据：${profileRead.profile.synthetic ? '按合成合约核对' : '按发布的运行器合约核对'}，身份 ${contractRead.contract.pinned.identity.slice(0, 12)}；不证明在真实设备上跑得通。`;
   const docRef = (slot: Slot, fallback: string): string => {

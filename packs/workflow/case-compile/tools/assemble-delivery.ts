@@ -18,6 +18,7 @@ import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BY
 import { fetchRunInputs, getRunExport, type RunInputs } from '../functions/fetch-run.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
+import { readBatchRuns } from '../functions/batch-runs.ts';
 import { GENERATOR_MISMATCH, passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type GivenBooking } from './open-compile.ts';
@@ -358,6 +359,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         .filter((m) => m.key === primaryKey)
         .flatMap((m) => ((Array.isArray(m.run.items) ? m.run.items : []).map(autoidOf).filter((id): id is string => id !== null))),
     );
+    // From its second batch on a compile has a recomposition run for each batch (functions/batch-runs.ts): the plan runs of such a
+    // batch carry that run's record where the others carry the record of the run the compile was opened with.
+    const compileKeys = new Set<string>([...readBatchRuns(resolve(args.open)).values()].map((runs) => runs.recompose_record));
+    if (compileKeys.size > 0 && isRecord(openRecord) && typeof openRecord.recompose_record === 'string') compileKeys.add(openRecord.recompose_record);
     for (const m of planMetas) {
       if (!m.key) continue;
       if (m.key === primaryKey) continue;
@@ -369,7 +374,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
           return !a || !b || a === b;
         });
       const subsetOfPrimary = m.d.items.length > 0 && m.d.items.every((id) => primaryPopulation.has(id));
-      if (!sameMeta || !subsetOfPrimary) {
+      if (!sameMeta || !(subsetOfPrimary || (primaryKey !== null && compileKeys.has(primaryKey) && compileKeys.has(m.key)))) {
         failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
       }
       keys.add(m.key);

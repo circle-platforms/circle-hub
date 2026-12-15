@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
+import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
 
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
 export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
@@ -100,6 +101,13 @@ export async function makeWorld(options: Options = {}) {
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
     if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), 'plan'); return ok(); }
+    // The two runs a batch has of its own from the second batch on: the real tool opens them at the Hub and keeps them beside the open-compile file.
+    if (tool === 'open-batch.ts') {
+      const openFile = word('--open'), batch = Number(word('--batch')), known = readOpeningBatchRuns(openFile);
+      known.set(batch, { plan_run: String((JSON.parse(readFileSync(openFile, 'utf8')) as { plan_run: string }).plan_run), recompose_run: 'run_01batchrecomposebatch' + two(batch), recompose_record: 'rec:' + 'c'.repeat(64), late_run: 'run_01batchplanbatchplan0' + two(batch) });
+      await writeBatchRuns(openFile, known);
+      return ok(JSON.stringify({ batch, opened: true }));
+    }
     if (tool === 'carry-plans.ts') {
       mkdirSync(word('--plans'), { recursive: true });
       const again = (args.includes('--rework') ? word('--rework') : args.includes('--exclude') ? word('--exclude') : '').split(',').filter(Boolean);

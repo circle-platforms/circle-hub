@@ -11,7 +11,7 @@ import { ValidationResult } from './validation.ts';
 import { ProtocolError } from './common.ts';
 import { DELIVERY_DISPOSITION } from '../generated/vocabulary.ts';
 import { accepted, acceptedCounts, copy, H, H2, H3, notAccepted, packSummary, partitions, RUN, submission, summary, TRACE, TRACE2, unavailable } from './fixtures.ts';
-import { MAX_UPLOAD_BASE64_LENGTH, TOOLS } from './tools.ts';
+import { ITEM_STATUS_STATEMENTS, MAX_UPLOAD_BASE64_LENGTH, TOOLS, itemStatusesOf } from './tools.ts';
 
 type Case = { why: string; value: unknown; refinement?: true };
 type Sides = { valid: Case[]; invalid: Case[] };
@@ -341,6 +341,27 @@ describe('tool shapes: zod and the published schema agree', () => {
     assert.equal(submit?.input.safeParse({ ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [huge] }] }).success, false);
     const item = { item: 'a', handling: 'handled', reuse: `rec:${H}#/${'c'.repeat(20_000_000)}` };
     assert.equal(submit?.input.safeParse({ ...submission, items: [item] }).success, false);
+  });
+  test('an answer to a call that preferred a minimal return carries the item statuses in the place of the result', () => {
+    const submit = TOOLS.find((t) => t.name === 'submit_result')!;
+    const whole = ValidationResult.parse(copy(accepted));
+    const items = itemStatusesOf(whole);
+    assert.deepEqual(items.map((row) => [row.item, row.disposition]), DELIVERY_DISPOSITION.flatMap((d) => whole.partitions[d].map((row) => [row.item, d])));
+    assert.deepEqual(items.flatMap((row) => row.requirements.map((r) => [r.requirement, r.status])), DELIVERY_DISPOSITION.flatMap((d) => whole.partitions[d].flatMap((row) => row.requirements.map((r) => [r.requirement, r.status]))));
+    assert.ok(items.every((row) => row.requirements.every((r) => r.status !== 'satisfied' || r.statements === undefined)), 'a satisfied requirement states nothing');
+    const minimal = { ...ok, acceptance: 'accepted', item_statuses: items, counts: acceptedCounts() };
+    assert.equal(submit.output.safeParse(copy(minimal)).success, true);
+    assert.equal(validators.get('submit_result')!.output(copy(minimal)).valid, true);
+    assert.equal(submit.output.safeParse({ ...copy(minimal), result: copy(accepted) }).success, false, 'the statuses stand in the place of the result, never beside it');
+    assert.equal(submit.output.safeParse({ ...ok, acceptance: 'accepted', counts: acceptedCounts() }).success, false, 'an accepted answer comes with one of the two');
+    assert.equal(submit.output.safeParse({ ...copy(minimal), counts: { ...acceptedCounts(), accepted: acceptedCounts().accepted + 1 } }).success, false, 'the counts are those of the statuses');
+    // A requirement that is not satisfied states what its claims that did not pass say: each text once, at most eight, the rest counted.
+    const first = whole.partitions.accepted[0]!, requirement = first.requirements[0]!;
+    const said = (text: string, verdict: 'fail' | 'pass') => ({ statement: { text, verdict, data: { large: 'x'.repeat(1000) } } });
+    const failing = { ...whole, partitions: { ...whole.partitions, accepted: [{ ...first, requirements: [{ ...requirement, status: 'unsatisfied' as const, unsatisfied_reason: 'failed' as const, claims: [said('same', 'fail'), said('same', 'fail'), said('passed', 'pass'), ...Array.from({ length: ITEM_STATUS_STATEMENTS + 1 }, (_, n) => said('text ' + n, 'fail'))] }, ...first.requirements.slice(1)] }, ...whole.partitions.accepted.slice(1)] } };
+    const stated = itemStatusesOf(failing as unknown as ValidationResult)[0]!.requirements[0]!;
+    assert.deepEqual([stated.status, stated.statements?.map((s) => s.text), stated.more], ['unsatisfied', ['same', ...Array.from({ length: ITEM_STATUS_STATEMENTS - 1 }, (_, n) => 'text ' + n)], 2]);
+    assert.ok(!JSON.stringify(stated).includes('large'), 'the data of a statement stays in the result');
   });
   test('an empty manifest is accepted with zero counts', () => {
     const empty = { ...accepted, partitions: partitions({}), cross_item: [] };

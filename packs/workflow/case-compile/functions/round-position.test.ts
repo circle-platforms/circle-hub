@@ -67,6 +67,17 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
   assert.deepEqual([(await ask()).state!.returns.all_passed, (await ask()).state!.returns.done], [true, 'returns-2']);
 });
 
+// Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch
+// alone; its plans are judged against that batch's own recomposition run, which the merge finds by the batch number.
+test('a later plan run that holds one batch of several is at that batch, under the number the compile cut it with', async () => {
+  world({ cases: [c(0, { stage: 'excluded' }), c(1, { stage: 'excluded' }), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches: [{ batch: 3, total: 3, count: 1, cases: [autoid(2)] }] });
+  const s = (await ask()).state!;
+  assert.deepEqual([s.merge, { dir: s.returns.dir, done: s.returns.done, batches: s.returns.batches }], [{ dir: 'merge-1-b3', run: null, refused: null, batch: 3 }, { dir: 'returns-1-b3', done: null, batches: { all: 1, back: 0 } }]);
+  returns('returns-1-b3', [{ item: autoid(2), verdict: 'pass' }]);
+  const back = (await ask()).state!;
+  assert.deepEqual([back.returns.done, back.returns.batches, back.returns.passed, back.returns.all_passed], ['returns-1-b3', { all: 1, back: 1 }, 1, true]);
+});
+
 test('a compile of several batches is at the first batch that has not come back from the devices, and its round is done when every batch has', async () => {
   const batches = [{ batch: 1, cases: [autoid(0), autoid(1)] }, { batch: 2, cases: [autoid(2)] }];
   world({ cases: [c(0), c(1), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });

@@ -11,7 +11,9 @@ import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine } from '../functions/answer.ts';
+import { answerStatuses } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
+import { inBatches, readBatchRuns } from '../functions/batch-runs.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { submitPlansDir } from './submit-plans.ts';
 
@@ -42,20 +44,14 @@ const writeJson = (path: string, value: unknown) => writeFile(path, JSON.stringi
 const runOf = (answer: ToolAnswer) => isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? answer.envelope.run.run : null;
 
 export function unsatisfied(envelope: Record<string, unknown>, except: string[] = []): { items: number; rows: Array<{ item: string; requirement: string; words: string }> } {
-  const partitions = isRecord(envelope.result) && isRecord(envelope.result.partitions) ? envelope.result.partitions : {};
-  const rows: Array<{ item: string; requirement: string; words: string }> = [];
-  let items = 0;
-  for (const list of Object.values(partitions)) {
-    for (const row of Array.isArray(list) ? list.filter(isRecord) : []) {
-      items++;
-      for (const req of Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []) {
-        if (req.status === 'satisfied' || except.includes(String(req.requirement))) continue;
-        const said = (Array.isArray(req.claims) ? req.claims.filter(isRecord) : []).flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'pass' ? [c.statement.text] : []);
-        rows.push({ item: String(row.item), requirement: String(req.requirement), words: [...new Set(said)].slice(0, 3).join('；').slice(0, 900) || `状态 ${String(req.status ?? '没有结论')}` });
-      }
+  const statuses = answerStatuses(envelope), rows: Array<{ item: string; requirement: string; words: string }> = [];
+  for (const row of statuses) {
+    for (const req of row.requirements) {
+      if (req.status === 'satisfied' || except.includes(req.requirement)) continue;
+      rows.push({ item: row.item, requirement: req.requirement, words: [...new Set(req.statements)].slice(0, 3).join('；').slice(0, 900) || `状态 ${req.status ?? '没有结论'}` });
     }
   }
-  return { items, rows };
+  return { items: statuses.length, rows };
 }
 
 function envelopeRefusal(text: string, what: string): Record<string, unknown> {
@@ -68,7 +64,7 @@ function envelopeRefusal(text: string, what: string): Record<string, unknown> {
   return envelope;
 }
 
-function inputOf(sources: Array<Record<string, unknown>>, slot: string): Record<string, string> {
+export function inputOf(sources: Array<Record<string, unknown>>, slot: string): Record<string, string> {
   const source = sources.find((row) => row.slot === slot);
   if (!source) throw new MergeRefused(`脚本编写运行没有输入槽 ${slot}，开不了脚本合并运行`, '重新下载这个运行核对');
   if (typeof source.external === 'string' && source.external) return { external: slot === 'subject' ? source.external.replace(/@[0-9a-f]{64}$/, '') : source.external };
@@ -77,11 +73,28 @@ function inputOf(sources: Array<Record<string, unknown>>, slot: string): Record<
 }
 
 /** The record of a run as the Hub holds it (its sources and frozen parameters), without its result. */
-async function runRecord(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Record<string, unknown>> {
+export async function runRecord(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Record<string, unknown>> {
   let exported: unknown = null;
   try { exported = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry))); } catch (error) { if (error instanceof ExitFailure) throw error; }
   if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) throw new MergeRefused(`读不到脚本编写运行 ${run} 的记录`, '重新下载这个运行核对');
   return exported.run;
+}
+
+/** Whether a run follows this one already (a merge run follows the plan run it merged). */
+async function followed(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<boolean> {
+  let listed: unknown = null;
+  try { listed = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/successors`, bearer, retry))); } catch (error) { if (error instanceof ExitFailure) throw error; }
+  if (!isRecord(listed) || listed.schema !== 'run-successors@1' || listed.run !== run || !Array.isArray(listed.successors)) throw new MergeRefused(`读不到脚本编写运行 ${run} 有没有后继运行`, '稍后重试脚本合并');
+  return listed.successors.length > 0;
+}
+
+/** How long before its deadline a plan run is still handed plans: a hand-in is waited for up to SUBMIT_SECONDS, and the Hub gives a run that passed its deadline a result of its own. */
+const DEADLINE_MARGIN_MS = 3_600_000;
+/** Whether the plan run a batch was given with its recomposition run can judge the batch's plans: nothing follows it, and it is well before its deadline (it was opened when the first case of the batch was handed in, which can be a day before the merge). */
+async function takesPlans(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<boolean> {
+  if (await followed(origin, bearer, run, retry)) return false;
+  const due = Date.parse(String((await runRecord(origin, bearer, run, retry)).submission_due ?? ''));
+  return Number.isFinite(due) && due - Date.now() > DEADLINE_MARGIN_MS;
 }
 
 async function readMergeState(out: string, planRun: string): Promise<OpenMergeState | null> {
@@ -99,15 +112,15 @@ async function readMergeState(out: string, planRun: string): Promise<OpenMergeSt
 }
 
 function batchCasesOf(open: Record<string, unknown>, batch: number | undefined): { batch?: number; cases?: string[] } {
-  const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [];
+  const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [], numbers = batches.map((b) => String(b.batch)).join('、');
   if (batch === undefined) {
-    if (batches.length > 1) throw new MergeRefused(`本次编译自动分成 ${batches.length} 批，请用 --batch 1..${batches.length} 指定当前批次`);
+    if (inBatches(open)) throw new MergeRefused(`本次编译分批，这一轮的批号是 ${numbers}，请用 --batch 指定当前批次`);
     return {};
   }
   if (!Number.isInteger(batch) || batch < 1 || batch > 64) throw new MergeRefused('--batch 必须是从 1 开始的整数批号', '请传合法 --batch 后重试', [], SYSEXITS.EX_USAGE);
   if (!batches.length) return { batch };
   const found = batches.find((b) => b.batch === batch);
-  if (!found || !Array.isArray(found.cases) || !found.cases.every((v) => typeof v === 'string')) throw new MergeRefused(`--batch ${batch} 超出本次编译总批数（共 ${batches.length} 批）`, `请传 1 至 ${batches.length} 的批号`);
+  if (!found || !Array.isArray(found.cases) || !found.cases.every((v) => typeof v === 'string')) throw new MergeRefused(`--batch ${batch} 不在这一轮的批号里（${numbers}）`, '请传这些批号之一');
   return { batch, cases: [...(found.cases as string[])] };
 }
 
@@ -122,6 +135,9 @@ export async function openMergeStep(
     throw new MergeRefused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、product 或 build）');
   }
   const resolvedBatch = batchCasesOf(open, options.batch);
+  // From its second batch on a compile has a recomposition run for each batch (functions/batch-runs.ts): the plans of the batch are judged against that one.
+  const own = resolvedBatch.batch === undefined ? undefined : readBatchRuns(resolve(options.openFile)).get(resolvedBatch.batch);
+  const batchRecomposeRun = own?.recompose_run ?? recomposeRun;
   const opName = `operations/merge/${planRun}`, statePath = join(options.out, 'merge-state.json'), recordPath = join(options.out, 'open-merge.json'), refusedPath = join(options.out, 'refused.json');
   const saveOp = async (next: OpenMergeState, step: MergeStep, next_step: MergeStep, extra: Record<string, unknown> = {}): Promise<OpenMergeOperation> => {
     await writeJson(statePath, next);
@@ -148,11 +164,19 @@ export async function openMergeStep(
   const fetchRun = deps.fetchRun ?? fetchRunToDir;
   const generateWorkbook = deps.generateWorkbook ?? generateWorkbookFile;
 
-  const started = { schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: recomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}) } as const;
+  const started = { schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: batchRecomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}) } as const;
   // A batch of a compile is judged in a plan run of its own. One run for the plans of every batch does not serve: its result grows with the whole
   // mind map (69 MB for 151 cases on 2026-12-13, more than a tool reads), and once the merge run of the first batch follows it the Hub takes no
   // plans for it again, so the second batch could not be merged. The run the compile was opened with stays what the plans were written against.
   if (!state && resolvedBatch.batch !== undefined) {
+    // The plan run the batch was given with its recomposition run judges its plans the first time: it follows this plan run,
+    // nothing follows it yet and it is before its deadline. After a merge run follows it the Hub takes no plans for it, and a
+    // later round opens a new one below. A batch with no runs of its own (the first batch, and a folder whose cases were all
+    // handed in to the compile's recomposition run) is judged against the compile's recomposition run, as it always was.
+    if (own !== undefined && own.plan_run === planRun && await takesPlans(options.origin, options.token, own.late_run, deps.retry)) {
+      await mkdir(options.out, { recursive: true, mode: 0o700 });
+      return saveOp({ ...started, batch_plan_run: own.late_run, step: 'submit_plan' }, 'start_plan_run', 'submit_plan', { batch_plan_run: own.late_run });
+    }
     const frozen = await runRecord(options.origin, options.token, planRun, deps.retry);
     const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
     const record = sources.find((row) => row.slot === 'recomposition_run'), result = sources.find((row) => row.slot === 'recomposition_result' && row.reference !== undefined);
@@ -161,7 +185,9 @@ export async function openMergeStep(
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch: resolvedBatch.batch },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
-        ...(typeof record?.reference === 'string' ? { recomposition_run: { reference: record.reference }, recomposition_result: typeof result?.reference === 'string' ? { reference: result.reference } : { run: recomposeRun } } : {}),
+        ...(own !== undefined
+          ? { recomposition_run: { reference: own.recompose_record }, recomposition_result: { run: own.recompose_run } }
+          : typeof record?.reference === 'string' ? { recomposition_run: { reference: record.reference }, recomposition_result: typeof result?.reference === 'string' ? { reference: result.reference } : { run: recomposeRun } } : {}),
       },
     });
     const batchPlanRun = runOf(begun);
@@ -199,7 +225,7 @@ export async function openMergeStep(
     if (state.merge_run) return saveOp({ ...state, step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: state.merge_run, workbook: state.workbook, xlsx: state.xlsx, resumed: true });
     const frozen = JSON.parse(await readFile(join(options.out, 'plan-run', 'run.json'), 'utf8')) as Record<string, unknown>;
     const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
-    const lateResult = readLateFile(join(options.out, 'plan-run'), judged)?.late.inputs.find((row) => row.slot === 'recomposition_result' && row.run === recomposeRun && row.reference !== undefined);
+    const lateResult = readLateFile(join(options.out, 'plan-run'), judged)?.late.inputs.find((row) => row.slot === 'recomposition_result' && row.run === state.recompose_run && row.reference !== undefined);
     const sourceResult = sources.find((row) => row.slot === 'recomposition_result' && row.reference !== undefined);
     const boundResult = lateResult?.reference ?? sourceResult?.reference;
     const record = sources.find((row) => row.slot === 'recomposition_run');
@@ -210,7 +236,7 @@ export async function openMergeStep(
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: judged },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
-        recomposition_run: { reference: record.reference }, recomposition_result: boundResult ? { reference: boundResult } : { run: recomposeRun }, plan_result: { run: judged }, workbook: { reference: state.workbook },
+        recomposition_run: { reference: record.reference }, recomposition_result: boundResult ? { reference: boundResult } : { run: state.recompose_run }, plan_result: { run: judged }, workbook: { reference: state.workbook },
       },
     });
     const mergeRun = runOf(started);

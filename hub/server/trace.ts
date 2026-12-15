@@ -38,6 +38,16 @@ export function newTraceId(): string {
   }
 }
 
+/**
+ * Whether a Prefer header asks for a minimal return (`return=minimal`, RFC 7240). Other preferences and their parameters are passed
+ * over, and of a preference that is given more than once the first counts (section 2 of the RFC).
+ */
+export function prefersMinimalReturn(header: string | string[] | undefined): boolean {
+  const value = Array.isArray(header) ? header.join(',') : header ?? '';
+  const first = value.split(',').map((preference) => (preference.split(';')[0] ?? '').trim()).find((preference) => /^return\s*=/i.test(preference));
+  return first !== undefined && /^return\s*=\s*"?minimal"?$/i.test(first);
+}
+
 /** The client session id of a Circle-Session-Id header: null when absent or empty, `sha256:<hex>` when not short printable ASCII. */
 export function sessionIdOf(header: string | string[] | undefined): string | null {
   const value = Array.isArray(header) ? header.join(', ') : header;

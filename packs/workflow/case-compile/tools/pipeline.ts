@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine, answerPart } from '../functions/answer.ts';
+import { answerStatuses } from '../functions/answer-statuses.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
@@ -14,6 +15,8 @@ import { isAttribution, type Attribution } from '../functions/generated/vocabula
 import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
 import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
+import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from '../functions/batch-runs.ts';
+import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
@@ -39,6 +42,8 @@ export interface CaseState {
   stage: Stage; attempts: { recompose: number; write: number };
   stopped?: string; review?: string[];
   device_passed?: boolean;
+  /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
+  batch?: number;
   record_accepted?: boolean; regated?: boolean;
   decision?: string;
   retried?: string;
@@ -132,10 +137,11 @@ function defaultRunner(skillsRoot: string): RunTool {
         return { code: 0, stdout: `${res.dispatchPrompt}\n`, stderr: '' };
       }
       if (tool === 'refresh-late.ts') {
-        const item = val('--item'), index = val('--index');
-        await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')!, ...(item ? { items: [item] } : {}), ...(index ? { indices: [index] } : {}) });
+        const item = val('--item'), index = val('--index'), from = val('--from');
+        await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')!, ...(from ? { from } : {}), ...(item ? { items: [item] } : {}), ...(index ? { indices: [index] } : {}) });
         return { code: 0, stdout: '{}\n', stderr: '' };
       }
+      if (tool === 'open-batch.ts') return { code: 0, stdout: JSON.stringify(await openBatchRunsToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', openFile: val('--open')!, batch: Number(val('--batch')) })) + '\n', stderr: '' };
       if (tool === 'fidelity-brief.ts') return { code: 0, stdout: JSON.stringify(await buildFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, out: val('--out')! })) + '\n', stderr: '' };
       if (tool === 'fidelity-apply.ts') return { code: 0, stdout: JSON.stringify(await applyFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, briefs: val('--briefs')! })) + '\n', stderr: '' };
       if (tool === 'download-run.ts') return { code: 0, stdout: JSON.stringify(await downloadRunToDir({ hub: val('--hub')!, bearer: lines[0] ?? '', run: val('--run')!, out: val('--out')!, ...pickOpts(args, { 'history-reuse': 'historyReuse' }) })) + '\n', stderr: '' };
@@ -162,19 +168,12 @@ export function recordStatus(envelope: Record<string, unknown> | null, item: str
     const errors = Array.isArray(envelope.errors) ? envelope.errors.filter(isRecord) : [];
     return { satisfied: false, seen: `整份提交没有被受理：${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? `（${String(e.path)}）` : ''}${e.fix ? `；下一步：${String(e.fix)}` : ''}`).join('；') || '没有说明'}` };
   }
-  const result = isRecord(envelope.result) ? envelope.result : {};
-  const partitions = isRecord(result.partitions) ? result.partitions : {};
-  for (const [partition, rows] of Object.entries(partitions)) {
-    for (const row of Array.isArray(rows) ? rows.filter(isRecord) : []) {
-      if (row.item !== item) continue;
-      const requirement = (Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []).find((r) => r.requirement === 'record');
-      if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求项已满足' };
-      const claims = Array.isArray(requirement?.claims) ? requirement.claims.filter(isRecord) : [];
-      const said = claims.flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'pass' ? [c.statement.text] : []).slice(0, 8);
-      return { satisfied: false, seen: `这一条在分区 ${partition}，record 要求项为 ${String(requirement?.status ?? '没有结论')}${said.length ? `：${said.join('；')}` : ''}` };
-    }
-  }
-  return { satisfied: false, seen: '这一条不在 Hub 这次的结果里' };
+  const row = answerStatuses(envelope).find((one) => one.item === item);
+  if (row === undefined) return { satisfied: false, seen: '这一条不在 Hub 这次的结果里' };
+  const requirement = row.requirements.find((r) => r.requirement === 'record');
+  if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求项已满足' };
+  const said = (requirement?.statements ?? []).slice(0, 8);
+  return { satisfied: false, seen: `这一条在分区 ${row.disposition}，record 要求项为 ${requirement?.status ?? '没有结论'}${said.length ? `：${said.join('；')}` : ''}` };
 }
 
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8'));
@@ -205,6 +204,7 @@ export async function initState(recomposeDir: string, planDir: string, open: Rec
     if (!r) throw new Error(`脚本编写运行的条目 ${String(p.value.id)}（节点 ${node}）在重组运行里找不到同一节点；两个运行不是同一份脑图，重跑 open-compile.ts`);
     cases.push({ k: String(n).padStart(2, '0'), autoid: autoidOf(p.value) || autoidOf(r.value), title: String(fieldsOf(p.value).title ?? p.value.label ?? ''), recompose: { index: r.index, item: String(r.value.id) }, plan: { index: p.index, item: String(p.value.id) }, stage: 'queued', attempts: { recompose: 0, write: 0 } });
   }
+  for (const c of cases) { const batch = batchOfCase(open, c.autoid); if (batch !== null) c.batch = batch; }
   const reads = await deviceReadsOf(planDir, open);
   return { schema: 'compile-pipeline@1', width, max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: 'records', cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}) };
 }
@@ -418,22 +418,33 @@ export function onlyUnknown(run: ToolRun): boolean {
   return false;
 }
 
-async function latestAnswer(state: PipelineState): Promise<Record<string, unknown> | null> {
-  const files: Array<{ path: string; at: number }> = [];
-  for (const dir of [state.records_dir, submitDir(state)])
-    for (const n of (await readdir(dir).catch(() => [] as string[])).filter((n) => /^answer-\d+-\d+\.txt$/.test(n))) files.push({ path: join(dir, n), at: Number(n.split('-')[1]) });
-  files.sort((a, b) => b.at - a.at);
-  for (const f of files) { const value = envelopeOf(await readFile(f.path, 'utf8'), { marked: true }); if (value) return value; }
-  return null;
+/** The newest answer of each recomposition run this compile hands in to: the compile's own, and one for each batch that has a run of its own. */
+async function latestAnswers(state: PipelineState): Promise<Array<Record<string, unknown>>> {
+  const base = submitDir(state), parent = dirname(base), groups: string[][] = [[state.records_dir, base]];
+  for (const name of await readdir(parent).catch(() => [] as string[])) if (name.startsWith(`${basename(base)}-b`) && /^\d+$/.test(name.slice(basename(base).length + 2))) groups.push([join(parent, name)]);
+  const out: Array<Record<string, unknown>> = [];
+  for (const dirs of groups) {
+    const files: Array<{ path: string; at: number }> = [];
+    for (const dir of dirs)
+      for (const n of (await readdir(dir).catch(() => [] as string[])).filter((n) => /^answer-\d+-\d+\.txt$/.test(n))) files.push({ path: join(dir, n), at: Number(n.split('-')[1]) });
+    files.sort((a, b) => b.at - a.at);
+    for (const f of files) { const value = envelopeOf(await readFile(f.path, 'utf8'), { marked: true }); if (value) { out.push(value); break; } }
+  }
+  return out;
 }
 
-const submitDir = (state: PipelineState) => `${state.records_dir.replace(/\/+$/, '')}-submit`;
+const openFileOf = (state: PipelineState) => state.open ?? 'open-compile.json';
+/** The batch whose recomposition run the case is handed in to: its own from the second batch on, otherwise the first (the run the compile was opened with). */
+const handInBatch = (c: CaseState) => (c.batch !== undefined && c.batch >= 2 ? c.batch : 1);
+/** The runs of the case's batch when the batch has runs of its own and they are open; null for the first batch and for a compile of one batch. */
+const batchRunsOf = (state: PipelineState, c: CaseState): BatchRuns | null => (handInBatch(c) === 1 ? null : readBatchRuns(openFileOf(state)).get(handInBatch(c)) ?? null);
+const submitDir = (state: PipelineState, c?: CaseState) => `${state.records_dir.replace(/\/+$/, '')}-submit${c !== undefined && handInBatch(c) > 1 ? `-b${handInBatch(c)}` : ''}`;
 // The records the Hub held satisfied, kept as the bytes it judged: a late recomposer may rewrite records/<index>.json.
 const acceptedDir = (state: PipelineState) => `${state.records_dir.replace(/\/+$/, '')}-accepted`;
 async function keepAccepted(state: PipelineState, c: CaseState): Promise<void> {
   const name = `${c.recompose.index}.json`, kept = join(acceptedDir(state), name);
   if (existsSync(kept)) return;
-  const judged = existsSync(join(submitDir(state), name)) ? join(submitDir(state), name) : join(state.records_dir, name);
+  const judged = existsSync(join(submitDir(state, c), name)) ? join(submitDir(state, c), name) : join(state.records_dir, name);
   if (!existsSync(judged)) return;
   await mkdir(acceptedDir(state), { recursive: true });
   await copyFile(judged, kept);
@@ -441,8 +452,19 @@ async function keepAccepted(state: PipelineState, c: CaseState): Promise<void> {
 const recordAccepted = (c: CaseState) => c.record_accepted === true || c.stage === 'accepted' || c.stage === 'writing' || c.stage === 'ready' || (c.stage === 'stopped' && c.attempts.write > 0);
 const toolFailure = (c: CaseState) => c.stage === 'stopped' && c.attempts.write === 0 && !c.regated && /Hub 的答复里没有机器可读部分|submit-records 没有交上去/.test(c.stopped ?? '');
 
+/** Opens the runs of the case's batch when the batch has runs of its own and they are not open yet; the tool's failure, or null. */
+async function openBatchOf(state: PipelineState, c: CaseState, g: Gates): Promise<ToolRun | null> {
+  if (handInBatch(c) === 1 || batchRunsOf(state, c) !== null) return null;
+  const opened = await g.run('case-compile', 'open-batch.ts', ['--hub', g.hub, '--open', openFileOf(state), '--batch', String(c.batch)], `${g.token}\n`);
+  return opened.code === 0 && batchRunsOf(state, c) !== null ? null : opened;
+}
+
 async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise<ToolRun> {
-  const dir = submitDir(state);
+  // One hand-in carries every accepted case of the same recomposition run: of the case's batch, when the batch has a run of its own.
+  const own = batchRunsOf(state, c);
+  // A case of a later batch is never handed in to the run the compile was opened with: the batch's plans are judged against the batch's own run.
+  if (handInBatch(c) > 1 && own === null) throw new Error(`batch ${handInBatch(c)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
+  const dir = submitDir(state, c), run = own?.recompose_run ?? state.recompose_run, together = (row: CaseState) => handInBatch(row) === handInBatch(c);
   await mkdir(dir, { recursive: true });
   for (const n of await readdir(dir)) if (n.endsWith('.json')) await rm(join(dir, n));
   const take = async (row: CaseState, accepted = false) => {
@@ -450,8 +472,8 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
     const from = accepted && existsSync(kept) ? kept : join(state.records_dir, name);
     if (existsSync(from)) await copyFile(from, join(dir, name));
   };
-  for (const row of state.cases) if (row !== c && recordAccepted(row)) await take(row, true);
-  for (const row of state.cases.filter(toolFailure)) {
+  for (const row of state.cases) if (row !== c && recordAccepted(row) && together(row)) await take(row, true);
+  for (const row of state.cases.filter((one) => toolFailure(one) && together(one))) {
     row.regated = true;
     const record = join(state.records_dir, `${row.recompose.index}.json`);
     if (!existsSync(record)) continue;
@@ -459,7 +481,7 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
     if (checked.code === 0 || onlyUnknown(checked)) await take(row);
   }
   await take(c);
-  return g.run('recompose', 'submit-records.ts', ['--hub', g.hub, '--run', state.recompose_run, '--model', state.model, '--records', dir, '--partial', 'yes'], `${g.token}\n`);
+  return g.run('recompose', 'submit-records.ts', ['--hub', g.hub, '--run', run, '--model', state.model, '--records', dir, '--partial', 'yes'], `${g.token}\n`);
 }
 
 async function promoteAccepted(state: PipelineState, envelope: Record<string, unknown> | null): Promise<void> {
@@ -474,6 +496,11 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   if (!existsSync(record)) return finished ? again(`没有写出 ${record}`) : null;
   const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
   if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`);
+  const unopened = await openBatchOf(state, c, g);
+  if (unopened !== null) {
+    if (unavailable(unopened)) return wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
+    stop(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`); return null;
+  }
   const sent = await submitCase(state, c, g);
   if (unavailable(sent)) return wait(c, `Hub 暂时收不到这一条的重组记录：${words(sent)}`);
   const answer = await hubAnswer(sent);
@@ -490,7 +517,8 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   if (!existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) {
     c.stage = 'accepted';
     if (!g.hub || !g.token) return null;
-    const refreshed = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', state.plan_run, '--dir', state.plan_dir, '--item', c.plan.item, '--index', runIndex(c)], `${g.token}\n`);
+    const own = batchRunsOf(state, c);
+    const refreshed = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', state.plan_run, '--dir', state.plan_dir, ...(own ? ['--from', own.late_run] : []), '--item', c.plan.item, '--index', runIndex(c)], `${g.token}\n`);
     if (unavailable(refreshed)) return wait(c, `Hub 暂时取不到这一条的重组结果：${words(refreshed)}`);
     if (refreshed.code !== 0 || !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) { stop(c, `重组已被 Hub 受理，但脚本编写运行刷新不到这一条：${words(refreshed) || '没有写出编写简报'}`); return null; }
   }
@@ -724,7 +752,7 @@ export async function next(state: PipelineState, finished: string, g: Gates): Pr
   const action = await advanceGate(state, c, g, true);
   if (action) actions.push(action);
   await retryWaiting(state, c, g, actions);
-  await promoteAccepted(state, await latestAnswer(state));
+  for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
   await fill(state, g, actions);
   return summary(state, actions);
 }
@@ -734,7 +762,7 @@ const labelOf = (c: CaseState) => label(c.stage === 'recomposing' ? 'recompose' 
 export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   const fresh: Action[] = [];
   await retryWaiting(state, null, g, fresh);
-  await promoteAccepted(state, await latestAnswer(state));
+  for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
   await fill(state, g, fresh);
   const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending);
   const lost = running.filter((c) => c.action?.label !== labelOf(c));
@@ -821,6 +849,17 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   const history = join(dirname(state.plan_history?.[0]?.dir ?? state.plan_dir), HISTORY_DIRECTORY);
   const got = await g.run('case-compile', 'download-run.ts', ['--hub', g.hub, '--run', target, '--out', planDir, '--history-reuse', history], `${g.token}\n`);
   if (got.code !== 0 || !existsSync(join(planDir, 'run.json'))) throw stepFailure(`${what} ${target} 没有下载下来`, got);
+  // The batches keep the runs they have of their own (their numbers do not change: functions/project.ts), and the new run sees
+  // their cases as not handed in: what each batch's plan run holds of them is taken into the new run directory.
+  // A batch whose recomposition run is open and whose plan run is not goes along as it is: its plan run is opened on the new run.
+  const opening = readOpeningBatchRuns(openFileOf(state)), batches = readBatchRuns(openFileOf(state));
+  if (opening.size > 0) {
+    await writeBatchRuns(openFile, opening);
+    for (const [batch, runs] of batches) {
+      const taken = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', target, '--dir', planDir, '--from', runs.late_run], `${g.token}\n`);
+      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 批重组后的用例`, taken);
+    }
+  }
   return { target, planDir, openFile };
 }
 
@@ -1091,7 +1130,10 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   const state = await readJson(input.state).catch(() => null);
   const records = isRecord(state) && typeof state.records_dir === 'string' && state.records_dir ? state.records_dir : 'records';
   const rounds = (await readdir('.')).filter((name) => ROUND_PREFIXES.some((prefix) => name.startsWith(prefix) && /^[1-9][0-9]*(-b[1-9][0-9]*)?$/.test(name.slice(prefix.length))));
-  const named = [input.open, input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  // What a compile of several batches keeps for the batches that have runs of their own: their register beside the open record, and the records handed in to each.
+  const beside = dirname(records), submitted = `${basename(records)}-submit-b`;
+  const batchSubmits = (await readdir(beside).catch(() => [] as string[])).filter((name) => name.startsWith(submitted) && /^[1-9][0-9]*$/.test(name.slice(submitted.length))).map((name) => join(beside, name));
+  const named = [input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
   const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
   if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
   const present = [...new Set(named)].filter((name) => existsSync(name));
