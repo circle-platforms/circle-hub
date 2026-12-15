@@ -48,9 +48,10 @@ export interface MaintenanceMemory {
 }
 
 /**
- * Whether a visit has work to do on an accepted result: requests to restore from it, a parent check to recover. The result
- * alone decides both, and its digest stands for its content, so a result is read once for them and a result with neither
- * is not read again. A visit of a run read its latest result three times, megabytes each, whether or not anything was due.
+ * Whether a visit has work to do on an accepted result: requests to restore from it, a parent check to recover. The run
+ * record, which never changes, and the result decide both; the result's digest stands for its content and names its run, so
+ * a result is read once for them and a result with neither is not read again. A visit of a run read its latest result three
+ * times, megabytes each, whether or not anything was due.
  */
 export interface ResultFacts { requests: boolean; parent: boolean }
 const RESULT_FACTS_LIMIT = 8192;

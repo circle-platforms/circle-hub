@@ -99,25 +99,22 @@ export async function summarizeStored(store: RecordStore, run: string, digest: s
 }
 
 /**
- * The summary of the latest accepted result of a run (an accepted submission or a production result), or null: the result
+ * The digest of the latest accepted result of a run (an accepted submission or a production result), or null: the result
  * latestAccepted finds, found without reading a result that has its summary record. The digests of the run's results are
  * read newest first, one and then twice as many a page, to 64, with their summary records; a result that has no summary
  * is read whole, as latestAccepted reads every one.
  */
-export async function latestAcceptedSummary(store: RecordStore, run: string): Promise<ResultSummary | null> {
-  if (store.findDigests === undefined) {
-    const latest = await latestAccepted(store, run);
-    return latest === null ? null : summarize(latest.body, latest.digest);
-  }
+export async function latestAcceptedDigest(store: RecordStore, run: string): Promise<string | null> {
+  if (store.findDigests === undefined) return (await latestAccepted(store, run))?.digest ?? null;
   let cursor: string | null = null, size = 1;
   do {
     const page: Page<string> = await store.findDigests({ key: INDEX.resultRun, value: run, kind: 'validation_result', limit: size, cursor, newestFirst: true });
     const stored = await storedSummariesOf(store, page.items.map((digest) => ({ run, digest })));
     for (const digest of page.items) {
       const summary = stored.get(`${run}\0${digest}`);
-      if (summary !== undefined) { if (summary.acceptance === 'accepted') return summary; continue; }
+      if (summary !== undefined) { if (summary.acceptance === 'accepted') return digest; continue; }
       const whole = await store.get<ValidationResult>(digest);
-      if (whole?.kind === 'validation_result' && whole.body.acceptance === 'accepted') return summarize(whole.body, digest);
+      if (whole?.kind === 'validation_result' && whole.body.acceptance === 'accepted') return digest;
     }
     cursor = page.next;
     size = Math.min(size * 2, 64);

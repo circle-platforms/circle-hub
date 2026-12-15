@@ -1,4 +1,5 @@
-// Read-only engine calls share verified lookups only within their caller's asynchronous request.
+// Read-only engine calls share verified lookups only within their caller's asynchronous request. One check on the admission
+// paths opens a scope of its own for as long as it runs and writes no record in it: the grounds audience of a result (groundsAudience).
 import {withReadScope,scopedRecordStore,memoReadPort,memoReadCall} from '../../records/api.ts';
 import type {EngineContext} from './deps.ts';
 export function withQueryReads<T>(ctx:EngineContext,read:(current:EngineContext)=>T,options:{isolated?:boolean}={}):T{

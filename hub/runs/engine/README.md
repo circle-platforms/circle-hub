@@ -1143,8 +1143,9 @@ until it has a full visible page plus one. Reader/pack-bound cursors still use b
 presentation order. Partial readers may require additional candidate batches. All unanswered requests, including those
 outside the page, remain in the listing; their answers and grounds reads are batched, not truncated. Recursive proofs,
 cycle/depth limits, withdrawal and unknown results are not memoized. Standalone/mock stores without the candidate port
-retain the previous scan. Of the mutation paths one uses the read scope, for a check that reads and writes nothing else:
-the grounds audience of a result about to be stored (below). Pagination, partial readership, exact-capture grants and
+retain the previous scan. On the mutation paths the engine opens this scope in one place, for a check that writes no record:
+the grounds audience of a result about to be stored (decision 250, below); the pack ports open read scopes of their own for
+a listing (`hub/runs/packs/ports.ts`). Pagination, partial readership, exact-capture grants and
 revocations, off-page requests and constant page query batches have database-backed regressions.
 
 Reads at the size of a whole mind map (decision 250). A run that is handed in case by case keeps every case in each
@@ -1152,17 +1153,22 @@ result, so its results and submissions are megabytes each and a result of a whol
 readers took such records many times where once was meant. `latestSubmittedResult` (the result a later run binds, at a
 start, a submission and an export) reads the newest result first and then twice as many a page, to 64, as `latestAccepted`
 does; it read a hundred results a page to take one. `groundsAudience` checks every reader of the run against every ground
-of the result, and hundreds of grounds point into a few records: the whole check runs in one read scope, so a record, a
-permission and a root are looked up once in it. A maintenance visit lists the submissions of a run by digest and reads one
-only when its validation was interrupted; it finds the latest accepted result by its summary record
-(`latestAcceptedSummary`), asks no more than that where it only needs to know there is one, and reads the result itself
-when it has not looked at it yet or has work to do on it. Whether it has (requests to restore, a parent check to recover) is
-decided by the result alone, so scheduled passes keep the answer by the result's digest (`ResultFacts` in
-`maintenance-memory.ts`) and a result with neither is not read again while the process runs.
+of the result, and hundreds of grounds point into a few records: the whole check runs in one read scope of its own, apart
+from any the caller holds, so a record is read once in it, as is what the scope keeps of artifact permissions, accounts and
+roots. The scope keeps every record the check read until the check ends and has no limit of its own: its size follows the
+distinct records the grounds point into. Whether a submission is there is asked by digest (`submissionRecordDigest`), without
+reading it. A maintenance visit lists the submissions of a run by digest and reads one only when its validation was
+interrupted; it finds the latest accepted result by its digest and summary record (`latestAcceptedDigest`), asks no more
+than that where it only needs to know there is one, and reads the result itself when it has not looked at it yet or has
+work to do on it. Whether it has (requests to restore, a parent check to recover) is decided by the run record, which never
+changes, and the result, so scheduled passes keep the answer by the result's digest (`ResultFacts` in
+`maintenance-memory.ts`) and a result with neither is not read again while the process runs. Where only the digest is
+asked, a result that has its summary is not read and so not verified again by that step.
 
 Console performance round 2: readonly queries memoize the complete protected request listing and complete top-level
 result readability check, keyed by engine, reader and full run/result bodies, within the existing request scope only.
-Failures are evicted, returned structures are isolated, and writes/admission never install this query port. Recursive
+Failures are evicted, returned structures are isolated, and of writes and admission only the grounds audience check installs
+this query port, for itself (decision 250). Recursive
 proofs retain their depth/cycle checks. A result-head summary port supplies list rows and the fixed 120-task aggregate
 window without enumerating submission receipts, per-run request answers or detail-only withdrawal/criterion decoration.
 It shares management/latest selection with full detail, never substitutes an older visible head, and independently

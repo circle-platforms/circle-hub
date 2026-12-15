@@ -100,7 +100,10 @@ export const ENGINE_CALL_DOCUMENT_MS = 30 * 60_000;
 export const evaluationDocuments = (): DocumentCache => createDocumentCache(32, undefined, ENGINE_CALL_DOCUMENT_MS);
 
 export interface EngineContext {
-  /** Installed only by read-only entry points; never used by admission or commit paths. */
+  /**
+   * Installed by read-only entry points and, for the length of that check, by the grounds audience check of a result
+   * (groundsAudience), which writes no record; no other admission or commit path uses it.
+   */
   queryRead?: <K extends readonly unknown[],T>(key: K, read: (snapshot:K) => Promise<T>) => Promise<T>;
   deps: RunsEngineDeps;
   parsers: ParserRegistry;

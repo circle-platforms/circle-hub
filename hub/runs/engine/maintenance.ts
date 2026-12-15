@@ -18,7 +18,7 @@ import { ieee1044ForAttribution, summarizeVerdicts } from '../../../contracts/sr
 import { attributionByReason } from './terminals.ts';
 import type { EngineContext } from './deps.ts';
 import {latestAccepted,listRunRecords,putAction,runById,submissionDigestsOf,submissionByDigest,actionOfSubmission,actionsOf,isVerbatimObject} from './store.ts';
-import {latestAcceptedSummary,saveResult} from './result-summary.ts';
+import {latestAcceptedDigest,saveResult} from './result-summary.ts';
 import { putRequest, recordResultRequests, requestRecords, requestRecordsIn, answerRequest, answerSuccessorRequests, requestKey, requestKeyOf, RequestBodySchema, type RequestBody, type RequestScope, type RequestView } from './requests.ts';
 import { mayRestoreRequests,restoreLegacyRequests,restoreRecordedRequests } from './maintenance-requests.ts';
 import { canFollow, clearRequestWork, noteChanges, noteDeadlines, noteRequests, noteResultFacts, noteVisit, requestsAwaitWork, type MaintenanceMemory, type ResultFacts } from './maintenance-memory.ts';
@@ -172,7 +172,7 @@ async function recoverManagement(ctx:EngineContext,stored:StoredRecord<RunRecord
 }
 async function expireRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promise<void>{
   const run=stored.body;
-  if(await latestAcceptedSummary(ctx.deps.records.store,run.run))return;
+  if(await latestAcceptedDigest(ctx.deps.records.store,run.run))return;
   const runner=run.runner??run.configurer;
   if(!runner)throw new Error('运行缺少具名接收者');
   const now=ctx.now();
@@ -210,9 +210,9 @@ async function recoverRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Prom
     await putRequest(ctx, { run: run.run, kind: 'disposition', audience: admin.id, due: nextDue(ctx), source: stored.digest, code: 'awaiting_step', missing: account?.disabled ? '原运行者已停用，不能按其身份自动重验' : account ? '原运行者当前无权读取冻结的运行，不能按其身份自动重验' : '缺少原运行者账号或 principals.get 读取接线', next_action: '管理员补齐身份接线或按既有管理步骤恢复账号，再由原运行者以原运行为 predecessor 续跑；不代填原会话' });
     return;
   }
-  if (run.requirements.every((r) => r.accepted_producer === 'fact') && !(await latestAcceptedSummary(ctx.deps.records.store, run.run))) {
+  if (run.requirements.every((r) => r.accepted_producer === 'fact') && !(await latestAcceptedDigest(ctx.deps.records.store, run.run))) {
     await ctx.lock('submit:' + run.run, async () => {
-      if (await latestAcceptedSummary(ctx.deps.records.store, run.run)) return;
+      if (await latestAcceptedDigest(ctx.deps.records.store, run.run)) return;
       const history = await actionsOf(ctx.deps.records.store, run.run);
       const failures = Math.max(history.filter((a) => a.body.detail.production_interrupted === true).length, history.filter((a) => a.body.detail.production_recovery_started === stored.digest).length);
       if (failures >= 3) {
@@ -384,16 +384,16 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
 
 /**
  * The latest accepted result of the run when a visit has this kind of work to do on it, otherwise null. The result is found by
- * its summary; its body is read when nothing is known of it yet or the work is due (ResultFacts).
+ * its digest (latestAcceptedDigest); it is read when nothing is known of it yet or the work is due (ResultFacts).
  */
 async function latestWith(ctx:EngineContext,stored:StoredRecord<RunRecord>,facts:Map<string,ResultFacts>,work:keyof ResultFacts):Promise<StoredRecord<ValidationResult>|null>{
-  const store=ctx.deps.records.store,head=await latestAcceptedSummary(store,stored.body.run);
+  const store=ctx.deps.records.store,head=await latestAcceptedDigest(store,stored.body.run);
   if(head===null)return null;
-  const known=facts.get(head.result);
+  const known=facts.get(head);
   if(known!==undefined&&!known[work])return null;
-  const latest=await store.get<ValidationResult>(head.result);
+  const latest=await store.get<ValidationResult>(head);
   if(latest===null||latest.kind!=='validation_result')return null;
-  return (known??noteResultFacts(facts,head.result,{requests:mayRestoreRequests(stored.body,latest.body),parent:needsParentRecovery(latest.body)}))[work]?latest:null;
+  return (known??noteResultFacts(facts,head,{requests:mayRestoreRequests(stored.body,latest.body),parent:needsParentRecovery(latest.body)}))[work]?latest:null;
 }
 
 async function legacyResultRequests(ctx:EngineContext,stored:StoredRecord<RunRecord>,facts:Map<string,ResultFacts>):Promise<void>{
