@@ -51,7 +51,7 @@ describe('the pack directory', () => {
   it('pack.json lists every pack file with its SHA-256 and size, and nothing else', async () => {
     assert.deepEqual(await manifestProblems(), []);
     const manifest = await readManifest();
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.26', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.27', 'workflow']);
     assert.deepEqual(manifest.files, await packFiles());
     for (const own of ['README.md', 'api.ts', 'pack.test.ts', 'engine.test.ts', 'testing/bed.ts', 'functions/project.test.ts']) assert.equal(isPackFile(own), false, own);
     const paths = manifest.files.map((f) => f.path);
@@ -171,22 +171,23 @@ describe('the declaration files', () => {
 
   it('SKILL.md: relays the result unchanged, marks commentary as model relay, binds a catalog product and names every template category', async () => {
     const skill = await readFile(join(PACK_DIR, 'SKILL.md'), 'utf8');
-    assert.match(skill, /最终只转述受理回执及其限定/);
-    assert.match(skill, /product 和 build/);
+    // Decision 217: the procedure is English. It still relays only the accepted receipt, names product and build, and lists every category label.
+    assert.match(skill, /Finally relay only the accepted receipt and its limits/);
+    assert.match(skill, /product and build/);
     assert.match(skill, /fields=document,node,commands,command_identities,title,path_labels/);
-    assert.match(skill, /默认 case_rule=marked/);
+    assert.match(skill, /default case_rule=marked/);
     for (const category of TEMPLATE.categories) assert.ok(skill.includes(category.id) && skill.includes(category.label), category.id);
-    assert.match(skill, /24 个类别的必选范围/);
+    assert.match(skill, /The required range of the 24 categories/);
     assert.ok(skill.length < 5000, 'the procedure travels in every start_run answer');
   });
 
   it('SKILL.md: a skip is the user’s call with the user’s words, and the evidence step does not depend on a reference the answer may lack', async () => {
     const skill = await readFile(join(PACK_DIR, 'SKILL.md'), 'utf8');
     const step = (n: number): string => skill.split('\n').find((line) => line.startsWith(`${n}. `)) ?? '';
-    assert.match(step(7), /skipped 只按用户明确声明填写/);
-    assert.match(step(7), /reason 照用户原话/);
-    assert.match(step(4), /unclassified 是还缺类别判断的用例，不是缺类别/);
-    assert.match(step(9), /最终只转述受理回执/);
+    assert.match(step(7), /skipped is filled only from the user's explicit statement/);
+    assert.match(step(7), /reason is the user's own words/);
+    assert.match(step(4), /unclassified is a case that still lacks a category judgment, not a missing category/);
+    assert.match(step(9), /Finally relay only the accepted receipt/);
   });
 });
 

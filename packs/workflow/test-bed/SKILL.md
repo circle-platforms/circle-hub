@@ -1,30 +1,28 @@
 ---
 name: test-bed
-description: 要搜索、预订、释放或登记自动化测试环境，看环境事实，或在自己预订的设备上问一条命令的写法、读一条只读命令的输出时使用。读管理员发布的测试环境清单，不绑定产品线。
+description: Search, book, release or register an automated test environment, read environment facts, or ask how to write one command or read one read-only command on a device you have booked. Reads the test-environment inventory an administrator published. Not bound to a product line.
 ---
 
-# 自动化测试环境的登记、预订与释放
+# Registering, booking and releasing an automated test environment
 
-先读取工作流说明和管理员发布的自动化测试环境清单，缺省 inputs.inventory 为 `{"external":"doc:doc:bed-topology"}`。
-清单内容由管理员发布；使用者登记只记归属，不修改清单。所有结论原样转述，保留
-“Hub 记录里…（未排除本地操作）”，不能据此声称已经排除本地操作或已经停止网关作业。这个工作流不绑定产品线：不要给 start_run 的 product、version、build，也不要写进 parameters。搜索条件里的 need.build 仍是 need 的字段。
+Read the workflow text and the automated-test-environment inventory an administrator published. The default `inputs.inventory` is `{"external":"doc:doc:bed-topology"}`.
+The administrator publishes the inventory. A member's registration records only who it belongs to. It does not change the inventory. Relay every conclusion as it stands, and keep 「Hub 记录里…（未排除本地操作）」. That phrase is not a claim that local operations have been excluded, or that a gateway job has been stopped. This workflow is not bound to a product line: do not give `start_run` a `product`, `version` or `build`, and do not write them into `parameters`. `need.build` in a search condition is still a field of `need`.
 
-- `search`：可按 need.devices、need.build 搜索。不写 need 也展示每台设备的占用。
-  谁占着、自何时起（世界时 UTC，到分钟）、有几个作业没有终态，只对分配了这套环境的成员（登记人、管理员，或执行器分配给他或他所在团队的人）写；别的环境只写被占用，不写占用人和起始时刻。哪一句里都没有运行号和作业号。在装构建以设备上实际看到的为准：结论给出最近一次观察和它的时间（观察只对那个时刻成立），没观察过的设备写“没有观察记录”；清单里写的在装构建不再使用。
-- `facts`：从冻结清单计算监听、盲地址、后端和网段，给出各设备最近一次观察到的构建和时间，并保留当前占用的披露。
-- `help`：问自己预订的设备“这一行的这个位置该写什么”。参数 booking（预订那次运行的编号，开始运行的 predecessor 写同一号）、device（清单里当前账户预订的那台设备的名字）、line（要问的命令行，不带问号），设备有分级时再写 mode。
-  Hub 先问整行，设备没有说明就去掉最后一个词再问，一路问到设备回了说明为止；不按回车，不执行，不改设备上的任何东西。回答列出问过的每个位置、设备在那里的原话和观察时刻，以及设备回了说明的最长前缀和它后面的那个词。
-  设备的话只是设备当时的自述，带“目标自报”“未排除本地操作”两个限定，只对观察的那一刻成立：它不是命令树，不是手册，不能当期望值的依据，命令存不存在以命令树为准；说明里举的例子只是例子，不要抄进断言。
-  没问成（执行器没有声明问法、目标这一版没认证只读、设备上有作业在跑、设备没答）时，回答写明缺什么和下一步，不是错误。只能问当前账户预订的设备，别人的不行。
-- `read`：在自己预订的设备上读一条只读命令的输出，看设备实际怎么打印。参数 booking（预订那次运行的编号，predecessor 写同一号）、device（当前账户预订的设备名）、line（一条只读命令，一次一行，整行要符合管理员在执行器里声明的命令形状），不带 mode。回答原样给出设备的输出和观察时刻，带“目标自报”“未排除本地操作”两个限定，只对那一刻成立：它只说明输出的写法和排版，不能当期望值的依据；没读成时写明缺什么和下一步，不是错误。
-- `register`：参数 bed。登记前先确认这确实是使用者自己的环境，再把清单中的自动化测试环境登记到其名下。
-  已有登记人时停止登记，请管理员核对，不能以重试冒领。
-- `acquire`：指定 bed 和 need.devices，需要地址时加 addresses：`{ "segment": <网段>, "count": <个数> }`，网段照 `facts` 给这套自动化测试环境列出的 segments 里的一个原样写。自动化测试环境预订不限时长，租约由运行持有到释放。
-  每次预订是一条谱系；之后的脚本编写、脚本合并和上机验证派发以预订运行为前驱，沿用同一份租约。
-  预订成功后 Hub 会在预订到的设备上执行一次只读的版本探测，回答的“预订时在设备上看到的构建”逐台给出构建和时间；没看成的写明原因，派发前的版本探测还会再看一次。
-- `release`：booking 为原预订运行号，开始运行的 predecessor 写同一号。什么时候释放由使用者决定，或按使用这份预订的工作流的规定；
-  释放前确认这份预订下的作业都已有终态。不在自己的谱系内就重新核对，不释放别人的预订。
-  可直接照抄 `start_run` 请求（`predecessor` 与 `parameters.booking` 填同一预订运行号）：
+- `search`: search by `need.devices` and `need.build`. With no `need`, still show who holds each device.
+  Who holds it, since when (UTC, to the minute), and how many jobs have no terminal state, are written only for a member the environment is assigned to (the registrant, an administrator, or a person the executor assigned it to, or whose team it was assigned to). Another environment is written only as occupied. Do not write who holds it or when. No sentence contains a run id or a job id. The build that is installed is what was actually seen on the device: the conclusion gives the latest observation and its time (the observation holds only for that moment). A device that was never observed is written 「没有观察记录」. The installed build written in the inventory is no longer used.
+- `facts`: compute listeners, blind addresses, backends and segments from the frozen inventory, give each device's latest observed build and time, and keep the disclosure of the current hold.
+- `help`: on a device of one's own booking, ask "what should be written at this position of this line". Parameters: `booking` (the run id of the booking; the start's `predecessor` is the same id), `device` (the name, in the inventory, of a device the current account has booked), `line` (the command line to ask about, with no question mark). When the device has levels, also write `mode`.
+  The Hub asks the whole line first. When the device has no explanation it drops the last word and asks again, until the device returns an explanation. It does not send Enter, it does not execute, and it changes nothing on the device. The answer lists every position that was asked, the device's own words there, the moment of the observation, the longest prefix for which the device returned an explanation, and the word after that prefix.
+  The device's words are only what the device said about itself at that moment, with the two qualifiers 「目标自报」 and 「未排除本地操作」, and they hold only for the moment of the observation. They are not the command tree and not the manual. They are not a basis for an expected value. Whether a command exists is decided by the command tree. An example in an explanation is only an example. Do not copy it into an assertion.
+  When the question did not get through (the executor declared no way to ask, this version of the target has not authenticated read-only, a job is running on the device, or the device did not answer), the answer states what is missing and the next step. That is not an error. Only a device the current account has booked can be asked. Someone else's cannot.
+- `read`: on a device of one's own booking, read the output of one read-only command, to see how the device actually prints. Parameters: `booking` (the run id of the booking; `predecessor` is the same id), `device` (the name of a device the current account has booked), `line` (one read-only command, one line, and the whole line must match the command shape the administrator declared on the executor). No `mode`. The answer gives the device's output and the moment of the observation as they stand, with the two qualifiers 「目标自报」 and 「未排除本地操作」, and they hold only for that moment. They say only how the output is written and laid out. They are not a basis for an expected value. When the read did not get through, state what is missing and the next step. That is not an error.
+- `register`: parameter `bed`. Before registering, confirm this really is the member's own environment, then register the automated test environment in the inventory under that member. When it already has a registrant, stop. Ask an administrator to check. Do not claim it by retrying.
+- `acquire`: name `bed` and `need.devices`. When addresses are needed, add `addresses`: `{ "segment": <segment>, "count": <count> }`. Write `segment` as one of the `segments` that `facts` lists for this automated test environment, unchanged. A booking has no time limit. The lease is held by the run until release.
+  Each booking is one lineage. Later script authoring, script merge and on-device dispatch take the booking run as predecessor and keep the same lease.
+  After a booking succeeds the Hub runs one read-only version probe on the booked devices. 「预订时在设备上看到的构建」 in the answer gives each device's build and time. A device that could not be seen states the cause. The version probe before dispatch looks again.
+- `release`: `booking` is the original booking run id. The start's `predecessor` is the same id. When to release is the member's decision, or the rule of the workflow that holds this booking.
+  Before release, confirm every job under this booking already has a terminal state. A booking outside one's own lineage is checked again. Do not release someone else's booking.
+  Copy this `start_run` (`predecessor` and `parameters.booking` are the same booking run id):
   ```json
   {
     "pack": "test-bed",
@@ -33,14 +31,14 @@ description: 要搜索、预订、释放或登记自动化测试环境，看环�
     "parameters": { "action": "release", "booking": "<同一预订运行号>" }
   }
   ```
-  设备只能通过 Hub 上机验证或 `test-bed` 动作交互；严禁用终端工具（如 terminal_connect、telnet、ssh）或本机脚本直连设备。
-- `force_release`：参数 bed、必填 reason，可选 devices。强制释放前先问使用者，理由照原话写。
-  不写 devices 时释放该自动化测试环境下所有当前占用键（包含地址），写了则只释放指定设备。
-  有未终态作业时按返回结果等它结束，或请管理员用 `circle-hub job status` 核对、用 `job dispose` 处置；
-  本地释放停不了网关作业，不能用它替代远端核对。原谱系之后的派发会被拒绝。
-- `unregister`：参数 bed、必填 reason。由登记人或管理员带理由注销；还有占用时先强制释放，或等它释放。
+  A device is reached only through the Hub's on-device run or a `test-bed` action. Do not use a terminal tool (terminal_connect, telnet, ssh) or a local script to connect to the device directly.
+- `force_release`: parameters `bed` and a required `reason`, and optional `devices`. Ask the member before a forced release. Write the reason in the member's own words.
+  With no `devices`, release every current hold key of that automated test environment, addresses included. With `devices`, release only the named devices.
+  When a job has no terminal state, wait for it as the returned result says, or ask an administrator to check with `circle-hub job status` and dispose of it with `job dispose`.
+  A local release does not stop a gateway job. Do not use it in place of checking the remote side. A later dispatch on the original lineage is refused.
+- `unregister`: parameters `bed` and a required `reason`. The registrant or an administrator retires it, with a reason. When it is still held, force-release it first, or wait until it is released.
 
-没有续期操作，不传 hours、need.hours 或 extend。
-管理员用 `lease register <前缀> --owner <使用者> --reason <理由>` 纠正冒领，或用 `lease unregister <前缀> --reason <理由>` 注销。
+There is no renew operation. Do not pass `hours`, `need.hours` or `extend`.
+An administrator corrects a false claim with `lease register <前缀> --owner <使用者> --reason <理由>`, or retires it with `lease unregister <前缀> --reason <理由>`.
 
-空闲原文示例：Hub 记录里空闲（未排除本地操作）。
+Example of the idle wording: Hub 记录里空闲（未排除本地操作）。

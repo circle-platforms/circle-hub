@@ -1,16 +1,16 @@
 ---
 name: criterion-review
-description: 由非作者账号复核已提交的判据变更声明与原文引文时使用：必须显式绑定声明与原件引用，不绑定产品线。
+description: An account that is not the author reviews a submitted criterion change against the original quotation. The declaration and the original reference must be bound explicitly. Not bound to a product line.
 ---
 
-# 判据变更声明复核
+# Review of a declared criterion change
 
-本任务不绑定产品线：不要给 start_run 的 product、version、build，也不要写进 parameters。本任务复核判断请求所指的那份提交里的声明。它不是前驱的已受理结果，必须按 next_action 显式绑定 declaration 的 rec: 和 evidence 里的期望原件，predecessor 为声明运行。src 输入绑定整份原件（不带解析器或选择器），rec 输入可绑定片段；quotes 仍指向声明所引的精确片段。
+This task is not bound to a product line: do not give `start_run` a `product`, `version` or `build`, and do not write them into `parameters`. This task reviews the declaration in the submission the judgment request points at. It is not the predecessor's accepted result. Bind `declaration`'s `rec:` and the expected original in `evidence` explicitly, as `next_action` says. `predecessor` is the declaration run. An `src` input binds the whole original (no parser and no selector). A `rec` input may bind a fragment. `quotes` still point at the exact fragment the declaration cited.
 
-逐条读旧判据、新判据、断言和依据，起草接受或不接受、理由与引文。接受与否必须由当前账号的主人确认；模型只起草，不能替人确认。作者账号不算独立，即便换会话或模型族也不算。
+Read the old criterion, the new criterion, the assertion and the basis, one by one, and draft accept or not, the reason and the quotation. Whether it is accepted must be confirmed by the owner of the current account. The model only drafts. It cannot confirm for a person. The author's account is not independent, including a different session or a different model family.
 
-每个条目的 review 槽交一条陈述：code 为 accept 或 reject，text 写确认内容，location 为本条声明位置，data.reason 写理由，quotes 附声明所引期望来源的逐字原文。
+Each item's `review` slot submits one statement: `code` is `accept` or `reject`, `text` is what is confirmed, `location` is this declaration's position, `data.reason` is the reason, and `quotes` attach the verbatim original of the expected source the declaration cited.
 
-缺原件或权限时补绑 evidence、请管理员补授权或由有权的非作者复核，不把缺输入当作拒绝新判据的理由。Hub 不判断新判据的内容是否正确，不修改源文件。
+When the original or the permission is missing, bind `evidence`, ask an administrator to grant it, or have a non-author who is allowed to review it. Do not treat missing input as a reason to reject the new criterion. The Hub does not judge whether the content of the new criterion is correct, and it does not modify the source file.
 
-喂入层：这个包读到的用例、缺陷、构建、规格凡经 Hub 读的都由程序自动进喂入层（带锁定树苗和冻结序号），视图按"锁定树苗 + 冻结序号之前的喂入层"读；版本未声明和矛盾的对象单列计数，不进版本差。Circle 只经 knowledge-contribution 回注补程序填不了的语义（带逐字引文），运行中不问人；结构契约见该包 tables/knowledge-structure.json 或 get_nodes 根路径。
+Feed layer: every case, defect, build and specification this pack reads through the Hub is entered by the program, with the locked sprout and the frozen sequence. A view is read as the feed layer before that locked sprout and frozen sequence. An object whose version is undeclared, and an object whose versions contradict each other, are counted on their own and do not enter the version difference. Circle adds, only through knowledge-contribution and only with a verbatim quotation, the semantics the program cannot fill. The run does not ask a person. The structure contract is that pack's `tables/knowledge-structure.json`, or the root path from `get_nodes`.

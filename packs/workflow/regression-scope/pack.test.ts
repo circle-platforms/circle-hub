@@ -21,7 +21,7 @@ describe('the pack files', () => {
   it('pack.json lists exactly the pack files with their digests (run pack-files.ts --write after a change)', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['regression-scope', '1.8.15', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['regression-scope', '1.8.16', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('functions/scope.ts') && files.includes('samples/negative/not-in-scope.json') && files.includes('examples/scope.json'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'functions/test-support.ts' || f === 'README.md' || f === 'pack-files.ts'));
@@ -57,14 +57,16 @@ describe('the pack files', () => {
       ],
     );
     assert.deepEqual(SlotsFile.parse(json('slots.schema.json')), { schema: 'slots@1', item: {}, run: {} });
-    // start_run returns the full Chinese SKILL.md procedure; alongside frontmatter, 1.8.11 must keep full positive/negative knowledge URI examples (case-sensitive ORBIT and delimiter mistakes).
-    assert.ok(/\p{Script=Han}/u.test(text('SKILL.md')) && text('SKILL.md').length < 4000);
-    assert.ok(text('SKILL.md').includes('Hub 按两个构建的影响视图直接算出回归范围：后一构建里，放在新增或修改路径上的用例。不需要你提交结果。范围不是缺陷，没有不通过。'));
-    assert.match(text('SKILL.md'), /不要写成 orbit，也不要换成别的分隔符/);
+    // Decision 217: the Chinese wording pin is removed. start_run still returns this procedure. It stays one procedure, keeps the ORBIT examples, and still states what the scope is.
+    assert.ok(text('SKILL.md').length < 4000);
+    assert.match(text('SKILL.md'), /the cases in the later build that sit on an added or changed path/);
+    assert.match(text('SKILL.md'), /Do not submit a result/);
+    assert.match(text('SKILL.md'), /The scope is not a defect, and there is no fail/);
+    assert.match(text('SKILL.md'), /Do not write orbit, and do not change the delimiter/);
     for (const example of [
-      '（1）分隔符用了 @。错 `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`。对 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。',
-      '（2）缺构建。错 `knowledge:facets:ORBIT?kind=case&by=commands`。对 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。',
-      '（3）参数不全。错 `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?key=commands`。对 `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`。',
+      '(1) `@` used as the delimiter. Wrong: `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`. Right: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`.',
+      '(2) The build is missing. Wrong: `knowledge:facets:ORBIT?kind=case&by=commands`. Right: `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`.',
+      '(3) A required parameter is missing. Wrong: `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?key=commands`. Right: `knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`.',
     ]) {
       assert.ok(text('SKILL.md').includes(example), example);
     }
@@ -142,20 +144,20 @@ describe('the staged pack', { skip: (await osIsolationAvailable()) ? false : 'no
 
 import { test } from 'node:test';
 test('unplaced followup is bounded and never demands enumeration to the facet total', () => {
-  assert.match(text('SKILL.md'), /最多展示一页/); assert.match(text('SKILL.md'), /下一页引用或游标/); assert.ok(!text('SKILL.md').includes('列出的去重数量必须与披露计数一致'));
+  assert.match(text('SKILL.md'), /at most one page/); assert.match(text('SKILL.md'), /next-page reference or cursor/); assert.ok(!text('SKILL.md').includes('列出的去重数量必须与披露计数一致'));
 });
 
 test('only the facets slot opts in to unknown entries, and the skill says them as unknown', () => {
   const workflow = WorkflowFile.parse(json('workflow.json'));
   assert.deepEqual(workflow.inputs.map((input) => [input.slot, input.unknown_entries]), [['impact', undefined], ['behaviour', undefined], ['facets', 'disclose']]);
   const skill = text('SKILL.md');
-  assert.match(skill, /unknown_only=true）时照常启动/);
-  assert.match(skill, /其他截断拒绝启动/);
-  assert.match(skill, /M 取 unknown_entries/);
+  assert.match(skill, /unknown_only=true\) still starts/);
+  assert.match(skill, /Any other truncation refuses the start/);
+  assert.match(skill, /M is `unknown_entries`/);
   assert.match(skill, /不是 0 个，也不算未归位/);
 });
 
 test('skill distinguishes exact unplaced counts from skipped-source lower bounds',()=>{
- const skill=text('SKILL.md').split('6. 客户端必须')[1]!;
- assert.match(skill,/truncated=false 且 skipped=0/);assert.match(skill,/skipped>0/);assert.match(skill,/至少 N 个用例没有解析出命令/);assert.match(skill,/另有 K 份来源未读，其中的用例不知道/);assert.match(skill,/N=0 也不能/);assert.match(skill,/重新生产根/);assert.match(skill,/自动重读/);
+ const skill=text('SKILL.md').split('6. The client must')[1]!;
+ assert.match(skill,/truncated=false` and `skipped=0/);assert.match(skill,/skipped>0/);assert.match(skill,/至少 N 个用例没有解析出命令/);assert.match(skill,/另有 K 份来源未读，其中的用例不知道/);assert.match(skill,/N=0 still must not/);assert.match(skill,/reproduce the root/);assert.match(skill,/reread automatically/);
 });

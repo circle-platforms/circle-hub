@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "story-traceability",
-  "version": "1.0.21",
+  "version": "1.0.22",
   "kind": "workflow",
   "title": "需求追溯矩阵",
   "description": "用户给出的需求编号或管理员配置的构建记录需求范围到已索引用例的矩阵；只核验事实，保留原样状态和阶段，按请求编号报告已列出的确定命中与条目下限，仅拒绝无法判断的编号，不绑定产品线",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "26af499370716a8b8869f792359f273aa3e3f20ff51c8104353fcad85f139560",
-      "size": 5025
+      "sha256": "ee921b92f53cb3451458944f45e85ebf19cb3c2880a70fb62df10e14b12e0f82",
+      "size": 6404
     },
     {
       "path": "checks.json",

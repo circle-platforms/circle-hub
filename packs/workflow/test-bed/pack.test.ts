@@ -24,7 +24,7 @@ describe('the pack files', () => {
   it('pack.json lists exactly the pack files with their digests (run pack-files.ts --write after a change)', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['test-bed', '1.4.6', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['test-bed', '1.4.7', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('functions/project.ts') && files.includes('functions/check-bed.ts') && files.includes('samples/negative/acquire-mismatch.json') && files.includes('samples/negative/help-mismatch.json') && files.includes('samples/positive/help-support.json') && files.includes('samples/negative/read-mismatch.json') && files.includes('samples/positive/read-support.json') && files.includes('examples/start-run-read.json') && files.includes('examples/bed-topology.json'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'functions/test-support.ts' || f === 'README.md' || f === 'pack-files.ts'));
@@ -52,7 +52,7 @@ describe('the pack files', () => {
     const checks = ChecksFile.parse(json('checks.json')).checks;
     assert.deepEqual(checks, [{ id: 'bed', title: '自动化测试环境结论复核', function: { module: 'functions/check-bed.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'subject', tier: 'advisory' }]);
     assert.deepEqual(SlotsFile.parse(json('slots.schema.json')), { schema: 'slots@1', item: {}, run: {} });
-    assert.ok(/\p{Script=Han}/u.test(text('SKILL.md')) && text('SKILL.md').includes('Hub 记录里空闲（未排除本地操作）'), 'the qualifier is in the procedure');
+    assert.ok(text('SKILL.md').includes('Hub 记录里空闲（未排除本地操作）'), 'the qualifier is in the procedure');
   });
 
   it('has positive and negative samples of the bed check, all in the publish-check shapes and passing the check', async () => {
@@ -111,14 +111,15 @@ describe('the release guidance in SKILL.md', () => {
 
   it('leaves the time of release to the user or the workflow that holds the booking, and names the reason the lease command needs', () => {
     const skill = text('SKILL.md');
-    assert.match(skill, /^---\nname: test-bed\ndescription: [^\n]*时使用[^\n]*\n---\n/);
-    assert.match(skill, /什么时候释放由使用者决定，或按使用这份预订的工作流的规定/);
+    // Decision 217: the description is for the model and is English. When to release is still the member's decision.
+    assert.match(skill, /^---\nname: test-bed\ndescription: Search, book, release[^\n]*\n---\n/);
+    assert.match(skill, /When to release is the member's decision, or the rule of the workflow that holds this booking/);
     assert.doesNotMatch(skill, /终态以后释放|下一个用例再占/);
     assert.match(skill, /`lease unregister <前缀> --reason <理由>`/);
   });
 
   it('ships an example only for an action the skill teaches', () => {
-    const taught = new Set([...text('SKILL.md').matchAll(/^- `([a-z_]+)`：/gm)].map((match) => match[1]));
+    const taught = new Set([...text('SKILL.md').matchAll(/^- `([a-z_]+)`:/gm)].map((match) => match[1]));
     for (const name of readdirSync(join(PACK_DIR, 'examples')).filter((file) => file.startsWith('start-run-'))) {
       const action = (json(`examples/${name}`) as { arguments: { parameters: { action: string } } }).arguments.parameters.action;
       assert.ok(taught.has(action), `${name}: ${action}`);
