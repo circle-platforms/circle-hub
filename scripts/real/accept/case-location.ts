@@ -120,7 +120,7 @@ export function ownClaimTexts(lines: readonly string[], document: string, requir
 
 /** Parses the displayed candidates of a single candidate statement, preserving their order. */
 export function parseReportedCandidates(text: string): ParsedCandidate[] {
-  // 判定只认结构化字段。候选名单在 statement.text 里，正则仍按原文逐项核对，不从散文“支持”二字推断。
+  // A verdict reads only structured fields. The candidate list is in statement.text. The pattern still checks each item against the original text and does not infer a verdict from the word 支持 in prose.
   const prose = statedText(text);
   const match = /版本线\s+\S+\s+的构建候选\s+\d+\s+个/.exec(prose);
   if (!match) return [];

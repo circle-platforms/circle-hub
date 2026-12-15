@@ -63,7 +63,7 @@ function diffView(paths: number, pathCases: number) {
 
 describe('命令差总结（跨条目结论）', () => {
   it('30 条变更路径、2,000 个前一构建用例：列全 30 条，单条在 6,000 个字符以内', () => {
-    // 30 条路径：修改、删除各 10 条（各 67 个前一构建用例，共 2,010 个），新增 10 条。
+    // 30 paths: 10 modified and 10 deleted (67 cases each from the previous build, 2,010 in all) and 10 added.
     const { summary } = summarize(diffView(30, 67));
     assert.ok(summary.statement.startsWith('命令差共 30 条（路径、变更种类、前一构建用例数）：'), summary.statement.slice(0, 120));
     const lines = summary.statement.split('\n').slice(1);
@@ -99,7 +99,7 @@ describe('命令差总结（跨条目结论）', () => {
   });
 
   it('31 条真实形状的路径：每条陈述不超过 1,400 个字符，所有路径按序都在', () => {
-    // 照真实形状：31 条变更路径，路径长 30 到 50 个字符（新增 14、删除 11、修改 6）。
+    // The recorded shape: 31 changed paths, each 30 to 50 characters (14 added, 11 deleted, 6 modified).
     const shapes = [...Array(14).fill('added' as const), ...Array(11).fill('removed' as const), ...Array(6).fill('modified' as const)];
     const changes = shapes.map((change, i) => {
       const tag = `c${String(i).padStart(2, '0')}`;

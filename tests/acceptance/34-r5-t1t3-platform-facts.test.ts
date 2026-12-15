@@ -1,10 +1,10 @@
 // Acceptance test 34: T2 Platform Facts (平台事实)
 // Covers:
-// - T2-1 用例定位 (case-location): 正常定位提取产品、版本线、发布火车、模块、构建候选，反例声明冲突
-// - T2-2 按编号读原件 (source-read): 读各类系统路由原件、检验原件引用、反例编号不存在/路由未声明/空输入
-// - T2-3 缺陷转用例 (defect-to-case): 启动运行对账缺陷修复与索引
-// - T2-4 追溯矩阵 (traceability) & T2-5 需求追溯矩阵 (story-traceability): 缺陷用例对账与需求命中
-// - T2-6 质量看板 (quality-board): 指标分组统计与阈值越界提示档
+// - T2-1 case location (case-location): a normal location yields product, version line, release train, module and build candidates; the counterexample is a declared conflict
+// - T2-2 read an original by id (source-read): read originals on each system route, check the reference, and refuse a missing id, an undeclared route and an empty input
+// - T2-3 defect to case (defect-to-case): a run reconciles a defect fix with the index
+// - T2-4 traceability and T2-5 story traceability: reconcile defect cases, and a requirement hit
+// - T2-6 quality board (quality-board): grouped metrics, and a notice when a threshold is crossed
 //
 // Synthetic fixtures only: product FAMX/FAMY (two-name) and lumen-api (one-name).
 import assert from 'node:assert/strict';

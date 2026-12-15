@@ -189,7 +189,7 @@ describe('regression scope on a hand-built pair of trees', () => {
   it('does not claim the list is complete when the view is truncated', () => {
     const run = projected(buildImpact([{ path: '/commands/show', change: 'modified', to: [{ document: 'doc-1', node: 'n1', title: '查看', priority: 1 }] }], { truncated: true, changedPaths: 80 }));
     assert.ok(run.uncovered.some((outcome) => outcome.verdict === 'inconc' && outcome.reason === 'integrity_unproven' && outcome.statement.includes('80')));
-    // 命令差总结只陈述列出的部分，不算完整性的主张；其余结论没有一条说得上完整。
+    // The command-diff summary states only the part it lists. It is not a claim of completeness. None of the other conclusions is complete.
     assert.ok(
       run.uncovered
         .filter((outcome) => !outcome.statement.startsWith('命令差共') && !outcome.statement.includes('个用例没有解析出命令'))

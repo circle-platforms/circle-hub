@@ -1,13 +1,13 @@
 // Acceptance test 38: R5 T1-T3 Synthetics Acceptance
 // Covers:
-// - T1-1 知识问答: 只给根的核对 (A6 standalone root mode) 与反例 (改字解析失败、跨版本线根拒绝、参数校验)
-// - T1-2 测试脑图评审全链合成版:
+// - T1-1 knowledge questions: a check given only the root (A6 standalone root mode), and counterexamples (a changed word fails to parse, a root across version lines is refused, parameter checks)
+// - T1-2 the whole synthetic chain of a test-mind-map review:
 //   - 定位 (case-location) -> 初评 (case-review) -> 同族复核 (case-review-verify 独立性未知) -> 终稿不放行 (block_unsettled)
-//   - 换家族后独立复核 -> 独立性满足 -> 终稿放行并受理 (case-review-report)
-//   - 反例: 命令树内命令说成不存在反驳、PASS 携推翻发现拒绝、终稿多重结论拒绝
-// - T2-2 按编号读原件 (source-read) 全部反例: 编号不存在、路由未声明、来源不可达、空输入、格式非法
-// - T2-3 / T2-4 / T2-5 / T2-6 平台事实反例与边界
-// - T3-1 / T3-2 构建差异: 影响视图残缺目录在启动期被拒 (catalog=commands@1 缺失或不符)
+//   - an independent review after a family change, then independence holds, then the final text is released and accepted (case-review-report)
+//   - counterexamples: a command that is in the tree reported as absent is a refutation; PASS carrying a finding that overturns it is refused; a final text with more than one conclusion is refused
+// - T2-2 read an original by id (source-read), every counterexample: the id is absent, the route is undeclared, the source cannot be reached, the input is empty, the shape is illegal
+// - T2-3 / T2-4 / T2-5 / T2-6 platform facts, counterexamples and edges
+// - T3-1 / T3-2 build differences: an impact view with a broken catalogue is refused at start (catalog=commands@1 missing or wrong)
 //
 // Synthetic fixtures only: product FAMX/FAMY (two-name) and lumen-api (one-name).
 import assert from 'node:assert/strict';

@@ -582,7 +582,7 @@ test('administrator knowledge view and original export operate against the synth
   const product=await twoNameProduct(),site=await productSite();
   const match=/_(\d+)_(\d+)_(\d+)_/.exec(site.RELEASED)!;
   const agile=JSON.parse(JSON.stringify(agileOptions()).replaceAll('ORBIT',product.names[0]).replaceAll('COMET',product.names[1]).replaceAll('7.1',match.slice(1).join('.')));
-  // 喂入改造拿掉了构建根上的 cases 生产器。case_index 仍打开，用来确认文档读到了、只是不再写成 kind=case 条目。
+  // The feed change removed the cases producer on the build root. case_index stays open, to confirm the document was read, and it is no longer written as kind=case items.
   const bed=await openBed({postgres,repositoryPacks:await bedPacks(),syncOneName:false,syncTwoName:{options:{case_index:true}},agile});t.after(()=>bed.close());
   const dir=mkdtempSync(join(tmpdir(),'export-bed-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const kit=bed.hub.records,db=kit.database;

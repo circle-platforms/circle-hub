@@ -1,8 +1,8 @@
 // Synthetic tests for scripts/real/accept/scope-cases.ts (acceptance gap 6b, scope-cases):
-//   - 两个根、三类路径的小例子：同一用例挂在两条变更路径下只算一个；挂在没变的路径下的不进期望；删除路径上的只进巡检
-//   - 分页拼接
-//   - 输入不全的判定（游标未取全、条目缺少 data）
-//   - 比较的正反例与 50 条上限截断
+//   - A small example of two roots and three path kinds: one case on two changed paths counts once; a case on an unchanged path is not expected; a case on a deleted path goes only to the sweep
+//   - Pages joined together
+//   - A verdict when the input is incomplete (the cursor was not read to the end, or an item has no data)
+//   - A match, a mismatch, and the cut at 50
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
