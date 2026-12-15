@@ -35,9 +35,33 @@ test('recompose projection exposes fields.title from the case intent atom when p
   const withIntent = projected.items![0].fields;
   assert.equal(withIntent.atoms.find((a: { kind: string }) => a.kind === 'intent')?.text, '合成用例意图：验证健康检查间隔');
   assert.equal(withIntent.title, '合成用例意图：验证健康检查间隔');
+  assert.deepEqual(withIntent.path, [model.nodes[0].text, model.nodes[1].text]);
   const withoutIntent = projected.items![1].fields;
   assert.equal(withoutIntent.atoms.find((a: { kind: string }) => a.kind === 'intent'), undefined);
   assert.equal(withoutIntent.title, undefined);
+  assert.deepEqual(withoutIntent.path, [model.nodes[0].text, model.nodes[2].text]);
+  const declaration = { segment: 'area-a', identity: 'reader' };
+  Object.assign(model.nodes[0].data, { execution_context: declaration });
+  const inherited = projectRecompose({ inputs: [{ slot: 'subject', parser: 'kityminder@1', model, sha256 }], parameters: { case_depths: [1] } });
+  assert.deepEqual(inherited.items?.map(item => item.fields.execution_context), [declaration, declaration]);
+});
+
+test('the model can cite a whole path component for an undeclared execution context, but cannot replace an author declaration', () => {
+  const f = fixture();
+  const quote = '合成分区 area-a，身份 role-a';
+  const claim = { segment: 'area-a', identity: 'role-a', depth: 1, quote };
+  Object.assign(f.subject.fields, { path: ['合成', quote, '嵌套标题'] });
+  Object.assign(f.record, { execution_context: claim });
+  assert.deepEqual(outcomes(f).map(o => o.verdict), ['pass']);
+  for (const changed of [{ depth: 0 }, { depth: 3 }, { quote: quote + ' ' }, { segment: 'area-b' }, { identity: 'role-b' }]) {
+    Object.assign(f.record, { execution_context: { ...claim, ...changed } });
+    assert.ok(outcomes(f).some(o => o.code === 'recompose.quote_not_verbatim'));
+  }
+  Object.assign(f.record, { execution_context: claim });
+  for (const execution_context of [null, { segment: 'other', identity: 'other' }]) {
+    Object.assign(f.subject.fields, { execution_context });
+    assert.ok(outcomes(f).some(o => o.code === 'recompose.quote_not_verbatim'));
+  }
 });
 
 for (const name of ['underdetermined', 'missing-prerequisite'] as const)
@@ -320,4 +344,28 @@ test('adapted catalog and syntax errors emit repairable recompose.command_syntax
   );
   syncReview(valid);
   assert.deepEqual(outcomes(valid).map(o => o.verdict), ['pass'], JSON.stringify(outcomes(valid)));
+});
+
+test('an identity may be cited separately from its scope, and an absent identity stays unresolved', () => {
+  const f = fixture(), path = ['root', 'unit', 'reader'];
+  Object.assign(f.subject.fields, { path });
+  const claim = { segment: 'unit', depth: 1, quote: 'unit' };
+  Object.assign(f.record, { execution_context: claim });
+  assert.ok(outcomes(f).some(x => x.verdict === 'inconc'));
+  Object.assign(claim, { identity: 'reader', identity_depth: 2, identity_quote: 'reader' });
+  assert.deepEqual(outcomes(f).map(x => x.verdict), ['pass']);
+  Object.assign(claim, { identity_depth: 1 });
+  assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
+});
+
+test('a second execution part must cite its own original action and path', () => {
+  const f = fixture(), path = ['root', 'area-a reader', 'area-b operator'];
+  const atom_id = f.subject.fields.atoms.find(a => a.kind === 'action')!.id;
+  Object.assign(f.subject.fields, { path });
+  const parts = [{ atom_id, segment: 'area-a', identity: 'reader', depth: 1, quote: path[1] },
+    { atom_id, segment: 'area-b', identity: 'operator', depth: 2, quote: path[2] }];
+  Object.assign(f.record, { execution_parts: parts });
+  assert.deepEqual(outcomes(f).map(x => x.verdict), ['pass']);
+  parts[1].atom_id = 'another-action';
+  assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
 });

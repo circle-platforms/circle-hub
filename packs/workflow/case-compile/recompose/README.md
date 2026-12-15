@@ -11,3 +11,7 @@ case-compile 用例重组子包，副本由 `../testing/gen-recompose.ts` 生成
 ```sh
 node --test "packs/workflow/case-compile/recompose/**/*.test.ts"
 ```
+
+## 执行范围
+
+投影的 `path_nodes` 从根到用例逐层保存节点选择器和原文。重组工具将它原样写入 `path`。明确声明的 `execution_context` 沿原路径继承，同一路径上的声明不一致时身份待核实。没有声明时，模型可用 `depth` 和 `quote` 引用原文中的范围，身份来自另一层时另写 `identity_depth`、`identity_quote`。身份没有依据时不产生可执行授权。多个执行部分用 `execution_parts` 分别引用原动作和各自的路径原文。核对引文只能证明来源，具体账号和权限仍要由执行器确认。
