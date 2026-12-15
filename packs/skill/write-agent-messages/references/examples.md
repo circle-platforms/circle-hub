@@ -87,3 +87,17 @@ A skill description is one clear English sentence that names the task and the ob
 `list_task_packs` refuses `kind` with the schema sentence, and the allowed values are the whole `pack_kind` axis: 参数无效：/kind 收到的是 "plugin"；允许的取值只有 product、workflow、system、skill.
 
 Decision 220 is the limit on adding a warning or a next step: without a record that real use reaches the state, and without an action that cannot be taken back, a lost result, or a reader with no way on, do not add one. A protocol marker and a search hit stay in their own fields.
+
+## A duty the model acts on, and the words a member hears
+
+The English entry states the duty. A sentence the member must be told stays the established Chinese, inside that English entry, and is not translated beside it.
+
+A command that was removed is not a command whose definition changed. The removed one cannot run: rewrite the automated case to a replacement from the new version's command tree, or retire it and tell the member. The changed one remains: rewrite it against the field differences, and do not stop after reading them. Those automated cases of the previous version are changed only after case-compile recompiles them on the new version. The difference list the member hears still says 「另有 M 处」.
+
+A jump host with no external network is not a formal device run. Circle may use its own ssh, and scp the program from the member's computer onto the jump host, then install it. 上机验证 still runs only through the Hub. Do not open a terminal straight to the device under test for that run.
+
+| Before | After |
+|---|---|
+| A glance is not enough. | Rewrite it against those differences. Do not stop after reading them. |
+| A jump host may use its own ssh. With no external network, Circle uses ssh and scp from the member's machine, then checks the installed version. | When that jump host has no external network and the program cannot be installed there, Circle connects with ssh and copies the program from the member's computer onto the jump host with scp, then installs it and checks the version. |
+| 正式编译与上机验证仅经 Hub 触发，禁止绕过 Hub 用终端直连被测设备 | A formal compile and 上机验证 run only through the Hub. Do not bypass the Hub by opening a terminal straight to the device under test. |
