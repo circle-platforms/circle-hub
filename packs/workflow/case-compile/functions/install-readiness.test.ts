@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installBinding, verifiedInstallJob, verifyInstalledBuild } from './install-readiness.ts';
+import { installBinding, installationResults, verifiedInstallJob, verifyInstalledBuild } from './install-readiness.ts';
 
 const run = 'run_' + 'a'.repeat(26), booking = 'run_' + 'b'.repeat(26);
 const build = 'REL_1_4_2', inventory = 'c'.repeat(64), request = 'a'.repeat(64);
@@ -40,6 +40,19 @@ test('the install handoff accepts exactly one effective job for the request and 
     jobs({ ...row, items: [cases[0]] }), jobs({ ...row, rows: [row.rows[0], { ...row.rows[1], verdict: 'inconc' }] }),
     jobs({ ...row, rows: [row.rows[0], { ...row.rows[1], reported_verdict: 'fail' }] })]) {
     assert.throws(() => verifiedInstallJob(binding, bad));
+  }
+});
+
+test('partial installation identifies the affected target by its case even with reversed result order', () => {
+  const first = { item: cases[0]!, verdict: 'fail', reported_verdict: 'fail' };
+  const second = row.rows[1]!;
+  assert.deepEqual(installationResults(binding, [second, first]), [
+    { device: targets[0], passed: false }, { device: targets[1], passed: true },
+  ]);
+  assert.throws(() => verifiedInstallJob(binding, jobs({ ...row, rows: [second, first] })));
+  for (const incomplete of [[first], [second, second], [{ ...second, reported_verdict: 'fail' }],
+    [{ ...second, missing_facts: ['reading'] }], [{ ...second, missing_fact: 'reading' }], [{ ...second, verdict: 'inconc' }]]) {
+    assert.equal(installationResults(binding, incomplete)[1]!.passed, null);
   }
 });
 

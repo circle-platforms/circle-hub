@@ -507,6 +507,15 @@ export class AutomationPlatformStore {
     const outBeds = beds.map(({ _missingDevices: _md, _missingServices: _ms, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
     if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
+    if (need.target_build !== undefined) {
+      summaryText += `\n目标构建 ${JSON.stringify(need.target_build)}。以下按登记构建核对，未现场读取。`;
+      for (const bed of outBeds) {
+        const readings = bed.build_checks?.map(row => row.matched === null
+          ? `${row.device} 未登记构建`
+          : `${row.device} 登记为 ${JSON.stringify(row.installed_build)}，${row.matched ? '匹配' : '不匹配'}`);
+        summaryText += `\n${bed.bed_id} ${bed.eligible ? '符合本次需求' : '不符合本次需求'}。${readings?.join('。') || '没有被测设备'}。`;
+      }
+    }
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
     if (availableFree.length === 0 && heldByOthers.length > 0) {
       const details = heldByOthers.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${localMinute(o.since)} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');

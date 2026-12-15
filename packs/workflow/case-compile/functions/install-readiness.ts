@@ -1,5 +1,5 @@
 // The installation run and its job are separate observations. Only the Hub can supply them and the subsequent device reads.
-import { parseRunJobs } from './delivery.ts';
+import { parseRunJobs, type JobRow } from './delivery.ts';
 import { isRecord, failCall } from './text.ts';
 
 export const sameBuild = (a: string, b: string) => a.toLowerCase().replaceAll('_', '.') === b.toLowerCase().replaceAll('_', '.');
@@ -51,12 +51,29 @@ export function verifiedInstallJob(binding: InstallBinding, answer: unknown): st
   if (effective.length !== 1 || job.outcome !== 'effective' || job.sha256 !== binding.digest ||
       !/^src:[0-9a-f]{64}$/.test(job.result ?? '') || !uniqueNames(job.items) || job.items.length !== binding.cases.length ||
       !job.rows || job.rows.length !== binding.cases.length || !binding.cases.every(id =>
-        // A shared target's verdict is always qualified. It permits the fresh read below, never replaces it.
-        job.items.includes(id) && job.rows!.some(row => row.item === id && row.verdict === 'pass' && !row.missing_facts?.length &&
-          (row.reported_verdict == null || row.reported_verdict === 'pass')))) {
+        job.items.includes(id) && job.rows!.some(row => row.item === id))) {
     failCall('temporarily_unavailable', '没有取得同一安装请求下全部目标设备通过的执行结果', next);
   }
+  // Bind verdicts by item identity. A shared target's pass permits a fresh read, never replaces it.
+  const states = installationResults(binding, job.rows);
+  if (states.some(state => state.passed !== true)) {
+    const details = states.map(state => state.device + (state.passed === true ? ' 的安装用例通过' :
+      state.passed === false ? ' 的安装用例失败' : ' 的安装用例没有可确认的通过结果'));
+    failCall('temporarily_unavailable', details.join('，'), next);
+  }
   return job.job;
+}
+
+export function installationResults(binding: InstallBinding, rows: readonly JobRow[]): Array<{ device: string; passed: boolean | null }> {
+  return binding.targets.map((device, index) => {
+    const matches = rows.filter(row => row.item === binding.cases[index]);
+    const row = matches.length === 1 ? matches[0] : undefined;
+    if (!row || row.not_executed || row.missing_fact || row.missing_facts?.length ||
+        (row.reported_verdict != null && row.reported_verdict !== row.verdict)) {
+      return { device, passed: null };
+    }
+    return { device, passed: row.verdict === 'pass' ? true : row.verdict === 'fail' ? false : null };
+  });
 }
 
 /** No fallback to a registration or to a reading taken before the install. */

@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 Test candidates. Automation platform 1.1.3 includes each target's registered build in the match text and separates suitability from availability. `case-compile` 3.33.1 associates installation results by case ID and blocks compilation when evidence is incomplete. Update the test Hub before the local workflow. Gateway 0.5.8 optionally accepts `upgrade.recovery` to check per-device builds, scripts and request digests after a partial installation. Ordinary readiness still requires a uniform build. No Hub tools were added.
+
 - 2026-12-15 Automation platform 1.1.2. With `target_build`, `bed/match` returns per-bed `build_checks` with each dispatch target's registered build and a match result (`null` when unknown). Selection and booking require every dispatch target to match. Auxiliary devices do not participate. This takes effect when the hosting Hub is updated.
 
 - 2026-12-15 Local gateway candidate 0.5.7 adds optional `read_timeouts` to installation `cases[]`. Framework markers from the task record timeouts in seconds for reboot confirmation, version reads and other reads. An absent field gives no assurance that the operation completed in time. The runner verdict and the Hub build check remain independent. Undeployed.
