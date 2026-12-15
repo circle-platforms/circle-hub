@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine, answerPart } from '../functions/answer.ts';
+import { answerStatuses } from '../functions/answer-statuses.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
@@ -162,19 +163,12 @@ export function recordStatus(envelope: Record<string, unknown> | null, item: str
     const errors = Array.isArray(envelope.errors) ? envelope.errors.filter(isRecord) : [];
     return { satisfied: false, seen: `整份提交没有被受理：${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? `（${String(e.path)}）` : ''}${e.fix ? `；下一步：${String(e.fix)}` : ''}`).join('；') || '没有说明'}` };
   }
-  const result = isRecord(envelope.result) ? envelope.result : {};
-  const partitions = isRecord(result.partitions) ? result.partitions : {};
-  for (const [partition, rows] of Object.entries(partitions)) {
-    for (const row of Array.isArray(rows) ? rows.filter(isRecord) : []) {
-      if (row.item !== item) continue;
-      const requirement = (Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []).find((r) => r.requirement === 'record');
-      if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求项已满足' };
-      const claims = Array.isArray(requirement?.claims) ? requirement.claims.filter(isRecord) : [];
-      const said = claims.flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'pass' ? [c.statement.text] : []).slice(0, 8);
-      return { satisfied: false, seen: `这一条在分区 ${partition}，record 要求项为 ${String(requirement?.status ?? '没有结论')}${said.length ? `：${said.join('；')}` : ''}` };
-    }
-  }
-  return { satisfied: false, seen: '这一条不在 Hub 这次的结果里' };
+  const row = answerStatuses(envelope).find((one) => one.item === item);
+  if (row === undefined) return { satisfied: false, seen: '这一条不在 Hub 这次的结果里' };
+  const requirement = row.requirements.find((r) => r.requirement === 'record');
+  if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求项已满足' };
+  const said = (requirement?.statements ?? []).slice(0, 8);
+  return { satisfied: false, seen: `这一条在分区 ${row.disposition}，record 要求项为 ${requirement?.status ?? '没有结论'}${said.length ? `：${said.join('；')}` : ''}` };
 }
 
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8'));

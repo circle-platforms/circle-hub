@@ -11,6 +11,7 @@ import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine } from '../functions/answer.ts';
+import { answerStatuses } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { submitPlansDir } from './submit-plans.ts';
@@ -42,20 +43,14 @@ const writeJson = (path: string, value: unknown) => writeFile(path, JSON.stringi
 const runOf = (answer: ToolAnswer) => isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? answer.envelope.run.run : null;
 
 export function unsatisfied(envelope: Record<string, unknown>, except: string[] = []): { items: number; rows: Array<{ item: string; requirement: string; words: string }> } {
-  const partitions = isRecord(envelope.result) && isRecord(envelope.result.partitions) ? envelope.result.partitions : {};
-  const rows: Array<{ item: string; requirement: string; words: string }> = [];
-  let items = 0;
-  for (const list of Object.values(partitions)) {
-    for (const row of Array.isArray(list) ? list.filter(isRecord) : []) {
-      items++;
-      for (const req of Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []) {
-        if (req.status === 'satisfied' || except.includes(String(req.requirement))) continue;
-        const said = (Array.isArray(req.claims) ? req.claims.filter(isRecord) : []).flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'pass' ? [c.statement.text] : []);
-        rows.push({ item: String(row.item), requirement: String(req.requirement), words: [...new Set(said)].slice(0, 3).join('；').slice(0, 900) || `状态 ${String(req.status ?? '没有结论')}` });
-      }
+  const statuses = answerStatuses(envelope), rows: Array<{ item: string; requirement: string; words: string }> = [];
+  for (const row of statuses) {
+    for (const req of row.requirements) {
+      if (req.status === 'satisfied' || except.includes(req.requirement)) continue;
+      rows.push({ item: row.item, requirement: req.requirement, words: [...new Set(req.statements)].slice(0, 3).join('；').slice(0, 900) || `状态 ${req.status ?? '没有结论'}` });
     }
   }
-  return { items, rows };
+  return { items: statuses.length, rows };
 }
 
 function envelopeRefusal(text: string, what: string): Record<string, unknown> {

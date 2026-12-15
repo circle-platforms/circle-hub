@@ -38,6 +38,12 @@ export function newTraceId(): string {
   }
 }
 
+/** Whether a Prefer header asks for a minimal return (`return=minimal`, RFC 7240); other preferences and their parameters are passed over. */
+export function prefersMinimalReturn(header: string | string[] | undefined): boolean {
+  const value = Array.isArray(header) ? header.join(',') : header ?? '';
+  return value.split(',').some((preference) => /^return\s*=\s*"?minimal"?$/i.test((preference.split(';')[0] ?? '').trim()));
+}
+
 /** The client session id of a Circle-Session-Id header: null when absent or empty, `sha256:<hex>` when not short printable ASCII. */
 export function sessionIdOf(header: string | string[] | undefined): string | null {
   const value = Array.isArray(header) ? header.join(', ') : header;

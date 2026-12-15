@@ -12,7 +12,9 @@ import { ITEM, casesBytes, consumePack, consumeSubmission, stagePack, stageSubmi
 import { writePack } from '../../hub/runs/engine/testing/packs.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
-import { connect, type McpClient } from './support/mcp.ts';
+import { checkAnswer, connect, type McpClient } from './support/mcp.ts';
+import { itemStatusesOf } from '../../contracts/src/tools.ts';
+import type { ToolCallResult } from '../../hub/server/testing-real.ts';
 
 const skip = await sandboxSkip();
 let postgres: TemporaryPostgres;
@@ -90,6 +92,20 @@ test('a consumer run binds a stage run after the start and follows its accepted 
   const still = await client.call('submit_result', submission);
   assert.equal(still.out.acceptance, 'accepted', still.text);
   assert.deepEqual(still.out.result!.locks.late?.inputs, [{ slot: 'stage', run: stageRun, reference: 'rec:' + secondRecord }]);
+
+  // A caller that prefers a minimal return (RFC 7240; the tools of a pack) gets the status of each item in the place of the
+  // whole result, and the record that holds the result.
+  const preferred = await fetch(`${hub.url}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${writer.token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'circle-session-id': 'sess-late-62', prefer: 'return=minimal' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'submit_result', arguments: submission } }),
+  });
+  assert.equal(preferred.status, 200, await preferred.clone().text());
+  const minimal = checkAnswer('submit_result', ((await preferred.json()) as { result: ToolCallResult }).result);
+  assert.equal(minimal.out.acceptance, 'accepted', minimal.text);
+  assert.equal(minimal.out.result, undefined, 'the whole result is not in the answer');
+  assert.deepEqual(minimal.out.item_statuses, itemStatusesOf(still.out.result!));
+  assert.deepEqual([minimal.out.record, minimal.out.counts], [still.out.record, still.out.counts]);
 
   const answer = await fetch(`${hub.url}/run-export/${run.run}/late`, { headers: { authorization: `Bearer ${writer.token}` } });
   assert.equal(answer.status, 200, await answer.clone().text());

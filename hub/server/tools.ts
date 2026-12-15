@@ -20,8 +20,10 @@ import {
   StartRunInput,
   TOOLS,
   UploadFileInput,
+  itemStatusesOf,
   type ToolDefinition,
 } from '../../contracts/src/tools.ts';
+import type { ValidationResult } from '../../contracts/src/validation.ts';
 import type { CallContext, WorkflowStore } from '../ports.ts';
 import { findSubschema, localToolsOf, recordCopyParse, renderExpected } from '../runs/api.ts';
 import { IntegrityError, RecordsError, recordExistence, isSha256, decodeCursor, withReadScope, withRequestPermissions, type Principal } from '../records/api.ts';
@@ -56,6 +58,8 @@ export interface ServerCallContext extends CallContext {
   client?: () => Promise<ClientDeclaration | null>;
   /** The access token this call came with: its registered client, and whether it is itself a token handed to the model. */
   token?: { id: string; client: string | null; model: boolean };
+  /** The request preferred a minimal return (the HTTP header `Prefer: return=minimal`, RFC 7240): submit_result answers the item statuses in the place of the whole result. */
+  returnMinimal?: boolean;
 }
 
 /** What one JSON-RPC request contributes to its call-log line (B08). */
@@ -1364,6 +1368,16 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
     // A valid answer (a run or a result may already be stored) is never lost to its text: a minimal one, the reason noted.
     call.context.adminNote(`the text of the ${name} answer could not be laid out: ${describeError(error)}`);
     text = fallbackText(name, value, context);
+  }
+  // A caller that preferred a minimal return gets the statuses of the items in the place of the whole result: the result of a
+  // run of many items is megabytes, went out twice in each answer (here and in the text for model reference) and stays
+  // readable as the record the answer names. The text above was laid out from the whole result.
+  const whole = (value as { result?: ValidationResult }).result;
+  if (name === 'submit_result' && call.context.returnMinimal === true && whole !== undefined) {
+    const { result: _whole, ...rest } = value as typeof value & { result?: ValidationResult };
+    const minimal = definition.output.safeParse({ ...rest, item_statuses: itemStatusesOf(whole) });
+    if (minimal.success) value = minimal.data as typeof value;
+    else call.context.adminNote(`the minimal answer of submit_result does not conform to its output schema; the whole result was sent: ${minimal.error.issues.slice(0, 5).map((issue) => `${pointerOfPath(issue.path) || '/'} ${issue.message}`).join('; ')}`);
   }
   return {
     content: [
