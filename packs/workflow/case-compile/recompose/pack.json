@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.3.10",
+  "version": "1.3.11",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -85,8 +85,8 @@
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/index.ts",
-      "sha256": "9072f0b894b4223557460d6cbdf601ccfaf0d2d94122303ef28c2168ce71cd98",
-      "size": 37492
+      "sha256": "251d59ff37039f5a3fce71a2c873b0bd644cde433cfe86aa3fcaa438877c7c1b",
+      "size": 37242
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/vocabulary.ts",
@@ -100,8 +100,8 @@
     },
     {
       "path": "functions/hub-retry.ts",
-      "sha256": "4bc41364d240738493b1fb0df45f71ae88b84875271f012e6ae99062d294ed74",
-      "size": 5674
+      "sha256": "5a75d63cba1e01992381459d706a2c5abc2265f271f0b7ab8c67aead5dbd4e82",
+      "size": 6312
     },
     {
       "path": "functions/local-checks.ts",
@@ -120,8 +120,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "d6a049608ab37538696ff2db770aa1ab3848dc16c4e9195b7fe5297ae3d49c4f",
-      "size": 5325
+      "sha256": "9a24717143086c4eff3aa5b8c33f90053aabea219afc777d500ae36da271c71a",
+      "size": 5343
     },
     {
       "path": "functions/record-shape.ts",

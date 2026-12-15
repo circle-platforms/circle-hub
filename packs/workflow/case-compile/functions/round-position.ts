@@ -9,6 +9,7 @@ import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudge
 import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
+import { inBatches } from './batch-runs.ts';
 import { isRecord, isScopeFile } from './text.ts';
 import { ANSWERS_DIRECTORY } from './answer.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
@@ -288,11 +289,12 @@ export async function position(input: { state: string; open: string; recomposeDi
   const round = roundDirectory(state.plan_dir);
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
 
-  // The batches of this round: the ones its open record lists that still hold a case in play. A compile of one batch has batch 1 alone, kept in the directories without a batch suffix.
+  // The batches of this round: the ones its open record lists that still hold a case in play, under the numbers the compile cut them with
+  // (a round can hold the third batch alone). A compile of one batch has batch 1 alone, kept in the directories without a batch suffix.
   const roundRecord = typeof state.open === 'string' && state.open !== '' ? await readJson(state.open) : null;
   const listed = isRecord(roundRecord) && Array.isArray(roundRecord.batches) ? roundRecord.batches.filter(isRecord) : [];
   const left = new Set(state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid));
-  const batched = listed.length > 1;
+  const batched = isRecord(roundRecord) && inBatches(roundRecord);
   const batchNumbers = batched ? listed.filter((b) => Number.isInteger(b.batch) && Array.isArray(b.cases) && b.cases.some((id) => !left.has(String(id)))).map((b) => Number(b.batch)) : [1];
   if (!batchNumbers.length) batchNumbers.push(1);
 

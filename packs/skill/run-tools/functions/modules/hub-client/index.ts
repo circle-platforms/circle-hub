@@ -294,8 +294,7 @@ export async function submitResultRetrying(origin: string, bearer: string, submi
   for (let attempts = 1; ; attempts++) {
     let reply: Response, body: string;
     try {
-      // A minimal return (RFC 7240): the Hub answers the status of each item in the place of the whole result, which is megabytes for a run of many items; a Hub that does not know the preference sends the result as before.
-      reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', prefer: 'return=minimal' }, body: payload, signal: AbortSignal.timeout(timeoutMs) });
+      reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: payload, signal: AbortSignal.timeout(timeoutMs) });
       body = await reply.text();
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') throw errorWithCode(`Hub ${fmtSec(timeoutMs)} 秒内没有答复，核验可能还在进行，没有自动重发`, '请先查回原调用读运行记录确认是否已受理再决定是否重交', 'ETIMEDOUT', error);

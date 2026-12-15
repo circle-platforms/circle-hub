@@ -11,7 +11,7 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
-import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, reopen, resume, retry, rework, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -2280,4 +2280,18 @@ test('toWriter passes --item and --index to refresh-late for on-demand single-ca
   assert.equal(refreshCalls.length, 1);
   assert.equal(flagOf(refreshCalls[0]!, '--item'), 'doc:00');
   assert.equal(flagOf(refreshCalls[0]!, '--index'), '00');
+});
+
+// Decision 252: a register another compile left beside a new open record would name that compile's runs, so it goes with its compile.
+test('what a compile of several batches keeps for its later batches is set aside with it: the register of their runs and the records handed in to each', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pipeline-aside-'));
+  process.chdir(dir);
+  writeFileSync('open-compile.json', JSON.stringify({ schema: 'open-compile@1', recompose_run: 'run_01recomposerecompose00', plan_run: 'run_01planplanplanplanplan00' }));
+  writeFileSync('open-compile.batches.json', '{}');
+  writeFileSync('pipeline.json', JSON.stringify({ records_dir: 'records' }));
+  for (const name of ['records', 'records-submit', 'records-submit-b2', 'records-submit-b3', 'records-submit-backup', 'notes-of-mine']) mkdirSync(name);
+  const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
+  assert.equal(aside.into, 'previous-compile-1');
+  assert.deepEqual(readdirSync('.').sort(), ['notes-of-mine', 'previous-compile-1', 'records-submit-backup'], 'what the compile did not write stays');
+  assert.deepEqual(readdirSync('previous-compile-1').sort(), ['open-compile.batches.json', 'open-compile.json', 'pipeline.json', 'records', 'records-submit', 'records-submit-b2', 'records-submit-b3']);
 });

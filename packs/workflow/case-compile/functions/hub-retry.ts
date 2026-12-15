@@ -58,7 +58,13 @@ export const getOnce = (url: string, bearer: string, opts?: Parameters<typeof hu
 export const fetchBytesRetrying = (url: string, bearer: string, limit: number, control?: Parameters<typeof hubFetchBytesRetrying>[3]) => rethrowAsync(() => hubFetchBytesRetrying(url, bearer, limit, withHooks(control)));
 export const getRetrying = (url: string, bearer: string, control?: RetryControl) => rethrowAsync(() => hubGetRetrying(url, bearer, withHooks(control)));
 export const downloadRunRetrying = (origin: string, bearer: string, run: string, out: string, control?: RetryControl) => rethrowAsync(() => hubDownloadRunRetrying(origin, bearer, run, out, downloadRetryControl(out, control)));
-export const submitResultRetrying = (origin: string, bearer: string, submission: unknown, control?: RetryControl) => rethrowAsync(() => hubSubmitResultRetrying(origin, bearer, submission, control));
+// A minimal return (RFC 7240): the Hub answers the status of each item in the place of the whole result, which is megabytes for
+// a run of many items. A Hub that does not know the preference sends the result as before; what reads the answer takes either.
+const preferringMinimal = (control?: RetryControl): RetryControl => {
+  const send = control?.fetch ?? fetch;
+  return { ...control, fetch: ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => send(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), prefer: 'return=minimal' } })) as typeof fetch };
+};
+export const submitResultRetrying = (origin: string, bearer: string, submission: unknown, control?: RetryControl) => rethrowAsync(() => hubSubmitResultRetrying(origin, bearer, submission, preferringMinimal(control)));
 export async function readTokenFromStdin(): Promise<string> { return hubReadTokenFromStdin(); }
 export const requireBearerToken = (readToken: () => Promise<string> = readTokenFromStdin) => rethrowAsync(() => hubRequireBearerToken(readToken));
 export const readSubmittedFileBytes = (filePath: string, flag: string) => rethrowAsync(() => hubReadSubmittedFileBytes(filePath, flag));

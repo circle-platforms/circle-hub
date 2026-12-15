@@ -566,6 +566,16 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   assert.equal(reworks.length, 1, 'one rework round: the case passed after it');
   // Only the case that failed was written again; the other four were carried over as they ran.
   assert.deepEqual(w.pipelineCalls.filter((call) => call.includes('carry-plans.ts')).map((call) => /--rework (\S+)/.exec(call)?.[1]), [failed]);
+  // Decision 252: the runs of a later batch are opened once; its cases are handed in to its own recomposition run, from a directory of
+  // its own, and read back from its own plan run; the first batch keeps the two runs the compile was opened with.
+  const sent = (tool: string) => w.pipelineCalls.filter((call) => call.startsWith(tool + ' ')), flag = (call: string, name: string) => { const words = call.split(' '), at = words.indexOf(name); return at < 0 ? null : words[at + 1]!; };
+  const distinct = (rows: string[]) => [...new Set(rows)].sort();
+  assert.deepEqual(sent('case-compile/open-batch.ts').map((call) => flag(call, '--batch')), ['2', '3']);
+  assert.deepEqual(distinct(sent('recompose/submit-records.ts').map((call) => flag(call, '--run') + ' ' + flag(call, '--records'))), [RECOMPOSE_RUN + ' records-submit', 'run_01batchrecomposebatch02 records-submit-b2', 'run_01batchrecomposebatch03 records-submit-b3'].sort());
+  // the plan run opened for the rework takes in what the plan run of each later batch holds (the bench has the briefs from the
+  // download, so no writer asks for one here: tests/story/step-12-flow.test.ts has the writers read them from the Hub)
+  const reworked = sent('case-compile/refresh-late.ts').filter((call) => flag(call, '--item') === null && flag(call, '--from') !== null);
+  assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
 });
 
 test('a batch whose plans the Hub refuses collects them again once they are rewritten and is merged anew, and each batch has its own count of refusals', async () => {
