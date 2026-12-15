@@ -33,7 +33,7 @@ describe('the pack files', () => {
     assert.deepEqual(workflow.inputs.map((i) => ({ ...i, description: undefined })), [
       { slot: 'facets', role: 'subject', description: undefined, accepts: ['knowledge:facets'], required: true, many: true },
       { slot: 'placement', role: 'hint', description: undefined, accepts: ['knowledge:facets'], required: true, many: false },
-      // 含糊率只认已受理评审。cases 和 reviews 是后来加上的可选输入，没有它们时全部未判断。
+      // The vague rate counts only accepted reviews. cases and reviews were added later and are optional. Without them nothing has been judged.
       { slot: 'cases', role: 'subject', description: undefined, accepts: ['knowledge:index'], required: false, many: false },
       { slot: 'reviews', role: 'artifact_under_verification', description: undefined, accepts: ['application/json'], required: false, many: true },
     ]);
@@ -60,7 +60,7 @@ describe('the pack files', () => {
     assert.deepEqual(
       checks.map((c) => ({ ...c, title: undefined })),
       [
-        // 三条检查核的是已受理评审主张，不是主题本身；basis 写明含糊语义不能升成事实。
+        // The three checks examine accepted review claims, not the subject itself. basis says a vague reading cannot be raised to a fact.
         { id: 'board', title: undefined, function: { module: 'functions/board.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'artifact_under_verification', tier: 'advisory', basis: 'R3：对受理评审主张做算术聚合，所有结论以判断为前提；不把含糊语义升级为事实' },
         { id: 'thresholds', title: undefined, function: { module: 'functions/thresholds.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'artifact_under_verification', tier: 'advisory', basis: 'R3：对受理评审主张做算术聚合，所有结论以判断为前提；不把含糊语义升级为事实' },
         { id: 'totals', title: undefined, function: { module: 'functions/totals.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'artifact_under_verification', tier: 'advisory', basis: 'R3：对受理评审主张做算术聚合，所有结论以判断为前提；不把含糊语义升级为事实' },

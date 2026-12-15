@@ -76,7 +76,7 @@ describe('the pack directory', () => {
     assert.deepEqual(validation.pack.warnings, []);
     const report = await runPublishCheck({ pack: validation.pack, packDir: staged.path, sandbox: { requireOsIsolation: await osIsolationAvailable() } });
     assert.deepEqual(refusalsOf(report, validation.pack), []);
-    // 标签声明检查多了正负各一份样例，一共 15 份，仍都是作者样例。
+    // The tag-declaration check gained one positive and one negative sample, 15 in all, and they are still the author's samples.
     assert.deepEqual(report.samples, { total: 15, passed: 15, failed: 0, sources: { author: 15, returned_counterexample: 0, retained_delivery: 0 } });
     assert.deepEqual(report.checks, [{ check: 'coverage', tier: 'advisory', positive: 2, negative: 4, sources: { author: 6, returned_counterexample: 0, retained_delivery: 0 }, marks: ['author_samples_only'] }, { check: 'command_coverage', tier: 'advisory', positive: 2, negative: 5, sources: { author: 7, returned_counterexample: 0, retained_delivery: 0 }, marks: ['author_samples_only'] }, { check: 'tag_declarations', tier: 'advisory', positive: 1, negative: 1, sources: { author: 2, returned_counterexample: 0, retained_delivery: 0 }, marks: ['author_samples_only'] }]);
     assert.deepEqual(report.unsampled, []);
@@ -96,7 +96,7 @@ describe('the declaration files', () => {
     assert.deepEqual(workflow.parameters.map((p) => [p.name, p.required]), [['skipped', false], ['case_rule', false]]);
     assert.ok(HAN.test(workflow.parameters[0].description) && HAN.test(workflow.inputs[0].description));
     // A skip is the user's declaration, never the model's judgment; an input batch is bounded (the sandbox input, the text).
-    // 槽位说明要求跳过只认用户原话理由，并且 command 必须是完整身份对象。
+    // The slot note accepts a skip only from the user's own words, and command must be a complete identity object.
     assert.match(workflow.parameters[0].description, /仅用户明确声明的不适用类别及原话理由/);
     assert.match(workflow.parameters[0].description, /原话理由/);
     assert.match(workflow.inputs[0].description, /一次最多约 30 份/);
@@ -119,7 +119,7 @@ describe('the declaration files', () => {
     assert.deepEqual(requirements[1].checks, ["command_coverage"]);
     assert.deepEqual([requirements[1].target, requirements[1].accepted_producer, requirements[1].done_rule, requirements[1].layers], ["item", "fact", "bookkeeping", ["static"]]);
     const [r] = requirements;
-    // 覆盖要求项接受的是判断，不是事实。标签声明是第三条。
+    // The coverage requirement accepts a judgment, not a fact. The tag declaration is the third.
     assert.deepEqual([r.key, r.target, r.accepted_producer, r.layers, r.done_rule, r.required, r.checks], ['coverage', 'item', 'judgment', ['static'], 'bookkeeping', true, ['coverage']]);
     assert.equal(requirements[2].key, 'tag_declarations');
     // With or without `* -> unknown`, a gap stays a violation (engine decision 6 aligns action unknown
@@ -157,11 +157,11 @@ describe('the declaration files', () => {
     const manifest = PackManifest.parse(json('pack.json'));
     const samples = manifest.files.filter((f) => f.path.startsWith('samples/')).map((f) => ({ path: f.path, sample: PackSample.parse(json(f.path)) }));
     assert.equal(samples.length, 15);
-    // 覆盖检查的主体是 classification-subject，不再是旧的 covered 列表。
+    // The subject of the coverage check is classification-subject, not the old covered list.
     const keys = Object.keys(classificationSubject({ item: { id: 'x', location: 'src:x', fields: {} }, context: { groups: [] }, slots: {} })).sort();
     for (const { path, sample } of samples) {
       assert.ok(['coverage', 'command_coverage', 'tag_declarations'].includes(sample.check), path);
-      // 覆盖和命令样例仍不能表达过渡未知。标签负例同时给出未声明闭集的 fail 和缺类型声明的 inconc。
+      // Coverage and command samples still cannot express a transitional unknown. A negative tag sample gives both a fail for an undeclared closed set and an inconc for a missing type declaration.
       if (sample.check !== 'tag_declarations') assert.ok(!sample.expect.some(e => e.verdict === 'inconc'), `${path}: coverage and command samples still cannot express a transitional inconc`);
       assert.equal(sample.source, 'author', path);
       if (sample.check === 'coverage') assert.deepEqual(Object.keys(sample.subject as object).sort(), keys, path);
@@ -192,7 +192,7 @@ describe('the declaration files', () => {
 
 describe('codes.json', () => {
   const codes = json('tables/codes.json') as { refusals: Array<{ code: string; when: string; fix: string }>; warnings: Array<{ code: string; when: string; fix: string }>; violations: Array<{ code: string; when: string; fix: string }>; checks: Array<{ code: string; when: string; fix: string }> };
-  // undeclared_tag 在 checks 里，是提示档，不是违规。
+  // undeclared_tag is in checks. It is a notice, not a violation.
   const declared = new Set([...codes.refusals, ...codes.warnings, ...codes.violations, ...codes.checks].map((entry) => entry.code));
 
   it('declares each code once, under the pack name, in Chinese', () => {
@@ -228,7 +228,7 @@ describe('codes.json', () => {
     collect(projectDefault(projectionInput([model(Array.from({ length: 205 }, (_, i) => ({ data: { id: `n${i}`, text: 'x', ...(i === 1 ? { priority: 2, resource: ['Stress'] } : {}) }, children: i < 204 ? [i + 1] : [] })))])));
     for (const example of commandSampleSubjects()) collect(commandOutcomes(example.subject));
     collect(coverageOutcomes({ skipped: [{ category: 'not-a-category', reason: '合成' }] }));
-    // 示例文档已按 category_ids 分类并缺 stress，完整范围下才是 category_shortfall。
+    // The sample document is classified by category_ids and lacks stress. Only the full range is category_shortfall.
     const projected = projectDocuments({ inputs: [bind(exampleBytes())], parameters: {}, context: LOCK });
     if (!isFailure(projected)) {
       const item = projected.items[0]!;
@@ -258,7 +258,7 @@ describe('the pack functions', () => {
         .join('\n');
       for (const match of code.matchAll(/^\s*import\s+(type\s+)?[^'"]*from\s+'([^']+)'(.*)$/gm)) {
         if (match[1] !== undefined) continue;
-        // 类别判断和命令身份按包内 JSON Schema 校验；引文只许 source-quotes 用 createHash 核对原文字节。
+        // A category judgment and a command identity are checked against the pack's JSON Schema. A quotation may be checked, byte for byte, only by source-quotes using createHash.
         if (match[2] === 'zod') assert.ok(name === 'functions/classification.ts' || name === 'functions/command-identity.ts', name);
         else if (match[2] === 'node:crypto') assert.equal(name, 'functions/source-quotes.ts');
         else if (/^\.\.\/tables\/[a-z0-9.-]+\.json$/.test(match[2])) assert.match(match[3], /with \{\s*type:\s*'json'\s*\}/, name);
@@ -298,7 +298,7 @@ describe('the pack functions', () => {
       assert.equal(out.osIsolation, true, name);
       assert.deepEqual(out.output, projectDefault(input), name);
       if (name === 'deep') {
-        // 两万条用例带上逐条分类和 resource 后超过投影自己的 8MB 上限，函数拒绝，不把沙箱超时或内存违规当成通过。
+        // Twenty thousand cases, each with a classification and a resource, exceed the projection's own 8MB limit. The function refuses. A sandbox timeout or a memory violation is not a pass.
         assert.equal(produced.error?.code, 'template-gap.too_large', name);
         continue;
       }
@@ -344,6 +344,6 @@ it('records decision 35 item 19 while keeping all 24 template categories require
 it('documents the transitional-sample contract gap and the unversioned follow-up without inventing an interface', async () => {
   const readme = await readFile(join(PACK_DIR, 'README.md'), 'utf8');
   assert.match(readme, /期望过渡未知/); assert.match(readme, /合约缺口/); assert.match(readme, /kb-unversioned/);
-  // JSON 不保留值为 undefined 的 claims；提交的样例就是 stringify 之后的形状。
+  // JSON does not keep a claim whose value is undefined. The submitted sample is the shape after stringify.
   for (const pair of commandTransitionalExamples()) assert.deepEqual(json(`examples/${pair.id}.json`), JSON.parse(JSON.stringify(pair)));
 });
