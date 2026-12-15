@@ -551,7 +551,7 @@ test('the history of a case names the commands the device refused in an earlier 
   assert.equal(prior.status, 'available');
   assert.deepEqual(prior.entries[0]!.execution_refused, { total: 1, shown: [{ command: 'widget name "a_b:c" 60', reply: 'Widget name format error. / Failed to run the synthetic command' }] });
   const lines = renderPriorDeviceHistoryLines(prior).join('\n').replace(/\n {2,}/g, '');
-  assert.ok(lines.includes('设备拒绝执行 1 条：“widget name "a_b:c" 60” 设备答 “Widget name format error. / Failed to run the synthetic command”'), lines);
+  assert.ok(lines.includes('the device refused 1: "widget name "a_b:c" 60" the device answered "Widget name format error. / Failed to run the synthetic command"'), lines);
 });
 
 test('AIP-151 metadata reports poll_interval_seconds and honors 200 Retry-After or body poll_interval_seconds', async (t) => {
