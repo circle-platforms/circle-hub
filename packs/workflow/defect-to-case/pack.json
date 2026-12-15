@@ -188,8 +188,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "260f5e2d07750f85727b2a16ad697f3a7ad87cad1b76afb618569cdcf809151b",
-      "size": 3035
+      "sha256": "ead3d791e280326fa3981d7be4bf7d340dff9792f84dd19a0615a01a9d092ee7",
+      "size": 3161
     },
     {
       "path": "tables/case-structure-rules.json",

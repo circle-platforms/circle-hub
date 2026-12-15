@@ -669,8 +669,8 @@
     },
     {
       "path": "functions/schema-outline.ts",
-      "sha256": "22aae593e9edaf4de96edcab7be4a0dca586c1703885d535a536f4049d597af6",
-      "size": 10662
+      "sha256": "c3f563807ae90fb9e53a26176a96d80e0d7a6dea5886b5f98b9c3edb08e6f61e",
+      "size": 10727
     },
     {
       "path": "functions/schema.ts",
@@ -1029,13 +1029,13 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "1c0b9ba5dbef098834c01c7f4bd45b62e327567e6255708909abdaac215aadba",
-      "size": 75250
+      "sha256": "041d2cfd05d560b3be14accd1ff1231b3681c6ef489dae0f802c94a289b4566b",
+      "size": 77616
     },
     {
       "path": "tables/block-plan.schema.json",
-      "sha256": "b29a13481fb465d6280d3602d5ee80c45fcac178654693b8c718bef0750f7f20",
-      "size": 59373
+      "sha256": "60ae7edc40600a185a0f302b2fc37dcd8b852b79ec33d7b9fa8d77f3f384ff87",
+      "size": 61383
     },
     {
       "path": "tables/blocks-format.json",
@@ -1079,8 +1079,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "fd0dc2cdea9ac291ad596489a430fb9b1f5433c3fbdf2ccbaaf3d34480c5dc98",
-      "size": 6005
+      "sha256": "41c6e142dfa34d0fc99b80512f6ac704b8283cd67dbe8fdc5a0383197e4d7f11",
+      "size": 6788
     },
     {
       "path": "tables/quotes.json",
@@ -1274,13 +1274,13 @@
     },
     {
       "path": "tools/plan-fields.md",
-      "sha256": "ec5697926ef3704b2fc40c5b979e862f8dda911b171db406041cffdd561f5255",
-      "size": 15744
+      "sha256": "a7a1e17f2d8ba6df27d6d90885bc6e8f152343ac68af487dafb3e70fa49fb4ce",
+      "size": 16292
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "7b55e7ad6e847b62c306363487f7c17d86c6a3393da02e8334ae2cf447c4ce39",
-      "size": 8819
+      "sha256": "d90c3caf9f486b36894fb68d3287d15fafea18babfbee2b57de31eca1dee4fd1",
+      "size": 9567
     },
     {
       "path": "tools/rework-inputs.ts",
