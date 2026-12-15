@@ -380,8 +380,12 @@ export interface RunInputsNow {
   schema: 'run-inputs@1'; run: string;
   /** The workflow pack: the version the run is locked to and the one published now. */
   pack: { sealed: string; now: string | null; changed: boolean | null };
-  /** The knowledge root and the product pack that made it; null for a run bound to no product. `pending` while the Hub is reading the version again. */
-  knowledge: { sealed: { root: string; product_pack: string | null }; now: { root: string; product_pack: string } | null; changed: boolean | null; pending?: true; reason?: string } | null;
+  /**
+   * The knowledge root and the product pack that made it; null for a run bound to no product. `pending` while the Hub is reading the version again.
+   * `changed` is about what the run depends on (decision 254): the product pack and, for a workflow bound to catalogs, those catalogs. A root that differs
+   * from the sealed one only in the rest of the tree (manuals, notes: reference, no condition of a run) is not changed, and `reference_changed` says so.
+   */
+  knowledge: { sealed: { root: string; product_pack: string | null }; now: { root: string; product_pack: string } | null; changed: boolean | null; reference_changed?: true; pending?: true; reason?: string } | null;
   /** Each source the run read from an external system, read again without the revision it was read at. */
   sources: Array<{ slot: string | null; external: string; changed: boolean | null }>;
   /** The build on the devices the booking of the run's lineage holds, read from the devices now; `sealed` is the build the run is locked to (for a booking, the build seen when it was taken). Null for a run with no booking. */
@@ -595,6 +599,11 @@ export interface KnowledgePort {
   rootOfBuild(product: string, name: string): Promise<RootInfo | null>;
   /** Every composition record of a root digest (equal content from different builds shares one root). */
   rootInfo(root: string): Promise<RootInfo<KnownBuild | null>[]>;
+  /**
+   * Whether a catalog has the same members in two roots, compared by syntax as the impact view compares them (a member that differs only
+   * in its descriptive fields is the same); null when one of the roots does not declare the catalog. Absent on older ports.
+   */
+  sameCatalog?(from: string, to: string, catalogId: string): Promise<boolean | null>;
   /** The closed catalog declared by the product pack, built from the entries of the root; null when the root has none of that id. */
   catalog(root: string, catalogId: string, selection?: {base:string;lines:string[]}): Promise<CatalogView | null>;
   /** Several reads of the tree as one reading: a node, an entry or a composition one of them read is not read again by the others. */

@@ -33,7 +33,17 @@ export async function inputsNowOf(ctx: EngineContext, user: Principal, stored: S
         if (target.root === null || target.product === null) knowledge = { sealed, now: null, changed: null, reason: '现在没有可以锁定的知识根' };
         else {
           const now = { root: target.root.root, product_pack: target.product.digest };
-          knowledge = { sealed, now, changed: now.root !== sealed.root || (sealed.product_pack !== null && now.product_pack !== sealed.product_pack) };
+          const packChanged = sealed.product_pack !== null && now.product_pack !== sealed.product_pack;
+          // Decision 254: of the product's knowledge a run depends on what its workflow is bound to, the catalogs it names (W03); the rest of
+          // the tree, the manuals among it, is reference and no condition of a run. A root that differs from the sealed one in no member of a
+          // bound catalog is the same knowledge for the run, however its manuals changed. A workflow bound to no catalog keeps the root as its measure.
+          const bound = workflow.workflow.product.catalogs;
+          let sameCatalogs = !packChanged && now.root !== sealed.root && bound.length > 0 && ctx.deps.knowledge.sameCatalog !== undefined;
+          for (const id of bound) {
+            if (!sameCatalogs) break;
+            sameCatalogs = await ctx.deps.knowledge.sameCatalog!(sealed.root, now.root, id) === true;
+          }
+          knowledge = { sealed, now, changed: packChanged || (now.root !== sealed.root && !sameCatalogs), ...(sameCatalogs ? { reference_changed: true as const } : {}) };
         }
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
