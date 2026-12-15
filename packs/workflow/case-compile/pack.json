@@ -709,8 +709,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "af49e6e9cfc19deb8e17ca40b542b8c89cdbf0c9f19815559d5776401a5ced2e",
-      "size": 41313
+      "sha256": "bfcaebf3b06560141d56e5bbd3a763d7b17ef6474e3220451f334ca271b893b2",
+      "size": 41406
     },
     {
       "path": "functions/subject.ts",

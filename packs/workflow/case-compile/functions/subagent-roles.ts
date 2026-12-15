@@ -211,7 +211,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
 组合步骤: blocks 非空，steps/expects=[]；每块唯一 id；每个块写一行中文 description，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列，保真核对看不到它
 取一格: 先查 contract.json 的 runtime.block_model.cell_inputs 与 cell_methods；SELECT_CELL/STEP/CONFIG 用 {} 引用单格，取不到/零行/多行停止并带设备原话
 每条判断: 绑定 output、原始 expectation 引用和 quote；block_context.preconditions/causal_links/responders 写全（无写空表），responders[].output 填观察块 id（blocks[].id，产生设备原文的那一块，不是 register 保存名，也不是设备名），ref 按 kind 填：device 填冻结 profile.seats[].device 之一（不是执行器对象名，也不是块 id），fixture 填本条前面某个步骤块的 id，bed_service 填冻结清单里服务的 host，undetermined 写 missing 与 next_action；obligations 覆盖全部原始期望（判断 id 或 unmet+missing/next_action）
-描述性期望: 作者没在期望节点写字面（items/<序号>.json 的 expected_nodes 里该节点没有 declaration）时，由模型自己写检查点，不做复核：断言写 literal 与 locator，criterion 指向 criteria 里一条 {id,expectation,locator,kind,operator,literal|count|relation,rationale}，quote/算子/字面与断言相同；否定用 OBSERVE_ASSERT/op=not_found 或 CAPTURE + EXPECT_FROM/op=not_found（不填 criterion）
+描述性期望: 作者没在期望节点写字面（items/<序号>.json 的 expected_nodes 里该节点没有 declaration）时，由模型自己写检查点，不做复核：断言写 literal 与 locator，criterion 指向 criteria 里一条 {id,expectation,locator,kind,operator,literal|count|relation,rationale}，quote/算子/字面与断言相同；操作成功须在同一次观察中有正向证据。补充的 not_found 也要绑定判据。作者明确声明的否定检查及有配置和逆操作依据的清理检查可单独使用。
 RESTORE_FROM: 改动前取原文，末尾同设备逆序恢复；缺恢复能力记未知；OBSERVE_DIST/MEMBER/EXIT 暂未提供；IR 写 slot_bindings:[{slot,assertions}] 由程序按 locator 切片生成 quote.text
 \`\`\`
 写完（或返工改完）后，若 \`briefs/<序号>.md\` 含 \`plumb_candidates\`（\`status=未确认\`、\`decided_by=模型\`），仅作检索起步且须以锁定命令树与手册参数为准；必须运行本次任务文件给出的 \`check-plan.ts --file\` 单引号自检命令，确认 \`ok: true\` 且 \`authority_checked: true\`（\`advice\` 不影响 \`ok\`）；然后向主代理回复一行结果（原始用例 ID、写入路径、自检结果及任何未决/缺资料项）。`,
