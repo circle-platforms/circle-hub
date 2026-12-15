@@ -289,8 +289,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "21a2ffcab677970d6f36adc5d03fba73e9ac9278e50a2373b09d4b5927713ba4",
-      "size": 48741
+      "sha256": "dac6d693f468e5ba9b34b6c06cdb866f3cf3c085dcbe9fa1a5251693c1833551",
+      "size": 49372
     },
     {
       "path": "functions/delivery.ts",
@@ -1174,8 +1174,8 @@
     },
     {
       "path": "tools/contract-lookup.ts",
-      "sha256": "a2b783519f3efd752bb79a5d2313cfaac9f343050b7185b5585c63018b4fec8c",
-      "size": 6387
+      "sha256": "b76d5725d2a96062d4db501ce3a72d38fd115a03cbaa288e7cff2a9bfd8d9097",
+      "size": 6419
     },
     {
       "path": "tools/delivery.md",
