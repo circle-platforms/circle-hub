@@ -285,8 +285,8 @@ function sameSubnetChoices(bindings: Record<string, AddressBindingSpec>, candida
 }
 
 function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
-  const resolved = new Map<string, { ip: string; subnet: string | null }>(), replacements: Array<{ case: string; bed: string }> = [], problems: PlanLoweringProblem[] = [];
-  if (!bindings) return { resolved, replacements, problems };
+  const resolved = new Map<string, { ip: string; subnet: string | null }>(), problems: PlanLoweringProblem[] = [];
+  if (!bindings) return { resolved, problems };
   const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
   const candidates = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
   const choice = sameSubnetChoices(bindings, candidates);
@@ -301,26 +301,75 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
         const pick = choice.get(key) ?? null;
         if (!pick || (reqSubnet !== null && pick.subnet !== reqSubnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
-        else {
-          resolved.set(key, pick);
-          if (spec.author_case_literal) {
-            const ak = addressKeyOf(spec.author_case_literal), bk = addressKeyOf(pick.ip);
-            if (ak && bk && ak.family === bk.family && !replacements.some((r) => r.case === spec.author_case_literal)) replacements.push({ case: spec.author_case_literal, bed: pick.ip });
-          }
-        }
+        else resolved.set(key, pick);
       }
       remaining.delete(key); progressed = true;
     }
     if (!progressed) { for (const k of remaining) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${k}`, message: 'address_bindings 存在同网段依赖环' }); break; }
   }
-  return { resolved, replacements, problems };
+  return { resolved, problems };
 }
 
-function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[]): T {
-  if (typeof value === 'string') return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => resolved.get(k)?.ip ?? (problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }), m)) as unknown as T;
-  if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, `${pointer}/${i}`, problems)) as unknown as T;
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, `${pointer}/${k}`, problems)])) as unknown as T;
+type AddressUse = { key: string; pointer: string; nth: number; ip: string };
+
+/** Command arguments and keyword parameters. A description, an assertion, or any other prose is not one. */
+function isExecutableParameter(pointer: string): boolean {
+  return /\/(?:steps\/\d+|blocks\/\d+\/call|manual_cleanup_blocks)\/(?:args\/\d+|keywords\/[^/]+)$/.test(pointer);
+}
+
+/** Expand every `${addr:key}` the walker already visits. Record a use only for an executable parameter; the index is per string. */
+function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[], uses: AddressUse[]): T {
+  if (typeof value === 'string') {
+    let nth = 0;
+    return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => {
+      const ip = resolved.get(k)?.ip;
+      if (!ip) { problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }); return m; }
+      if (isExecutableParameter(pointer)) uses.push({ key: k, pointer, nth, ip });
+      nth += 1;
+      return ip;
+    }) as unknown as T;
+  }
+  if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, `${pointer}/${i}`, problems, uses)) as unknown as T;
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, `${pointer}/${k}`, problems, uses)])) as unknown as T;
   return value;
+}
+
+/** An equal address is unchanged. A different key of the same family is a change; a different family is not one this recorder can state. */
+function changedLiteral(spec: AddressBindingSpec, ip: string): { from: string; source: string; target: string } | null {
+  const from = spec.author_case_literal, source = from ? addressKeyOf(from) : null, target = addressKeyOf(ip);
+  if (!from || !source || !target || source.family !== target.family || source.key === target.key) return null;
+  return { from, source: source.key, target: target.key };
+}
+
+/**
+ * Executable uses become positional rebindings and, when the pairs are one-to-one, replacements.
+ * An explicit author literal with no such use stays a rebinding and is not a replacement.
+ * The slot of that row is the author literal: there is no parameter position, and no check reads the slot text.
+ */
+function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefined, resolved: ReadonlyMap<string, { ip: string }>, uses: readonly AddressUse[]): { replacements: Array<{ case: string; bed: string }>; rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }> } {
+  const rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }> = [], pairs: Array<{ case: string; bed: string }> = [], seen = new Set<string>(), used = new Set<string>();
+  for (const use of uses) {
+    const spec = bindings?.[use.key], change = spec ? changedLiteral(spec, use.ip) : null;
+    if (!spec || !change) continue;
+    used.add(use.key);
+    rebindings.push({ slot: `${use.pointer}#${use.nth}`, from: change.from, to: use.ip, source_of_value: spec.role });
+    const pair = `${change.source}\0${change.target}`;
+    if (!seen.has(pair)) { seen.add(pair); pairs.push({ case: change.from, bed: use.ip }); }
+  }
+  const pending = Object.entries(bindings ?? {}).flatMap(([key, spec]) => {
+    if (used.has(key)) return [];
+    const ip = resolved.get(key)?.ip, change = ip ? changedLiteral(spec, ip) : null;
+    return change ? [{ spec, from: change.from, to: ip! }] : [];
+  }).sort((a, b) => (a.spec.role < b.spec.role ? -1 : a.spec.role > b.spec.role ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  for (const row of pending) rebindings.push({ slot: row.from, from: row.from, to: row.to, source_of_value: row.spec.role });
+  const sourceCount = new Map<string, number>(), targetCount = new Map<string, number>();
+  for (const row of pairs) {
+    const source = addressKeyOf(row.case)!.key, target = addressKeyOf(row.bed)!.key;
+    sourceCount.set(source, (sourceCount.get(source) ?? 0) + 1);
+    targetCount.set(target, (targetCount.get(target) ?? 0) + 1);
+  }
+  const replacements = pairs.filter((row) => sourceCount.get(addressKeyOf(row.case)!.key) === 1 && targetCount.get(addressKeyOf(row.bed)!.key) === 1);
+  return { replacements, rebindings };
 }
 
 function resolveQuoteLocator(locator: QuoteLocator, ctx: PlanLoweringContext, pointer: string, problems: PlanLoweringProblem[]): { reference: string; text: string } | null {
@@ -357,8 +406,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const problems: PlanLoweringProblem[] = [], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
+  const uses: AddressUse[] = [];
   const addQuote = (q: { reference: string; text: string } | null) => { if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) quotes.push(q); };
-  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems);
+  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems, uses);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => { if (!isRecord(obj[key])) return undefined; const q = resolveQuoteLocator(obj[key] as QuoteLocator, ctx, `${ptr}/${key}`, problems); addQuote(q); return q; };
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   const deriveCleanups = (entries: ReadonlyArray<{ id: string; object: string; line: string; method: string; refs?: string[]; ptr: string }>) => {
@@ -419,11 +469,13 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   }
   if (problems.length) return { ok: false, problems };
   const slotsMap = ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] }));
+  const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
+  const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses);
   const data: Record<string, unknown> = {
-    bucket: ctx.profileBed, blocks, steps, expects, replacements: addrResult.replacements,
+    bucket: ctx.profileBed, blocks, steps, expects, replacements: applied.replacements,
     ...(blockContext ? { block_context: blockContext } : {}), ...(criteria ? { criteria } : {}),
-    ...(ir.obligations ? { obligations: sub(ir.obligations, '/obligations') } : {}),
-    ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: [] } } : {}),
+    ...(obligations ? { obligations } : {}),
+    ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: applied.rebindings } } : {}),
   };
   return { ok: true, payload: { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } }, review_flags };
 }

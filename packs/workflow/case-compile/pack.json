@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "d4ac69cdc19a0b4520272b160b71df1e7edaeb4f8c4042ca171456999b04d955",
-      "size": 43221
+      "sha256": "313b9e2a2b4a861ba0dc0ae19df05eda109aa7497088363f4abc4fee86e35f22",
+      "size": 46523
     },
     {
       "path": "functions/client-cli.ts",
@@ -369,8 +369,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "90ec3faa513a8ad43537fbea0acba5b6296075820de7ec6948df31dd8f45a5d7",
-      "size": 36753
+      "sha256": "52ba7add6f7885031a84a3fcc4b4d65341033101c35f4983c958cd3c99dd3c8b",
+      "size": 36895
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -379,8 +379,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/render.ts",
-      "sha256": "302c5445284a73d6a73c4be031c6dc7d954dce16e484276cc0bf9d2e590248df",
-      "size": 9463
+      "sha256": "26e83760d2a8fb3e64a43a5be1ab98bb09ca52e924ad7eae41445aced1ccecef",
+      "size": 10662
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/vocabulary.ts",
@@ -414,8 +414,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "cdb49a26892b092bb0b4425c8dd33e6903fccf9e996a7ee988d1eb5f54f2d1a8",
-      "size": 36827
+      "sha256": "87ccc3c3900e8104456253e66c7fbc831c4f0e3a66773a541ea9a56a25f09a7d",
+      "size": 40194
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -639,8 +639,8 @@
     },
     {
       "path": "functions/replacement-source.ts",
-      "sha256": "09f49318bab0804e06c23c8542287f828aae89f30b13abff377750138407d5c5",
-      "size": 8551
+      "sha256": "7922fda3eab4979db24caa22c0f3d9392a156545b68e52325ddcb55ec6221fab",
+      "size": 8582
     },
     {
       "path": "functions/returns-format.ts",
@@ -1074,8 +1074,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "ce6ae1024917b55b51eb508dcd08a7ec74aeb41e6ac4c35d43574c3372bd0777",
-      "size": 5967
+      "sha256": "fd0dc2cdea9ac291ad596489a430fb9b1f5433c3fbdf2ccbaaf3d34480c5dc98",
+      "size": 6005
     },
     {
       "path": "tables/quotes.json",
@@ -1274,8 +1274,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "d1e1069d52b2a47e8bffd6db6dbe407092a89230e600c1c2b610169bfa554c87",
-      "size": 8781
+      "sha256": "7b55e7ad6e847b62c306363487f7c17d86c6a3393da02e8334ae2cf447c4ce39",
+      "size": 8819
     },
     {
       "path": "tools/rework-inputs.ts",

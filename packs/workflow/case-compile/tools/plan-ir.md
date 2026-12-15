@@ -13,7 +13,7 @@ address_bindings: 对象 — 计划里用到的每个测试环境地址在这里
     same_subnet_as: string（非空） — 另一个地址的名字：选与它同一网段的地址
     exclude_seats: 列表，每项 string（非空） — 不从清单里这些名字的设备选
     literal: string（非空） — role 为 custom 时写：地址原值（只有这里可以写不在测试环境清单里的地址）
-    author_case_literal: string（非空） — 这个名字替换的是原始用例里的哪个地址（作者写的原值）；写了它，程序登记一条把作者地址换成选出的地址的替换
+    author_case_literal: string（非空） — 这个名字对应原始用例里的作者原地址。选出的地址与它不同，且命令参数或关键字用了这个名字，才记入 replacements；没有用到的不记入 replacements
 cleanup_mode: "auto" | "none" | "manual" — 不写等于 auto。auto：程序按产品声明的逆操作，为改配置的设备命令在计划末尾逆序补上清理；既推不出逆操作、运行器收尾时也不清的命令，check-plan.ts 会点名。none：声明这份计划没有要清理的改动，有要清理的改配置命令时被拒。manual：清理只按 manual_cleanup_blocks 做，只读的、逆操作能按规则推出的、运行器会清的命令不能用它
 manual_cleanup_blocks: 列表 — cleanup_mode 为 manual 时写：每项是一条清理，每项：
   step_or_block_id*: string（非空） — 被清理的那一步或那一块的 id

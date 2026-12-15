@@ -1,5 +1,5 @@
 import {recompositionGaps} from './recomposition.ts';
-import {refusalText} from './refusal-form.ts';
+import {PLAN_DATA, refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
@@ -149,6 +149,23 @@ export function checkContractShape(input: unknown): Outcome[] {
   const cleanup = s.contract!.cleanup;
   return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用合约，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已核对；单格实际值在上机时取得':'参数角色、签名和值规则均已核对'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
+const EXECUTABLE_PARAMETER = /^(?:steps\/\d+|blocks\/\d+\/call|manual_cleanup_blocks)\/(?:args\/\d+|keywords\/[^/]+)$/;
+/** The parameter a rebinding names, when the slot is that parameter's position. Any other string is not a use. */
+function parameterText(slots: PlanSlots, slot: string): string | null {
+  const parts = slot.replace(/#\d+$/, '').split('/').filter((part) => part.length > 0);
+  if (!EXECUTABLE_PARAMETER.test(parts.join('/'))) return null;
+  let cur: unknown = slots;
+  for (const part of parts) {
+    if (Array.isArray(cur)) { if (!/^\d+$/.test(part)) return null; cur = cur[Number(part)]; }
+    else if (isRecord(cur) && Object.hasOwn(cur, part)) cur = cur[part];
+    else return null;
+  }
+  return typeof cur === 'string' ? cur : null;
+}
+function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
+  const text = parameterText(slots, row.slot), key = addressKey(row.to);
+  return text !== null && key !== null && writtenAddresses([text]).has(key);
+}
 export function checkAddresses(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
@@ -187,6 +204,21 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
     else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
   }
+  // A use that cannot sit in the one-to-one list is still a use. The slot counts only when it resolves to the parameter that holds `to`.
+  const projected=new Set(slots.replacements.map(r=>`${addressKey(r.case)}\0${addressKey(r.bed)}`));
+  const record=isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition;
+  for(const [i,row] of (slots.recomposition?.rebindings??[]).entries()){
+    if(!useMeasured(slots,row))continue;
+    const source=addressKey(row.from),target=addressKey(row.to)!;
+    if(source&&projected.has(`${source}\0${target}`))continue;
+    const at='/data/recomposition/rebindings/'+i;
+    if(!source||source.split(':')[0]!==target.split(':')[0])out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));
+    if(source&&!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement:{case:row.from,bed:row.to},index:i,allowed:allowedSources(),record,catalog:s.command_catalog,place:`${PLAN_DATA}/recomposition/rebindings/${i}`}),at));
+    const chain=source!==null&&source!==target&&(slots.replacements.some(other=>addressKey(other.case)===target)||(slots.recomposition?.rebindings??[]).some((other,j)=>j!==i&&addressKey(other.from)===target&&useMeasured(slots,other)));
+    if(chain)out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
+    if(readAddress(bed,s.leases,s.now,row.to).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
+    else if(inBlindSegment(bed,row.to,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+  }
   for(const use of uses){
     if(use.value===null){
       const statement='本次核对未取得单格的实际地址值，不能按原有规则核对测试环境范围；下一步由编写模型提供可按原规则核对的明确地址，再重核。';
@@ -195,7 +227,9 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(use.kind!=='ipv4'&&use.kind!=='ipv6')continue;
     // A role that says the address is not on the environment is not checked; a missing use is checked like a member (decision 115).
     if(use.bed_member===false)continue;
-    const value=String(use.value);if(slots.replacements.some(r=>addressKey(r.case)===addressKey(value)&&addressKey(r.case)!==addressKey(r.bed)))out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
+    const value=String(use.value),key=addressKey(value);
+    const declared=key!==null&&(slots.replacements.some(r=>addressKey(r.case)===key&&addressKey(r.case)!==addressKey(r.bed))||(slots.recomposition?.rebindings??[]).some(r=>addressKey(r.from)===key&&addressKey(r.from)!==addressKey(r.to)));
+    if(declared)out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
     const off=readAddress(bed,s.leases,s.now,value).kind==='off_bed',blind=!off&&inBlindSegment(bed,value,triggerTypes);
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.

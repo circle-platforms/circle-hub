@@ -211,7 +211,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown): F
   const body = {
     schema: BRIEF_SCHEMA, item, intent: cut(normalized.intent, LIMITS.intent), author_steps: normalized.steps,
     expectations: normalized.expectations,
-    blocks, replacements: Array.isArray(data.replacements) ? data.replacements : [], rebindings: normalized.bindings,
+    blocks, replacements: Array.isArray(data.replacements) ? data.replacements : [], rebindings: [...normalized.bindings, ...(isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings.filter(isRecord) : [])],
     literal_lengths: literalLengths(blocks),
     mechanical: { status: 'unavailable' as const, reason: '没有步骤结构层', findings: [] as [], exemptions, note },
     verdicts: FIDELITY_VERDICTS, policy: POLICY, rules: AUDIT_RULES,

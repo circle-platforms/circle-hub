@@ -194,3 +194,104 @@ test('same_subnet_as chooses a verified subnet and stays feasible when the relat
   assert.equal(lineOf(loweredLine({ server: customOff }, ctx(), 'echo ${addr:server}')), 'echo 192.0.2.10');
   assert.equal(lineOf(loweredLine({ server: { role: 'custom', family: 'ipv4', literal: '203.0.113.9' } }, ctx(), 'echo ${addr:server}')), 'echo 203.0.113.9');
 });
+
+function evidenceOf(out: ReturnType<typeof loweredLine>): { steps: string[]; replacements: unknown; rebindings: unknown } {
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return { steps: [], replacements: [], rebindings: [] };
+  const data = out.payload.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown; recomposition: { rebindings: unknown } };
+  return { steps: data.steps.map((step) => step.args[0]!), replacements: data.replacements, rebindings: data.recomposition.rebindings };
+}
+
+test('a replacement is recorded only for an executable parameter, and a renamed key does not change the uses', () => {
+  const author = '192.0.2.200';
+  const declared = { role: 'backend_server', family: 'ipv4', author_case_literal: author };
+  const declaredRow = { slot: author, from: author, to: '192.0.2.90', source_of_value: 'backend_server' };
+  const unused = loweredLine({ server: declared }, ctx(), 'echo 192.0.2.200');
+  assert.equal(lineOf(unused), 'echo 192.0.2.200');
+  assert.deepEqual(evidenceOf(unused).replacements, []);
+  assert.deepEqual(evidenceOf(unused).rebindings, [declaredRow]);
+  const described = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't',
+    address_bindings: { server: declared },
+    steps: [{ object: 'host0', method: 'shell', args: ['echo "http://192.0.2.200/a.txt"'], keywords: {}, description: 'peer ${addr:server}' }],
+    expects: [
+      { after: 1, text: 'server ready', locator: { atom_id: 'a4' } },
+      { after: 1, text: 'saw ${addr:server}', locator: { atom_id: 'a4' } },
+    ],
+  }, ctx());
+  const describedEvidence = evidenceOf(described);
+  assert.deepEqual(describedEvidence.steps, ['echo "http://192.0.2.200/a.txt"']);
+  const describedData = described.ok ? described.payload.slots!.plan[0].data as { steps: Array<{ description?: string }>; expects: Array<{ text: string }> } : null;
+  assert.equal(describedData?.steps[0]!.description, 'peer 192.0.2.90');
+  assert.deepEqual(describedData?.expects.map((row) => row.text), ['server ready', 'saw 192.0.2.90']);
+  assert.deepEqual(describedEvidence.replacements, []);
+  assert.deepEqual(describedEvidence.rebindings, [declaredRow]);
+  const keyed = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't',
+    address_bindings: { server: declared },
+    steps: [{ object: 'host0', method: 'shell', args: ['echo ready'], keywords: { dest: '${addr:server}' }, description: 'peer ${addr:server}' }],
+    expects: [{ after: 1, text: 'server ready', locator: { atom_id: 'a4' } }],
+  }, ctx());
+  const keyedData = keyed.ok ? keyed.payload.slots!.plan[0].data as { steps: Array<{ description?: string; keywords: Record<string, string> }>; replacements: unknown; recomposition: { rebindings: unknown } } : null;
+  assert.equal(keyedData?.steps[0]!.description, 'peer 192.0.2.90');
+  assert.equal(keyedData?.steps[0]!.keywords.dest, '192.0.2.90');
+  assert.deepEqual(keyedData?.replacements, [{ case: author, bed: '192.0.2.90' }]);
+  assert.deepEqual(keyedData?.recomposition.rebindings, [
+    { slot: '/steps/0/keywords/dest#0', from: author, to: '192.0.2.90', source_of_value: 'backend_server' },
+  ]);
+  const used = loweredLine({ server: declared }, ctx(), 'echo ${addr:server}');
+  assert.equal(lineOf(used), 'echo 192.0.2.90');
+  assert.deepEqual(evidenceOf(used).replacements, [{ case: author, bed: '192.0.2.90' }]);
+  const repeat = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't',
+    address_bindings: { server: declared },
+    steps: [
+      { object: 'host0', method: 'shell', args: ['echo ${addr:server}'], keywords: {} },
+      { object: 'host0', method: 'shell', args: ['echo ${addr:server}'], keywords: {} },
+    ],
+    expects: [{ after: 1, text: 'server ready', locator: { atom_id: 'a4' } }],
+  }, ctx());
+  assert.deepEqual(evidenceOf(repeat).steps, ['echo 192.0.2.90', 'echo 192.0.2.90']);
+  assert.deepEqual(evidenceOf(repeat).replacements, [{ case: author, bed: '192.0.2.90' }]);
+  assert.deepEqual(evidenceOf(repeat).rebindings, [
+    { slot: '/steps/0/args/0#0', from: author, to: '192.0.2.90', source_of_value: 'backend_server' },
+    { slot: '/steps/1/args/0#0', from: author, to: '192.0.2.90', source_of_value: 'backend_server' },
+  ]);
+  const mixed = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't',
+    address_bindings: { server: declared },
+    steps: [
+      { object: 'host0', method: 'shell', args: ['echo ${addr:server}'], keywords: {} },
+      { object: 'host0', method: 'shell', args: ['echo 192.0.2.200'], keywords: {} },
+    ],
+    expects: [{ after: 1, text: 'server ready', locator: { atom_id: 'a4' } }],
+  }, ctx());
+  assert.deepEqual(evidenceOf(mixed).steps, ['echo 192.0.2.90', 'echo 192.0.2.200']);
+  assert.deepEqual(evidenceOf(mixed).replacements, [{ case: author, bed: '192.0.2.90' }]);
+  assert.deepEqual(evidenceOf(mixed).rebindings, [
+    { slot: '/steps/0/args/0#0', from: author, to: '192.0.2.90', source_of_value: 'backend_server' },
+  ]);
+  const same = loweredLine({ server: { role: 'backend_server', family: 'ipv4', author_case_literal: '192.0.2.90' } }, ctx(), 'echo ${addr:server}');
+  assert.equal(lineOf(same), 'echo 192.0.2.90');
+  assert.deepEqual(evidenceOf(same).replacements, []);
+  assert.deepEqual(evidenceOf(same).rebindings, []);
+  const kept = loweredLine({ server: { role: 'backend_server', family: 'ipv4' } }, ctx(), 'echo 192.0.2.200');
+  assert.deepEqual(evidenceOf(kept).rebindings, []);
+  assert.deepEqual(evidenceOf(kept).replacements, []);
+  const pair = (second: string) => ({
+    server: { role: 'backend_server', family: 'ipv4', author_case_literal: author },
+    [second]: { role: 'dut_interface', family: 'ipv4', device: 'dut0', author_case_literal: author },
+  });
+  const line = (second: string) => `echo ${'${addr:server}'} ${'${addr:' + second + '}'}`;
+  const first = evidenceOf(loweredLine(pair('aa'), ctx(), line('aa')));
+  const retry = evidenceOf(loweredLine(pair('aa'), ctx(), line('aa')));
+  const renamed = evidenceOf(loweredLine(pair('zz'), ctx(), line('zz')));
+  assert.deepEqual(retry, first);
+  assert.deepEqual(renamed, first);
+  assert.deepEqual(first.steps, ['echo 192.0.2.90 192.0.2.10']);
+  assert.deepEqual(first.replacements, []);
+  assert.deepEqual(first.rebindings, [
+    { slot: '/steps/0/args/0#0', from: author, to: '192.0.2.90', source_of_value: 'backend_server' },
+    { slot: '/steps/0/args/0#1', from: author, to: '192.0.2.10', source_of_value: 'dut_interface' },
+  ]);
+});

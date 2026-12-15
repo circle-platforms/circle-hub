@@ -62,7 +62,25 @@ export function formatBlockForFidelity(block: Record<string, unknown>): string {
   const kw = isRecord(block.keywords) ? block.keywords : isRecord(block.call) && isRecord(block.call.keywords) ? block.call.keywords : null;
   if (kw && Object.keys(kw).length > 0) lines.push(`  keywords: ${JSON.stringify(kw)}`);
   for (const a of blockAsserts(block)) lines.push(`  assert: ${a}`);
+  const refs = Array.isArray(block.author_step_refs) ? block.author_step_refs.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+  if (refs.length) lines.push(`  author_step_refs: ${refs.join(' ')}`);
   return lines.join('\n');
+}
+
+/** Facts already on the brief: a record binding, a plan rebinding, and an applied replacement. Empty when there are none. */
+export function bindingLines(brief: FidelityBrief): string {
+  if (!brief.rebindings.length && !brief.replacements.length) return '';
+  const lines = ['[地址绑定]'];
+  const fields = ['slot', 'kind', 'seat', 'address_family', 'original_literal', 'from', 'to', 'source_of_value'];
+  for (const row of brief.rebindings) {
+    if (!isRecord(row)) continue;
+    const shown = fields.flatMap((key) => (typeof row[key] === 'string' && row[key] ? [`${key}=${row[key]}`] : []));
+    if (shown.length) lines.push(shown.join(' '));
+  }
+  for (const row of brief.replacements) {
+    if (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string') lines.push(`replacement case=${row.case} bed=${row.bed}`);
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
 }
 
 export function shortenRepeatedLiterals(segments: readonly string[]): { segments: string[]; legend: string; substitutions: LiteralSubstitution[] } {
@@ -105,7 +123,7 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
   if (cur.author_text && cur.author_text !== cur.text) curLines.push(`作者原话: ${cur.author_text}`);
   if (cur.adapted_commands?.length) curLines.push(`适配命令: ${cur.adapted_commands.join(' ; ')}`);
   if (brief.expectations.length) curLines.push(`期望参考: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
-  const currentSec = curLines.join('\n'), blockHead = `[候选命令块]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
+  const currentSec = curLines.join('\n'), bindingSec = bindingLines(brief), blockHead = `[候选命令块]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
   const exemptionSec = `[前置豁免规则]\n${brief.rules[2]}\n\n[mechanical.exemptions 原始依据，相关性及反向场景由模型核对]\n${JSON.stringify(brief.mechanical.exemptions)}`;
   const join = (xs: readonly string[]) => xs.filter((p) => p.length > 0).join('\n\n');
   const rungs: Array<{ header: string; prior: string }> = [
@@ -116,10 +134,10 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
     })),
     { header: headerSec, prior: '' }, { header: '', prior: '' },
   ];
-  const plainText = (r: { header: string; prior: string }) => join([r.header, r.prior, currentSec, `${blockHead}\n\n${exemptionSec}`]);
+  const plainText = (r: { header: string; prior: string }) => join([r.header, r.prior, currentSec, bindingSec, `${blockHead}\n\n${exemptionSec}`]);
   const reducedText = (r: { header: string; prior: string }) => {
-    const out = shortenRepeatedLiterals([r.header, r.prior, currentSec, blockHead]);
-    return { text: join([out.segments[0]!, out.segments[1]!, out.segments[2]!, out.legend, `${out.segments[3]!}\n\n${exemptionSec}`]), substitutions: out.substitutions };
+    const out = shortenRepeatedLiterals([r.header, r.prior, currentSec, bindingSec, blockHead]);
+    return { text: join([out.segments[0]!, out.segments[1]!, out.segments[2]!, out.segments[3]!, out.legend, `${out.segments[4]!}\n\n${exemptionSec}`]), substitutions: out.substitutions };
   };
   const estTokensBefore = estimateTokens(plainText(rungs[0]!));
   for (const [i, rung] of rungs.entries()) {
