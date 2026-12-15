@@ -155,6 +155,7 @@ export interface AutoFixCheckProbe {
 export interface ServiceReading {
   ok?: boolean;
   clientProtocols?: string[];
+  rejectedProtocols?: string[];
   absent?: boolean;
   available: boolean | null;
   authenticated?: boolean;
@@ -165,11 +166,15 @@ export interface ServiceReading {
 export function serviceFinding(service: BedService, reading?: ServiceReading): PrecheckFinding {
   const identity = service.name + ' (' + service.application + ')';
   const key = 'bed_service';
-  if (service.proto === 'local' && reading?.clientProtocols?.length && /^src:[0-9a-f]{64}$/.test(reading.reference) &&
-      !reading.clientProtocols.includes(service.application)) {
+  const local = service.proto === 'local' && reading && /^src:[0-9a-f]{64}$/.test(reading.reference);
+  const refused = local && reading.ok === false && reading.available === false && reading.rejectedProtocols?.includes(service.application);
+  if (local && (refused || (reading.clientProtocols?.length && !reading.clientProtocols.includes(service.application)))) {
+    const fact = refused
+      ? ' 设备在读取本机文件时明确拒绝了请求，回显列出不支持的协议为 ' + reading.rejectedProtocols!.join('、')
+      : ' 设备客户端声明的协议列表不含 ' + service.application;
     return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
       severity: '严重问题', remediation_kind: 'human_action',
-      evidence: identity + ' 设备客户端声明的协议列表不含 ' + service.application + '。本机文件状态未核实。' + reading.reference,
+      evidence: identity + fact + '。本机文件状态未核实。' + reading.reference,
       next_action: '核对设备客户端的协议支持' };
   }
   if (!reading || !/^src:[0-9a-f]{64}$/.test(reading.reference) || typeof reading.available !== 'boolean' ||
@@ -694,8 +699,8 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           severity: ok ? '正常' : '严重问题',
           remediation_kind: 'human_action',
           evidence: ok
-            ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新核对时写下的），这次预检查没有读设备`
-            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build ?? '未知'}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
+            ? `设备 ${dev.name} 登记的版本（${dev.installed_build}）与要测的版本一致。本项只比对登记值，未重新读取设备版本`
+            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build}，要测的是 ${expected}。本项只比对登记值，未重新读取设备版本`,
           next_action: ok ? '无需处理' : `用 bed/recheck 复核 ${dev.name} 的当前构建并检查已有安装作业的结果`,
         });
       }

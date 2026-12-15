@@ -49,6 +49,23 @@ export const BedServiceSchema = z.strictObject({
   : s.port > 0 && s.application !== 'file');
 export type BedService = z.infer<typeof BedServiceSchema>;
 
+// The declaration and the current, complete response must agree. No file data travels with a rejection.
+const ProtocolRefusal = z.strictObject({
+  applications: z.array(ServiceName).min(1).max(32).refine(items => new Set(items).size === items.length),
+  response_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  source: z.string().regex(/^src:[a-f0-9]{64}$/),
+});
+
+export function rejectedProtocols(service: BedService, row: Record<string, unknown>): string[] | undefined {
+  if (service.proto !== 'local' || row.source_device !== service.host || row.ok !== false || row.available !== false ||
+      row.client_read !== true || row.file_read !== true || row.file_truncated !== false || row.file_syntax_error !== false ||
+      row.file !== undefined || typeof row.file_command_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.file_command_sha256)) return;
+  const rejection = ProtocolRefusal.safeParse(row.client_rejection);
+  if (!rejection.success || rejection.data.response_sha256 !== row.response_sha256 ||
+      rejection.data.response_sha256 === service.file?.sha256 || !rejection.data.applications.includes(service.application)) return;
+  return rejection.data.applications;
+}
+
 export const AutomationBedInventorySchema = z.strictObject({
   schema: z.literal('automation-bed-inventory@1'),
   bed_id: z.string().min(1).max(128).describe(`the name of the environment, chosen by the member who registers it; a Hub that books it takes a name that matches ${ENVIRONMENT_NAME.source} and says so when it is registered`),

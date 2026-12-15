@@ -10,6 +10,7 @@ import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from 
 import { adaptDocuments } from './environment-documents.ts';
 import { localMinute } from './occupancy-text.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
+import { rejectedProtocols } from './types.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, BedVerification, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
 
 /**
@@ -558,6 +559,11 @@ export function createHubAutomationBacking(deps: {
         const row = rows[0];
         const binding = [service.host,service.ip,service.port,service.application,service.auth_ref ?? null,service.file?.path ?? null];
         if (row.binding_sha256 !== sha256Hex(JSON.stringify(binding)) || row.registered === false) continue;
+        if (row.client_rejection !== undefined) {
+          const refused = rejectedProtocols(service, row);
+          if (refused) readings.set(service.name, { reference: result.reference, available: false, ok: false, rejectedProtocols: refused });
+          continue;
+        }
         if (service.proto === 'local' && row.source_device === service.host && row.client_supports_protocol === false &&
             row.ok === false && row.available === null && Array.isArray(row.client_protocols) && row.client_protocols.length > 0 &&
             row.client_protocols.every(p => typeof p === 'string' && /^[a-z0-9]{1,32}$/.test(p)) && !row.client_protocols.includes(service.application)) {

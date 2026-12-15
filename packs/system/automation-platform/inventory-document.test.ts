@@ -138,6 +138,30 @@ test('a declared endpoint alone cannot attest to authentication, transfer size o
   assert.equal(serviceFinding(service, reading).severity, '正常');
 });
 
+test('a device refusing a protocol is distinct from an absent file and a failed network service', async () => {
+  const { rejectedProtocols } = await import('./types.ts');
+  const { serviceFinding, verifiedServices } = await import('./precheck.ts');
+  const file = { path: '/fixture', bytes: 120, sha256: 'a'.repeat(64) };
+  const service = { name: 'sample', host: 'dut', ip: '192.0.2.1', application: 'file', proto: 'local' as const, port: 0, file };
+  const declaration = { source: 'src:' + 'b'.repeat(64), response_sha256: 'd'.repeat(64), applications: ['alternate','file'] };
+  const reply = { ok: false, available: false, client_read: true, source_device: 'dut', file_read: true,
+    file_truncated: false, file_syntax_error: false, file_command_sha256: 'c'.repeat(64),
+    client_rejection: declaration, response_sha256: declaration.response_sha256 };
+  const protocols = rejectedProtocols(service,reply);
+  assert.deepEqual(protocols,declaration.applications);
+  const actual = { reference: 'src:'+'f'.repeat(64), ok: false, available: false, rejectedProtocols: protocols };
+  const finding = serviceFinding(service,actual);
+  assert.equal(finding.severity,'严重问题');
+  assert.ok(finding.evidence.includes('alternate') && finding.evidence.includes(actual.reference));
+  assert.deepEqual(verifiedServices([service],new Map([[service.name, actual]])),[]);
+  for (const patch of [
+    { file }, { source_device:'other' }, { file_syntax_error:true }, { file_truncated:true }, { file_read:false },
+    { available:true }, { ok:true }, { response_sha256:'f'.repeat(64) }, { file_command_sha256:'' },
+    { client_rejection:{...declaration, applications:['other']} }, { client_rejection:{...declaration, source:''} },
+  ]) assert.equal(rejectedProtocols(service,{ ...reply, ...patch }),undefined);
+  assert.equal(rejectedProtocols({...service,proto:'tcp',port:22},reply),undefined);
+});
+
 test('a client reading text sees the services actually verified, without credentials or injected successes', async () => {
   const { verifiedServices, formatAutomationPrecheckReport, runAutomationPrecheck, serviceFinding } = await import('./precheck.ts');
   const file = { path: '/sample', bytes: 73, sha256: '7'.repeat(64) };
