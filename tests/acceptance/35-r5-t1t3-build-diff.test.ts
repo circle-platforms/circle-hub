@@ -30,11 +30,11 @@ after(async () => {
   await postgres?.stop().catch(() => undefined);
 });
 
-describe('T3 构建差异端到端验收', () => {
+describe("T3 end-to-end acceptance of a build difference", () => {
   const BUILD_A = 'Rel_FAMX_10_6_1_57';
   const BUILD_B = 'Rel_FAMX_10_6_1_57';
 
-  describe('T3-1 回归范围 (regression-scope)', () => {
+  describe("T3-1 the regression scope (regression-scope)", () => {
     it('computes regression scope between builds based on syntactic command definition changes', async () => {
       const res = await client.call('start_run', {
         pack: 'regression-scope',
@@ -82,7 +82,7 @@ describe('T3 构建差异端到端验收', () => {
     });
   });
 
-  describe('T3-2 维护巡检 (maintenance-sweep)', () => {
+  describe("T3-2 the maintenance sweep (maintenance-sweep)", () => {
     it('executes maintenance-sweep between builds, producing structured definition comparisons', async () => {
       const res = await client.call('start_run', {
         pack: 'maintenance-sweep',

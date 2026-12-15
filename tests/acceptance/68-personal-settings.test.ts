@@ -32,7 +32,7 @@ const navFoot = (html: string): { text: string; title: string } => {
 const rowsWith = (html: string, text: string): string[] =>
   [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((found) => pageText(found[0])).filter((row) => row.includes(text));
 
-test('姓名：成员在个人设置填写后，个人设置和侧边栏显示姓名；管理员在团队页、成员详情、「我能做的事」和按姓名搜索的结果里看到姓名，用户名还在', SLOW, async (t) => {
+test("A display name: after the member fills it in on personal settings, personal settings and the sidebar show it; an administrator sees it on the team page, the member detail, 「我能做的事」 and name search, and the username remains", SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
   const web = await story.console(member);
@@ -59,7 +59,7 @@ test('姓名：成员在个人设置填写后，个人设置和侧边栏显示�
   assert.ok(nameForm((await mySettings(admin)).html), '管理员的个人设置上也能填写姓名');
 });
 
-test('清空姓名：个人设置的输入框空了，侧边栏回到用户名，团队页写「未填写」', SLOW, async (t) => {
+test("Clearing the display name: the personal-settings field is empty, the sidebar returns to the username, and the team page says 「未填写」", SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
   const web = await story.console(member);
@@ -75,7 +75,7 @@ test('清空姓名：个人设置的输入框空了，侧边栏回到用户名�
   assert.match(listed[0] ?? '', /未填写/);
 });
 
-test('姓名不合规则：101 个字符或带换行的值被拒绝（400，参数无效，写明上限和这次的长度），什么都没存；正好 100 个字符可以', SLOW, async (t) => {
+test("A display name outside the rule: 101 characters, or a value with a newline, is refused (400, 参数无效, naming the limit and the length received) and nothing is stored; exactly 100 characters is accepted", SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
   const web = await story.console(member);
@@ -91,7 +91,7 @@ test('姓名不合规则：101 个字符或带换行的值被拒绝（400，参�
   assert.equal(nameForm((await mySettings(web)).html)?.fields.full_name, '名'.repeat(100));
 });
 
-test('只改本人的姓名：伪造的 csrf 和别的来源提交被拒绝（403）；表单不带成员编号，别人提交时带上他的编号，改的也只是提交者自己', SLOW, async (t) => {
+test("Only the member's own display name changes: a forged csrf and a submission from another origin are refused (403); the form carries no member id, and a submission that names someone else still changes only the submitter", SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
   const web = await story.console(member);
@@ -111,7 +111,7 @@ test('只改本人的姓名：伪造的 csrf 和别的来源提交被拒绝（40
   assert.equal(nameForm((await mySettings(otherWeb)).html)?.fields.full_name, '合成姓名乙');
 });
 
-test('企业微信：配好扫码登录应用后，个人设置显示「未绑定」和扫码按钮，「机器人」标签和 Bot 管理页上没有；扫码绑定后显示「已绑定」和绑定时间，可以解除', SLOW, async (t) => {
+test("WeCom: once the scan-login application is configured, personal settings show 「未绑定」 and the scan button, and neither the 「机器人」 tab nor the Bot 管理 page has them; after a scan bind they show 「已绑定」 and the bind time, and the bind can be removed", SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter);
   const member = await story.member(A);
@@ -134,7 +134,7 @@ test('企业微信：配好扫码登录应用后，个人设置显示「未绑�
   assert.ok(unbindForm(bound.html), '绑定以后有解除绑定的按钮');
 });
 
-test('本人解除绑定：个人设置回到「未绑定」；同一个企业微信账号再找机器人，Hub 回答 403，机器人宿主一条也没收到；变更记录里的操作人是他本人', SLOW, async (t) => {
+test("The member removes the bind: personal settings return to 「未绑定」; the same WeCom account asking the bot again gets 403 from the Hub, and the bot host receives nothing; the change record names that member", SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter);
   const { member, web } = await boundMember(story, adapter, A, 'wecom-user-a');

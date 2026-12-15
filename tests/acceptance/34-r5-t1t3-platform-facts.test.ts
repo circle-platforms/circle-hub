@@ -34,8 +34,8 @@ after(async () => {
   await postgres?.stop().catch(() => undefined);
 });
 
-describe('T2 平台事实端到端验收', () => {
-  describe('T2-1 用例定位 (case-location)', () => {
+describe("T2 end-to-end acceptance of platform facts", () => {
+  describe("T2-1 locating a case (case-location)", () => {
     it('locates mind map document into product line, version, train, module, and build candidates', async () => {
       const res = await client.call('start_run', {
         pack: 'case-location',
@@ -101,7 +101,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-2 按编号读原件 (source-read)', () => {
+  describe("T2-2 reading the original by its id (source-read)", () => {
     it('reads external objects across systems, returns original references src:<sha256>, and supports get_nodes retrieval', async () => {
       const res = await client.call('start_run', {
         pack: 'source-read',
@@ -166,7 +166,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-3 缺陷转用例 (defect-to-case)', () => {
+  describe("T2-3 a defect becomes a case (defect-to-case)", () => {
     it('counter-example: missing repair notes / fix field exits with named clarification request', async () => {
       // plm:bug:31057 has no configured repair_notes/fix_field, which verifies the missing fix notes exit
       const res = await client.call('start_run', {
@@ -186,7 +186,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-4 & T2-5 追溯矩阵 (traceability & story-traceability)', () => {
+  describe("T2-4 and T2-5 traceability matrices (traceability and story-traceability)", () => {
     it('counter-example T2-4: traceability rejects when build defect index has no fixed defects', async () => {
       const res = await client.call('start_run', {
         pack: 'traceability',
@@ -219,7 +219,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-6 质量看板 (quality-board)', () => {
+  describe("T2-6 the quality board (quality-board)", () => {
     it('executes quality-board with facets and placement inputs, reporting remedy when build root has no case entries', async () => {
       const res = await client.call('start_run', {
         pack: 'quality-board',

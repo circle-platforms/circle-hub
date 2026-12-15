@@ -183,7 +183,7 @@ describe('quality-board scenario', () => {
 });
 
 describe('product line unbinding in start_run inputs', () => {
-  test('start_run 输入里没有 product', async () => {
+  test("a start_run input does not carry product", async () => {
     const scenarios = [
       regressionScope({ caseCommandsUnplaced: 0, product: 'famx', earlier: 'b1', later: 'b2', changed: [], removed: [], inScope: [], outOfScope: [] }),
       maintenanceSweep({ caseCommandsUnplaced: 0, product: 'famx', earlier: 'b1', later: 'b2', cases: [] }),
@@ -205,7 +205,7 @@ describe('product line unbinding in start_run inputs', () => {
 });
 
 describe('unversioned pack names in start_run inputs', () => {
-  test('所有 scripts/real/accept 下场景里 mcp__hub__start_run 的 pack 都不带 @ 版本', async () => {
+  test("every mcp__hub__start_run under scripts/real/accept has a pack with no @ version", async () => {
     // 1. Static scan: scan all scenario source files in scripts/real/accept
     const dir = import.meta.dirname;
     const scenarioFiles = fs

@@ -17,8 +17,8 @@ function withSteps(steps: ReturnType<typeof goodData>['steps']): ReturnType<type
   return data;
 }
 
-describe('自动化测试环境事实', () => {
-  it('监听候选、盲地址、后端候选照清单算出', () => {
+describe("test-bed facts", () => {
+  it("listener candidates, blind addresses and backend candidates are computed from the inventory", () => {
     const facts = bedFacts(bedsOf()[0]);
     assert.deepEqual(
       facts.listeners.map((f) => f.address),
@@ -40,7 +40,7 @@ describe('自动化测试环境事实', () => {
     assert.equal(isBlind(facts, '192.0.2.10'), false);
   });
 
-  it('只有服务器触发设备的网段不算盲网段（server 默认有触发能力）', () => {
+  it("a subnet whose only trigger device is a server is not blind (a server can trigger by default)", () => {
     // On dut1 (192.0.2.130) the subnet holds only dut1 and server0 (192.0.2.190, synthetic). A server can trigger by default, so the subnet is not blind.
     const doc = structuredClone(bedsOf());
     const bed = { ...doc[0], devices: [...doc[0].devices.filter((d) => d.type !== 'console' && d.name !== 'router0' && d.name !== 'client0'), { ...doc[0].devices.find((d) => d.name === 'server0')!, ipv4: [{ family: 'ipv4' as const, address: '192.0.2.190', subnet: '192.0.2.128/26', prefix: 26, value: 0n }] }] };
@@ -49,7 +49,7 @@ describe('自动化测试环境事实', () => {
     assert.ok(facts.listeners.some((f) => f.device === 'dut1' && f.triggers.some((t) => t.device === 'server0')), JSON.stringify(facts.listeners));
   });
 
-  it('部署按自动化测试环境座位收窄触发类型后，只剩 server 的网段又算盲；没有任何触发座位的网段仍盲', () => {
+  it("after the deployment narrows trigger types to test-bed seats, a subnet left with only a server is blind again, and a subnet with no trigger seat stays blind", () => {
     const doc = bedsOf();
     const bed = { ...doc[0], devices: [...doc[0].devices.filter((d) => d.type !== 'console' && d.name !== 'router0' && d.name !== 'client0'), { ...doc[0].devices.find((d) => d.name === 'server0')!, ipv4: [{ family: 'ipv4' as const, address: '192.0.2.190', subnet: '192.0.2.128/26', prefix: 26, value: 0n }] }] };
     // The deployment says this test bed's server has no usable host-shell seat, so a subnet that has only the server is blind again.
@@ -61,7 +61,7 @@ describe('自动化测试环境事实', () => {
     assert.ok(none.blind.length >= 2, JSON.stringify(none.blind));
   });
 
-  it('地址判读按数值：记法不同是同一个地址', () => {
+  it("an address is read by its numeric value: different spellings are the same address", () => {
     const bed = bedsOf()[0];
     const now = '2026-10-23T02:00:00.000Z';
     const leases = [{ key: 'bed/bed-a/ip/2001:db8:2::20', until: '2026-10-23T10:00:00.000Z', mine: true }];
@@ -74,7 +74,7 @@ describe('自动化测试环境事实', () => {
     assert.deepEqual(readAddress(bed, leases, now, '2001:db8:2::21'), { kind: 'off_bed' });
   });
 
-  it('地址判读：接口地址、分配到的地址（血缘租约）、自动化测试环境之外', () => {
+  it("address reading covers an interface address, an allocated address (a lineage lease), and an address off the test bed", () => {
     const bed = bedsOf()[0];
     const now = '2026-10-23T02:00:00.000Z';
     const leases = [

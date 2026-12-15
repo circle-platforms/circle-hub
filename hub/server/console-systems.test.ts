@@ -111,7 +111,7 @@ const fields = (password = PASSWORD): Record<string, string> => ({
   value_2: password,
 });
 
-describe('尝试连接', () => {
+describe("the 「尝试连接」 trial", () => {
   test('the interface tries the system read-only, records the trial and never exposes credential values', async () => {
     const admin = await signIn(server.admin.token);
     const listedBefore = await server.deps.resources.list(server.admin.principal);
