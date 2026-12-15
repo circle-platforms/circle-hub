@@ -5,7 +5,7 @@
 // Not read is not known (rule 9): an item that needs a reading function and has none, or whose reading fails, is reported
 // unknown (severity 严重问题, unknown_from_checker_error) and blocks readiness; it is never shown as normal or as clean.
 import { formatCallError } from '../../../contracts/generated/protocol.ts';
-import type { EnvironmentPrecheckReport, PrecheckFinding, StoredBedRecord } from './types.ts';
+import type { BedService, EnvironmentPrecheckReport, PrecheckFinding, StoredBedRecord } from './types.ts';
 
 export const ENV_PRECHECK_SCHEMA = 'env-precheck-contract@1' as const;
 export const PRECHECK_CHECKLIST_VERSION = 'infotest-1127-v1' as const;
@@ -52,6 +52,7 @@ export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   residual_config: '设备残留配置检查',
   workbook_case_preflight: '上机前逐用例配置与连通检查',
   // Layer 2: pre_dispatch_bed_6
+  bed_service: '对端服务与测试文件',
   bed_device_build: '设备在装构建与目标构建核对',
   bed_free_ips: '网段空闲地址池核对',
   bed_interface_addresses: '接口地址非空与无重复核对',
@@ -151,7 +152,34 @@ export interface AutoFixCheckProbe {
   check: () => Promise<{ ok: boolean; evidence: string }>;
 }
 
+export interface ServiceReading {
+  available: boolean;
+  authenticated?: boolean;
+  file?: { bytes: number; sha256: string };
+  reference: string;
+}
+
+export function serviceFinding(service: BedService, reading?: ServiceReading): PrecheckFinding {
+  const identity = service.name + ' (' + service.application + ')';
+  const key = 'bed_service';
+  if (!reading || !/^src:[0-9a-f]{64}$/.test(reading.reference) || typeof reading.available !== 'boolean' ||
+      (reading.available && service.auth_ref && typeof reading.authenticated !== 'boolean') ||
+      (reading.available && (!service.auth_ref || reading.authenticated) && service.file &&
+       (!reading.file || !Number.isSafeInteger(reading.file.bytes) || reading.file.bytes < 0 || !/^[0-9a-f]{64}$/.test(reading.file.sha256)))) {
+    return unreadFinding(key, identity + ' 缺少可核对的服务或文件读数', '补采对应服务的预检记录', service.host);
+  }
+  const problem = !reading.available ? '服务不可用' : service.auth_ref && !reading.authenticated ? '认证未通过' :
+    service.file && (reading.file?.sha256 !== service.file.sha256 || reading.file?.bytes !== service.file.bytes)
+      ? '测试文件长度或摘要不符' : null;
+  return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
+    severity: problem ? '严重问题' : '正常', remediation_kind: problem ? 'human_action' : 'notify_only',
+    evidence: identity + ' ' + (problem ?? '读数与登记一致') + ' ' + reading.reference,
+    next_action: problem ? '核对环境登记和对端服务' : '' };
+}
+
 export interface BedLayer2Probe {
+  // A trusted, read-only executor callback. JSON supplied by a member cannot implement it.
+  read_service?: (service: Readonly<BedService>) => Promise<ServiceReading | undefined>;
   target_build?: string;
   free_ip_pool?: readonly string[];
   expected_rules_identity_sha256?: string;
@@ -611,6 +639,13 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     const bed = input.bed;
     const probe = input.bed_probe ?? {};
     const targetDevices = (bed?.inventory.devices ?? []).filter((d) => d.dispatch_target);
+
+    for (const service of bed?.inventory.services ?? []) {
+      findings.push(await runProbeSafely('bed_service', service.host, 'automation_platform', async () => {
+        const reading = typeof probe.read_service === 'function' ? await probe.read_service(structuredClone(service)) : undefined;
+        return serviceFinding(service, reading);
+      }));
+    }
 
     // 1. bed_device_build: installed build matches target build across dispatch devices
     if (targetDevices.length === 0) {

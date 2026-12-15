@@ -108,3 +108,16 @@ node --test 'scripts/real/replay/submissions-*.test.ts'
 ```
 
 这些测试用合成的 Hub（`createTestHub`）、合成的任务包和一个临时 PostgreSQL，端到端走一遍：导出数据包、写记录导出、回放、改一条记录看到「不同」、损坏数据包被拒、候选任务包改绑。它们不在默认的 `npm run test:unit` 里。
+
+## 编译工作簿与设备回执的离线回放
+
+`replay-compile.ts` 读同一份 `replay-bundle@1`，每个 `--run` 指向一个已有工作簿和设备回传的验证运行。导出范围须包含它的脚本编写、重组、提交、核验、派发动作与原始对象。原始网关响应、派发结果和工作簿都要有完整字节。只从本机受信、已提交的历史和候选代码目录装入任务包。数据包里的命令、代码和模型决策都不会执行。
+
+```sh
+node --import ./scripts/real/replay/submissions-net-guard.mjs scripts/real/replay/replay-compile.ts \
+  --bundle "$BUNDLE" --repo "$HISTORICAL" --candidate "$CANDIDATE" --run "$VERIFY_RUN" --out "$NEW_DIR"
+```
+
+历史代码目录的重组包和编写包要与原运行锁定的摘要一致。程序重算记录信封和原件摘要，按各条计划所引回执找当时受理的重组记录，逐项核对节点、原句、引用、跨度和排除编号。原生成器从受理计划重建 Excel，独立读回工作簿，并核对派发请求、原始响应和结果记录。候选用相同原件重新投影并检查历史计划的块判据。旧工作簿始终按原生成器回读，不能算作候选已生成新工作簿。
+
+每个运行在私有目录写一份 JSON。每行保留原始判定、Hub 判定与块判据复核，`eligible` 只表示报告完整、日志关联且通过本次块判据核对。实际设备身份、配置恢复和交付仍需各自的证据。原始响应中有会话而派发结果没保留会话引用时，`sessions[].matches` 为空，不能认作内容不一致。没有完整输入或绑定不符时以 4 退出。提交受理和维护重验的差异仍由上面的提交回放逐条记录。

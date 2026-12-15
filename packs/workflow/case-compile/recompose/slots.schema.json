@@ -39,6 +39,119 @@
               "node"
             ]
           },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "selector": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "selector",
+                "text"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 2048
+          },
+          "execution_context": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "segment": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Public scope or segment identifier from the quoted path component."
+              },
+              "identity": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Public execution identity label from the path. Never supply a credential."
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Zero-based depth of the scope quote, starting at the root."
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Entire original path component at depth."
+              },
+              "identity_depth": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "identity_quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Entire original component at identity_depth when the identity occurs elsewhere."
+              }
+            },
+            "required": [
+              "segment",
+              "depth",
+              "quote"
+            ]
+          },
+          "execution_parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "segment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Public scope or segment identifier from the quoted path component."
+                },
+                "identity": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Public execution identity label from the path. Never supply a credential."
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Zero-based depth of the scope quote, starting at the root."
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Entire original path component at depth."
+                },
+                "identity_depth": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "identity_quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Entire original component at identity_depth when the identity occurs elsewhere."
+                },
+                "atom_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "segment",
+                "identity",
+                "depth",
+                "quote",
+                "atom_id"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2048
+          },
           "test_objective": {
             "type": "object",
             "additionalProperties": false,
