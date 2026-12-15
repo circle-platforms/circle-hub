@@ -1,4 +1,4 @@
-import { confirmedAddresses, executableParameterTexts, parameterConfirms, replacementApplied, sameAddress } from './address-position.ts';
+import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
 import { isRecord, failCall, localMinute, reportStatement } from './text.ts';
 import { movedText, type MovedCase } from './channels.ts';
 import type { DeliveryDisposition } from '../../../../contracts/generated/vocabulary.ts';
@@ -380,10 +380,16 @@ export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosu
   const declared = (data && Array.isArray(data.replacements) ? data.replacements : []).flatMap((row): Array<{ case: string; bed: string }> => (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string' && row.case !== row.bed ? [{ case: row.case, bed: row.bed }] : []));
   const texts = data ? executableParameterTexts(data) : [];
   const replacements: Array<{ case: string; bed: string }> = [], claims: Array<{ case: string; bed: string }> = [];
-  for (const row of declared) (texts.length > 0 && replacementApplied(texts, row.case, row.bed) ? replacements : claims).push(row);
+  const rebindings = data && isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings : [];
+  const pointed = (from: string, to: string): Array<Record<string, unknown>> => rebindings.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.slot === 'string' && positionalSlot(row.slot) && typeof row.from === 'string' && typeof row.to === 'string' && sameAddress(row.from, from) && sameAddress(row.to, to));
+  for (const row of declared) {
+    const rows = data ? pointed(row.case, row.bed) : [];
+    // A recorded parameter that does not hold this address is not applied, even when the address occurs somewhere else.
+    if (rows.length > 0 && !rows.every((rebinding) => parameterConfirms(data!, String(rebinding.slot), row.bed))) { claims.push(row); continue; }
+    (texts.length > 0 && replacementApplied(texts, row.case, row.bed) ? replacements : claims).push(row);
+  }
   const positions = texts.flatMap(confirmedAddresses);
   const listed = (from: string, to: string) => replacements.some((row) => sameAddress(row.case, from) && sameAddress(row.bed, to));
-  const rebindings = data && isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings : [];
   for (const row of rebindings) {
     if (!data || !isRecord(row)) continue;
     const slot = row.slot, from = row.from, to = row.to;

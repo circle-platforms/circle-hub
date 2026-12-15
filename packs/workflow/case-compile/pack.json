@@ -149,8 +149,8 @@
     },
     {
       "path": "functions/address-position.ts",
-      "sha256": "ea2ad7bd897f022779ec477926fe03eb622f26eaf0fea29f7354966121abbcc3",
-      "size": 4494
+      "sha256": "404bdb68656b81fd4572ad9c63c423f597646571bf002d2409708186465e4d1f",
+      "size": 5645
     },
     {
       "path": "functions/addresses.ts",
@@ -249,8 +249,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "b0780ab0c73f7ce112b2bead68b95da5f9560f193f904182504b944ca7559bae",
-      "size": 44761
+      "sha256": "ae6e6f307af131a74e44857915ce8d4787648e406bfb01c2e42f2b8ec6fbed77",
+      "size": 44951
     },
     {
       "path": "functions/client-cli.ts",
@@ -294,8 +294,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "5663df4146d5e885ce99ca100b9c93b33bc193f9afd4fa11f0f924da974a89be",
-      "size": 79263
+      "sha256": "60642432e7aa8a0ab25a8e13b6cf3c396df56d0feec3f5dff4507fa866f8c1a1",
+      "size": 79948
     },
     {
       "path": "functions/device-history.ts",
@@ -419,8 +419,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "2e4eb4c61aaf634f37491ae71d600bee370253ad6c83fd3c02c703f007807e90",
-      "size": 42406
+      "sha256": "eb1bc742467fdbcc8a2d42da2ee72eb6549e3509fa1bb5864d3d71ad66a33ff4",
+      "size": 45060
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
