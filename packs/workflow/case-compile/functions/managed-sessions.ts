@@ -121,10 +121,11 @@ export function readManagedSessions(input: unknown, contract: RuntimeContract, a
   if (!Array.isArray(input)) { issue('/execution_contexts', '执行上下文须为列表'); return sessions; }
   for (const [index, raw] of input.entries()) {
     const at = `/execution_contexts/${index}`;
-    if (!isRecord(raw) || Object.keys(raw).some(k => !['object','method','segment','id','identity','channel'].includes(k)) || (raw.channel !== undefined && !contextName(raw.channel)) || !contextName(raw.id) || !contextName(raw.object) || !contextName(raw.method) || (raw.segment !== null && !contextName(raw.segment)) || !contextName(raw.identity)) {
+    const { id, object, method, channel, ...scope } = isRecord(raw) ? raw : {};
+    if (!validContext(scope) || !contextName(id) || !contextName(object) || !contextName(method) || (channel !== undefined && !contextName(channel))) {
       issue(at, '执行上下文含 id、object、method、segment、identity 和可选的 channel，全局身份的 segment 为 null'); continue;
     }
-    const { id, object, method, segment, identity } = raw;
+    const { segment, identity } = scope;
     const call = allowed.find(row => row.object === object && row.method === method);
     const entry = runtimeMethod(contract, object, method);
     const context = entry?.authority?.parameters.context;
@@ -134,7 +135,7 @@ export function readManagedSessions(input: unknown, contract: RuntimeContract, a
         !context.type.values?.includes(id) || commands.length !== 1 || !commands[0].required || commands[0].redacted || call.parameters[commands[0].name] !== 'device_cli') {
       issue(at, '执行上下文需要启用的设备方法、唯一必填设备命令和枚举包含该 id 的必填关键字 context（角色 execution_context）'); continue;
     }
-    const row = { id, object, method, segment, identity, ...(raw.channel ? { channel: raw.channel } : {}) };
+    const row = { id, object, method, segment, identity, ...(channel ? { channel } : {}) };
     if (sessions.some(s => s.object === object && s.method === method && (s.id === id || sameContext(s, row)))) {
       issue(at, '同一对象方法的上下文标识与分区身份组合须一一对应'); continue;
     }

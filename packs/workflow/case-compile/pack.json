@@ -569,8 +569,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "bad01b6a7349920d0e841cd2079a2d82e800a1ecfd5515dd5528063bc89a7d11",
-      "size": 11077
+      "sha256": "ea77f21825018fdb22f25e043f7f70bba270dd9d10334344c84948d401c81385",
+      "size": 10923
     },
     {
       "path": "functions/manifest.ts",
