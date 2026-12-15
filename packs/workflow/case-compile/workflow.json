@@ -205,12 +205,12 @@
     },
     {
       "name": "batch",
-      "description": "整份用例数超过单批上限时，分批开的运行使用：从 1 开始的批号；运行只取 batches 里这一批的用例",
+      "description": "按执行身份、资源和容量分批时使用从 1 开始的批号，运行只取 batches 里这一批的用例",
       "required": false,
       "schema": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 64
+        "maximum": 1024
       }
     },
     {

@@ -284,7 +284,9 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         unexecuted += failed.length;
         const logBytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
         built.push({
-          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped || unverified ? { runner_verdict: row.verdict } : {}), ...(dropped ? { pass_review: dropped } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(row.execution_contexts ? { execution_contexts:row.execution_contexts } : {}),
+            ...(row.reported_verdict !== undefined && (row.execution_contexts || row.reported_verdict !== verdict) ? {runner_verdict:row.reported_verdict} :
+              dropped || unverified ? {runner_verdict:row.verdict} : {}), ...(dropped ? { pass_review: dropped } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }

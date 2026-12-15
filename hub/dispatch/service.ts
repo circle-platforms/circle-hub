@@ -1193,10 +1193,12 @@ export class DispatchService {
       if (!object(row)) continue;
       const relay = reported !== 'pass';
       const log = d.result.log ? at(row, d.result.log) : undefined;
-      const sessions = relay && d.result.sessions ? at(row, d.result.sessions) : undefined;
+      // Managed calls need their original output even if the target reports success. The failure relay stays separate.
+      const managed = binding.input?.execution_contexts && Object.hasOwn(binding.input.execution_contexts,id);
+      const sessions = (relay || managed) && d.result.sessions ? at(row, d.result.sessions) : undefined;
       const evidence: { log?: string; sessions?: Record<string, string> } = {};
       if (typeof log === 'string' && log) { const saved = await save(id, '日志', log, 'log.txt', relay); if (saved) evidence.log = saved; }
-      if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= {})[name] = saved; }
+      if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= Object.create(null))[name] = saved; }
       if (evidence.log || evidence.sessions) found.set(id, evidence);
     }
     return { found, returned };
@@ -1591,7 +1593,8 @@ export class DispatchService {
       const log = d.result.log ? at(row,d.result.log) : undefined;
       const expected = input.execution_contexts && Object.hasOwn(input.execution_contexts, id) ? input.execution_contexts[id] : undefined;
       const receipt = d.result.execution_contexts && at(row, d.result.execution_contexts);
-      const checked = expected && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
+      const dynamicSources = expected?.every(step => !step.selection || !!evidence.get(id)?.sessions?.[String(step.selection.source_row)]);
+      const checked = expected && dynamicSources === true && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
         d.result.sessions ? at(row, d.result.sessions) : undefined, remoteId);
       const observed = checked && expected?.some(s => s.observations) ? observationVerdict(expected, receipt) : undefined;
       const disposition = dynamicDisposition(observed === 'fail' ? 'fail' : reported, {...(expected ? { execution_contexts: checked === true, ...(observed ? { observations: observed !== 'inconc' } : {}) } : {}),owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);

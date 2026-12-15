@@ -104,7 +104,7 @@ for (const variant of ['matched','old','file','unknown','source','service','acto
         restored:base,executed_sha256:row.command_sha256,...(variant==='missing observation'?{}:{observations:[
           {id:'file@1',resource:'fixture',complete:true,facts:variant==='business'?{...file,bytes:7}:file},
         ]})}]};
-      return {...value,ownership:'owned',ownership_reason:null,rows:[{id:item,outcome:'good',log:'SYNTHETIC_END',observation:evidence}]};
+      return {...value,ownership:'owned',ownership_reason:null,rows:[{id:item,outcome:'good',log:'SYNTHETIC_END',sessions:{'8':'synthetic original\r\n'},observation:evidence}]};
     }});
     t.after(()=>c.close());
     const source=await c.kit.artifacts.ingest({bytes:Buffer.from('synthetic version evidence'), mediaType:'text/plain',
@@ -112,7 +112,7 @@ for (const variant of ['matched','old','file','unknown','source','service','acto
     const proof={version:'1',evidence:['src:'+source.body.sha256]};
     await c.registry.update(c.admin,c.executor.id,{...c.executor.definition,
       premises:{result_ownership:proof,execution_contexts:proof},execution_precheck:{runtime:'/runner',services:'/services'},
-      result:{...c.executor.definition.result,ownership:{pointer:'/ownership',value:'owned',reason:'/ownership_reason'},request_id:'/request',
+      result:{sessions:'/sessions',...c.executor.definition.result,ownership:{pointer:'/ownership',value:'owned',reason:'/ownership_reason'},request_id:'/request',
         log:'/log',closing_marker:'SYNTHETIC_END',execution_contexts:'/observation'}});
     const claim=c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0];
     Object.assign(claim.statement.data as object,{execution_contexts:{[item]:[requirement]},
@@ -129,6 +129,11 @@ for (const variant of ['matched','old','file','unknown','source','service','acto
     assert.ok(report?.bytes);
     const row=JSON.parse(new TextDecoder().decode(report.bytes)).rows[0];
     assert.equal(row.reported_verdict,'pass');
+    const sessionHash = sha256Hex('synthetic original\r\n');
+    assert.equal(row.evidence.sessions['8'],'src:'+sessionHash);
+    const stored = await c.kit.artifacts.source(c.owner,sessionHash);
+    assert.ok(stored?.bytes);
+    assert.equal(new TextDecoder().decode(stored.bytes),'synthetic original\r\n');
     assert.equal(row.verdict,variant==='matched'?'pass':variant==='business'?'fail':'inconc');
   });
 }

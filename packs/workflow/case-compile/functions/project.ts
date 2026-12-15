@@ -143,10 +143,17 @@ export function projectItems(input: unknown): unknown {
   const batchOf = new Map<object, number>();
   const buckets = new Map<string, { batch: number; size: number }>();
   let totalBatches = 0;
-  const assigned = taken.map(c => {
+  // A later model claim cannot change the membership of an already opened recomposition run.
+  // Isolate unresolved choices only when this environment actually offers incompatible destinations.
+  const authorized = profileRead.profile.execution_contexts ?? [];
+  const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
+  const resources = new Set(profileRead.profile.certification?.methods.flatMap(m =>
+    m.observations.map(rule => rule.resource ?? null)));
+  const assigned = taken.map((c, index) => {
     const scope = contextOf(c.node).execution_context;
     const identities = !scope ? [] : (Array.isArray(scope) ? scope : [scope]).map(x => JSON.stringify([x.segment,x.identity]));
-    const key = JSON.stringify([...new Set(identities)].sort());
+    const separate = (!scope && alternatives.size > 1) || resources.size > 1;
+    const key = separate ? String(index) : JSON.stringify([...new Set(identities)].sort());
     let group = buckets.get(key);
     if (!group || group.size === DISPATCH.max_items) {
       group = { batch: ++totalBatches, size: 0 };
@@ -171,8 +178,8 @@ export function projectItems(input: unknown): unknown {
   if (selected.length === 0) return whole ? refusal('autoid_not_found', `整份文档里按规则取不到带文字 autoid 的自动化用例（${read.unnumbered_autoids.length} 个用例没有 autoid）`, '核对用例文档和 case_rule：自动化用例要有文字 autoid 且没有声明不自动化') : refusal('autoid_not_found', '指定 autoid 在按规则抽取的用例里找不到', '核对用例文档和 case_rule，取得该用例原始 autoid 文字后重新开始运行');
   if (new Set(selected.map((value) => value.autoid)).size !== selected.length) return refusal('autoid_ambiguous', whole ? '整份文档里有重复的 autoid，工作簿和派发结果无法一一对应用例' : '指定 autoid 在用例文档里重复，无法确定一个用例', '作者修正重复编号并重新上传文档，再开始新运行');
   if (parameters.batch !== undefined) {
-    if (typeof parameters.batch !== 'number' || !Number.isInteger(parameters.batch) || parameters.batch < 1 || parameters.batch > 64) {
-      return refusal('invalid_parameter', 'parameters.batch 必须是从 1 开始的整数批号', '传 1..64 的整数批号', [], '/parameters/batch');
+    if (typeof parameters.batch !== 'number' || !Number.isInteger(parameters.batch) || parameters.batch < 1 || parameters.batch > MAX_COMPILE_CASES) {
+      return refusal('invalid_parameter', 'parameters.batch 必须是从 1 开始的整数批号', '传 1..1024 的整数批号', [], '/parameters/batch');
     }
   }
   totalBatches = Math.max(1,totalBatches);

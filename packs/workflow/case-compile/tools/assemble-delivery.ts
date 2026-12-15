@@ -626,9 +626,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         if (matching.length !== 1) failCall('invalid_parameters', `原始用例 ${autoid} 的最近一次自动化用例缺少唯一可生成的内容`, '请核对原脚本编写结果中的排除、跳过和自动化用例绑定，再重新核验');
         return matching[0];
       });
-      const bytes = generateWorkbookSet(selected, { merged: true });
-      unsuccessfulLast = volumeOrder(selected).moved;
-      outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };
+      // Historical workbooks keep their separate diagnostic artifact. Never synthesize an unverified managed volume.
+      if (selected.every(r => !r.profile.certification && !r.fields.execution_context)) {
+        const bytes = generateWorkbookSet(selected, { merged: true });
+        unsuccessfulLast = volumeOrder(selected).moved;
+        outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };
+      }
     }
 
     const logs: ReportInput['logs'] = {};
@@ -768,7 +771,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
       pass_volume: volumes.length > 1 ? { workbooks: verifiedWorkbooks, runs: volumes.map(d => d.run), items: acceptedItems } : assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
-      unsuccessful_volume: assembly.unsuccessful ? { file: 'unsuccessful_cases.xlsx', sha256: unsuccessfulFile!.sha256, items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
+      unsuccessful_volume: assembly.unsuccessful ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : {}), items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       incomplete: hints.length > 0,

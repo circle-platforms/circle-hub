@@ -167,6 +167,9 @@ test('declared global and partitioned identities are assigned separate stable ba
   const remaining = project(2,[first.items[0].fields.autoid]);
   assert.deepEqual(remaining.groups[0].batches.map(b=>[b.batch,b.total,b.count]),[[2,2,1]]);
   assert.equal(remaining.items[0].fields.autoid,second.items[0].fields.autoid);
+  for (const node of nodes) delete (node.data as Record<string,unknown>).execution_context;
+  assert.equal(project(1).items.length,1);
+  assert.equal(project(2).items[0].fields.autoid,second.items[0].fields.autoid);
 });
 
 test('an approved scope with no actor may bind only the sole authorized identity in that scope',()=>{
@@ -176,4 +179,29 @@ test('an approved scope with no actor may bind only the sole authorized identity
   assert.deepEqual(requiredContext(undefined,claim,[global,session,other]),required);
   assert.equal(requiredContext(undefined,claim,[session,{...session,identity:'another'}]),null);
   assert.equal(requiredContext(null,claim,[session]),null);
+});
+
+test('missing runtime evidence cannot direct a script rewrite or erase a prior observation', async ()=>{
+  const {assemble,failed,deliveryEvidence}=await import('./delivery.ts');
+  const evidence={checked:true,observed:'inconc',source:'src:'+'a'.repeat(64)};
+  const row={item:'a',verdict:'inconc',reported_verdict:'pass',execution_contexts:evidence,evidence:{log:'src:'+'b'.repeat(64)}};
+  assert.equal(failed(row,new Set()),false);
+  assert.equal(failed({...row,verdict:'fail',execution_contexts:{...evidence,observed:'fail'}},new Set()),true);
+  const run={run:'run_sample',job:'job',plan_run:'run_plan',sha256:'c'.repeat(64),items:['a'],rows:[row]};
+  const result=assemble(['a'],[run]);
+  assert.deepEqual(result.cases[0].history[0].execution_contexts,evidence);
+  assert.deepEqual(deliveryEvidence(result,['a'],[]),{original:1,compiled:1,executed:1,confirmed:0,runner_passed:1,delivered:0});
+});
+
+test('a later passing volume cannot cause an earlier overlapping workbook to be delivered twice or edited',async()=>{
+  const {assemble,deliveryEvidence}=await import('./delivery.ts');
+  const original = ['first','second','third'];
+  const volume=(run:string,items:string[])=>({run,items,plan_run:'run_plan',job:run,sha256:'a'.repeat(64),
+    rows:items.map(item=>({item,verdict:'pass'}))});
+  const previous=volume('previous',original.slice(0,2)), latest=volume('latest',original.slice(1));
+  const result=assemble(original,[previous,latest],{combineDisjointPasses:true});
+  assert.deepEqual(result.pass?.items,latest.items);
+  assert.equal(result.passRuns,undefined);
+  assert.equal(result.cases[0].status,'unsettled');
+  assert.equal(deliveryEvidence(result,original,[latest]).delivered,2);
 });

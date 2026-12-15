@@ -117,7 +117,7 @@ function batchCasesOf(open: Record<string, unknown>, batch: number | undefined):
     if (inBatches(open)) throw new MergeRefused(`本次编译分批，这一轮的批号是 ${numbers}，请用 --batch 指定当前批次`);
     return {};
   }
-  if (!Number.isInteger(batch) || batch < 1 || batch > 64) throw new MergeRefused('--batch 必须是从 1 开始的整数批号', '请传合法 --batch 后重试', [], SYSEXITS.EX_USAGE);
+  if (!Number.isInteger(batch) || batch < 1 || batch > 1024) throw new MergeRefused('--batch 必须是从 1 开始的整数批号', '请传合法 --batch 后重试', [], SYSEXITS.EX_USAGE);
   if (!batches.length) return { batch };
   const found = batches.find((b) => b.batch === batch);
   if (!found || !Array.isArray(found.cases) || !found.cases.every((v) => typeof v === 'string')) throw new MergeRefused(`--batch ${batch} 不在这一轮的批号里（${numbers}）`, '请传这些批号之一');

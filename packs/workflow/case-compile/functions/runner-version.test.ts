@@ -72,3 +72,20 @@ test('a registered file and the original explicit assertion cannot be replaced b
   node.declaration = {op:'not_found',literal:'literal'};
   assert.throws(()=>generateWorkbook(recipe));
 });
+
+test('the workbook claim freezes the structured rule and runner identity without adding a guessed command',async()=>{
+  const {recipe,cert}=v2();
+  const {docs}=fixture();
+  const {subjectOf}=await import('./test-support.ts');
+  const {workbookCheckInput}=await import('../testing/workbook-model.ts');
+  const {default:check}=await import('./workbook.ts');
+  delete cert.methods[0].observations[0].resource;
+  const input=subjectOf(recipe.slots,{...docs,profileDoc:{...docs.profileDoc,runtime:{...docs.profileDoc.runtime,certification:cert}}});
+  const bytes=generateWorkbook(recipe), base=workbookCheckInput(bytes);
+  const outcome=check({subject:{...base.subject,...input.subject,execution_context:recipe.fields.execution_context,
+      expected_nodes:recipe.fields.expected_nodes,fields:recipe.fields},objects:input.objects});
+  assert.equal(outcome[0].verdict,'pass',JSON.stringify(outcome));
+  assert.ok(outcome[0].data?.execution_runtime);
+  const proofs=outcome[0].data?.execution_contexts as Record<string, {observations?:unknown}[]>;
+  assert.deepEqual(proofs[recipe.fields.autoid][0].observations,[{id:'length@1',equals:{bytes:18}}]);
+});
