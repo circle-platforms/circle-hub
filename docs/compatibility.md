@@ -53,6 +53,7 @@
 
 ## 历史
 
+- 2026-12-15 `command-tools` 1.1.8 和 `case-compile` 3.30.33 在工作簿生成、逐行回读及清理时保留受管身份和动态参数来源。`recompose` 1.4.1 同步内嵌的命令工具。运行环境仅能选择执行器合约已启用且明确声明身份参数的方法。
 - 2026-12-15 `recompose` 1.4.0 保留原始路径，核对继承的执行范围和模型引用的身份。对应的 `case-compile` 3.30.32、`recompose-authority` 和 `recompose-adjudication` 1.1.27 识别新的重组版本。
 - 2026-12-15 执行器声明可提供 `premises.execution_contexts` 认证和 `result.execution_contexts` 回执位置。带执行身份要求的作业必须绑定请求号和工作簿摘要，逐行核对身份及恢复记录。旧作业没有这项证据。
 - 2026-12-15 `automation-platform` 1.1.0 的环境登记可包含 `services`。环境匹配按服务名、应用协议及可选文件摘要核对。上机前的服务检查没有读数时保持未知。`test-bed` 1.4.7 支持 `need.services`，预订同时包含承载服务的设备。原有清单无需增加字段。

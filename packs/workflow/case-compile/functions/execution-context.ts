@@ -1,7 +1,6 @@
 import { isRecord } from './text.ts';
 
 export interface ExecutionContext { segment: string; identity: string }
-export interface AuthoredContext { execution_context?: ExecutionContext | null }
 export interface PathClaim {
   segment: string;
   identity?: string;
@@ -21,6 +20,22 @@ export function citesContext(path: unknown, claim: PathClaim): boolean {
   if (identity_depth === undefined && identity_quote === undefined) return quote.includes(identity);
   return typeof identity_depth === 'number' && Number.isSafeInteger(identity_depth) && identity_depth >= 0 &&
     typeof identity_quote === 'string' && path[identity_depth] === identity_quote && identity_quote.includes(identity);
+}
+export interface ExecutionPart extends ExecutionContext { atom_id: string }
+export type ExecutionScope = ExecutionContext | ExecutionPart[];
+export interface AuthoredContext { execution_context?: ExecutionScope | null }
+
+export function validParts(value: unknown): value is ExecutionPart[] {
+  if (!Array.isArray(value) || value.length < 2) return false;
+  const seen = new Set<string>();
+  for (const part of value) {
+    if (!isRecord(part) || Object.keys(part).length !== 3 || !contextName(part.atom_id) ||
+      !validContext({ segment: part.segment, identity: part.identity })) return false;
+    const key = JSON.stringify([part.atom_id, part.segment, part.identity]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
 }
 
 export function contextName(value: unknown): value is string {

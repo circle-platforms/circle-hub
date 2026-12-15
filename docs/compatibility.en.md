@@ -54,6 +54,7 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 `command-tools` 1.1.8 and `case-compile` 3.30.33 preserve managed identities and dynamic input sources through generation, independent row checks and cleanup. `recompose` 1.4.1 updates its embedded command tools. A runtime profile may select only enabled executor methods with a declared context argument.
 - 2026-12-15 `recompose` 1.4.0 preserves the source path and checks inherited scope and quoted identity claims. `case-compile` 3.30.32, `recompose-authority` and `recompose-adjudication` 1.1.27 recognize the new recomposition version.
 - 2026-12-15 Executors can declare `premises.execution_contexts` certification and a `result.execution_contexts` receipt pointer. Identity-scoped jobs require request and workbook binding, row-level execution and restoration observations. Legacy jobs lack this evidence.
 - 2026-12-15 `automation-platform` 1.1.0 accepts optional `services` in environment registrations. Matching uses the service name, application protocol and optional file digest. Availability remains unknown without readings before dispatch. `test-bed` 1.4.7 accepts `need.services` and reserves the hosts of the requested services. Existing manifests remain valid.

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -23,7 +23,7 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.7",
+      "version": "1.1.8",
       "module": "command-check"
     }
   ],
@@ -50,8 +50,8 @@
     },
     {
       "path": "functions/execution-context.ts",
-      "sha256": "94c938f86d5ede4e336da224a5e5553a760f1e2bc36b917a36d88305d883feb8",
-      "size": 3060
+      "sha256": "0c975554cb586912586d8f1df91d539bf957044111c9a2561984b4ddc893ec62",
+      "size": 3730
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "43190aec8547a7fcd125f2f9ad7a8e3a475d72df7bca98023a11fdf17a0c1fd8",
-      "size": 5342
+      "sha256": "4b4157a06b43c4acd6dea545b1396234427a5ecb0d375e57d8eaf2939cba34f7",
+      "size": 5350
     },
     {
       "path": "functions/record-shape.ts",
