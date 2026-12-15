@@ -185,7 +185,12 @@ test('same_subnet_as chooses a verified subnet and stays feasible when the relat
   missingLease.leases = [{ key: 'bed/bed-a/ip/192.0.2.250', until: null, mine: true }];
   for (const reverse of [false, true]) refused(loweredLine(relate(client, lease, reverse), missingLease));
 
-  const custom = { role: 'custom', family: 'ipv4', literal: '203.0.113.9' };
-  assert.equal(lineOf(loweredLine({ anchor: client, server: { ...custom, same_subnet_as: 'anchor' } }, ctx())), 'echo 192.0.2.80 203.0.113.9');
-  assert.equal(lineOf(loweredLine({ anchor: custom, server: { ...client, same_subnet_as: 'anchor' } }, ctx())), 'echo 203.0.113.9 192.0.2.80');
+  const customOn = { role: 'custom', family: 'ipv4', literal: '192.0.2.74' };
+  const customOff = { role: 'custom', family: 'ipv4', literal: '192.0.2.10' };
+  for (const reverse of [false, true]) {
+    assert.equal(lineOf(loweredLine(relate(client, customOn, reverse), ctx())), 'echo 192.0.2.80 192.0.2.74');
+    refused(loweredLine(relate(client, customOff, reverse), ctx()));
+  }
+  assert.equal(lineOf(loweredLine({ server: customOff }, ctx(), 'echo ${addr:server}')), 'echo 192.0.2.10');
+  assert.equal(lineOf(loweredLine({ server: { role: 'custom', family: 'ipv4', literal: '203.0.113.9' } }, ctx(), 'echo ${addr:server}')), 'echo 203.0.113.9');
 });

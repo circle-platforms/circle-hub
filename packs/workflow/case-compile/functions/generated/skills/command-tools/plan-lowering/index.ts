@@ -193,37 +193,37 @@ function soleInterfaceSubnet(ifaces: readonly LoweringIface[], family: AddressFa
   return found.size === 1 ? [...found][0]! : null;
 }
 
+type AddressCandidate = { ip: string; subnet: string | null };
+
 /**
  * Addresses this binding can use, in the existing seat / device / value order.
- * A service is usable only on a subnet of an interface of its host. A lease keeps the one inventory subnet that contains it.
- * reqSubnet filters to that subnet. It is never written onto a candidate that does not already have it.
- * A custom literal has no inventory subnet and is not filtered.
+ * A service keeps the one subnet of an interface on its host. A lease or a custom literal keeps the one inventory subnet that contains it.
+ * A subnet that is not that unique interface subnet stays null and is not asserted.
+ * Each binding is listed once; the same_subnet_as choice below does not list it again.
  */
-function addressCandidates(spec: AddressBindingSpec, reqSubnet: string | null, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): Array<{ ip: string; subnet: string | null }> {
+function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): AddressCandidate[] {
+  const bedIfaces = ctx.bed?.devices.flatMap((dev) => [...dev.ipv4, ...dev.ipv6]) ?? [];
   if (spec.role === 'custom') {
-    const p = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
-    return p && p.family === spec.family ? [{ ip: spec.literal!, subnet: null }] : [];
+    const parsed = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
+    if (!parsed || parsed.family !== spec.family) return [];
+    return [{ ip: spec.literal!, subnet: soleInterfaceSubnet(bedIfaces, spec.family, parsed.value) }];
   }
   if (!ctx.bed) return [];
   const excluded = new Set(spec.exclude_seats ?? []);
   if (spec.role === 'leased_ip') {
     const prefix = `bed/${ctx.bed.name}/ip/`, nowMs = Date.parse(ctx.now ?? new Date(0).toISOString());
-    const ifaces = ctx.bed.devices.flatMap((dev) => [...dev.ipv4, ...dev.ipv6]);
     return (ctx.leases ?? []).filter((l) => l.mine === true && (l.until === null || Date.parse(l.until) > nowMs) && l.key.startsWith(prefix))
       .map((l) => ({ ip: l.key.slice(prefix.length), parsed: addressKeyOf(l.key.slice(prefix.length)) }))
       .filter((c): c is { ip: string; parsed: NonNullable<ReturnType<typeof addressKeyOf>> } => Boolean(c.parsed) && c.parsed!.family === spec.family)
       .sort((a, b) => (a.parsed.value < b.parsed.value ? -1 : a.parsed.value > b.parsed.value ? 1 : 0))
-      .flatMap((c) => {
-        const subnet = soleInterfaceSubnet(ifaces, spec.family, c.parsed.value);
-        return reqSubnet !== null && subnet !== reqSubnet ? [] : [{ ip: c.ip, subnet }];
-      });
+      .map((c) => ({ ip: c.ip, subnet: soleInterfaceSubnet(bedIfaces, spec.family, c.parsed.value) }));
   }
   const cands: Array<{ ordinal: number; device: string; value: bigint; ip: string; subnet: string | null }> = [];
   for (const dev of ctx.bed.devices) {
     if ((spec.device && dev.name !== spec.device) || excluded.has(dev.name)) continue;
     const okRole = spec.role === 'dut_interface' ? dev.type === 'load-balancer' : spec.role === 'backend_server' ? dev.type === 'server' : dev.type !== 'load-balancer' && dev.type !== 'console';
     if (!okRole) continue;
-    for (const iface of spec.family === 'ipv4' ? dev.ipv4 : dev.ipv6) if (reqSubnet === null || iface.subnet === reqSubnet) cands.push({ ordinal: seatOrdinal.get(dev.name) ?? 9999, device: dev.name, value: iface.value, ip: iface.address, subnet: iface.subnet });
+    for (const iface of spec.family === 'ipv4' ? dev.ipv4 : dev.ipv6) cands.push({ ordinal: seatOrdinal.get(dev.name) ?? 9999, device: dev.name, value: iface.value, ip: iface.address, subnet: iface.subnet });
   }
   if (spec.role === 'backend_server') {
     for (const svc of ctx.bed.services) {
@@ -233,7 +233,7 @@ function addressCandidates(spec: AddressBindingSpec, reqSubnet: string | null, c
       const parsed = addressKeyOf(svc.ip);
       if (!parsed || parsed.family !== spec.family) continue;
       const subnet = soleInterfaceSubnet(hostDev ? (spec.family === 'ipv4' ? hostDev.ipv4 : hostDev.ipv6) : [], spec.family, parsed.value);
-      if (subnet === null || (reqSubnet !== null && subnet !== reqSubnet)) continue;
+      if (subnet === null) continue;
       cands.push({ ordinal: 9999, device: svc.host, value: parsed.value, ip: svc.ip, subnet });
     }
   }
@@ -241,8 +241,12 @@ function addressCandidates(spec: AddressBindingSpec, reqSubnet: string | null, c
   return cands.map(({ ip, subnet }) => ({ ip, subnet }));
 }
 
-/** Bindings that must share one subnet. same_subnet_as is equality, so the undirected component is one subnet or it is not feasible. */
-function subnetComponent(bindings: Record<string, AddressBindingSpec>, start: string): Set<string> {
+/**
+ * One pass over same_subnet_as. A component with a single root shares the intersection of its proved subnets.
+ * The root's existing candidate order picks that subnet. A cycle has no root and is left to the dependency loop.
+ * A binding alone keeps its first candidate, including a custom literal whose subnet cannot be proved.
+ */
+function sameSubnetChoices(bindings: Record<string, AddressBindingSpec>, candidates: ReadonlyMap<string, AddressCandidate[]>): Map<string, AddressCandidate | null> {
   const next = new Map<string, string[]>();
   for (const key of Object.keys(bindings)) next.set(key, []);
   for (const [key, spec] of Object.entries(bindings)) {
@@ -251,40 +255,42 @@ function subnetComponent(bindings: Record<string, AddressBindingSpec>, start: st
     next.get(key)!.push(other);
     next.get(other)!.push(key);
   }
-  const seen = new Set<string>();
-  const stack = [start];
-  while (stack.length > 0) {
-    const key = stack.pop()!;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    for (const name of next.get(key) ?? []) if (!seen.has(name)) stack.push(name);
-  }
-  return seen;
-}
-
-/**
- * A candidate subnet can be chosen when every other binding in the component has an address on it.
- * A null subnet does not prove that (a custom literal still does not constrain the others).
- * Candidates stay in their existing order, so the first address that meets the constraint is the one that was chosen when it already did.
- */
-function subnetIsFeasible(spec: AddressBindingSpec, subnet: string | null, component: ReadonlySet<string>, key: string, bindings: Record<string, AddressBindingSpec>, resolved: ReadonlyMap<string, { subnet: string | null }>, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): boolean {
-  if (subnet === null) return spec.role === 'custom' || component.size === 1;
-  for (const other of component) {
-    if (other === key) continue;
-    const held = resolved.get(other);
-    if (held) {
-      if (held.subnet !== null && held.subnet !== subnet) return false;
-      continue;
+  const choice = new Map<string, AddressCandidate | null>(), seen = new Set<string>();
+  for (const start of Object.keys(bindings)) {
+    if (seen.has(start)) continue;
+    const members: string[] = [];
+    const stack = [start];
+    while (stack.length > 0) {
+      const key = stack.pop()!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      members.push(key);
+      for (const name of next.get(key) ?? []) if (!seen.has(name)) stack.push(name);
     }
-    if (addressCandidates(bindings[other]!, subnet, ctx, seatOrdinal).length === 0) return false;
+    const roots = members.filter((key) => { const dep = bindings[key]!.same_subnet_as; return !dep || !members.includes(dep); });
+    if (roots.length !== 1) continue;
+    const root = roots[0]!;
+    if (members.length === 1) { choice.set(root, candidates.get(root)?.[0] ?? null); continue; }
+    let shared: Set<string> | null = null;
+    for (const key of members) {
+      const mine = new Set<string>();
+      for (const cand of candidates.get(key) ?? []) if (cand.subnet !== null) mine.add(cand.subnet);
+      if (shared === null) shared = mine;
+      else for (const subnet of [...shared]) if (!mine.has(subnet)) shared.delete(subnet);
+    }
+    const chosen = (candidates.get(root) ?? []).find((cand) => cand.subnet !== null && shared!.has(cand.subnet));
+    for (const key of members) choice.set(key, chosen ? (candidates.get(key) ?? []).find((cand) => cand.subnet === chosen.subnet) ?? null : null);
   }
-  return true;
+  return choice;
 }
 
 function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
   const resolved = new Map<string, { ip: string; subnet: string | null }>(), replacements: Array<{ case: string; bed: string }> = [], problems: PlanLoweringProblem[] = [];
   if (!bindings) return { resolved, replacements, problems };
-  const remaining = new Set(Object.keys(bindings).sort()), seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
+  const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
+  const candidates = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
+  const choice = sameSubnetChoices(bindings, candidates);
+  const remaining = new Set(Object.keys(bindings).sort());
   while (remaining.size > 0) {
     let progressed = false;
     for (const key of [...remaining]) {
@@ -293,9 +299,8 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `同网段引用 ${spec.same_subnet_as} 未声明或成环` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
-        const component = subnetComponent(bindings, key);
-        const pick = addressCandidates(spec, reqSubnet, ctx, seatOrdinal).find((cand) => subnetIsFeasible(spec, cand.subnet, component, key, bindings, resolved, ctx, seatOrdinal)) ?? null;
-        if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
+        const pick = choice.get(key) ?? null;
+        if (!pick || (reqSubnet !== null && pick.subnet !== reqSubnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
         else {
           resolved.set(key, pick);
           if (spec.author_case_literal) {
