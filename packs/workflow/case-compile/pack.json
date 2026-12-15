@@ -249,8 +249,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "b642d14c1aaad30259e016425523100f652069ed5650347496f682056facfe6d",
-      "size": 44949
+      "sha256": "b0780ab0c73f7ce112b2bead68b95da5f9560f193f904182504b944ca7559bae",
+      "size": 44761
     },
     {
       "path": "functions/client-cli.ts",

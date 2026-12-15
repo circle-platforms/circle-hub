@@ -11,7 +11,7 @@ import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './cha
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
 import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
-import { executableParameterTexts, replacementApplied, parameterConfirms } from './address-position.ts';
+import { parameterConfirms } from './address-position.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -183,7 +183,6 @@ export function checkAddresses(input: unknown): Outcome[] {
   const kept:string[]=[];
   const from=new Set<string>(),to=new Set<string>();
   const record=isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition;
-  const parameterTexts=executableParameterTexts(slots);
   const refuseUse=(fromText:string,toText:string,at:string,place:string)=>{
     const source=addressKey(fromText),target=addressKey(toText);
     if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));return;}
@@ -197,7 +196,6 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(!source||!target||from.has(source)||to.has(target)||source.split(':')[0]!==target.split(':')[0])out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));
     if(source&&target&&source!==target&&slots.replacements.some((other,j)=>j!==i&&addressKey(other.case)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
     if(source)from.add(source);if(target)to.add(target);
-    if(!replacementApplied(parameterTexts,replacement.case,replacement.bed))continue;
     refuseUse(replacement.case,replacement.bed,at,`${PLAN_DATA}/replacements/${i}`);
     if(source&&target)checked.add(`${source}\0${target}`);
   }
