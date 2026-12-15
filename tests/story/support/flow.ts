@@ -36,6 +36,8 @@ export interface FlowRun {
   submissions: number[];
   /** The original cases the devices failed during this launch. */
   failed: string[];
+  /** The knowledge root of the build before and after the newer revision this launch was asked to have (`revision`). */
+  roots?: { before: string; after: string };
 }
 
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
@@ -57,9 +59,11 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
  * declares them skipped and the reason it gives, `weight` the bytes of text every recomposition record and every plan carries on top of the
  * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each), `slip` the case (named like a
- * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call).
+ * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
+ * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
+ * open by then, those of this batch are not).
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number } }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number } }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -103,6 +107,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const slipped = new Map<string, number>();
 
   const commands: FlowRun['commands'] = [], agents: string[] = [];
+  let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
@@ -133,6 +138,8 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
     agents.push(label);
     const [kind, k] = label.split(' ') as [string, string];
     if (kind === '重组') {
+      // the subagents of a batch are asked side by side: the revision happens once, and each of them goes on when it is read
+      if (options.revision !== undefined && caseOf(k).batch === options.revision.batch) roots = await (revising ??= bed.newerKnowledge());
       // the lite record the story's recomposition is made from (compile.ts startCompile)
       const c = caseOf(k), st = state(), item = json(join(folder, st.recompose_dir, 'items', c.recompose.index + '.json'));
       const atoms = Array.isArray(item.fields?.atoms) ? item.fields.atoms : [];
@@ -194,5 +201,5 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
   const result = (await body(guarded(agent), guarded(execute), args, () => undefined, () => undefined)) as Record<string, unknown>;
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed] };
+  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], ...(roots === undefined ? {} : { roots }) };
 }
