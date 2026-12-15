@@ -224,7 +224,7 @@ export default function project(input: unknown): unknown {
           owners.push({ item: entry.item, block: b });
           deliveredLocations.set(key, owners);
         } else {
-          // 分区只有 accepted、rejected、quarantined、pending：不是 accepted 的都算没交付。
+          // The partition is only accepted, rejected, quarantined and pending: anything other than accepted counts as not delivered.
           unfinishedIds.push({ item: entry.item, block: b });
         }
       }
