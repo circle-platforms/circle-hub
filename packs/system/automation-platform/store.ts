@@ -5,6 +5,7 @@ import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  verifiedServices,
   residualReadUnknown,
   runAutoFixStep,
   runAutomationPrecheck,
@@ -1181,7 +1182,8 @@ export class AutomationPlatformStore {
     // What this answer tells the member the devices hold is what he can later agree to have cleared; a scan that was not read tells him nothing.
     const scanned = layer !== 'pre_dispatch_workbook_4' && typeof (probe.check_residuals ?? probe.bed_probe?.residual_observations) === 'function' && !residualReadUnknown(report);
     if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
-    const formatted = formatAutomationPrecheckReport(report);
+    const verified = services ? verifiedServices(bed.inventory.services ?? [], services) : [];
+    const formatted = formatAutomationPrecheckReport(report, verified);
     const unknownItems = unknownTitles(report.findings);
     const summaryPrefix =
       unknownItems.length > 0
@@ -1196,6 +1198,7 @@ export class AutomationPlatformStore {
       data: {
         ...report,
         formatted,
+        ...(verified.length ? { verified_services: verified } : {}),
       },
     };
   }

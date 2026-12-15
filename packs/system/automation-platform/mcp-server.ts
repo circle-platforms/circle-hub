@@ -319,9 +319,16 @@ function mcpReply(result: PlatformToolResult) {
       structuredContent: { ok: false, code: result.code, message: result.text, ...(result.data ?? {}) },
     };
   }
+  const content = [{ type: 'text' as const, text: result.text }];
+  if (Array.isArray(result.data.verified_services)) {
+    const readings = result.data.verified_services;
+    const sources = [...new Set(readings.map(row => row.reference))];
+    if (sources.length) content.push({ type: 'text', text: '供模型引用\n' + sources.map(ref =>
+      readings.filter(row => row.reference === ref).map(row => row.name).join('、') + ' ' + ref).join('\n') });
+  }
   return {
     isError: false,
-    content: [{ type: 'text' as const, text: result.text }],
+    content,
     structuredContent: { ok: true, ...result.data },
   };
 }

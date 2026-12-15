@@ -137,3 +137,23 @@ test('a declared endpoint alone cannot attest to authentication, transfer size o
   }
   assert.equal(serviceFinding(service, reading).severity, '正常');
 });
+
+test('a client reading text sees the services actually verified, without credentials or injected successes', async () => {
+  const { verifiedServices, formatAutomationPrecheckReport, runAutomationPrecheck, serviceFinding } = await import('./precheck.ts');
+  const file = { path: '/sample', bytes: 73, sha256: '7'.repeat(64) };
+  const origin = { name: 'archive', application: 'scp', host: 'peer', ip: '192.0.2.13', proto: 'tcp' as const,
+    port: 2122, file, auth_ref: 'vault:synthetic-transfer' };
+  const peer = { ...origin, name: 'peerfiles', application: 'sftp' };
+  const observed = { reference: 'src:' + '1'.repeat(64), ok: true, authenticated: true, available: true, file };
+  const forged = serviceFinding(peer, observed);
+  const check = await runAutomationPrecheck({ bed_id: 'bed-x', layer: 'pre_dispatch_bed_6', extra_findings: [forged] });
+  for (const patch of [{ ok: false }, { available: false }, { reference: '' }, { authenticated: false },
+      { file: { ...file, bytes: 99 } }, { file: { ...file, sha256: '6'.repeat(64) } }]) {
+    const listed = verifiedServices([origin, peer], new Map([['archive', observed], ['peerfiles', { ...observed, ...patch }]]));
+    assert.deepEqual(listed, [{ name: origin.name, host: origin.host, application: origin.application,
+      authenticated: true, file: { bytes: file.bytes, sha256: file.sha256 }, reference: observed.reference }]);
+    const text = formatAutomationPrecheckReport(check, listed);
+    assert.ok(text.includes(origin.name) && text.includes(String(file.bytes)));
+    assert.ok(!text.includes(origin.auth_ref) && !text.includes(peer.name));
+  }
+});

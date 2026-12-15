@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-16 Automation platform 1.2.1 test candidate. The pre-dispatch environment check lists services verified by the gateway in the current request. Structured replies can include `verified_services`. A separate text block maps names to source records. Workbook format and dispatch conditions are unchanged.
+
 - 2026-12-16 Gateway 0.6.1 test candidate verifies the same read-only archive over SCP and SFTP on one SSH port. Each application has its own reading, even when the files are identical.
 
 - 2026-12-16 Test candidates. Automation platform 1.2.0 includes registered services in `bed/list` and `bed/match` and omits credential references. An executor may declare a read-only `service_probe` so the Hub can read named services under a lease. Gateway 0.6.0 supports `services_only` in `env_prepare`. Both `test-bed@1.5.0` and `case-compile@3.35.0` recognize a device-local file (`application=file`, `proto=local`, port 0). Update the gateway, Hub and both workflows before registering local files. Older executors can continue using their job precheck.

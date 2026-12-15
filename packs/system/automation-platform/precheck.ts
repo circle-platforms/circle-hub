@@ -1032,8 +1032,23 @@ export async function executeResidualCleanupWithRecheck(options: {
   return { ok: true, cleared: itemsToClear, remaining: [] };
 }
 
+// Only gateway readings can establish a successful service check. A caller can add
+// findings to the report, so never extract service results from their wording.
+export function verifiedServices(services: readonly BedService[], readings: ReadonlyMap<string, ServiceReading>) {
+  return services.flatMap(service => {
+    const reading = readings.get(service.name);
+    if (reading?.ok !== true || reading.available !== true || reading.authenticated === false ||
+        serviceFinding(service, reading).severity !== '正常') return [];
+    return [{
+      name: service.name, host: service.host, application: service.application, reference: reading.reference,
+      ...(service.auth_ref ? { authenticated: true } : {}),
+      ...(service.file && reading.file ? { file: { bytes: reading.file.bytes, sha256: reading.file.sha256 } } : {}),
+    }];
+  });
+}
+
 /** Rule #8: formats precheck findings for display using ONLY `title_zh` (never raw internal keys). */
-export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport): string {
+export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport, services: ReturnType<typeof verifiedServices> = []): string {
   const hasUnknown = report.findings.some((f) => f.unknown_from_checker_error === true);
   const statusLabel = hasUnknown ? '环境未知（暂不放行）' : report.ready ? '可继续' : '尚有阻断项';
   const lines = [`环境预检查（${report.bed_id}）：${statusLabel}`];
@@ -1046,6 +1061,14 @@ export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport
     const all = [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear];
     lines.push(`待确认清理清单（共 ${all.length} 项）：`);
     for (const item of all) lines.push(`  - ${item}`);
+  }
+  if (services.length) {
+    lines.push(`网关已核对 ${services.length} 项服务。设备端的用例结果另行核对。`);
+    for (const service of services) {
+      const auth = service.authenticated ? '，认证成功' : '';
+      const file = service.file ? `，文件 ${service.file.bytes} 字节，摘要一致` : '';
+      lines.push(`- ${service.name}（${service.host}，${service.application}）${auth}${file}`);
+    }
   }
   return lines.join('\n');
 }
