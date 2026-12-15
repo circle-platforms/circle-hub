@@ -5,7 +5,6 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { AssembledHub } from '../../../hub/server/assemble/hub.ts';
 import { writePack, type PackDescription } from '../../../hub/runs/api.ts';
 import { openPackTestbed, type PackTestbed } from '../../../hub/runs/packs/testing/setup.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
@@ -67,7 +66,7 @@ test('a later successful publish drops that pack refusal and keeps an unrelated 
     { dir: baseDir, id: 'synthetic-replay-base', version: '1.0.0', kind: 'skill' },
     { dir: stuckDir, id: 'synthetic-replay-stuck', version: '1.0.0', kind: 'skill' },
   ];
-  const hub = { records: bed.kit, registry: bed.registry } as AssembledHub;
+  const hub = { records: bed.kit, registry: bed.registry };
   const lines: string[] = [];
   const refused = await publishMissing(hub, bed.admin, repo, directories, (line) => lines.push(line));
 

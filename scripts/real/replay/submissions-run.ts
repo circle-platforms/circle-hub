@@ -79,7 +79,8 @@ async function runFacts(recorded: RecordedExport, run: string): Promise<RunFacts
   return body.pack === undefined || body.pack_digest === undefined ? null : { pack: body.pack, pack_digest: body.pack_digest, skills: body.skills ?? [] };
 }
 
-export async function publishMissing(hub: AssembledHub, admin: Principal, repo: string, directories: readonly PackDirectory[], log: (line: string) => void): Promise<Map<string, string>> {
+/** Publication uses the records kit's publish right and the pack registry. The rest of an assembled Hub is not read. */
+export async function publishMissing(hub: Pick<AssembledHub, 'records' | 'registry'>, admin: Principal, repo: string, directories: readonly PackDirectory[], log: (line: string) => void): Promise<Map<string, string>> {
   await hub.records.authorizations.grantPublishRight(admin, admin.id, '回放候选提交的任务包');
   const order = ['skill', 'system', 'product', 'workflow'];
   const sorted = [...directories].sort((a, b) => (order.indexOf(a.kind) < 0 ? 9 : order.indexOf(a.kind)) - (order.indexOf(b.kind) < 0 ? 9 : order.indexOf(b.kind)));
