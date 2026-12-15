@@ -318,6 +318,19 @@ export async function submissionsOf(store: RecordStore, run: string): Promise<St
   return all((cursor) => store.find<unknown>({ key: INDEX.submissionRun, value: run, kind: 'submission', limit: 500, cursor }));
 }
 
+/** The digests of every submission record of a run, in record sequence: without their bodies where the store lists digests. */
+export async function submissionDigestsOf(store: RecordStore, run: string): Promise<string[]> {
+  if (store.findDigests === undefined) return (await submissionsOf(store, run)).map((record) => record.digest);
+  const out: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: Page<string> = await store.findDigests({ key: INDEX.submissionRun, value: run, kind: 'submission', limit: 500, cursor });
+    out.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== null);
+  return out;
+}
+
 /** Appends the result record alone; `index` adds entries. The engine stores a result with its summary through saveResult (result-summary.ts). */
 export async function putResult(store: RecordStore, result: ValidationResult, createdAt: string, tx?: Transaction, index: readonly IndexEntry[] = []): Promise<StoredRecord<ValidationResult>> {
   const body = ValidationResult.parse(result);

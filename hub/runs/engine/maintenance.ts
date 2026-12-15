@@ -17,11 +17,11 @@ import { DELIVERY_DISPOSITION } from '../../../contracts/generated/vocabulary.ts
 import { ieee1044ForAttribution, summarizeVerdicts } from '../../../contracts/src/validation.ts';
 import { attributionByReason } from './terminals.ts';
 import type { EngineContext } from './deps.ts';
-import {latestAccepted,listRunRecords,putAction,runById,submissionsOf,submissionByDigest,actionOfSubmission,actionsOf,isVerbatimObject} from './store.ts';
-import {saveResult} from './result-summary.ts';
+import {latestAccepted,listRunRecords,putAction,runById,submissionDigestsOf,submissionByDigest,actionOfSubmission,actionsOf,isVerbatimObject} from './store.ts';
+import {latestAcceptedSummary,saveResult} from './result-summary.ts';
 import { putRequest, recordResultRequests, requestRecords, requestRecordsIn, answerRequest, answerSuccessorRequests, requestKey, requestKeyOf, RequestBodySchema, type RequestBody, type RequestScope, type RequestView } from './requests.ts';
-import { restoreLegacyRequests,restoreRecordedRequests } from './maintenance-requests.ts';
-import { canFollow, clearRequestWork, noteChanges, noteDeadlines, noteRequests, noteVisit, requestsAwaitWork, type MaintenanceMemory } from './maintenance-memory.ts';
+import { mayRestoreRequests,restoreLegacyRequests,restoreRecordedRequests } from './maintenance-requests.ts';
+import { canFollow, clearRequestWork, noteChanges, noteDeadlines, noteRequests, noteResultFacts, noteVisit, requestsAwaitWork, type MaintenanceMemory, type ResultFacts } from './maintenance-memory.ts';
 
 const RUN_PAGE_SIZE = 4;
 const nextDue = (ctx: EngineContext) => new Date(ctx.now().getTime() + 86_400_000).toISOString();
@@ -58,6 +58,8 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
   const started=ctx.now().getTime();
   const store=ctx.deps.records.store;
   const following=memory!==undefined&&canFollow(ctx)?memory:undefined;
+  // Scheduled passes keep what they learned from a result; a pass asked for on its own keeps it for its own visits.
+  const facts=memory?.results??new Map<string,ResultFacts>();
   if(following){await noteChanges(ctx,following);noteDeadlines(following,started);}
   if(!following||following.fullAt===null||started-following.fullAt>=FULL_PASS_MS){
     if(following)following.requests.all=true;
@@ -66,7 +68,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
       const page:Page<StoredRecord<RunRecord>>=await listRunRecords(store,{}, {limit:RUN_PAGE_SIZE,cursor});
       for(const run of page.items){if(stop())return;
         if(following)noteVisit(following,run.body,started);
-        await visitRun(ctx,run,reservations,following?.watching);}
+        await visitRun(ctx,run,reservations,facts,following?.watching);}
       cursor=page.next;
     }while(cursor!==null);
     if(following){following.fullAt=started;following.visits.clear();following.started.clear();}
@@ -77,7 +79,7 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
       const run=await runById(store,id);
       if(!run)continue;
       noteVisit(following,run.body,started);
-      await visitRun(ctx,run,reservations,following.watching);
+      await visitRun(ctx,run,reservations,facts,following.watching);
     }
     // What the visits wrote: its requests are swept now, as the sweeps always came after the visits; its runs are visited next.
     await noteChanges(ctx,following);
@@ -99,15 +101,15 @@ export async function maintainRuns(base:EngineContext,stop:()=>boolean=()=>false
   if(work)clearRequestWork(work);
 }
 /** Everything maintenance does for one run. */
-async function visitRun(ctx:EngineContext,run:StoredRecord<RunRecord>,reservations:PassReservations,watching?:Map<string,number>):Promise<void>{
+async function visitRun(ctx:EngineContext,run:StoredRecord<RunRecord>,reservations:PassReservations,facts:Map<string,ResultFacts>,watching?:Map<string,number>):Promise<void>{
   const stopped=await abandonDecision(ctx,run.body.run);
   if(stopped){await recoverManagement(ctx,run,stopped);await reconcileDispatch(ctx,run,reservations,watching);return;}
   if(run.body.predecessor){const before=await runById(ctx.deps.records.store,run.body.predecessor);if(before)await answerSuccessorRequests(ctx,before.body,run);}
   await reconcileDispatch(ctx,run,reservations,watching);
   await rootUpdateRequest(ctx,run);
-  await ctx.lock(`submit:${run.body.run}`,()=>legacyResultRequests(ctx,run));
+  await ctx.lock(`submit:${run.body.run}`,()=>legacyResultRequests(ctx,run,facts));
   await recoverRun(ctx,run);
-  await recoverParent(ctx,run);
+  await recoverParent(ctx,run,facts);
   await ctx.lock(`submit:${run.body.run}`,()=>expireRun(ctx,run));
 }
 /**
@@ -170,7 +172,7 @@ async function recoverManagement(ctx:EngineContext,stored:StoredRecord<RunRecord
 }
 async function expireRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promise<void>{
   const run=stored.body;
-  if(await latestAccepted(ctx.deps.records.store,run.run))return;
+  if(await latestAcceptedSummary(ctx.deps.records.store,run.run))return;
   const runner=run.runner??run.configurer;
   if(!runner)throw new Error('运行缺少具名接收者');
   const now=ctx.now();
@@ -208,9 +210,9 @@ async function recoverRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Prom
     await putRequest(ctx, { run: run.run, kind: 'disposition', audience: admin.id, due: nextDue(ctx), source: stored.digest, code: 'awaiting_step', missing: account?.disabled ? '原运行者已停用，不能按其身份自动重验' : account ? '原运行者当前无权读取冻结的运行，不能按其身份自动重验' : '缺少原运行者账号或 principals.get 读取接线', next_action: '管理员补齐身份接线或按既有管理步骤恢复账号，再由原运行者以原运行为 predecessor 续跑；不代填原会话' });
     return;
   }
-  if (run.requirements.every((r) => r.accepted_producer === 'fact') && !(await latestAccepted(ctx.deps.records.store, run.run))) {
+  if (run.requirements.every((r) => r.accepted_producer === 'fact') && !(await latestAcceptedSummary(ctx.deps.records.store, run.run))) {
     await ctx.lock('submit:' + run.run, async () => {
-      if (await latestAccepted(ctx.deps.records.store, run.run)) return;
+      if (await latestAcceptedSummary(ctx.deps.records.store, run.run)) return;
       const history = await actionsOf(ctx.deps.records.store, run.run);
       const failures = Math.max(history.filter((a) => a.body.detail.production_interrupted === true).length, history.filter((a) => a.body.detail.production_recovery_started === stored.digest).length);
       if (failures >= 3) {
@@ -228,9 +230,13 @@ async function recoverRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Prom
       }
     });
   }
-  for(const submission of await submissionsOf(ctx.deps.records.store,run.run)){
-    const action=await actionOfSubmission(ctx.deps.records.store,submission.digest);
+  // A submission is read only when its validation was interrupted: the digests say which ones were validated, and the
+  // submissions of a run that is handed in case by case are megabytes each.
+  for(const digest of await submissionDigestsOf(ctx.deps.records.store,run.run)){
+    const action=await actionOfSubmission(ctx.deps.records.store,digest);
     if(action&&action.body.detail.hub_error!==true)continue;
+    const submission=await ctx.deps.records.store.get<unknown>(digest);
+    if(submission===null)continue;
     const detail=action?.body.detail;
     const independent=run.requirements.some(r=>r.accepted_producer==='independent_judgment');
     const historicalSession=detail&&typeof detail.session==='string'?detail.session:null;
@@ -376,8 +382,22 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
   });
 }
 
-async function legacyResultRequests(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promise<void>{
-  const latest=await latestAccepted(ctx.deps.records.store,stored.body.run);
+/**
+ * The latest accepted result of the run when a visit has this kind of work to do on it, otherwise null. The result is found by
+ * its summary; its body is read when nothing is known of it yet or the work is due (ResultFacts).
+ */
+async function latestWith(ctx:EngineContext,stored:StoredRecord<RunRecord>,facts:Map<string,ResultFacts>,work:keyof ResultFacts):Promise<StoredRecord<ValidationResult>|null>{
+  const store=ctx.deps.records.store,head=await latestAcceptedSummary(store,stored.body.run);
+  if(head===null)return null;
+  const known=facts.get(head.result);
+  if(known!==undefined&&!known[work])return null;
+  const latest=await store.get<ValidationResult>(head.result);
+  if(latest===null||latest.kind!=='validation_result')return null;
+  return (known??noteResultFacts(facts,head.result,{requests:mayRestoreRequests(stored.body,latest.body),parent:needsParentRecovery(latest.body)}))[work]?latest:null;
+}
+
+async function legacyResultRequests(ctx:EngineContext,stored:StoredRecord<RunRecord>,facts:Map<string,ResultFacts>):Promise<void>{
+  const latest=await latestWith(ctx,stored,facts,'requests');
   if(!latest)return;
   await restoreLegacyRequests(ctx,stored,latest);
   await restoreRecordedRequests(ctx,stored,latest);
@@ -389,7 +409,7 @@ function dispatchState(jobs:import('../../dispatch/api.ts').RunJob[]):string{
 }
 
 /** Replay the same frozen work, with its recorded observer, after trusted transient parent exhaustion. */
-async function recoverParent(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promise<void>{
+async function recoverParent(ctx:EngineContext,stored:StoredRecord<RunRecord>,facts:Map<string,ResultFacts>):Promise<void>{
   const run=stored.body,store=ctx.deps.records.store,actions=await actionsOf(store,run.run);
   const observed=(action:(typeof actions)[number])=>action.body.component===ENGINE_COMPONENT&&action.body.action==='validate'&&action.body.detail.parent_observed_success===true&&!parentUnavailable(action.body.detail.retry_attempts);
   const recoveredAt=actions.findLastIndex(observed);
@@ -404,7 +424,7 @@ async function recoverParent(ctx:EngineContext,stored:StoredRecord<RunRecord>):P
     }
     if(proof&&typeof proof.body.detail.result==='string')await answerRequest(ctx,question.record,proof.body.detail.result);
   }
-  const latest=await latestAccepted(store,run.run);if(!latest||!needsParentRecovery(latest.body))return;
+  const latest=await latestWith(ctx,stored,facts,'parent');if(!latest)return;
   const superseded=successors.length>0;
   const validator=[...actions].reverse().find(a=>a.body.component===ENGINE_COMPONENT&&a.body.action==='validate'&&a.body.detail.submission===latest.body.submission&&Array.isArray(a.body.detail.retry_attempts));
   if(!validator||!parentUnavailable(validator.body.detail.retry_attempts))return;

@@ -84,6 +84,13 @@ test('a consumer run binds a stage run after the start and follows its accepted 
   assert.equal(plan(two, ITEM.two).status, 'satisfied');
   assert.equal(two.rounds.used, 0);
 
+  // A hand-in of the stage run that is refused is its newest result and not an accepted one: the consumer stays bound to the last accepted result.
+  const refused = await client.call('submit_result', stageSubmission(stageRun, ['case-none']));
+  assert.equal(refused.out.acceptance, 'not_accepted', refused.text);
+  const still = await client.call('submit_result', submission);
+  assert.equal(still.out.acceptance, 'accepted', still.text);
+  assert.deepEqual(still.out.result!.locks.late?.inputs, [{ slot: 'stage', run: stageRun, reference: 'rec:' + secondRecord }]);
+
   const answer = await fetch(`${hub.url}/run-export/${run.run}/late`, { headers: { authorization: `Bearer ${writer.token}` } });
   assert.equal(answer.status, 200, await answer.clone().text());
   const bytes = Buffer.from(await answer.arrayBuffer());

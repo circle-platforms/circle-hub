@@ -1143,8 +1143,22 @@ until it has a full visible page plus one. Reader/pack-bound cursors still use b
 presentation order. Partial readers may require additional candidate batches. All unanswered requests, including those
 outside the page, remain in the listing; their answers and grounds reads are batched, not truncated. Recursive proofs,
 cycle/depth limits, withdrawal and unknown results are not memoized. Standalone/mock stores without the candidate port
-retain the previous scan. No mutation path uses the read scope. Pagination, partial readership, exact-capture grants and
+retain the previous scan. Of the mutation paths one uses the read scope, for a check that reads and writes nothing else:
+the grounds audience of a result about to be stored (below). Pagination, partial readership, exact-capture grants and
 revocations, off-page requests and constant page query batches have database-backed regressions.
+
+Reads at the size of a whole mind map (decision 250). A run that is handed in case by case keeps every case in each
+result, so its results and submissions are megabytes each and a result of a whole mind map is tens of megabytes. Three
+readers took such records many times where once was meant. `latestSubmittedResult` (the result a later run binds, at a
+start, a submission and an export) reads the newest result first and then twice as many a page, to 64, as `latestAccepted`
+does; it read a hundred results a page to take one. `groundsAudience` checks every reader of the run against every ground
+of the result, and hundreds of grounds point into a few records: the whole check runs in one read scope, so a record, a
+permission and a root are looked up once in it. A maintenance visit lists the submissions of a run by digest and reads one
+only when its validation was interrupted; it finds the latest accepted result by its summary record
+(`latestAcceptedSummary`), asks no more than that where it only needs to know there is one, and reads the result itself
+when it has not looked at it yet or has work to do on it. Whether it has (requests to restore, a parent check to recover) is
+decided by the result alone, so scheduled passes keep the answer by the result's digest (`ResultFacts` in
+`maintenance-memory.ts`) and a result with neither is not read again while the process runs.
 
 Console performance round 2: readonly queries memoize the complete protected request listing and complete top-level
 result readability check, keyed by engine, reader and full run/result bodies, within the existing request scope only.
