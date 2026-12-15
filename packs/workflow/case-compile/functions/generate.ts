@@ -85,13 +85,13 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   const digest = recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
   const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer)));
   const preparation = preparationRows(first, plans[0]);
-  if (preparation.length) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
+  if (preparation.length && !profile.certification?.initialization_sha256) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
   const used: UsedCall[] = [];
   if (profile.certification) {
     let row = readTemplate(profile.workbook).headerRow + 2;
     for (const [k, plan] of plans.entries()) {
       const { autoid, expected_nodes } = inputs[k].fields;
-      if (!k) for (const call of profile.preparation ?? []) used.push({ ...call, autoid, row: row++, initialization: true, expectations: [] });
+      if (!k) for (const call of profile.preparation ?? []) used.push({ ...call, autoid, row: profile.certification.initialization_sha256 ? 0 : row++, initialization: true, expectations: [] });
       for (const [index, step] of plan.steps.entries()) {
         used.push({ ...step, autoid, row: row++, expectations: expectationsOf(plan, index, profile, expected_nodes) });
         for (const check of cases[k].steps[index].assertions) used.push({

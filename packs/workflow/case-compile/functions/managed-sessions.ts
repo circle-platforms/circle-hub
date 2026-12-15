@@ -92,8 +92,8 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
 export interface ContextProof extends ExecutionContext {
   row: number; object: string; method: string; context: string; command_sha256: string; input_register?: string;
   channel?: string; timeout?: number;
-  runtime?: {minimum: string; interface_sha256: string; runners: Record<string,string>};
-  observations?: {id: string; resource?: string; equals: Record<string,number|string|boolean>}[];
+  runtime?: {initialization_sha256?: string; minimum: string; interface_sha256: string; runners: Record<string,string>};
+  observations?: Omit<import('./runner-version.ts').ObservationRule,'minimum'>[];
   selection?: { source_row: number; selector_row: number; template: string; separator: string; columns: number; column: number;
     header: boolean; key_value: boolean; row?: number; where?: {column: number; value: string}[] };
 }

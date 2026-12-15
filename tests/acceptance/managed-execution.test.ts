@@ -1,3 +1,5 @@
+import { Projection, exportedJobRow } from '../../hub/runs/engine/dispatch-results.ts';
+import { assemble, deliveryEvidence, failed } from '../../packs/workflow/case-compile/functions/delivery.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sha256Hex } from '../../hub/records/api.ts';
@@ -82,23 +84,29 @@ for (const variant of ['complete','invalid initial identity','missing','wrong ac
   });
 }
 
-for (const variant of ['matched','old','file','unknown','source','service','actor','business','missing observation']) {
+for (const variant of ['matched','old','file','unknown','source','service','actor','business','missing observation','wrong binding','interrupted','wrong progress']) {
   test('The runtime and resource check precedes dispatch and the receipt cannot replace the measurement: '+variant,async t=>{
     const pin = sha256Hex('interface'), file = {bytes:32,sha256:sha256Hex('file')};
     const sourceHash = sha256Hex('runner'), binding = sha256Hex('service');
-    const observed = { protocol:'synthetic@2',version:'20260101-10',source_sha256:sourceHash,interface_sha256:pin };
+    const observed = { bindings:[binding],protocol:'synthetic@2',version:'20260101-10',source_sha256:sourceHash,interface_sha256:pin };
     const expected = {minimum:observed.version, runners:{'20260101-9':sourceHash,[observed.version]:sourceHash},interface_sha256:pin};
     const service = {name:'fixture',binding_sha256:binding,authenticated:true,file};
     const requirement = {...contexts[item][0],runtime:expected,observations:[{id:'file@1',resource:'fixture',equals:file}]};
     const c = await setup({payload:bytes, items:[item],alter:(name,value)=>{
       if(name==='inspect_slot')return {...value,runner:{...observed,
-          ...(variant==='old'?{version:'20260101-9'}:{}),...(variant==='source'?{source_sha256:pin}:{})},
+          ...(variant==='wrong binding'?{bindings:[pin]}:{}),...(variant==='old'?{version:'20260101-9'}:{}),...(variant==='source'?{source_sha256:pin}:{})},
         services:variant==='unknown'?undefined:[{...service,ok:true,available:true,
           ...(variant==='file'?{file:{...file,bytes:8}}:{}),...(variant==='service'?{binding_sha256:pin}:{})}]};
       if(name!=='read_blob')return value;
       const row = {...contexts[item][0]} as Record<string,unknown>;
       delete row.identity;
       delete row.segment;
+      if (variant==='interrupted' || variant==='wrong progress') return {
+        ...value, ownership:'owned',ownership_reason:null,complete:false,rows:[],
+        device_down:{device:'fixture',since:new Date(0).toISOString()},
+        partial:{task_id:'synthetic-remote',request_id:variant==='interrupted'?value.request:'other',sha256:value.digest,
+          rows:[{item,row:row.row,started_sha256:pin,sent_sha256:sourceHash,command_sha256:row.command_sha256,executed_sha256:row.command_sha256}]},
+      };
       const evidence={request_id:value.request,sha256:value.digest,item,runner:{task_id:'synthetic-remote',version:observed.version,
         interface_sha256:pin,source_sha256:sourceHash}, rows:[{...row,before:base,entered:target,executing:variant==='actor'?base:target,
         restored:base,executed_sha256:row.command_sha256,...(variant==='missing observation'?{}:{observations:[
@@ -112,14 +120,14 @@ for (const variant of ['matched','old','file','unknown','source','service','acto
     const proof={version:'1',evidence:['src:'+source.body.sha256]};
     await c.registry.update(c.admin,c.executor.id,{...c.executor.definition,
       premises:{result_ownership:proof,execution_contexts:proof},execution_precheck:{runtime:'/runner',services:'/services'},
-      result:{sessions:'/sessions',...c.executor.definition.result,ownership:{pointer:'/ownership',value:'owned',reason:'/ownership_reason'},request_id:'/request',
+      result:{execution_progress:'/partial',sessions:'/sessions',...c.executor.definition.result,ownership:{pointer:'/ownership',value:'owned',reason:'/ownership_reason'},request_id:'/request',
         log:'/log',closing_marker:'SYNTHETIC_END',execution_contexts:'/observation'}});
     const claim=c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0];
     Object.assign(claim.statement.data as object,{execution_contexts:{[item]:[requirement]},
-      execution_runtime:{...expected,protocol:observed.protocol,services:[service]}});
+      execution_runtime:{...expected,protocol:observed.protocol,bindings:[binding],services:[service]}});
     await c.freezeExecutor();
     const result=await c.service.dispatch(c.admin,c.run,c.executor.id);
-    if (['old','file','unknown','source','service'].includes(variant)) {
+    if (['old','file','unknown','source','service','wrong binding'].includes(variant)) {
       assert.equal(c.submitted.length,0);
       assert.equal(result.outcome,'not_dispatched');
       return;
@@ -127,10 +135,22 @@ for (const variant of ['matched','old','file','unknown','source','service','acto
     assert.equal(c.submitted.length,1);
     const report=await c.kit.artifacts.source(c.owner,result.result!.slice(4));
     assert.ok(report?.bytes);
-    const row=JSON.parse(new TextDecoder().decode(report.bytes)).rows[0];
+    const projection=Projection.parse(JSON.parse(new TextDecoder().decode(report.bytes)));
+    const row=exportedJobRow(projection.rows[0]);
+    if (variant==='interrupted' || variant==='wrong progress') {
+      assert.equal(row.verdict,'inconc');
+      assert.equal(row.execution_contexts?.checked,false);
+      assert.equal(row.execution_contexts?.progress?.length,variant==='interrupted'?1:undefined);
+      assert.equal(failed(row,new Set()),false);
+      const assembly=assemble([item],[{job:projection.job,run:c.run,sha256:projection.sha256,items:[item],plan_run:'plan',rows:[row]}]);
+      assert.equal(assembly.pass,null);
+      assert.equal(deliveryEvidence(assembly,[item],[]).executed,variant==='interrupted'?1:0);
+      return;
+    }
     assert.equal(row.reported_verdict,'pass');
+    assert.equal(row.execution_contexts?.observed,variant==='actor'?undefined:variant==='missing observation'?'inconc':variant==='business'?'fail':'pass');
     const sessionHash = sha256Hex('synthetic original\r\n');
-    assert.equal(row.evidence.sessions['8'],'src:'+sessionHash);
+    assert.equal(row.evidence?.sessions?.['8'],'src:'+sessionHash);
     const stored = await c.kit.artifacts.source(c.owner,sessionHash);
     assert.ok(stored?.bytes);
     assert.equal(new TextDecoder().decode(stored.bytes),'synthetic original\r\n');

@@ -97,7 +97,7 @@ function prepare(options: CellRuntimeOptions): CellRuntime | null {
   const original = ordered[index];
   const { contract, profile, fields } = structuredClone(original);
   const recipe = { ...original, contract, profile, fields };
-  let offset = profile.preparation?.length ?? 0;
+  let offset = profile.certification?.initialization_sha256 ? 0 : profile.preparation?.length ?? 0;
   for (const earlier of ordered.slice(0, index)) {
     const parsed = readSlots(earlier.slots);
     if (!parsed.ok) return null;

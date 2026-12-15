@@ -398,6 +398,8 @@ export interface ExportedJob {
     qualifier?: { epistemic: import('../contracts/generated/vocabulary.ts').Epistemic; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
     accepted_as_fact?: false; missing_facts?: string[]; missing_fact?: string; next_action?: string;
     code?: string;
+    reported_verdict?: import('../contracts/generated/vocabulary.ts').Verdict | null;
+    execution_contexts?: import('../contracts/src/execution-context.ts').ExecutionCheck;
     report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_verdict?: import('../contracts/generated/vocabulary.ts').Verdict; missing_fact?: string; next_action?: string };
     evidence?: { log?: string; sessions?: Record<string, string> };
   }> | null;

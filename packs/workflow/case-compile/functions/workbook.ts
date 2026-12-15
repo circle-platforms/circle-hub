@@ -25,6 +25,8 @@ import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text
 export interface WorkbookProblem { rule: string; pointer: string; message: string }
 export interface ReadExecution { row: number; object: string; method: string; args: string[]; keywords: Record<string, string | number>; assertion: boolean;h?:string;i?:string }
 export interface ExecutionRuntime {
+  bindings?: string[];
+  initialization_sha256?: string;
   protocol: string; minimum: string; interface_sha256: string; runners: Record<string,string>;
   services: {name: string; binding_sha256: string; authenticated: boolean; file?: {bytes:number;sha256:string}}[];
 }
@@ -93,8 +95,8 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const reference = `'${book.sheet.replaceAll("'", "''")}'!$A$${headerRow}:$I$${headerRow}`;
   const ranges = model.definedNames.filter((value) => value.name === book.range_name);
   if (ranges.length !== 1 || ranges[0].scope !== null || ranges[0].reference !== reference) issue('range', '/definedNames', '范围名必须是工作簿级，唯一且正好指向九列表头');
-  // The profile's calls before the first case open that case (generate.ts preparationRows): its rows begin with them.
-  const preparation = profile.preparation ?? [];
+  // A certified workbook preparation lives outside all case rows.
+  const preparation = certification?.initialization_sha256 ? [] : profile.preparation ?? [];
   const expectedLast = headerRow + 2 + preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length + 1, 0);
   const starts: number[] = []; { let at = headerRow + 2; for (const [k, value] of plans.entries()) { starts.push(at); at += (k === 0 ? preparation.length : 0) + value.steps.length + value.expects.length + 1; } }
   const planAt = (number: number): PlanSlots => { let k = 0; while (k + 1 < starts.length && number >= starts[k + 1]) k++; return plans[k]; };
@@ -148,7 +150,8 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   }
   const cases = [...values].filter(([number, cells]) => number > headerRow && number < expectedLast && cells[0] !== '');
   if (cases.length !== set.length || cases.some(([number, cells], k) => number !== starts[k] || cells[0] !== set[k].fields.autoid || !new RegExp(book.autoid_pattern, 'u').test(cells[0]) || !cells[4]) || new Set(set.map((value) => value.fields.autoid)).size !== set.length) issue('autoid', '/sheets/0', set.length === 1 ? '必须只有一个原始用例 ID，与原始用例一致，第一步执行内容不能为空' : '每条自动化用例的原始用例 ID 必须依次填写且互不重复，第一步执行内容不能为空，用例之间不能夹入其他原始用例 ID');
-  const used: UsedCall[] = [];
+  const used: UsedCall[] = certification?.initialization_sha256
+    ? (profile.preparation ?? []).map(call => ({ ...call, autoid:'', row:0, initialization:true, expectations:[] })) : [];
   const contexts: Record<string, ContextProof[]> = Object.create(null);
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
@@ -193,9 +196,10 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
         }
         if (certification && plan.execution_requirements && coversOriginals(plan,profile,recipe.fields.expected_nodes,recipe.fields.bed_services)) {
           const required = expectationsOf(plan,i,profile,recipe.fields.expected_nodes);
-          if (required.length) proof.observations = required.map(({rule}) => ({
-            id: rule!.id, equals: rule!.equals, ...(rule!.resource ? { resource: rule!.resource } : {}),
-          }));
+          if (required.length) proof.observations = required.map(({rule}) => {
+            const {minimum:_minimum,...test}=rule!;
+            return test;
+          });
         }
         (contexts[recipe.fields.autoid] ??= []).push(proof);
       }
@@ -215,8 +219,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   if (row !== expectedLast || executions.length !== preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length, 0)) issue('execution', '/sheets/0', '步骤或期望数量与自动化用例不一致，请核对是否漏写或多写');
   if (certification) {
     const requirements = executionSheet(certification,recipe.contract,used);
+    const preparationPin = certification.initialization_sha256 ? {initialization_sha256:certification.initialization_sha256} : {};
     if (requirements) for (const group of Object.values(contexts)) for (const step of group) {
-      step.runtime = { minimum: requirements.minimum, interface_sha256: certification.interface_sha256, runners: certification.runners };
+      step.runtime = { ...preparationPin, minimum: requirements.minimum, interface_sha256: certification.interface_sha256, runners: certification.runners };
     }
     if (requirements) {
       const services: ExecutionRuntime['services'] = [];
@@ -229,7 +234,10 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
         const binding_sha256 = hash(canonicalJson([host,ip,port,application,auth_ref ?? null,file?.path ?? null]));
         services.push({name,binding_sha256,authenticated:!!auth_ref,...(file ? {file:{bytes:file.bytes,sha256:file.sha256}} : {})});
       }
-      execution_runtime = { protocol:certification.protocol, minimum:requirements.minimum, interface_sha256:certification.interface_sha256,
+      const bindings = [...new Set(Object.values(contexts).flat().map(step => hash(canonicalJson([
+        step.object,step.method,step.context,step.segment,step.identity,step.channel ?? null,
+      ]))))].sort();
+      execution_runtime = { ...preparationPin, ...(bindings.length ? {bindings} : {}), protocol:certification.protocol, minimum:requirements.minimum, interface_sha256:certification.interface_sha256,
         runners:certification.runners, services };
     }
     const details = model.sheets[1];

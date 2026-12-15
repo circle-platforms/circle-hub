@@ -89,3 +89,29 @@ test('the workbook claim freezes the structured rule and runner identity without
   const proofs=outcome[0].data?.execution_contexts as Record<string, {observations?:unknown}[]>;
   assert.deepEqual(proofs[recipe.fields.autoid][0].observations,[{id:'length@1',equals:{bytes:18}}]);
 });
+
+test('certified initialization is bound once outside all selected cases without shifting physical commands', async () => {
+  const {initializationDigest} = await import('./runner-version.ts');
+  const {generateWorkbookSet} = await import('./generate.ts');
+  const {recipe,cert} = v2();
+  const prep = [{object:'widget-seat',method:'configure',args:['widget prepare'],keywords:{}}];
+  recipe.profile.preparation=prep;
+  cert.initialization='20260101-10';
+  cert.initialization_sha256=initializationDigest(prep);
+  cert.methods.push({object:'widget-seat',method:'configure',minimum:cert.minimum,
+    parameters:{line:cert.minimum},contexts:{},observations:[]});
+  const second={...recipe,fields:{...recipe.fields,autoid:'990000000000000032'}};
+  const set=[recipe,second];
+  const book=coreModel(generateWorkbookSet(set));
+  const read=readWorkbook(book,set);
+  assert.ok(read.ok,JSON.stringify(read));
+  assert.deepEqual(read.executions.map(row=>row.row),[8,10]);
+  assert.equal(read.execution_runtime?.initialization_sha256,cert.initialization_sha256);
+  assert.equal(read.execution_contexts?.[second.fields.autoid]?.[0].runtime?.initialization_sha256,cert.initialization_sha256);
+  assert.equal(book.sheets[1].rows.length,4);
+  assert.ok(!book.sheets[0].rows.some(row=>row.cells.some(c=>c.text==='widget prepare')));
+  book.sheets[1].rows[1].cells.find(c=>c.reference==='I2')!.text='[["other"],{}]';
+  assert.equal(readWorkbook(book,set).ok,false);
+  prep[0].args[0]='other';
+  assert.throws(()=>generateWorkbookSet(set));
+});

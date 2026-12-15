@@ -291,7 +291,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         });
       }
       const titleOf = (item: string) => titles.get(job.plan_run)?.get(item);
-      const stopped = unexecutedRows(job.items, built.map(({ reach }) => reach), titleOf);
+      const stopped = job.rows?.some(row => row.execution_contexts?.progress !== undefined)
+        ? new Map<string, import('../functions/delivery.ts').NotExecuted>() : unexecutedRows(job.items, built.map(({ reach }) => reach), titleOf);
       const abort = workbookAbort(stopped, titleOf);
       if (abort) aborted++;
       for (const { entry } of built) {

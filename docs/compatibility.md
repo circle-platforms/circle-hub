@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-12-15 本地候选 `case-compile` 3.32.0、网关 0.5.1 和独立运行器 1.5.0。受管任务校验身份映射、运行器及网关实际源码的摘要。按认证声明可用 `initialization_sha256` 将整卷准备放在执行要求表，旧单表路径不变。执行器可登记 `result.execution_progress` 读取未完成的步骤。`run-jobs@1` 的行可携带原判、受管独立核对和按步骤保存的摘要。观察规则可指定有效数值范围、通过范围和明确的失败条件。先核对运行器与网关，再登记与之相符的运行环境及任务包。本地测试版本没有现场认证。
+
 - 2026-12-15 本地候选。先更新 `runner-workbook` 1.1.0、`command-tools` 1.1.9、`automation-platform` 1.1.1 和 `test-bed` 1.4.8，再更新 `recompose` 1.4.3、`recompose-authority` 与 `recompose-adjudication` 1.1.29、`case-compile` 3.31.1。执行器配置新增可选的 `execution_precheck`、`premises.execution_contexts` 和 `result.execution_contexts`。运行环境的 `runtime.certification` 绑定实现版本、源码摘要和各项能力。新协议 `ist.excel.runtime@2` 保留九列，在 H1 声明最低运行器版本并增加“执行要求”表。旧协议继续按单表读取。新格式须由执行器完成认证后启用。多卷按实际验证的原文件交付。没有发布或部署。
 
 - 2026-12-15 Hub v0.5.28（决定 250、251、252；没有新的记录种类、协议码、词表轴、MCP 工具、配置名或数据库迁移）：`case-compile` 3.30.31，`recompose` 1.3.11，`recompose-adjudication` 和 `recompose-authority` 1.1.27。核对一次提交和后台维护一个运行时，少读大记录：后续运行绑定的前序结果先读最新的一条；受理前对结果依据的受众核对在一个读取范围里做；维护按摘要列出提交、按摘要记录找最新已受理的结果，结果正文在第一次看到它或有事要做时才读。`submit_result` 的输出增加可选字段 `item_statuses`（每条用例每个要求项的状态，和判断不是正确的声明，每个要求项至多 8 条）；请求带 HTTP 头 `Prefer: return=minimal`（RFC 7240）时，已受理的回答用它代替 `result`，不带这个头的回答与以前相同；六个工具的输入和记录的格式没有变。`case-compile` 的投影在排除（`exclude`）之前切批，批号不再随排除变化；多于一批的编译从第二批起每批各开一个 `recompose` 运行和一个 `case-compile` 运行，登记在开运行记录旁的 `<开运行记录名>.batches.json`（`compile-batch-runs@1`）。写这一行时还没有部署；升级后，工作目录里用 3.30.30 或更早的版本开的编译会在下一次启动时被收起、从头重新编译（决定 232）。

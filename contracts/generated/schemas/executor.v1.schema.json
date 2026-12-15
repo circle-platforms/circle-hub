@@ -1160,6 +1160,11 @@
     "result": {
       "type": "object",
       "properties": {
+        "execution_progress": {
+          "description": "Response pointer to an incomplete, task-bound sequence of managed steps. Never a final receipt.",
+          "type": "string",
+          "maxLength": 500
+        },
         "execution_contexts": {
           "description": "Per-item pointer to the execution receipt for managed sessions.",
           "type": "string",

@@ -1,4 +1,4 @@
-import { PROTOCOL, validCertification, type Certification } from './runner-version.ts';
+import { PROTOCOL, initializationDigest, validCertification, type Certification } from './runner-version.ts';
 // The deployment profile selects a subset of the published contract; it cannot invent type, role or effect authority.
 import DISPATCH from '../tables/dispatch-roles.json' with {type:'json'};
 import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' };
@@ -207,5 +207,8 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     if (!Array.isArray(raw.args) || !raw.args.length || raw.args.some((item) => !oneLine(item)) || !isRecord(keywords) || Object.values(keywords).some((item) => typeof item === 'number' ? !Number.isSafeInteger(item) : !oneLine(item))) { issue(at, '上机前的调用的 args 必须是非空的单行文字列表，keywords 的值必须是单行文字或整数'); continue; }
     preparation.push({ object: String(raw.object), method: String(raw.method), args: raw.args as string[], keywords: keywords as Record<string, string | number> });
   }
+  if (isRecord(runtime.certification) && runtime.certification.initialization_sha256 !== undefined &&
+      (!preparation.length || !contexts.length || initializationDigest(preparation) !== runtime.certification.initialization_sha256))
+    issue('/runtime/certification/initialization_sha256', '工作簿初始化声明与受管环境的准备调用不符');
   return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

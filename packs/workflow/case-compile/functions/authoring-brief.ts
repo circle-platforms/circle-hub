@@ -1,3 +1,4 @@
+import type { Certification } from './runner-version.ts';
 import { sameContext } from './execution-context.ts';
 import { requiredContext, type ManagedSession } from './managed-sessions.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
@@ -376,7 +377,37 @@ function commandExtrasLines(cmd: Pick<NamedCommandEntry, 'parameter_bounds' | 'v
 }
 
 export const RECORDS_DIRECTORY = 'records';
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = []): AuthoringBrief | null {
+// Both writer formats use the same frozen path, scope and method declarations.
+function executionFacts(fields:Record<string,unknown>, recomposition:unknown, sessions:readonly ManagedSession[], cert?:Certification) {
+  const scope = requiredContext(fields.execution_context, recomposition, sessions);
+  const path = Array.isArray(fields.path) && fields.path.every(t => typeof t === 'string') ? [...fields.path] as string[] : [];
+  const record = isRecord(recomposition) && isRecord(recomposition.record) ? recomposition.record : {};
+  const citations = Array.isArray(record.execution_parts) ? record.execution_parts : [record.execution_context];
+  const claims = citations.filter(isRecord).map(row => Object.fromEntries(
+    ['atom_id','segment','depth','quote','identity','identity_depth','identity_quote']
+      .filter(key => row[key] !== undefined).map(key => [key,row[key]])));
+  const calls = sessions.flatMap(session => {
+    if (!scope || !(Array.isArray(scope) ? scope : [scope]).some(part => sameContext(part, session))) return [];
+    const {object,method,id,channel} = session;
+    const approved = cert?.methods.find(m => m.object === object && m.method === method);
+    if (cert && (!approved || !Object.hasOwn(approved.contexts,id))) return [];
+    return [{object,method,keywords:{context:id},...(channel ? {channel} : {}),
+      ...(approved ? {parameters:Object.keys(approved.parameters),observations:approved.observations} : {})}];
+  });
+  if (!path.length && !claims.length && scope === undefined && !sessions.length) return;
+  return {path,claims,...(scope !== undefined || sessions.length ? {scope:scope ?? null,calls} : {})};
+}
+
+function executionLines(facts:ReturnType<typeof executionFacts>) {
+  if (!facts) return [];
+  const lines = facts.path.length ? ['原始用例路径 ' + JSON.stringify(facts.path)] : [];
+  if (facts.claims.length) lines.push('重组中的范围引文 ' + JSON.stringify(facts.claims));
+  if (facts.scope === null) lines.push('原始用例的执行身份尚未核实。');
+  if (facts.scope) lines.push('执行范围 ' + JSON.stringify(facts.scope), '运行环境中与该范围匹配的调用 ' + JSON.stringify(facts.calls));
+  return lines;
+}
+
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -393,13 +424,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     '设备方法须保持原始用例的调用方式和执行身份。expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
   ];
-  if (Array.isArray(fields.path)) out.push('原始用例路径 ' + JSON.stringify(fields.path));
-  const context = requiredContext(fields.execution_context, recomposition, sessions);
-  if (context === null || (!context && sessions.length)) out.push('原始用例的执行身份尚未核实。');
-  if (context) {
-    const calls = sessions.filter(session => (Array.isArray(context) ? context : [context]).some(part => sameContext(part, session))).map(({ object, method, id }) => ({ object, method, keywords: { context: id } }));
-    out.push(`${fields.execution_context ? '作者声明' : '重组模型提出'}的执行范围：${JSON.stringify(context)}`, `运行环境配置中与该范围匹配的调用：${JSON.stringify(calls)}`);
-  }
+  out.push(...executionLines(executionFacts(fields,recomposition,sessions,certification)));
   if (policy) out.push(`产品声明的命令规则（run.json 的 command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${policy.inverse_alternatives.map((pair) => pair.join('/')).join('、') || '无'}。`
     + (policy.inverse_alternatives.length ? '核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。' : ''));
   else out.push('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。');
@@ -505,7 +530,7 @@ export interface CompileBriefV1 {
   identity: { autoid: string; item_id: string; index: string; title: string; product: string; version: string; build: string; run: string; knowledge_root: string; round: number; attempt_limit: number; remaining_attempts: number; created_at: string };
   task: { mode: CompileBriefMode; target_plan_path: string; plan_exists: boolean; final_attempt: boolean; vary_form_required: boolean; directives: string[]; user_rulings: Array<{ source: string; target: string; ruling: string; from_scope?: true }>; exclusions: string[] };
   materials: {
-    original_case: { items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
+    original_case: { execution?: ReturnType<typeof executionFacts>; items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
     commands_and_manual: {
       policy_present: boolean; declared_policy: BriefPolicy | null;
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
@@ -613,6 +638,8 @@ export interface BuildCompileBriefInput {
   forbiddenCombinations?: readonly string[];
   executionFailureMarkers?: readonly string[];
   runnerCleanup?: RunnerCleanup | null;
+  sessions?: readonly ManagedSession[];
+  certification?: Certification;
   round?: number;
   attemptLimit?: number;
   mode?: CompileBriefMode;
@@ -663,6 +690,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
   if (!isRecord(input.item) || !fields || !record) return null;
 
+  const execution = executionFacts(fields,recomposition,input.sessions ?? [],input.certification);
   const round = input.round ?? 1;
   const attemptLimit = input.attemptLimit ?? MAX_ROUNDS;
   const mode: CompileBriefMode = input.mode ?? (round > 1 ? 'rework_device' : 'initial');
@@ -813,6 +841,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     },
     materials: {
       original_case: {
+        ...(execution ? {execution} : {}),
         items_file: `items/${input.index}.json`,
         atoms: extractOriginalAtoms(input.item),
         recomposition: {
@@ -936,6 +965,13 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   if (!atoms) problems.push('materials.original_case.atoms 必须是数组');
   else if (expectedItem !== undefined) {
     const expectedAtoms = extractOriginalAtoms(expectedItem);
+    if (isRecord(expectedItem) && isRecord(expectedItem.fields)) {
+      const basis = executionFacts(expectedItem.fields,recompositionOf(expectedItem),[]);
+      const actual = isRecord(orig?.execution) ? orig.execution : {};
+      if (canonicalJson(actual.path ?? []) !== canonicalJson(basis?.path ?? []) ||
+          canonicalJson(actual.claims ?? []) !== canonicalJson(basis?.claims ?? []))
+        problems.push('执行范围的来源与本条用例的路径或重组引文不一致');
+    }
     if (atoms.length !== expectedAtoms.length) problems.push(`original_case.atoms 条数（${atoms.length}）与原始条目不一致（期望 ${expectedAtoms.length}）`);
     else {
       for (let i = 0; i < expectedAtoms.length; i++) {
@@ -1104,6 +1140,7 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
 
 export function renderSupplementaryDisclosureLines(brief: CompileBriefV1): string[] {
   const out: string[] = [];
+  out.push(...executionLines(brief.materials.original_case.execution));
   const { unresolved_unknowns: unknowns, equivalence_notes: eqNotes } = brief.materials.original_case.recomposition;
   if (unknowns.length > 0) {
     out.push(`- 重组未决项（unresolved_unknowns，共 ${unknowns.length} 条）：`);

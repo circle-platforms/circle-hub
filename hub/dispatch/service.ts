@@ -1,4 +1,4 @@
-import { matchesExecutionReceipt, observationVerdict, runtimeReady } from './execution-context.ts';
+import { checkedProgress, matchesExecutionReceipt, observationVerdict, runtimeReady } from './execution-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
@@ -1581,7 +1581,11 @@ export class DispatchService {
     const ownershipObservation={declared:!!attribution,certified:ownershipCertified,matched:ownershipMatched,consistent:!ownershipConflict,reported:typeof ownershipReported==='string'?ownershipReported:null,reason:ownershipReason===undefined?null:ownershipReason,source:response.source};
     const admin=binding.acting_by ?? binding.initiated_by;
     const ownershipFailure=!attribution?{missing_fact:'执行器尚未声明本次结果的归属字段和唯一归属值',next_action:`请管理员 ${admin} 核对 ${response.source} 并登记 result.ownership 的字段、唯一归属值及原因指针声明；本作业保留无判定，不重交`}:!ownershipMatched?{missing_fact:'本结果未报告声明的唯一归属；具体原因见归属观察及原件',next_action:`请管理员 ${admin} 依据 ${response.source} 检查原派发日志、收集器目录和保留证据，恢复归属或登记该版本的能力缺口；本作业保留无判定，不重交`}:ownershipConflict?{missing_fact:'本结果的唯一归属值与原因字段相互矛盾，不能采用为归属事实',next_action:`请管理员 ${admin} 依据 ${response.source} 核对目标协议实现及报告归属，修复肯定值与原因的矛盾或登记能力缺口；本作业保留无判定，不重交`}:{missing_fact:'本结果的归属值相符，但当前目标版本的归属前提尚未认证',next_action:`请管理员 ${admin} 复核 ${response.source} 的归属证据，为该目标版本登记 result_ownership 认证；认证用于后续核验，本作业保留无判定，不重交`};
-    const stop = complete ? null : runStop(response.value, d, checkItems);
+    const progress = contextsCertified && input.execution_contexts && d.result.execution_progress && d.result.request_id &&
+      at(response.value,d.result.request_id) === intent.body.detail.request_id
+      ? checkedProgress(input.execution_contexts, at(response.value,d.result.execution_progress),intent.body.detail.request_id,input.sha256,remoteId)
+      : null;
+    const stop = complete || progress ? null : runStop(response.value, d, checkItems);
     const { found: evidence, returned } = await this.rowEvidence(binding, d, response, checkItems, stop, deviceDown);
     const projected = input.items.map(id => {
       const carriedRow = reusedRows.get(id);
@@ -1594,13 +1598,13 @@ export class DispatchService {
       const expected = input.execution_contexts && Object.hasOwn(input.execution_contexts, id) ? input.execution_contexts[id] : undefined;
       const receipt = d.result.execution_contexts && at(row, d.result.execution_contexts);
       const dynamicSources = expected?.every(step => !step.selection || !!evidence.get(id)?.sessions?.[String(step.selection.source_row)]);
-      const checked = expected && dynamicSources === true && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
+      const checked = expected && !progress && dynamicSources === true && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
         d.result.sessions ? at(row, d.result.sessions) : undefined, remoteId);
       const observed = checked && expected?.some(s => s.observations) ? observationVerdict(expected, receipt) : undefined;
       const disposition = dynamicDisposition(observed === 'fail' ? 'fail' : reported, {...(expected ? { execution_contexts: checked === true, ...(observed ? { observations: observed !== 'inconc' } : {}) } : {}),owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
       const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重交'};
-      return {item:id,reported_verdict:reported,...disposition,...(expected ? { execution_contexts: { checked, ...(observed ? { observed } : {}), source: response.source } } : {}),report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
+      return {item:id,reported_verdict:reported,...disposition,...(expected ? { execution_contexts: { checked, ...(progress ? {progress:progress.get(id) ?? []} : {}), ...(observed ? { observed } : {}), source: response.source } } : {}),report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
     });
     const savedLogs = Array.isArray(rows) ? rows.flatMap(row=>[
       ...(d.result.log && typeof at(row,d.result.log)==='string' ? [String(at(row,d.result.log))] : []),

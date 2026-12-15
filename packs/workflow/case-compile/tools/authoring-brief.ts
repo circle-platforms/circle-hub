@@ -1,3 +1,4 @@
+import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -19,6 +20,7 @@ import { PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
 import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
 import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
+import type { Certification } from '../functions/runner-version.ts';
 import type { ManagedSession } from '../functions/managed-sessions.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
@@ -111,9 +113,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const { runnerCleanup, sessions } = await loadOptionalBoundSources(directory, bed);
+  const { runnerCleanup, sessions, certification } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions);
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification);
     if (!brief) { report.without_record++; continue; }
     await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
@@ -208,6 +210,8 @@ export interface RunStructuredContext {
   triggerTypes: string[];
   failureMarkers: string[];
   runnerCleanup: RunnerCleanup | null;
+  sessions?: readonly ManagedSession[];
+  certification?: Certification;
   late?: RunLate | null;
 }
 
@@ -230,6 +234,7 @@ async function loadOptionalBoundSources(
   failureMarkers: string[];
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
+  certification?: Certification;
 }> {
   let rawSources: unknown;
   try {
@@ -241,12 +246,17 @@ async function loadOptionalBoundSources(
 
   const root = realpathSync(directory);
   const readSlotJson = async (slot: string): Promise<unknown> => {
-    const row = rawSources.find((v) => isRecord(v) && v.slot === slot && typeof v.file === 'string');
-    if (!isRecord(row) || typeof row.file !== 'string') return null;
+    const matching = rawSources.filter((v) => isRecord(v) && v.slot === slot);
+    const row = matching[0];
+    if (matching.length !== 1 || !isRecord(row) || typeof row.file !== 'string') return null;
     try {
       const target = resolve(root, row.file);
-      if (!isInsideRoot(target, root)) return null;
-      return parsed(row.file, await readFile(target, 'utf8'));
+      if (!isInsideRoot(target, root) || !isInsideRoot(realpathSync(target), root)) return null;
+      const bytes=await readFile(target);
+      const digest=sha256(bytes);
+      if (row.reference !== undefined && row.reference !== 'src:' + digest) return null;
+      if (row.sha256 !== undefined && row.sha256 !== digest) return null;
+      return parsed(row.file, bytes.toString('utf8'));
     } catch {
       return null;
     }
@@ -277,6 +287,7 @@ async function loadOptionalBoundSources(
     failureMarkers,
     runnerCleanup: contract?.cleanup ?? null,
     sessions: profile?.execution_contexts,
+    certification: profile?.certification,
   };
 }
 
@@ -291,7 +302,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -315,7 +326,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     bedFactsData,
     triggerTypes,
     failureMarkers,
-    runnerCleanup,
+    runnerCleanup, sessions, certification,
   };
 }
 
@@ -414,6 +425,7 @@ export function buildSingleCaseStructuredBrief(params: {
     executionFailureMarkers: params.ctx.failureMarkers,
     ...(params.scopeText === undefined ? {} : {scopeRulings: extractScopeUserRulings(params.scopeText, ids, target)}),
     runnerCleanup: params.ctx.runnerCleanup,
+    sessions: params.ctx.sessions, certification: params.ctx.certification,
     round: params.round,
     mode,
     ...(params.targetPlanPath !== undefined ? { targetPlanPath: params.targetPlanPath } : {}),

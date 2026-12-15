@@ -41,7 +41,11 @@ export const STATUS = { accepted: '交付', failed: '上机未通过', unsettled
 export type Status = keyof typeof STATUS;
 
 export interface NotExecuted { by: { item: string; step: number | null }; reason: string; next_action: string }
-type ContextCheck = { checked: boolean; observed?: string; source: string };
+type ContextCheck = {
+  checked: boolean; observed?: string; source: string;
+  progress?: Array<{ item:string; row:number; command_sha256:string; started_sha256:string;
+    sent_sha256?:string; executed_sha256?:string; restored_sha256?:string }>;
+};
 export interface JobRow { execution_contexts?: ContextCheck; report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
   missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
@@ -196,7 +200,9 @@ export function deliveryEvidence(assembly: Assembly, compiled: Iterable<string>,
   let executed = 0, runnerPassed = 0, confirmed = 0, delivered = 0;
   for (const c of assembly.cases) {
     const last = c.history.at(-1);
-    if (c.history.some(row => row.log || Object.keys(row.sessions ?? {}).length)) executed++;
+    if (c.history.some(row => row.execution_contexts?.progress !== undefined
+        ? row.execution_contexts.progress.some(step => step.sent_sha256)
+        : row.log || Object.keys(row.sessions ?? {}).length)) executed++;
     if ((last?.reported_verdict ?? last?.verdict) === 'pass') runnerPassed++;
     if (last?.verdict === 'pass' && last.accepted_as_fact === true && last.qualifier?.epistemic === 'verified' &&
         (last.log || Object.keys(last.sessions ?? {}).length)) confirmed++;
@@ -340,7 +346,16 @@ const SETTLED_VERDICT = { none: false, pass: true, inconc: false, fail: true, er
 export const terminalLabel = (verdict: string): string => verdict === 'pass' ? '通过' : verdict === 'fail' ? '未通过' : verdict === 'none' ? '未运行' : verdict === 'error' ? '检查出错' : '无结论';
 function observation(h: CaseOutcome['history'][number]): string {
   const verdict = h.report_check?.mapped_verdict ?? h.reported_verdict ?? h.verdict;
-  if (isVerdict(h.verdict) && SETTLED_VERDICT[h.verdict]) return terminalLabel(verdict);
+  if (h.execution_contexts?.progress) {
+    const last = h.execution_contexts.progress.at(-1);
+    if (!last) return '没有这条用例的受管步骤记录，无结论';
+    const stage = last.sent_sha256
+      ? (last.restored_sha256 ? '命令已发出，已核对会话恢复' : '命令已发出，缺会话恢复记录')
+      : (last.restored_sha256 ? '已核对会话恢复，是否发出命令尚未核实' : '已开始，是否发出命令尚未核实');
+    return '工作簿第 ' + last.row + ' 行' + stage + '，缺完整回执，无结论';
+  }
+  if (isVerdict(h.verdict) && SETTLED_VERDICT[h.verdict]) return h.verdict === verdict ? terminalLabel(verdict)
+    : '运行器报' + terminalLabel(verdict) + '，独立核验' + terminalLabel(h.verdict);
   return verdict === 'pass' ? '运行器报通过，这次结果没有被采用' : verdict === 'fail' ? '运行器报未通过，这次结果没有被采用' : h.verdict === 'error' ? '检查过程出错，没有得出结论' : h.verdict === 'none' ? '没有运行，没有得出结论' : '没有得出结论';
 }
 export function timeline(outcome: CaseOutcome, excluded: boolean): string {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { matchesExecutionReceipt, observationVerdict, requiredContexts } from './execution-context.ts';
+import { checkedProgress, runtimeReady, matchesExecutionReceipt, observationVerdict, requiredContexts } from './execution-context.ts';
 
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 const identity = {segment:'area',identity:'viewer'};
@@ -57,4 +57,48 @@ test('the same interface cannot substitute another job, older runner or differen
   assert.equal(check({}),true);
   for (const change of [{task_id:'other'},{version:'20260101-9'},{version:'20260101-11'},{source_sha256:'2'.repeat(64)}])
     assert.equal(check(change),false);
+});
+
+test('partial execution is only a prefix of this exact job and cannot be submitted as a receipt',()=>{
+  const order = {[item]:[expected],other:[{...expected,row:8}]};
+  const pending = {item,row:7,command_sha256:expected.command_sha256,started_sha256:sha};
+  const sent = {...pending,sent_sha256:sha,executed_sha256:digest('read 25')};
+  const done = {...sent,restored_sha256:sha};
+  const next = {...pending,item:'other',row:8};
+  const check=(rows:unknown[],other={})=>checkedProgress(order,{task_id:'job',request_id:request,sha256:sha,rows,...other},request,sha,'job');
+  assert.deepEqual(check([done,next])?.get('other'),[next]);
+  assert.deepEqual(check([sent])?.get(item),[sent]);
+  const recovered = {...pending,restored_sha256:sha};
+  assert.deepEqual(check([recovered])?.get(item),[recovered]);
+  for (const bad of [[next],[pending,next],[sent,next],[sent,sent],[{...sent,sent_sha256:undefined}],
+    [recovered,next],[{...pending,command_sha256:sha}],[{...pending,item:'other'}]])
+    assert.equal(check(bad),null);
+  for (const wrong of [{task_id:'other'},{request_id:'other'},{sha256:digest('other')}]) assert.equal(check([sent],wrong),null);
+  assert.equal(matchesExecutionReceipt([expected],{task_id:'job',request_id:request,sha256:sha,rows:[done]},request,sha,item),false);
+});
+
+test('an installed runner cannot substitute a different account binding on the same interface',()=>{
+  const version='20261215-2', protocol='synthetic', binding=digest('binding');
+  const required={minimum:version,protocol,bindings:[binding],runners:{[version]:sha},interface_sha256:sha,services:[]};
+  const actual={version,protocol,source_sha256:sha,interface_sha256:sha};
+  assert.equal(runtimeReady(required,actual,[]),null);
+  assert.equal(runtimeReady(required,{...actual,bindings:[digest('wrong')]},[]),false);
+  assert.equal(runtimeReady(required,{...actual,bindings:[binding,binding]},[]),false);
+  assert.equal(runtimeReady(required,{...actual,bindings:[digest('unused'),binding]},[]),true);
+});
+
+test('registered status bounds distinguish a measured rejection, an incomplete response and a missing field',()=>{
+  const rule={id:'read@2',equals:{received:22},reject_when:{interrupted:true},
+    ranges:{status:{minimum:200,maximum:299,valid_minimum:100,valid_maximum:599}}};
+  const steps=[{...expected,observations:[rule]}];
+  const check=(facts:object,complete=true)=>observationVerdict(steps,{...receipt,
+    rows:[{...reported,observations:[{id:rule.id,facts,complete}]}]});
+  assert.equal(check({status:206,received:22}),'pass');
+  assert.equal(check({status:404},false),'fail');
+  assert.equal(check({interrupted:true},false),'fail');
+  assert.equal(check({status:200,received:22},false),'inconc');
+  assert.equal(check({status:200,received:false}),'inconc');
+  assert.equal(check({status:0,received:22}),'inconc');
+  assert.equal(check({status:200}),'inconc');
+  assert.equal(check({received:22}),'inconc');
 });

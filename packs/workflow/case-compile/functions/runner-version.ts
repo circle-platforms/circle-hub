@@ -12,6 +12,8 @@ export interface ObservationRule {
   minimum: string;
   resource?: string;
   equals: Record<string, number | boolean | string>;
+  ranges?: Record<string,{minimum:number;maximum:number;valid_minimum:number;valid_maximum:number}>;
+  reject_when?: Record<string,boolean>;
 }
 interface Method {
   object: string;
@@ -28,6 +30,7 @@ export interface Certification {
   minimum: string;
   recovery: string;
   initialization?: string;
+  initialization_sha256?: string;
   cleanup?: string;
   registers?: string;
   checkpoint?: string;
@@ -43,10 +46,12 @@ export function compareVersions(a: string, b: string): number {
 const dictionary = (v: unknown, test: (value: unknown) => boolean) => isRecord(v) && Object.entries(v).every(([key,value]) => id(key) && test(value));
 const only = (v: object, names: string[]) => Object.keys(v).every(key => names.includes(key));
 export function validCertification(v: unknown, contract: RuntimeContract): v is Certification {
-  if (!isRecord(v) || !only(v, ['protocol','interface_sha256','runners','minimum','recovery','initialization','cleanup','registers','checkpoint','methods']) ||
+  if (!isRecord(v) || !only(v, ['protocol','interface_sha256','runners','minimum','recovery','initialization','initialization_sha256','cleanup','registers','checkpoint','methods']) ||
       v.protocol !== PROTOCOL || v.interface_sha256 !== contract.pinned.identity || !version(v.minimum) || !version(v.recovery) ||
       ![v.initialization,v.cleanup,v.registers,v.checkpoint].every(n => n === undefined || version(n)) ||
       !Array.isArray(v.methods) || v.methods.length === 0) return false;
+  if (v.initialization_sha256 !== undefined && (!v.initialization || typeof v.initialization_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(v.initialization_sha256))) return false;
   if (!isRecord(v.runners) || !Object.keys(v.runners).length ||
       Object.entries(v.runners).some(([release,sha]) => !version(release) || typeof sha !== 'string' || !/^[a-f0-9]{64}$/.test(sha))) return false;
   const seen = new Set<string>();
@@ -58,10 +63,17 @@ export function validCertification(v: unknown, contract: RuntimeContract): v is 
     seen.add(key);
     const criteria = new Set<string>();
     for (const rule of m.observations) {
-      if (!isRecord(rule) || !only(rule,['id','minimum','resource','equals']) || !id(rule.id) || criteria.has(rule.id) ||
+      if (!isRecord(rule) || !only(rule,['id','minimum','resource','equals','ranges','reject_when']) || !id(rule.id) || criteria.has(rule.id) ||
           !version(rule.minimum) || (rule.resource !== undefined && !id(rule.resource)) ||
           !dictionary(rule.equals, x => typeof x === 'boolean' || Number.isSafeInteger(x) || (typeof x === 'string' && /^[a-f0-9]{64}$/.test(x))) ||
           !Object.keys(rule.equals as object).length) return false;
+      const bounds = ['minimum','maximum','valid_minimum','valid_maximum'];
+      if (rule.ranges !== undefined && !dictionary(rule.ranges, r => isRecord(r) && only(r,bounds) &&
+          bounds.every(k=>Number.isSafeInteger(r[k])) && Number(r.valid_minimum) <= Number(r.minimum) &&
+          Number(r.minimum) <= Number(r.maximum) && Number(r.maximum) <= Number(r.valid_maximum))) return false;
+      if (rule.reject_when !== undefined && !dictionary(rule.reject_when, value => typeof value === 'boolean')) return false;
+      const names = [rule.equals,rule.reject_when,rule.ranges].flatMap(set => Object.keys(set ?? {}));
+      if (names.length !== new Set(names).size) return false;
       criteria.add(rule.id);
     }
   }
@@ -95,6 +107,11 @@ export function coversOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes:
   }) && new Set(nodes.map(node => node.reference)).size === nodes.length;
 }
 
+export function initializationDigest(calls: NonNullable<RuntimeProfile['preparation']>): string {
+  return createHash('sha256').update(canonicalJson(calls.map(({object,method,args,keywords}) =>
+    [object,method,args,keywords]))).digest('hex');
+}
+
 export interface UsedCall extends PlanStep {
   autoid: string;
   row: number;
@@ -107,6 +124,11 @@ export function executionSheet(cert: Certification, contract: RuntimeContract, c
   if (!validCertification(cert, contract)) return null;
   const versions: Array<string | undefined> = [cert.minimum,cert.recovery];
   const rows = [requirementHeader];
+  if (cert.initialization_sha256) {
+    const prep = calls.filter(c => c.initialization);
+    if (!prep.length || !calls.some(c => c.keywords.context !== undefined) ||
+        initializationDigest(prep) !== cert.initialization_sha256) return null;
+  }
   for (const call of calls) {
     const method = methodFor(cert,call), entry = runtimeMethod(contract,call.object,call.method);
     if (!method || !entry) return null;
@@ -118,6 +140,12 @@ export function executionSheet(cert: Certification, contract: RuntimeContract, c
     if (call.checkpoint) versions.push(cert.checkpoint);
     const context = call.keywords.context;
     if (context !== undefined) versions.push(method.contexts[context]);
+    if (call.initialization && cert.initialization_sha256) {
+      if (context !== undefined || call.row !== 0) return null;
+      rows.push(['工作簿初始化','0',call.object,call.method,'','0','',initializationDigest([call]),
+        canonicalJson([call.args,call.keywords])]);
+      continue;
+    }
     const base = [call.autoid, String(call.row), call.object, call.method, String(context ?? ''), call.cleanup ? '1' : '0'];
     if (!call.expectations.length) rows.push([...base,'','','']);
     for (const expect of call.expectations) {

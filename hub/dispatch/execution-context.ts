@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ExecutionReceipt, ExecutionRequirement, type ExecutionRuntime } from '../../contracts/src/execution-context.ts';
+import { ExecutionProgress, ExecutionReceipt, ExecutionRequirement, type ExecutionRuntime } from '../../contracts/src/execution-context.ts';
 import { at } from './definition.ts';
 
 export type RequiredContexts = Record<string, ExecutionRequirement[]>;
@@ -67,11 +67,24 @@ export function observationVerdict(expected: readonly ExecutionRequirement[], ra
   for (const [i,step] of expected.entries()) {
     const actual = parsed.data.rows[i]?.observations;
     if (actual?.length !== step.observations?.length) return 'inconc';
+    if (actual && actual.some((v,k) => v.id !== step.observations?.[k]?.id || v.resource !== step.observations?.[k]?.resource)) return 'inconc';
     for (const [k,criterion] of (step.observations ?? []).entries()) {
       const value = actual?.[k];
-      if (!value || value.id !== criterion.id || value.resource !== criterion.resource || !value.complete) { missing = true; continue; }
+      if (!value) return 'inconc';
+      // A measured rejection can precede a complete response. Missing and invalid readings prove neither result.
+      for (const [name,rejected] of Object.entries(criterion.reject_when ?? {})) {
+        if (!Object.hasOwn(value.facts,name)) continue;
+        if (typeof value.facts[name] !== 'boolean') missing = true;
+        else if (value.facts[name] === rejected) return 'fail';
+      }
+      for (const [name,range] of Object.entries(criterion.ranges ?? {})) {
+        const measured = value.facts[name];
+        if (typeof measured !== 'number' || measured < range.valid_minimum || measured > range.valid_maximum) missing = true;
+        else if (measured < range.minimum || measured > range.maximum) return 'fail';
+      }
+      if (!value.complete) { missing = true; continue; }
       for (const [name,wanted] of Object.entries(criterion.equals)) {
-        if (!Object.hasOwn(value.facts,name)) missing = true;
+        if (!Object.hasOwn(value.facts,name) || typeof value.facts[name] !== typeof wanted) missing = true;
         else if (value.facts[name] !== wanted) return 'fail';
       }
     }
@@ -89,6 +102,13 @@ export function runtimeReady(runtime: ExecutionRuntime, reading: unknown, servic
   if (runtime.protocol !== at(reading,'/protocol') || installed < minimum ||
       runtime.interface_sha256 !== at(reading,'/interface_sha256') || !Object.hasOwn(runtime.runners,release) ||
       runtime.runners[release] !== at(reading,'/source_sha256')) return false;
+  if (runtime.initialization_sha256 !== at(reading,'/initialization_sha256')) return false;
+  if (runtime.bindings) {
+    const given = at(reading,'/bindings');
+    if (!Array.isArray(given)) return null;
+    const active = new Set(given);
+    if (active.size !== given.length || !runtime.bindings.every(binding => active.has(binding))) return false;
+  }
   for (const expected of runtime.services) {
     if (!Array.isArray(services)) return null;
     const found = services.filter(s => at(s,'/name') === expected.name);
@@ -103,6 +123,26 @@ export function runtimeReady(runtime: ExecutionRuntime, reading: unknown, servic
   return true;
 }
 
+export function checkedProgress(required: RequiredContexts, raw: unknown, request: unknown, workbook: string, task: unknown) {
+  const parsed = ExecutionProgress.safeParse(raw);
+  if (!parsed.success) return null;
+  const progress = parsed.data;
+  if (progress.request_id !== request || progress.task_id !== task || progress.sha256 !== workbook) return null;
+  const expected = Object.entries(required).flatMap(([item,steps]) => steps.map(step => ({item,step})))
+    .sort((a,b) => a.step.row - b.step.row);
+  const byItem = new Map<string, typeof progress.rows>();
+  for (const [i,row] of progress.rows.entries()) {
+    const target = expected[i];
+    if (!target || target.item !== row.item || target.step.row !== row.row || row.command_sha256 !== target.step.command_sha256 ||
+        !!row.sent_sha256 !== !!row.executed_sha256 ||
+        (i < progress.rows.length - 1 && (!row.sent_sha256 || !row.restored_sha256))) return null;
+    const events = byItem.get(row.item) ?? [];
+    events.push(row);
+    byItem.set(row.item,events);
+  }
+  return byItem;
+}
+
 /** The response is retained as raw evidence. A different job, row order, actor or restoration cannot satisfy this claim. */
 export function matchesExecutionReceipt(expected: readonly ExecutionRequirement[], raw: unknown,
   request: unknown, sha256: string, item: string, outputs?: unknown, taskId?: unknown): boolean {
@@ -115,7 +155,8 @@ export function matchesExecutionReceipt(expected: readonly ExecutionRequirement[
     const step = expected[index];
     if (step.runtime) {
       const runner = receipt.runner;
-      if (!runner || !taskId || runner.task_id !== taskId || runner.interface_sha256 !== step.runtime.interface_sha256 ||
+      if (!runner || !taskId || runner.task_id !== taskId || runner.initialization_sha256 !== step.runtime.initialization_sha256 ||
+          runner.interface_sha256 !== step.runtime.interface_sha256 ||
           !Object.hasOwn(step.runtime.runners,runner.version) || step.runtime.runners[runner.version] !== runner.source_sha256) return false;
       const actual = parseVersion(runner.version), minimum = parseVersion(step.runtime.minimum);
       if (!actual || !minimum || actual < minimum) return false;

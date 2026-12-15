@@ -2,6 +2,7 @@ import { requestRecords } from './requests.ts';
 import { PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
 import { z } from 'zod';
 import { EpistemicSchema, QualifierMarkSchema, ReasonSchema, VERDICT, VerdictSchema, labelOf, type QualifierMark, type Reason, type Verdict } from '../../../contracts/generated/vocabulary.ts';
+import { ExecutionCheck } from '../../../contracts/src/execution-context.ts';
 import { Claim } from '../../../contracts/src/claim.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import { ieee1044ForAttribution, type LayerResult, type ValidationResult } from '../../../contracts/src/validation.ts';
@@ -14,9 +15,9 @@ import { partitionItems, type PartitionInput } from './partitions.ts';
 import { attributionByReason, bindRecovery, expectationFor, meets, requirementStatus, summarizeLayerVerdicts, summarizePartitionsVerdicts } from './terminals.ts';
 import { aggregate, INTERMITTENT_MARK, repetitionSummary, type RoundOutcome } from './repetition.ts';
 
-const Row=z.object({item:z.string(),verdict:VerdictSchema,qualifier:z.object({epistemic:EpistemicSchema.extract(['model_judgment','verified']),marks:z.array(QualifierMarkSchema)}),accepted_as_fact:z.literal(false),missing_facts:z.array(z.string()).optional(),code:z.string().optional(),judgment_premises:z.array(Claim).optional(),report_check:z.object({condition:z.string(),pointer:z.string(),declared_pointer:z.string(),resolved:z.boolean(),present:z.boolean(),actual_sha256:z.string(),result_definition_sha256:z.string(),mapped_verdict:VerdictSchema.optional(),missing_fact:z.string().optional(),next_action:z.string().optional()}).optional(),missing_fact:z.string().optional(),next_action:z.string().optional(),evidence:z.object({log:z.string().optional(),sessions:z.record(z.string(),z.string()).optional()}).optional()});
+const Row=z.object({reported_verdict:VerdictSchema.nullable().optional(),execution_contexts:ExecutionCheck.optional(),item:z.string(),verdict:VerdictSchema,qualifier:z.object({epistemic:EpistemicSchema.extract(['model_judgment','verified']),marks:z.array(QualifierMarkSchema)}),accepted_as_fact:z.literal(false),missing_facts:z.array(z.string()).optional(),code:z.string().optional(),judgment_premises:z.array(Claim).optional(),report_check:z.object({condition:z.string(),pointer:z.string(),declared_pointer:z.string(),resolved:z.boolean(),present:z.boolean(),actual_sha256:z.string(),result_definition_sha256:z.string(),mapped_verdict:VerdictSchema.optional(),missing_fact:z.string().optional(),next_action:z.string().optional()}).optional(),missing_fact:z.string().optional(),next_action:z.string().optional(),evidence:z.object({log:z.string().optional(),sessions:z.record(z.string(),z.string()).optional()}).optional()});
 const RoundNote=z.object({round:z.number().int(),verdict:VerdictSchema,code:z.string().optional(),meets:z.boolean().nullable().optional(),reason:ReasonSchema.optional(),early_stop:z.boolean().optional(),pending:z.boolean().optional(),lost:z.boolean().optional()});
-const Projection=z.object({job:z.string(),sha256:z.string(),rows:z.array(Row),rounds:z.array(RoundNote).optional()});
+export const Projection=z.object({job:z.string(),sha256:z.string(),rows:z.array(Row),rounds:z.array(RoundNote).optional()});
 export function appliesTo(job:RunJob,run:string,item:string):boolean{return job.verification_run===run?job.verification_item===item:job.plan_run===run&&job.items.includes(item);}
 type Admin={id:string;name:string;role:'admin'};
 async function activeAdmin(ctx:EngineContext):Promise<Admin|null>{const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);return admin?{id:admin.id,name:admin.name,role:'admin'}:null;}

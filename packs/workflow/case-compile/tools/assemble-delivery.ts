@@ -548,6 +548,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     dispatches.splice(0, dispatches.length, ...audited);
     const reached = (row: JobRow) => Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0;
     for (const [k, d] of dispatches.entries()) {
+      if (d.rows.some(row => row.execution_contexts?.progress !== undefined)) continue;
       const tail = trailingUnreached(d.items, d.rows.map((row) => ({ item: row.item, reached: reached(row) })));
       if (!tail) continue;
       const reference = d.rows.find((row) => row.item === tail.last)?.evidence?.log;

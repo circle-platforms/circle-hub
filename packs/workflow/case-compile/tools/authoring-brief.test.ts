@@ -397,3 +397,28 @@ test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windo
     assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('the structured writer keeps ancestor scope and only certified choices across a rework',async()=>{
+  const {buildCompileBrief,validateCompileBrief,renderSupplementaryDisclosureLines} = await import('../functions/authoring-brief.ts');
+  const {PROTOCOL}=await import('../functions/runner-version.ts');
+  const path=['root','area-b','test'];
+  const record={...ITEM.fields.recomposition.record,execution_context:{segment:'area-b',quote:path[1],depth:1}};
+  const item={...ITEM,fields:{...ITEM.fields,path,recomposition:{...ITEM.fields.recomposition,record}}};
+  const permitted={segment:'area-b',identity:'reader',id:'seat-b',object:'fixture',method:'read',channel:'console'};
+  const unrelated={...permitted,id:'seat-a',segment:'area-a'};
+  const context={item,index:'00',knowledge:{root:ROOT,nodes:new Map(),lines:new Map()},policy:null};
+  const unresolved=buildCompileBrief(context)!;
+  assert.deepEqual(unresolved.materials.original_case.execution?.claims,[record.execution_context]);
+  assert.equal(unresolved.materials.original_case.execution?.scope,null);
+  const minimum='20260101-1', observation={id:'length@1',resource:'sample',minimum,equals:{bytes:10}};
+  const brief=buildCompileBrief({...context,mode:'rework_device',round:2,sessions:[unrelated,permitted],certification:{
+    protocol:PROTOCOL,interface_sha256:ROOT,runners:{[minimum]:ROOT},minimum,recovery:minimum,
+    methods:[{object:'fixture',method:'read',parameters:{timeout:minimum},minimum,contexts:{'seat-b':minimum},observations:[observation]}],
+  }})!;
+  const execution=brief.materials.original_case.execution!;
+  assert.deepEqual(execution.path,path);
+  assert.deepEqual(execution.calls?.map(c=>c.keywords.context),['seat-b']);
+  assert.deepEqual(execution.calls?.[0].observations,[observation]);
+  assert.ok(!renderSupplementaryDisclosureLines(brief).join('').includes(unrelated.id));
+  assert.ok(!validateCompileBrief(brief,{...item,fields:{...item.fields,path:['other']}}).ok);
+});
