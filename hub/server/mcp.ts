@@ -33,7 +33,7 @@ import type { ServerDeps } from './api.ts';
 import type { DeclaredClients } from './declared-clients.ts';
 import { mediaTypeOf, readBody, sendRpcError, setCommonHeaders, type BodyBudget } from './http.ts';
 import { clipNote, describeError, describeInternalError } from './notes.ts';
-import { newTraceId, sessionIdOf, traceContextFrom, traceIdFrom } from './trace.ts';
+import { newTraceId, prefersMinimalReturn, sessionIdOf, traceContextFrom, traceIdFrom } from './trace.ts';
 import type { ClientDeclaration } from '../../contracts/src/spaces.ts';
 import { callTool, internalError, listTools, supportsReadCancellation, type CallState, type ToolCall } from './tools.ts';
 import { beginObservedCall } from './inflight-calls.ts';
@@ -478,7 +478,7 @@ async function answer(
     }
     const declared = deps.records.callLog.declaredClient;
     const client = declared ? () => declared.call(deps.records.callLog, principal.id, session, tokenId) : undefined;
-    const call: ToolCall = { principal, state, context: { traceId, sessionId, signal: AbortSignal.any([extra.signal, disconnected.signal, cancelled.signal]), adminNote: noteOn(state), ...(options.traces ? { traces: options.traces } : {}), ...(client ? { client } : {}), ...(tokenId !== null && holder !== null ? { token: { id: tokenId, ...holder } } : {}) } };
+    const call: ToolCall = { principal, state, context: { traceId, sessionId, signal: AbortSignal.any([extra.signal, disconnected.signal, cancelled.signal]), adminNote: noteOn(state), ...(options.traces ? { traces: options.traces } : {}), ...(client ? { client } : {}), ...(tokenId !== null && holder !== null ? { token: { id: tokenId, ...holder } } : {}), ...(prefersMinimalReturn(request.headers.prefer) ? { returnMinimal: true } : {}) } };
     // The arguments as received (the server's own parse), not the SDK's validated copy: its record schema drops members
     // such as `__proto__`, and submit_result must reach the runs service exactly as sent (W07).
     const args = isPlainObject(state.args) ? state.args : message.params.arguments;

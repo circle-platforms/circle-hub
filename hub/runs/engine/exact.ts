@@ -42,11 +42,11 @@ import {
 import { SandboxError, type CatalogView } from '../../rules/api.ts';
 import { parseExternal } from '../../connectors/api.ts';
 import { COMPONENTS, declarationGroundsRefusal } from '../../knowledge/api.ts';
-import { ENGINE_COMPONENT, type EngineContext } from './deps.ts';
+import { ENGINE_COMPONENT, RECORD_PARSE_LIMITS, type EngineContext } from './deps.ts';
 import { attemptEvidence } from './retry-evidence.ts';
 import { HubReadFailure, retryRead } from './retry-read.ts';
 import { describe, protocolError } from './errors.ts';
-import { principalOf, sourceReader } from './readers.ts';
+import { principalOf, recordCopyParse, sourceReader } from './readers.ts';
 import { resultsOf } from './store.ts';
 import { isObject, pointerOf, valueAt } from './util.ts';
 
@@ -94,6 +94,8 @@ export async function buildScope(ctx: EngineContext, run: RunRecord, workflow: L
   const records = new Map<string, SourceRole | null>();
   const indexedFeedingRecords = new Set<string>();
   const subject = { shas: new Set<string>(), records: new Set<string>() };
+  /** The sources that are copies of records this run binds: parsed with the limits of a record, not of an uploaded file. */
+  const recordCopies = new Set<string>();
   for (const binding of run.sources) {
     let ref: Reference;
     try {
@@ -113,6 +115,7 @@ export async function buildScope(ctx: EngineContext, run: RunRecord, workflow: L
       if (bytes !== null) {
         const sha = sha256Hex(bytes);
         sources.set(sha, binding.role);
+        recordCopies.add(sha);
         if (judged) subject.shas.add(sha);
       }
     }
@@ -175,7 +178,7 @@ export async function buildScope(ctx: EngineContext, run: RunRecord, workflow: L
           if (source === null || source.bytes === null) continue;
           const key=(parser:import('../../refs/api.ts').Parser)=>`${sha}\0${parserCacheKey(parser)}\0${source.mediaType}`;
           const cached=ctx.parsers.forMediaType(source.mediaType).map(parser=>({parser,document:ctx.documents.get(key(parser))})).find(row=>row.document!==undefined);
-          const found = cached??await recognizeAsync(ctx.parsers, source.bytes, source.mediaType);
+          const found = cached??await recognizeAsync(ctx.parsers, source.bytes, source.mediaType, recordCopies.has(sha) ? RECORD_PARSE_LIMITS : {});
           if(found?.document)ctx.documents.set(key(found.parser),found.document);
           if (found === null||found.document===undefined) continue;
           const list = await candidatesFrom(found.document, sha, { role });
@@ -358,7 +361,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
   // Reading is an authorization decision, not immutable document content: recheck it on every use.
   const legacySources = sourceReader(artifacts, consumer);
   const spaces=ctx.deps.knowledge.spaces;
-  const sources:typeof legacySources={exists:legacySources.exists,read:async(hash,reader)=>{const by={id:reader.user!,role:reader.role,name:''};const source=spaces?await spaces.source(by,hash,reader.run,consumer):await legacySources.read(hash,reader);if(source)return consumer==='model'&&source.bytes===null&&source.readTier!=='retain_only'?null:source;return await ctx.deps.personalPacks?.source(by,hash,reader.run)??null;}};
+  const sources:typeof legacySources={exists:legacySources.exists,read:async(hash,reader)=>{const by={id:reader.user!,role:reader.role,name:''};const source=spaces?await spaces.source(by,hash,reader.run,consumer):await legacySources.read(hash,reader);if(source)return consumer==='model'&&source.bytes===null&&source.readTier!=='retain_only'?null:{...source,...recordCopyParse(source)};return await ctx.deps.personalPacks?.source(by,hash,reader.run)??null;}};
   const context = {
     reader: scope.reader,
     parsers: ctx.parsers,

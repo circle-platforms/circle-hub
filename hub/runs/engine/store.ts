@@ -204,12 +204,12 @@ export const SCHEMAS = {
   action: 'action@1',
 } as const;
 
-async function all<B>(page: (cursor: string | null) => Promise<Page<StoredRecord<B>>>): Promise<StoredRecord<B>[]> {
-  const out: StoredRecord<B>[] = [];
+async function all<T>(page: (cursor: string | null) => Promise<Page<T>>): Promise<T[]> {
+  const out: T[] = [];
   let cursor: string | null = null;
   const seen=new Set<string>();
   do {
-    const next: Page<StoredRecord<B>> = await page(cursor);
+    const next: Page<T> = await page(cursor);
     out.push(...next.items);
     cursor = next.next;
     if(cursor!==null){if(seen.has(cursor))throw new IntegrityError('记录分页游标重复，不能形成完整范围',{fix:'管理员修复记录索引后重试，不截断已有结果'});seen.add(cursor);}
@@ -316,6 +316,23 @@ export async function submissionByDigest(store: RecordStore, run: string, digest
 
 export async function submissionsOf(store: RecordStore, run: string): Promise<StoredRecord<unknown>[]> {
   return all((cursor) => store.find<unknown>({ key: INDEX.submissionRun, value: run, kind: 'submission', limit: 500, cursor }));
+}
+
+/** The digests of every submission record of a run, in record sequence: without their bodies where the store lists digests. */
+export async function submissionDigestsOf(store: RecordStore, run: string): Promise<string[]> {
+  const { findDigests } = store;
+  if (findDigests === undefined) return (await submissionsOf(store, run)).map((record) => record.digest);
+  return all((cursor) => findDigests.call(store, { key: INDEX.submissionRun, value: run, kind: 'submission', limit: 500, cursor }));
+}
+
+/**
+ * The digest of the record a submission of a run was stored as, by the digest it was received under; null when the run has
+ * no such submission. Where the store lists digests the submission itself is not read: whether it is there is all some
+ * callers ask, and a submission of a run that is handed in case by case is megabytes.
+ */
+export async function submissionRecordDigest(store: RecordStore, run: string, digest: string): Promise<string | null> {
+  if (store.findDigests === undefined) return (await submissionByDigest(store, run, digest))?.digest ?? null;
+  return (await store.findDigests({ key: INDEX.submissionDigest, value: `${run}:${digest}`, kind: 'submission', limit: 1 })).items[0] ?? null;
 }
 
 /** Appends the result record alone; `index` adds entries. The engine stores a result with its summary through saveResult (result-summary.ts). */

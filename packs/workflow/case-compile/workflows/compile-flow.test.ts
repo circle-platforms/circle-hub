@@ -414,6 +414,22 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
 });
 
+test('a subagent that did not run while others are running does not hold the loop: the others are handled without a wait and it is sent again when one of them has ended', async () => {
+  // The three recomposers are sent together before the result of any is taken, and the one that does not run ends before the two that write a file:
+  // whenever its end is taken, another is still running. (A later subagent could be the last one left on a crowded runner, and would then be waited for.)
+  const w = await makeWorld({ cases: 3, ends: (label, start) => !(label === '重组 01' && start === 1) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual(w.pauses, [], 'no wait: the other subagents were running');
+  assert.equal(w.started.filter((label) => label === '重组 01').length, 2, 'the one that did not run is sent again');
+  assert.ok(!w.labels.some((label) => label.includes('没有跑成')), 'the loop did not stand still for it');
+  const again = w.started.lastIndexOf('重组 01'), handledFirst = w.labels.findIndex((label) => /^处理 重组 0[02] 的结果$/.test(label));
+  assert.ok(again > 2 && handledFirst >= 0, 'another subagent ended and was handled, and only then was it sent again');
+
+  // alone, it is waited for as before: nothing else can tell that the service answers
+  const alone = await makeWorld({ cases: 1, ends: (label, start) => !(label === '重组 00' && start === 1) });
+  assert.deepEqual([(await alone.run(startArgs())).status, alone.pauses, alone.started.filter((label) => label === '重组 00').length], ['done', [60], 2]);
+});
+
 test('a subagent this Circle does not have stops the flow at once and names the skill that brings it; it is not asked again like a subagent that ran and gave nothing', async () => {
   const said = (type: string) => `agentType ${type} is not a subagent this session has; /agents lists them`;
   // The loop that dispatches the recomposer, the writer and the auditor treats each the same way; the bench dispatches the first two.
@@ -539,6 +555,43 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
 // A work folder keeps one compile: a launch in it carries on from its state. The open record names the booking of the launch that opened the compile, which
 // is not the one a later launch is given when the user asks for the case again and the model books the environment anew.
 const OTHER_BOOKING = 'run_01otherbookingother000';
+
+test('a compile of several batches reworks a case that failed in a later batch: the rework reads what every batch ran on the devices', async () => {
+  // Five cases in batches of two; in the first round the third case, which is in the second batch, fails on the devices.
+  const failed = autoidOf(2);
+  const w = await makeWorld({ cases: 5, batchSize: 2, verdict: (run, autoid) => (run === 2 && autoid === failed ? 'fail' : 'pass') });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  const reworks = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework '));
+  assert.equal(reworks.length, 1, 'one rework round: the case passed after it');
+  // Only the case that failed was written again; the other four were carried over as they ran.
+  assert.deepEqual(w.pipelineCalls.filter((call) => call.includes('carry-plans.ts')).map((call) => /--rework (\S+)/.exec(call)?.[1]), [failed]);
+  // Decision 252: the runs of a later batch are opened once; its cases are handed in to its own recomposition run, from a directory of
+  // its own, and read back from its own plan run; the first batch keeps the two runs the compile was opened with.
+  const sent = (tool: string) => w.pipelineCalls.filter((call) => call.startsWith(tool + ' ')), flag = (call: string, name: string) => { const words = call.split(' '), at = words.indexOf(name); return at < 0 ? null : words[at + 1]!; };
+  const distinct = (rows: string[]) => [...new Set(rows)].sort();
+  assert.deepEqual(sent('case-compile/open-batch.ts').map((call) => flag(call, '--batch')), ['2', '3']);
+  assert.deepEqual(distinct(sent('recompose/submit-records.ts').map((call) => flag(call, '--run') + ' ' + flag(call, '--records'))), [RECOMPOSE_RUN + ' records-submit', 'run_01batchrecomposebatch02 records-submit-b2', 'run_01batchrecomposebatch03 records-submit-b3'].sort());
+  // the plan run opened for the rework takes in what the plan run of each later batch holds (the bench has the briefs from the
+  // download, so no writer asks for one here: tests/story/step-12-flow.test.ts has the writers read them from the Hub)
+  const reworked = sent('case-compile/refresh-late.ts').filter((call) => flag(call, '--item') === null && flag(call, '--from') !== null);
+  assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
+});
+
+test('a batch whose plans the Hub refuses collects them again once they are rewritten and is merged anew, and each batch has its own count of refusals', async () => {
+  // Five cases in three batches; the first hand-in of every batch is refused for one case of that batch, the second is taken.
+  const firstOf = ['00', '02', '04'];
+  const w = await makeWorld({ cases: 5, batchSize: 2, refuse: (n) => (n % 2 === 1 ? { kind: 'plan', cases: [{ item: 'doc:' + firstOf[(n - 1) / 2], requirement: 'expected_grounded', words: '合成原话' }] } : undefined) });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  // Three refusals in all, more than one batch may have, and no batch had more than one.
+  const checkpoint = readJson('compile-checkpoint.json') as { refusals: number; batch_refusals: Record<string, number> };
+  assert.deepEqual([checkpoint.refusals, checkpoint.batch_refusals], [3, { 1: 1, 2: 1, 3: 1 }]);
+  // Every hand-in was of a fresh collection of the plans, into a directory of its own: the refused one is not gone on with.
+  const merges = w.commands.filter((c) => toolOf(c) === 'open-merge.ts').map((c) => [word(c, '--plans'), word(c, '--out')].join(' '));
+  assert.deepEqual([...new Set(merges)], ['plans-1 merge-1', 'plans-2 merge-2', 'plans-3 merge-1-b2', 'plans-4 merge-2-b2', 'plans-5 merge-1-b3', 'plans-6 merge-2-b3']);
+  assert.equal(w.merges.size, 3, 'one merge run for each batch');
+});
 
 test('a launch given another booking than the finished compile was opened under tells the delivery which booking it settles and sends nothing to the devices again; the same booking runs the command it ran before', async () => {
   const world = await makeWorld({});

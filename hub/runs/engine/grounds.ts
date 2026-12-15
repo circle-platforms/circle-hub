@@ -9,12 +9,12 @@ import { ReferenceSyntaxError, createDocumentCache, normalizeReference, parseRef
 import { ENGINE_COMPONENT, type EngineContext } from './deps.ts';
 import { canSeeRun, canViewRun, identityOf, principalOf, recordReader, sourceReader } from './readers.ts';
 import {isMemoryRecord} from '../../../contracts/src/memory.ts';
-import { resultFor,runById,submissionByDigest } from './store.ts';
+import { resultFor,runById,submissionByDigest,submissionRecordDigest } from './store.ts';
 import {HubReadFailure,retryRead} from './retry-read.ts';
 import {attemptEvidence} from './retry-evidence.ts';
 import {receivedDigest} from './util.ts';
 import {unavailableError} from './errors.ts';
-import {queryRead} from './query-scope.ts';
+import {queryRead,withQueryReads} from './query-scope.ts';
 import {groundParses,groundsOf,groundsWithSources,resultGrounds,sourceGrounds} from './ground-extraction.ts';
 import {resultSummaryOf,storedSummariesOf,type ResultSummary} from './result-summary.ts';
 import {INDEX} from './store.ts';
@@ -36,11 +36,21 @@ async function withdrawalReferences(ctx:EngineContext,value:unknown,trustedResul
 export async function hasWithdrawnGrounds(ctx:EngineContext,value:unknown,trustedResult=false):Promise<boolean>{return ctx.deps.knowledge?.spaces?.hasWithdrawnGrounds(await withdrawalReferences(ctx,value,trustedResult))??false;}
 export async function withdrawalState(ctx:EngineContext,value:unknown,by:Principal,trustedResult=false):Promise<{grounds_withdrawn:string[];grounds_withdrawn_hidden_count:number}>{return ctx.deps.knowledge?.spaces?.withdrawalState(await withdrawalReferences(ctx,value,trustedResult),by)??{grounds_withdrawn:[],grounds_withdrawn_hidden_count:0};}
 
-export async function groundsAudience(ctx:EngineContext,run:RunRecord,value:ValidationResult,options:{pending?:boolean;recorded?:boolean;submitter?:Principal}={}):Promise<ProtocolError|null>{
+/**
+ * Whether everyone who can view the run may read what its result rests on. The grounds of one result point into a few records
+ * hundreds of times and every reader is checked against all of them, so the whole check is one read of its own: a record is read
+ * once in it, and so is what the scope keeps of artifact permissions, accounts and roots (the result of a whole mind map is tens
+ * of megabytes). The scope is apart from any the caller holds and is opened after the writes the check depends on; nothing in it
+ * writes a record, and what it read is released when the check ends.
+ */
+export function groundsAudience(ctx:EngineContext,run:RunRecord,value:ValidationResult,options:{pending?:boolean;recorded?:boolean;submitter?:Principal}={}):Promise<ProtocolError|null>{
+  return withQueryReads(ctx,current=>audienceOf(current,run,value,options),{isolated:true});
+}
+async function audienceOf(ctx:EngineContext,run:RunRecord,value:ValidationResult,options:{pending?:boolean;recorded?:boolean;submitter?:Principal}):Promise<ProtocolError|null>{
   const grounds=resultGrounds(value,run);if(!grounds.length)return null;
   if(!ctx.deps.records.principals?.list)return {code:'RESULT_GROUNDS_UNREADABLE',message:PROTOCOL_CODES.RESULT_GROUNDS_UNREADABLE.when,fix:PROTOCOL_CODES.RESULT_GROUNDS_UNREADABLE.fix};
-  const provisional=options.recorded?null:await submissionByDigest(ctx.deps.records.store,run.run,value.submission);
-  const permissionOptions={pending:options.pending,...(provisional?{provisionalSubmission:provisional.digest}:{}),proven:new Set<string>()};
+  const provisional=options.recorded?null:await submissionRecordDigest(ctx.deps.records.store,run.run,value.submission);
+  const permissionOptions={pending:options.pending,...(provisional?{provisionalSubmission:provisional}:{}),proven:new Set<string>()};
   const submitter=options.submitter??await ctx.deps.records.principals.get(run.runner??run.configurer??'');
   const diagnostic=new Set(options.recorded?value.unavailable_references??[]:[]);
   // A ground of a new result that the parser refuses (it can only come from what a function wrote: one in the submission is

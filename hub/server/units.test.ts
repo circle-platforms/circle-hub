@@ -26,7 +26,7 @@ import { MAX_ADMIN_NOTE, clipNote, describeError, describeInternalError, cleanSt
 import { runOfRecord } from './readers.ts';
 import { countsLine } from './text.ts';
 import { KNOWLEDGE_VIEW_SYSTEM, isExternalType, pointerOfPath, readsOutside, sandboxError, schemaErrors } from './tools.ts';
-import { newTraceId, sessionIdOf, traceIdFrom } from './trace.ts';
+import { newTraceId, prefersMinimalReturn, sessionIdOf, traceIdFrom } from './trace.ts';
 import { base64Size, decodeBase64Strict, mediaTypeFor, structureOf } from './upload.ts';
 
 test('traceparent: only a valid W3C header gives its trace id', () => {
@@ -59,6 +59,12 @@ test('session ids: printable ASCII is kept, anything else only as its digest', (
   const digest = (text: string) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
   assert.equal(sessionIdOf('会话 1'), digest('会话 1'));
   assert.equal(sessionIdOf('x'.repeat(201)), digest('x'.repeat(201)));
+});
+
+test('a Prefer header asks for a minimal return only by return=minimal, among any other preferences', () => {
+  for (const header of ['return=minimal', 'Return=Minimal', 'respond-async, return=minimal', 'return=minimal; foo=bar, wait=10', 'return="minimal"', ['wait=10', 'return=minimal'], 'return=minimal, return=representation']) assert.equal(prefersMinimalReturn(header), true, String(header));
+  // of a preference given more than once the first counts (RFC 7240, section 2)
+  for (const header of [undefined, '', 'return=representation', 'minimal', 'return=minimalist', 'handling=lenient; return=minimal', 'return=representation, return=minimal', ['return=representation', 'return=minimal']]) assert.equal(prefersMinimalReturn(header), false, String(header));
 });
 
 test('base64 is decoded strictly: one text for one byte string', () => {

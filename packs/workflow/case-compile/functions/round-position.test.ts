@@ -7,7 +7,7 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { latestReturns, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -62,9 +62,57 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
   mkdirSync('notes'); writeFileSync(join('notes', '01.json'), '{}'); writeFileSync(join('notes', 'readme.txt'), '');
   const second = (await ask()).state!;
   assert.deepEqual([second.plans, second.merge, second.merge_runs, second.notes], [{ dir: 'plans-3', latest: 'plans-2' }, { dir: 'merge-3', run: MERGE, refused: null }, [MERGE], { dir: 'notes', have: ['01'] }]);
-  assert.deepEqual(second.returns, { dir: 'returns-2', done: 'returns-1', passed: 1, all_passed: false, rows: [{ k: '01', autoid: autoid(1), index: '01', verdict: 'fail', failed: true, unjudged: false, output: true, log: 'j/cases/b/log.txt', item_file: join('plan-run', 'items', '01.json'), prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }] });
+  assert.deepEqual(second.returns, { dir: 'returns-2', done: 'returns-1', passed: 1, all_passed: false, rows: [{ k: '01', autoid: autoid(1), index: '01', verdict: 'fail', failed: true, unjudged: false, output: true, log: 'j/cases/b/log.txt', returns: 'returns-1', item_file: join('plan-run', 'items', '01.json'), prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }] });
   returns('returns-2', [{ item: autoid(0), verdict: 'pass' }, { item: autoid(1), verdict: 'pass' }]);
   assert.deepEqual([(await ask()).state!.returns.all_passed, (await ask()).state!.returns.done], [true, 'returns-2']);
+});
+
+// Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch
+// alone; its plans are judged against that batch's own recomposition run, which the merge finds by the batch number.
+test('a later plan run that holds one batch of several is at that batch, under the number the compile cut it with', async () => {
+  world({ cases: [c(0, { stage: 'excluded' }), c(1, { stage: 'excluded' }), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches: [{ batch: 3, total: 3, count: 1, cases: [autoid(2)] }] });
+  const s = (await ask()).state!;
+  assert.deepEqual([s.merge, { dir: s.returns.dir, done: s.returns.done, batches: s.returns.batches }], [{ dir: 'merge-1-b3', run: null, refused: null, batch: 3 }, { dir: 'returns-1-b3', done: null, batches: { all: 1, back: 0 } }]);
+  returns('returns-1-b3', [{ item: autoid(2), verdict: 'pass' }]);
+  const back = (await ask()).state!;
+  assert.deepEqual([back.returns.done, back.returns.batches, back.returns.passed, back.returns.all_passed], ['returns-1-b3', { all: 1, back: 1 }, 1, true]);
+});
+
+test('a compile of several batches is at the first batch that has not come back from the devices, and its round is done when every batch has', async () => {
+  const batches = [{ batch: 1, cases: [autoid(0), autoid(1)] }, { batch: 2, cases: [autoid(2)] }];
+  world({ cases: [c(0), c(1), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });
+  const merged = (directory: string, run: string) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1 })); };
+  const at = async () => { const s = (await ask()).state!; return [s.merge, { dir: s.returns.dir, done: s.returns.done, batches: s.returns.batches }, s.merge_runs]; };
+  assert.deepEqual(await at(), [{ dir: 'merge-1', run: null, refused: null, batch: 1 }, { dir: 'returns-1', done: null, batches: { all: 2, back: 0 } }, []]);
+  merged('merge-1', MERGE);
+  assert.deepEqual(await at(), [{ dir: 'merge-2', run: MERGE, refused: null, batch: 1 }, { dir: 'returns-1', done: null, batches: { all: 2, back: 0 } }, [MERGE]]);
+  // The first batch is back: the round goes on with the second, whose merge and returns are kept under its own number.
+  returns('returns-1', [{ item: autoid(0), verdict: 'pass' }, { item: autoid(1), verdict: 'fail', log: 'j/cases/b/log.txt' }]);
+  assert.deepEqual(await at(), [{ dir: 'merge-1-b2', run: null, refused: null, batch: 2 }, { dir: 'returns-1-b2', done: null, batches: { all: 2, back: 1 } }, [MERGE]]);
+  assert.deepEqual((await ask()).state!.returns.rows, [], 'no row is read before the round is whole');
+  merged('merge-1-b2', NEXT);
+  // A dispatch of the second batch that the Hub did not send is this batch's: the next wait goes to a new directory of the same batch.
+  mkdirSync('returns-1-b2'); writeFileSync(join('returns-1-b2', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '合成：环境被占用', next_action: '合成：等它空出来' }], rows: [] }] }));
+  const unsent = (await ask()).state!;
+  assert.deepEqual([unsent.merge.run, unsent.returns.dir, unsent.returns.done, unsent.returns.unsent, unsent.returns.unsent_facts], [NEXT, 'returns-2-b2', null, true, [{ fact: '合成：环境被占用', next_action: '合成：等它空出来' }]]);
+  returns('returns-2-b2', [{ item: autoid(2), verdict: 'pass' }]);
+  const whole = (await ask()).state!;
+  assert.deepEqual([whole.merge.run, whole.returns.done, whole.returns.batches, whole.returns.passed, whole.returns.all_passed, whole.merge_runs], [NEXT, 'returns-1', { all: 2, back: 2 }, 2, false, [MERGE, NEXT]]);
+  // A merge of a batch is under way once the Hub judged its plans correct; a checkpoint from before that (its plan run opened, its plans refused) is not gone on with.
+  mkdirSync('merge-2-b2'); writeFileSync(join('merge-2-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step: 'submit_plan' }));
+  assert.deepEqual((await ask()).state!.merge, { dir: 'merge-3-b2', run: NEXT, refused: null, batch: 2 });
+  writeFileSync(join('merge-2-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step: 'build_and_upload_workbook', plan_submitted: true }));
+  assert.deepEqual((await ask()).state!.merge, { dir: 'merge-2-b2', run: NEXT, refused: null, in_progress: true, batch: 2 });
+  assert.deepEqual(whole.returns.rows.map((row) => [row.autoid, row.verdict, row.returns, row.log]), [[autoid(1), 'fail', 'returns-1', 'j/cases/b/log.txt']], 'a row names the directory of the batch it ran in');
+});
+
+test('the returns of a batch are its newest attempt that reached a device: an older attempt below it, one of an earlier version of the pack included, is not read', async () => {
+  world({ cases: [c(0)] });
+  mkdirSync('returns-1'); writeFileSync(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', format: 2, jobs: [{ outcome: 'effective', rows: [{ item: autoid(0), verdict: 'no_verdict' }] }] }));
+  await assert.rejects(ask(), /returns-1.*是升级前的包下载的上机返还/, 'alone, the older download is refused as before');
+  returns('returns-2', [{ item: autoid(0), verdict: 'pass' }]);
+  const now = (await ask()).state!.returns;
+  assert.deepEqual([now.done, now.all_passed, now.dir], ['returns-2', true, 'returns-3']);
 });
 
 test('a returns directory counts only when a job of it reached a device, a merge directory only when its record is whole, and a refusal is told from a record', async () => {
@@ -118,4 +166,29 @@ test('pipeline.ts position prints it as one line and needs neither a service nor
   const withChecks = await ask();
   assert.equal((withChecks.checkpoint as { node: string }).node, 'merge_step');
   assert.deepEqual(withChecks.state!.residue_checks, { booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:bed-topology', bed: 'bed-a', checks: [{ device: 'dev0', line: 'show w', out: join('device-reads', 'cleanup-dev0-show-w.txt') }] });
+});
+
+test('a launch is compared with the compile by the cases it names: the order, a repeat and the words do not count, the whole mind map is not a part of it', async () => {
+  const [a, b] = [autoid(0), autoid(1)];
+  assert.equal(namedCases({ scope: { words: '前两条', cases: [a, b] } }), namedCases({ scope: { words: '换一种说法', cases: [b, a, b] } }));
+  assert.equal(namedCases({ autoid: a }), namedCases({ scope: { cases: [a] } }));
+  // a scope less the cases it leaves out is the cases that are compiled; of the whole mind map, the ones left out are what is named
+  assert.equal(namedCases({ scope: { cases: [a, b] }, exclude: [b] }), namedCases({ scope: { cases: [a] } }));
+  assert.equal(namedCases({ exclude: [b, a] }), namedCases({ exclude: `${a}, ${b}` }));
+  assert.notEqual(namedCases({}), namedCases({ scope: { cases: [a, b] } }));
+  assert.notEqual(namedCases({ scope: { cases: [a] } }), namedCases({ scope: { cases: [a, b] } }));
+  assert.notEqual(namedCases({}), namedCases({ exclude: [a] }));
+
+  world(null, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, scope: { words: '前两条', cases: [a, b] } });
+  const asks = async (named: { scope?: string; autoid?: string; exclude?: string }) => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', asks: named })).opened.other_cases;
+  writeFileSync('same.json', JSON.stringify({ words: '同样两条', cases: [b, a] }));
+  writeFileSync('other.json', JSON.stringify({ words: '另一条', cases: [autoid(2)] }));
+  writeFileSync('broken.json', '{');
+  writeFileSync('numbers.json', JSON.stringify({ words: '不是用例号', cases: [1, 2] }));
+  assert.deepEqual([await asks({ scope: 'same.json' }), await asks({ scope: 'other.json' }), await asks({}), await asks({ autoid: a }), await asks({ scope: 'same.json', exclude: b })], [undefined, true, true, true, true]);
+  // A file the open tool would not take tells nothing, and a caller that does not say what the launch names is not compared.
+  assert.deepEqual([await asks({ scope: 'broken.json' }), await asks({ scope: 'missing.json' }), await asks({ scope: 'numbers.json' }), (await ask()).opened.other_cases], [undefined, undefined, undefined, undefined]);
+  // Through the command line, as the workflow asks: a launch without the three names the whole mind map.
+  const said = async (...words: string[]) => JSON.parse((await capturing(() => main(['position', '--state', 'pipeline.json', '--open', 'open-compile.json', ...words], async () => { throw new Error('no standard input'); }))).output).opened.other_cases;
+  assert.deepEqual([await said('--scope', 'same.json'), await said('--scope', 'other.json'), await said(), await said('--scope', 'same.json', '--exclude', b), await said('--autoid', a)], [undefined, true, true, true, true]);
 });

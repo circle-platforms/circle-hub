@@ -9,19 +9,22 @@ import {Refusal,protocolError} from './errors.ts';
 import {packIdOf} from './lineage.ts';
 import {isAbandonedResult} from './management.ts';
 import {canSeeRun} from './readers.ts';
-import {INDEX,runById,submissionByDigest} from './store.ts';
+import {INDEX,runById,submissionRecordDigest} from './store.ts';
 
 export async function latestSubmittedResult(ctx:EngineContext,predecessor:StoredRecord<RunRecord>,options:{locked?:boolean}={}):Promise<StoredRecord<ValidationResult>|null>{
   const read=async()=>{
     const store=ctx.deps.records.store;
-    let cursor:string|null=null;
+    // The newest result is nearly always the one, and a result can be tens of megabytes (a run that is handed in case by case
+    // keeps every case in each result): one result first, then twice as many a page, to 64, as latestAccepted reads them.
+    let cursor:string|null=null,size=1;
     do{
-      const page:Page<StoredRecord<ValidationResult>>=await store.find<ValidationResult>({kind:'validation_result',key:INDEX.resultRun,value:predecessor.body.run,limit:100,cursor,newestFirst:true});
+      const page:Page<StoredRecord<ValidationResult>>=await store.find<ValidationResult>({kind:'validation_result',key:INDEX.resultRun,value:predecessor.body.run,limit:size,cursor,newestFirst:true});
       for(const result of page.items){
         if(result.body.acceptance!=='accepted'||result.body.system_input!==undefined||result.body.submission===predecessor.digest||isAbandonedResult(result.body))continue;
-        if(await submissionByDigest(store,predecessor.body.run,result.body.submission))return result;
+        if(await submissionRecordDigest(store,predecessor.body.run,result.body.submission)!==null)return result;
       }
       cursor=page.next;
+      size=Math.min(size*2,64);
     }while(cursor!==null);
     return null;
   };

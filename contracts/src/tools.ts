@@ -9,6 +9,7 @@ import { SpaceEntryInput, SpaceEntryReceipt, SpaceId, SpaceSearchHit } from './s
 import { KnowledgeSpaceKindSchema, KnowledgeSearchScopeSchema, KnowledgeEntryStatusSchema } from '../generated/vocabulary.ts';
 import { KnowledgeContributionPageView, MAX_NODE_CONTRIBUTIONS,ApplicabilityFields } from './contributions.ts';
 import { AcceptanceSchema, CallResultSchema, EntryKindSchema, NodeLevelSchema, PackKindSchema, ProvenanceTypeSchema, ReadTierSchema, ResolutionSchema, SourceRoleSchema, StepTypeSchema, StepLevelSchema, EnvironmentSchema } from '../generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, DeliveryDispositionSchema, ReasonSchema, RequirementStatusSchema, UnsatisfiedReasonSchema, VerdictSchema } from '../generated/vocabulary.ts';
 import { IsoTime, Coverage, Envelope as BaseEnvelope, ItemId, PackId, RunId, Sha256, TraceId, UserId, ProtocolError } from './common.ts';
 import { ExternalObjectId, Ground, ReferenceUri, TreePath, referenceUriOf } from './reference.ts';
 import { Backlinks } from './views.ts';
@@ -401,6 +402,48 @@ export const ResolveReferenceOutput = Envelope.extend({
 });
 
 export const SubmitResultInput = Submission;
+
+/** A requirement that is not satisfied lists at most this many statements; `more` counts the rest. */
+export const ITEM_STATUS_STATEMENTS = 8;
+/**
+ * What a submission comes to for one item, without its claims: the partition the item is in, the status of each requirement
+ * and, for a requirement that is not satisfied, what its claims that did not pass state. It stands in the place of the whole
+ * result for a caller that preferred a minimal return (RFC 7240); the result itself is the record the answer names.
+ */
+export const ItemStatus = z.strictObject({
+  item: ItemId,
+  disposition: DeliveryDispositionSchema.describe('The partition of the result the item is in'),
+  requirements: z.array(z.strictObject({
+    requirement: z.string().min(1),
+    status: RequirementStatusSchema,
+    unsatisfied_reason: UnsatisfiedReasonSchema.optional(),
+    statements: z.array(z.strictObject({ text: z.string(), verdict: VerdictSchema.optional(), code: z.string().optional(), reason: ReasonSchema.optional() })).min(1).max(ITEM_STATUS_STATEMENTS).optional()
+      .describe('Only for a requirement that is not satisfied: the statements of its claims whose verdict is not pass, without their data, each text once, in the order of the result'),
+    more: z.number().int().positive().optional().describe('How many further such statements the result holds'),
+  })),
+});
+export type ItemStatus = z.infer<typeof ItemStatus>;
+
+/** The item statuses of a result: every item of every partition, in the order of the partitions. */
+export function itemStatusesOf(result: ValidationResult): ItemStatus[] {
+  return DELIVERY_DISPOSITION.flatMap((disposition) => result.partitions[disposition].map((row) => ({
+    item: row.item,
+    disposition,
+    requirements: row.requirements.map((requirement) => {
+      const state = { requirement: requirement.requirement, status: requirement.status, ...(requirement.unsatisfied_reason === undefined ? {} : { unsatisfied_reason: requirement.unsatisfied_reason }) };
+      if (requirement.status === 'satisfied') return state;
+      const texts = new Set<string>(), stated: NonNullable<ItemStatus['requirements'][number]['statements']> = [];
+      for (const { statement } of requirement.claims) {
+        if (statement.verdict === 'pass' || texts.has(statement.text)) continue;
+        texts.add(statement.text);
+        stated.push({ text: statement.text, ...(statement.verdict === undefined ? {} : { verdict: statement.verdict }), ...(statement.code === undefined ? {} : { code: statement.code }), ...(statement.reason === undefined ? {} : { reason: statement.reason }) });
+      }
+      const listed = stated.slice(0, ITEM_STATUS_STATEMENTS);
+      return { ...state, ...(listed.length > 0 ? { statements: listed } : {}), ...(stated.length > listed.length ? { more: stated.length - listed.length } : {}) };
+    }),
+  })));
+}
+
 export const SubmitResultOutput = Envelope.safeExtend({
   step_name: z.string().min(1).refine(value => value.trim().length > 0, 'a name is not whitespace').optional().describe('The declared user-facing step name only when the nonempty set of requirements actually checked by this submission explicitly resolves to one workflow step; absent for missing declarations, multiple steps or an unproven checked scope'),
   record: referenceUriOf('rec').optional().describe('Immutable validation result record reference for machine readers'),
@@ -408,7 +451,10 @@ export const SubmitResultOutput = Envelope.safeExtend({
   withdrawn_grounds_hidden_count:z.number().int().nonnegative().optional().describe('Count of currently unreadable withdrawn grounds, without their identities'),
   acceptance: AcceptanceSchema,
   result: ValidationResult.optional().describe(
-    'The validation result (validation@1) when the submission was validated against a run you may use; absent on a protocol error such as an unknown or unavailable run. A repeated submission returns the stored result, whose trace is that of the call that produced it',
+    'The validation result (validation@1) when the submission was validated against a run you may use; absent on a protocol error such as an unknown or unavailable run, and for a call that preferred a minimal return, which gets item_statuses in its place. A repeated submission returns the stored result, whose trace is that of the call that produced it',
+  ),
+  item_statuses: z.array(ItemStatus).optional().describe(
+    'In the place of result, for a call sent with the HTTP header "Prefer: return=minimal" (RFC 7240): every item of the result with the status of its requirements and, where a requirement is not satisfied, what its claims that did not pass state. The whole result is the record that record names',
   ),
   counts: DeliveryCounts.optional().describe('Counts derived from result.partitions, only when the submission was accepted'),
   dispatch: z.array(z.strictObject({
@@ -419,16 +465,22 @@ export const SubmitResultOutput = Envelope.safeExtend({
   })).max(16).optional().describe('Jobs of this run that the Hub dispatches by a hub_template effect row once a submission is accepted and the release conditions hold (W03, decision 105). Repeating the same submission reads their progress'),
 }).superRefine((o, ctx) => {
   if (o.result !== undefined && o.result.acceptance !== o.acceptance) issue(ctx, ['result', 'acceptance'], 'the receipt and the validation result agree');
+  if (o.result !== undefined && o.item_statuses !== undefined) issue(ctx, ['item_statuses'], 'the item statuses stand in the place of the result, never beside it');
   if (o.acceptance !== 'accepted') {
     if (o.counts !== undefined) issue(ctx, ['counts'], 'a submission that is not accepted has no partitions to count (V05 R[5])');
     return;
   }
-  if (o.result === undefined) issue(ctx, ['result'], 'an accepted submission comes with its validation result');
+  if (o.result === undefined && o.item_statuses === undefined) issue(ctx, ['result'], 'an accepted submission comes with its validation result, or with its item statuses when the caller preferred a minimal return');
   if (o.counts === undefined) issue(ctx, ['counts'], 'an accepted submission comes with its counts');
-  if (o.result === undefined || o.counts === undefined) return;
-  const derived = deliveryCountsOf(o.result.partitions);
+  if (o.counts === undefined) return;
   const counts: Record<string, number> = o.counts;
-  if (Object.entries(derived).some(([key, value]) => counts[key] !== value)) issue(ctx, ['counts'], 'counts are derived from result.partitions (W08 R[0])');
+  if (o.result !== undefined) {
+    const derived = deliveryCountsOf(o.result.partitions);
+    if (Object.entries(derived).some(([key, value]) => counts[key] !== value)) issue(ctx, ['counts'], 'counts are derived from result.partitions (W08 R[0])');
+  } else if (o.item_statuses !== undefined) {
+    const placed = o.item_statuses;
+    if (DELIVERY_DISPOSITION.some((disposition) => counts[disposition] !== placed.filter((row) => row.disposition === disposition).length)) issue(ctx, ['counts'], 'the counts of the partitions are those of the item statuses (W08 R[0])');
+  }
 });
 
 function extensibleOutput(schema: z.ZodType): z.ZodType {

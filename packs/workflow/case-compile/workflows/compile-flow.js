@@ -7,6 +7,7 @@ export const meta = {
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
+    'node */tools/pipeline.ts answer *',
     'node */tools/pipeline.ts set-aside *',
     'node */tools/pipeline.ts inputs *',
     'node */tools/pipeline.ts checkpoint *',
@@ -102,7 +103,6 @@ function parameters() {
     skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
-    recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
     judge: answer === 'jev' || answer === 'model' ? answer : judge, answer,
   }
@@ -154,19 +154,37 @@ async function runTransient(command, label, maxAttempts = 2) {
   for (let n = 1; n < maxAttempts && !ran.rejected && !ran.timedOut && ran.code === EX.UNAVAILABLE; n++) ran = await sh(command, label)
   return ran
 }
+// The answer of a tool. The client hands a workflow only the beginning of what a command prints (Circle: the first 80,000 bytes), so a tool keeps
+// an answer longer than that in files of the work folder and prints where (answer-parts@1): the parts are read back, one command each, and joined.
+async function whole(ran, label) {
+  const value = lastJson(ran.output)
+  if (value === null || value.schema !== 'answer-parts@1') return value
+  // Parts of another answer of the same name (a second launch in this folder, a tool run by hand in between) do not join to this one.
+  const broken = () => failure(WORD.unavailable, label + '的回答分 ' + value.parts + ' 段存在 ' + value.file + '，读回来拼不成一份', again)
+  let text = ''
+  for (let n = 1; n <= value.parts; n++) {
+    const got = await sh(nodeCmd('pipeline.ts') + ' answer --file ' + q(value.file) + ' --part ' + n, label + '（回答第 ' + n + '/' + value.parts + ' 段）'), part = lastJson(got.output)
+    if (got.code !== EX.OK) throw toolStop(got, 'pipeline.ts answer', again)
+    if (part === null || part.schema !== 'answer-part@1' || part.part !== n || part.parts !== value.parts || typeof part.text !== 'string') throw broken()
+    text += part.text
+  }
+  if (text.length !== value.chars) throw broken()
+  try { return JSON.parse(text) } catch { throw broken() }
+}
 async function pipeline(words, label, judge) {
   const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
-  const value = lastJson(ran.output)
+  const value = await whole(ran, label)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
   return value
 }
 async function readPosition() {
-  const value = await pipeline('position --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR), '读状态')
+  const names = [['scope', ctx.scope], ['autoid', ctx.autoid], ['exclude', ctx.exclude]].filter(([, v]) => v !== undefined).map(([k, v]) => ' --' + k + ' ' + q(v)).join('')
+  const value = await pipeline('position --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names, '读状态')
   if (value.schema !== 'compile-position@1') throw failure(WORD.unavailable, 'pipeline.ts position 的答复不是 compile-position@1', again)
   return value
 }
 
-const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], relaunch_resubmits: {}, stopped_unsent: {}, batch_merges: {} })
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, batch_refusals: {}, verified: 0, counted_refusals: [], relaunch_resubmits: {}, stopped_unsent: {} })
 function normalizeCheckpoint(raw) {
   if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
   const cp = emptyCheckpoint()
@@ -174,7 +192,9 @@ function normalizeCheckpoint(raw) {
   if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
   if (typeof raw.verified === 'number') cp.verified = raw.verified
   if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
-  for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'batch_merges']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'batch_refusals']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  // A checkpoint written before the refusals were counted for each batch belongs to a compile of one batch: its count is that batch's.
+  if (!raw.batch_refusals && cp.refusals > 0) cp.batch_refusals = { 1: cp.refusals }
   return cp
 }
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
@@ -205,18 +225,27 @@ async function writeLoop(judge) {
   const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
   const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
+  // A subagent that did not run while others are running waits here: the loop goes on with the others and sends it again when one of them has ended by itself.
+  // The loop used to stand still for each of them, up to five minutes, with the work the others had finished unhandled (a real compile: 34 of its first 56 minutes).
+  // Only when nothing else runs does the loop wait, and then send again every one that did not run; six such waits in a row end it.
+  const held = []
   for (let pauses = 0; ; ) {
     if (running.size) {
       const { action, byItself, refused } = await Promise.race([...running.values()])
       const label = action.label
       if (refused !== undefined) { unmade = { action, refused }; break }
       if (!byItself) {
+        running.delete(label)
+        if (running.size) { held.push(action); continue }
         if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
+        // resume gives the task of every case that is at work, so start sends again this one and those that waited
+        held.length = 0
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
-        running.delete(label); launch(action); continue
+        continue
       }
       broken = 0; running.delete(label)
       step = start(await run('next ' + stateArg + ' --finished ' + q(label), '处理 ' + label + ' 的结果'))
+      if (held.length) launch(held.shift())
       pauses = 0; continue
     }
     const waiting = (step.waiting ?? []).length
@@ -243,7 +272,6 @@ async function openCompile() {
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
     ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
-    ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
@@ -282,7 +310,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
   phase('合并')
   const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE()
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
-    const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = lastJson(ran.output), line = firstLine(ran.output)
+    const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = await whole(ran, '合并（第 ' + step + ' 步）'), line = firstLine(ran.output)
     if (ran.code === EX.OK) {
       if (op && op.done === false) {
         const meta = op.metadata && typeof op.metadata === 'object' ? op.metadata : {}, stepName = String(meta.step ?? step)
@@ -348,6 +376,7 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 async function analyze(g, s, rows) {
   phase('失败分析')
   const kept = new Set(), told = new Map()
+  let noting = Promise.resolve(), answered = 0, unmade
   for (let attempt = 1; attempt <= ANALYSIS_TRIES; attempt++) {
     const todo = rows.filter((r) => !kept.has(r.index) && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
     if (!todo.length) break
@@ -355,35 +384,36 @@ async function analyze(g, s, rows) {
     for (const r of todo) {
       const n = r.prior.length + 1
       const hist = n === 1 ? '' : ' --round ' + n + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.every((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes).join(',')) : '')
-      const note = '这一轮跑的计划在 cases/' + r.k + '/ready/' + r.index + '.json，这一轮的设备回传在 ' + s.returns.done + '（索引 index.json）'
-      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribute --case ' + q(r.autoid) + ' --brief ' + q(r.log ? s.returns.done + '/' + r.log : s.returns.done) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
+      const note = '这一轮跑的计划在 cases/' + r.k + '/ready/' + r.index + '.json，这一轮的设备回传在 ' + r.returns + '（索引 index.json）'
+      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribute --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
-    let unmade
-    const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
+    // A conclusion is noted as soon as its subagent hands it back, one note at a time: a launch that ends before the others have answered keeps what was noted, and the
+    // next one analyses the rest. On 2026-12-15 one subagent of 122 ended without its conclusion, the launch ended, and the next one analysed all 122 again.
+    await Promise.all(tasks.map(async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
+      let answer
+      // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
+      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
+      answered += 1
+      if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); return }
+      noting = noting.then(async () => {
+        try {
+          const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+          if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
+          else told.set(r.index, clip(firstLine(ran.output), 600))
+        } catch (error) { told.set(r.index, '结论没有记下：' + clip(saidBy(error), 300)) }
+      })
+      await noting
     }))
-    if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
-    for (const [n, { row: r }] of tasks.entries()) {
-      const answer = answers[n]
-      if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
-      const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(s.returns.done) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
-      if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
-      else told.set(r.index, clip(firstLine(ran.output), 600))
-    }
   }
+  // A subagent Circle cannot make answers for no case at all, in no attempt. Where a call of this launch came back, or a case of this compile has an analysis from this
+  // round or an earlier one, the subagent is there, and the cases that got no conclusion are told below like any other.
+  if (unmade && answered === 0 && kept.size === 0 && s.notes.have.length === 0 && !rows.some((r) => r.prior.some((p) => p.notes))) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析：' + kept.size + ' 条已记下' + (left.length ? '；' + left.join('、') + ' 没有得到可收下的结论，交付说明里只写流水线记下的事实' : ''))
   return kept.size
-}
-
-function activeBatchesFor(g, s) {
-  const rec = g?.pos?.opened?.record
-  if (!rec || !Array.isArray(rec.batches) || rec.batches.length <= 1) return []
-  const excluded = new Set((s.excluded ?? []).map((row) => row.autoid))
-  return rec.batches.filter((b) => Array.isArray(b.cases) && b.cases.some((id) => !excluded.has(id)))
 }
 
 // The open record names the booking of the launch that opened the compile. A later launch in the same work folder carries on from that state and may be given
@@ -404,15 +434,14 @@ async function settleBookings(end) {
 }
 const REBOOK_NEXT = '处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变'
 
-async function deliver(pos, g) {
+async function deliver(pos) {
   phase('交付')
   const s = pos.state, rec = pos.opened?.record
-  const batchRuns = ((g?.cp?.batch_merges?.[s.plan_run] ?? []).map((row) => row.merge_run).filter(Boolean))
-  const allRuns = [...new Set([...(s.merge_runs ?? []), ...batchRuns])]
+  const allRuns = [...new Set(s.merge_runs ?? [])]
   const given = launchBooking(rec?.booking)
   if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后两份预订都处理，各按它是不是这次编译自己预订的来释放')
   const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
-  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = lastJson(ran.output)
+  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = await whole(ran, '组交付目录')
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       log(String(value.message ?? '交付目录已组好'))
@@ -464,10 +493,12 @@ async function nothingDelivered(pos) {
 const refusedTooOften = (w) => failure(WORD.unavailable, 'Hub 一再不接受脚本合并，重交 ' + REFUSALS_MAX + ' 次仍没有判正确（' + clip(String(w), 600) + '）', '这几条的写法要使用者或维护者看过 Hub 的原话后再定；定好后' + again)
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
 const residueSummary = (g, s) => { const k = (s.merge.run ?? s.plan_run) + ':residue_check:', d = Object.entries(g.cp.idempotency).filter(([x]) => x.startsWith(k)).map(([, v]) => String(v)); return d.length ? '；已只读核对设备残留：' + d.join('，') : '' }
-const countRefusal = async (g, key, line) => {
+// Each batch has the count of its own refusals: a compile of several batches hands its plans in as many times more, and a batch the Hub refused
+// says nothing of the others. A compile of one batch has one count, as it always had.
+const countRefusal = async (g, key, line, batch = 1) => {
   if (key && !g.cp.counted_refusals.includes(key)) g.cp.counted_refusals.push(key)
-  g.cp.refusals += 1; g.dirty = true
-  if (g.cp.refusals > REFUSALS_MAX) { await saveCheckpoint(g.cp); throw refusedTooOften(line) }
+  g.cp.refusals += 1; g.cp.batch_refusals[batch] = (g.cp.batch_refusals[batch] ?? 0) + 1; g.dirty = true
+  if (g.cp.batch_refusals[batch] > REFUSALS_MAX) { await saveCheckpoint(g.cp); throw refusedTooOften(line) }
 }
 
 const NEXT_SELF = { next: 'load_position' }
@@ -485,7 +516,7 @@ const setAsideWords = () => 'set-aside --state ' + q(ctx.state) + ' --open ' + q
 // build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same; where it would
 // not, the folder's compile is set aside whole and this launch compiles from the start, as a member who asks again after any of these was updated expects. What the Hub cannot tell
 // now is not taken for changed: the compile goes on. The bed's documents are not asked about: a compile keeps the revisions it was opened with.
-const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', devices: '设备上的构建', evidence: '规格书' }
+const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('source:') ? (INPUT_WORDS[String(what).slice(7)] ?? '绑定的资料（' + String(what).slice(7) + '）') : String(what))
@@ -509,9 +540,10 @@ async function compile() {
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (first) {
         // Every launch asks, a compile that waits for the devices too (decision 236): one left waiting when its pack was replaced went on with the old round at each launch and could not compile again.
-        // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked.
+        // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked. So does one that
+        // names other cases once the folder's compile has been delivered; a compile still under way goes on with the cases it was opened for.
         const opened = g.pos.opened.record ?? {}
-        const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : [])]
+        const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', ''))) ? ['scope'] : [])]
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
         if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
@@ -556,55 +588,34 @@ async function compile() {
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
     async retry_stopped(g) { for (const r of g.pos.state.stopped.filter((x) => !x.retried)) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(r.k) + ' --note ' + q(RETRY_NOTE), '重做 ' + r.k); return { event: 'next' } },
     async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新开运行', s.judge); return { event: 'next' } },
-    async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },
+    async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused, s.merge.batch); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
       if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
-      const batches = activeBatchesFor(g, s)
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
-        if (refusedFile) { await countRefusal(g, refusedFile, refused.line); return { event: 'next' } }
-        await countRefusal(g, null, refused.line)
+        if (refusedFile) { await countRefusal(g, refusedFile, refused.line, s.merge.batch); return { event: 'next' } }
+        await countRefusal(g, null, refused.line, s.merge.batch)
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
           const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
           await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub 在脚本编写运行里的原话：' + words)), '退回 ' + item)
         }
         return { event: 'next' }
       }
-      if (batches.length > 1) {
-        const merged = []
-        for (let idx = 0; idx < batches.length; idx++) {
-          const b = batches[idx], dir = idx === 0 ? s.merge.dir : s.merge.dir + '-b' + b.batch
-          const refused = await mergeSegmented(g, s, plansDir, dir, b.batch)
-          if (refused !== null) return handleRefused(refused)
-          merged.push({ batch: b.batch, dir, merge_run: g.cp.idempotency[idemKey(s.plan_run, 'open_merge', dir)] })
-        }
-        g.cp.batch_merges[s.plan_run] = merged; g.dirty = true; return { event: 'next' }
-      }
-      const onlyBatch = batches.length === 1 && Array.isArray(g.pos.opened.record?.batches) && g.pos.opened.record.batches.length > 1 ? batches[0].batch : undefined
-      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, onlyBatch)
+      // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
+      // merge tool opens that batch's own plan run and merge run. The next batch is merged when the device returns of this one are here.
+      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch)
       if (refused === null) return { event: 'next' }
       return handleRefused(refused)
     },
     async wait_returns(g) {
-      const s = g.pos.state, batchRows = g.cp.batch_merges?.[s.plan_run]
-      if (Array.isArray(batchRows) && batchRows.length > 1) {
-        let anyUnsent = null
-        for (let idx = 0; idx < batchRows.length; idx++) {
-          const row = batchRows[idx], outDir = idx === 0 ? s.returns.dir : s.returns.dir + '-b' + row.batch, key = idemKey(row.merge_run, 'returns', outDir)
-          if (g.cp.idempotency[key] === 'effective') continue
-          const waited = await waitReturns(s, row.merge_run, outDir), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
-          if (unsentOnly) { anyUnsent = waited; break }
-          g.cp.idempotency[key] = 'effective'; g.dirty = true
-        }
-        g.lastUnsent = anyUnsent
-        if (!anyUnsent && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
-        return { event: 'next' }
-      }
+      const s = g.pos.state
       const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
-        if (++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        // One device round is counted for all the batches of a compile, when the last of them comes back.
+        const closes = !s.returns.batches || s.returns.batches.back + 1 >= s.returns.batches.all
+        if (closes && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
       }
       return { event: 'next' }
@@ -655,7 +666,7 @@ async function compile() {
     async deliver(g) {
       const s = g.pos.state
       if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: await nothingDelivered(g.pos) }
-      const result = await deliver(g.pos, g)
+      const result = await deliver(g.pos)
       g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       return { terminal: result }
     },

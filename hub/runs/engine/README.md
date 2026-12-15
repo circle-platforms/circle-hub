@@ -396,7 +396,21 @@ An aggregate that misses the expectation is `unattributed`; the three causes (è¢
 - Locks are per process. Pack function calls in one evaluation run at most 8 at a time. A lineage is followed for at most 100
   runs; a bound record is walked for model warrants up to 2,000,000 nodes.
 - A submission nests at most 64 levels; check outcome data at most 32. A result must fit one record (`maxRecordBytes`,
-  default 16 MiB, about 2,000 items of the toy packs with one finding each): larger targets are split into blocks.
+  default 256 MiB): larger targets are split into blocks.
+- One evaluation reads at most 1,024 distinct references and 256 MiB of source text in all (`read-budget.ts`); the total is
+  the largest record a Hub can be set to store (`MAX_RECORD_BYTES_CEILING`). A referenced text over the limit of the check that
+  reads it (`reads.max_bytes`, 1 MiB unless the check declares less) is read, counted and graded too large (decision 247).
+- A record a run binds as an input is copied into the objects and parsed with the limits of a record (`RECORD_PARSE_LIMITS`:
+  the record ceiling and its envelope, 32 million values), not with those of an uploaded file (the upload limit, 16 MiB of JSON):
+  at the start of the run, as a late-bound input, in the refresh, in the search for quotations and when a fragment of the copy
+  is resolved (decision 247).
+- The functions that read and write a whole run (projection, expected sources, the refresh of late-bound inputs) run with the
+  largest input and output the sandbox allows and with more time and memory than the defaults (`RUN_SANDBOX`: 128 MiB in,
+  64 MiB out, 2,048 MB, 60 s); the functions called for one item keep the sandbox's default input, output and time (checks
+  with 1,024 MB of memory) and are shared out over children (decision 240).
+- A parsed document is kept for an evaluation within an estimate of 192 MiB of memory (`hub/refs/resolve.ts`). How large a
+  copy of a record that admits depends on the shape of the JSON: made mostly of long strings, as the results of a compile are, a
+  copy of about 80 MB was kept and one of about 160 MB refused; dense with small values, 16 MB was kept and 32 MB refused.
 - The not-accepted path runs the checks again (cost of an accepted submission).
 
 ## Tests
@@ -1129,12 +1143,32 @@ until it has a full visible page plus one. Reader/pack-bound cursors still use b
 presentation order. Partial readers may require additional candidate batches. All unanswered requests, including those
 outside the page, remain in the listing; their answers and grounds reads are batched, not truncated. Recursive proofs,
 cycle/depth limits, withdrawal and unknown results are not memoized. Standalone/mock stores without the candidate port
-retain the previous scan. No mutation path uses the read scope. Pagination, partial readership, exact-capture grants and
+retain the previous scan. On the mutation paths the engine opens this scope in one place, for a check that writes no record:
+the grounds audience of a result about to be stored (decision 250, below); the pack ports open read scopes of their own for
+a listing (`hub/runs/packs/ports.ts`). Pagination, partial readership, exact-capture grants and
 revocations, off-page requests and constant page query batches have database-backed regressions.
+
+Reads at the size of a whole mind map (decision 250). A run that is handed in case by case keeps every case in each
+result, so its results and submissions are megabytes each and a result of a whole mind map is tens of megabytes. Three
+readers took such records many times where once was meant. `latestSubmittedResult` (the result a later run binds, at a
+start, a submission and an export) reads the newest result first and then twice as many a page, to 64, as `latestAccepted`
+does; it read a hundred results a page to take one. `groundsAudience` checks every reader of the run against every ground
+of the result, and hundreds of grounds point into a few records: the whole check runs in one read scope of its own, apart
+from any the caller holds, so a record is read once in it, as is what the scope keeps of artifact permissions, accounts and
+roots. The scope keeps every record the check read until the check ends and has no limit of its own: its size follows the
+distinct records the grounds point into. Whether a submission is there is asked by digest (`submissionRecordDigest`), without
+reading it. A maintenance visit lists the submissions of a run by digest and reads one only when its validation was
+interrupted; it finds the latest accepted result by its digest and summary record (`latestAcceptedDigest`), asks no more
+than that where it only needs to know there is one, and reads the result itself when it has not looked at it yet or has
+work to do on it. Whether it has (requests to restore, a parent check to recover) is decided by the run record, which never
+changes, and the result, so scheduled passes keep the answer by the result's digest (`ResultFacts` in
+`maintenance-memory.ts`) and a result with neither is not read again while the process runs. Where only the digest is
+asked, a result that has its summary is not read and so not verified again by that step.
 
 Console performance round 2: readonly queries memoize the complete protected request listing and complete top-level
 result readability check, keyed by engine, reader and full run/result bodies, within the existing request scope only.
-Failures are evicted, returned structures are isolated, and writes/admission never install this query port. Recursive
+Failures are evicted, returned structures are isolated, and of writes and admission only the grounds audience check installs
+this query port, for itself (decision 250). Recursive
 proofs retain their depth/cycle checks. A result-head summary port supplies list rows and the fixed 120-task aggregate
 window without enumerating submission receipts, per-run request answers or detail-only withdrawal/criterion decoration.
 It shares management/latest selection with full detail, never substitutes an older visible head, and independently

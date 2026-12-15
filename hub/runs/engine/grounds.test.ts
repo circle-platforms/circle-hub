@@ -84,7 +84,7 @@ test('what a reader could get through a loosely written reference is what its ca
 test('cached receipts use opaque absence when the submitter lost its own ground permission',async()=>{
   const user={id:runRecord.runner,name:'合成提交者',role:'user' as const},reference='src:'+'b'.repeat(64),run=RunRecord.parse({...runRecord,sources:[],items:[]});
   const value=ValidationResult.parse({...accepted,partitions:partitions({}),cross_item:[{...fixtureClaim,resolutions:[],grounds:[reference],validity:{status:'valid',bound:[],premises:[]}}]});
-  const ctx={deps:{records:{principals:{get:async()=>user,list:async()=>[user]},artifacts:{records:async()=>[],canRead:async()=>false}}}} as unknown as EngineContext;
+  const ctx={deps:{records:{store:{},principals:{get:async()=>user,list:async()=>[user]},artifacts:{records:async()=>[],canRead:async()=>false}}}} as unknown as EngineContext;
   assert.equal((await groundsAudience(ctx,run,value,{recorded:true,submitter:user}))?.code,'SOURCE_UNAVAILABLE');
 });
 test('a result that cites one root hundreds of times looks that root up once in a read, and still answers from it',async()=>{

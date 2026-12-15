@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
+import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
 
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
 export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
@@ -22,6 +23,7 @@ const planOf = (k: string, how: string) => ({ item: 'doc:' + k, handling: 'handl
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const planRunOf = (n: number): string => 'run_01planplanplanplanplan' + two(n);
 const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge' + two(n);
+const batchPlanRunOf = (n: number): string => 'run_01batchplanbatchplanba' + two(n);
 
 export interface Out { code: number; output: string }
 export interface Options {
@@ -54,7 +56,7 @@ export async function makeWorld(options: Options = {}) {
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
   const deviceRuns = { n: 0 }, sliceLeft = { n: -1 };
-  let opens = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), inCommand = false, working = 0, most = 0;
+  let opens = 0, batchPlanRuns = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), inCommand = false, working = 0, most = 0;
   const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
   const at = (words: string[], name: string): string | undefined => { const i = words.indexOf(name); return i < 0 ? undefined : words[i + 1]; };
   const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
@@ -99,6 +101,13 @@ export async function makeWorld(options: Options = {}) {
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
     if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), 'plan'); return ok(); }
+    // The two runs a batch has of its own from the second batch on: the real tool opens them at the Hub and keeps them beside the open-compile file.
+    if (tool === 'open-batch.ts') {
+      const openFile = word('--open'), batch = Number(word('--batch')), known = readOpeningBatchRuns(openFile);
+      known.set(batch, { plan_run: String((JSON.parse(readFileSync(openFile, 'utf8')) as { plan_run: string }).plan_run), recompose_run: 'run_01batchrecomposebatch' + two(batch), recompose_record: 'rec:' + 'c'.repeat(64), late_run: 'run_01batchplanbatchplan0' + two(batch) });
+      await writeBatchRuns(openFile, known);
+      return ok(JSON.stringify({ batch, opened: true }));
+    }
     if (tool === 'carry-plans.ts') {
       mkdirSync(word('--plans'), { recursive: true });
       const again = (args.includes('--rework') ? word('--rework') : args.includes('--exclude') ? word('--exclude') : '').split(',').filter(Boolean);
@@ -153,18 +162,24 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'open-merge.ts') {
         const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
         await mkdir(out, { recursive: true });
-        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
+        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
+        // A batch of a compile is judged in a plan run of its own, opened by the merge tool's first step.
+        if (!st && batchNo !== undefined) {
+          const batchPlanRun = batchPlanRunOf(++batchPlanRuns);
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, batch: Number(batchNo), batch_plan_run: batchPlanRun, step: 'submit_plan' });
+          return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'start_plan_run', next_step: 'submit_plan', batch_plan_run: batchPlanRun, poll_interval_seconds: 0 } }) };
+        }
         if (!st || st.step === 'submit_plan') {
           const refusal = options.refuse?.(tally('merge attempt'));
           if (refusal?.kind === 'plan') {
             const msg = '参数无效：Hub 没有判正确的计划有 ' + refusal.cases.length + ' 条，不能合并';
             return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases }) };
           }
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook' });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...(st ?? {}), step: 'build_and_upload_workbook', plan_submitted: true });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'submit_plan', next_step: 'build_and_upload_workbook', poll_interval_seconds: 0 } }) };
         }
         if (st.step === 'build_and_upload_workbook') {
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, step: 'start_merge_run', workbook: 'src:' + 'c'.repeat(64), xlsx: join(out, 'case.xlsx') });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'start_merge_run', workbook: 'src:' + 'c'.repeat(64), xlsx: join(out, 'case.xlsx') });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook', next_step: 'start_merge_run', poll_interval_seconds: 0 } }) };
         }
         const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
@@ -172,7 +187,7 @@ export async function makeWorld(options: Options = {}) {
         const cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id)) : allCases;
         if (st.step === 'start_merge_run') {
           const merge = st.merge_run ?? mergeRunOf(merges.size + 1);
-          if (!merges.has(merge)) merges.set(merge, { plan: opened.plan_run, cases });
+          if (!merges.has(merge)) merges.set(merge, { plan: st.batch_plan_run ?? opened.plan_run, cases });
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'submit_merge', merge_run: merge });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'start_merge_run', next_step: 'submit_merge', poll_interval_seconds: 0 } }) };
         }
@@ -184,7 +199,7 @@ export async function makeWorld(options: Options = {}) {
           const msg = '参数无效：脚本合并运行 ' + merge + ' 里 Hub 没有判正确的有 ' + refusal.cases.length + ' 条';
           return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, { refused: refusedPath }, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases, refused: refusedPath }) };
         }
-        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length };
+        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { batch: Number(batchNo), batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length };
         await writeJson(join(out, 'open-merge.json'), made);
         await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });
         return { code: 0, output: lroOut(op, true, { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'done' }, 'response', made) };

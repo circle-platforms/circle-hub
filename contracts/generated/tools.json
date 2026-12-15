@@ -16680,7 +16680,7 @@
           "maximum": 9007199254740991
         },
         "result": {
-          "description": "The validation result (validation@1) when the submission was validated against a run you may use; absent on a protocol error such as an unknown or unavailable run. A repeated submission returns the stored result, whose trace is that of the call that produced it",
+          "description": "The validation result (validation@1) when the submission was validated against a run you may use; absent on a protocol error such as an unknown or unavailable run, and for a call that preferred a minimal return, which gets item_statuses in its place. A repeated submission returns the stored result, whose trace is that of the call that produced it",
           "type": "object",
           "properties": {
             "schema": {
@@ -24264,6 +24264,123 @@
             "trace"
           ],
           "additionalProperties": {}
+        },
+        "item_statuses": {
+          "description": "In the place of result, for a call sent with the HTTP header \"Prefer: return=minimal\" (RFC 7240): every item of the result with the status of its requirements and, where a requirement is not satisfied, what its claims that did not pass state. The whole result is the record that record names",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "disposition": {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "rejected",
+                  "quarantined",
+                  "pending"
+                ],
+                "description": "The partition of the result the item is in"
+              },
+              "requirements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "requirement": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "satisfied",
+                        "unsatisfied",
+                        "pending"
+                      ]
+                    },
+                    "unsatisfied_reason": {
+                      "type": "string",
+                      "enum": [
+                        "no_producer",
+                        "abandoned",
+                        "outcome_mismatch",
+                        "independence_unknown"
+                      ]
+                    },
+                    "statements": {
+                      "description": "Only for a requirement that is not satisfied: the statements of its claims whose verdict is not pass, without their data, each text once, in the order of the result",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ]
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "no_check",
+                              "check_error",
+                              "timeout",
+                              "missing_input",
+                              "declared_skip",
+                              "not_covered",
+                              "awaiting_step",
+                              "output_failed",
+                              "repair_exhausted",
+                              "budget_exhausted",
+                              "integrity_unproven"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    },
+                    "more": {
+                      "description": "How many further such statements the result holds",
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "requirement",
+                    "status"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": [
+              "item",
+              "disposition",
+              "requirements"
+            ],
+            "additionalProperties": {}
+          }
         },
         "counts": {
           "description": "Counts derived from result.partitions, only when the submission was accepted",

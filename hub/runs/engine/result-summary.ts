@@ -10,7 +10,7 @@ import { verifiedBodyDigest, type Page, type RecordStore, type StoredRecord, typ
 import { step } from '../../telemetry/api.ts';
 import { resultStatistics } from '../statistics.ts';
 import { boundOf, groundsOf } from './ground-extraction.ts';
-import { INDEX, SCHEMAS, putResult } from './store.ts';
+import { INDEX, SCHEMAS, latestAccepted, putResult } from './store.ts';
 
 export type ResultSummary = ResultSummaryBody;
 const STORED = '1';
@@ -96,6 +96,30 @@ export async function storedSummariesOf(store: RecordStore, entries: ReadonlyArr
 export async function summarizeStored(store: RecordStore, run: string, digest: string): Promise<ResultSummary | null> {
   const record = await store.get<ValidationResult>(digest);
   return record?.kind === 'validation_result' && record.schema === SCHEMAS.result && record.body.run === run ? summarize(record.body, digest) : null;
+}
+
+/**
+ * The digest of the latest accepted result of a run (an accepted submission or a production result), or null: the result
+ * latestAccepted finds, found without reading a result that has its summary record. The digests of the run's results are
+ * read newest first, one and then twice as many a page, to 64, with their summary records; a result that has no summary
+ * is read whole, as latestAccepted reads every one.
+ */
+export async function latestAcceptedDigest(store: RecordStore, run: string): Promise<string | null> {
+  if (store.findDigests === undefined) return (await latestAccepted(store, run))?.digest ?? null;
+  let cursor: string | null = null, size = 1;
+  do {
+    const page: Page<string> = await store.findDigests({ key: INDEX.resultRun, value: run, kind: 'validation_result', limit: size, cursor, newestFirst: true });
+    const stored = await storedSummariesOf(store, page.items.map((digest) => ({ run, digest })));
+    for (const digest of page.items) {
+      const summary = stored.get(`${run}\0${digest}`);
+      if (summary !== undefined) { if (summary.acceptance === 'accepted') return digest; continue; }
+      const whole = await store.get<ValidationResult>(digest);
+      if (whole?.kind === 'validation_result' && whole.body.acceptance === 'accepted') return digest;
+    }
+    cursor = page.next;
+    size = Math.min(size * 2, 64);
+  } while (cursor !== null);
+  return null;
 }
 
 /**

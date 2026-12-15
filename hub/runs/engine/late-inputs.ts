@@ -6,7 +6,7 @@ import { canSeeRun, digestOf, recordExistence, sha256Hex, type Principal, type S
 import type { LoadedWorkflow } from '../../ports.ts';
 import { parseReference, parserKey, recReference, recognizeAsync, type ReaderIdentity } from '../../refs/api.ts';
 import { SandboxError, callPackFunction, type SandboxOptions } from '../../rules/api.ts';
-import type { EngineContext } from './deps.ts';
+import { RECORD_PARSE_LIMITS, RUN_SANDBOX, type EngineContext } from './deps.ts';
 import { describe } from './errors.ts';
 import { packIdOf } from './lineage.ts';
 import { abandonDecision } from './management.ts';
@@ -112,7 +112,7 @@ export async function frozenReads(ctx: EngineContext, run: RunRecord, workflow: 
           }
         }
       } else throw new Error(`frozen input ${slot}: ${ref.scheme} bindings are not inputs`);
-      const parsed = await recognizeAsync(ctx.parsers, bytes, mediaType);
+      const parsed = await recognizeAsync(ctx.parsers, bytes, mediaType, ref.scheme === 'rec' ? RECORD_PARSE_LIMITS : {});
       if (parsed === null) throw new Error(`frozen input ${slot}: no core parser reads ${mediaType}`);
       out.push({ slot, external: binding.external ?? null, sha256: sha256Hex(bytes), media_type: mediaType, parser: parserKey(parsed.parser), model: parsed.document.model, meta });
     }
@@ -139,7 +139,7 @@ export async function refreshItems(ctx: EngineContext, run: RunRecord, workflow:
   try {
     const items: SubjectItem[] = run.items.map((it) => ({ id: it.id, label: it.label, location: it.location, fields: it.fields }));
     const input = ItemRefreshInput.parse({ items, inputs: await frozenReads(ctx, run, workflow, options.reader), late: await lateBound(ctx, rows), parameters: run.parameters, context: options.context });
-    const call = async () => (await callPackFunction({ packDir: workflow.pack.directory, module: fn.module, export: fn.export }, input, ctx.deps.sandboxLimits, options.sandbox ?? ctx.deps.sandbox)).output;
+    const call = async () => (await callPackFunction({ packDir: workflow.pack.directory, module: fn.module, export: fn.export }, input, { ...RUN_SANDBOX, ...ctx.deps.sandboxLimits }, options.sandbox ?? ctx.deps.sandbox)).output;
     let output: unknown;
     try {
       output = await call();

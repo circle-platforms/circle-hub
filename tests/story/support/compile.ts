@@ -10,7 +10,7 @@
 // synthetic: loopback listeners, addresses of 192.0.2.0/24, invented names, scripted answers. No model is called.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -65,12 +65,14 @@ const CONTRACT_DOC = { ...structuredClone(BASE_CONTRACT), entries: [...structure
 export const MANIFEST_DOC = { ...BASE_MANIFEST, beds: BASE_MANIFEST.beds.map((bed) => ({ ...bed, devices: bed.devices.map((device) => ({ ...device, interfaces: [...device.ipv4, ...device.ipv6] })) })) };
 /** What the environment of this world declares to run on its device before the first case of every workbook: it is cleaned, and the clean state is kept. */
 export const PREPARATION = [{ object: 'widget-seat', method: 'configure', args: ['widget reset stored'] }, { object: 'widget-seat', method: 'configure', args: ['widget save'] }];
+/** The rows of this world's runner template: room for a mind map of more cases than one batch holds (the template of a real runner has thousands of rows). */
+const STORY_TEMPLATE_LAST_ROW = 1200;
 const PROFILE_DOC = {
   ...BASE_PROFILE,
   preparation: PREPARATION,
   device_count: MANIFEST_DOC.beds[0].devices.length,
   runtime: { ...BASE_PROFILE.runtime },
-  workbook: { ...BASE_PROFILE.workbook, template: templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256) },
+  workbook: { ...BASE_PROFILE.workbook, template: templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256, undefined, STORY_TEMPLATE_LAST_ROW) },
   allowed: [...BASE_PROFILE.allowed, { object: 'widget-seat', method: 'inspect', parameters: { query: 'device_cli' }, reviewed: true }],
 };
 
@@ -248,7 +250,9 @@ function playGateway(): Played {
             ...(verdict === 'bad' ? { sessions: { 'dut0.txt': 'device session of ' + id + ': ' + text } } : {}),
           };
         });
-        return { ...latest, ownership: 'staging_directory', rows, complete: b.diedAt === null, ...(b.deviceDown === null ? {} : { device_down: b.deviceDown }) };
+        // The result names the request it answers; the workbook that was sent is not sent back.
+        const { payload: _sent, ...receipt } = latest ?? ({} as Partial<Submission>);
+        return { ...receipt, ownership: 'staging_directory', rows, complete: b.diedAt === null, ...(b.deviceDown === null ? {} : { device_down: b.deviceDown }) };
       }
       return {};
     },
@@ -480,6 +484,11 @@ export interface CompileBed {
   startCompile(options: StartOptions): Promise<Compile>;
   /** Hands in the plans of a compile (the correct plan of every case unless a choice says otherwise). */
   handIn(compile: Compile, choices?: Record<string, PlanChoice>, options?: HandInOptions): Promise<SubmitAnswer>;
+  /**
+   * Writes the plans of a compile as the files its pipeline collects, one a case, and hands nothing in: what the merge tool is given.
+   * The plans are those handIn would hand in (the correct plan of every case unless a choice says otherwise).
+   */
+  writePlans(compile: Compile, directory: string, choices?: Record<string, PlanChoice>): Promise<void>;
   /** Compile one case again and only that one (what Circle does when he asks for it): a compile of that case's number alone, handed in and verified. */
   recompileOne(compile: Compile, autoid: string, choices?: Record<string, PlanChoice>): Promise<{ compile: Compile; verification: Verification; job: Job }>;
   /** After the cause of a broken-off verification is mended: what Circle does to go on (today a new compile of the same cases, handed in again and verified). */
@@ -488,6 +497,8 @@ export interface CompileBed {
   verify(compile: Compile): Promise<Verification>;
   /** Hands the verification in again (what Circle does to read the progress of a job). */
   progress(verification: Verification, as?: TestUser): Promise<SubmitAnswer>;
+  /** The record of a run as its runner reads it (/run-export/<run>/run): its items, its frozen parameters and its groups. */
+  runRecord(run: string, as?: TestUser): Promise<Record<string, unknown>>;
   /** The jobs of a run, as the member reads them. */
   jobs(run: string, as?: TestUser): Promise<Job[]>;
   /** Waits until the Hub's job of a verification has ended (done or unknown) and returns it. */
@@ -819,6 +830,11 @@ async function buildBed(): Promise<CompileBed> {
         const answer = await (await clientOf(options.as ?? compile.member, options.session)).call('submit_result', handed);
         return answer.out;
       },
+      async writePlans(compile, directory, choices = {}) {
+        compile.choices = choices;
+        await mkdir(directory, { recursive: true });
+        for (const [k, item] of submission(compile, compile.planRun, compile.started, choices).items.entries()) await writeFile(join(directory, String(k).padStart(3, '0') + '.json'), JSON.stringify(item));
+      },
       async recompileOne(compile, autoid, choices) {
         const { documents, environment } = compile.options;
         const one = await open.startCompile({ cases: compile.cases, booking: compile.booking, autoid, ...(documents === undefined ? {} : { documents }), ...(environment === undefined ? {} : { environment }) });
@@ -926,6 +942,11 @@ async function buildBed(): Promise<CompileBed> {
       rewriteSpec(body) { specFiles[SPEC_PAGE.path] = body ?? SPEC_PAGE.body; },
       inFolder(folder, tool, argv, as) {
         return runTool([stagedTool(tool), ...argv.map((word) => (word === '%HUB_URL%' ? hub.mcpUrl : word))], as === undefined ? '' : as.token + '\n', folder);
+      },
+      async runRecord(run, as = member) {
+        const reply = await requestHttp(hub.port, '/run-export/' + run + '/run', { headers: { authorization: 'Bearer ' + as.token } });
+        assert.equal(reply.status, 200, 'the record of ' + run + ': ' + reply.body.slice(0, 300));
+        return (JSON.parse(reply.body) as { run: Record<string, unknown> }).run;
       },
       async jobs(run, as = member) {
         const reply = await requestHttp(hub.port, '/run-export/' + run + '/jobs', { headers: { authorization: 'Bearer ' + as.token } });

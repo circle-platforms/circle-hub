@@ -43,13 +43,29 @@ export interface MaintenanceMemory {
   /** Pack versions a repair request of which is answered: a run newly started on one is told about its repair. */
   repaired: Set<string>;
   watching: Map<string, number>;
+  /** What a visit learned from an accepted result alone, by the result's digest (ResultFacts). */
+  results: Map<string, ResultFacts>;
+}
+
+/**
+ * Whether a visit has work to do on an accepted result: requests to restore from it, a parent check to recover. The run
+ * record, which never changes, and the result decide both; the result's digest stands for its content and names its run, so
+ * a result is read once for them and a result with neither is not read again. A visit of a run read its latest result three
+ * times, megabytes each, whether or not anything was due.
+ */
+export interface ResultFacts { requests: boolean; parent: boolean }
+const RESULT_FACTS_LIMIT = 8192;
+export function noteResultFacts(results: Map<string, ResultFacts>, digest: string, facts: ResultFacts): ResultFacts {
+  results.set(digest, facts);
+  if (results.size > RESULT_FACTS_LIMIT) results.delete(results.keys().next().value!);
+  return facts;
 }
 
 export function newMaintenanceMemory(): MaintenanceMemory {
   return {
     fullAt: null, log: null, arrived: [], accounts: null, visits: new Set(), started: new Set(),
     requests: { all: false, runs: new Set(), packs: new Set(), answered: new Set(), versions: new Set() },
-    deadlines: new Map(), due: new Map(), sources: new Map(), repaired: new Set(), watching: new Map(),
+    deadlines: new Map(), due: new Map(), sources: new Map(), repaired: new Set(), watching: new Map(), results: new Map(),
   };
 }
 

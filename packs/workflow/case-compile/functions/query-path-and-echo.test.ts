@@ -29,6 +29,9 @@ test('an asserted query sent from a host off the target segment is refused, nami
   assert.deepEqual(codes(checkAddresses(queryPlan('192.0.2.74', true))), []);
   const off = checkAddresses(queryPlan('192.0.2.10', true));
   assert.deepEqual(codes(off), ['case-compile.driver_no_path']);
+  // An address the author only names in a sentence is not the author's query target (decision 245 keeps it as data, not as a path).
+  const named = queryPlan('192.0.2.10', true); (named.subject as unknown as Record<string, unknown>).case_texts = ['应答里带 192.0.2.10'];
+  assert.deepEqual(codes(checkAddresses(named)), ['case-compile.driver_no_path']);
   const row = off.find((o) => o.verdict === 'fail') as { statement: string; grounds?: unknown };
   assert.match(row.statement, /widget-host\.shell 在清单设备 client0 上执行，它的接口（192\.0\.2\.80\/26）都不在 192\.0\.2\.10 所在网段/);
   assert.match(row.statement, /清单里没有这样的主机/);

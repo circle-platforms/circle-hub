@@ -140,27 +140,20 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.verdict === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
   let passRuns: Dispatch[] | undefined;
+  let pass: Dispatch | null = at < 0 ? null : dispatches[at]!;
+  let accepted = new Set(pass?.items ?? []);
   if (options?.combineDisjointPasses) {
-    const contributingIndices: number[] = [];
-    let allPopulationPassed = true;
+    // The volumes of this compile ran apart (a batch each, or a case compiled again by itself): a case is delivered from the latest volume that ran it,
+    // passed as a whole and still holds. A volume that did not pass as a whole delivers none of its cases, and takes nothing from the others.
+    const sound = dispatches.map((d, k) => passedWhole(d) && holds(k));
+    const from = new Map<string, number>();
     for (const autoid of population) {
-      let lastAt = -1;
-      let lastRow: JobRow | undefined;
-      for (let k = 0; k < dispatches.length; k++) {
-        const found = dispatches[k]!.rows.find((r) => r.item === autoid && r.not_executed === undefined);
-        if (found) { lastAt = k; lastRow = found; }
-      }
-      if (lastAt < 0 || !lastRow || lastRow.verdict !== 'pass' || !passedWhole(dispatches[lastAt]!) || !holds(lastAt)) {
-        allPopulationPassed = false;
-        break;
-      }
-      contributingIndices.push(lastAt);
+      const k = dispatches.findLastIndex((d, n) => sound[n] && d.rows.some((r) => r.item === autoid && r.not_executed === undefined && r.verdict === 'pass'));
+      if (k >= 0) from.set(autoid, k);
     }
-    const distinctIndices = [...new Set(contributingIndices)].sort((a, b) => a - b);
-    if (allPopulationPassed && distinctIndices.length > 1) passRuns = distinctIndices.map((idx) => dispatches[idx]!);
+    const used = [...new Set(from.values())].sort((a, b) => a - b);
+    if (used.length > 1) { passRuns = used.map((k) => dispatches[k]!); pass = passRuns.at(-1)!; accepted = new Set(from.keys()); }
   }
-  const pass = passRuns ? passRuns.at(-1)! : (at < 0 ? null : dispatches[at]);
-  const accepted = new Set(passRuns ? population : (pass?.items ?? []));
   const cases: CaseOutcome[] = population.map((autoid) => {
     const skipped: NonNullable<CaseOutcome['not_executed']> = [];
     const history = dispatches.flatMap((d, k) => d.rows.filter((r) => r.item === autoid).flatMap((r) => {
@@ -542,7 +535,8 @@ function head(input: ReportInput): string[] {
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    pass && input.files.pass ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。` : '没有上机验证通过的自动化用例 Excel。',
+    // Cases verified in several workbooks are delivered in one: the report says how they were verified, and that the one delivered did not run as a whole.
+    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，分 ${passRuns.length} 份 Excel 上机验证，每份全部通过；合在一起的这一份没有整份上机验证。` : `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。`) : '没有上机验证通过的自动化用例 Excel。',
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);

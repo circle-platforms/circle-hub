@@ -13,9 +13,9 @@ description: 使用者要把一份测试脑图的原始用例编成自动化用�
 
 开编前先用自动化环境管理组件的 `bed/match`（`case_requirements` 写这份脑图用例要的设备、许可和能力）核对环境，先看 `own_bookings`：使用者自己已经预订着的环境里，符合要求（`eligible` 为 true）的恰好一套，就直接用这一份，不问使用者，不再订别的，也不建议强制释放别人占用的环境；`available_count` 只数空闲的，是 0 不等于没有可用环境。他还预订着别的环境时，启动要写这一份的 `booking`（不传 `booking_acquired`），不写会让开运行工具拿他全部预订来问他。符合要求的有几套，就按环境名问他这次用哪一套，不替他选。他名下没有符合要求的预订时：有空闲的匹配环境就直接择一占用开编，不弹窗让用户手选；匹配的环境都被别人占着，才把谁占着、自何时起告诉他，由他选等待、强制释放还是另接环境；没有可用环境时提示用户选接入现成地址环境（`11-1`）、依 `hub-doc` `references/env-build-guide.md` 从头搭，或列出名下环境。
 
-先在工作目录写 `scope.md`：首行 `# 使用者原话，由主会话记录`，正文逐字抄录范围，变更逐字追加，不改写或缩减；没有它 `compile-flow` 不开运行。首次只做部分用例时另写范围文件 `{"words":"<范围原话>","cases":["<autoid>",...]}`（`words` 与 `scope.md` 同原话），启动时给 `scope`；中途换或扩范围要重新开运行。单条范围可按 `## <autoid>` 或 `## <item_id>` 分节。使用者的决定只认 `scope.md` 里标题 `## 全局` 或 `## 用例 <完整ID>` 下的 `使用者决定：<原话>`，非明确标题不按全局解释。
+先在工作目录写 `scope.md`：首行 `# 使用者原话，由主会话记录`，正文逐字抄录范围，变更逐字追加，不改写或缩减；没有它 `compile-flow` 不开运行。首次只做部分用例时另写范围文件 `{"words":"<范围原话>","cases":["<autoid>",...]}`（`words` 与 `scope.md` 同原话），启动时给 `scope`。单条范围可按 `## <autoid>` 或 `## <item_id>` 分节。使用者的决定只认 `scope.md` 里标题 `## 全局` 或 `## 用例 <完整ID>` 下的 `使用者决定：<原话>`，非明确标题不按全局解释。
 
-用 `test-bed` 取得整个测试环境的使用权，设备清单要写全；刚安装构建后仍持有的可以沿用，使用者已有预订的直接用；同脑图同构建已有核对正确的重组（含新会话）直接沿用，不再重跑。重组运行和脚本编写运行只经 `compile-flow` 开，`start_run` 只开 `test-bed`。脑图不在敏捷平台时先用 `mindmap-format` 技能的 `read-mindmap.ts`（`file` 模式 `--source '<导出文件>' --normalize-out '<规整文件>' --out '<结果.json>'`）检查并规整，再上传中性文件名，说明写两边摘要和“客户端规整”，不改内容或编号；`subject` 写上传后的 `src:` 引用。
+用 `test-bed` 取得整个测试环境的使用权，设备清单要写全；刚安装构建后仍持有的可以沿用，使用者已有预订的直接用。重组运行和脚本编写运行只经 `compile-flow` 开，`start_run` 只开 `test-bed`。脑图不在敏捷平台时先用 `mindmap-format` 技能的 `read-mindmap.ts`（`file` 模式 `--source '<导出文件>' --normalize-out '<规整文件>' --out '<结果.json>'`）检查并规整，再上传中性文件名，说明写两边摘要和“客户端规整”，不改内容或编号；`subject` 写上传后的 `src:` 引用。
 
 ## 2. 启动
 
@@ -23,7 +23,7 @@ description: 使用者要把一份测试脑图的原始用例编成自动化用�
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","subject":"agile:mindmap:<文档号>"}})
 ```
 
-启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放；什么都没交付就结束时，这次启动自己预订的也释放，回复写明；使用者自己的预订不由它释放。同一个工作目录里再启动一次、给的是另一个预订时，编译开始时用的和这次给的两份都处理，各按是不是编译自己预订的来释放，已经释放过的不再释放；已经交付的上机验证结果不会重做，回复里会写明这次沿用的是哪一份交付。其余可选参数：`autoid`/`scope`/`exclude`、`spec`（见下段）、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
+启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放；什么都没交付就结束时，这次启动自己预订的也释放，回复写明；使用者自己的预订不由它释放。同一个工作目录里再启动一次、给的是另一个预订时，编译开始时用的和这次给的两份都处理，各按是不是编译自己预订的来释放，已经释放过的不再释放；已经交付的上机验证结果不会重做，回复里会写明这次沿用的是哪一份交付。其余可选参数：`autoid`/`scope`/`exclude`、`spec`（见下段）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
 
 同一个工作目录里再启动，它先问 Hub：目录里那份编译开运行时用的脑图、规格书、手册和命令树、产品包、工作流包，现在有没有更新。有更新，它把那份编译的文件收进 `previous-compile-<n>`（交付目录不动），这一次从头重新编译；没有更新就接着做。启动时写的脑图或构建不是目录里那份编译的，它也收起那份，按写的重新编译。使用者要求重新编译时照常启动，不用挪文件，也不用换目录。不写 `build` 时，开运行工具请 Hub 当场读一次预订下设备上的构建，按读到的开；设备换了构建以后再启动，它也会收起旧的那份、按现在的构建重新编译。
 
