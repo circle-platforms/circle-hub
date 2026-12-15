@@ -149,8 +149,8 @@
     },
     {
       "path": "functions/address-position.ts",
-      "sha256": "f60659230d5f33c08e8e5ee22d3c4e1cc41a4bc6e0c14e05db360109d4cc100b",
-      "size": 4113
+      "sha256": "ea2ad7bd897f022779ec477926fe03eb622f26eaf0fea29f7354966121abbcc3",
+      "size": 4494
     },
     {
       "path": "functions/addresses.ts",
@@ -419,8 +419,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "39f9799bead501cec5f23ff443ffb0fce3a3a5bc59e5b0104a1825f5f5034028",
-      "size": 41600
+      "sha256": "2e4eb4c61aaf634f37491ae71d600bee370253ad6c83fd3c02c703f007807e90",
+      "size": 42406
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",

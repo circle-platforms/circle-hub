@@ -335,17 +335,30 @@ function tokenCovering(text: string, index: number, length: number): string | nu
   return null;
 }
 
-/** A placeholder is an address use only when its command token is that placeholder, or one URL whose host is that placeholder. */
-function isAddressPosition(text: string, index: number, length: number): boolean {
+/** The token is exactly placeholder/prefix, and the prefix is inside 0..32 or 0..128 for this family. Same acceptance as manifest.parseInterface. */
+function cidrHolds(token: string, placeholder: string, family: 'ipv4' | 'ipv6'): boolean {
+  const slash = token.indexOf('/');
+  if (slash < 0 || token.slice(0, slash) !== placeholder || token.includes('/', slash + 1)) return false;
+  const prefixText = token.slice(slash + 1);
+  if (!/^\d{1,3}$/.test(prefixText)) return false;
+  const prefix = Number(prefixText);
+  const bits = family === 'ipv4' ? 32 : 128;
+  return Number.isInteger(prefix) && prefix >= 0 && prefix <= bits;
+}
+
+/** A placeholder is an address use when its command token is that placeholder, one URL whose host is that placeholder, or one CIDR whose address is that placeholder. */
+function isAddressPosition(text: string, index: number, length: number, family: 'ipv4' | 'ipv6'): boolean {
   const token = tokenCovering(text, index, length);
   if (token === null) return false;
   const placeholder = text.slice(index, index + length);
   if (token === placeholder) return true;
   const match = WHOLE_URL.exec(token);
-  if (!match) return false;
-  let host = match[2] ?? '';
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
-  return host === placeholder;
+  if (match) {
+    let host = match[2] ?? '';
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    return host === placeholder;
+  }
+  return cidrHolds(token, placeholder, family);
 }
 
 /** Expand every `${addr:key}` the walker already visits. Record a use only for an address position in an executable parameter. */
@@ -355,7 +368,8 @@ function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip
     return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (match, k: string, offset: number) => {
       const ip = resolved.get(k)?.ip;
       if (!ip) { problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }); return match; }
-      if (isExecutableParameter(pointer) && isAddressPosition(value, offset, match.length)) uses.push({ key: k, pointer, nth, ip });
+      const family = addressKeyOf(ip)?.family;
+      if (family && isExecutableParameter(pointer) && isAddressPosition(value, offset, match.length, family)) uses.push({ key: k, pointer, nth, ip });
       nth += 1;
       return ip;
     }) as unknown as T;

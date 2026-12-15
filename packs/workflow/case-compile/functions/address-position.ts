@@ -1,7 +1,16 @@
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
-import { addressKey } from './manifest.ts';
+import { addressKey, parseInterface } from './manifest.ts';
 
 const WHOLE_URL = /^(https?:\/\/)(\[[^\]]+\]|[^\/?#:]+)(:\d+)?(\/.*)?$/;
+
+/** Address of one command token that is itself address/prefix. The prefix stays on the token; only the address is confirmed. */
+function cidrAddress(token: string): string | null {
+  for (const family of ['ipv4', 'ipv6'] as const) {
+    const parsed = parseInterface(family, token);
+    if (parsed) return parsed.address;
+  }
+  return null;
+}
 
 /** Host of one command token that is itself an http(s) URL. A URL inside a larger token is not a host. */
 function wholeUrlHost(token: string): string | null {
@@ -25,7 +34,7 @@ export function confirmedAddresses(text: string): string[] {
   const seen = new Set<string>();
   for (const token of tokens) {
     const host = wholeUrlHost(token.value);
-    const value = host ?? (token.value.includes('://') ? null : addressKey(token.value) ? token.value : null);
+    const value = host ?? (token.value.includes('://') ? null : addressKey(token.value) ? token.value : cidrAddress(token.value));
     if (!value) continue;
     const key = addressKey(value);
     if (!key || seen.has(key)) continue;

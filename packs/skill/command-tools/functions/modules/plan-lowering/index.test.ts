@@ -295,3 +295,47 @@ test('a replacement is recorded only for an executable parameter, and a renamed 
     { slot: '/steps/0/args/0#1', from: author, to: '192.0.2.10', source_of_value: 'dut_interface' },
   ]);
 });
+
+test('a quoted CIDR confirms its address, keeps the prefix, and ignores prose, a query and a bad prefix', () => {
+  const author = '192.0.2.200';
+  const declared = { role: 'backend_server', family: 'ipv4', author_case_literal: author };
+  const applied = [{ case: author, bed: '192.0.2.90' }];
+  const quoted = loweredLine({ server: declared }, ctx(), 'echo "${addr:server}/32"');
+  assert.equal(lineOf(quoted), 'echo "192.0.2.90/32"');
+  assert.deepEqual(evidenceOf(quoted).replacements, applied);
+  const bare = loweredLine({ server: declared }, ctx(), 'echo ${addr:server}/32');
+  assert.equal(lineOf(bare), 'echo 192.0.2.90/32');
+  assert.deepEqual(evidenceOf(bare).replacements, applied);
+  for (const line of ['echo "${addr:server}/33"', 'echo "${addr:server}/128"', 'echo "sample only ${addr:server}/32"', 'echo "http://192.0.2.1/a.txt?value=${addr:server}/32"']) {
+    const out = loweredLine({ server: declared }, ctx(), line);
+    assert.equal(lineOf(out).includes('/'), true, line);
+    assert.equal(lineOf(out).includes('192.0.2.90'), true, line);
+    assert.deepEqual(evidenceOf(out).replacements, [], line);
+  }
+  const assertion = 'saw 192.0.2.200/32';
+  const asserted = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', address_bindings: { server: declared },
+    steps: [{ object: 'host0', method: 'shell', args: ['echo ready'], keywords: {} }],
+    expects: [{ after: 1, text: assertion, locator: { atom_id: 'a4' } }],
+  }, ctx());
+  assert.equal(asserted.ok, true, JSON.stringify(asserted));
+  if (asserted.ok) {
+    const data = asserted.payload.slots!.plan[0].data as { expects: Array<{ text: string }>; replacements: unknown };
+    assert.equal(data.expects[0]!.text, assertion);
+    assert.deepEqual(data.replacements, []);
+  }
+  const v6ctx = ctx();
+  const server = v6ctx.bed!.devices.find((device) => device.name === 'server0');
+  assert.ok(server);
+  server!.ipv6 = [{ family: 'ipv6', address: '2001:db8::90', value: 0x20010db8000000000000000000000090n, prefix: 64, subnet: '2001:db8::/64' }];
+  const v6 = { role: 'backend_server', family: 'ipv6', author_case_literal: '2001:db8::1' };
+  const wide = loweredLine({ server: v6 }, v6ctx, 'echo "${addr:server}/128"');
+  assert.equal(lineOf(wide), 'echo "2001:db8::90/128"');
+  assert.deepEqual(evidenceOf(wide).replacements, [{ case: '2001:db8::1', bed: '2001:db8::90' }]);
+  const narrow = loweredLine({ server: v6 }, v6ctx, 'echo \'${addr:server}/32\'');
+  assert.equal(lineOf(narrow), 'echo \'2001:db8::90/32\'');
+  assert.deepEqual(evidenceOf(narrow).replacements, [{ case: '2001:db8::1', bed: '2001:db8::90' }]);
+  const broken = loweredLine({ server: v6 }, v6ctx, 'echo "${addr:server}/129"');
+  assert.equal(lineOf(broken), 'echo "2001:db8::90/129"');
+  assert.deepEqual(evidenceOf(broken).replacements, []);
+});
