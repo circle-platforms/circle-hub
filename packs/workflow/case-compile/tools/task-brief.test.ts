@@ -285,7 +285,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     );
     assert.equal(r3Cli.status, 0, r3Cli.stderr);
     assert.ok(r3Cli.stdout.includes(join('briefs', 'r3-00.task.md')));
-    assert.ok(r3Cli.stdout.includes('第 3 轮'));
+    assert.ok(r3Cli.stdout.includes('round 3'));
     assert.ok(!r3Cli.stdout.includes('widget init-alpha') && !r3Cli.stdout.includes('先建对象再查询'));
     assert.ok(r3Cli.stdout.length <= 500);
     const r3TaskText = await readFile(join(workDir, 'briefs/r3-00.task.md'), 'utf8');
@@ -315,8 +315,8 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     });
     assert.ok(byRun.includes('Current round: 2'));
     assert.ok(byRun.includes('widget init-beta'));
-    assert.match(byRun, /## 本次运行锁定的构建\n`Rel_ORBIT_1`（orbit 1\.0）：运行记录 run\.json 里的 `build` 就是这一项，核对设备返回的版本时对它。/);
-    assert.ok(!r3TaskText.includes('本次运行锁定的构建'), 'a writer is not told it');
+    assert.match(byRun, /## Build locked for this run\n`Rel_ORBIT_1` \(orbit 1\.0\): the `build` in run\.json is this value\. Check the version the device returns against it\./);
+    assert.ok(!r3TaskText.includes('Build locked for this run'), 'a writer is not told it');
 
     await assert.rejects(
       buildTaskBrief({
@@ -584,8 +584,8 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     });
     assert.ok(r3Unified.length < 80_000, `D1: multi-line 1.2MB answer must not bloat brief (got ${r3Unified.length})`);
     assert.ok(r3Unified.includes('INVALID_PARAM'));
-    assert.ok(r3Unified.includes('本次已核验的来源文件'));
-    const sourcesListed = r3Unified.slice(r3Unified.indexOf('## 本次已核验的来源文件'));
+    assert.ok(r3Unified.includes('Source files checked for this run'));
+    const sourcesListed = r3Unified.slice(r3Unified.indexOf('## Source files checked for this run'));
     const sourceRows = sourcesListed.split('\n').filter((row) => row.startsWith('{') && /"path":"/.test(row));
     assert.ok(sourceRows.length > 0);
     for (const row of sourceRows) assert.match(row, /"bytes":\d+/, row.slice(0, 80));
@@ -813,7 +813,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
         written.longLines.some((entry) => entry.line === exactIdx + 1 && entry.length === expectedVerbatim.length && diskLines[entry.line - 1] === expectedVerbatim),
         `${label}: disclosure header missed shifted 1-based line ${exactIdx + 1}`,
       );
-      assert.ok(onDisk.includes(`- 第 ${exactIdx + 1} 行（${expectedVerbatim.length} 字符）`));
+      assert.ok(onDisk.includes(`- Line ${exactIdx + 1} (${expectedVerbatim.length} characters)`));
     }
 
     assert.ok(written.dispatchPrompt.length <= 500, `dispatchPrompt too long: ${written.dispatchPrompt.length}`);
@@ -822,7 +822,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
     assert.ok(!written.dispatchPrompt.includes('general-purpose'));
     assert.ok(!written.dispatchPrompt.includes('Circle 1.17.0'));
     assert.ok(written.dispatchPrompt.includes(join('briefs', '0.task.md')));
-    assert.ok(written.dispatchPrompt.includes(`共 ${written.lineCount} 行`));
+    assert.ok(written.dispatchPrompt.includes(`(${written.lineCount} lines`));
     assert.ok(written.dispatchPrompt.includes(join('plans', '0.json')));
     assert.ok(written.dispatchPrompt.includes('read_file'));
     assert.ok(!written.dispatchPrompt.includes(secretScopeSnippet));

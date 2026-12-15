@@ -1319,8 +1319,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "2d939cba48f34ac0a026df0b7116bd39b8df56bbf696f4559c365a8a4e456037",
-      "size": 53048
+      "sha256": "1d2542c34046e32e3ec54f6ede4c3a8696b7635395511b478f3dc20ae0b7566f",
+      "size": 53087
     },
     {
       "path": "tools/workspace-path.ts",

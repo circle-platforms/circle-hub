@@ -590,7 +590,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   });
   if (role.key === 'attribute' && runCtx?.runMeta.build) {
     const product = [runCtx.runMeta.product, runCtx.runMeta.version].filter(Boolean).join(' ');
-    brief += `\n\n## 本次运行锁定的构建\n\`${runCtx.runMeta.build}\`${product ? `（${product}）` : ''}：运行记录 run.json 里的 \`build\` 就是这一项，核对设备返回的版本时对它。`;
+    brief += `\n\n## Build locked for this run\n\`${runCtx.runMeta.build}\`${product ? ` (${product})` : ''}: the \`build\` in run.json is this value. Check the version the device returns against it.`;
   }
   if (options.runDir !== undefined) {
     const sourceDir = resolveRunDirectory(options.runDir, cwd);
@@ -604,8 +604,8 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
         rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), sha256: material.sha256, ...(material.withheld ? { missing: material.withheld } : {}) }));
       }
       const record = await sized(join(sourceDir.relative, 'run.json'));
-      brief += '\n\n## 本次已核验的来源文件\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\n运行记录 ${join(sourceDir.relative, 'run.json')} 有 ${sizeWords(record.bytes)}（Hub 冻结的全文，程序核对用）；本条用得到的内容在本文件列出的输入文件和查询工具的输出里。`);
-    } else brief += '\n\n## 来源文件清单缺口\nsources.json 不存在；不能据来源槽名猜测本地文件名。主代理需补齐本次下载的来源清单。';
+      brief += '\n\n## Source files checked for this run\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (the full text the Hub froze, for the program to check). What this case uses is in the input files listed here and in the query tools' output.`);
+    } else brief += '\n\n## Source list is missing\nsources.json is not there. Do not guess a local file name from a source slot. The main agent fills in this download\'s source list.';
   }
   return {
     brief,
@@ -679,18 +679,18 @@ export function formatTaskBriefFileContent(rawBrief: string): {
   const omitted = longIndices.length - shown.length;
   const headerCount = 1 + shown.length + (omitted > 0 ? 1 : 0) + 1;
   const headerLines: string[] = [
-    `> 注意：本任务文件包含 ${longIndices.length} 行超过 ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} 字符的逐字原始内容（未折行，逐字节保留）。\`read_file\` 单行只展示前 2000 字符；如须完整查看被截断的逐字行，请在允许范围内按下列 1 起始行号读取或核对原始来源文件：`,
+    `> This task file has ${longIndices.length} verbatim lines over ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} characters (not wrapped; the bytes are kept). \`read_file\` shows only the first 2000 characters of a line. To read a cut line in full, use the 1-based line numbers below, within what you are allowed to read, or read the original source file:`,
   ];
   const longLines: LongBriefLine[] = [];
   for (const idx of shown) {
     const lineNo = headerCount + idx + 1;
     const len = rawLines[idx]!.length;
     longLines.push({ line: lineNo, length: len });
-    headerLines.push(`- 第 ${lineNo} 行（${len} 字符）`);
+    headerLines.push(`- Line ${lineNo} (${len} characters)`);
   }
   if (omitted > 0) {
     const maxOmitted = Math.max(...longIndices.slice(shown.length).map((idx) => rawLines[idx]!.length));
-    headerLines.push(`- 其余 ${omitted} 行同样超过 ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} 字符（最长 ${maxOmitted} 字符）`);
+    headerLines.push(`- ${omitted} more lines are also over ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} characters (longest ${maxOmitted} characters)`);
   }
   headerLines.push('');
   return {
@@ -712,13 +712,13 @@ export function renderTaskDispatchPrompt(params: {
   skillDir?: string;
 }): string {
   const longHint = params.longLineCount > 0
-    ? `；含 ${params.longLineCount} 行超 ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} 字符逐字行，见文件开头行号提示`
+    ? `; ${params.longLineCount} verbatim lines are over ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} characters; the line numbers are at the start of the file`
     : '';
   return [
-    `请以 \`subagent_type="${params.subagentType}"\` 执行 \`${params.caseRef}\` 第 ${params.round} 轮${params.roleStageLabel}。`,
-    `- 任务文件：${params.taskFile}（共 ${params.lineCount} 行${longHint}）`,
-    `- 目标输出：${params.outPath}`,
-    `用 \`read_file\` 完整读完 \`${params.taskFile}\` 后按要求只写 \`${params.outPath}\`，完工简复路径。`,
+    `Run \`${params.caseRef}\` round ${params.round} ${params.roleStageLabel} with \`subagent_type="${params.subagentType}"\`.`,
+    `- Task file: ${params.taskFile} (${params.lineCount} lines${longHint})`,
+    `- Output file: ${params.outPath}`,
+    `Read \`${params.taskFile}\` in full with \`read_file\`, write only \`${params.outPath}\`, and reply with that path when you finish.`,
   ].join('\n');
 }
 
