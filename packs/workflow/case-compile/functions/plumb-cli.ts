@@ -34,7 +34,7 @@ export type JevTransport = (req: JevTransportRequest) => Promise<{ status: numbe
 export interface JevAsker { ask(request: JevRequest): Promise<JevResponse>; sent?: () => number }
 export interface JevUnanswered { code: string; status: number; reason: string }
 
-export const JEV_STATE_BUDGET_EST_TOKENS = 32_768, JEV_COMMAND_PROMPT = 'jev-noul@command-v1', JEV_FIDELITY_PROMPT = 'jev-choice@fidelity-v1';
+export const JEV_STATE_BUDGET_EST_TOKENS = 32_768, JEV_COMMAND_PROMPT = 'jev-noul@command-v1', JEV_FIDELITY_PROMPT = 'jev-choice@fidelity-v2';
 export const FIDELITY_CHOICES = ['preserved', 'changed', 'unrealized'] as const;
 export const JEV_FIRST_MODEL = 'jev-latest', JEV_LOG_FAILED = 'Jev 的请求记录没有写成', JEV_ASK_SPACING_MS = 0, JEV_REQUEST_TIMEOUT_MS = 60_000;
 export const SINGLE_INSTRUCTIONS = [

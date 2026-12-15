@@ -55,7 +55,7 @@
     },
     {
       "pack": "case-fidelity",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "module": "fidelity-audit"
     },
     {
@@ -146,6 +146,11 @@
       "path": "examples/typed-authority-source.json",
       "sha256": "1d57f5c23f5b80c1ba6235c46ee65d0f38e82da2290beaf23b5656d27f2dcd41",
       "size": 2293
+    },
+    {
+      "path": "functions/address-position.ts",
+      "sha256": "f60659230d5f33c08e8e5ee22d3c4e1cc41a4bc6e0c14e05db360109d4cc100b",
+      "size": 4113
     },
     {
       "path": "functions/addresses.ts",
@@ -244,8 +249,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "313b9e2a2b4a861ba0dc0ae19df05eda109aa7497088363f4abc4fee86e35f22",
-      "size": 46523
+      "sha256": "b642d14c1aaad30259e016425523100f652069ed5650347496f682056facfe6d",
+      "size": 44949
     },
     {
       "path": "functions/client-cli.ts",
@@ -289,8 +294,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "c294b5f9207118b76fb48c6b06eedb4e4c1b54f7093ed69fd74df87b3a73a38d",
-      "size": 77714
+      "sha256": "5663df4146d5e885ce99ca100b9c93b33bc193f9afd4fa11f0f924da974a89be",
+      "size": 79263
     },
     {
       "path": "functions/device-history.ts",
@@ -324,7 +329,7 @@
     },
     {
       "path": "functions/fidelity-bind.ts",
-      "sha256": "1fff3b0c0815b3dd07afeec84495e8af81577c63d96af6b797f81fadd25dacc9",
+      "sha256": "86bccaff73081b43df68f847ad939cb5bb0ad783f1b883b98681c05e66b075d1",
       "size": 8217
     },
     {
@@ -414,8 +419,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "87ccc3c3900e8104456253e66c7fbc831c4f0e3a66773a541ea9a56a25f09a7d",
-      "size": 40194
+      "sha256": "39f9799bead501cec5f23ff443ffb0fce3a3a5bc59e5b0104a1825f5f5034028",
+      "size": 41600
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -574,7 +579,7 @@
     },
     {
       "path": "functions/plumb-cli.ts",
-      "sha256": "2dbe31d10dfea3f3b69bfeeb9bc4bffb6759fa0b28e4434dc4d39615018bfc8a",
+      "sha256": "d0b9565f26544bdf30a93a8a38d599f29180629c62d33a70a978318782bfcda0",
       "size": 28087
     },
     {
@@ -1134,8 +1139,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "fda9b8f664bc4284ccaa18df9b62e15646b9113816e6e05b63b4fd39cd572265",
-      "size": 73442
+      "sha256": "a162027931740c24345ad6f327bff263fcc29dadc9efdb4efdafdf13702615c8",
+      "size": 73728
     },
     {
       "path": "tools/authoring-brief.ts",

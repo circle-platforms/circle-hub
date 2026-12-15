@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "87ccc3c3900e8104456253e66c7fbc831c4f0e3a66773a541ea9a56a25f09a7d",
-      "size": 40194
+      "sha256": "39f9799bead501cec5f23ff443ffb0fce3a3a5bc59e5b0104a1825f5f5034028",
+      "size": 41600
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",

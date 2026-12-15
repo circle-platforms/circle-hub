@@ -195,10 +195,10 @@ test('every actual use of an unlicensed source is refused, and a licence covers 
   if (twoOn.lowered.ok) {
     const data = twoOn.lowered.value.slots!.plan[0].data as { replacements: unknown; recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } };
     assert.deepEqual(data.replacements, []);
-    assert.deepEqual(planDisclosuresOf({ items: [twoOn.lowered.value] }, 'syn').replacements, []);
+    assert.deepEqual(planDisclosuresOf({ items: [twoOn.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
     const claimed = structuredClone(twoOn.lowered.value) as unknown as { slots: { plan: Array<{ data: { recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } } }> } };
     claimed.slots.plan[0]!.data.recomposition.rebindings.push({ slot: 'raw-claim', from: A, to: '192.0.2.10' });
-    assert.deepEqual(planDisclosuresOf({ items: [claimed] }, 'syn').replacements, []);
+    assert.deepEqual(planDisclosuresOf({ items: [claimed] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
     const raw = checkPlanObject('raw.json', claimed, twoOn.host.run, twoOn.host.catalog, null, [], twoOn.host.objects);
     assert.equal(raw.ok, true, JSON.stringify(raw.problems));
   }
@@ -210,4 +210,60 @@ test('every actual use of an unlicensed source is refused, and a licence covers 
     assert.deepEqual(data.replacements, []);
     assert.deepEqual(data.recomposition.rebindings, []);
   }
+});
+
+test('a URL host change is reported only where that position shows it', () => {
+  const action = command(A, true);
+  const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
+  const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0', author_case_literal: A };
+  const host = world(action, true, true);
+  const lowered = lowerPlanIrRecord(plan([command('${addr:server}', true)], { server }), { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+  assert.equal(lowered.ok, true);
+  if (!lowered.ok) return;
+  const raw = structuredClone(lowered.value) as unknown as { item: string; handling: string; slots: { plan: Array<{ data: { steps: Array<{ args: string[] }>; replacements: Array<{ case: string; bed: string }>; expects: Array<{ text: string }>; recomposition: { rebindings: unknown[] } } }> } };
+  raw.slots.plan[0]!.data.steps[0]!.args[0] = action;
+  raw.slots.plan[0]!.data.replacements = [{ case: A, bed: '192.0.2.90' }];
+  raw.slots.plan[0]!.data.recomposition.rebindings = [];
+  const kept = checkPlanObject('raw-host.json', raw, host.run, host.catalog, null, [], host.objects);
+  assert.equal(kept.ok, true, JSON.stringify(kept.problems));
+  assert.equal(raw.slots.plan[0]!.data.expects[0]!.text, quote);
+  const rawDisclosure = planDisclosuresOf({ items: [raw] }, 'syn');
+  assert.deepEqual(rawDisclosure.replacements, []);
+  assert.deepEqual(rawDisclosure.claims, [{ case: A, bed: '192.0.2.90' }]);
+  const queryLine = `show demo peer "http://${A}/a.txt?value=\${addr:server}"`;
+  const queryIr = plan([queryLine], { server });
+  const queryChecked = checkPlanObject('query.json', queryIr, host.run, host.catalog, null, [], host.objects);
+  assert.equal(queryChecked.ok, true, JSON.stringify(queryChecked.problems));
+  const queryLowered = lowerPlanIrRecord(queryIr, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+  assert.equal(queryLowered.ok, true);
+  if (!queryLowered.ok) return;
+  const queryData = queryLowered.value.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown; expects: Array<{ text: string }> };
+  assert.equal(queryData.steps[0]!.args[0], `show demo peer "http://${A}/a.txt?value=192.0.2.90"`);
+  assert.equal(queryData.expects[0]!.text, quote);
+  assert.deepEqual(queryData.replacements, []);
+  assert.deepEqual(planDisclosuresOf({ items: [queryLowered.value] }, 'syn').replacements, []);
+  const mixedIr = plan([command('${addr:server}', true), action], { server, dut });
+  const mixedChecked = checkPlanObject('mixed.json', mixedIr, host.run, host.catalog, null, [], host.objects);
+  assert.equal(mixedChecked.ok, true, JSON.stringify(mixedChecked.problems));
+  const mixedLowered = lowerPlanIrRecord(mixedIr, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+  assert.equal(mixedLowered.ok, true);
+  if (!mixedLowered.ok) return;
+  const mixedData = mixedLowered.value.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown; recomposition: { rebindings: Array<{ from: string; to: string }> }; expects: Array<{ text: string }> };
+  assert.equal(mixedData.steps[0]!.args[0], command('192.0.2.90', true));
+  assert.equal(mixedData.steps[1]!.args[0], action);
+  assert.equal(mixedData.expects[0]!.text, quote);
+  const mixedDisclosure = planDisclosuresOf({ items: [mixedLowered.value] }, 'syn');
+  assert.deepEqual(mixedDisclosure.replacements, []);
+  assert.equal(mixedData.recomposition.rebindings.filter((row) => row.to === '192.0.2.90').length, 1);
+  assert.equal(mixedData.recomposition.rebindings.filter((row) => row.to === '192.0.2.10').length, 1);
+  assert.equal(mixedData.steps[1]!.args[0].includes('192.0.2.90'), false);
+  const prose = structuredClone(raw) as typeof raw;
+  prose.slots.plan[0]!.data.steps[0]!.args[0] = 'show demo peer "sample only http://192.0.2.90/file"';
+  prose.slots.plan[0]!.data.replacements = [{ case: A, bed: '192.0.2.90' }];
+  prose.slots.plan[0]!.data.recomposition.rebindings = [];
+  const proseChecked = checkPlanObject('prose.json', prose, host.run, host.catalog, null, [], host.objects);
+  assert.equal(proseChecked.ok, true, JSON.stringify(proseChecked.problems));
+  const proseDisclosure = planDisclosuresOf({ items: [prose] }, 'syn');
+  assert.deepEqual(proseDisclosure.replacements, []);
+  assert.deepEqual(proseDisclosure.claims, [{ case: A, bed: '192.0.2.90' }]);
 });

@@ -73,7 +73,11 @@ const addressKeyOf = (text: string): { family: AddressFamily; key: string; value
 };
 const isRfc3849Literal = (text: string): boolean => { const v6 = parseV6(text); return v6 !== null && (v6 >> 96n) === 0x20010db8n; };
 const extractIpTokens = (text: string): string[] => [...text.matchAll(/(?<![0-9a-fA-F:.])((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*)(?![0-9a-fA-F:.])/g)].map((m) => m[1]!).filter(Boolean);
-const splitTokens = (line: string): string[] => [...line.trim().matchAll(/'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g)].map((m) => m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(["\\])/g, '$1') : m[3]!));
+const COMMAND_TOKEN = /'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g;
+const splitTokens = (line: string): string[] => {
+  COMMAND_TOKEN.lastIndex = 0;
+  return [...line.trim().matchAll(COMMAND_TOKEN)].map((m) => m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(["\\])/g, '$1') : m[3]!));
+};
 const formatTokens = (tokens: readonly string[]): string => tokens.map((t) => (/[\s"'\\]/.test(t) || t === '' ? `"${t.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"` : t)).join(' ');
 const pathFromPrefix = (prefix: string): string[] => prefix.split('/').slice(2).map((s) => decodeURIComponent(s));
 const isReadOnlyCommand = (line: string, policy: LoweringPolicy | null | undefined): boolean => Boolean(policy?.read_only.some((prefix) => { const w = pathFromPrefix(prefix), t = splitTokens(line); return w.length > 0 && t.length >= w.length && w.every((x, i) => t[i] === x); }));
@@ -317,14 +321,41 @@ function isExecutableParameter(pointer: string): boolean {
   return /\/(?:steps\/\d+|blocks\/\d+\/call|manual_cleanup_blocks)\/(?:args\/\d+|keywords\/[^/]+)$/.test(pointer);
 }
 
-/** Expand every `${addr:key}` the walker already visits. Record a use only for an executable parameter; the index is per string. */
+const WHOLE_URL = /^(https?:\/\/)(\[[^\]]+\]|\$\{addr:[a-zA-Z0-9_]+\}|[^\/?#:]+)(:\d+)?(\/.*)?$/;
+
+/** The command token, from the same split this module already uses, that contains [index, index+length). */
+function tokenCovering(text: string, index: number, length: number): string | null {
+  COMMAND_TOKEN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMMAND_TOKEN.exec(text))) {
+    const end = match.index + match[0].length;
+    if (index < match.index || index + length > end) continue;
+    return match[1] ?? (match[2] !== undefined ? match[2].replace(/\\(["\\])/g, '$1') : match[3] ?? '');
+  }
+  return null;
+}
+
+/** A placeholder is an address use only when its command token is that placeholder, or one URL whose host is that placeholder. */
+function isAddressPosition(text: string, index: number, length: number): boolean {
+  const token = tokenCovering(text, index, length);
+  if (token === null) return false;
+  const placeholder = text.slice(index, index + length);
+  if (token === placeholder) return true;
+  const match = WHOLE_URL.exec(token);
+  if (!match) return false;
+  let host = match[2] ?? '';
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  return host === placeholder;
+}
+
+/** Expand every `${addr:key}` the walker already visits. Record a use only for an address position in an executable parameter. */
 function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[], uses: AddressUse[]): T {
   if (typeof value === 'string') {
     let nth = 0;
-    return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => {
+    return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (match, k: string, offset: number) => {
       const ip = resolved.get(k)?.ip;
-      if (!ip) { problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }); return m; }
-      if (isExecutableParameter(pointer)) uses.push({ key: k, pointer, nth, ip });
+      if (!ip) { problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }); return match; }
+      if (isExecutableParameter(pointer) && isAddressPosition(value, offset, match.length)) uses.push({ key: k, pointer, nth, ip });
       nth += 1;
       return ip;
     }) as unknown as T;
