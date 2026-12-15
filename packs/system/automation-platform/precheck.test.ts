@@ -915,6 +915,20 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     assert.deepEqual(control.findings.filter((f) => FOUR_KEYS.includes(f.key)).map((f) => f.severity), ['正常', '正常', '正常', '正常']);
   });
 
+  test('a missing target build is unknown even when another device matches', async () => {
+    const { bed } = storeWithBed();
+    const target = bed.inventory.devices.find(d => d.dispatch_target)!;
+    const devices = [target, { ...target, name: 'lb1', installed_build: undefined, management_ip: '192.0.2.22', interfaces: ['192.0.2.22/26'] }];
+    const report = await runAutomationPrecheck({
+      bed_id: bed.inventory.bed_id, bed: { ...bed, inventory: { ...bed.inventory, devices } },
+      layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [],
+    });
+    const builds = report.findings.filter(f => f.key === 'bed_device_build');
+    assert.equal(report.ready, false);
+    assert.deepEqual(builds.map(f => [f.device, f.severity, f.unknown_from_checker_error === true]),
+      [[target.name, '正常', false], ['lb1', '严重问题', true]]);
+  });
+
   test('layer 2: each of the four is read for itself: with one reading given, that item is read and the other three stay unknown', async () => {
     const { bed } = storeWithBed();
     const readings: Record<string, Record<string, unknown>> = {

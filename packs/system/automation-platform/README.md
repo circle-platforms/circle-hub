@@ -1,5 +1,7 @@
 # automation-platform
 
+With a requested `target_build`, `bed/match` and `bed/acquire` check every dispatch target in the registered inventory. A single matching device cannot qualify a mixed bed, even for a held booking or a partial case selection. The optional per-bed `build_checks` in the match answer lists the device, registered build and whether it matches. A missing value has `matched: null` and prevents selection. Auxiliary hosts do not participate. Use the read-only checks to distinguish a registration from an actual device observation.
+
 Generic 5th platform (`system@1` system pack + Streamable HTTP MCP Server) for managing test beds (`06-1`, `09-2`, `09-4`, `11-2`, `11-3`, `11-4`, `13-2`, `14-1`–`14-3`, `09-3` collaboration).
 
 - **Home (C01)**: `resource` (`system`)

@@ -47,6 +47,40 @@ function scene() {
 /** The line of a listing that names an environment. */
 const lineOf = (text: string, bed: string): string => text.split('\n').find((line) => line.startsWith(bed + '：')) ?? '';
 
+test('target builds cover every dispatch device, including for partial selection and an existing booking', async () => {
+  const need = { target_build: 'Rel_SYN_1' };
+  for (const [second, client, eligible] of [
+    ['Rel_SYN_2', 'Rel_SYN_1', false],
+    [undefined, 'Rel_SYN_1', false],
+    ['Rel_SYN_1', 'Other', true],
+  ] as const) {
+    const store = new AutomationPlatformStore();
+    const bed = inventory('bed-a');
+    bed.devices[1]!.installed_build = client;
+    bed.devices.push({ ...bed.devices[0]!, name: 'dut1', management_ip: '192.0.2.22',
+      interfaces: ['192.0.2.22/26'], installed_build: second });
+    assert.ok(store.register(OWNER, { inventory: bed }).ok);
+    const free = store.match(OWNER, need);
+    assert.ok(free.ok);
+    assert.equal(free.data.available_count, Number(eligible));
+    assert.deepEqual((free.data.beds as Array<{ build_checks: unknown }>)[0]!.build_checks, [
+      { device: 'dut0', installed_build: 'Rel_SYN_1', matched: true },
+      { device: 'dut1', installed_build: second ?? null, matched: second ? eligible : null },
+    ]);
+    const booked = await store.acquireAsync(OWNER, { bed_id: bed.bed_id });
+    assert.ok(booked.ok);
+    const held = store.match(OWNER, need);
+    assert.ok(held.ok);
+    assert.deepEqual(held.data.own_bookings, [{ bed_id: bed.bed_id, booking_id: booked.data.booking_id,
+      since: booked.data.since, eligible }]);
+    const again = await store.acquireAsync(OWNER, { bed_id: bed.bed_id, need, allow_partial_cases: true });
+    assert.equal(again.ok, eligible);
+    const stillHeld = await store.acquireAsync(OWNER, { bed_id: bed.bed_id });
+    assert.ok(stillHeld.ok);
+    assert.equal(stillHeld.data.booking_id, booked.data.booking_id);
+  }
+});
+
 describe('a member who holds the environment and asks for it again is handed his booking back', () => {
   test('the same booking, said to be his own, with nothing taken and nothing done again; a booking that is new does not say it', async () => {
     const { store, advance } = scene();

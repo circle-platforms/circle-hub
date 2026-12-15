@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 Automation platform 1.1.2. With `target_build`, `bed/match` returns per-bed `build_checks` with each dispatch target's registered build and a match result (`null` when unknown). Selection and booking require every dispatch target to match. Auxiliary devices do not participate. This takes effect when the hosting Hub is updated.
+
 - 2026-12-15 Local gateway candidate 0.5.7 adds optional `read_timeouts` to installation `cases[]`. Framework markers from the task record timeouts in seconds for reboot confirmation, version reads and other reads. An absent field gives no assurance that the operation completed in time. The runner verdict and the Hub build check remain independent. Undeployed.
 
 - 2026-12-15 Test gateway 0.5.4 checks the device account section before connecting. When a build does not select one section, an administrator can set `framework.device_section` to a verified section name. Version 0.5.5 scopes topology caching to one lease and reports each live interface reading in `observation.device_probes`. Truncated version output and duplicate results for a case in one task cannot establish a pass. Version 0.5.6 adds `observation.interfaces_sha256` and the `authentication_failed` flag. Verify the deployed gateway, inventory and result ownership evidence before registering the matching protocol version and interface digest condition. Request journal and result ownership certifications are independent. Unreleased.

@@ -672,6 +672,10 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     } else {
       for (const dev of targetDevices) {
         const expected = probe.target_build;
+        if (!dev.installed_build) {
+          findings.push(unreadFinding('bed_device_build', `设备 ${dev.name} 没有登记构建`, '用 bed/recheck 复核当前构建', dev.name));
+          continue;
+        }
         const ok = dev.installed_build === expected;
         findings.push({
           key: 'bed_device_build',
@@ -683,7 +687,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           evidence: ok
             ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新核对时写下的），这次预检查没有读设备`
             : `设备 ${dev.name} 登记的版本是 ${dev.installed_build ?? '未知'}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
-          next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再上机`,
+          next_action: ok ? '无需处理' : `用 bed/recheck 复核 ${dev.name} 的当前构建并检查已有安装作业的结果`,
         });
       }
     }

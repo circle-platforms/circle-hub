@@ -409,7 +409,14 @@ export class AutomationPlatformStore {
   #evaluateNeed(bed: StoredBedRecord, need: MatchNeedInput) {
     const spec = this.#checkSpec(bed, need);
     const builds = [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))];
-    const buildMatched = !need.target_build || builds.includes(need.target_build);
+    // A list of distinct builds loses the device that is missing a reading or is still on the old build.
+    const buildChecks = need.target_build === undefined ? undefined : bed.inventory.devices
+      .filter((device) => device.dispatch_target)
+      .map(({ name, installed_build }) => ({
+        device: name, installed_build: installed_build || null,
+        matched: installed_build ? installed_build === need.target_build : null,
+      }));
+    const buildMatched = buildChecks === undefined || (buildChecks.length > 0 && buildChecks.every(row => row.matched === true));
     const missingDevicesSet = new Set([...spec.missingDevices, ...spec.missingLabels]);
     const missingServices = new Set(spec.missingServices);
     const missingLicensesSet = new Set(spec.missingLicenses);
@@ -431,6 +438,7 @@ export class AutomationPlatformStore {
     return {
       builds,
       buildMatched,
+      buildChecks,
       topSpecOk: spec.ok,
       hasCases: allCases.length > 0,
       eligible: spec.ok && buildMatched && blockedAutoids.length === 0,
@@ -464,6 +472,7 @@ export class AutomationPlatformStore {
         owner_display: bed.owner.display_name,
         ips: bed.inventory.devices.map((d) => d.management_ip),
         installed_builds: evaluated.builds,
+        ...(evaluated.buildChecks === undefined ? {} : { build_checks: evaluated.buildChecks }),
         licenses: [...bed.inventory.capabilities.licenses],
         capability_labels: { ...bed.inventory.capabilities.labels },
         eligible: evaluated.eligible,
@@ -695,7 +704,11 @@ export class AutomationPlatformStore {
         : !evaluated.eligible;
       if (hasGap) {
         const parts: string[] = [];
-        if (!evaluated.buildMatched && mergedNeed.target_build) parts.push(`缺少目标构建 ${mergedNeed.target_build}`);
+        if (!evaluated.buildMatched && mergedNeed.target_build) {
+          const missing = evaluated.buildChecks?.filter(row => row.matched !== true)
+            .map(row => `${row.device}（登记构建 ${row.installed_build ?? '未知'}）`).join('、');
+          parts.push(`未能确认所有被测设备符合目标构建 ${mergedNeed.target_build}，${missing || '没有被测设备'}`);
+        }
         if (evaluated.missingServices.length) parts.push('缺少服务或文件声明 ' + evaluated.missingServices.join('、'));
         if (evaluated.missingDevices.length > 0) parts.push(`缺少设备/能力：${evaluated.missingDevices.join('、')}`);
         if (evaluated.missingLicenses.length > 0) parts.push(`缺少许可：${evaluated.missingLicenses.join('、')}`);
