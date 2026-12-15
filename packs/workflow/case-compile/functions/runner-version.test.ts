@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { coreModel } from '../testing/workbook-model.ts';
 import { fixture, session } from '../testing/managed.ts';
-import { generateWorkbook } from './generate.ts';
+import { executionVolumes, generateWorkbook } from './generate.ts';
 import { readWorkbook } from './workbook.ts';
-import { PROTOCOL, validCertification, type Certification } from './runner-version.ts';
+import { coversOriginals, PROTOCOL, validCertification, type Certification } from './runner-version.ts';
+import { readSlots } from './slots.ts';
 
 function v2() {
   const { recipe } = fixture();
@@ -49,6 +50,48 @@ test('the independent reader checks every declaration and the greatest certified
     assert.equal(readWorkbook(m,recipe).ok,false,change);
   }
   assert.deepEqual(bytes,generateWorkbook(recipe));
+});
+
+test('unlowered block plans use their declared resources when selecting a workbook', () => {
+  const { recipe, cert } = v2();
+  cert.methods[0].observations.push({ id: 'other@1', resource:'other', minimum:cert.minimum, equals:{ bytes:27 } });
+  const call = recipe.slots.steps[0];
+  const blocks = [{ id:'read', kind:'STEP', call, output:'read' }];
+  const raw = { ...recipe.slots, steps:[], blocks, block_context:{preconditions:[],causal_links:[],responders:[]} };
+  const left = { ...recipe, slots:raw };
+  const right = { ...recipe, slots:{ ...raw, execution_requirements: [
+    { ...raw.execution_requirements![0], criterion:'other@1' },
+  ] } };
+  assert.equal(executionVolumes([left,right]).length,2);
+  assert.equal(executionVolumes([left,left]).length,1);
+});
+
+test('a captured configuration check cannot replace the subsequent structured expectation', () => {
+  const { recipe } = v2();
+  const {slots, fields, profile} = recipe;
+  const call = slots.steps[0], node = (fields.expected_nodes as Array<{text:string;reference:string}>)[0]!;
+  const parsed=readSlots({...slots,steps:[],blocks:[
+    {kind:'CAPTURE',id:'read',call,register:'raw'},
+    {kind:'SELECT_CELL',id:'pick',call:{object:call.object,method:'table_cell',args:[],keywords:{}},
+     from:'raw',register:'selected',table:{format:'key_value',separator:':',columns:2,header:false},column:2,select:{row:1}},
+    {kind:'CONFIG',id:'set',call:{...call,args:['set {}']},input_register:'selected'},
+    {kind:'EXPECT_FROM',id:'check',call,output:'check',op:'abs_found',expected_from:'selected',
+     quote:node,expectation:node.reference},
+    {kind:'STEP',id:'request',call,output:'request'},
+  ],block_context:{preconditions:[],causal_links:[],responders:[]},
+  execution_requirements:[{...slots.execution_requirements![0],after:5}]});
+  assert.ok(parsed.ok,JSON.stringify(parsed));
+  const input=parsed.slots;
+  const check = () => coversOriginals(input,profile,fields.expected_nodes,fields.bed_services);
+  assert.equal(check(),true);
+  input.execution_requirements![0].after=4;
+  assert.equal(check(),false);
+  input.execution_requirements![0].after=5;
+  input.expects[0].register='raw';
+  assert.equal(check(),false);
+  input.expects[0].register='selected';
+  input.steps[2].cleanup=true;
+  assert.equal(check(),false);
 });
 
 test('an unspecified parameter floor or an uncovered expectation cannot be lowered', () => {

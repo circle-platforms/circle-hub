@@ -102,6 +102,8 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     try { if (!workbook.autoid_pattern.startsWith('^') || !workbook.autoid_pattern.endsWith('$') || workbook.autoid_pattern.length > 200) throw new Error(); new RegExp(workbook.autoid_pattern, 'u'); } catch { issue('/workbook/autoid_pattern', '用例号形状必须是有首尾锚点的正则表达式，至多 200 字符'); }
   }
   const seats: RuntimeProfile['seats'] = [];
+  const document = sourceDocument(contract);
+  const certification = isRecord(document?.certification) ? document.certification : {};
   const objects = new Set<string>(); const devices = new Set<string>(); const ordinals = new Set<number>();
   if (!Array.isArray(value.seats)) issue('/seats', '没有座位列表');
   for (const [i, raw] of (Array.isArray(value.seats) ? value.seats : []).entries()) {
@@ -115,6 +117,29 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     if(bed&&Number.isSafeInteger(value.device_count)&&Number(value.device_count)>0&&Number.isSafeInteger(raw.ordinal)&&Number(raw.ordinal)>=capacity)problems.push({pointer:`${at}/ordinal`,message:`框架取不到那台设备，这份自动化用例 Excel 不会上机验证：对象 ${String(raw.object)} 的零基序号 ${String(raw.ordinal)} 超出 ${type??'load-balancer'} 容量 ${capacity}`,fix:'按冻结自动化测试环境清单与预检设备数量修正对象映射后重新编译整份自动化用例 Excel',capacityExceeded:true});
     objects.add(String(raw.object)); devices.add(String(raw.device)); ordinals.add(raw.ordinal as number);
     seats.push({ object: String(raw.object), device: String(raw.device), ordinal: raw.ordinal as number });
+  }
+  // A second execution object can refer to a physical seat only through an explicit binding
+  // in both the runner's contract and this profile. An alias cannot own another alias.
+  const aliases = new Set<string>();
+  if (value.managed_seats !== undefined && !Array.isArray(value.managed_seats)) issue('/managed_seats', '受管对象与物理设备的绑定须为列表');
+  const links = Array.isArray(certification.managed_seats) ? certification.managed_seats.filter(isRecord) : [];
+  for (const [i, link] of (Array.isArray(value.managed_seats) ? value.managed_seats : []).entries()) {
+    const at = '/managed_seats/' + i;
+    if (!isRecord(link) || Object.keys(link).some(key => !['object','seat','ordinal'].includes(key)) ||
+        !oneLine(link.object) || !contract.objects.includes(link.object) || objects.has(link.object) ||
+        !oneLine(link.seat) || aliases.has(link.seat) || !Number.isSafeInteger(link.ordinal)) {
+      issue(at, '受管对象重复、未声明或未指向物理设备');
+      continue;
+    }
+    const physical = seats.find(s => s.object === link.seat && s.ordinal === link.ordinal);
+    const declared = links.filter(row => row.object === link.object);
+    if (!physical || declared.length !== 1 || declared[0]!.seat !== link.seat || declared[0]!.ordinal !== link.ordinal) {
+      issue(at, '受管对象、物理设备及序号与运行器声明不一致');
+      continue;
+    }
+    aliases.add(link.object);
+    objects.add(link.object);
+    seats.push({ ...physical, object: link.object });
   }
   const hosts: RuntimeProfile['hosts'] = [];
   const hostPairs = new Set<string>();
@@ -174,7 +199,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   }
   if(value.block_model!==undefined&&typeof value.block_model!=='boolean')issue('/block_model','block_model 必须是显式布尔声明');
   const assertions = allowed.filter((v) => Object.values(v.parameters).some((role) => role === 'literal_assertion'));
-  const document=sourceDocument(contract),runnerRuntime=isRecord(document?.runtime)?document.runtime:{},block=isRecord(runnerRuntime.block_model)?runnerRuntime.block_model:{},defaultCall=isRecord(block.default_assertion)?block.default_assertion:{};
+  const runnerRuntime=isRecord(document?.runtime)?document.runtime:{},block=isRecord(runnerRuntime.block_model)?runnerRuntime.block_model:{},defaultCall=isRecord(block.default_assertion)?block.default_assertion:{};
   const defaults=value.block_model===true||assertions.length>1&&isRecord(block.default_assertion)?assertions.filter(call=>call.object===defaultCall.object&&call.method===defaultCall.method):assertions;
   if (defaults.length !== 1) issue('/allowed', '必须配置唯一的字面断言组合，供生成器从 expects 产生断言');
   for (const call of assertions) {
@@ -197,6 +222,17 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   if(value.denied!==undefined)issue('/denied','拒绝词表已退役；删除该字段，按 runtime-contract@2 的闭集角色、完整命令与效果授权重发');
   const preparation: NonNullable<RuntimeProfile['preparation']> = [];
   const contexts = readManagedSessions(value.execution_contexts, contract, allowed, issue);
+  for (const alias of aliases) {
+    const routes = contexts.filter(c => c.object === alias);
+    const accepted = Array.isArray(certification.execution_contexts) ? certification.execution_contexts.filter(isRecord) : [];
+    const methods = allowed.filter(call => call.object === alias);
+    if (!methods.length || !routes.length || !methods.every(call => call.parameters.context === 'execution_context' &&
+        routes.some(row => row.method === call.method)) || !routes.every(row => accepted.some(a =>
+          a.object === row.object && a.method === row.method && a.id === row.id && a.segment === row.segment &&
+          a.identity === row.identity && a.channel === row.channel))) {
+      issue('/managed_seats', '受管对象的每个调用都需要与合约一致的身份和通道');
+    }
+  }
   if (value.preparation !== undefined && (!Array.isArray(value.preparation) || value.preparation.length < 1 || value.preparation.length > FORMAT.max_preparation_calls)) issue('/preparation', `上机前的调用必须是 1 至 ${FORMAT.max_preparation_calls} 项的列表；没有就不写这个字段`);
   for (const [i, raw] of (Array.isArray(value.preparation) ? value.preparation : []).entries()) {
     const at = `/preparation/${i}`;

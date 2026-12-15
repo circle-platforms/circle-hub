@@ -71,3 +71,20 @@ test('template binding retains the actual declared type and refuses uncertain, a
   def.signatures[0].params.push({ ...param, name: 'other' });
   assert.equal(template(), null);
 });
+
+test('an address family verified by the runner can disambiguate a complete dynamic argument only', () => {
+  const f = cellFixture();
+  const def = { ...f.catalog.entries[1]!, path: '/commands/demo/set' };
+  const signature = def.signatures[0]!;
+  const alternatives = ['ipv4','ipv6'].map((type, index) => ({...signature, id:String(index+1),
+    reference:signature.reference + '-' + index, params:[{...signature.params[0]!, type}]}));
+  const definitions = [{ ...def, signatures: alternatives }];
+  assert.equal(commandTemplate(definitions,'demo set {}','value'),null);
+  for (const family of ['ipv4','ipv6'] as const) {
+    const template = commandTemplate(definitions,'demo set {}','value',family);
+    assert.equal(template?.parameters[0]?.type.catalog_type,family);
+    assert.equal(commandTemplate(definitions,'demo set prefix{}','value',family),null);
+    assert.equal(commandTemplate([{ ...def, signatures:[...alternatives,...alternatives.map(s => ({...s, reference:s.reference+'x'}))] }],
+      'demo set {}','value',family),null);
+  }
+});

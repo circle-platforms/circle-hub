@@ -17,7 +17,7 @@ export function resolvedKey(value:ResolvedCommand):string{
 export function resolvedLine(value:ResolvedCommand):string{
  return [...value.path.split('/').slice(2).map(decodeURIComponent),...[...value.parameters].sort((a,b)=>a.position-b.position).map(parameter=>parameter.raw)].join(' ');
 }
-export function commandTemplate(definitions:readonly CommandDefinition[],line:string,register:string):CommandTemplate|null{
+export function commandTemplate(definitions:readonly CommandDefinition[],line:string,register:string,cellOutputType?:'ipv4'|'ipv6'):CommandTemplate|null{
  const tokens=commandTokens(line);if(!tokens)return null;
  const candidates:CommandTemplate[]=[];
  for(const definition of definitions){
@@ -32,7 +32,7 @@ export function commandTemplate(definitions:readonly CommandDefinition[],line:st
     const parameter=signature.params[position],argument=args[token];let result:Binding=null;
     if(argument){
      const dynamic=argument.value.includes('{}')||argument.value.includes('{0}');
-     const accepted=dynamic?parameter.type!==undefined&&parameter.type!=='keyword'&&!parameter.unchecked_constraints?.length:parseCommandState(compileGrammar([{path:'/commands/value',words:['value'],signatures:[{...signature,params:[parameter]}]}]),'value '+argument.raw).status==='parsed';
+     const accepted=dynamic?(!cellOutputType || (argument.value!=='{}' && argument.value!=='{0}') || parameter.type===cellOutputType) && parameter.type!==undefined&&parameter.type!=='keyword'&&!parameter.unchecked_constraints?.length:parseCommandState(compileGrammar([{path:'/commands/value',words:['value'],signatures:[{...signature,params:[parameter]}]}]),'value '+argument.raw).status==='parsed';
      if(accepted){
       const tail=bind(position+1,token+1);
       if(tail)result=tail==='ambiguous'?tail:[{position,token,dynamic},...tail];

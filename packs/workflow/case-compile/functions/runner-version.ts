@@ -90,7 +90,18 @@ export function observationFor(profile: RuntimeProfile, step: PlanStep, criterio
 export function coversOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes: unknown, services?: unknown): boolean {
   const rules = plan.execution_requirements;
   if (!rules?.length || !profile.certification || !Array.isArray(nodes) || rules.length !== nodes.length ||
-      plan.expects.length || plan.obligations?.length || plan.criteria?.length || new Set(rules.map(r => r.expectation)).size !== rules.length) return false;
+      plan.obligations?.length || plan.criteria?.length || new Set(rules.map(r => r.expectation)).size !== rules.length) return false;
+  // A register can check a configuration read-back before the author's observation.
+  // That extra check cannot replace, assert or discharge any of the structured criteria.
+  for (const check of plan.expects) {
+    const step = plan.steps[check.after - 1];
+    if (!check.register || check.operator !== 'abs_found' || check.criterion || check.actual_register ||
+        !step || step.block_kind !== 'EXPECT_FROM' || step.cleanup || !step.output || check.output !== step.id ||
+        !rules.some(rule => rule.expectation === check.expectation && rule.after > check.after)) return false;
+    const selected = plan.steps.findIndex(s => s.block_kind === 'SELECT_CELL' && s.save_as === check.register && s.object === step.object);
+    if (selected < 0 || !plan.steps.slice(selected + 1, check.after - 1).some(s => !s.cleanup && s.block_kind === 'CONFIG' &&
+        s.object === step.object && s.input_register === check.register)) return false;
+  }
   return nodes.every(node => {
     if (!isRecord(node) || typeof node.reference !== 'string' || typeof node.text !== 'string' || !node.text || node.declaration !== undefined) return false;
     const row = rules.find(r => r.expectation === node.reference);

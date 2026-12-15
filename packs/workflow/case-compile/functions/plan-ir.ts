@@ -95,7 +95,7 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
     const proposed = new Map<string, ResolvedCommand | null>();
     const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
-      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup)) proposed.set(ptr, inverse);
+      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }
     const required = new Map<string, string | null>();
     for (const { object, method, ptr } of entries) {

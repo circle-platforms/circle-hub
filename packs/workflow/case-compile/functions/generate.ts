@@ -48,8 +48,12 @@ export function executionVolumes(inputs: GenerationInput[], splitConflicts = tru
     if (scope === null) return reject('/context', '执行身份尚未核实');
     const identities = scope === undefined ? [] : (Array.isArray(scope) ? scope : [scope])
       .map(context => canonicalJson([context.segment, context.identity]));
-    const resources = input.slots.execution_requirements?.map(r => {
-      const step = input.slots.steps[r.after - 1];
+    // A block submission has no linear steps until it is decoded. Split it on the same
+    // resources as its verified recipe, before placing any case in a workbook.
+    const decoded = readSlots(input.slots);
+    if (!decoded.ok) return reject('/slots', decoded.problems[0].message);
+    const resources = decoded.slots.execution_requirements?.map(r => {
+      const step = decoded.slots.steps[r.after - 1];
       return step && observationFor(input.profile,step,r.criterion)?.resource;
     }).filter(Boolean) ?? [];
     const key = canonicalJson([input.build, input.contract.pinned.identity, input.profile,

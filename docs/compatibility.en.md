@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-16 Test candidate `case-compile@3.34.0`. A runtime profile can bind a managed object registered in the contract to an existing device through `managed_seats`. The compiler expands plan blocks before grouping workbooks by identity, device and resource. The optional `runtime.cell_output_type` in `runtime-contract@2` declares an address family for selected cells. The verifier receives it as `selection.address_family`. Update the verifier and runner before enabling these fields. Older workbooks without an address family keep their exact text semantics.
+
 - 2026-12-15 Test candidates. For bookings made without a version reader, `run-inputs@1` can read current builds through a single authorized reader registered later. The original inventory, holder and leases must still match. These `devices.now` entries include `reference` and `observed_at`, and `changed` stays unknown. Update the Hub before installing `case-compile` 3.33.2 and its client files. Separately, undeployed gateway 0.5.9 recognizes waits for reboot even if the enable-mode transport leaves the command field blank.
 
 - 2026-12-15 Test candidates. Automation platform 1.1.3 includes each target's registered build in the match text and separates suitability from availability. `case-compile` 3.33.1 associates installation results by case ID and blocks compilation when evidence is incomplete. Update the test Hub before the local workflow. Gateway 0.5.8 optionally accepts `upgrade.recovery` to check per-device builds, scripts and request digests after a partial installation. Ordinary readiness still requires a uniform build. No Hub tools were added.

@@ -93,26 +93,26 @@ export function namedCommand(grammar:ReturnType<typeof compileGrammar>,text:stri
  if(first!==undefined&&[...first.value].every(c=>c.charCodeAt(0)<128))return null;
  return {path:found.path,words:tokens.slice(0,found.at+1).map(token=>token.value).join(' ')};
 }
-export function commandObligations(operations:readonly Operation[],slots:PlanSlots,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[]):AuthorityGap[]{
- return inspect(operations,slots,raw,sourceTexts,runner,covered,undoneConfigurations);
+export function commandObligations(operations:readonly Operation[],slots:PlanSlots,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],cellOutputType?:'ipv4'|'ipv6'):AuthorityGap[]{
+ return inspect(operations,slots,raw,sourceTexts,runner,covered,undoneConfigurations,undefined,cellOutputType);
 }
 
 /** Client lowering proposes inverses from the same replay as verification, before any cleanup has been written. */
-export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup):Map<string,ResolvedCommand|null>{
+export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null>{
  const proposed=new Map<string,ResolvedCommand|null>();
- const gaps=inspect(operations,{steps:[]},raw,[],runner,undefined,undefined,proposed);
+ const gaps=inspect(operations,{steps:[]},raw,[],runner,undefined,undefined,proposed,cellOutputType);
  for(const gap of gaps)proposed.set(gap.pointer,null);
  return proposed;
 }
 
-function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null>):AuthorityGap[]{
+function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null>,cellOutputType?:'ipv4'|'ipv6'):AuthorityGap[]{
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
  const note=(pointer:string,message:string,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,verdict,...(obligation?{obligation}:{})});
  if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法核对作者命令义务','inconc');return gaps;}
  const native=definitions(raw),grammar=compileGrammar(native);
- const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register):identityOf(commandIdentity(grammar,line));
+ const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register,cellOutputType):identityOf(commandIdentity(grammar,line));
  const parsed=operations.map(operation=>({...operation,identity:parseOperation(operation.line,operation.input_register)}));
  if(parsed.some(operation=>!operation.identity)){
   for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,null);

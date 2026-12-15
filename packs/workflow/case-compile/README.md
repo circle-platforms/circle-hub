@@ -69,6 +69,12 @@
 - `functions/manifest.ts` 暂留 `test-bed` 清单精简副本，待包间共享模块后合并；`functions/quote.ts`（配 `quote-width.ts` Unicode 17.0.0 表）在沙箱执行 `quote@1` 并用 `hub/rules/quote-vectors.json` 对拍；`tables/runtime-contract-format.json` 与运行器同步。
 - `pack.json` 由 `node packs/workflow/case-compile/pack-files.ts --write` 维护（`--check` 校验、`--stage` 暂存）；测试只用合成数据，沙箱无系统网络隔离时跳过、跳过不算通过：`node --test "packs/workflow/case-compile/**/*.test.ts"`、`npx tsc --noEmit -p .`。
 
+## 受管对象和执行分卷
+
+3.34.0 在读取计划块后按运行环境、设备、身份与判据引用的资源分卷。`runtime-profile@1` 可以用 `managed_seats` 为一个已有设备登记另一个 Excel 对象。`object` 指向该对象，`seat` 与 `ordinal` 指向原座位及其序号。绑定关系、调用身份和通道必须与合约登记相符。对象共享物理设备，每次执行仍分别核对实际身份。
+
+类型化合约可用 `runtime.cell_output_type` 限定取格结果为 `ipv4` 或 `ipv6`。只有明确声明了地址族，才可用它区分命令树中的地址参数，并去掉取值两侧的空格和制表符。配置读回时，`EXPECT_FROM` 可以用同一对象上选出并写入配置的变量作 `abs_found` 检查。原始期望仍须在后续请求上绑定独立的结构化判据。
+
 ## 目标构建与安装回执
 
 3.33.2 支持先预订、后接入读设备通道的情况。原预订没有版本基线时，仅在 Hub 为每台目标设备重新取得带原件和时间的读数、安装作业与全部目标判定也已核对时，才确认当前构建。是否发生了变化仍然未知。没有回读时不能把空列表解释为版本没有变化。

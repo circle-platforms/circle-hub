@@ -187,6 +187,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
             const unescape = (v: string) => v.replaceAll('{{','{').replaceAll('}}','}');
             proof.selection = {
               source_row: source.row, selector_row: selector.row, template: actual.args[0],
+              ...(recipe.contract.cellOutputType ? {address_family:recipe.contract.cellOutputType} : {}),
               separator: unescape(block.table.separator), columns: block.table.columns, column: block.column,
               header: block.table.header, key_value: block.table.format === 'key_value',
               ...(block.select.where ? { where: block.select.where.map((w: {column: number;value: string}) =>

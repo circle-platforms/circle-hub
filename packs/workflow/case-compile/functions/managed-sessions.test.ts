@@ -11,6 +11,32 @@ import { planSubject } from './subject.ts';
 import check, { readWorkbook } from './workbook.ts';
 
 import { required, session, other, documents, fixture } from '../testing/managed.ts';
+import { signTypedRuntime } from '../testing/typed-fixtures.ts';
+
+test('one physical seat may serve a second explicitly bound managed object without increasing capacity', () => {
+  const { contractDoc, profileDoc } = documents();
+  const link = { object: 'area-reader', seat: session.object, ordinal: 0 };
+  const routing = { ...session, object: link.object };
+  const extended = structuredClone(contractDoc);
+  extended.objects.push({ ...extended.objects[0]!, name: link.object });
+  extended.entries.push({ ...extended.entries.find(e => e.f === session.method)!, e: link.object });
+  const signed = signTypedRuntime({ ...extended, certification: { ...extended.certification,
+    managed_seats: [link], execution_contexts: [routing] } });
+  const entry = { ...profileDoc.allowed.find(pair => pair.method === session.method)!, object: link.object };
+  const profile = { ...profileDoc, device_count: 1, managed_seats: [link], allowed: [...profileDoc.allowed, entry],
+    execution_contexts: [...profileDoc.execution_contexts, routing] };
+  const parse = (patch: Record<string, unknown> = {}) => parseProfile({ ...profile, ...patch }, contractOf(signed), bedsOf());
+  const ok = parse();
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.equal(ok.profile.device_count, 1);
+  assert.deepEqual(ok.profile.seats.find(s => s.object === link.object), { object: link.object, device: 'dut0', ordinal: 0 });
+  for (const managed_seats of [[], [link, link], [{ ...link, ordinal: 1 }], [{ ...link, seat: link.object }]]) {
+    assert.equal(parse({ managed_seats }).ok, false);
+  }
+  assert.equal(parse({ execution_contexts: profileDoc.execution_contexts }).ok, false);
+  assert.equal(parse({ execution_contexts: [...profileDoc.execution_contexts, { ...routing, segment: null }] }).ok, false);
+  assert.equal(parse({ seats: [...profileDoc.seats, { ...profileDoc.seats[0], object: link.object }] }).ok, false);
+});
 
 test('the seat exposes only registered contexts from its enabled method and declared enum', () => {
   const { contractDoc, profileDoc } = documents();

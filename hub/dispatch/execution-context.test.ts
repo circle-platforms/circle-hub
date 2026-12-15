@@ -23,6 +23,18 @@ test('a frozen scoped operation must name distinct ordered rows of verified item
     {[item]:[{...expected,row:0}]},{[item]:[{...expected,selection:undefined}]},{[item]:[{...expected,unknown:1}]}]) assert.equal(parse(bad),null);
 });
 
+test('only address-typed selections allow horizontal padding and the family must match',()=>{
+  const address='192.0.2.8', raw='row2:  '+address+'\t\r\n';
+  const send={...reported, input:{...input,source_sha256:digest(raw),selected_sha256:digest(address),consumed_sha256:digest(address)},
+    executed_sha256:digest('read '+address)};
+  const proof={...receipt,rows:[send]};
+  for (const address_family of [undefined,'ipv4','ipv6'] as const) {
+    const rule={...expected,selection:{...selection,...(address_family ? {address_family} : {})}};
+    assert.equal(matchesExecutionReceipt([rule],proof,request,sha,item,{2:raw}),address_family==='ipv4');
+    assert.equal(matchesExecutionReceipt([rule],proof,request,sha,item,{2:raw.trimEnd()}),false);
+  }
+});
+
 test('a different send or a self-consistent but wrong selection cannot satisfy the original row',()=>{
   const check=(r:unknown,raw=source)=>matchesExecutionReceipt([expected],r,request,sha,item,{2:raw});
   assert.equal(check(receipt),true);

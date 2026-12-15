@@ -94,7 +94,7 @@ export interface ContextProof extends ExecutionContext {
   channel?: string; timeout?: number;
   runtime?: {initialization_sha256?: string; minimum: string; interface_sha256: string; runners: Record<string,string>};
   observations?: Omit<import('./runner-version.ts').ObservationRule,'minimum'>[];
-  selection?: { source_row: number; selector_row: number; template: string; separator: string; columns: number; column: number;
+  selection?: { source_row: number; selector_row: number; template: string; separator: string; columns: number; column: number; address_family?: 'ipv4'|'ipv6';
     header: boolean; key_value: boolean; row?: number; where?: {column: number; value: string}[] };
 }
 

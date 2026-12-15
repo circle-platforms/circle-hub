@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { VerdictSchema } from '../generated/vocabulary.ts';
 import { Sha256 } from './common.ts';
+import { CatalogParamType } from './tables.ts';
 
 // Public identifiers only. An executor owns the identity-to-credential mapping.
 const name = z.string().min(1).max(256).refine(s => s.trim() === s && !/\p{Cc}/u.test(s));
@@ -15,6 +16,7 @@ const interval = z.strictObject({
 const selection = z.strictObject({
   source_row: rowNumber, selector_row: rowNumber, template: z.string().min(1),
   separator: z.string(), columns: rowNumber, column: rowNumber, header: z.boolean(), key_value: z.boolean(),
+  address_family: CatalogParamType.extract(['ipv4', 'ipv6']).optional(),
   row: rowNumber.optional(), where: z.array(z.strictObject({ column: rowNumber, value: z.string() })).nonempty().optional(),
 });
 export const ExecutionRequirement = ExecutionIdentity.extend({

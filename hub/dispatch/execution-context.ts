@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import { ExecutionProgress, ExecutionReceipt, ExecutionRequirement, type ExecutionRuntime } from '../../contracts/src/execution-context.ts';
 import { at } from './definition.ts';
 
@@ -56,6 +57,11 @@ function selectedValue(s: Selection, raw: string): string | undefined {
     if (s.where ? s.where.some(c => values[c.column - 1] !== c.value) : s.row !== index) continue;
     if (selected !== undefined) return;
     selected = values[s.column - 1];
+  }
+  if (s.address_family && selected !== undefined) {
+    // Only an address-typed selector permits horizontal padding around the selected value.
+    selected = selected.replace(/^[ \t]+|[ \t]+$/g, '');
+    if (selected.includes('%') || isIP(selected) !== (s.address_family === 'ipv4' ? 4 : 6)) return undefined;
   }
   return selected;
 }

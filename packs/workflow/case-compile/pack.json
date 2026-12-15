@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.33.2",
+  "version": "3.34.0",
   "kind": "workflow",
   "dependencies": [
     {
@@ -234,8 +234,8 @@
     },
     {
       "path": "functions/cell-commands.ts",
-      "sha256": "585dbe78c98a247ff99058c07c39a9d8b266f5e374354649c7a00ae355e57c1e",
-      "size": 4620
+      "sha256": "62822ef40f91530cb612002e67164ab41c5efaab33ebaa3a6da7be29ab630750",
+      "size": 4759
     },
     {
       "path": "functions/cell-method.ts",
@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/cell-runtime.ts",
-      "sha256": "6547de91bf6656381b162bbb872487bbe84861853025692fd30606d666e84740",
-      "size": 10183
+      "sha256": "b445425d607c5e0f36af09c63ba4854d954de786d20d756154015c3ac8031bb9",
+      "size": 10518
     },
     {
       "path": "functions/cell-selection.ts",
@@ -294,8 +294,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "a2dcf3d1659a0fbf994b6ed28de4f2e16e3dc87465a92dad1f1041f36c896370",
-      "size": 32127
+      "sha256": "00ed54b3c933991322e06b8ac0e04865186516b8b4e74d61b04ad8500d4e7c2d",
+      "size": 32272
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -374,8 +374,8 @@
     },
     {
       "path": "functions/flat-expected.ts",
-      "sha256": "f5b26e535e3c14241ab50eae8fe95eec156fc0b70bb385fdd7639ebdf6314f2a",
-      "size": 1042
+      "sha256": "d0a849c7c87b9903102f3ff66e361f76d340d22a8668253bdda2ffe25e8f897b",
+      "size": 1066
     },
     {
       "path": "functions/generate-workbook.ts",
@@ -384,8 +384,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "9fca11fde23bfc0479a8b65c3e5cfdcb318fcf9cf3069fc6ae488a4a4356ea40",
-      "size": 18367
+      "sha256": "4810e05581a9e7b5676503b5cdc79addb46d7fd8b4b7c61e31233d3ebeb05776",
+      "size": 18658
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -574,8 +574,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "ea77f21825018fdb22f25e043f7f70bba270dd9d10334344c84948d401c81385",
-      "size": 10923
+      "sha256": "ea41e18b35b4984111d258bc757b24f72298bf6c972aa313bbdd015e86ae6368",
+      "size": 10955
     },
     {
       "path": "functions/manifest.ts",
@@ -599,13 +599,13 @@
     },
     {
       "path": "functions/plan-commands.ts",
-      "sha256": "f49f0a70d68729ff12eb2e829525af636f2490374421a2d78bb8de4c4d7c8b5a",
-      "size": 14612
+      "sha256": "a8e426c8a29994ea2349963e2a612f90c266d978064d986c450fc0a902f329e8",
+      "size": 14636
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "a47c2482d119748655077e04c483569101ed9168af0dc804ee036487fddca15a",
-      "size": 19582
+      "sha256": "d3b21e5441a699a22daac2036c59b99330b85e7f4df1eb79bd91bf47eb678469",
+      "size": 19607
     },
     {
       "path": "functions/plan-state.ts",
@@ -619,8 +619,8 @@
     },
     {
       "path": "functions/profile.ts",
-      "sha256": "bf0beab586a6164dde34b10e0c59107a0fdd5fa142c35184e3ed95bada5bf7de",
-      "size": 23283
+      "sha256": "58378726d16eb5b3699a0732aaa90bf3f0373040ae68b3cf50d6828634d281b2",
+      "size": 25724
     },
     {
       "path": "functions/project.ts",
@@ -699,13 +699,13 @@
     },
     {
       "path": "functions/runner-version.ts",
-      "sha256": "bede246d6de1d48c93e2d25edc45e7d8dcfdde4c94e95ccfb613788339ce3dd1",
-      "size": 10349
+      "sha256": "a68e9feeab7bad0467c1b422e3f812569540efa1461839834b3ab700d3ef807d",
+      "size": 11273
     },
     {
       "path": "functions/runtime-contract.ts",
-      "sha256": "1aebb602f10a7019c154983848679585eb99fd5660723c31bb279c0b50019ee7",
-      "size": 31957
+      "sha256": "b191082e54d476737fc295d59a56a9ac2684528b6a09884eef033e337bbad180",
+      "size": 32400
     },
     {
       "path": "functions/schema-outline.ts",
@@ -774,8 +774,8 @@
     },
     {
       "path": "functions/typed-authority.ts",
-      "sha256": "4a3873dd00400b48e118447ec55a5f12883d4178b80442a12880c44d87bcdfa2",
-      "size": 18754
+      "sha256": "e1e2fa8040efe56b1215197a72c5a1d8e6d4d0b39064f10763c93ae28fa298e5",
+      "size": 18788
     },
     {
       "path": "functions/typed-contract.ts",
@@ -784,8 +784,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "ff8d705a1f36ced1d14bcd2a8fc6eaec29c7f2cba2ef6a34edd2a7d20dfc1e88",
-      "size": 35662
+      "sha256": "47ba2a81ce683eb71fa3e8a3dccb2adbe5b20fa22b5d969d8351d93539f41624",
+      "size": 35768
     },
     {
       "path": "policies/dispatch.json",
@@ -884,7 +884,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "8ba7417be7bbe33018376d30d44f0bf6e82d6b57ef6edfce13ffaa649c602be2",
+      "sha256": "f55560a1ed2c2ebc743ba77bfe86a14b9afd35f49f4caf5d911a7296441e19c1",
       "size": 196519
     },
     {
@@ -929,7 +929,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "f9fe040341b1d12890bfb537c1cfa0bb21808e08317476313ce6f5d3d6911955",
+      "sha256": "3623b51fb40d21e27298d221c1380faad8cb7a32a047fc854017eb9b55e9d7cf",
       "size": 196523
     },
     {
@@ -1019,7 +1019,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "5c571b6c08c3336c5c972e0402580e96460ca5e89cdb7f5cef7ba3ce21f741d2",
+      "sha256": "489a6f3134b327e730fe83fe4b57daf9728176f644ca7c6d1c02505145c19975",
       "size": 196472
     },
     {
@@ -1064,7 +1064,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "fc99353f296bed42ba31a95ff57e2d5533ff421a6413ef174aea33ef957aeec9",
+      "sha256": "aff5170de6d0e31c969b70c373687ed36ba1e9a4bb53dadfd339ceb7b21f0027",
       "size": 196476
     },
     {
@@ -1169,7 +1169,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "219a9f0d676fc2cc0626d4d979b0f79b7e9a6bb05e693994d9250052c4c34028",
+      "sha256": "1938a9f10677ce41b3e6cd2ad683813992515e45616ec2a0fc71e6a6bd814204",
       "size": 553
     },
     {

@@ -17,6 +17,7 @@ import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { accessRefusal, valueDomainMessages, type CommandCatalog } from './plan-commands.ts';
 import { allowedCall } from './profile.ts';
 import { runtimeMethod, scopeAllows } from './runtime-contract.ts';
+import { addressValue } from './manifest.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { identityKey, identityOf, valueProblem } from './typed-contract.ts';
 import { readWorkbook, type ReadExecution } from './workbook.ts';
@@ -62,7 +63,7 @@ function commandGuard(recipe: GenerationInput, row: ReadExecution, template: str
   const { contract, profile } = recipe, catalog = recipe.fields.command_catalog as CommandCatalog;
   const policy = readCommandPolicy(catalog?.policy);
   const definitions = commandDefinitions(catalog);
-  const expected = commandTemplate(definitions, template, register);
+  const expected = commandTemplate(definitions, template, register, contract.cellOutputType);
   if (!policy || !expected || credentialIn(policy, expected)) return null;
   const grammar = compileGrammar(definitions), claims = readValueDomainClaims(catalog.value_domains);
   const authority = runtimeMethod(contract, row.object, row.method)?.authority;
@@ -140,7 +141,10 @@ function prepare(options: CellRuntimeOptions): CellRuntime | null {
       if (typeof raw !== 'string' || !raw.isWellFormed() || typeof selected !== 'string' || selected.length < policy.minimum ||
           selected.length > policy.maximum || ![...selected].every(char => policy.characters.includes(char)) ||
           !hasBalancedCommandText(selected) || hasShellDynamicSyntax(selected) || /["'\\]/u.test(selected)) return null;
-      const consumed = selectedCell(raw, block as CellSelection);
+      const sourceValue = selectedCell(raw, block as CellSelection);
+      if (sourceValue === null) return null;
+      const consumed = contract.cellOutputType ? sourceValue.replace(/^[ \t]+|[ \t]+$/g, '') : sourceValue;
+      if (contract.cellOutputType && addressValue(contract.cellOutputType, consumed) === null) return null;
       if (consumed !== selected) return null;
       const rendered = fill(template, consumed);
       if (!hasSingleLineValue(rendered) || valueProblem(target.type, rendered) || !permits(consumed, rendered)) return null;
