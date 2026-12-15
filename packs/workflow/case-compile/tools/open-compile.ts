@@ -881,7 +881,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     // The Hub is still reading: the first line is the one the flow reads and the payload is the last, as for a decision. Nothing was written to --out, so the same command can be run again.
     if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
     const words = error instanceof NotReady ? error.message : `开运行工具出错：${error instanceof Error ? error.message : String(error)}`;
-    process.stdout.write(`${error instanceof CallFailure ? formatCallError(error) : '无法编译：' + words}\n`);
+    process.stdout.write(`${error instanceof BookingRefusal ? formatCallError(error) : '无法编译：' + words}\n`);
     return error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
   }
 }
