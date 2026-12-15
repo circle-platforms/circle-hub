@@ -70,7 +70,7 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
     if (!step.cleanup) execution = true;
     const managed = call.parameters.context === 'execution_context';
-    if (!required && !managed) continue;
+    if (!required && !managed && !profile.execution_contexts?.length) continue;
     if (!required) return missing('受管会话缺原始用例的执行上下文声明或已核对的重组依据');
     const context = managed ? step.keywords.context : undefined;
     const session = managed && managedSession(profile, step.object, step.method, context);

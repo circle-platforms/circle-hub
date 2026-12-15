@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 Local candidates `case-compile` 3.30.35, `recompose` 1.4.2, `recompose-authority` and `recompose-adjudication` 1.1.28. The writing brief lists methods matching the original scope. A managed environment requires an identity before a command can run. An unsupported feature retains its original success expectation.
+
 - 2026-12-15 `case-compile` 3.30.34 preserves each verified workbook in a multi-volume delivery. `pass_volume.workbooks` lists each file, job and digest. Single-workbook fields remain unchanged. `progress` counts compiled cases, cases with device evidence, runner passes, verified passes and delivered cases separately by original ID.
 - 2026-12-15 `command-tools` 1.1.8 and `case-compile` 3.30.33 preserve managed identities and dynamic input sources through generation, independent row checks and cleanup. `recompose` 1.4.1 updates its embedded command tools. A runtime profile may select only enabled executor methods with a declared context argument.
 - 2026-12-15 `recompose` 1.4.0 preserves the source path and checks inherited scope and quoted identity claims. `case-compile` 3.30.32, `recompose-authority` and `recompose-adjudication` 1.1.27 recognize the new recomposition version.

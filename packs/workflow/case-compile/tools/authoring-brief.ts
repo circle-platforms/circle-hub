@@ -19,6 +19,7 @@ import { PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
 import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
 import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
+import type { ManagedSession } from '../functions/managed-sessions.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
@@ -110,9 +111,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const runnerCleanup = (await loadOptionalBoundSources(directory, bed)).runnerCleanup;
+  const { runnerCleanup, sessions } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup);
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions);
     if (!brief) { report.without_record++; continue; }
     await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
@@ -228,6 +229,7 @@ async function loadOptionalBoundSources(
   triggerTypes: string[];
   failureMarkers: string[];
   runnerCleanup: RunnerCleanup | null;
+  sessions?: readonly ManagedSession[];
 }> {
   let rawSources: unknown;
   try {
@@ -274,6 +276,7 @@ async function loadOptionalBoundSources(
     triggerTypes: [...triggerSet].sort(),
     failureMarkers,
     runnerCleanup: contract?.cleanup ?? null,
+    sessions: profile?.execution_contexts,
   };
 }
 

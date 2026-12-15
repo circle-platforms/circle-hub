@@ -125,3 +125,8 @@ test('both parts of one original action are required and must be bound to separa
   assert.deepEqual(executionVolumes([recipe, second]).map(book => book.length), [1, 1]);
   assert.throws(() => generateWorkbookSet([recipe, second]));
 });
+
+test('an environment with managed identities cannot take an uncited global fallback', () => {
+  const { recipe } = fixture();
+  assert.deepEqual(executionContextGaps(recipe.profile, goodData().steps, undefined).map(gap => gap.verdict), ['inconc']);
+});
