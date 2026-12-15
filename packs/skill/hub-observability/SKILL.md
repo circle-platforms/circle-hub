@@ -1,14 +1,14 @@
 ---
 name: hub-observability
-description: 使用者问某个 Hub 会话调用了什么、哪次失败、慢在哪或用了多少资源时使用：经已登录的 Hub 连接查会话调用、工具使用、失败、耗时和资源用量。
+description: When someone asks what a Hub session called, which call failed, where it was slow or how much it used. Through a signed-in Hub connection, read the session's calls, tool use, failures, time and resource use.
 ---
 
-# Hub 调用观测
+# Hub call observation
 
-用当前已登录的 Hub MCP 连接查询。普通成员可查自己的调用，管理员可查团队调用并按用户编号筛选。缺少连接时，提示用户在客户端连接 Hub 并登录。
+Query through the Hub MCP connection that is already signed in. A member can query that member's own calls. An administrator can query the team's calls and filter by user id. When there is no connection, tell the user to connect the client to the Hub and sign in.
 
-- 查最近调用：`get_nodes {"observability":{"calls":{}}}`。可在 `calls` 中加 `tool`、`user`、`run`、`trace` 或 UTC 时间 `from`、`to`（含起点，排除终点）。翻页时保留筛选项，将返回的 `next` 原样传给 `calls.cursor`。
-- 查会话：`get_nodes {"observability":{"calls":{"session":"<调用中记录的会话 ID>"}}}`。会话 ID 由客户端声明，复用时可能对应多次调用。客户端没报会话 ID 时该字段为空，此时按时间、工具或运行筛选，并说明会话归属未知。
-- 看步骤和用量：`get_nodes {"observability":{"trace":"<调用的 trace_id>"}}`。用 `span_id` 对应具体调用。客户端声明的名称、版本和平台为空时写未知。同一追踪可以有多个调用根。父步骤的用量已包含子步骤；统计单次调用的总量只取对应根步骤。报告具体的用量字段及单位，例如 `db.queries` 是查询数，`sandbox.ms` 是沙箱耗时。
+- Recent calls: `get_nodes {"observability":{"calls":{}}}`. `calls` may add `tool`, `user`, `run`, `trace`, or UTC `from` and `to` (the start is included, the end is excluded). When turning the page, keep the filters and pass the returned `next` unchanged as `calls.cursor`.
+- A session: `get_nodes {"observability":{"calls":{"session":"<the session id recorded on the call>"}}}`. The session id is declared by the client. Reused, it may cover more than one call. When the client did not report a session id the field is empty. Filter by time, tool or run, and say that which session it belongs to is unknown.
+- Steps and usage: `get_nodes {"observability":{"trace":"<the call's trace_id>"}}`. Match the call with `span_id`. When the name, version or platform the client declared is empty, write unknown. One trace can have more than one call root. A parent step's usage already includes its child steps. The total of one call is taken only from that call's root step. Report the usage field and its unit. For example `db.queries` is a query count and `sandbox.ms` is sandbox time.
 
-调用日志和追踪是诊断数据。分别说明调用状态、提交回执和业务验证结果。追踪可能尚未写入、超过 14 天保留期、超出返回上限或对当前账号不可见。报告缺少的明细或截断，保留已能核对的调用。客户端的本地工具、对话和模型 token 用量超出 Hub 的观测范围。
+The call log and the trace are diagnostic data. State the call's status, the submission receipt and the business verification result separately. A trace may not have been written yet, may be past the 14-day retention, may be past the return limit, or may not be visible to the current account. Report the missing detail or the truncation, and keep the calls that can be checked. A client's local tools, the conversation, and the model's token usage are outside what the Hub observes.

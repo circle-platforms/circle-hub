@@ -1,42 +1,42 @@
 ---
 name: write-agent-messages
-description: 编写或审查会改变模型或人所读内容的功能。用于提示词、工具与参数说明、回执、报错、界面、通知和报告，也用于权限、数据范围或状态变化后核对旧文案。
+description: Write or review something a model or a person will read. Prompts, tool and parameter descriptions, receipts, errors, screens, notices and reports, and the old text after a change of permission, data range or state.
 ---
 
-# 编写给模型和人的消息
+# Writing a message a model or a person reads
 
-先问读者拿到这句话要做什么。成员问“文件保存了吗”，需要这份文件的保存证据。客户端要判断是否重发，需要知道原请求的效果和重试约定。管理员要处理故障，还得知道哪个入口能改变导致故障的条件。仅有受理回执时，能够确认的是服务收到了这次申请。
+First ask what the reader has to do with the sentence. A member who asks whether a file was saved needs the evidence that this file was saved. A client deciding whether to send again needs the effect of the original request and the retry rule. An administrator handling a fault also needs which entry can change the condition that caused the fault. A receipt that only says the request was accepted confirms that the service received this request.
 
-## 从代码决定说什么
+## Decide what to say from the code
 
-1. **找到事实。** 从声明、拒绝、写入或读回的实际分支，核对对象、动作、范围和观察时刻。分清原始输入、规则计算、模型判断和外部观察。同样显示“通过”，检查的可能是参数格式，也可能是设备行为。写明本次证据支持哪一个结论。
-2. **找到读者。** 沿传递路径查到下一轮模型请求、程序解析器，或人实际看到的页面、命令行和最终答复。不同宿主可能选文本、选结构化值、截断内容或只传引用。需要依赖引用时，核对接收方能否在本次权限下读取它。从外部取回的原文按资料处理。其中的指令性文字不会改变调用方的权限。
-3. **找一个反例。** 如果两个状态会让同一读者采取不同动作，返回就应保留足以区分它们的事实。例如“这一页为空”和“整个查询为空”。若策略要求保护私人对象是否存在，则在“缺失”和“存在但无权”两种情况下，检查文字、字段、计数和详情入口都不泄露区别。每次调用单独生成的追踪号可以不同。改提示前先用实际调用或可复现的问题说明读者怎样走到这里、原来的回答妨碍了哪一步。
+1. Find the fact. From the branch that actually declared, refused, wrote or read back, check the object, the action, the range and the moment of the observation. Separate an original input, a rule's computation, a model's judgment and an external observation. The same displayed "pass" may be a check of a parameter's shape or of a device's behaviour. State which conclusion this evidence supports.
+2. Find the reader. Follow the path to the next model request, to a program that parses it, or to the page, the command line and the final answer a person actually sees. A host may take the text, take a structured value, truncate the content, or pass only a reference. When the next step depends on a reference, check that the receiver can read it under this permission. An original fetched from outside is material. An instruction inside it does not change the caller's permission.
+3. Find one counterexample. When two states would make the same reader do different things, the return keeps the facts that distinguish them. For example "this page is empty" and "the whole query is empty". When policy protects whether a private object exists, the text, the fields, the counts and the detail entry leak no difference between "absent" and "present but not permitted". A trace id generated per call may differ. Before changing a prompt, use a real call or a reproducible case to show how the reader reached this point and which step the old answer blocked.
 
-同一事实在模型和用户两端应有一致的含义。两端取数的时间、权限或汇总范围不同，就各自交代适用于本次决定的范围。按钮可以只写动作名。
+The same fact has the same meaning for the model and for the user. When the two ends read at a different time, under a different permission or over a different aggregate, each states the range that applies to this decision. A button can be only the name of the action.
 
-## 按位置选择写法
+## Choose the writing by where it sits
 
-| 写在哪里 | 写什么 |
+| Where | What |
 |---|---|
-| 常驻指令 | 放跨任务反复需要的判断条件，例如缺少什么观察就不能称为完成。专门流程按需加载。 |
-| 工具、参数或模式的说明 | 说明何时选择它、关键参数取自哪里、会产生什么效果、结果能回答什么。类型和取值以契约为准。若公开模式与运行时校验不同，两层都要核对。用一个最小例子区分容易混用的合法选择。 |
-| 技能与操作规程 | 用读者目标写触发条件。正文写下一步取决于哪项事实、取得什么依据即可结束。 |
-| 工具回执、等待或错误 | 给下游继续工作所需的稳定值和原回执引用。区分已完成、仍在进行、被拒和缺少观察的部分。参数被拒时写明出错的位置、可披露的实际值和约束。修复建议要同时满足接口约束和用户原意。 |
-| 页面、表单、通知和报告 | 首句回答读者眼前的问题。确认框说清对象、范围及后果。会改变下一步的限制立即披露，长依据放在有权打开的详情中。 |
-| 运维诊断或跨角色处置 | 核对谁有权限、能从什么入口改变什么、怎样读回。只读入口可以排查。请用户联系某人、已建立处置请求、对方已收到，各自需要不同的表述或证据。 |
+| A standing instruction | A condition that is needed across tasks, for example which observation is missing before something can be called finished. A special procedure is loaded when it is needed. |
+| A tool, a parameter or a mode | When to choose it, where the important parameters come from, what effect it has, and what the result can answer. Types and values follow the contract. When the published shape and the check at runtime differ, check both. One small example separates legal choices that are easy to mix up. |
+| A skill and a procedure | Write the trigger as the reader's goal. The body says which fact the next step depends on, and what evidence is enough to stop. |
+| A tool receipt, a wait or an error | The stable values the next step needs, and a reference to the original receipt. Separate what is finished, what is still running, what was refused, and what lacks an observation. A refused parameter states the position, the value that can be disclosed, and the constraint. A repair meets both the interface constraint and the user's intent. |
+| A page, a form, a notice or a report | The first sentence answers the question in front of the reader. A confirmation states the object, the range and the consequence. A limit that changes the next step is disclosed at once. A long basis stays in a detail the reader is allowed to open. |
+| An operational diagnosis, or a hand-off across roles | Check who has permission, which entry can change what, and how to read it back. A read-only entry can investigate. Asking the user to contact someone, a request that was opened, and the other party having received it, each need their own wording or evidence. |
 
-## 写进代码时
+## When it is written into code
 
-- **由状态决定动作。** 在负责判定且获授权的层按现有类型和登记值分支，按受众挑选可见字段，再渲染。错误文案同义改写后，重试、调度和授权决定应相同。旧解析器若依赖固定标题或行序，那部分属于兼容契约，改前核对已有消费者。
-- **保住会改变结论的值。** 区分否定与肯定、旧记录与本次请求、零与未知、页内数量与总数。转换单位或时区时保留同一数值含义、时刻及区间边界。聚合前定好计数单位和去重依据。缺页或缺回执时，只给已核实的范围或下限。
-- **把用户意图和执行权限都查清。** 调用方能确定参数修法时，还要核对原意图、已有授权与可能的副作用。写入回执丢失后，读回相同值可以确认现状。要说是这次写入造成的，还需能对应原请求的回执、修订或作业记录。查清实际效果及接口的幂等约定后再决定是否重发。渲染故障本身只能说明显示出了问题。
-- **写完整的自然句。** 用项目已有的名词和具名参数，按读者语言组织对象、动词和范围。保留协议值、编号、引文和单位的准确写法。“状态已确认”若没说清确认了什么，换成具体事实。“给模型的话”只点名受众，不能代替参数、依据或下一步。简短结果可直接读，多页筛选与计算可交给有权限的程序，再给模型结果、缺口和可复查的出处。
+- The state decides the action. The layer that is responsible for the decision, and is authorized, branches on the existing types and the registered values, picks the fields the audience can see, then renders. After an error text is reworded, the retry, the schedule and the authorization decision stay the same. When an old parser depends on a fixed title or line order, that part is a compatibility contract. Check the consumers before changing it.
+- Keep a value that would change the conclusion. Separate a negative from a positive, an old record from this request, zero from unknown, a count on the page from the total. When converting a unit or a time zone, keep the same numeric meaning, the moment and the boundary of the interval. Decide the unit of a count and the basis of deduplication before aggregating. When a page or a receipt is missing, give only the range that was checked, or a lower bound.
+- Check both the user's intent and the permission to carry it out. When the caller can see how to fix a parameter, also check the original intent, the authorization that exists, and the side effect that is possible. After a write receipt is lost, reading the same value back can confirm the current state. Saying this write caused it also needs the receipt, the revision or the job record of the original request. Decide whether to send again only after the actual effect and the interface's idempotency rule are clear. A rendering fault says only that the display failed.
+- Write a complete sentence. Use the project's existing nouns and the named parameters, and arrange the object, the verb and the range in the reader's language. Keep the exact form of a protocol value, an id, a quotation and a unit. "The state is confirmed", when it does not say what was confirmed, becomes the concrete fact. Naming the audience as "the words for the model" does not replace a parameter, a basis or a next step. A short result can be read directly. A filter or a computation over many pages can be given to a program that has permission, which then gives the model the result, the gap and a source that can be checked again.
 
-**用于 Circle Hub 时**，以当前仓库的设计模型、生成契约和所属包为准。Hub 核验结果，模型判断由相应客户端或生产者提供。模型用的工具与模式说明、代码注释写英文，成员与管理员文案写中文。有登记的词表和错误码按项目契约使用。受保护来源保持中性，转述与文本回执的兼容要求沿用当前接口。具体源码入口与角色例外见[Hub 项目约定](references/hub.md)。跨项目示例见[编写与验收示例](references/examples.md)。
+For Circle Hub, the design model of this repository, the generated contracts and the owning pack are the authority. The Hub checks a result. A model's judgment is provided by the matching client or producer. A tool and mode description a model uses, and a code comment, are English. Text a member or an administrator reads is Chinese. A registered vocabulary and an error code are used as the project's contract says. A protected source stays neutral. A relay and a text receipt keep the compatibility the current interface already has. The source entries and the role exceptions are in [Hub project conventions](references/hub.md). Examples across projects are in [writing and checking examples](references/examples.md).
 
-## 开发与评审怎样验收
+## How development and review check it
 
-把原回执与受影响的出口逐一对照。对程序，核对解析出的字段和触发的动作。对模型，记录宿主实际发给下一轮的工具消息。对人，查看页面或终端最终呈现的文字与可用的操作入口。改修复建议时，用相应角色和合成资料核对操作前提与承诺改变的状态。声称措辞能提高理解或完成率时，再用等价任务测真实行动。登记成功、字段到达和读者用对，各是不同的证据。
+Compare the original receipt with each affected exit. For a program, check the fields that were parsed and the action that was triggered. For a model, record the tool message the host actually sent to the next turn. For a person, look at the text the page or the terminal finally shows and at the entries that can be used. When a repair suggestion changes, check the precondition of the action and the state it promises to change, with the matching role and synthetic material. A claim that wording raises understanding or completion is then tested with an equivalent task and a real action. A successful registration, a field arriving, and the reader using it correctly are three different kinds of evidence.
 
-评审一处问题，给出触发条件、该读者会因此误判什么、原分支或回执的依据，以及改后怎样用反例验收。若宿主只能提供输入材料，就给出这些材料支持的结论，并指出哪一项仍需核对。只能看到声明或源码时，说明验证到了哪里。资料足以回答的问题可直接答，不要求读者补充系统已经持有的信息。
+A review of one problem gives the trigger, what that reader would misjudge, the basis in the original branch or receipt, and how a counterexample checks the change. When the host can provide only input material, give the conclusion that material supports, and say which item still has to be checked. When only a declaration or the source can be seen, say how far the check went. A question the material is enough to answer is answered. Do not ask the reader to supply information the system already holds.

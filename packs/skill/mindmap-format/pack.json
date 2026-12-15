@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "mindmap-format",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "kind": "skill",
   "title": "脑图格式",
   "description": "按原件结构读取 KityMinder，不承担工作角色判断",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d295a916962c874fd00d6aabb4ccb5db1c184187f5adce708b14d9830f785774",
-      "size": 2255
+      "sha256": "071a39358bdd4ee11a082ef27e1c9022bfab2098e0a2330a112557b749600315",
+      "size": 2562
     },
     {
       "path": "functions/call-error.ts",

@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "aaa23a21b7a3d692034c3586c3cea3dac115909d63dc89205e12b10e3d08e752",
-      "size": 1229
+      "sha256": "25d178e7dc89bc4cc6f99d3a8a5a8211804943d22f721c6fb7f6c08fbb0f0687",
+      "size": 1372
     },
     {
       "path": "agents/failure-attributor.md",

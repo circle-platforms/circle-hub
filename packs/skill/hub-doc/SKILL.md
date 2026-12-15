@@ -1,33 +1,33 @@
 ---
 name: hub-doc
-description: 要回答如何添加 Hub 成员、设置团队与角色、接入并测试业务系统、配置与使用自动化测试平台，或测试环境从头搭建、跳板机条件与差异设备评估时使用。必须先查读本技能随附的参考文件再回答，严禁凭记忆编造。
+description: Answer how to add a Hub member, set a team and a role, connect and test a business system, configure and use the automated test platform, or stand up a test environment, including the jump host and how a different device is judged. Read this skill's reference files before answering. Do not invent from memory.
 ---
 
-# Hub 通用文档技能
+# Hub documentation skill
 
-本技能随 Hub 内置提供，解答「添加 Hub 成员与团队授权」「接入与测试业务系统」「配置与使用自动化测试平台」「测试环境从头搭建与差异评估」以及「自建工作流/技能包与新增业务系统只读适配」通用问题。
+This skill is built into the Hub. It answers general questions about adding a Hub member and authorizing a team, connecting and testing a business system, configuring and using the automated test platform, standing a test environment up from the start and judging a difference, and authoring a workflow or skill pack and a read-only adapter for a new business system.
 
-## 必遵守规则：先查后答、严禁编造
+## Rules that are not optional: read first, and do not invent
 
-1. **必须先读再答**：回答前先调用 `list_task_packs`（`pack_id: "hub-doc"`）确认版本，再调用 `get_nodes`（例如 `{"pack":"hub-doc","file":"references/setup-members-and-platforms.md"}`）逐字读取对应参考文件，不得跳过查读直接凭借训练记忆回答。
-2. **严禁编造细节**：命令名、子命令参数、系统接入角色名、凭据项、声明字段、设备角色限制与配置键名，一律以参考文件实际写明的内容为准；不得猜测未出现在文档里的参数、端口、路径、硬件参数或私有地址。
-3. **如实说明缺口与按需展开**：搭环境与开发指南应按用户追问的粒度逐步展开（问到多细就对照文档讲到多细）；若用户追问的具体步骤、字段、型号参数或功能在已读取的参考文件中**没有记载**，必须直接说明「随身文档未记载该项」，并说明现有文档覆盖到了哪一步，不得补写貌似合理的答案。
-4. **示例地址占位**：文档中的所有网络示例使用文档保留网段（如 `192.0.2.20`、`192.0.2.0/26`、`2001:db8:1::/64`），实际接入与搭环境时须填写用户环境的真实地址，不可将示例地址直接写入配置。
+1. Read before answering. Before an answer, call `list_task_packs` (`pack_id: "hub-doc"`) to confirm the version, then call `get_nodes` (for example `{"pack":"hub-doc","file":"references/setup-members-and-platforms.md"}`) and read the matching reference file verbatim. Do not skip the read and answer from training memory.
+2. Do not invent a detail. A command name, a subcommand parameter, a system-connection role name, a credential item, a declared field, a device-role limit and a configuration key are whatever the reference file actually writes. Do not guess a parameter, a port, a path, a hardware parameter or a private address that is not in the document.
+3. State a gap as it is, and expand only as far as the question. A guide for standing an environment up, and a development guide, expand step by step to the grain the user asked (as fine as the question, and no finer than the document). When the specific step, field, model parameter or function the user asked about is not written in the reference file that was read, say 「随身文档未记载该项」, and say which step the existing document covers. Do not fill in an answer that only sounds reasonable.
+4. Example addresses are placeholders. Every network example in the documents uses a documentation range (such as `192.0.2.20`, `192.0.2.0/26`, `2001:db8:1::/64`). A real connection and a real environment use the user's own addresses. Do not write an example address into a configuration.
 
-## 参考文件导航（按需读取）
+## Which reference to read
 
-| 问题类型 | 要读取的文件（`get_nodes.file`） | 涵盖内容 |
+| Question | File (`get_nodes.file`) | What it covers |
 | --- | --- | --- |
-| 成员、团队与权限；业务系统接入与测试 | `references/setup-members-and-platforms.md` | 初始化管理员；创建成员；登录确认与访问令牌连接；团队创建与成员分配；`admin`/`user` 权限边界；`plm`、`agile-platform`、`openkm`、`manual-store`、`svn`、`build-site`、`wecom-robot`、`version-server`、`automation-platform` 接入步骤、凭据与连接试读；HTTP 403 与 Hub 未分配故障分流 |
-| 自动化测试平台配置与环境使用 | `references/automation-platform-guide.md` | 管理员发布清单/档案与登记执行器；无环境时的三条去路；`test-bed` 搜索、自主选床、登记归属、`acquire`/`release`/`force_release` 规则；`bed-install` 装构建；共用分配、不动他人、禁止直连跑正式用例与设备报障找谁；**Hub 自带的自动化环境管理组件**（`/components/automation-platform/mcp`）在哪里、它的 `bed/*` 工具怎么到会话里（Circle 连上 Hub 后自动带上；其他 MCP 客户端把组件的地址加成一个 MCP 服务器条目）、谁能做什么（包括谁能强制释放） |
-| 测试环境从头搭建与差异设备评估 | `references/env-build-guide.md` | 跳板机前置条件（系统与工具、内网全角色可达、有外网在线与无外网 `scp` 离线分支）；五类角色与接线规则（触发器-监听器与盲地址规避）；IP/子网/网关/保留段规划；少设备、异构型号或少许可时的逐条可编译性评估规程 |
-| 自建工作流包与通用技能包开发、校验与发布 | `references/authoring-packs.md` | Agent Skills 目录与 `SKILL.md <= 500` 行规范；`pack@1`、`skill@1`、`workflow@1`、`requirements@1`、`checks@1`、`slots@1` 严格契约；五类调用错误文案；沙箱纯函数与 `SANDBOX_IMPORT_POLICY` 限制；组合包依赖闭环；单版本不可变与已下线版本隔离；`api.ts sign/check` 与 `circle-hub pack publish --dry-run` 校验上线全流程 |
-| 新增 `system@1` 只读业务系统包与 MCP 资源适配 | `references/authoring-system-adapters.md` | `system@1` 角色拆分、只读路由白名单与参数/体封闭模式；`auth`（`none`/`static_header`/`login_token`）与 `D01 R[9]` 单次登录保护；`reads` 规划/投影与 `B02 R[11]` 响应敏感隔离；标准 MCP `resources/*` 与 HTTP `ETag`/`If-None-Match`/`If-Modified-Since`/304 条件核对；`D05 R[3]` 报错分流；最小 `system@1` 示例与「尝试连接（`06-2`）」试连上线全流程 |
+| Members, teams and permission; connecting and testing a business system | `references/setup-members-and-platforms.md` | The initial administrator; creating a member; sign-in confirmation and an access-token connection; creating a team and assigning members; the `admin` / `user` permission boundary; connecting `plm`, `agile-platform`, `openkm`, `manual-store`, `svn`, `build-site`, `wecom-robot`, `version-server` and `automation-platform`, their credentials and a trial read; splitting an HTTP 403 from a Hub that has not assigned the system |
+| Configuring the automated test platform and using an environment | `references/automation-platform-guide.md` | An administrator publishing the inventory and the profile, and registering an executor; the three ways when there is no environment; `test-bed` search, choosing a bed, registering who it belongs to, and the rules of `acquire` / `release` / `force_release`; `bed-install` installing a build; a shared assignment, not touching someone else's, not running a real case by a direct connection, and who to tell when a device fails; where the Hub's own automation-environment component is (`/components/automation-platform/mcp`), how its `bed/*` tools reach the session (Circle brings the entry when it connects to the Hub; another MCP client adds the component's address as another MCP server entry), and who can do what (including who can force-release) |
+| Standing a test environment up from the start, and judging a device that differs | `references/env-build-guide.md` | What a jump host needs first (system and tools, every role reachable on the internal network, an online path with an external network and an offline `scp` path without one); the five roles and the wiring rules (trigger, listener, and avoiding a blind address); planning IP, subnet, gateway and reserved ranges; the per-item check of whether a case can be compiled when there are few devices, mixed models or few licences |
+| Authoring, checking and publishing a workflow pack and a general skill pack | `references/authoring-packs.md` | The Agent Skills directory and the rule that `SKILL.md` is at most 500 lines; the strict contracts `pack@1`, `skill@1`, `workflow@1`, `requirements@1`, `checks@1` and `slots@1`; the wording of the five call errors; a sandboxed pure function and the `SANDBOX_IMPORT_POLICY` limit; a closed dependency loop of a combined pack; one version is immutable and a retired version stays isolated; the whole path of `api.ts sign` / `check` and `circle-hub pack publish --dry-run` |
+| A new read-only `system@1` business-system pack and an MCP resource adapter | `references/authoring-system-adapters.md` | How `system@1` splits roles, the read-only route allow-list and a closed parameter and body shape; `auth` (`none` / `static_header` / `login_token`) and the single-login protection of `D01 R[9]`; planning and projection of `reads`, and the response isolation of `B02 R[11]`; standard MCP `resources/*` and the HTTP conditional check of `ETag` / `If-None-Match` / `If-Modified-Since` / 304; how `D05 R[3]` splits an error; a minimal `system@1` example and the whole path of a trial connection ("尝试连接（`06-2`）") |
 
-## 核心边界速览
+## The boundary, in short
 
-- **职责分离**：Hub 只做只读读取、规则核对、记录追溯与派发登记，不代调大模型、不修改业务系统数据，也不绕过核对下发设备执行。
-- **团队与公共空间**：Hub 级共享知识空间界面称「公共空间」（内部标识 `team`）；管理员创建的「团队」用于工作流、业务系统与执行器的分配，目前不按单个团队另建独立知识空间。
-- **业务系统只读与单次登录**：接入前 Hub 会当场做一次只读可达性与至多一次登录核对，失败绝不自动重试；普通成员仅能访问获分配给本人团队或全体成员的业务系统，管理员默认可读已启用共享业务系统资源。
-- **自动化测试环境**：预订不限时长、不设排队；`register` 严禁对已有主人环境重试冒领；正式用例执行与裁定严禁终端工具直连设备，须经 Hub 核对后派发。
-- **Hub 自带的自动化环境管理组件**：装好的 Hub 自己带着，管理员不用做任何事；它和 `test-bed` 用同一套设备租约，谁占着以租约为准，Hub 现在读不了也写不了设备。组件的 `bed/*` 工具不在 Hub 自己的 6 个工具里，而在组件自己的 MCP 入口上（`<Hub 地址>/components/automation-platform/mcp`）：Circle 连上 Hub 以后自动带上这个条目，其他 MCP 客户端要把这个地址再加成一个 MCP 服务器条目。环境绑定了管理员登记的验证程序时，预订就是成员自己的一次 `test-bed` 预订运行，分享就是执行器的分配（见 `references/automation-platform-guide.md`）。
+- Separation of work: the Hub only reads, checks rules, traces records and registers a dispatch. It does not call a model for someone, it does not modify a business system's data, and it does not send a device an execution that skipped the check.
+- Team and public space: the Hub-wide shared knowledge space is labeled 「公共空间」 (internal id `team`). A 「团队」 an administrator creates is used to assign a workflow, a business system and an executor. It does not currently have its own knowledge space.
+- A business system is read-only, and login is once: before a connection the Hub does one read-only reachability check on the spot and at most one login check. A failure is never retried automatically. A member can reach only a business system assigned to that member's team or to every member. An administrator can read an enabled shared business-system resource by default.
+- An automated test environment: a booking has no time limit and no queue. `register` must not retry a claim on an environment that already has an owner. A real case is not run, and is not judged, by a terminal connected straight to the device. It is dispatched after the Hub has checked it.
+- The Hub's own automation-environment component: an installed Hub carries it. An administrator does nothing for that. It uses the same device leases as `test-bed`. Who holds a device is the lease. The Hub cannot read the device and cannot write it. The component's `bed/*` tools are not among the Hub's own six tools. They are on the component's own MCP entry (`<Hub address>/components/automation-platform/mcp`). Circle brings that entry after it connects to the Hub. Another MCP client adds that address as another MCP server entry. When the environment is bound to a verification program an administrator registered, a booking is the member's own `test-bed` booking run, and sharing is the executor's assignment (see `references/automation-platform-guide.md`).

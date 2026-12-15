@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "workbook-format",
-  "version": "1.0.25",
+  "version": "1.0.26",
   "kind": "skill",
   "title": "工作簿格式",
   "description": "按原件结构读取 XLSX 工作簿，不承担工作角色判断",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d81cd943df50d3129e3dbb8a1eb51432e74c5d2e147a203019aa228d14cde962",
-      "size": 467
+      "sha256": "0eb40eb51c4cad1dd3becf94b2cb63600181536dfae506a2f90b3835b2cefaf3",
+      "size": 543
     },
     {
       "path": "functions/format.ts",

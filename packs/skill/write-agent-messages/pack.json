@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "write-agent-messages",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "skill",
   "title": "模型与用户消息编写规范",
   "description": "编写或审查模型指令、工具回执和用户消息时使用，核对事实、权限以及读者实际看到的内容。",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "152a29b5728c5fbb5bebbe519a0c385d7671a2dece493b2ac9af6607fd945f23",
-      "size": 6501
+      "sha256": "dd3a799e3ad6555f45f19434a39e26c4e08b191eddb1312699f69af0322f0fdd",
+      "size": 8405
     },
     {
       "path": "references/examples.md",
