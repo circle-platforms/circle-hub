@@ -8,13 +8,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d23e138c17342c14d5d9efa75988e7e406966ec9024585747cd15f2e0c76a035",
-      "size": 792
+      "sha256": "d789cb35614c12a9eb281e8873809f67394c2b7beebe9b7a48aec6073b044681",
+      "size": 863
     },
     {
       "path": "agents/fidelity-auditor.md",
-      "sha256": "54cade6c12e8b4cd75f03652a71e44244fe6c7bfedd373e19debd27c56a15830",
-      "size": 2928
+      "sha256": "49577c4ebdc5c9f581175474e1c216c8f9c6642d7e2c1e2b9242a1ad80c7a112",
+      "size": 2919
     },
     {
       "path": "functions/modules/fidelity-audit/agent.ts",
@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "52ba7add6f7885031a84a3fcc4b4d65341033101c35f4983c958cd3c99dd3c8b",
-      "size": 36895
+      "sha256": "4d7c4583de29dfc5bb8f5d737374972146082a02f468315cd3347928bfb54864",
+      "size": 37394
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
@@ -33,8 +33,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/render.ts",
-      "sha256": "26e83760d2a8fb3e64a43a5be1ab98bb09ca52e924ad7eae41445aced1ccecef",
-      "size": 10662
+      "sha256": "878c46b6aadb1827dc9265afb0122eb67118febf409171a218dbaf955ab09e48",
+      "size": 10692
     },
     {
       "path": "functions/modules/fidelity-audit/vocabulary.ts",

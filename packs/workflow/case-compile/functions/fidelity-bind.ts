@@ -8,7 +8,7 @@ import { JEV_FIDELITY_PROMPT, type PlumbGate, type PlumbNormalizedAnswer } from 
 
 /** Who answered the scenario questions of one audit: Plumb as before, or Jev, whose answers only ever advise. */
 export type FidelityJudge = 'plumb' | 'jev';
-export const PLUMB_FIDELITY_PROMPT = 'sequence@product-2400-exemptions-v3';
+export const PLUMB_FIDELITY_PROMPT = 'sequence@product-2400-exemptions-v4';
 export const fidelityPromptOf = (judge: FidelityJudge): string => (judge === 'jev' ? JEV_FIDELITY_PROMPT : PLUMB_FIDELITY_PROMPT);
 const nameOf = (judge: FidelityJudge): string => (judge === 'jev' ? 'Jev' : 'Plumb');
 

@@ -113,9 +113,9 @@ test('mapPlumbSequenceToFidelityRow implements Option A1 gate mapping and fail-c
 });
 
 test('plumb and jev read the rendered state, and the prompt id changes when that state gains bindings', () => {
-  assert.equal(PLUMB_FIDELITY_PROMPT, 'sequence@product-2400-exemptions-v3');
+  assert.equal(PLUMB_FIDELITY_PROMPT, 'sequence@product-2400-exemptions-v4');
   assert.equal(fidelityPromptOf('plumb'), PLUMB_FIDELITY_PROMPT);
-  assert.equal(fidelityPromptOf('jev'), 'jev-choice@fidelity-v2');
+  assert.equal(fidelityPromptOf('jev'), 'jev-choice@fidelity-v3');
   const command = 'show demo peer "http://192.0.2.200/a.txt"';
   const record = (bindings: unknown[]) => ({
     schema: 'recompose-record@2', test_case_identifier: { id: 'syn' }, test_objective: { text: '查看对端' },

@@ -1,8 +1,8 @@
 ---
 name: case-fidelity
-description: 用于独立核对自动化用例（人写或工具生成）是否完整保留原始用例场景：构造带前置豁免依据的盲审简报、在长度预算内渲染核对题面，并校验独立审计子代理或模型返回的判断结构。
+description: Independently check whether an automated case, written by a person or produced by a tool, keeps the original case scenario. Build a blind brief with precondition-exemption grounds, render the question within the length budget, and check the structure of an independent auditor's or model's judgment.
 ---
 
-# 场景保真核对（`scenario-fidelity-brief@2`，不调用模型、只读输入、新建 `0600` 输出）
-- `node '<技能目录>/tools/fidelity-audit.ts' brief --original '<原始用例JSON>' --plan '<自动化用例JSON>' --out '<简报JSON>'`：生成含 `literal_lengths` 与 `mechanical.exemptions` 的盲审简报。
-- `node '<技能目录>/tools/fidelity-audit.ts' check --file '<判断JSON>' --brief '<简报JSON>'`：校验判断字段、`brief_sha256`、步骤覆盖与结构化 `rows`。
+# Scenario fidelity (`scenario-fidelity-brief@2`; no model call, read-only input, new output mode `0600`)
+- `node '<skill directory>/tools/fidelity-audit.ts' brief --original '<original case JSON>' --plan '<automated case JSON>' --out '<brief JSON>'`: write a blind brief that includes `literal_lengths` and `mechanical.exemptions`.
+- `node '<skill directory>/tools/fidelity-audit.ts' check --file '<judgment JSON>' --brief '<brief JSON>'`: check the judgment fields, `brief_sha256`, step coverage and structured `rows`.

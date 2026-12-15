@@ -329,7 +329,7 @@
     },
     {
       "path": "functions/fidelity-bind.ts",
-      "sha256": "86bccaff73081b43df68f847ad939cb5bb0ad783f1b883b98681c05e66b075d1",
+      "sha256": "e3553fd56945c15bf73df579430f39f104378a232f694dde706d47534540023f",
       "size": 8217
     },
     {
@@ -374,8 +374,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "52ba7add6f7885031a84a3fcc4b4d65341033101c35f4983c958cd3c99dd3c8b",
-      "size": 36895
+      "sha256": "4d7c4583de29dfc5bb8f5d737374972146082a02f468315cd3347928bfb54864",
+      "size": 37394
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -384,8 +384,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/render.ts",
-      "sha256": "26e83760d2a8fb3e64a43a5be1ab98bb09ca52e924ad7eae41445aced1ccecef",
-      "size": 10662
+      "sha256": "878c46b6aadb1827dc9265afb0122eb67118febf409171a218dbaf955ab09e48",
+      "size": 10692
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/vocabulary.ts",
@@ -579,7 +579,7 @@
     },
     {
       "path": "functions/plumb-cli.ts",
-      "sha256": "d0b9565f26544bdf30a93a8a38d599f29180629c62d33a70a978318782bfcda0",
+      "sha256": "c49d37f1ed87fddd51da388d0981597232b44b07af900dc4474508e4b39b3097",
       "size": 28087
     },
     {

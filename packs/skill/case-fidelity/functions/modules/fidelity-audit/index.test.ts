@@ -82,7 +82,7 @@ test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-
   const repSteps = Array.from({ length: 60 }, (_, i) => ({ object: 'dut1', method: 'cmd_config', args: [i % 4 === 0 ? `host "${LONG_NAME}" 60` : `feature ${i} option ${i * 7} profile ${i * 13}`], keywords: {}, author_step_refs: [String((i % 2) + 1)] }));
   const rep = fidelityBrief('doc:rep', { traceability: { source_atoms: [{ id: '1', kind: 'action', text: '配域名' }, { id: '2', kind: 'action', text: '启功能' }] } }, { steps: repSteps })!;
   const folded = renderFidelityStepState(rep, 1, partitionFidelityBlocks(rep));
-  assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[长字面量对照]') && folded.state.split(LONG_NAME).length - 1 === 1);
+  assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[long literals]') && folded.state.split(LONG_NAME).length - 1 === 1);
 
   const huge = fidelityBrief('doc:huge', RECORD, { steps: [{ object: 'dut1', method: 'cmd_config', args: ['cmd ' + 'longtoken '.repeat(900)], keywords: {} }] })!;
   const ov = renderFidelityStepState(huge, 0, partitionFidelityBlocks(huge));
