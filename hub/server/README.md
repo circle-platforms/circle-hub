@@ -385,7 +385,12 @@ Every tool call:
 
 Trace id: the trace-id of a valid W3C `traceparent` (version 00 exactly four fields, not `ff`, no all-zero ids), else a
 new random one per request. Session id: the `Circle-Session-Id` header, kept when it is 1-200 printable ASCII
-characters, else `sha256:<hex>` (the call log's rule, so runs and call-log lines agree).
+characters, else `sha256:<hex>` (the call log's rule, so runs and call-log lines agree). Minimal return: a request
+whose `Prefer` header asks for `return=minimal` (RFC 7240; of a preference given more than once the first counts) gets an
+accepted `submit_result` answer with `item_statuses` in the place of `result` (decision 251): the status of each
+requirement of each item and the statements that were not judged correct, up to eight a requirement. The text is laid out
+from the whole result first and the record written is the same; a result the statuses cannot be taken from, or a minimal
+answer that fails the output schema, is sent whole with an admin note. No other tool reads the preference.
 
 Semantics owned by the server:
 

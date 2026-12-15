@@ -1375,9 +1375,12 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
   const whole = (value as { result?: ValidationResult }).result;
   if (name === 'submit_result' && call.context.returnMinimal === true && whole !== undefined) {
     const { result: _whole, ...rest } = value as typeof value & { result?: ValidationResult };
-    const minimal = definition.output.safeParse({ ...rest, item_statuses: itemStatusesOf(whole) });
-    if (minimal.success) value = minimal.data as typeof value;
-    else call.context.adminNote(`the minimal answer of submit_result does not conform to its output schema; the whole result was sent: ${minimal.error.issues.slice(0, 5).map((issue) => `${pointerOfPath(issue.path) || '/'} ${issue.message}`).join('; ')}`);
+    // The record is written by now: whatever goes wrong here, the caller still gets an answer, the whole one.
+    let statuses: ReturnType<typeof itemStatusesOf> | null = null;
+    try { statuses = itemStatusesOf(whole); } catch (error) { call.context.adminNote(`the item statuses of a submit_result answer could not be taken from its result; the whole result was sent: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500)); }
+    const minimal = statuses === null ? null : definition.output.safeParse({ ...rest, item_statuses: statuses });
+    if (minimal?.success) value = minimal.data as typeof value;
+    else if (minimal) call.context.adminNote(`the minimal answer of submit_result does not conform to its output schema; the whole result was sent: ${minimal.error.issues.slice(0, 5).map((issue) => `${pointerOfPath(issue.path) || '/'} ${issue.message}`).join('; ')}`);
   }
   return {
     content: [

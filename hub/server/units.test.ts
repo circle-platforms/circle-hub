@@ -62,8 +62,9 @@ test('session ids: printable ASCII is kept, anything else only as its digest', (
 });
 
 test('a Prefer header asks for a minimal return only by return=minimal, among any other preferences', () => {
-  for (const header of ['return=minimal', 'Return=Minimal', 'respond-async, return=minimal', 'return=minimal; foo=bar, wait=10', 'return="minimal"', ['wait=10', 'return=minimal']]) assert.equal(prefersMinimalReturn(header), true, String(header));
-  for (const header of [undefined, '', 'return=representation', 'minimal', 'return=minimalist', 'handling=lenient; return=minimal']) assert.equal(prefersMinimalReturn(header), false, String(header));
+  for (const header of ['return=minimal', 'Return=Minimal', 'respond-async, return=minimal', 'return=minimal; foo=bar, wait=10', 'return="minimal"', ['wait=10', 'return=minimal'], 'return=minimal, return=representation']) assert.equal(prefersMinimalReturn(header), true, String(header));
+  // of a preference given more than once the first counts (RFC 7240, section 2)
+  for (const header of [undefined, '', 'return=representation', 'minimal', 'return=minimalist', 'handling=lenient; return=minimal', 'return=representation, return=minimal', ['return=representation', 'return=minimal']]) assert.equal(prefersMinimalReturn(header), false, String(header));
 });
 
 test('base64 is decoded strictly: one text for one byte string', () => {
