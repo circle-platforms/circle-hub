@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.30",
+  "version": "3.30.34",
   "kind": "workflow",
   "dependencies": [
     {
@@ -289,8 +289,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "c294b5f9207118b76fb48c6b06eedb4e4c1b54f7093ed69fd74df87b3a73a38d",
-      "size": 77714
+      "sha256": "3405ff8bea9eaefc9d909d37de8b601728e4abf1be8ea18dd7ff54c2bfb5ef17",
+      "size": 79046
     },
     {
       "path": "functions/device-history.ts",
@@ -839,7 +839,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "8b51e14b7b3ea50fbe320ea859ba434764f30fb8090f65b0e7fa68f66fd8cf4b",
+      "sha256": "a32994895106dca7cbbd2862e4ac20a1477ee036a3b5f1f519b6921603a133af",
       "size": 196522
     },
     {
@@ -884,7 +884,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "3394cbe57be2b750da57d6c391477475a017056b507901edcb9ff6cb47140a45",
+      "sha256": "00eed631c244e5341de0a9450d87ef56799a5cdf0ad49f64f33cf3e0bb46dbf5",
       "size": 196526
     },
     {
@@ -974,7 +974,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "02aa8dc4c4af561d00a5470d2207fce14d8dd646e121c1d568ab2e45e76c5c43",
+      "sha256": "9da59f5830291ba6b3771dddf42a3b7e96cbcb92ccacb4d854aa5c7973589ddd",
       "size": 196475
     },
     {
@@ -1019,7 +1019,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "619bc7c5cffdc080105e61fbf8b50d304b4e39f25b3d69e3ec345d5bca185c97",
+      "sha256": "f8e23900c205fd39b938732f8b30a5e0029e5a803243afd03fe02fcc78c5d5a4",
       "size": 196479
     },
     {
@@ -1124,7 +1124,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "493780af7b5c2158c8b777d6b02f0472d83752c83560cbdb41dcdf43832c7edd",
+      "sha256": "395dd0bec57ea937c08799ab39364a27a8ffb6ad23bd1abeacc9519b3e1df505",
       "size": 554
     },
     {
@@ -1134,8 +1134,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "fda9b8f664bc4284ccaa18df9b62e15646b9113816e6e05b63b4fd39cd572265",
-      "size": 73442
+      "sha256": "7eff68455a3a75796e82c16f75b1618acb1b9a92bd7d3530dcdcf012501c9ec1",
+      "size": 72437
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1174,8 +1174,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "f94b5597488de500700b995ba737e882113232b80639fd6f6cc0d062a9e20ac3",
-      "size": 9734
+      "sha256": "f45e7a5782b3c455291d40d21a8701cbffacd536456d820aedfe063094604d82",
+      "size": 9708
     },
     {
       "path": "tools/device-read.cli.json",
