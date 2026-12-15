@@ -42,7 +42,7 @@ describe('the knowledge base says where the reader is, at the same place on ever
     const folder = await member.get('/console/knowledge/space?' + new URLSearchParams({ space: bed.reviewer.user.id, path: '/方法/步骤', scope: 'personal' }));
     assert.equal(context(folder.body), '范围：我的 · 内容：知识 · 位置：方法 › 步骤');
     // One line a reader can open says what the three kinds are; it is closed until asked for, and only on the home.
-    assert.match(home.body, /<details class="ch-section" data-knowledge-guide><summary>知识、记忆和原文有什么不同<\/summary><p class="ch-meta">知识是带来源的陈述，可以分享到公共空间，供任务引用。记忆是客户端会话用的偏好和习惯，不作为任务的来源。原文是上传或读取到的原始文件，供知识逐字引用。左侧按内容属于谁来选：本人的、其他成员分享的、公共空间的。<\/p><\/details>/);
+    assert.match(home.body, /<details class="ch-accordion-item" data-knowledge-guide><summary><svg[^>]*>[\s\S]*?<\/svg><span class="ch-accordion-title">知识、记忆和原文有什么不同<\/span><\/summary><div class="ch-accordion-body"><p class="ch-meta">知识是带来源的陈述，可以分享到公共空间，供任务引用。记忆是客户端会话用的偏好和习惯，不作为任务的来源。原文是上传或读取到的原始文件，供知识逐字引用。左侧按内容属于谁来选：本人的、其他成员分享的、公共空间的。<\/p><\/div><\/details>/);
     assert.doesNotMatch(folder.body, /data-knowledge-guide/);
     assert.deepEqual(wordingProblems(home.body), []);
   });
@@ -67,8 +67,8 @@ describe('a source is chosen by the name of an original, and an empty list names
     assert.match(picker, new RegExp(`<option value="">不从原文中选</option><option value="src:${source.body.sha256}">合成说明\\.txt</option>`));
     assert.ok(editor.body.indexOf('name="statement"') < editor.body.indexOf('name="source_pick_0"'));
     assert.ok(editor.body.indexOf('name="source_pick_0"') < editor.body.indexOf('name="ground_0"'));
-    assert.match(editor.body, /<details data-editor-advanced data-wide-field><summary>结构化数据与适用条件<\/summary>/);
-    assert.match(editor.body, /<details data-editor-sources data-wide-field><summary>更多来源与逐字引文<\/summary>/);
+    assert.match(editor.body, /<details class="ch-form-fold" data-editor-advanced><summary>.*?<span class="ch-form-fold-title">结构化数据与适用条件<\/span><\/summary>/);
+    assert.match(editor.body, /<details class="ch-form-fold" data-editor-sources><summary>.*?<span class="ch-form-fold-title">更多来源与逐字引文<\/span><\/summary>/);
     const fields = { csrf: csrf(editor.body), space: owner.user.id, path: '/来源', kind: 'observation', statement: '合成条目：来源按名字选', data: '', applicability: '', reason: '我的条目写入', source_pick_0: `src:${source.body.sha256}`, ground_0: '', quotation_0: quoted };
     const saved = await member.post('/console/knowledge/do/entry', fields);
     assert.ok(saved.status === 303 || saved.status === 200, `${saved.status} ${saved.body.slice(0, 300)}`);
@@ -106,7 +106,7 @@ describe('the administrator\'s entries say what they are for (issues 219, 220, 2
     for (const [kind, text] of [['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ['system', '接入业务系统'], ['product', '提供产品知识来源']] as const) {
       const page = await admin.get('/console/operations/pack?kind=' + kind);
       assert.equal(page.status, 200, kind);
-      const nav = /<nav class="ch-seg" aria-label="发布用途">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';
+      const nav = /<nav class="ch-page-tabs" aria-label="发布用途">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';
       const current = [...nav.matchAll(/<a href="[^"]*kind=([a-z]+)"( aria-current="page")?>([^<]+)<\/a>/g)].filter((link) => link[2] !== undefined).map((link) => [link[1], link[3]]);
       assert.deepEqual(current, [[kind, text]], kind);
     }
@@ -117,7 +117,7 @@ describe('the administrator\'s entries say what they are for (issues 219, 220, 2
     assert.equal(page.status, 200);
     const materials = /<div data-product-materials>(.*?)<\/div><\/div>/s.exec(page.body)?.[0] ?? '';
     assert.match(materials, /各产品来源导入的内容，由产品包自己声明：/);
-    const rows = [...materials.matchAll(/<tr[^>]*><td><b>([^<]+)<\/b> <code>([^<]+)<\/code><\/td><td><ul class="ch-plain-list">((?:<li>[^<]+<\/li>)+)<\/ul><\/td><\/tr>/g)];
+    const rows = [...materials.matchAll(/<tr[^>]*><td><b>([^<]+)<\/b> <code>([^<]+)<\/code><\/td><td><ul class="ch-list ch-list--plain">((?:<li>[^<]+<\/li>)+)<\/ul><\/td><\/tr>/g)];
     assert.ok(rows.length > 0, materials.slice(0, 400));
     const offered = [...(/<select name="product">(.*?)<\/select>/s.exec(page.body)?.[1] ?? '').matchAll(/<option value="([^"]+)">/g)].map((option) => option[1]).filter((value) => value.length > 0);
     assert.deepEqual(rows.map((row) => row[2]).sort(), [...offered].sort());

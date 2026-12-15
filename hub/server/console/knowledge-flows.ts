@@ -11,6 +11,7 @@ import { FormError, actionForm, registerActions, type Action } from './manage.ts
 import { panel as knowledgePanel } from './presentation.ts';
 import { FLOWS_PATH, knowledgeTabs, spaceLayout } from './space-layout.ts';
 import { chip, when } from './ui.ts';
+import { BASE } from 'circle-design/base';
 
 export const KNOWLEDGE_FLOW_ACTIONS: Readonly<Record<string, Action>> = {
   'knowledge-flow-set': {
@@ -49,7 +50,7 @@ export async function flowsPage(ctx: PageContext): Promise<PageResult> {
       html`${row.title}<br>${code(row.id)}`,
       names.get(row.maintainer) ?? '账户已不存在',
       flowKindLabel(row.kind),
-      html`${chip(wording(row.visibility), row.visibility === 'public' ? 'pass' : 'plain')}${row.asked_visibility === 'public' && row.visibility !== 'public' ? html`<br><span class="ch-meta">维护人申请设成通用，等你决定</span>` : ''}${row.decided_at === null ? '' : html`<br><span class="ch-meta">${names.get(row.decided_by ?? '') ?? '管理员'} 于 ${when(row.decided_at)} 决定</span>`}`,
+      html`${chip(wording(row.visibility), row.visibility === 'public' ? 'pass' : 'plain')}${row.asked_visibility === 'public' && row.visibility !== 'public' ? html`<br><span class="${BASE.meta}">维护人申请设成通用，等你决定</span>` : ''}${row.decided_at === null ? '' : html`<br><span class="${BASE.meta}">${names.get(row.decided_by ?? '') ?? '管理员'} 于 ${when(row.decided_at)} 决定</span>`}`,
       decide(row),
     ]),
     '还没有成员建过知识库',

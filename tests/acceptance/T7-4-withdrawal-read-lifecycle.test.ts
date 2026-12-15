@@ -26,8 +26,10 @@ function conditions(document:string):string[]{
  }
  function sections(node:Node){
   if('childNodes'in node){
-   // The delivery disposition list's section, titled by the interface term of the delivery_disposition axis (display rule 20).
-   if(node.nodeName==='section'&&node.childNodes.some(child=>child.nodeName==='h2'&&text(child)===axisUiLabel('delivery_disposition'))){fields(node);return;}
+   // The delivery disposition list's section, titled by the interface term of the delivery_disposition axis (display rule 20);
+   // the title stands in the section's heading line.
+   const heading=(child:Node)=>child.nodeName==='h2'&&text(child)===axisUiLabel('delivery_disposition');
+   if(node.nodeName==='section'&&node.childNodes.some(child=>heading(child)||child.nodeName==='div'&&'childNodes'in child&&child.childNodes.some(heading))){fields(node);return;}
    node.childNodes.forEach(sections);
   }
  }

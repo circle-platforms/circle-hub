@@ -11,10 +11,11 @@ import { html, link, table, code, type Html } from './html.ts';
 import { count } from './components.ts';
 import { card, when } from './ui.ts';
 import { warmUsers, type PageContext } from './context.ts';
+import { BASE } from 'circle-design/base';
 
 const PAGE_SIZE = 50;
 /** Several lists stand on one tab: a list with nothing in it is one line under its title, not an empty card of its own. */
-const rowsOrNote=(headers:readonly string[],rows:readonly unknown[][],none:string):Html=>rows.length?table(headers,rows,none):html`<p class="ch-meta" data-none>${none}</p>`;
+const rowsOrNote=(headers:readonly string[],rows:readonly unknown[][],none:string):Html=>rows.length?table(headers,rows,none):html`<p class="${BASE.meta}" data-none>${none}</p>`;
 const directory = (path: string, team = false) => pathSegments(path).join(' › ') || uiLabelOf('knowledge_space_kind', team ? 'team' : 'personal') + '知识';
 const object=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 

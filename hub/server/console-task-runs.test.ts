@@ -42,7 +42,7 @@ function hub(rounds: readonly Round[], options: { next?: string | null; admin?: 
   };
 }
 const rowOf = (body: string): string => /<tbody>(.*?)<\/tbody>/s.exec(body)?.[1] ?? '';
-const tile = (body: string, name: string): string => new RegExp(name + '[\\s\\S]*?<span class="ch-stat-value">([^<]*)<').exec(body.slice(body.indexOf('data-overview-kpis')))?.[1] ?? '';
+const tile = (body: string, name: string): string => new RegExp(name + '[\\s\\S]*?<span class="ch-stat-value">([^<]*?) ?<').exec(body.slice(body.indexOf('data-overview-kpis')))?.[1] ?? '';
 
 test('a re-run that was abandoned leaves the delivered result, its undecided requirements and its waiting requests in the figures', async () => {
   const pages = hub([
@@ -53,7 +53,7 @@ test('a re-run that was abandoned leaves the delivered result, its undecided req
   assert.match(list.body, /1 个任务，共运行 2 次/);
   assert.match(row, new RegExp(`^<tr data-row-href="/console/runs/${id(1)}">`), 'the row opens the run that was not abandoned');
   assert.match(row, /已交付/);
-  assert.doesNotMatch(row, /<span class="ch-badge[^>]*>已放弃/, 'the abandoned run is not what the task speaks by');
+  assert.doesNotMatch(row, /<span class="ch-badge[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?已放弃/, 'the abandoned run is not what the task speaks by');
   assert.match(row, /<td>2 \/ 2<\/td>/);
   assert.match(row, /2 项未决/);
   assert.match(row, /1 项，共 2 条请求等待回应中/, 'two requests that ask the same are one kind, and two requests to answer');
@@ -66,7 +66,7 @@ test('a re-run that was abandoned leaves the delivered result, its undecided req
   const overview = await pages.overview();
   assert.deepEqual([tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '2', '1']);
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
-  assert.match(attention, new RegExp(`<a class="ch-row" href="/console/runs/${id(1)}">`));
+  assert.match(attention, new RegExp(`<a class="ch-row-title" href="/console/runs/${id(1)}">`));
   assert.match(attention, /共运行 2 次，最近一次已放弃/);
 });
 
@@ -80,12 +80,12 @@ test('what a task owes on an earlier run links to the list of its runs, where ea
   assert.match(row, /等待提交中/);
   assert.match(row, /<td>3 \/ 3<\/td>/, 'the run that only started takes nothing from the delivered result');
   assert.ok(row.includes(`<a href="${runs}" title="在之前的运行中">`), row);
-  assert.match(row, /title="在之前的运行中"><span class="ch-badge[^>]*>(?:<span[^>]*><\/span>)?2 项未决/);
+  assert.match(row, /title="在之前的运行中"><span class="ch-badge[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?2 项未决/);
   assert.match(row, /1 项，共 2 条请求等待回应中/, 'the same request on two runs of the task is one kind, and two requests to answer');
   assert.doesNotMatch(row, /2 项请求/);
   const overview = await pages.overview();
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
-  assert.ok(attention.includes(`<a class="ch-row" href="${runs}">`), 'the overview row leads to the runs too');
+  assert.ok(attention.includes(`<a class="ch-row-title" href="${runs}">`), 'the overview row leads to the runs too');
   assert.deepEqual([tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '1']);
 
   // The list of the task's runs, reached by either of them.
@@ -97,10 +97,10 @@ test('what a task owes on an earlier run links to the list of its runs, where ea
     const rows = [...rowOf(page.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
     assert.deepEqual(rows.map(([run]) => run), [id(0), id(1)], 'newest first');
     assert.match(rows[0][1], /等待提交中/);
-    assert.match(rows[0][1], /<td class="num">0<\/td>$/, 'the task counts no item by the run that has not handed in');
+    assert.match(rows[0][1], /<td class="is-num">0<\/td>$/, 'the task counts no item by the run that has not handed in');
     assert.match(rows[1][1], /2 项未决/);
     assert.match(rows[1][1], /1 项请求等待回应中/);
-    assert.match(rows[1][1], /<td class="num">3<\/td>$/);
+    assert.match(rows[1][1], /<td class="is-num">3<\/td>$/);
   }
   assert.deepEqual(pages.asked.at(-1), [id(0), id(1)], 'the list reads the requests of every run of the task');
   // A run outside the newest runs has no task here; an id that is none answers as any unknown page.
@@ -147,7 +147,7 @@ test('a request still waiting on an earlier run stays on the task after a later 
   const overview = await pages.overview();
   assert.deepEqual([tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '0', '1']);
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
-  assert.ok(attention.includes(`<a class="ch-row" href="${runs}">`), 'the row of a task that waits for someone is the first and leads to the runs');
+  assert.ok(attention.includes(`<a class="ch-row-title" href="${runs}">`), 'the row of a task that waits for someone is the first and leads to the runs');
   assert.match(attention, /1 项请求等待回应中/);
 
   // The runs of the task say which run each request waits on.
@@ -200,8 +200,8 @@ test('the figure of waiting requests says how many kinds and how many requests w
   const merged = hub([0, 1, 2].map(() => ({ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
   const row = rowOf((await merged.tasks()).body);
   assert.match(row, /1 项，共 3 条请求等待回应中/, 'the task owes three requests of one kind');
-  assert.match((await merged.tasks()).body, /等待回应中的请求 <span class="ch-count">1 项，共 3 条<\/span>/, 'the tab says both');
-  assert.match((await merged.tasks('?view=requests')).body, /等待回应中的请求 <span class="ch-count">1 项，共 3 条<\/span>/, 'and so does the tab when it is the one shown');
+  assert.match((await merged.tasks()).body, /等待回应中的请求 <span class="ch-page-tabs-count">1 项，共 3 条<\/span>/, 'the tab says both');
+  assert.match((await merged.tasks('?view=requests')).body, /等待回应中的请求 <span class="ch-page-tabs-count">1 项，共 3 条<\/span>/, 'and so does the tab when it is the one shown');
   const overview = await merged.overview();
   assert.equal(tile(overview, '等待回应中的请求'), '1');
   assert.match(overview, /等待回应中的请求[\s\S]*?共 3 条，内容相同的合并计/, 'the tile says both');
@@ -211,14 +211,14 @@ test('the figure of waiting requests says how many kinds and how many requests w
   const ten = hub(Array.from({ length: 10 }, (_, n) => ({ items: [`item-${n}`], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
   const list = (await ten.tasks()).body;
   assert.match(list, /10 个任务/);
-  assert.match(list, /等待回应中的请求 <span class="ch-count">1 项，共 10 条<\/span>/, 'a figure of one would hide ten people who have to act');
+  assert.match(list, /等待回应中的请求 <span class="ch-page-tabs-count">1 项，共 10 条<\/span>/, 'a figure of one would hide ten people who have to act');
   assert.equal((list.match(/1 项请求等待回应中/g) ?? []).length, 10, 'each task owes one request');
   assert.doesNotMatch(list, /共 10 条请求等待回应中/);
   assert.match(await ten.overview(), /等待回应中的请求[\s\S]*?共 10 条，内容相同的合并计/);
   // Nothing merged: the figure is the one number it was.
   const plain = hub([{ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成甲', '合成乙'] }]);
   const page = (await plain.tasks()).body;
-  assert.match(page, /等待回应中的请求 <span class="ch-count">2<\/span>/);
+  assert.match(page, /等待回应中的请求 <span class="ch-page-tabs-count">2<\/span>/);
   assert.match(page, /2 项请求等待回应中/);
   assert.doesNotMatch(page, /共 \d+ 条/);
   // The runs of one task say it for each run.
@@ -297,10 +297,10 @@ test('an administrator looking at another member\'s private run meets only its h
   const overview = await pages.overview();
   assert.deepEqual([tile(overview, '任务'), tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['3', '2', '1', '1']);
   assert.match(overview, /最近 7 天共运行 3 次/);
-  assert.match(overview, /<span class="ch-stat-value">2<span class="ch-stat-unit"> \/ 2<\/span>/, 'two items in all: those of the run he may read');
+  assert.match(overview, /<span class="ch-stat-value">2 <span class="ch-stat-unit">\/ 2<\/span>/, 'two items in all: those of the run he may read');
   const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
   for (const run of [privateNow, privateBefore]) {
-    const row = new RegExp(`<a class="ch-row" href="/console/runs/${run}">(.*?)</a>`, 's').exec(attention)?.[1] ?? '';
+    const row = new RegExp(`<a class="ch-row-title" href="/console/runs/${run}">(.*?)</li>`, 's').exec(attention)?.[1] ?? '';
     assert.match(row, /结果暂不可用/, run);
     assert.doesNotMatch(row, /项未决|项请求|条目已交付|共运行/, run);
   }
@@ -313,7 +313,7 @@ test('an administrator looking at another member\'s private run meets only its h
     assert.doesNotMatch(page.body, /已交付条目|项请求|项未决/);
     const only = [...rowOf(page.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
     assert.deepEqual(only.map(([found]) => found), [run], 'it is not the task of any other run');
-    assert.match(only[0][1], /<td class="num">0<\/td><td>.*<\/td><td class="num">0<\/td>$/s, 'no item of its own, and none counted by it');
+    assert.match(only[0][1], /<td class="is-num">0<\/td><td>.*<\/td><td class="is-num">0<\/td>$/s, 'no item of its own, and none counted by it');
   }
   assert.deepEqual(pages.asked.at(-1), [privateBefore], 'only the run asked for is asked for its requests');
 });

@@ -15,8 +15,10 @@ import { warmUsers, type PageContext, type PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { RUN_ID, USER_ID } from './params.ts';
 import { TOOL_LABELS, packTitles, taskTitle } from './tasks.ts';
-import { filterForm } from './components.ts';
+import { filterField, filterForm, toolbar } from './components.ts';
 import { card, sectionHead, when } from './ui.ts';
+import { BASE } from 'circle-design/base';
+import { controlClass } from 'circle-design/components/text-field';
 
 export const SEARCH_MAX_QUERY = 100;
 export const SEARCH_MAX_HITS = 10;
@@ -169,10 +171,10 @@ export async function searchPage(ctx: PageContext): Promise<PageResult> {
     spaceSearch(ctx),
     searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) }),
   ]);
-  const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { sub: `“${results.q}”的查找结果` });
-  const form = filterForm('/console/search', html`<label>关键词 <input name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required></label>`, '搜索');
+  const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { facts: [`“${results.q}”的查找结果`] });
+  const form = toolbar(filterForm('/console/search', filterField('关键词', html`<input class="${controlClass()}" name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required>`, { grow: true }), '搜索'));
   if (results.q === '') return { status: 200, body: page(chrome, html`${spaceKnowledge}${card(null, html`${form}`)}`) };
-  const partial = (yes: boolean, what: string) => (yes ? html`<p class="ch-meta">${what}</p>` : '');
+  const partial = (yes: boolean, what: string) => (yes ? html`<p class="${BASE.meta}">${what}</p>` : '');
   const knowledgeRow = (hit: KnowledgeHit) => {
     if (hit.kind === 'line') return ['产品线', link('/console/knowledge/product', hit.title, { id: hit.product }), hit.names.join('、')];
     if (hit.kind === 'build') return ['构建', link('/console/knowledge/product', hit.build, { id: hit.product, line: hit.line }), `${hit.product} · 版本线 ${hit.line}`];

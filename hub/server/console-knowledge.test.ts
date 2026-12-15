@@ -10,7 +10,7 @@ function context(deps: unknown, admin = false): PageContext {
 const products = {products:async()=>[],readableProducts:async()=>new Set<string>()};
 test('knowledge removes the retired intake flow card and keeps explanations on the page heading',async()=>{
  const body=String((await knowledgePage(context({products,knowledge:{}}))).body);
- assert.doesNotMatch(body,/知识入库流程|class="knowledge-flow"/);assert.match(body,/title="统一的知识库/);
+ assert.doesNotMatch(body,/知识入库流程|class="knowledge-flow"/);assert.match(body,/aria-describedby="page-hint">知识库<span class="ch-tip-bubble" id="page-hint" role="tooltip" aria-hidden="true">统一的知识库/);
 });
 test('knowledge intake pending items live only in knowledge and an empty list is hidden', async () => {
   const todo = {source:{system:'synthetic',id:'source-1'},missing:'合成缺失内容',next_action:'补充来源',detail:{message:'合成脚本错误'}};
@@ -79,9 +79,9 @@ test('with knowledge spaces, as the real assembly always has, the product source
   const ctx = context(deps, true); ctx.url = new URL('http://127.0.0.1/console/knowledge/products?scope=all');
   const body = String((await productSourcesPage(ctx)).body);
   assert.match(body, /id="live-product-sources"/); assert.match(body, /知识入库待处理/); assert.ok(body.includes(todo.missing));
-  const tabs = /<nav class="ch-seg" aria-label="知识库内容">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
+  const tabs = /<nav class="ch-page-tabs" aria-label="知识库内容">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
   assert.deepEqual([...tabs.matchAll(/<a href="[^"]+"( aria-current="page")?>([^<]+)<\/a>/g)].map((match) => [match[2], !!match[1]]), [['知识', false], ['记忆', false], ['原文', false], ['产品知识来源', true], ['成员建的知识库', false]], 'the administrator has a fifth tab, the bases members built; a member has the four (space-layout.test.ts)');
-  assert.doesNotMatch(body, /<aside class="ch-inspector"/);
+  assert.doesNotMatch(body, /<aside class="ch-app-side"/);
 });
 
 test('the knowledge list shows the exact space-filtered count in its head, without uncertainty and without a side pane',async()=>{
@@ -90,6 +90,6 @@ test('the knowledge list shows the exact space-filtered count in its head, witho
  const body=String((await knowledgePage(ctx)).body);
  // Decision 151: the count stands in the head of the list it counts; no pane repeats it.
  assert.match(body,/<h2 class="ch-card-title">[\s\S]*?<\/h2><span class="ch-meta">7 条<\/span>/);
- assert.doesNotMatch(body,/<aside class="ch-inspector"/);
+ assert.doesNotMatch(body,/<aside class="ch-app-side"/);
  assert.doesNotMatch(body,/至多|候选记录.*上限/);
 });

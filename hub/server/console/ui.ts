@@ -1,8 +1,17 @@
 // Building blocks of the console pages in the design canvas's vocabulary of classes: chips, cards, figures, the command
 // dialog and the charts. Nothing here reads data; the pages pass what they show. Charts are SVG whose geometry lives in
 // attributes, because the Content-Security-Policy refuses style attributes; every value is escaped by `html`.
+import {banner as designBanner} from 'circle-design/components/banner';
 import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
-import { html, href, icon, type Html, type ICONS } from './html.ts';
+import { html, href, icon, asChild, fromDesign, Html, type ICONS } from './html.ts';
+import { linkButton } from 'circle-design/components/button';
+import { chipLinks } from 'circle-design/components/filter-chip';
+import { sectionHead as designSectionHead } from 'circle-design/components/section';
+import { foldRow as designFoldRow, list as designList, listRow as designListRow, rowChev as designRowChev, type ListRowItem } from 'circle-design/components/list-row';
+import { stepper as designStepper } from 'circle-design/components/stepper';
+import { dot as designDot } from 'circle-design/components/badge';
+import { card as designCard, tile as designTile } from 'circle-design/components/card';
+import { tagClass } from 'circle-design/components/tag';
 
 import {time,fullTime,localMinute} from './format.ts';
 import {count} from './numbers.ts';
@@ -15,10 +24,31 @@ export type DotState = 'ok' | 'warn' | 'down' | 'idle' | 'info' | 'unknown';
 
 export const chip=badge;
 
+/** A state's dot (the library's dot()). */
 export function dot(state: DotState): Html {
  const kind=state==='ok'?'pass':state==='down'?'fail':state==='warn'?'warn':state==='info'?'info':'pending';
- return html`<span class="ch-dot ch-dot--${kind}" aria-hidden="true"></span>`;
+ return fromDesign(designDot({ tone: kind }));
 }
+
+/** A row of a list (the library's list row): what it is about and where it leads, its facts, its state and its time. */
+export interface Row { title: unknown; href?: string; lead?: unknown; facts?: readonly unknown[]; state?: unknown; owed?: unknown; time?: unknown; selected?: boolean; id?: string; attrs?: Readonly<Record<string, string>> }
+const optional = (value: unknown) => (value === undefined ? undefined : asChild(value));
+const designRow = (row: Row): ListRowItem => ({ title: asChild(row.title), href: row.href, lead: optional(row.lead), facts: row.facts?.map(asChild), state: optional(row.state), owed: optional(row.owed), time: optional(row.time), selected: row.selected, id: row.id, attrs: row.attrs });
+/**
+ * A list of rows. The console's titles wrap, never cut; lined: hairlines between the rows, for a list that fills a card;
+ * flush: the list is the whole body of a card (box() with flush), its rows at the card's inset.
+ */
+export function rowList(rows: readonly (Row | Html)[], options: { lined?: boolean; flush?: boolean; label?: string; id?: string } = {}): Html {
+  return fromDesign(designList({ ...options, wrap: true, children: rows.map((row) => (row instanceof Html ? asChild(row) : designListRow(designRow(row)))) }));
+}
+/**
+ * A row whose more opens in place under it without script (the library's fold row): the row is the summary, its title
+ * text followed by the arrow that turns down while it is open, the more lined up with the title. open: from the start.
+ */
+export const foldedRow = (row: Omit<Row, 'href'> & { more: unknown; open?: boolean }): Html =>
+  fromDesign(designFoldRow({ ...designRow(row), more: asChild(row.more), open: row.open }));
+/** The arrow after the title of a row that opens (the library's row chevron), for a row that opens on its own page. */
+export const rowChevron = (): Html => fromDesign(designRowChev());
 
 export interface CardHead {
   title: unknown;
@@ -29,36 +59,52 @@ export interface CardHead {
   tail?: unknown;
   /** How to read the card: shown on hover over the title, never inline (factual notes stay in meta). */
   hint?: string;
+  /** In the detail pane or a dialog: the 12-pixel label instead of the main area's title. */
+  label?: boolean;
 }
 
 export const card=panel;
-/** A bordered block of the reorganized pages (decision 151): an optional head, a body and an optional foot. */
+/**
+ * A bordered block of the reorganized pages (decision 151; the library's card()): an optional head, a body and an
+ * optional foot. The title carries the hint as its tooltip.
+ */
 export function box(head:{title:unknown;hint?:string;meta?:unknown;tail?:unknown}|null,body:unknown,options:{flush?:boolean;foot?:unknown}={}):Html{
- return html`<section class="ch-card">${head?html`<div class="ch-card-head"><h2 class="ch-card-title">${head.hint?tooltip(head.title,head.hint):head.title}</h2>${head.meta===undefined?'':html`<span class="ch-meta">${head.meta}</span>`}${head.tail===undefined?'':html`<span class="ch-card-tail">${head.tail}</span>`}</div>`:''}<div class="ch-card-body"${options.flush?html` data-flush`:''}>${body}</div>${options.foot===undefined?'':html`<div class="ch-card-foot">${options.foot}</div>`}</section>`;
+ return fromDesign(designCard({
+  head: head ? { title: asChild(head.hint ? tooltip(head.title, head.hint) : head.title), meta: optional(head.meta), tail: optional(head.tail) } : undefined,
+  children: asChild(body),
+  flush: options.flush,
+  foot: optional(options.foot),
+ }));
 }
 /**
- * One figure of a page's summary row. A figure that leads to the list it counts carries a link over the whole tile, named by
- * `to`: the label, value and note stay separate texts instead of running together as one link text.
+ * One figure of a page's summary row (the library's tile()). A figure that leads to the list it counts carries a link over
+ * the whole tile, named by `to`: the label, value and note stay separate texts instead of running together as one link text.
  */
 export function tile(figure:Html,path?:string,to?:string):Html{
- return html`<div class="ch-card ch-tile">${figure}${path===undefined?'':html`<a class="ch-tile-link" href="${path}" aria-label="${to??''}"></a>`}</div>`;
+ return fromDesign(designTile({ children: asChild(figure), link: path === undefined ? undefined : { href: path, label: to ?? '' } }));
 }
 export function kpi(label:unknown,value:unknown,options:{unit?:unknown;note?:unknown;state?:DotState;tone?:'bad'|'unk';hint?:string}={}):Html{
  return figure(label,value,{unit:options.unit,note:options.note,hint:options.hint,lead:options.state?dot(options.state):undefined,tip:tooltip});
 }
 export function callout(tone:'info'|'warn'|'unknown',body:unknown):Html{
- return html`<div class="ch-toast" role="status">${dot(tone==='info'?'info':tone==='warn'?'warn':'unknown')}<span>${body}</span></div>`;
+ return fromDesign(designBanner({tone:tone==='unknown'?'neutral':tone,text:asChild(body),role:'status'}));
 }
 export function sectionHead(title:unknown,sub?:unknown,extra?:unknown,id?:string,hint?:string):Html{
- return html`<div class="ch-page-head"${id?html` id="${id}"`:''}><h2 class="ch-section-label">${hint?tooltip(title,hint):title}${sub?html` · ${sub}`:''}</h2>${extra??''}</div>`;
+ return fromDesign(designSectionHead({ title: asChild(hint?tooltip(title,hint):title), count: sub ? asChild(sub) : undefined, actions: extra === undefined || extra === null ? undefined : asChild(extra), ...(id ? { id } : {}) }));
 }
 
 /** A link styled as a button. */
 export function button(path: string, text: unknown, options: { primary?: boolean; icon?: keyof typeof ICONS; params?: Record<string, string | number | null | undefined>; hint?: string } = {}): Html {
-  return html`<a class="ch-btn ${options.primary ? 'ch-btn--primary' : 'ch-btn--secondary'}" href="${href(path, options.params)}"${options.hint === undefined ? '' : html` title="${options.hint}"`}>${options.icon === undefined ? '' : icon(options.icon)}${text}</a>`;
+  return fromDesign(linkButton({
+    href: href(path, options.params),
+    variant: options.primary ? 'primary' : 'secondary',
+    title: options.hint,
+    children: [options.icon === undefined ? null : asChild(icon(options.icon)), asChild(text)],
+  }));
 }
 
-const planned=(text='规划中')=>html`<span class="ch-tag">${text}</span>`;
+/** A step the backend does not have yet: the library's tag. */
+const planned=(text='规划中')=>html`<span class="${tagClass()}">${text}</span>`;
 export const kv=facts;
 
 export interface Pill {
@@ -71,15 +117,22 @@ export interface Pill {
 
 /** Filters as links: the current one is marked, each with its count. */
 export function pills(items: readonly Pill[], label: string): Html {
-  return html`<nav class="ch-actions" aria-label="${label}">${items.map((p) => html`<a class="ch-chip" href="${href(p.path, p.params)}"${p.on ? html` aria-current="true"` : ''}>${p.label}${p.count === undefined ? '' : html` <span class="ch-count">${count(p.count)}</span>`}</a>`)}</nav>`;
+  return fromDesign(chipLinks({ label, items: items.map((p) => ({ href: href(p.path, p.params), label: asChild(p.label), count: p.count === undefined ? undefined : count(p.count), current: p.on })) }));
 }
 
-/** The steps of an operation, the current one marked; a step the backend does not have yet is marked as planned. */
-export function stepper(names: readonly (string | readonly [string, true])[], current: number): Html {
-  return html`<div class="ch-actions" role="list" aria-label="步骤">${names.map((step, i) => {
+/** What a screen reader hears after each step's name: the library's state words. */
+const STEP_WORDS = { done: '已完成', current: '进行中', pending: '未开始', failed: '失败' } as const;
+/**
+ * The steps of an operation (the library's stepper): an ordered list, the steps before the current one done (a tick), the
+ * current one marked, the rest numbered, each step's state also in words for screen readers; a step the backend does not
+ * have yet is marked as planned. current at the end (names.length): every step is done. failed: the current step is the
+ * one that failed (a cross), the steps after it not begun.
+ */
+export function stepper(names: readonly (string | readonly [string, true])[], current: number, { failed = false }: { failed?: boolean } = {}): Html {
+  return fromDesign(designStepper({ label: '步骤', words: STEP_WORDS, steps: names.map((step, i) => {
     const [name, later] = typeof step === 'string' ? [step, false] : step;
-    return html`<span role="listitem" class="ch-badge ${i < current ? 'ch-badge--pass' : i === current ? 'ch-badge--info' : 'ch-badge--pending'}"${i === current ? html` aria-current="step"` : ''}><span class="ch-count">${i + 1}</span>${name}${later ? html` ${planned()}` : ''}</span>`;
-  })}</div>`;
+    return { title: later ? [name, ' ', asChild(planned())] : name, state: i < current ? 'done' : i === current ? (failed ? 'failed' : 'current') : 'pending' };
+  }) }));
 }
 
 // ---------------------------------------------------------------- the command dialog

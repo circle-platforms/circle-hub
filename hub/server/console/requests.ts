@@ -3,6 +3,7 @@ import type { RunRequestView } from '../../ports.ts';
 import { href, html, table, type Html } from './html.ts';
 import type { PageContext } from './context.ts';
 import { box, chip, count, when } from './ui.ts';
+import { BASE } from 'circle-design/base';
 
 /** The most kinds of request a page draws: a pack can ask something different of each of thousands of items, and a table of 30,000 rows was 13.8 MB of page. */
 const SHOWN_GROUPS = 100;
@@ -65,11 +66,11 @@ export async function awaitingRequests(ctx: PageContext, requests: readonly RunR
   const groups = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
   if (groups.length === 0) return html``;
   const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
-  const cut = groups.length > SHOWN_GROUPS ? html`<p class="ch-meta" data-cut>显示 ${SHOWN_GROUPS} / 共 ${count(groups.length)} 类</p>` : '';
+  const cut = groups.length > SHOWN_GROUPS ? html`<p class="${BASE.meta}" data-cut>显示 ${SHOWN_GROUPS} / 共 ${count(groups.length)} 类</p>` : '';
   const rows = await Promise.all(groups.slice(0, SHOWN_GROUPS).map(async (group, index) => {
     const names = await Promise.all(group.audiences.slice(0, NAMED_RECIPIENTS).map((id) => ctx.userName(id)));
     return [
-      html`<b${showTask ? html` id="request-kind-${index}"` : ''}>${group.missing}</b><p class="ch-meta">${group.next_action}</p>`,
+      html`<b${showTask ? html` id="request-kind-${index}"` : ''}>${group.missing}</b><p class="${BASE.meta}">${group.next_action}</p>`,
       uiLabelOf('request_kind', group.kind),
       html`${count(group.rows.length)} 条`,
       ...(showTask ? [tasksCell(group, index)] : []),
@@ -77,6 +78,6 @@ export async function awaitingRequests(ctx: PageContext, requests: readonly RunR
       html`${when(group.due)}${group.overdue > 0 ? html` ${chip(`${count(group.overdue)} 条${uiLabelOf('request_status', 'overdue')}`, 'fail')}` : ''}`,
     ];
   }));
-  return html`<section class="ch-section" data-requests>${box({ title: `${uiLabelOf('request_status', 'waiting')}的请求`, meta: `共 ${count(total)} 条，内容相同的归并为 ${count(groups.length)} 类`, hint: '请求的处理在接收人的客户端中完成；本页只显示请求的内容、接收人与期限。内容和后续处理都相同的请求归并为一行。' },
-    table(['待补充内容', '类型', '数量', ...(showTask ? ['所属任务'] : []), '接收人', '最早期限'], rows, '没有记录', 'requests'), { flush: true, ...(cut ? { foot: cut } : {}) })}</section>`;
+  return html`<section class="hub-stack" data-requests>${box({ title: `${uiLabelOf('request_status', 'waiting')}的请求`, meta: `共 ${count(total)} 条，内容相同的归并为 ${count(groups.length)} 类`, hint: '请求的处理在接收人的客户端中完成；本页只显示请求的内容、接收人与期限。内容和后续处理都相同的请求归并为一行。' },
+    table(['待补充内容', '类型', '数量', ...(showTask ? ['所属任务'] : []), '接收人', '最早期限'], rows, '没有记录', 'requests', undefined, { fill: true, flush: true }), { flush: true, ...(cut ? { foot: cut } : {}) })}</section>`;
 }

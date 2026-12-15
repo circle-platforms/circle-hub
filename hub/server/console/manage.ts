@@ -1,3 +1,4 @@
+import { commandBlock } from './presentation.ts';
 import {UNREPORTED_CLIENT} from './client-provenance.ts';
 import {technicalCode} from './presentation.ts';
 // The console's management (owner decision 122): administrators manage users and tokens, task packs, resources, secrets and
@@ -30,12 +31,15 @@ import { code, html, link, liveModule, page, pre, section, table, type Html, typ
 import { circleEntry, componentEntriesNote, originOf } from './context.ts';
 import { callout, card, chip, stepper, when } from './ui.ts';
 import type { PageContext, PageResult } from './context.ts';
-import { errorLine, postForm, selectControl } from './components.ts';
+import { errorLine, notice, postForm, selectControl } from './components.ts';
 import { UploadError, unpackZip } from './upload.ts';
 import { packHome, publication, publishingKind } from './pack-display.ts';
 import { buildRegisteredAction, registeredActionForm, type RegisteredActionName } from './command-form.ts';
 import { UsageError } from '../errors.ts';
 import { field } from './presentation.ts';
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { listClass } from 'circle-design/components/list-row';
 
 /** A form's fields, trimmed; absent fields are the empty string. */
 export type Form = { get(name: string): string };
@@ -589,12 +593,12 @@ export async function displayCommandLine(ctx: PageContext, argv: readonly string
 function outputStreams(run: CommandRun, scrub: boolean): Html {
   const stdout = scrub ? scrubInternalIds(run.stdout.join('\n')) : run.stdout.join('\n');
   const stderr = scrub ? scrubInternalIds(run.stderr.join('\n')) : run.stderr.join('\n');
-  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="${BASE.failed}"><code>${stderr}</code></pre>` : ''}`;
 }
 
-function runLines(run: CommandRun, notice: string | null): Html {
-  return html`<p class="${run.code === 0 ? 'ok' : 'error'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
-${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}${outputStreams(run, true)}`;
+function runLines(run: CommandRun, once: string | null): Html {
+  return html`<p class="${run.code === 0 ? 'ok' : BASE.failed}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
+${once !== null && run.code === 0 ? html`${notice(html`${once}`)}` : ''}${outputStreams(run, true)}`;
 }
 
 /** The chrome of a management result: the place of the navigation the action belongs to. */
@@ -615,15 +619,15 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
   const afterMember = last.code !== 0 || action !== ACTIONS['member-add'] || form === undefined
     ? ''
     : form.get('connect') === 'token'
-      ? card({ title: '写入成员的客户端',hint:'把令牌保存为成员客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx))}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
-      : card({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时，成员在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
+      ? card({ title: '写入成员的客户端',hint:'把令牌保存为成员客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`${commandBlock(circleEntry(originOf(ctx)))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
+      : card({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时，成员在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`${commandBlock(circleEntry(originOf(ctx), false))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
   const afterSystem = last.code === 0 && action === ACTIONS['system-add'] && form !== undefined && (form.get('audience') === 'none' || form.get('audience') === '')
     ? card({ title: '使用对象' }, html`<p>还没有分配，暂时谁都不能使用。可在连接页或团队页再分配。</p>`)
     : '';
   const after = html`${afterMember}${afterSystem}`;
   return {
     status: last.code === 0 ? 200 : last.code === 2 ? 400 : 409,
-    body: page({...actionChrome(ctx, action),...(last.code===0?{notice:doneNotice(action.title)}:{})}, html`<div class="ch-section">${body}${after}</div><p>${link(action.back, '返回')}</p>`),
+    body: page({...actionChrome(ctx, action),...(last.code===0?{notice:doneNotice(action.title)}:{})}, html`<div class="hub-stack">${body}${after}</div><p>${link(action.back, '返回')}</p>`),
   };
 }
 
@@ -638,15 +642,15 @@ export function jobsSection(jobs: readonly Job[]): Html {
     when(job.started),
     link(`/console/admin/jobs/${job.id}`, `${job.title}：${job.argv.slice(2).join(' ')}`),
     job.by,
-    html`${jobState(job)}${job.finished === null ? '' : html` <span class="ch-meta">${when(job.finished)}</span>`}`,
+    html`${jobState(job)}${job.finished === null ? '' : html` <span class="${BASE.meta}">${when(job.finished)}</span>`}`,
   ]), '尚无后台任务'));
 }
 
 export function jobPage(ctx: PageContext, job: Job | undefined): PageResult {
-  const chrome = ctx.chrome('后台任务', { active: 'knowledge', sub: html`${link('/console/operations/knowledge', '导入公共知识')} · 后台任务`, hint:'命令结果尚未返回时显示未知；结果返回后更新本页。服务重启后不再列出之前的后台任务，它们写下的记录保留。' });
+  const chrome = ctx.chrome('后台任务', { active: 'knowledge', facts: [link('/console/operations/knowledge', '导入公共知识'), '后台任务'], hint:'命令结果尚未返回时显示未知；结果返回后更新本页。服务重启后不再列出之前的后台任务，它们写下的记录保留。' });
   if (job === undefined) return { status: 404, body: page(chrome, html`${card(null, html`<p>没有这个任务</p>`)}<p>${link('/console/operations/knowledge', '返回')}</p>`) };
   const state = job.result === null
-    ? html`<p class="notice">尚未收到命令执行结果</p>`
+    ? html`${notice(html`尚未收到命令执行结果`)}`
     : runLines(job.result, null);
   return {
     status: 200,
@@ -709,7 +713,7 @@ export interface PublishStageResult {
 
 /** Renders an ordered pack list when staging or checking a multi-pack bundle. */
 export function bundleSummaryList(items: readonly StagedBundleItem[]): Html {
-  return html`<ul class="ch-plain-list">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
+  return html`<ul class="${listClass({ plain: true })}">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="${BASE.meta}">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
 }
 
 /**
@@ -814,12 +818,16 @@ const publishAction = (ctx: PageContext, kind: PackKind = publishingKind(ctx)): 
   ...publication(ctx, kind), build: () => { throw new FormError('请上传发布内容'); },
 });
 const PACK_STEP_NAMES = ['上传', '发布校验', '发布', '完成'] as const;
+/** The steps after 发布校验: staged, 发布 is next; the same content already published, every step is done; otherwise
+ *  发布校验 is the step that failed (its errors, or a stage that could not be saved). */
+const stagedSteps = (result: { stage: unknown; published: unknown }): Html =>
+  result.stage !== null ? stepper(PACK_STEP_NAMES, 2) : result.published !== null ? stepper(PACK_STEP_NAMES, PACK_STEP_NAMES.length) : stepper(PACK_STEP_NAMES, 1, { failed: true });
 
 /** The 发布 and 放弃 forms of a stage, with the session's CSRF token. */
 export function stageForms(stage: StagedPack, csrf: string): Html {
   const options = { inline: true, kind: stage.kind };
   const id = html`<input type="hidden" name="stage" value="${stage.id}">`;
-  return html`<div class="ch-actions">${actionForm('pack-publish', csrf, id, '发布', { ...options, primary: false })}${actionForm('pack-discard', csrf, id, '放弃', options)}</div>`;
+  return html`<div class="${BASE.actions}">${actionForm('pack-publish', csrf, id, '发布', { ...options, primary: false })}${actionForm('pack-discard', csrf, id, '放弃', options)}</div>`;
 }
 
 function checkLines(run: CommandRun): Html {
@@ -854,7 +862,7 @@ export function stageResultPage(ctx: PageContext, result: StageResult): PageResu
   const status = run.code === 0 ? 200 : run.code === 2 ? 400 : 409;
   return {
     status,
-    body: page(actionChrome(ctx, action), html`${stepper(PACK_STEP_NAMES, stage !== null ? 2 : 1)}<div class="ch-section">${card({ title: '发布校验', meta: code('circle-hub pack publish <文件夹> --stage --dry-run') }, checkLines(run))}${next}</div><p>${link(action.back, '返回')}</p>`),
+    body: page(actionChrome(ctx, action), html`${stagedSteps(result)}<div class="hub-stack">${card({ title: '发布校验', meta: code('circle-hub pack publish <文件夹> --stage --dry-run') }, checkLines(run))}${next}</div><p>${link(action.back, '返回')}</p>`),
   };
 }
 
@@ -870,17 +878,17 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
   if (kind === 'product') {
     return card({ title: '启用产品知识来源', hint: '启用后可在「导入公共知识」按产品来源导入。' }, html`${
       registeredActionForm('pack-activate', csrf, '启用', { values: { pack: stage.pack }, primary: true })
-    }<p class="ch-meta">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
+    }<p class="${BASE.meta}">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
   }
   if (kind === 'system') {
     return card({ title: '接入业务系统', hint: '用刚发布的业务系统接入创建连接。' },
-      html`<p><a class="ch-btn ch-btn--primary" href="/console/operations/system?system_pack=${encodeURIComponent(stage.pack)}">立即接入</a></p>`);
+      html`<p><a class="${btnClass({ variant: 'primary' })}" href="/console/operations/system?system_pack=${encodeURIComponent(stage.pack)}">立即接入</a></p>`);
   }
   if (kind === 'workflow') {
     const teamsApi = (ctx.deps.records as { teams?: { list(by: PageContext['principal']): Promise<Array<{ id: string; name: string; deleted_at: string | null }>> } }).teams;
     const teams = teamsApi === undefined ? [] : (await teamsApi.list(ctx.principal)).filter((row) => row.id !== 'team' && row.deleted_at === null);
     const teamField = teams.length === 0
-      ? html`<p class="ch-meta">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
+      ? html`<p class="${BASE.meta}">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
     return card({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通成员须通过团队或成员单独分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({
@@ -903,7 +911,7 @@ export async function publishResultPage(ctx: PageContext, result: PublishStageRe
   const follow = run.code === 0 ? await publishFollowUp(ctx, result.stage ?? undefined) : html``;
   return {
     status,
-    body: page(actionChrome(ctx, action), html`${stepper(PACK_STEP_NAMES, run.code === 0 ? 4 : 2)}<div class="ch-section">${card({ title: '发布', meta: code('circle-hub pack publish <文件夹> --stage') }, runLines(run, null))}${follow}</div><p>${run.code === 0 ? html`${link(packHome(result.stage?.kind??publishingKind(ctx)).path,`查看${uiLabelOf('pack_kind',result.stage?.kind??publishingKind(ctx))}`)} · ` : ''}${link(action.back, '返回')}</p>`),
+    body: page(actionChrome(ctx, action), html`${run.code === 0 ? stepper(PACK_STEP_NAMES, PACK_STEP_NAMES.length) : stepper(PACK_STEP_NAMES, 2, { failed: true })}<div class="hub-stack">${card({ title: '发布', meta: code('circle-hub pack publish <文件夹> --stage') }, runLines(run, null))}${follow}</div><p>${run.code === 0 ? html`${link(packHome(result.stage?.kind??publishingKind(ctx)).path,`查看${uiLabelOf('pack_kind',result.stage?.kind??publishingKind(ctx))}`)} · ` : ''}${link(action.back, '返回')}</p>`),
   };
 }
 

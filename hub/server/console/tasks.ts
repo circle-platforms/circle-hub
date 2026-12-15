@@ -18,6 +18,9 @@ import { pendingCount, phaseOf, primaryResult, statisticsDot, statisticsFill, ta
 import { card, kpi, chip, duration, when, fullTime, clock, localMinute, type DotState } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { environmentState } from './connections.ts';
+import { BASE } from 'circle-design/base';
+import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { statsClass } from 'circle-design/components/stat';
 
 export interface TaskRow {
   run: RunRecordView;
@@ -105,7 +108,7 @@ export function taskTitle(run: Pick<RunRecordView, 'pack'|'pack_space'>, titles:
 
 export function resultCell(row: Pick<TaskRow, 'statistics' | 'pending' | 'lastActivityAt'>): Html {
   const awaiting = row.statistics?.phase === 'awaiting' && row.lastActivityAt
-    ? html` <span class="ch-meta">还没有提交结果（最近一次活动 ${localMinute(row.lastActivityAt)}）</span>`
+    ? html` <span class="${BASE.meta}">还没有提交结果（最近一次活动 ${localMinute(row.lastActivityAt)}）</span>`
     : '';
   return html`${taskChip(row.statistics)}${row.statistics?.disposition === 'accepted' && row.pending > 0 ? html` ${chip(`${row.pending} 项未决`, 'unknown')}` : ''}${awaiting}`;
 }
@@ -119,8 +122,8 @@ export async function taskHead(ctx: PageContext, detail: RunDetail, titles: Read
   const who = run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner);
   const line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
   return card(null, html`<div class="dhead"><div class="grow">
-<div class="ch-actions"><h2 class="ch-panel-title" title="需人工处理的事项在对应的客户端中完成">${taskTitle(run, titles)}</h2>${resultCell({ statistics, pending })}</div>
-<p class="ch-meta">工作流 ${taskTitle(run,titles)}${line ? ` · ${line}` : ''} · 执行人 ${who} · 开始于 ${when(run.started_at)}</p>
+<div class="${BASE.actions}"><h2 class="${INSPECTOR_PARTS.title}" title="需人工处理的事项在对应的客户端中完成">${taskTitle(run, titles)}</h2>${resultCell({ statistics, pending })}</div>
+<p class="${BASE.meta}">工作流 ${taskTitle(run,titles)}${line ? ` · ${line}` : ''} · 执行人 ${who} · 开始于 ${when(run.started_at)}</p>
 </div></div>`);
 }
 
@@ -318,8 +321,8 @@ export async function taskWaterfall(ctx: PageContext, detail: RunDetail, read?: 
   const pending = pendingCount(detail);
   const waiting = steps.filter((s) => s.open === true).reduce((sum, s) => sum + (s.count ?? 1), 0);
   const total = calls.length === 0 ? null : Date.parse([...calls].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0].at) - Math.min(...calls.map((c) => Date.parse(c.at) - c.duration_ms));
-  const summary=html`<div class="ch-stats">${kpi('工具调用',toolCalls)}${kpi('条目',detail.run.items.length)}${kpi('未决项',pending)}${kpi(uiLabelOf('request_status','waiting'),waiting)}${kpi('从第一次调用到最后一次',total===null?'暂无数据':duration(total))}</div>`;
-  const process=card({title:'执行过程',hint:'工具调用跨度是 Hub 处理时间；调用间空档未由 Hub 观测，不代表客户端计算耗时或执行位置。等待回应中的右端是当前截至时间。执行标记按核对时间（缺失时按任务起点）定位，不表示执行完成时间。'},html`${summary}${timeline('执行过程',steps.map(s=>({label:s.name,detail:[s.sub,s.dur].filter(Boolean).join(' · '),start:s.start,end:s.end,point:s.point})),open?'截至 '+clock(now):clock(t0)+' 至 '+clock(t1))}${callsShown?'':html`<p class="ch-meta">调用记录暂不可用，只显示 Hub 校验与请求。</p>`}`);
+  const summary=html`<div class="${statsClass({ plain: true })}">${kpi('工具调用',toolCalls)}${kpi('条目',detail.run.items.length)}${kpi('未决项',pending)}${kpi(uiLabelOf('request_status','waiting'),waiting)}${kpi('从第一次调用到最后一次',total===null?'暂无数据':duration(total))}</div>`;
+  const process=card({title:'执行过程',hint:'工具调用跨度是 Hub 处理时间；调用间空档未由 Hub 观测，不代表客户端计算耗时或执行位置。等待回应中的右端是当前截至时间。执行标记按核对时间（缺失时按任务起点）定位，不表示执行完成时间。'},html`${summary}${timeline('执行过程',steps.map(s=>({label:s.name,detail:[s.sub,s.dur].filter(Boolean).join(' · '),start:s.start,end:s.end,point:s.point})),open?'截至 '+clock(now):clock(t0)+' 至 '+clock(t1))}${callsShown?'':html`<p class="${BASE.meta}">调用记录暂不可用，只显示 Hub 校验与请求。</p>`}`);
   const slow=[...calls].sort((a,b)=>b.duration_ms-a.duration_ms).slice(0,3);
   const longest=slow.length?comparisons('耗时最长的调用',slow.map(line=>({label:toolName(line.tool),value:line.duration_ms})),undefined,{rows:'调用',column:'耗时（毫秒）',unit:'毫秒'}):'';
   return html`${process}${longest === '' ? '' : html`<div>${longest}</div>`}`;

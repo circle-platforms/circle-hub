@@ -48,21 +48,21 @@ test('space panels show all four readable scopes and only verified own knowledge
  assert.match(home.body,/与我共享 › 合成控制台接收人 › 共享经验/);
  const own=await browser.get(space({space:owner.user.id,path:verified.path}));assert.equal(own.status,200,own.body);
  // The trail is an ordered list of links whose separators the style sheet draws: the places above, then the page itself.
- assert.deepEqual([.../<nav class="ch-crumbs" aria-label="位置"><ol>(.*?)<\/ol><\/nav>/.exec(own.body)![1].matchAll(/<li><a href="[^"]*"( aria-current="page")?>([^<]*)<\/a><\/li>/g)].map(item=>[item[2],item[1]!==undefined]),[['知识库',false],['我的',false],['方法',false],['认证',true]]);
+ assert.deepEqual([.../<nav class="ch-crumbs" aria-label="位置"><ol class="ch-crumbs-list">(.*?)<\/ol><\/nav>/.exec(own.body)![1].matchAll(/<li class="ch-crumbs-item"><a class="ch-crumbs-(?:link|current)" href="[^"]*"( aria-current="page")?>([^<]*)<\/a><\/li>/g)].map(item=>[item[2],item[1]!==undefined]),[['知识库',false],['我的',false],['方法',false],['认证',true]]);
  assert.match(own.body,/<h1[^>]*>认证<\/h1>/);assert.doesNotMatch(own.body,/id="page-sub"/);assert.match(own.body,new RegExp('name="selected_entry" value="'+verified.entry+'"'));
  assert.doesNotMatch(own.body,new RegExp('name="selected_entry" value="'+note+'"'));assert.match(own.body,/type="checkbox"/);
- assert.match(own.body,/<span class="ch-badge ch-badge--pass"><span[^>]*><\/span>已验证<\/span>/);assert.match(own.body,/<span class="ch-badge ch-badge--pending"><span[^>]*><\/span>待验证<\/span>/);
+ assert.match(own.body,/<span class="ch-badge ch-badge--pass"><svg class="ch-i"[^>]*>[\s\S]*?<\/svg>已验证<\/span>/);assert.match(own.body,/<span class="ch-badge ch-badge--pending"><svg class="ch-i"[^>]*>[\s\S]*?<\/svg>待验证<\/span>/);
  // Issue 227: the verified status carries its scope beside it in the list and visibly in the entry's own view.
  assert.match(own.body,/已验证<\/span><span class="ch-tip-bubble"|已验证<\/span>[\s\S]{0,40}ch-tip-bubble/);assert.ok(own.body.includes('已逐字核对来源引文与路径，不代表陈述已获事实确认。'));
  {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.match(detail.body,/<p class="ch-meta" data-verified-scope>已逐字核对来源引文与路径，不代表陈述已获事实确认。<\/p>/);}
  assert.match(textOf(parse(own.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(own.body,/上限 1073741824 字节/);
- assert.match(own.body,/<details class="ch-section" id="knowledge-history"><summary[^>]*>知识版本记录<\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>知识版本记录/);
+ assert.match(own.body,/<details class="ch-accordion-item" id="knowledge-history"><summary[^>]*><svg[^>]*>[\s\S]*?<\/svg><span class="ch-accordion-title">知识版本记录<\/span><\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>(?:<svg[^>]*>[\s\S]*?<\/svg>)?<span class="ch-accordion-title">知识版本记录/);
  // The label says which version it is, and the hover text gives the full time with its zone (wording table, W37 and W38).
- assert.match(own.body,/<span class="nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
+ assert.match(own.body,/<span class="ch-nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
  assert.equal((own.body.match(/href="#grant-knowledge"/g)??[]).length,1);
  const checked=await browser.post('/console/knowledge/do/grant',{csrf:csrf(own.body),path:verified.path,audience:'administrators',member:reader.user.name,preview_grant:'1'});
  assert.equal(checked.status,303);const checkedPage=await browser.get(String(checked.headers.location));
- assert.match(checkedPage.body,/<option value="administrators" selected>/);assert.equal((await hub.hub.knowledge.spaces!.grants(owner.principal)).length,0,'preview grants nothing');
+ assert.match(checkedPage.body,/<input type="radio" name="audience" value="administrators" checked>/);assert.equal((await hub.hub.knowledge.spaces!.grants(owner.principal)).length,0,'preview grants nothing');
  const shared=await browser.get(knowledge('shared'));assert.match(shared.body,/来自 合成控制台接收人/);assert.match(shared.body,/合成接收范围观察/);
  const outsider=await adminBrowser.get(knowledge('shared'));assert.doesNotMatch(outsider.body,/合成接收范围观察/);
  const metadata=await adminBrowser.get('/console/team/'+owner.user.id);assert.equal(metadata.status,200,metadata.body);assert.match(metadata.body,/私人空间容量/);assert.doesNotMatch(metadata.body,/合成认证观察|合成待验证笔记|本文件夹条目/);
@@ -139,7 +139,7 @@ test('memory modes remain private, reject evidence binding and accept independen
  assert.equal((await other.call('get_nodes',{memory:{document:memoryDocument}})).isError,true);
  const own=await browser.get(memory({scope:'personal'}));assert.match(own.body,/memory-grants/);
  // Issue 244: a memory's size reads in the console's unit style with the exact count in its tooltip, not as "N 字节".
- assert.match(own.body,/<span class="nowrap" title="[\d,]+ 字节">[\d.,]+ (?:B|KB|MB)<\/span>/);assert.doesNotMatch(own.body,/<span class="nowrap">[\d,]+ 字节<\/span>/);
+ assert.match(own.body,/<span class="ch-nowrap" title="[\d,]+ 字节">[\d.,]+ (?:B|KB|MB)<\/span>/);assert.doesNotMatch(own.body,/<span class="ch-nowrap">[\d,]+ 字节<\/span>/);
  assert.equal((await browser.post('/console/knowledge/do/memory-grant',{csrf:csrf(own.body),path:'/偏好',audience:'member',member:reader.user.name})).status,303);
  const browsed=await other.call('get_nodes',{memory:{document:memoryDocument}});assert.equal(browsed.isError,false,browsed.text);assert.equal(browsed.out.memory_document?.auto_load_allowed,false);
  assert.equal((await other.call('get_nodes',{memory:{document:memoryDocument,version:memoryVersion,for_session:true}})).isError,true);
@@ -183,11 +183,11 @@ test('entry inspectors keep counts with labels and one ordered action row; openi
  const path=space({space:owner.user.id,path:'/方法/认证',root:current.root,entry:current.entry});
  const before=await hub.records.store.watermark!(),reply=await browser.get(path);
  assert.equal(reply.status,200,reply.body);
- assert.match(reply.body,/<h2 class="ch-section-label"[^>]*>来源 · 1<\/h2>/);
- const foot=/<footer class="ch-inspector-actions">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
+ assert.match(reply.body,/<h2 class="ch-section-title"[^>]*>来源 <span class="ch-section-count">1<\/span><\/h2>/);
+ const foot=/<footer class="ch-inspector-foot">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
   assert.match(foot,/ch-btn--ghost[^>]*>知识版本记录<\/a>[\s\S]*ch-btn--danger[^>]*>撤回…<\/a>[\s\S]*ch-btn--secondary[^>]*>分享到公共空间…<\/a>[\s\S]*ch-btn--primary[^>]*>编辑<\/a>/);
  assert.doesNotMatch(foot,/<details|<summary|<form/);
- assert.match(reply.body,/<div class="ch-dialog" id="withdraw-entry"[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);
+ assert.match(reply.body,/<div class="ch-dialog-layer" id="withdraw-entry">[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);
  const confirmation=await browser.get(path+'#withdraw-entry');assert.equal(confirmation.status,200);
  assert.equal(await hub.records.store.watermark!(),before,'GET selection and confirmation never perform a withdrawal');
  assert.equal((await spaces.entry(owner.principal,current.root,'/方法/认证',current.entry))?.row.status,'verified');

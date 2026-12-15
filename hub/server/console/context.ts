@@ -5,6 +5,7 @@ import { componentEndpointPath } from '../component-path.ts';
 import { code, html, link, page, type Html, type PageChrome } from './html.ts';
 import type { RebuildNeeded } from './reset.ts';
 import { overviewPath } from './routes.ts';
+import { BASE } from 'circle-design/base';
 
 export interface HubFacts {
   release: string | null;
@@ -17,7 +18,7 @@ export interface PageContext {
   principal: Principal;
   admin: boolean;
   url: URL;
-  chrome: (title: string, extra?: Pick<PageChrome, 'active' | 'sub' | 'hint' | 'actions' | 'crumbs'>) => PageChrome;
+  chrome: (title: string, extra?: Pick<PageChrome, 'active' | 'facts' | 'hint' | 'actions' | 'crumbs'>) => PageChrome;
   csrf?: string;
   personalEpoch?: string;
   feedback?: string;
@@ -73,7 +74,7 @@ export function circleEntry(origin: string, token = true): string {
 export function componentEntriesNote(deps: Pick<ServerDeps, 'components'>, origin: string): Html | '' {
   const components = deps.components ?? [];
   if (components.length === 0) return '';
-  return html`<p class="ch-meta" data-component-entries>本 Hub 提供的组件各有自己的 MCP 地址，工具不在上面的条目里：${components.map((component, index) => html`${index > 0 ? '；' : ''}${component.title} ${code(`${origin}${componentEndpointPath(component.id)}`)}`)}。Circle 连接本 Hub 后自动带上这些组件；其他客户端把每个地址再加成一个 MCP 条目，登录方式与上面的条目相同。</p>`;
+  return html`<p class="${BASE.meta}" data-component-entries>本 Hub 提供的组件各有自己的 MCP 地址，工具不在上面的条目里：${components.map((component, index) => html`${index > 0 ? '；' : ''}${component.title} ${code(`${origin}${componentEndpointPath(component.id)}`)}`)}。Circle 连接本 Hub 后自动带上这些组件；其他客户端把每个地址再加成一个 MCP 条目，登录方式与上面的条目相同。</p>`;
 }
 
 export function originOf(ctx: PageContext): string {

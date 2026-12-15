@@ -4,7 +4,7 @@ import { isEntryKind, isNodeLevel, uiLabelOf } from '../../../contracts/generate
 import { packPurpose } from './pack-display.ts';
 import { knowledgeContext, knowledgeTabs, spaceLayout } from './space-layout.ts';
 import { coverageText } from '../claims.ts';
-import { html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
+import { href, html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
 import { button, sectionHead } from './ui.ts';
 import { citationsLine, countText, nodeCitations } from './citations.ts';
 import { loadKnowledgeNodes } from './knowledge-reads.ts';
@@ -13,7 +13,7 @@ import {knowledgeHome} from './knowledge-home.ts';
 import {sourceArchivePage} from './source-archive.ts';
 import {memoryPage} from './memory.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { filterForm, nextPage, selectControl } from './components.ts';
+import { emptyLine, filterField, filterForm, nextPage, pager, selectControl, toolbar } from './components.ts';
 import {
   knowledgeDiffPath,
   knowledgePath,
@@ -25,6 +25,9 @@ import {
 } from './routes.ts';
 import { SHA256, param } from './params.ts';
 import { timestamp } from './knowledge-display.ts';
+import { BASE } from 'circle-design/base';
+import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { listClass } from 'circle-design/components/list-row';
 
 export interface ProductLine {
   id: string;
@@ -115,16 +118,16 @@ export async function knowledgePage(ctx: PageContext): Promise<PageResult> {
     const versions = builds.filter(build => build.root !== null).map(build => ({root: build.root!, label: `${build.line} / ${build.name}`}));
     if (unversioned !== null) versions.push({root: unversioned.root, label: '不分版本'});
     const options = versions;
-    const diff = options.length === 0 ? html`` : filterForm(
+    const diff = options.length === 0 ? html`` : toolbar(filterForm(
       knowledgeDiffPath(),
-      html`<h3 title="两个版本之间新增、删除与修改的条目">产品版本差异</h3><label>从 ${selectControl('from', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === Math.min(1, options.length - 1) })))}</label><label>到 ${selectControl('to', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === 0 })))}</label>`,
+      html`<h3 title="两个版本之间新增、删除与修改的条目">产品版本差异</h3>${filterField('从', selectControl('from', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === Math.min(1, options.length - 1) }))))}${filterField('到', selectControl('to', options.map((version, i) => ({ value: version.root, label: version.label, selected: i === 0 }))))}`,
       '比较',
       `${line.title}版本差异`,
-    );
+    ));
     blocks.push(
       knowledgePanel(
         { title: line.title, meta: html`名称：${line.names.length > 0 ? line.names.join('、') : '未声明'}`, hint: '当前版本为该版本线最新产出的知识；内容变化后内容哈希随之改变。' },
-        html`${table(['产品版本', '名称族', '构建', '已发布', '已产出版本', '当前知识版本', '根', '产出时间'], rows, '还没有构建')}<div class="ch-actions">${link(knowledgeProductPath(), '全部构建', { id: line.id })}</div>${diff}`,
+        html`${table(['产品版本', '名称族', '构建', '已发布', '已产出版本', '当前知识版本', '根', '产出时间'], rows, '还没有构建')}<div class="${BASE.actions}">${link(knowledgeProductPath(), '全部构建', { id: line.id })}</div>${diff}`,
       ),
     );
   }
@@ -133,7 +136,7 @@ export async function knowledgePage(ctx: PageContext): Promise<PageResult> {
   return {
     status: 200,
     body: knowledgeShell(ctx.chrome('知识库', { active: 'knowledge', hint: ctx.deps.knowledge.spaces?'我的、团队与与本账户共享的知识；已验证与待验证内容分别标示':'统一的知识库：每条知识均附来源，按产品线与版本组织', ...(actions === undefined ? {} : { actions }) }), html`${ctx.deps.knowledge.spaces?spaces:flow}${sources}${pending}
-${liveModule('lines', ['knowledge.published'], lines.length === 0 ? knowledgePanel({ title: ctx.deps.knowledge.spaces?'产品文件夹':'公共知识' }, html`<p class="empty">${ctx.deps.knowledge.spaces?'没有可读的产品文件夹':ctx.admin ? '还没有公共知识；公共知识按产品线组织，发布产品知识来源后可在此浏览和导入' : '没有可读的公共知识；成员可读分配给自己的工作流所绑定的产品线'}</p>`) : html`${sectionHead('按产品线浏览', undefined, undefined, undefined, '可读的产品线及其版本')}<div class="ch-section">${blocks}</div>`)}`,html`<section class="ch-section"><h2 class="ch-panel-title">公共知识</h2></section>${stat('可读产品线',lines.length)}${lines.length?knowledgePanel({title:'产品线'},html`<ul class="ch-feed">${lines.map(line=>html`<li>${link(knowledgeProductPath(),line.title,{id:line.id})}</li>`)}</ul>`):''}`),  };
+${liveModule('lines', ['knowledge.published'], lines.length === 0 ? knowledgePanel({ title: ctx.deps.knowledge.spaces?'产品文件夹':'公共知识' }, html`${emptyLine(html`${ctx.deps.knowledge.spaces?'没有可读的产品文件夹':ctx.admin ? '还没有公共知识；公共知识按产品线组织，发布产品知识来源后可在此浏览和导入' : '没有可读的公共知识；成员可读分配给自己的工作流所绑定的产品线'}`)}`) : html`${sectionHead('按产品线浏览', undefined, undefined, undefined, '可读的产品线及其版本')}<div class="hub-stack">${blocks}</div>`)}`,html`<section class="hub-stack"><h2 class="${INSPECTOR_PARTS.title}">公共知识</h2></section>${stat('可读产品线',lines.length)}${lines.length?knowledgePanel({title:'产品线'},html`<ul class="${listClass({ lines: true })}">${lines.map(line=>html`<li>${link(knowledgeProductPath(),line.title,{id:line.id})}</li>`)}</ul>`):''}`),  };
 }
 
 function pagedArray<T>(ctx:PageContext,values:readonly T[],size:number,key:string,scope:string):{items:readonly T[];next:string|null;start:number}|null {
@@ -171,11 +174,11 @@ export async function productPage(ctx: PageContext): Promise<PageResult> {
     b.released_at ?? '未发布',
     b.root === null ? '尚未产出' : link(knowledgeRootPath(), '查看知识版本', { root: b.root }),
   ]);
-  const more = html`<p>分页：本页 ${shown.length?listing.start+1:0} 至 ${listing.start+shown.length}，共 ${builds.length} 个${listing.next?html`；${link(knowledgeProductPath(),'下一页',{id:line.id,line:versionLine,cursor:listing.next})}`:''}</p>`;
+  const more = pager({ info: html`分页：本页 ${shown.length?listing.start+1:0} 至 ${listing.start+shown.length}，共 ${builds.length} 个`, next: listing.next ? { href: href(knowledgeProductPath(),{id:line.id,line:versionLine,cursor:listing.next}), label: '下一页' } : undefined });
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome(`${line.title}${versionLine ? ` ${versionLine}` : ''}`, { active: 'knowledge', sub: html`${link(knowledgePath(), '知识库')} · 构建` }),
+      ctx.chrome(`${line.title}${versionLine ? ` ${versionLine}` : ''}`, { active: 'knowledge', facts: [link(knowledgePath(), '知识库'), '构建'] }),
       html`<p>名称：${line.names.join('、') || '未声明'}</p>${table(['构建', '名称族', '版本线', '别名', '平台', '构建时间', '发布时间', '根'], rows, '没有构建')}${more}`,
     ),
   };
@@ -188,7 +191,7 @@ export async function rootPage(ctx: PageContext): Promise<PageResult> {
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome('知识版本', { active: 'knowledge', crumbs: [link(knowledgePath(),'知识库')] }),
+      ctx.chrome('知识版本', { active: 'knowledge', crumbs: [{href:href(knowledgePath()),label:'知识库'}] }),
       html`<p>${link(knowledgeTreePath(), '浏览条目', { root, path: '/' })}</p>${technicalCode(root)}
 ${table(
   ['组成记录', '产品线', '构建', '名称族', '版本线', '产出时间'],
@@ -214,7 +217,7 @@ export async function treePage(ctx: PageContext): Promise<PageResult> {
       const found = byEntry.get(entry);
       if (found === undefined || found.grounds === null) return '未记录';
       if (found.grounds.length === 0) return '未记录来源';
-      return html`${found.grounds.map((ground) => html`<div>${technicalCode(ground)}</div>`)}${found.grounds_truncated ? html`<div class="ch-meta">仅列出前 ${found.grounds.length} 条</div>` : ''}`;
+      return html`${found.grounds.map((ground) => html`<div>${technicalCode(ground)}</div>`)}${found.grounds_truncated ? html`<div class="${BASE.meta}">仅列出前 ${found.grounds.length} 条</div>` : ''}`;
     };
     return knowledgeSection(
       `${node.path}（${isNodeLevel(node.level) ? uiLabelOf('node_level', node.level) : node.level}）`,
@@ -239,7 +242,7 @@ ${table(
     ];
   }),
   '没有条目',
-)}${cited?.entries_truncated ? html`<p class="ch-meta">条目较多，仅前 ${cited.entries.length} 条给出来源与被引用次数。</p>` : ''}`,
+)}${cited?.entries_truncated ? html`<p class="${BASE.meta}">条目较多，仅前 ${cited.entries.length} 条给出来源与被引用次数。</p>` : ''}`,
     );
   });
   const parent = path === '/' ? null : path.slice(0, path.lastIndexOf('/')) || '/';
@@ -247,8 +250,8 @@ ${table(
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome('知识条目', { active: 'knowledge', sub: html`${link(knowledgePath(), '知识库')} · ${path}` }),
-      html`<div class="ch-actions">知识版本 ${technicalCode(root)}${parent === null ? '' : html` · ${link(knowledgeTreePath(), '上一级', { root, path: parent })}`}</div>
+      ctx.chrome('知识条目', { active: 'knowledge', facts: [link(knowledgePath(), '知识库'), path] }),
+      html`<div class="${BASE.actions}">知识版本 ${technicalCode(root)}${parent === null ? '' : html` · ${link(knowledgeTreePath(), '上一级', { root, path: parent })}`}</div>
 <p>覆盖：${coverageText(nodes.coverage) ?? '未记录'}</p>${parts}${next}`,
     ),
   };
@@ -268,13 +271,13 @@ export async function diffPage(ctx: PageContext): Promise<PageResult> {
     const parameters:Record<string,string>={from,to};
     for(const [name] of lists){const value=param(ctx,`${name}_cursor`);if(value!==undefined)parameters[`${name}_cursor`]=value;}
     if(listing.next)parameters[`${key}_cursor`]=listing.next;
-    return html`${table(['路径'],listing.items.map(p=>[link(knowledgeTreePath(),p,{root,path:p})]),'没有')}<p>分页：本页 ${listing.items.length} 条，共 ${paths.length} 条${listing.next?html`；${link(knowledgeDiffPath(),'下一页',parameters)}`:''}</p>`;
+    return html`${table(['路径'],listing.items.map(p=>[link(knowledgeTreePath(),p,{root,path:p})]),'没有')}${pager({ info: html`分页：本页 ${listing.items.length} 条，共 ${paths.length} 条`, next: listing.next ? { href: href(knowledgeDiffPath(),parameters), label: '下一页' } : undefined })}`;
   };
   return {
     status: 200,
     body: knowledgeShell(
-      ctx.chrome('版本差异', { active: 'knowledge', sub: html`${link(knowledgePath(), '知识库')}` }),
-      html`<div class="ch-actions">从 ${technicalCode(from)} 到 ${technicalCode(to)}</div>
+      ctx.chrome('版本差异', { active: 'knowledge', facts: [link(knowledgePath(), '知识库')] }),
+      html`<div class="${BASE.actions}">从 ${technicalCode(from)} 到 ${technicalCode(to)}</div>
 ${knowledgeSection(`只在新根里（${diff.added.length}）`, listOf(0))}
 ${knowledgeSection(`只在旧根里（${diff.removed.length}）`, listOf(1))}
 ${knowledgeSection(`内容变了（${diff.modified.length}）`, listOf(2))}`,

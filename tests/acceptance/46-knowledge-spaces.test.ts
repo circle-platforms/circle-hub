@@ -226,7 +226,7 @@ test('console password sessions browse the three spaces and owner forms enforce 
   assert.equal(ownNode.status,200,ownNode.body);
   assert.match(ownNode.body,/合成控制台观察（修订）/);
   assert.match(ownNode.body,/class="ch-stat-label">被引用次数<\/span><span class="ch-stat-value">1<\/span>/);
-  assert.match(ownNode.body,/data-label="被引用"><span class="num nowrap">1<\/span>/);
+  assert.match(ownNode.body,/data-label="被引用"><span class="ch-nowrap">1<\/span>/);
   const sharedNode=await otherConsole.get(entryPage);
   assert.equal(sharedNode.status,200,sharedNode.body);
   assert.match(sharedNode.body,/合成控制台观察（修订）/);

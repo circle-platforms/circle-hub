@@ -76,7 +76,7 @@ test('the requests of the listed tasks name their audience and put overdue reque
   const tasksView=String((await runsPage(context(deps,'/console/runs'))).body);
   assert.doesNotMatch(tasksView,/合成逾期事实|data-requests/,'the task list carries no request table');
   assert.match(tasksView,/2 项请求等待回应中/,'and says per task how many requests wait');
-  assert.match(tasksView,/等待回应中的请求 <span class="ch-count">2<\/span>/);
+  assert.match(tasksView,/等待回应中的请求 <span class="ch-page-tabs-count">2<\/span>/);
   assert.doesNotMatch(tasksView,/aria-label="概况"/,'no summary pane repeats the list');
   const detailDeps={records:{callLog:{query:async()=>({items:[],next:null})}},runs:{getRun:async()=>({run:runRecord,latest:null,production:null,submissions:[],requests:[request,future,{...flagged,answered_by:'a'.repeat(64)}]})}};
   const detail=String((await runPage(context(detailDeps,`/console/runs/${runRecord.run}?tab=requests`),runRecord.run)).body);

@@ -1,3 +1,4 @@
+import { FONTS } from './fonts.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -140,14 +141,19 @@ test('anonymous, setup and signed-in pages render exactly the fixed CSP-allowed 
   }
 });
 
-test('fonts remain local, the orbit uses shared brand tokens, and favicon bytes stay unchanged', () => {
+test('the fonts are the library\'s, from this console, with local Chinese behind them; the orbit uses shared brand tokens, and favicon bytes stay unchanged', () => {
   const faces = CSS.match(/@font-face\s*\{[^}]+\}/g)!;
-  assert.equal(faces.length, 3);
-  for (const face of faces) {
+  const local = faces.filter((face) => face.includes("'Circle CJK'"));
+  assert.equal(local.length, 3);
+  for (const face of local) {
     assert.match(face, /size-adjust: 92%/);
     assert.match(face, /src: local\(/);
     assert.doesNotMatch(face, /url\(/);
   }
+  const served = faces.filter((face) => !face.includes("'Circle CJK'"));
+  assert.equal(served.length, FONTS.length);
+  for (const face of served) assert.match(face, /src: url\("\/console\/assets\/[0-9a-f]{64}\.woff2"\) format\("woff2"\)/);
+  for (const face of served.filter((face) => face.includes("'IBM Plex Sans SC'"))) assert.match(face, /size-adjust: 92%/);
   assert.match(CSS, /font-synthesis:none|font-synthesis: none/);
   for (const [i, color] of ['blue', 'violet', 'red', 'orange'].entries()) assert.ok(CSS.includes(`.ch-hubmark .s${i + 1} { fill: var(--brand-${color}); }`));
   assert.match(CSS, /--area: var\(--text-secondary\)/);

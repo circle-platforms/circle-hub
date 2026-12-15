@@ -12,13 +12,18 @@ export const LIVE_SCRIPT = `(() => {
   const due = new Set(), held = new Set();
   let shown = new Date(), broken = false, timer = 0, poll = 0, retry = 0, source = null, fetching = false;
   stop = () => { lifetime.abort();pending.abort();source?.close();clearTimeout(timer);clearTimeout(retry);clearInterval(poll); };
-  const mark = () => { state.hidden = !broken;state.textContent = broken ? '连接中断，数据截至 ' + shown.toLocaleTimeString('zh-CN',{hour12:false}) + '，正在重新连接' : ''; };
+  const stamp = state.querySelector('.ch-live-time');
+  const mark = () => {
+   state.hidden = !broken;state.dataset.state = broken ? 'reconnecting' : 'live';
+   const minute = shown.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+   if (broken && stamp.textContent !== minute) { stamp.textContent = minute;stamp.dateTime = shown.toISOString(); }
+  };
   const busy = m => { const target = document.querySelector(':target'),active = document.activeElement;return (target && m.contains(target)) || (active && m.contains(active) && active.matches('input,textarea,select')) || m.querySelector('form[aria-busy="true"],form[data-live-dirty]'); };
   const refresh = async ids => {
    if (fetching) { for (const id of ids) due.add(id);return; }
    const wanted = [...ids].map(id => document.getElementById(id)).filter(Boolean);
    if (!wanted.length) return;fetching = true;
-   for (const m of wanted) m.querySelectorAll('.ch-plot').forEach(plot => plot.classList.add('is-loading'));
+   for (const m of wanted) m.querySelectorAll('.ch-figure').forEach(figure => figure.classList.add('is-loading'));
    try {
     const answer = await fetch(location.href,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html','circle-hub-refresh':'live'},signal:pending.signal});
     if (answer.redirected && new URL(answer.url).pathname === '/console/login') { location.assign(answer.url);return; }
@@ -39,7 +44,7 @@ export const LIVE_SCRIPT = `(() => {
    } catch { /* Keep the last observation and the user's selection when a read fails. */ }
    finally {
     fetching = false;
-    for (const m of modules()) m.querySelectorAll('.ch-plot').forEach(plot => plot.classList.remove('is-loading'));
+    for (const m of modules()) m.querySelectorAll('.ch-figure').forEach(figure => figure.classList.remove('is-loading'));
     if (due.size && !lifetime.signal.aborted) schedule();
    }
   };

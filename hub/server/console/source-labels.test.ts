@@ -8,7 +8,7 @@ import {wordingProblems} from './testing-wording.ts';
 test('a declared source says who provided it and that nothing independent was collected, beside the formal label',()=>{
  const shown=String(sourceTypeLabel('declared'));
  assert.ok(shown.includes(uiLabelOf('provenance_type','declared')),'the formal label stays');
- assert.ok(shown.includes(`title="${DECLARED_SCOPE}"`)&&shown.includes(`aria-description="${DECLARED_SCOPE}"`),shown);
+ assert.ok(!shown.includes(`title="${DECLARED_SCOPE}"`)&&new RegExp(`aria-describedby="(tip-[0-9a-z-]+)">[\\s\\S]*<span class="ch-tip-bubble" id="\\1" role="tooltip" aria-hidden="true">${DECLARED_SCOPE}</span>`).test(shown),shown);
  assert.match(DECLARED_SCOPE,/内容由上传的人提供/);assert.match(DECLARED_SCOPE,/没有独立采集的证明/);
  assert.deepEqual(wordingProblems(shown),[]);
 });

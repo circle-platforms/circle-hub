@@ -13,11 +13,12 @@ import {
   settingsPath,
   setupPath,
 } from './routes.ts';
-import { postForm, selectControl, submitButton } from './components.ts';
+import { checkbox, postForm, selectControl, submitButton } from './components.ts';
 import { field } from './presentation.ts';
-import { code, html, link, page, type Html } from './html.ts';
+import { code, html, link, page, section, type Html } from './html.ts';
 import { box, callout, card } from './ui.ts';
 import type { PageContext, PageResult } from './context.ts';
+import { BASE } from 'circle-design/base';
 
 export type { RebuildNeeded };
 export type { RebuildConsoleContext };
@@ -48,7 +49,7 @@ const PAGE_HINT = '数据与本版本不兼容时的重建入口；平常重置�
 const ASYNC_NOTE = '预检正确后会打开确认页；真正执行走后台重建，不会在网页请求里同步停服。';
 
 function scopeHelp(): Html {
-  return html`<ul class="ch-meta">${RESET_SCOPES.map((row) => html`<li><b>${row.label}</b>：${row.clears}${row.keeps}</li>`)}</ul>`;
+  return html`<ul class="${BASE.meta}">${RESET_SCOPES.map((row) => html`<li><b>${row.label}</b>：${row.clears}${row.keeps}</li>`)}</ul>`;
 }
 
 export function resetRebuildSection(ctx: PageContext): Html {
@@ -56,11 +57,11 @@ export function resetRebuildSection(ctx: PageContext): Html {
   const selected = ctx.url.searchParams.get('reset_scope') ?? 'history';
   const keepOn = ctx.url.searchParams.get('keep_config') === '1' || ctx.url.searchParams.get('keep-config') === '1';
   const fields = html`${field('范围', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: row.label, selected: row.value === selected })), undefined, { required: true }), '只清所选范围；全部初始化会回到空库。')}
-<label class="check" data-wide-field><input type="checkbox" name="keep_config" value="1"${keepOn ? html` checked` : ''}> 保留配置重建</label>
-<p class="ch-meta">${KEEP_CONFIG_NOTE}</p>
+${checkbox({ name: 'keep_config', value: '1', checked: keepOn, label: '保留配置重建', wide: true })}
+<p class="${BASE.meta}">${KEEP_CONFIG_NOTE}</p>
 ${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `请输入「${RESET_CONFIRM_WORD}」再预检。`)}
-<p class="ch-meta">${ARCHIVE_NOTE}</p>
-<p class="ch-meta">${ASYNC_NOTE}</p>`;
+<p class="${BASE.meta}">${ARCHIVE_NOTE}</p>
+<p class="${BASE.meta}">${ASYNC_NOTE}</p>`;
   return html`<section id="reset-rebuild">${card({ title: '重置和重建', hint: '更新后不兼容、配置乱了、或想从头来时用这里。与命令行 circle-hub reset 是同一条命令。' },
     html`${callout('warn', html`<span>只有管理员可以执行。执行前请确认没有其他人正在写入 Hub。</span>`)}${scopeHelp()}${postForm({ action: adminDoPath('reset'), csrf: ctx.csrf ?? '', fields, submit: '预检所选范围', danger: true })}`)}</section>`;
 }
@@ -87,11 +88,11 @@ function operationPanel(operation: NonNullable<RebuildConsoleContext['operation'
     const backup = operation.report?.backup;
     const notices = operation.report?.notices ?? [];
     return html`${callout('info', html`<span>重建已结束。${archive ? html`归档：${code(archive)}。` : ''}${backup ? html`备份：${code(backup)}。` : ''}请继续首次设置。</span>`)}
-${notices.length === 0 ? '' : html`<ul class="ch-meta">${notices.map((row) => html`<li>${row.reason} ${row.nextAction}</li>`)}</ul>`}
+${notices.length === 0 ? '' : html`<ul class="${BASE.meta}">${notices.map((row) => html`<li>${row.reason} ${row.nextAction}</li>`)}</ul>`}
 <p>${link(setupPath(), '首次设置')} · ${link(overviewPath(), '返回总览')}</p>`;
   }
   return html`${callout('info', html`<span>重建进行中。可关闭本页；进度仍会继续。状态编号 ${code(operation.operationId)}。</span>`)}
-<p class="ch-meta">请每约 2 秒 ${link(rebuildPath() + '?operation=' + encodeURIComponent(operation.operationId), '刷新本页')}，或打开 ${link(statusHref, '状态')}（需同一已验证会话）。</p>`;
+<p class="${BASE.meta}">请每约 2 秒 ${link(rebuildPath() + '?operation=' + encodeURIComponent(operation.operationId), '刷新本页')}，或打开 ${link(statusHref, '状态')}（需同一已验证会话）。</p>`;
 }
 
 function planPanel(context: RebuildConsoleContext): Html {
@@ -99,35 +100,35 @@ function planPanel(context: RebuildConsoleContext): Html {
   if (!plan) return html``;
   const blocked = plan.blocked;
   const counts = plan.counts.map((row) => html`<li>${RESET_SCOPE_LABEL[row.scope]}：保留 ${row.retained}，清除 ${row.cleared === null ? '待定' : row.cleared}</li>`);
-  return html`<section class="ch-section"><h2 class="ch-section-label">预检结果</h2>
+  return section('预检结果', html`
 ${blocked.length ? callout('warn', html`<span>当前不能执行：${blocked.map((row) => `${row.reason} ${row.nextAction}`).join('；')}</span>`) : callout('info', html`<span>预检正确，可以确认执行。</span>`)}
-<ul class="ch-meta">${counts}</ul>
-</section>`;
+<ul class="${BASE.meta}">${counts}</ul>
+`);
 }
 
 function authorizedRebuildBody(context: RebuildConsoleContext): Html {
   const reason = context.rebuildNeeded?.reason ?? '当前数据与本版本对不上，不能继续按平常方式使用。';
   const detail = context.rebuildNeeded?.detail;
   if (context.operation) {
-    return html`${callout('warn', html`<span>${reason}</span>`)}${detail ? html`<p class="ch-meta">${detail}</p>` : ''}${operationPanel(context.operation)}`;
+    return html`${callout('warn', html`<span>${reason}</span>`)}${detail ? html`<p class="${BASE.meta}">${detail}</p>` : ''}${operationPanel(context.operation)}`;
   }
 
   const actionId = context.actionId, actionField = actionId === undefined ? '' : html`<input type="hidden" name="actionId" value="${actionId}">`;
   const previewForm = postForm({
     action: rebuildPreviewPath(), csrf: context.csrf, submit: '预检归档并初始化', danger: true,
-    fields: html`${actionField}<input type="hidden" name="scope" value="all"><input type="hidden" name="confirm" value="${RESET_CONFIRM_WORD}"><p class="ch-meta">${ARCHIVE_NOTE}</p><p class="ch-meta">${ASYNC_NOTE}</p>`,
+    fields: html`${actionField}<input type="hidden" name="scope" value="all"><input type="hidden" name="confirm" value="${RESET_CONFIRM_WORD}"><p class="${BASE.meta}">${ARCHIVE_NOTE}</p><p class="${BASE.meta}">${ASYNC_NOTE}</p>`,
   });
   const executeForm = actionId === undefined || !context.plan || context.plan.blocked.length ? html`` : postForm({ action: rebuildExecutePath(), csrf: context.csrf, fields: actionField, submit: '确认执行', danger: true });
   const newAction = actionId === undefined ? html`` : postForm({ action: rebuildNewActionPath(), csrf: context.csrf, fields: html``, actions: submitButton('重新选择', { secondary: true }) });
   const restoreHint = html`<p>若你已有一份部署定义文件（账户、团队、分配、业务系统、执行器和要发布的包），先完成「归档并初始化」，再到运行 Hub 的服务器上执行 ${code('circle-hub apply')}，把定义写回去；凭据仍按名字从密钥库接回。</p>
-<p class="ch-meta">定义文件的写法见部署说明；本页不上传文件，避免把明文凭据带进浏览器。</p>`;
+<p class="${BASE.meta}">定义文件的写法见部署说明；本页不上传文件，避免把明文凭据带进浏览器。</p>`;
   return html`${callout('warn', html`<span>${reason}</span>`)}
-${detail ? html`<p class="ch-meta">${detail}</p>` : ''}
+${detail ? html`<p class="${BASE.meta}">${detail}</p>` : ''}
 ${planPanel(context)}
-<section class="ch-section"><h2 class="ch-section-label">可选做法</h2>
+${section('可选做法', html`
 ${card({ title: '归档并初始化' }, html`<p>把当前库改名归档，再建一份空库。完成后按提示做首次设置。</p>${previewForm}${executeForm}${newAction}`)}
 ${card({ title: '用定义文件恢复' }, restoreHint)}
-</section>
+`)}
 <p>${link(overviewPath(), '返回总览')} · ${link(settingsPath() + '?tab=hub#reset-rebuild', '打开设置里的重置和重建')} · ${link(setupPath(), '首次设置')}</p>`;
 }
 
@@ -139,7 +140,7 @@ export function rebuildPageBody(context: RebuildConsoleContext): Html {
       : html`${callout('warn', html`<span>${context.rebuildNeeded?.reason ?? '当前数据与本版本对不上，不能继续按平常方式使用。'}</span>`)}
 <p>请在运行 Hub 的服务器上签发本机维护码后，在此授权。匿名只能看到本页的授权表单和健康检查里的「需要重建」提示，看不到诊断细节。</p>
 ${authorizeForm(context.csrf, context.loginNonce)}
-<p class="ch-meta">也可在本机执行 ${code('circle-hub reset')}。</p>`,
+<p class="${BASE.meta}">也可在本机执行 ${code('circle-hub reset')}。</p>`,
   );
 }
 

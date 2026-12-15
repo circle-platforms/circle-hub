@@ -6,7 +6,7 @@ import {
   type DynamicChoices,
 } from '../command-parameters.ts';
 import { UsageError } from '../errors.ts';
-import { postForm, selectControl, type SelectOption } from './components.ts';
+import { checkbox, fieldGrid, postForm, selectControl, type SelectOption } from './components.ts';
 import { html, type Html } from './html.ts';
 import { field } from './presentation.ts';
 
@@ -86,7 +86,7 @@ export function commandFields(
     }
     if (isBooleanSchema(item.schema) && !item.multiple) {
       const on = current === true || current === '1' || current === 'true';
-      parts.push(html`<label class="check" data-wide-field><input type="checkbox" name="${item.name}" value="1"${on ? html` checked` : ''}> ${item.label}</label>`);
+      parts.push(checkbox({ name: item.name, value: '1', checked: on, label: item.label, wide: true }));
       continue;
     }
     if (item.multiple) {
@@ -110,7 +110,7 @@ export function commandFields(
       parts.push(field('密钥内容', html`<input type="password" name="value" autocomplete="off">`, stdin.description));
     }
   }
-  return html`<div data-fields data-command="${id}">${parts}</div>`;
+  return fieldGrid(parts, { attrs: { 'data-command': id } });
 }
 
 export function registeredActionForm(

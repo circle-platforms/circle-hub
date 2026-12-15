@@ -32,7 +32,7 @@ test('check descriptors display the module and selected export instead of an obj
 test('breadcrumbs keep distinct classifications without repeating the area a place already names',async()=>{
  for(const [kind,labels] of [['workflow',['工作流','合成详情']],['skill',['技能','合成详情']],['product',['知识库','产品知识来源','合成详情']],['system',['连接','业务系统接入','合成详情']]] as const){
   // The trail lists the places above; page() adds the page itself, by its title, as the last place.
-  const ctx=detailContext(kind);let places:string[]=[];ctx.chrome=(title,options)=>{places=[...(options?.crumbs??[]).map(String),title];return {title,user:null,csrf:null};};
+  const ctx=detailContext(kind);let places:string[]=[];ctx.chrome=(title,options)=>{places=[...(options?.crumbs??[]).map((place)=>String(place.label)),title];return {title,user:null,csrf:null};};
   await packPage(ctx,'synthetic-detail');
   assert.deepEqual(places.map(part=>part.replace(/<[^>]*>/g,'')),labels);
  }
@@ -69,7 +69,7 @@ test('workflow and skill details retain the scope counts of their own place with
  const listings=[{...base,id:'workflow-one',title:'合成工作流',kind:'workflow'},{...base,id:'workflow-two',title:'合成第二工作流',kind:'workflow'},{...base,id:'skill-one',title:'合成技能',kind:'skill'},{...base,id:'skill-one',title:'合成旧技能',kind:'skill',version:'0.9.0',withdrawn:true},{...base,id:'system-one',title:'合成系统',kind:'system'},{...base,id:'product-one',title:'合成产品',kind:'product'}];
  const ctx={principal,admin:false,url:new URL('http://127.0.0.1/console/workflows?scope=all'),userName:async()=>principal.name,chrome:(title:string,extra:object)=>({title,...extra,csrf:null,user:{name:principal.name,role:'成员',admin:false}}),deps:{packs:{list:async()=>listings},workflows:{byDigest:async()=>null},records:{teams:{memberships:async()=>[]},authorizations:{canPublish:async()=>false,teamsOf:async()=>({teams:[],all:false})}}}} as unknown as PageContext;
  // The counts of the scopes beside the navigation; a pack's own page also counts its tabs, which are not these.
- const counts=(body:string)=>[...body.matchAll(/<a href="\/console\/(?:workflows|skills)\?scope=\w+"(?: aria-current="page")?>[^<]*<span class="ch-count">([^<]+)<\/span><\/a>/g)].map(match=>match[1]);
+ const counts=(body:string)=>[...body.matchAll(/<a class="ch-nav-subitem" href="\/console\/(?:workflows|skills)\?scope=\w+"(?: aria-current="page")?><span class="ch-nav-text">[^<]*<\/span> <span class="ch-nav-count">([^<]+)<\/span><\/a>/g)].map(match=>match[1]);
  // All, mine, team: two workflows in one place, one skill (two versions of it) in the other.
  const workflows=String((await packsPage(ctx)).body);assert.deepEqual(counts(workflows),['2','0','2']);
  ctx.url=new URL('http://127.0.0.1/console/skills?scope=all');

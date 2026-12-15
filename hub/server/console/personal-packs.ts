@@ -6,14 +6,17 @@ import { rm } from 'node:fs/promises';
 import { KnowledgeGranteeSchema, isKnowledgeGrantAction, uiLabelOf, isPackKind, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import { AccessError, RecordsError } from '../../records/api.ts';
 import type { PackListing } from '../../ports.ts';
-import { code, html, link, table, pageLayout, type Html } from './html.ts';
+import { code, href, html, link, table, pageLayout, type Html } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import {when} from './ui.ts';
-import {panel as card,areaPage as page,field,technical,dialog,actionLink} from './presentation.ts';
+import {panel as card,areaPage as page,field,technical,confirmation,actionLink} from './presentation.ts';
 import { postForm, submitButton } from './components.ts';
 import { skillPath, workflowPath } from './routes.ts';
 import { unpackZip } from './upload.ts';
 import { PackStaging, stagedDigest } from './staging.ts';
+import { BASE } from 'circle-design/base';
+import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { tagClass } from 'circle-design/components/tag';
 
 export function personalPackForm(ctx:PageContext,action:string,fields:Html,label:string,multipart=false,disabled=false):Html{
   return postForm({
@@ -31,10 +34,10 @@ export async function personalPublishPage(ctx:PageContext,staging:PackStaging):P
  if(!ctx.deps.registry?.personal)return neutralPage(ctx);
  const stages=staging.list(ctx.principal.id).filter(stage=>stage.space===ctx.principal.id),selected=ctx.url.searchParams.get('stage'),stage=stages.find(stage=>stage.id===selected);
  if(selected&&!stage)return neutralPage(ctx);
- const inspector=stage?html`<div data-inspector-content><span class="ch-tag">发布内容</span><h2 class="ch-panel-title">等待发布中</h2><p>到期时间 ${when(new Date(stage.expires).toISOString())}</p>${technical(code(stage.pack+'@'+stage.version),'查看待发布版本')}<footer class="ch-inspector-actions">${personalPackForm(ctx,'discard',html`<input type="hidden" name="stage" value="${stage.id}">`,'放弃')}${personalPackForm(ctx,'publish',html`<input type="hidden" name="stage" value="${stage.id}">`,'确认发布')}</footer></div>`:undefined;
+ const inspector=stage?html`<div data-inspector-content><span class="${tagClass()}">发布内容</span><h2 class="${INSPECTOR_PARTS.title}">等待发布中</h2><p>到期时间 ${when(new Date(stage.expires).toISOString())}</p>${technical(code(stage.pack+'@'+stage.version),'查看待发布版本')}<footer class="${INSPECTOR_PARTS.foot}">${personalPackForm(ctx,'discard',html`<input type="hidden" name="stage" value="${stage.id}">`,'放弃')}${personalPackForm(ctx,'publish',html`<input type="hidden" name="stage" value="${stage.id}">`,'确认发布')}</footer></div>`:undefined;
  const upload=card({title:'上传发布内容',hint:'上传含 pack.json 的 zip，校验正确后暂存 30 分钟，确认时再次校验；私人内容不能请求团队资源、租约或外部效果。'},personalPackForm(ctx,'stage',field('发布内容 zip',html`<input type="file" name="archive" accept=".zip,application/zip" required>`),'上传并校验',true));
  const listing=card({title:'等待发布中'},table(['发布内容','到期时间'],stages.map((item,index)=>[link(PERSONAL_PUBLISH,'待发布内容 '+(index+1),{stage:item.id}),when(new Date(item.expires).toISOString())]),'没有暂存的发布内容',undefined,{selected:stages.findIndex(item=>item.id===selected),hrefs:stages.map(item=>PERSONAL_PUBLISH+'?'+new URLSearchParams({stage:item.id}))}));
- return {status:200,body:page(ctx.chrome('发布我的工作流或通用技能',{active:'workflows',hint:'内容保存在 Hub 数据库和服务器备份中，仅本人及获分享权限者可用，管理员没有默认读权；沿用团队包的结构、沙箱、样例、引用与凭据校验'}),pageLayout(html`<section class="ch-section" aria-label="选择发布用途"><p>${packPurpose('workflow')}</p><p>${packPurpose('skill')}</p><p class="ch-meta">上传内容的类型由 pack.json 声明；接入具体业务系统请由管理员在连接页配置。</p></section>${upload}${listing}`,{inspector,detail:!!stage,back:link(PERSONAL_PUBLISH,'返回发布列表')}))};
+ return {status:200,body:page(ctx.chrome('发布我的工作流或通用技能',{active:'workflows',hint:'内容保存在 Hub 数据库和服务器备份中，仅本人及获分享权限者可用，管理员没有默认读权；沿用团队包的结构、沙箱、样例、引用与凭据校验'}),pageLayout(html`<section class="hub-stack" aria-label="选择发布用途"><p>${packPurpose('workflow')}</p><p>${packPurpose('skill')}</p><p class="${BASE.meta}">上传内容的类型由 pack.json 声明；接入具体业务系统请由管理员在连接页配置。</p></section>${upload}${listing}`,{inspector,detail:!!stage,back:{href:href(PERSONAL_PUBLISH),label:'返回发布列表'}}))};
 }
 export async function personalPackControls(ctx:PageContext,pack:PackListing):Promise<{body:Html;actions:Html}>{
   const personal=ctx.deps.registry?.personal;if(!personal||pack.space!==ctx.principal.id)return {body:html``,actions:html``};
@@ -45,9 +48,9 @@ export async function personalPackControls(ctx:PageContext,pack:PackListing):Pro
   const sharingDialog=await grantDialog(ctx,{id:'grant-pack',workflow:true,trigger:false,content:pack.title+' · 仅可使用',current:audience.text,checks:await personal.precheckGrant(ctx.principal,pack.id,targets),grants,fields,form:(action,controls,label,disabled)=>personalPackForm(ctx,action,controls,label,false,disabled)});
   const canPublish=await ctx.deps.records.authorizations.canPublish(ctx.principal.id);
   const checked=ctx.url.searchParams.get('promote')==='1'?await personal.precheckPromotion(ctx.principal,pack.id+'@'+pack.version):null;
-  const preview=checked?dialog('promote-personal-pack','发布到团队',html`<p>我的版本与分享保留；团队版本独立，确认时重新检查。</p><p>我的：保留不变 · ${audience.text}</p><p>团队：${uiLabelOf('audience_scope','team')}</p>${checkTable(checked.checks)}`,personalPackForm(ctx,'promote',fields,'确认发布到团队',false,!checked.ok)):html``;
+  const preview=checked?confirmation('promote-personal-pack','发布到团队',html`<p>我的版本与分享保留；团队版本独立，确认时重新检查。</p>`,personalPackForm(ctx,'promote',fields,'确认发布到团队',false,!checked.ok),{tone:'share',size:'md',body:html`<p>我的：保留不变 · ${audience.text}</p><p>团队：${uiLabelOf('audience_scope','team')}</p>${checkTable(checked.checks)}`}):html``;
   const body=html`<p>使用范围：${audience.text}</p>${sharingDialog}${preview}`;
-  const retire=pack.withdrawn?html``:dialog('retire-personal-pack','退役我的版本',html`<p>退役后这个版本不再可用于新任务；已有任务照旧可读、可完成，版本记录仍按原摘要读取。</p>`,personalPackForm(ctx,'retire',fields,'退役此版本'));
+  const retire=pack.withdrawn?html``:confirmation('retire-personal-pack','退役我的版本',html`<p>退役后这个版本不再可用于新任务；已有任务照旧可读、可完成，版本记录仍按原摘要读取。</p>`,personalPackForm(ctx,'retire',fields,'退役此版本'),{tone:'danger'});
   return {body:html`${body}${retire}`,actions:html`${pack.withdrawn?'':actionLink('#retire-personal-pack','退役…','danger')}${actionLink('#grant-pack','分享…')}${canPublish?actionLink(packPath(pack)+'?'+new URLSearchParams({space:pack.space!,promote:'1'})+'#promote-personal-pack','分享到公共空间…'):html`<span title="没有发布权">${submitButton('分享到公共空间…', { secondary: true, disabled: true })}</span>`}`};
 
 }
