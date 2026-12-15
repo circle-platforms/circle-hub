@@ -15,6 +15,7 @@ export type Action = 'search' | 'facts' | 'help' | 'read' | Extract<LeaseOp, 'ac
 
 /** A need as the projection and the check see it (parameters normalized). */
 export interface BedNeed {
+  services?: string[];
   devices: NeedDevice[];
   build?: string;
 }
@@ -126,10 +127,15 @@ export function readParameters(params: Record<string, unknown>): Normalized | Pl
   if ((action==='unregister'||action==='force_release')&&!reason.trim()) return {code:'test-bed.reason_required',message:'必须写释放或注销的理由',fix:'reason 照用户原话填写'};
   if ((action==='register'||action==='unregister'||action==='force_release')&&bed===null) return {code:'test-bed.unknown_bed',message:'必须指定自动化测试环境',fix:'bed 写当前清单里的自动化测试环境名'};
   if(params.devices!==undefined && (!Array.isArray(params.devices)||params.devices.length===0||params.devices.some(d=>typeof d!=='string')||new Set(params.devices).size!==params.devices.length))return {code:'test-bed.bad_devices',message:'devices 须为不重复的设备名数组',fix:'devices 写清单里的设备名，不写表示整个自动化测试环境'};
-  return { action, need: { devices, build }, bed, addresses, booking, reason, devices:Array.isArray(params.devices)?params.devices as string[]:null, device: action === 'help' || action === 'read' ? device : null, line: action === 'help' || action === 'read' ? line : null, mode: action === 'help' ? mode : null };
+  const services = needRaw.services;
+  if (services !== undefined && (!Array.isArray(services) || services.length > 128 || new Set(services).size !== services.length ||
+      services.some(s => typeof s !== 'string' || !/^[a-z][a-z0-9_.-]{0,63}$/.test(s)))) {
+    return { code: 'test-bed.bad_need', message: 'need.services 必须是至多 128 个不同服务名的列表', pointer: '/parameters/need/services', fix: '使用清单中登记的服务名' };
+  }
+  return { action, need: { devices, build, ...(services ? { services } : {}) }, bed, addresses, booking, reason, devices:Array.isArray(params.devices)?params.devices as string[]:null, device: action === 'help' || action === 'read' ? device : null, line: action === 'help' || action === 'read' ? line : null, mode: action === 'help' ? mode : null };
 }
 
-const matchNeedOf = (need: BedNeed): Need => ({ devices: need.devices, ...(need.build === undefined ? {} : { build: need.build }) });
+const matchNeedOf = (need: BedNeed): Need => ({ devices: need.devices, services: need.services, ...(need.build === undefined ? {} : { build: need.build }) });
 
 /** The manifest beds, or the problems the projection fails the whole call with. */
 export function manifestBeds(model: unknown): { ok: true; beds: ManifestBed[] } | { ok: false; problems: Array<{ pointer: string; message: string; fix: string }> } {
@@ -279,6 +285,9 @@ export function acquirePlan(beds: ManifestBed[], need: BedNeed, bedParam: string
   const bed = beds.find((b) => b.name === (chosen as SearchFields).bed) as ManifestBed;
   const picked: string[] = [];
   for (const { type, count } of need.devices) picked.push(...pickDevices(bed, leases, now, type, count).picked);
+  for (const service of bed.services) {
+    if (service.name && need.services?.includes(service.name) && !picked.includes(service.host)) picked.push(service.host);
+  }
   picked.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   // Addresses: the free ones of the segment after members, reserved ranges and the ip keys already leased out.
   const addresses: string[] = [];

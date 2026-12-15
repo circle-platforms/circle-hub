@@ -54,6 +54,7 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-15 `automation-platform` 1.1.0 accepts optional `services` in environment registrations. Matching uses the service name, application protocol and optional file digest. Availability remains unknown without readings before dispatch. `test-bed` 1.4.7 accepts `need.services` and reserves the hosts of the requested services. Existing manifests remain valid.
 - 2026-12-15 `case-compile` 3.30.31 checks negative block assertions during validation, result review and delivery. An explicit author declaration or a verified removal still permits an absence check. Other negative assertions require a typed criterion and evidence for the original expectation from the same observation.
 
 - 2026-12-15 Hub v0.5.27 (decision 249; no new record kind, protocol code, vocabulary axis, MCP tool or database migration, and the Hub core is unchanged): `case-compile` 3.30.30. The check of the rework that a command the device refused is not sent again unchanged: where the earlier refusal was a syntax rejection (`syntax_rejected`), only the same command, spacing aside, counts as sent again, and the word the device marked written in quotes counts as a change; for a refusal at execution (`execution_refused`) it is as before, with or without quotes the same command. The commands of the workflow, the parameters of the tools and the formats of the records are unchanged. Like v0.5.26, not deployed when this line was written.

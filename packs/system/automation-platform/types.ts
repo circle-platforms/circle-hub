@@ -24,6 +24,29 @@ export const BedCapabilitiesSchema = z.strictObject({
 });
 export type BedCapabilities = z.infer<typeof BedCapabilitiesSchema>;
 
+const ServiceName = z.string().regex(/^[a-z][a-z0-9_.-]{0,63}$/);
+const ServiceRequirement = z.strictObject({
+  name: ServiceName,
+  application: ServiceName.describe('Application protocol of this service'),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('Expected digest of the entire test file'),
+});
+const RequiredServices = z.array(ServiceRequirement).max(128).optional();
+export const BedServiceSchema = z.strictObject({
+  name: ServiceName,
+  application: ServiceName,
+  host: z.string().regex(DEVICE_NAME),
+  ip: z.union([z.ipv4(), z.ipv6()]),
+  proto: z.union([z.literal('tcp'), z.literal('udp')]),
+  port: z.number().int().min(1).max(65535),
+  auth_ref: z.string().regex(/^vault:[a-zA-Z0-9_.-]{1,100}$/).optional().describe('Executor-local credential reference only'),
+  file: z.strictObject({
+    path: z.string().min(1).max(512).regex(/^[^?#@:\\\x00-\x1f]+$/).refine(v => !v.split('/').includes('..')),
+    bytes: z.number().int().nonnegative(),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  }).optional(),
+});
+export type BedService = z.infer<typeof BedServiceSchema>;
+
 export const AutomationBedInventorySchema = z.strictObject({
   schema: z.literal('automation-bed-inventory@1'),
   bed_id: z.string().min(1).max(128).describe(`the name of the environment, chosen by the member who registers it; a Hub that books it takes a name that matches ${ENVIRONMENT_NAME.source} and says so when it is registered`),
@@ -31,6 +54,7 @@ export const AutomationBedInventorySchema = z.strictObject({
   gateway_endpoint: z.string().min(1).max(255).describe('the address of the on-device verification program of this environment, when it has one (the address bed/program answered, or the one an administrator gave). It only says which registered program is meant: nothing is sent to an address written here. When the environment has no program yet, write a few words that say so (for instance 未安装): the environment is registered all the same, and the answer says what is missing or carries the command that installs the program'),
   devices: z.array(BedDeviceSchema).min(1).max(256).describe('every device of the environment, the jump host or console included when cases use it'),
   capabilities: BedCapabilitiesSchema,
+  services: z.array(BedServiceSchema).max(128).optional().describe('Named services on registered interfaces, with optional executor credential references and expected test files'),
   reserved_ips: z.array(z.string().min(1).max(100)).max(256).default([]).describe('addresses cases must not use: one address, or a range "first-last"'),
 });
 export type AutomationBedInventory = z.infer<typeof AutomationBedInventorySchema>;
@@ -53,6 +77,7 @@ export const BedOccupancySchema = z.strictObject({
 export type BedOccupancy = z.infer<typeof BedOccupancySchema>;
 
 export const CaseRequirementSpecSchema = z.strictObject({
+  services: RequiredServices,
   autoid: z.string().min(1).max(128).describe('the id of the case'),
   devices: z.record(z.string(), z.number().int().min(1)).default({}).describe('how many devices of each role the case needs, role to count, for example {"load-balancer": 2, "client": 1}'),
   models: z.record(z.string(), z.string().min(1).max(128)).optional(),
@@ -63,6 +88,7 @@ export const CaseRequirementSpecSchema = z.strictObject({
 export type CaseRequirementSpec = z.infer<typeof CaseRequirementSpecSchema>;
 
 export const MatchNeedInputSchema = z.strictObject({
+  services: RequiredServices,
   target_build: z.string().min(1).max(200).optional().describe('the build the devices under test must have installed'),
   devices: z.record(z.string(), z.number().int().min(1)).optional().describe('how many devices of each role are needed, role to count, for example {"load-balancer": 2, "client": 1}; an object, not a list'),
   models: z.record(z.string(), z.string().min(1).max(128)).optional(),

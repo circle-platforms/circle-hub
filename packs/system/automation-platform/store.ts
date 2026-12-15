@@ -362,6 +362,7 @@ export class AutomationPlatformStore {
       device_models?: ReadonlyArray<{ role: string; model: string; count?: number }>;
       licenses?: string[];
       labels?: Record<string, string>;
+      services?: CaseRequirementSpec['services'];
     },
   ) {
     const missingDevices: string[] = [];
@@ -399,7 +400,10 @@ export class AutomationPlatformStore {
     for (const [k, v] of Object.entries(need.labels ?? {})) {
       if (bed.inventory.capabilities.labels[k] !== v) missingLabels.push(`${k}=${v}`);
     }
-    return { missingDevices, missingLicenses, missingLabels, ok: missingDevices.length === 0 && missingLicenses.length === 0 && missingLabels.length === 0 };
+    const missingServices = (need.services ?? []).filter(wanted => !bed.inventory.services?.some(s =>
+      s.name === wanted.name && s.application === wanted.application && (wanted.sha256 === undefined || wanted.sha256 === s.file?.sha256)
+    )).map(s => s.name);
+    return { missingDevices, missingLicenses, missingLabels, missingServices, ok: missingServices.length === 0 && missingDevices.length === 0 && missingLicenses.length === 0 && missingLabels.length === 0 };
   }
 
   #evaluateNeed(bed: StoredBedRecord, need: MatchNeedInput) {
@@ -407,6 +411,7 @@ export class AutomationPlatformStore {
     const builds = [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))];
     const buildMatched = !need.target_build || builds.includes(need.target_build);
     const missingDevicesSet = new Set([...spec.missingDevices, ...spec.missingLabels]);
+    const missingServices = new Set(spec.missingServices);
     const missingLicensesSet = new Set(spec.missingLicenses);
     const allCases = [...(need.cases ?? []), ...(need.case_requirements ?? [])];
     const blockedAutoids: string[] = [];
@@ -417,6 +422,7 @@ export class AutomationPlatformStore {
         compileableAutoids.push(c.autoid);
       } else {
         blockedAutoids.push(c.autoid);
+        for (const service of caseCheck.missingServices) missingServices.add(service);
         for (const d of caseCheck.missingDevices) missingDevicesSet.add(d);
         for (const lb of caseCheck.missingLabels) missingDevicesSet.add(lb);
         for (const lic of caseCheck.missingLicenses) missingLicensesSet.add(lic);
@@ -429,6 +435,7 @@ export class AutomationPlatformStore {
       hasCases: allCases.length > 0,
       eligible: spec.ok && buildMatched && blockedAutoids.length === 0,
       missingDevices: [...missingDevicesSet],
+      missingServices: [...missingServices],
       missingLicenses: [...missingLicensesSet],
       blockedAutoids,
       compileableAutoids,
@@ -462,6 +469,7 @@ export class AutomationPlatformStore {
         eligible: evaluated.eligible,
         occupancy: occ,
         _missingDevices: evaluated.missingDevices,
+        _missingServices: evaluated.missingServices,
         _missingLicenses: evaluated.missingLicenses,
         _blockedAutoids: evaluated.blockedAutoids,
         _compileableAutoids: evaluated.compileableAutoids,
@@ -477,16 +485,17 @@ export class AutomationPlatformStore {
       b.occupancy?.held_by_caller === true && b.occupancy.booking_id !== undefined ? [{ bed_id: b.bed_id, booking_id: b.occupancy.booking_id, since: b.occupancy.since, eligible: b.eligible }] : [],
     );
     const capabilityGaps = beds
-      .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
+      .filter((b) => b._missingServices.length || b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
       .map((b) => ({
         bed_id: b.bed_id,
         missing_devices: b._missingDevices,
+        ...(b._missingServices.length ? { missing_services: b._missingServices } : {}),
         missing_licenses: b._missingLicenses,
         blocked_autoids: b._blockedAutoids,
         compileable_autoids: b._compileableAutoids,
       }));
 
-    const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
+    const outBeds = beds.map(({ _missingDevices: _md, _missingServices: _ms, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
     if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
@@ -521,6 +530,10 @@ export class AutomationPlatformStore {
       topology_diff_confirmed?: boolean;
     },
   ): PlatformToolResult {
+    if (input.inventory.services?.length) {
+      const checked = inventoryDocumentOf(input.inventory);
+      if (!checked.ok) return { ok: false, code: 'invalid_parameters', text: checked.message };
+    }
     const existing = this.#beds.get(input.inventory.bed_id);
     // How much a refusal says of who holds the environment goes by his assignment: since when is for somebody who may use it, and
     // somebody who may not is told whose it is and who holds it now (D06 R[9]) and no more.
@@ -683,6 +696,7 @@ export class AutomationPlatformStore {
       if (hasGap) {
         const parts: string[] = [];
         if (!evaluated.buildMatched && mergedNeed.target_build) parts.push(`缺少目标构建 ${mergedNeed.target_build}`);
+        if (evaluated.missingServices.length) parts.push('缺少服务或文件声明 ' + evaluated.missingServices.join('、'));
         if (evaluated.missingDevices.length > 0) parts.push(`缺少设备/能力：${evaluated.missingDevices.join('、')}`);
         if (evaluated.missingLicenses.length > 0) parts.push(`缺少许可：${evaluated.missingLicenses.join('、')}`);
         if (evaluated.blockedAutoids.length > 0) parts.push(`受阻用例（${evaluated.blockedAutoids.length} 条）：${evaluated.blockedAutoids.join('、')}`);
@@ -701,6 +715,7 @@ export class AutomationPlatformStore {
             bed_id: input.bed_id,
             ...(own === null ? {} : { booking_id: own.booking_id }),
             missing_devices: evaluated.missingDevices,
+            ...(evaluated.missingServices.length ? { missing_services: evaluated.missingServices } : {}),
             missing_licenses: evaluated.missingLicenses,
             blocked_autoids: evaluated.blockedAutoids,
             compileable_autoids: evaluated.compileableAutoids,
