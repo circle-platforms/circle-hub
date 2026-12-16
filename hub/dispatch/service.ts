@@ -1,4 +1,5 @@
 import { checkedProgress, matchesExecutionReceipt, observationVerdict, runtimeReady } from './execution-context.ts';
+import { ExecutionRuntime } from '../../contracts/src/execution-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { canUseEnvironment, currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
 import type { RunRecord } from '../../contracts/src/run.ts';
@@ -84,6 +85,10 @@ const fixedForReading = (d:ExecutorDefinition) => {
  return {...fixed,calls};
 };
 const same = (a: unknown, b: unknown) => a !== undefined && b !== undefined && canonicalize(a) === canonicalize(b);
+function certifiedRuntimeOf(d: ExecutorDefinition): ExecutionRuntime | undefined {
+  const parsed = ExecutionRuntime.safeParse(d.precheck_context?.execution_runtime);
+  return parsed.success ? parsed.data : undefined;
+}
 function precheckIssues(events:readonly Event[]):NonNullable<JobStatus['failed_checks']> {
   return events.filter(e=>e.body.detail.phase==='device_probe' || e.body.detail.phase==='precheck.execution' || e.body.detail.phase==='precheck.failure' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase))).flatMap(e=>{
     const d=e.body.detail;if(typeof d.missing_fact!=='string')return [];
@@ -1613,6 +1618,7 @@ export class DispatchService {
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
     const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):(await this.journal.events(binding.job)).some(e=>e.body.detail.lease_interrupted===true);
     const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
+    const certifiedRuntime = certifiedRuntimeOf(d);
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');
     const attribution=d.result.ownership;
     const ownershipReported=attribution?at(response.value,attribution.pointer):undefined;
@@ -1641,7 +1647,7 @@ export class DispatchService {
       const receipt = d.result.execution_contexts && at(row, d.result.execution_contexts);
       const dynamicSources = expected?.every(step => !step.selection || !!evidence.get(id)?.sessions?.[String(step.selection.source_row)]);
       const checked = expected && !progress && dynamicSources === true && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
-        d.result.sessions ? at(row, d.result.sessions) : undefined, remoteId);
+        d.result.sessions ? at(row, d.result.sessions) : undefined, remoteId, certifiedRuntime);
       const observed = checked && expected?.some(s => s.observations) ? observationVerdict(expected, receipt) : undefined;
       const disposition = dynamicDisposition(observed === 'fail' ? 'fail' : reported, {...(expected ? { execution_contexts: checked === true, ...(observed ? { observations: observed !== 'inconc' } : {}) } : {}),owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
@@ -1756,7 +1762,7 @@ export class DispatchService {
   private async checkRuntime(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }): Promise<boolean> {
     const runtime = binding.input?.execution_runtime, path = d.execution_precheck;
     if (!runtime || !path) return false;
-    const ready = runtimeReady(runtime,at(response.value,path.runtime),at(response.value,path.services));
+    const ready = runtimeReady(runtime,at(response.value,path.runtime),at(response.value,path.services),certifiedRuntimeOf(d));
     await this.journal.append(binding,'precheck.execution','validate','completed',
       { ready, minimum:runtime.minimum, interface_sha256:runtime.interface_sha256,
         ...(ready === true ? {} : { missing_fact: ready === false ? '运行器版本、来源或资源读数与工作簿要求不符' : '没有取得完整的运行器和资源读数' }) },[response.source]);

@@ -101,13 +101,42 @@ export function observationVerdict(expected: readonly ExecutionRequirement[], ra
 const parseVersion = (v: unknown) => typeof v === 'string' && /^[1-9]\d{7}-[1-9]\d{0,8}$/.test(v)
   ? BigInt(v.slice(0,8)) * 1000000000n + BigInt(v.slice(9)) : null;
 
-export function runtimeReady(runtime: ExecutionRuntime, reading: unknown, services: unknown): boolean | null {
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const SRC_SHA256_RE = /^src:[a-f0-9]{64}$/;
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function validClientRejection(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  const { response_sha256, source, applications } = value;
+  return typeof response_sha256 === 'string' && SHA256_RE.test(response_sha256) &&
+    typeof source === 'string' && SRC_SHA256_RE.test(source) &&
+    Array.isArray(applications) && applications.length > 0 &&
+    applications.every(a => typeof a === 'string' && a.length > 0);
+}
+
+function allowedRunners(
+  required: { protocol?: string; interface_sha256: string; runners: Record<string, string> },
+  certified?: ExecutionRuntime,
+): Record<string, string> | null {
+  if (!certified) return required.runners;
+  if ((required.protocol && certified.protocol !== required.protocol) ||
+      certified.interface_sha256 !== required.interface_sha256) return required.runners;
+  for (const [version, hash] of Object.entries(certified.runners)) {
+    if (Object.hasOwn(required.runners, version) && required.runners[version] !== hash) return null;
+  }
+  return { ...required.runners, ...certified.runners };
+}
+
+export function runtimeReady(runtime: ExecutionRuntime, reading: unknown, services: unknown,
+  certifiedRuntime?: ExecutionRuntime): boolean | null {
   const release = at(reading,'/version'), minimum = parseVersion(runtime.minimum), installed = parseVersion(release);
   if (!minimum || !installed || typeof release !== 'string' || !at(reading,'/source_sha256') || !at(reading,'/interface_sha256') ||
       !at(reading,'/protocol')) return null;
-  if (runtime.protocol !== at(reading,'/protocol') || installed < minimum ||
-      runtime.interface_sha256 !== at(reading,'/interface_sha256') || !Object.hasOwn(runtime.runners,release) ||
-      runtime.runners[release] !== at(reading,'/source_sha256')) return false;
+  const runners = allowedRunners(runtime, certifiedRuntime);
+  if (!runners || runtime.protocol !== at(reading,'/protocol') || installed < minimum ||
+      runtime.interface_sha256 !== at(reading,'/interface_sha256') || !Object.hasOwn(runners,release) ||
+      runners[release] !== at(reading,'/source_sha256')) return false;
   if (runtime.initialization_sha256 !== at(reading,'/initialization_sha256')) return false;
   if (runtime.bindings) {
     const given = at(reading,'/bindings');
@@ -120,11 +149,26 @@ export function runtimeReady(runtime: ExecutionRuntime, reading: unknown, servic
     const found = services.filter(s => at(s,'/name') === expected.name);
     if (found.length !== 1) return null;
     const item = found[0];
-    if (item.registered === false || item.ok === false || item.available === false || item.authenticated === false) return false;
-    if (item.ok !== true || item.available !== true || !item.binding_sha256 ||
-        (expected.authenticated && item.authenticated !== true) || (expected.file && !item.file)) return null;
-    if (item.binding_sha256 !== expected.binding_sha256 || (expected.file &&
-        (item.file.bytes !== expected.file.bytes || item.file.sha256 !== expected.file.sha256))) return false;
+    if (!isPlainObject(item)) return null;
+    if (item.registered === false) return false;
+    if (!item.binding_sha256) return null;
+    if (item.binding_sha256 !== expected.binding_sha256) return false;
+    if (item.ok === false && item.available === false && validClientRejection(item.client_rejection)) continue;
+    if (item.provisioned_in_task === true && item.ok === null && item.available === null && isPlainObject(item.upstream)) {
+      const upstream = item.upstream;
+      if (upstream.registered === false || upstream.ok === false || upstream.available === false || upstream.authenticated === false) return false;
+      if (upstream.ok !== true || upstream.available !== true ||
+          typeof upstream.binding_sha256 !== 'string' || !SHA256_RE.test(upstream.binding_sha256) ||
+          (expected.file && !upstream.file)) return null;
+      if (expected.file && (!isPlainObject(upstream.file) ||
+          upstream.file.bytes !== expected.file.bytes || upstream.file.sha256 !== expected.file.sha256)) return false;
+      continue;
+    }
+    if (item.ok === false || item.available === false || item.authenticated === false) return false;
+    if (item.ok !== true || item.available !== true) return null;
+    if (expected.file && item.file && (!isPlainObject(item.file) ||
+        item.file.bytes !== expected.file.bytes || item.file.sha256 !== expected.file.sha256)) return false;
+    if ((expected.authenticated && item.authenticated !== true) || (expected.file && !item.file)) return null;
   }
   return true;
 }
@@ -151,7 +195,7 @@ export function checkedProgress(required: RequiredContexts, raw: unknown, reques
 
 /** The response is retained as raw evidence. A different job, row order, actor or restoration cannot satisfy this claim. */
 export function matchesExecutionReceipt(expected: readonly ExecutionRequirement[], raw: unknown,
-  request: unknown, sha256: string, item: string, outputs?: unknown, taskId?: unknown): boolean {
+  request: unknown, sha256: string, item: string, outputs?: unknown, taskId?: unknown, certifiedRuntime?: ExecutionRuntime): boolean {
   if (!expected.length || expected.some((step, index) => step.row <= (expected[index - 1]?.row ?? 0))) return false;
   const parsed = ExecutionReceipt.safeParse(raw);
   if (!parsed.success) return false;
@@ -161,9 +205,10 @@ export function matchesExecutionReceipt(expected: readonly ExecutionRequirement[
     const step = expected[index];
     if (step.runtime) {
       const runner = receipt.runner;
-      if (!runner || !taskId || runner.task_id !== taskId || runner.initialization_sha256 !== step.runtime.initialization_sha256 ||
+      const runners = allowedRunners(step.runtime, certifiedRuntime);
+      if (!runner || !taskId || !runners || runner.task_id !== taskId || runner.initialization_sha256 !== step.runtime.initialization_sha256 ||
           runner.interface_sha256 !== step.runtime.interface_sha256 ||
-          !Object.hasOwn(step.runtime.runners,runner.version) || step.runtime.runners[runner.version] !== runner.source_sha256) return false;
+          !Object.hasOwn(runners,runner.version) || runners[runner.version] !== runner.source_sha256) return false;
       const actual = parseVersion(runner.version), minimum = parseVersion(step.runtime.minimum);
       if (!actual || !minimum || actual < minimum) return false;
     }

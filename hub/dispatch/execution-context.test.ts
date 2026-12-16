@@ -114,3 +114,127 @@ test('registered status bounds distinguish a measured rejection, an incomplete r
   assert.equal(check({status:200}),'inconc');
   assert.equal(check({received:22}),'inconc');
 });
+
+test('baseline live service readiness distinguishes pass, explicit failure and missing fields',()=>{
+  const version='20261216-11', protocol='synthetic', binding=digest('live-binding'), file={bytes:48,sha256:digest('live-file')};
+  const service={name:'live-service',binding_sha256:binding,authenticated:true,file};
+  const required={minimum:version,protocol,runners:{[version]:sha},interface_sha256:sha,services:[service]};
+  const actual={version,protocol,source_sha256:sha,interface_sha256:sha};
+  const ready={name:service.name,binding_sha256:binding,ok:true,available:true,authenticated:true,file};
+  assert.equal(runtimeReady(required,actual,[ready]),true);
+  assert.equal(runtimeReady(required,actual,[{...ready,ok:false}]),false);
+  assert.equal(runtimeReady(required,actual,[{...ready,available:false}]),false);
+  assert.equal(runtimeReady(required,actual,[{...ready,authenticated:false}]),false);
+  assert.equal(runtimeReady(required,actual,[{...ready,file:{...file,bytes:file.bytes-1}}]),false);
+  assert.equal(runtimeReady(required,actual,[{...ready,file:{...file,sha256:digest('other')}}]),false);
+  assert.equal(runtimeReady(required,actual,[{...ready,ok:null}]),null);
+  assert.equal(runtimeReady(required,actual,[{...ready,authenticated:undefined}]),null);
+  assert.equal(runtimeReady(required,actual,[{...ready,file:undefined}]),null);
+  assert.equal(runtimeReady({...required,services:[{...service,authenticated:false,file:undefined}]},actual,
+    [{name:service.name,binding_sha256:binding,ok:true,available:true}]),true);
+  assert.equal(runtimeReady({...required,services:[{...service,authenticated:false,file:undefined}]},actual,
+    [{name:service.name,binding_sha256:binding,ok:true,available:true,authenticated:false}]),false);
+});
+
+test('verified client protocol refusal satisfies service readiness only with matching binding and refusal evidence',()=>{
+  const version='20261216-11', protocol='synthetic', binding=digest('svc-binding'), file={bytes:64,sha256:digest('payload')};
+  const service={name:'refused-service',binding_sha256:binding,authenticated:true,file};
+  const required={minimum:version,protocol,runners:{[version]:sha},interface_sha256:sha,services:[service]};
+  const actual={version,protocol,source_sha256:sha,interface_sha256:sha};
+  const rejection={response_sha256:digest('refused-reply'),source:'src:'+digest('refused-source'),applications:['proto-a']};
+  const reading={name:service.name,binding_sha256:binding,ok:false,available:false,client_rejection:rejection};
+  assert.equal(runtimeReady(required,actual,[reading]),true);
+  assert.equal(runtimeReady(required,actual,[{...reading,registered:false}]),false);
+  assert.equal(runtimeReady(required,actual,[{...reading,binding_sha256:undefined}]),null);
+  assert.equal(runtimeReady(required,actual,[{...reading,binding_sha256:digest('wrong')}]),false);
+  assert.equal(runtimeReady(required,actual,[{...reading,available:true}]),false);
+  for (const bad of [
+    undefined,
+    null,
+    [],
+    {...rejection,response_sha256:'not-a-sha'},
+    {...rejection,source:digest('missing-prefix')},
+    {...rejection,applications:undefined},
+    {...rejection,applications:[]},
+    {...rejection,applications:['']},
+    {...rejection,applications:[42]},
+  ]) assert.equal(runtimeReady(required,actual,[{...reading,client_rejection:bad}]),false);
+});
+
+test('intra-task provisioned services rely on verified upstream readiness and target binding',()=>{
+  const version='20261216-11', protocol='synthetic', binding=digest('target-binding'), upstreamBinding=digest('upstream-binding');
+  const file={bytes:128,sha256:digest('artifact-bytes')};
+  const service={name:'provisioned-service',binding_sha256:binding,authenticated:true,file};
+  const required={minimum:version,protocol,runners:{[version]:sha},interface_sha256:sha,services:[service]};
+  const actual={version,protocol,source_sha256:sha,interface_sha256:sha};
+  const upstream={name:'upstream-service',binding_sha256:upstreamBinding,ok:true,available:true,authenticated:true,file};
+  const reading={name:service.name,binding_sha256:binding,provisioned_in_task:true,ok:null,available:null,upstream};
+  assert.equal(runtimeReady(required,actual,[reading]),true);
+  assert.equal(runtimeReady({...required,services:[{...service,file:undefined}]},actual,[{...reading,upstream:{...upstream,file:undefined}}]),true);
+  assert.equal(runtimeReady(required,actual,[{...reading,registered:false}]),false);
+  assert.equal(runtimeReady(required,actual,[{...reading,binding_sha256:undefined}]),null);
+  assert.equal(runtimeReady(required,actual,[{...reading,binding_sha256:digest('other')}]),false);
+  assert.equal(runtimeReady(required,actual,[{...reading,upstream:undefined}]),null);
+  for (const unknownUpstream of [
+    {...upstream,ok:null},
+    {...upstream,available:null},
+    {...upstream,binding_sha256:undefined},
+    {...upstream,binding_sha256:'short'},
+    {...upstream,file:undefined},
+  ]) assert.equal(runtimeReady(required,actual,[{...reading,upstream:unknownUpstream}]),null);
+  for (const badUpstream of [
+    {...upstream,registered:false},
+    {...upstream,ok:false},
+    {...upstream,available:false},
+    {...upstream,authenticated:false},
+    {...upstream,file:{...file,bytes:file.bytes+1}},
+    {...upstream,file:{...file,sha256:digest('different-bytes')}},
+  ]) assert.equal(runtimeReady(required,actual,[{...reading,upstream:badUpstream}]),false);
+});
+
+test('operator-certified compatible runner releases extend allowed runners without relaxing interface, minimum or hash conflicts',()=>{
+  const protocol='synthetic', iface=digest('iface'), init=digest('init');
+  const h9=digest('r9'), h10=digest('r10'), h11=digest('r11'), h12=digest('r12');
+  const baseRuntime={minimum:'20261216-10',interface_sha256:iface,initialization_sha256:init,
+    runners:{'20261216-10':h10,'20261216-11':h11}};
+  const required={...baseRuntime,protocol,services:[]};
+  const certified={protocol,minimum:'20261216-10',interface_sha256:iface,
+    runners:{'20261216-9':h9,'20261216-11':h11,'20261216-12':h12},services:[]};
+  const reading12={protocol,version:'20261216-12',interface_sha256:iface,initialization_sha256:init,source_sha256:h12};
+  const reading11={protocol,version:'20261216-11',interface_sha256:iface,initialization_sha256:init,source_sha256:h11};
+  const reading9={protocol,version:'20261216-9',interface_sha256:iface,initialization_sha256:init,source_sha256:h9};
+  const step={...expected,runtime:baseRuntime};
+  const makeReceipt=(version:string,source_sha256:string,overrides:object={})=>({
+    ...receipt,runner:{task_id:'job',version,interface_sha256:iface,initialization_sha256:init,source_sha256,...overrides},
+  });
+
+  // Without certification, 20261216-12 is rejected; with matching certified runtime, it is accepted.
+  assert.equal(runtimeReady(required,reading12,[]),false);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-12',h12),request,sha,item,{2:source},'job'),false);
+  assert.equal(runtimeReady(required,reading12,[],certified),true);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-12',h12),request,sha,item,{2:source},'job',certified),true);
+
+  // Strict checks still apply: installed < minimum, wrong initialization_sha256, wrong source_sha256.
+  assert.equal(runtimeReady(required,reading9,[],certified),false);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-9',h9),request,sha,item,{2:source},'job',certified),false);
+  assert.equal(runtimeReady(required,{...reading12,initialization_sha256:digest('other-init')},[],certified),false);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-12',h12,{initialization_sha256:digest('other-init')}),request,sha,item,{2:source},'job',certified),false);
+  assert.equal(runtimeReady(required,{...reading12,source_sha256:digest('tampered')},[],certified),false);
+
+  // Incompatible interface_sha256 or protocol is not merged (upgraded release rejected, workbook release still accepted).
+  const otherIface={...certified,interface_sha256:digest('other-iface')};
+  assert.equal(runtimeReady(required,reading12,[],otherIface),false);
+  assert.equal(runtimeReady(required,reading11,[],otherIface),true);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-12',h12),request,sha,item,{2:source},'job',otherIface),false);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-11',h11),request,sha,item,{2:source},'job',otherIface),true);
+  const otherProto={...certified,protocol:'other'};
+  assert.equal(runtimeReady(required,reading12,[],otherProto),false);
+  assert.equal(runtimeReady(required,reading11,[],otherProto),true);
+
+  // Conflicting hash for an overlapping release fails closed for all releases.
+  const conflicting={...certified,runners:{'20261216-11':digest('conflict'),'20261216-12':h12}};
+  assert.equal(runtimeReady(required,reading12,[],conflicting),false);
+  assert.equal(runtimeReady(required,reading11,[],conflicting),false);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-12',h12),request,sha,item,{2:source},'job',conflicting),false);
+  assert.equal(matchesExecutionReceipt([step],makeReceipt('20261216-11',h11),request,sha,item,{2:source},'job',conflicting),false);
+});
