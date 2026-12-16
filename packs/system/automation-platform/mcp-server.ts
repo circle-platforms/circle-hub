@@ -321,12 +321,18 @@ function mcpReply(result: PlatformToolResult) {
     };
   }
   const content = [{ type: 'text' as const, text: result.text }];
-  if (Array.isArray(result.data.verified_services)) {
-    const readings = result.data.verified_services;
-    const sources = [...new Set(readings.map(row => row.reference))];
-    if (sources.length) content.push({ type: 'text', text: '供模型引用\n' + sources.map(ref =>
-      readings.filter(row => row.reference === ref).map(row => row.name).join('、') + ' ' + ref).join('\n') });
-  }
+  const references = new Map<string, Set<string>>();
+  const add = (ref: string, name: string) => {
+    const names = references.get(ref) ?? new Set<string>();
+    names.add(name);
+    references.set(ref,names);
+  };
+  if (Array.isArray(result.data.verified_services))
+    for (const row of result.data.verified_services) add(row.reference, row.name);
+  if (Array.isArray(result.data.verified_bed_checks))
+    for (const row of result.data.verified_bed_checks) for (const ref of row.references) add(ref, row.title_zh);
+  if (references.size) content.push({ type: 'text', text: '供模型引用\n' + [...references].map(
+    ([ref,names]) => [...names].join('、')+' '+ref).join('\n') });
   return {
     isError: false,
     content,

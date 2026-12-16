@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-16 Automation platform 1.3.1 candidate lists verified environment checks and source references in precheck replies and adds optional `verified_bed_checks`. Each check is reported independently of overall readiness.
+
 - 2026-12-16 Case compilation 3.35.1 candidate checks specification quotations and requirement number boundaries within each decoded mind map node. The workbook generator version advances with the pack. Earlier originals are preserved.
 
 - 2026-12-16 Automation platform 1.3.0 candidate computes address candidates from the booked inventory and leases, reads declared residue tables and checks the runner against `precheck_context.execution_runtime`. Gateway readers must advertise read-only access. Missing readings remain unknown.

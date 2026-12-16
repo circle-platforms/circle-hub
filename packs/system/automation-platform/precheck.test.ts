@@ -14,6 +14,7 @@ import {
   assertAutoFixBindings,
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  verifiedBedChecks,
   residualReadUnknown,
   runAutoFixStep,
   runAutomationPrecheck,
@@ -23,6 +24,38 @@ import { AutomationPlatformStore, type PrecheckProbeInput } from './store.ts';
 import type { AutomationBedInventory, CallerIdentity, PrecheckFinding, StoredBedRecord } from './types.ts';
 
 const OWNER: CallerIdentity = { user_id: 'usr_owner', display_name: '成员甲', teams: ['tm_net'], is_admin: false };
+
+test('A blocked bed retains only independently observed successes and references, without an invented clean table', async () => {
+  const inventory = 'src:'+'1'.repeat(64), response = 'src:'+'2'.repeat(64), scan = 'src:'+'3'.repeat(64);
+  const read = {
+    services:new Map(), managed:true, inventory:{booked:inventory,registered:inventory},
+    references:{response, residuals:[{seat:'lb0',references:[scan,scan]}]},
+    probe:{free_ip_pool:['192.0.2.34'], executor_rules_match:true,
+      expected_rules_identity_sha256:'a'.repeat(64), observed_rules_identity_sha256:'a'.repeat(64),
+      residual_observations:async()=>[{device:'lb0',foreign_items:[]}]},
+  };
+  const report = await runAutomationPrecheck({bed_id:'sandbox',layer:'pre_dispatch_bed_6',bed_probe:read.probe});
+  assert.equal(report.ready,false);
+  const verified = verifiedBedChecks(read,report);
+  assert.deepEqual(verified.map(row=>row.references),[[inventory],[scan],[inventory,response],[response]]);
+  const shown = formatAutomationPrecheckReport(report,[],verified);
+  for(const row of verified) {
+    assert.ok(shown.includes(row.title_zh));
+    assert.ok(!shown.includes(row.key));
+  }
+  assert.deepEqual(verifiedBedChecks(null,report),[]);
+  assert.deepEqual(verifiedBedChecks({...read,managed:false},report),[]);
+  assert.deepEqual(verifiedBedChecks({...read,inventory:{booked:inventory,registered:response}},report),[]);
+  const untrusted = verifiedBedChecks({...read,probe:{}},report);
+  assert.deepEqual(untrusted,[]);
+  const noEvidence = verifiedBedChecks({...read,references:undefined},report);
+  assert.deepEqual(noEvidence.map(row=>row.key),['bed_free_ips']);
+  const dirty = await runAutomationPrecheck({bed_id:'sandbox',layer:'pre_dispatch_bed_6',
+    bed_probe:{...read.probe,residual_observations:async()=>[{device:'lb0',foreign_items:[scan]}]}});
+  assert.equal(verifiedBedChecks(read,dirty).some(row=>row.key==='bed_residual_scan'),false);
+  const mismatch = verifiedBedChecks({...read,probe:{...read.probe,executor_rules_match:false,observed_rules_identity_sha256:'f'.repeat(64)}},report);
+  assert.deepEqual(mismatch.map(row=>row.key),['bed_free_ips','bed_residual_scan']);
+});
 
 /** What the knowledge side says of its ten items of the list when it has checked them and they are in order: it hands them in with the call. */
 const KNOWLEDGE_CHECKED: PrecheckFinding[] = KNOWLEDGE_SIDE_ITEMS.map((key) => ({

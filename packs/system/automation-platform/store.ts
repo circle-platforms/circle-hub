@@ -5,6 +5,7 @@ import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  verifiedBedChecks,
   verifiedServices,
   residualReadUnknown,
   runAutoFixStep,
@@ -1188,7 +1189,8 @@ export class AutomationPlatformStore {
     if (controlled) this.#disclosed.delete(memberKey(caller.user_id, input.bed_id));
     else if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
     const verified = services ? verifiedServices(bed.inventory.services ?? [], services) : [];
-    const formatted = formatAutomationPrecheckReport(report, verified);
+    const checked = verifiedBedChecks(read, report);
+    const formatted = formatAutomationPrecheckReport(report, verified, checked);
     const unknownItems = unknownTitles(report.findings);
     const summaryPrefix =
       unknownItems.length > 0
@@ -1205,6 +1207,7 @@ export class AutomationPlatformStore {
         formatted,
         ...(read?.references ? { reading_references: read.references } : {}),
         ...(read?.inventory ? { inventory_reading: read.inventory } : {}),
+        ...(checked.length ? {verified_bed_checks:checked} : {}),
         ...(verified.length ? { verified_services: verified } : {}),
       },
     };

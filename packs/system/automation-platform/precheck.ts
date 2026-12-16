@@ -1058,8 +1058,36 @@ export function verifiedServices(services: readonly BedService[], readings: Read
   });
 }
 
+/** Only the backing has these inputs. An additional finding in an MCP request is not an observation. */
+export function verifiedBedChecks(read: import('./bed-readings.ts').BedReadings | null, report: EnvironmentPrecheckReport) {
+  const verified: {key: string; title_zh: string; evidence: string; references: string[]}[] = [];
+  if (report.layer !== 'pre_dispatch_bed_6' || !read?.managed || !read.inventory ||
+      read.inventory.booked !== read.inventory.registered) return verified;
+  const {probe, inventory, references} = read;
+  const add = (key: string, evidence: string, refs: string[]) => {
+    if (refs.length && refs.every(r => /^src:[a-f0-9]{64}$/.test(r))) {
+      verified.push({key, title_zh: titleForPrecheckKey(key), evidence, references:[...new Set(refs)]});
+    }
+  };
+  if (probe.free_ip_pool?.length) add('bed_free_ips',
+    `按清单和有效租约查到 ${probe.free_ip_pool.length} 个候选地址，每个被测网段最多一个，未探测实际占用`, [inventory.booked]);
+  if (!references) return verified;
+  const tables = references.residuals.flatMap(row => row.references);
+  if (typeof probe.residual_observations === 'function' && !report.residual_cleanup.detected && !residualReadUnknown(report) &&
+      references.residuals.every(row => row.references.length > 0)) {
+    add('bed_residual_scan', `${references.residuals.length} 台被测设备的 ${tables.length} 项登记检查均未发现残留`, tables);
+  }
+  if (probe.executor_rules_match === true) add('bed_executor_rules_match',
+    '执行器的资源和被测设备与预订清单一致，网关版本、接口与已登记的执行要求相符', [inventory.booked, references.response]);
+  if (probe.observed_rules_identity_sha256 && /^[a-f0-9]{64}$/.test(probe.observed_rules_identity_sha256) &&
+      probe.expected_rules_identity_sha256 === probe.observed_rules_identity_sha256) {
+    add('bed_rules_identity', '网关运行器的来源摘要与登记值一致', [references.response]);
+  }
+  return verified;
+}
+
 /** Rule #8: formats precheck findings for display using ONLY `title_zh` (never raw internal keys). */
-export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport, services: ReturnType<typeof verifiedServices> = []): string {
+export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport, services: ReturnType<typeof verifiedServices> = [], checked: ReturnType<typeof verifiedBedChecks> = []): string {
   const hasUnknown = report.findings.some((f) => f.unknown_from_checker_error === true);
   const statusLabel = hasUnknown ? '环境未知（暂不放行）' : report.ready ? '可继续' : '尚有阻断项';
   const lines = [`环境预检查（${report.bed_id}）：${statusLabel}`];
@@ -1073,6 +1101,7 @@ export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport
     lines.push(`待确认清理清单（共 ${all.length} 项）：`);
     for (const item of all) lines.push(`  - ${item}`);
   }
+  for (const row of checked) lines.push(`- [已核对] ${row.title_zh}，${row.evidence}`);
   if (services.length) {
     lines.push(`网关已核对 ${services.length} 项服务。设备端的用例结果另行核对。`);
     for (const service of services) {
