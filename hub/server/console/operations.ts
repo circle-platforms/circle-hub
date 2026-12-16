@@ -7,7 +7,7 @@ import { commandBlock, field as sharedField } from './presentation.ts';
 // tried first (尝试连接, trial.ts): a read-only trial that records its outcomes without saving the typed configuration.
 import { publication, publishingKind } from './pack-display.ts';
 import { byId, shownVersion } from './pack-listing.ts';
-import { ENVIRONMENT, PERMISSION_ROLE, isPackKind, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
+import { ENVIRONMENT, PERMISSION_ROLE, isPackKind, uiLabelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import { TRIAL_LOGIN_STOPPED } from '../../connectors/api.ts';
 import { href, html, link, liveModule, page, type Html } from './html.ts';
 import { actionForm, bundleSummaryList, jobsSection, stageForms, type Form, type JobStore } from './manage.ts';
@@ -115,12 +115,15 @@ export async function systemForgetPage(ctx: PageContext, form: Form, outcome: Fo
   return systemOutcomePage(ctx, form, 'forgotten' in outcome, 'status' in outcome ? outcome.status : 200, aside, !('forgotten' in outcome) || (outcome.forgotten.found && !outcome.forgotten.cleared));
 }
 
+/** The kinds in the order they are offered, and whether only an administrator publishes them. */
+const ADMIN_ONLY: Readonly<Record<PackKind, boolean>> = { workflow: false, skill: false, system: true, product: true };
+
 function packPage(ctx: PageContext, staging: PackStaging): Html {
   const kind=publishingKind(ctx), label=uiLabelOf('pack_kind',kind);
   const form = actionForm('pack-stage', ctx.csrf ?? '', sharedField(`${label}的 zip`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, '一个包文件夹压缩成的 zip，或把它依赖的包一起放进同一个 zip；每个包含 pack.json'), '上传并校验', { multipart: true, primary: true, kind });
   const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&((stage.kind??'workflow')===kind||(stage.bundle?.some(item=>item.kind===kind)??false)));
   const waiting = staged.length === 0 ? '' : box({ title: '等待发布', meta: `${count(staged.length)} 个`, hint: '只有上传的人看得到，30 分钟内有效。' }, rowList(staged.map((stage) => foldedRow({ title: stage.pack, facts: [`版本 ${stage.version}`, ...(stage.bundle ? [`一共 ${count(stage.bundle.length)} 个包`] : []), html`暂存到 ${when(new Date(stage.expires).toISOString())}`], open: staged.length === 1, more: html`${stage.bundle ? bundleSummaryList(stage.bundle) : ''}${stageForms(stage, ctx.csrf ?? '')}` })), { label: '等待发布', lined: true, flush: true }), { flush: true });
-  const kinds = (['workflow', 'skill', ...(ctx.admin ? ['system', 'product'] as const : [])] as const);
+  const kinds = (Object.keys(ADMIN_ONLY) as PackKind[]).filter((value) => ctx.admin || !ADMIN_ONLY[value]);
   return html`<div class="hub-column">${segments('发布什么', kinds.map((value) => ({ href: href(operationsPackPath(), { kind: value }), label: uiLabelOf('pack_kind', value), current: value === kind })))}${board(html`${waiting}${box({ title: '上传' }, form)}`, [box({ title: '在服务器上发布', hint: '在运行 Hub 的服务器上先检查再发布，检查和记录与这里相同。' }, commandBlock('circle-hub pack publish <文件夹> --dry-run\ncircle-hub pack publish <文件夹>'))])}</div>`;
 }
 

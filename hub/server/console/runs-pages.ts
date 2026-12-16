@@ -27,7 +27,7 @@ import { WORKFLOW_REFUSED, codeWords } from './code-words.ts';
 import { resultPart, type ResultView } from './task-checks.ts';
 import { hasRequests, processCard, requestsCard, sourcesCard, taskFacts } from './task-side.ts';
 import { runStatistics } from '../../runs/api.ts';
-import { loadTasks, packIdOf, packTitles, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
+import { loadTasks, packIdOf, packTitles, stillWaiting, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
 import { board, box, button, pills, when } from './ui.ts';
 import { awaitingRequests, waitingTasks } from './requests.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
@@ -287,7 +287,7 @@ export async function runPage(ctx: PageContext, runId: string): Promise<PageResu
   const factOnly=run.requirements.length>0&&run.requirements.every(requirement=>requirement.accepted_producer==='fact');
   const primary=detail.latest?.result.system_input?detail.latest:factOnly?detail.production:detail.latest;
   const titles = await packTitles(ctx), { name, kind } = taskNames(run, titles), word = await itemWord(ctx, run);
-  const requests = (detail.requests ?? []).filter((request) => request.answered_by === null);
+  const requests = stillWaiting(detail.requests ?? []);
   const base = runPath(run.run), statistics = runStatistics(detail);
   const notices = html`${sharedRunNotice(ctx,run)}${ruleWithdrawalNotice(detail)}
 ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${link(base,'任务',{})} ${technicalCode(detail.management.record)}。${detail.management.result?'下列为管理交付，技术终态沿用原记录，未重新验证；未知计数保留，旧缺字段只引用此次真实处置请求。':'管理交付投影尚未形成，Hub 将自动重试；旧技术结果仍在原记录中。'}</p>`):''}`;

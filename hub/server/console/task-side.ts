@@ -1,7 +1,8 @@
 // Beside the result of a task: what has happened so far, what waits for an answer and what it rests on, each a card with the way
 // to the whole of it; and the facts under the page's title.
 import { uiLabelOf, type ProvenanceType } from '../../../contracts/generated/vocabulary.ts';
-import type { RunDetail, RunRequestView, RunStatistics } from '../../ports.ts';
+import type { RunDetail, RunStatistics } from '../../ports.ts';
+import type { WaitingRequest } from './tasks.ts';
 import { sessionOfRun } from './client-sessions.ts';
 import { codeWords } from './code-words.ts';
 import type { PageContext } from './context.ts';
@@ -47,10 +48,10 @@ export function processCard(run: Run, detail: RunDetail, statistics: RunStatisti
 }
 
 /** What waits for an answer: a line for each check and registered reason with how many ask for it, then who is asked and until when. */
-export async function requestsCard(ctx: PageContext, run: Run, requests: readonly RunRequestView[]): Promise<Html> {
+export async function requestsCard(ctx: PageContext, run: Run, requests: readonly WaitingRequest[]): Promise<Html> {
   const changes = run.criterion_changes?.length ?? 0, names = new Map(run.requirements.map(({ key, name }) => [key, name]));
   const groups = [...Map.groupBy(requests, ({ requirement, code }) => JSON.stringify([requirement, code])).values()].sort((a, b) => b.length - a.length);
-  const people = await Promise.all([...new Set(requests.map(({ audience }) => audience))].map((id) => ctx.userName(id))), due = requests.map((request) => request.due).sort()[0];
+  const people = await Promise.all([...new Set(requests.flatMap(({ asked }) => asked))].map((id) => ctx.userName(id))), due = requests.map((request) => request.due).sort()[0];
   const owed = [
     ...groups.map(([first, ...rest]) => ({ n: rest.length + 1, name: names.get(first.requirement ?? '') ?? '整体', why: codeWords(first.code) ?? uiLabelOf('request_kind', first.kind) })),
     ...(changes === 0 ? [] : [{ n: changes, name: '判据变更声明', why: '' }]),
@@ -72,4 +73,4 @@ export async function sourcesCard(ctx: PageContext, run: Run, title = '来源'):
     { flush: true, ...(rest.length === 0 ? {} : { foot: fold(`其余 ${count(rest.length)} 份`, rowList(rest, { label: '其余来源' }), { compact: true }) }) });
 }
 
-export const hasRequests = (run: Run, requests: readonly RunRequestView[]): boolean => requests.length + (run.criterion_changes?.length ?? 0) > 0;
+export const hasRequests = (run: Run, requests: readonly WaitingRequest[]): boolean => requests.length + (run.criterion_changes?.length ?? 0) > 0;

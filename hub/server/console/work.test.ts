@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runRecord } from '../../../contracts/src/fixtures.ts';
 import type { RunRecordView } from '../../../contracts/src/run.ts';
-import type { RunStatistics } from '../../ports.ts';
-import type { TaskRow } from './tasks.ts';
+import type { RunRequestView, RunStatistics } from '../../ports.ts';
+import { stillWaiting, type TaskRow } from './tasks.ts';
 import { currentRuns, worksOf } from './work.ts';
 
 const START = Date.parse('2026-11-04T08:00:00.000Z');
@@ -156,4 +156,12 @@ test('a run that names an earlier run as its predecessor continues its task what
   assert.equal(worksOf([booking, task('r2', 2, ['bed-z'], { sources: inventory, parameters: { action: 'release' }, predecessor: 'r1' })]).length, 2, 'a successor on other items is other work');
   // Another member's run that names it is a branch of theirs.
   assert.equal(worksOf([booking, release({ predecessor: 'r1', runner: 'usr_' + '0'.repeat(26) })]).length, 2);
+});
+
+test('an overdue request the Hub passed on is one request still, asked of both; an answered one passes nothing on, and one whose first request is not listed stands by itself', () => {
+  const ask = (record: string, source: string, audience: string, answered_by: string | null = null): RunRequestView =>
+    ({ record, source, audience, answered_by, kind: 'clarification', code: 'awaiting_step', due: '2026-11-04T08:00:00.000Z', missing: '', next_action: '' });
+  const listed = stillWaiting([ask('again', 'second', 'next-admin'), ask('second', 'first', 'admin'), ask('first', 'submission', 'member'), ask('done', 'submission', 'member', 'answer'), ask('alone', 'unlisted', 'admin')]);
+  assert.deepEqual(listed.map(({ record, asked }) => ({ record, asked })), [{ record: 'first', asked: ['member', 'next-admin', 'admin'] }, { record: 'alone', asked: ['admin'] }]);
+  assert.deepEqual(stillWaiting([ask('a', 'b', 'x'), ask('b', 'a', 'y')]).length > 0, true, 'two that name each other end');
 });

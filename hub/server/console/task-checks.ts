@@ -1,7 +1,7 @@
 // The result of a task as the Hub knows it: how every check came out and which items have a result, read from recorded fields and
 // said in registered words (a pass is a pass, whoever judged it). What a workflow's check or a model wrote in its own words opens under
 // its check, and for one item beside the page; only the conclusions of a run of facts are its result and stand on the page.
-import { DELIVERY_DISPOSITION, VerdictSchema, axisUiLabel, uiLabelOf, type DeliveryDisposition } from '../../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, VerdictSchema, axisUiLabel, uiLabelOf, type DeliveryDisposition, type Verdict } from '../../../contracts/generated/vocabulary.ts';
 import type { Claim } from '../../../contracts/src/claim.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import { EXIT_NOT_RECORDED, type ItemResult, type RequirementResult, type ValidationResult } from '../../../contracts/src/validation.ts';
@@ -28,7 +28,7 @@ const ITEMS_PER_PAGE = 100, NAMED_CHECKS = 2, OPEN_FACTS = 20;
 
 // ---------------------------------------------------------------- how a check came out
 
-type Judged = 'fail' | 'unknown' | 'pass';
+type Judged = Extract<Verdict, 'pass' | 'fail'> | 'unknown';
 /** why: the registered reason something is unknown for, or the registered cause it failed by. */
 interface Outcome { mark: Judged | 'none'; why?: string }
 
@@ -37,8 +37,8 @@ const MARKS: Readonly<Record<Judged, { text: string; tone: Tone; dot: DotState; 
   fail: { text: uiLabelOf('verdict', 'fail'), tone: 'fail', dot: 'down', mark: 'fail', s: 'fail' },
   unknown: { text: uiLabelOf('confirmation_status', 'unknown'), tone: 'unknown', dot: 'unknown', mark: 'none', s: 'muted' },
 };
-/** The order a reader looks for them in, and the fixed order of the bar. */
-const GRAVEST: readonly Judged[] = ['fail', 'unknown', 'pass'], DRAWN: readonly Judged[] = ['pass', 'fail', 'unknown'];
+/** The fixed order of the bar, and the order a reader looks for them in. */
+const DRAWN = Object.keys(MARKS) as Judged[], [PASS, FAIL, UNKNOWN] = DRAWN, GRAVEST = [FAIL, UNKNOWN, PASS];
 
 /** A check that was not asked of an item says nothing of it, which is no unknown. */
 function outcomeOf(result: RequirementResult | undefined): Outcome {

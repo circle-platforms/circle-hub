@@ -1,6 +1,6 @@
 // Where a task stands, in one word that says how far it went and never what its result is worth: the Hub knows what was handed in
 // and what its checks said (task-result.ts), not what that means for the conversation the task was done in.
-import { uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
+import { uiLabelOf, type RunPhase } from '../../../contracts/generated/vocabulary.ts';
 import { type ValidationResult } from '../../../contracts/src/validation.ts';
 import type { RunDetail, RunStatistics, RunSummary } from '../../ports.ts';
 import { primaryRunResult, runPendingCount } from '../../runs/api.ts';
@@ -27,8 +27,7 @@ export function pendingCount(detail: RunSummary): number {
 
 export type StatView = Pick<RunStatistics, 'phase' | 'disposition' | 'summary' | 'pending'>;
 
-export const TASK_STATES = ['running', 'delivered', 'rejected', 'held', 'abandoned'] as const;
-export type TaskState = (typeof TASK_STATES)[number];
+export type TaskState = 'running' | 'delivered' | 'rejected' | Extract<RunPhase, 'held' | 'abandoned'>;
 
 /** A result that leaves items without one is handed in all the same: how many have one is a fact of the result, not a state. */
 export function taskState(stat: StatView): TaskState {
@@ -45,6 +44,8 @@ export const TASK_STATE: Readonly<Record<TaskState, { text: string; tone: Tone; 
   held: { text: uiLabelOf('run_phase', 'held'), tone: 'unknown', dot: 'unknown', fill: 'fill-unknown' },
   abandoned: { text: uiLabelOf('run_phase', 'abandoned'), tone: 'unchecked', dot: 'idle', fill: 'fill-unchecked' },
 };
+/** In the order a page lists them. */
+export const TASK_STATES = Object.keys(TASK_STATE) as TaskState[];
 
 export function resultLabel(stat: StatView | null): { text: string; tone: Tone } {
   if (stat === null) return { text: '结果暂不可用', tone: 'unknown' };

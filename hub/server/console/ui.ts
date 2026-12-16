@@ -34,7 +34,7 @@ export function dot(state: DotState): Html {
 /** How something came out, in a line of facts or at the end of a row (the library's compact state): its dot and the words. */
 export const stateText = (text: unknown, tone: Tone): Html =>
   fromDesign(h('span', { class: statusClass({ tone: STATE_TONE[tone] }) }, designDot({ tone: STATE_TONE[tone] }), asChild(text)));
-const STATE_TONE = { pass: 'pass', fail: 'fail', judgment: 'info', incomplete: 'warn', unchecked: 'pending', unknown: 'pending' } as const;
+const STATE_TONE: Readonly<Record<Tone, Parameters<typeof designDot>[0]['tone']>> = { pass: 'pass', fail: 'fail', judgment: 'info', incomplete: 'warn', unchecked: 'pending', unknown: 'pending' };
 
 /** A row of a list (the library's list row): what it is about and where it leads, its facts, its state and its time. */
 export interface Row { title: unknown; href?: string; lead?: unknown; facts?: readonly unknown[]; state?: unknown; owed?: unknown; time?: unknown; selected?: boolean; id?: string; attrs?: Readonly<Record<string, string>> }

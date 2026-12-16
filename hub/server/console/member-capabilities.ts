@@ -1,6 +1,6 @@
 import type { MemberCapabilities, MemberEnvironmentCapability } from '../../records/api.ts';
 import { AccessError } from '../../records/api.ts';
-import { isEnvironment, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
+import { isEnvironment, uiLabelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import { html, href, icon, page, pageLayout, type Html } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { packPath } from './pack-display.ts';
@@ -18,7 +18,7 @@ export function renderMemberCapabilities(
   view: MemberCapabilities,
   options: { viewingOther?: boolean; fullName?: string } = {},
 ): Html {
-  const packs = (title: string, items: MemberCapabilities['workflows'], kind: 'workflow' | 'skill', none: string): Html => items.length === 0 ? box({ title }, html`<p>${none}</p>`)
+  const packs = (title: string, items: MemberCapabilities['workflows'], kind: Extract<PackKind, 'workflow' | 'skill'>, none: string): Html => items.length === 0 ? box({ title }, html`<p>${none}</p>`)
     : box({ title, meta: `${count(items.length)} 个` }, rowList(items.map((item) => ({ lead: icon(kind === 'workflow' ? 'pack' : 'skill'), title: item.name, ...(item.owner === undefined ? { href: packPath({ id: item.ref.slice(0, item.ref.lastIndexOf('@')), kind }) } : { facts: [`${item.owner} 分享`] }) })), { label: title, lined: true, flush: true }), { flush: true });
   const { environmentAccess: access } = view;
   const account = box({ title: '账户' }, facts([['用户名', view.member.name], ...(options.fullName === undefined ? [] : [['姓名', evidence(options.fullName)] as const]), ['团队', view.teams.length === 0 ? '没有加入团队' : view.teams.join('、')], ...(view.member.enabled ? [] : [['状态', chip(uiLabelOf('account_status', 'disabled'), 'plain')] as const])]));

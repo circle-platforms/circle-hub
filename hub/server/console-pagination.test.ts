@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runRecord, accepted } from '../../contracts/src/fixtures.ts';
+import { uiLabelOf } from '../../contracts/generated/vocabulary.ts';
 import type { ServerDeps } from './api.ts';
 import type { PageContext } from './console/context.ts';
 import { productPage, diffPage, runPage, runsPage } from './console/pages.ts';
@@ -57,21 +58,23 @@ test('the tab of requests lists the tasks that wait, overdue ones first, within 
   const late={...runRecord,run:'run_'+'1'.repeat(26)},request={record:'d'.repeat(64),run:runRecord.run,kind:'clarification',audience:runRecord.runner,due:'2099-01-01T00:00:00.000Z',missing:'合成未来事实',next_action:'管理员核对原请求',source:'e'.repeat(64),code:'awaiting_step',answered_by:null};
   const overdue={...request,record:'f'.repeat(64),run:late.run,due:'2026-10-22T01:00:00.000Z',missing:'合成逾期事实'};
   const asked:unknown[]=[],read:unknown[]=[];
-  const deps=(requests:readonly {run:string}[])=>({knowledge:{},runs:{listRuns:async(_by:unknown,query:unknown)=>{asked.push(query);return {items:[runRecord,late],next:null};},listRequests:async(_by:unknown,run?:string)=>{read.push(run);return requests.filter(row=>row.run===run);}}});
-  const page=async(requests:readonly {run:string}[],path='/console/runs?view=requests')=>String((await runsPage(context(deps(requests),path))).body);
+  const deps=(requests:readonly {run:string}[],items:readonly unknown[])=>({knowledge:{},runs:{listRuns:async(_by:unknown,query:unknown)=>{asked.push(query);return {items,next:null};},listRequests:async(_by:unknown,run?:string)=>{read.push(run);return requests.filter(row=>row.run===run);}}});
+  const page=async(requests:readonly {run:string}[],path='/console/runs?view=requests',items:readonly unknown[]=[runRecord,late])=>String((await runsPage(context(deps(requests,items),path))).body);
   const body=await page([request,overdue]);
   assert.deepEqual(asked.map(query=>(query as {requests?:boolean}).requests),[false],'the run listing is not asked for every request');
   assert.deepEqual(read.toSorted(),[runRecord.run,late.run].toSorted(),'a page reads the requests of its own tasks, never every request');
   assert.match(body,/2 个任务，共 2 条/);
-  assert.ok(body.indexOf(overdue.missing)<body.indexOf(request.missing),'the overdue one comes first');
+  assert.ok(body.indexOf(`/console/runs/${late.run}?`)>0&&body.indexOf(`/console/runs/${late.run}?`)<body.indexOf(`/console/runs/${runRecord.run}?`),'the overdue one comes first');
   assert.equal(body.split('已逾期').length,2,'and only it is marked');
   assert.doesNotMatch(body,new RegExp(`${request.record}|>${request.audience}<`));
   const tasksView=await page([request,overdue],'/console/runs');
+  assert.doesNotMatch(body,/合成逾期事实|合成未来事实/,'a request that names no check goes by its registered reason, not by the sentence it was asked in');
   assert.doesNotMatch(tasksView,/合成逾期事实|data-requests/,'the task list carries no request');
   assert.match(tasksView,/等待回应中的请求 <span class="ch-page-tabs-count">2<\/span>/,'the tab says how many wait');
   // The same thing asked 150 times is one line that says so; 150 different things are a bounded line.
   const same=await page(Array.from({length:150},(_,n)=>({...request,record:n.toString(16).padStart(64,'0')})));
-  assert.equal(same.split(request.missing).length-1,1);assert.match(same,/150 条/);
-  const many=await page(Array.from({length:150},(_,n)=>({...request,record:n.toString(16).padStart(64,'0'),missing:`合成事实${n}`})));
-  assert.equal(many.split('合成事实').length-1,5);assert.match(many,/另有 145 项/);
+  assert.equal(same.split(uiLabelOf('reason','awaiting_step')).length-1,1);assert.match(same,/150 条/);
+  const checks=Array.from({length:150},(_,n)=>({...runRecord.requirements[0],key:`check_${n}`,name:`合成检查${n}`}));
+  const many=await page(checks.map(({key},n)=>({...request,record:n.toString(16).padStart(64,'0'),requirement:key})),undefined,[{...runRecord,requirements:checks}]);
+  assert.equal(many.split('合成检查').length-1,5);assert.match(many,/另有 145 项/);
 });

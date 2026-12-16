@@ -62,14 +62,29 @@ export async function loadTasks(ctx: PageContext, runs: readonly RunRecordView[]
   });
 }
 
+/** asked: everyone the request waits for. */
+export interface WaitingRequest extends RunRequestView { readonly asked: readonly string[] }
+
+/** The Hub asks an administrator again once a deadline passes: the new request names the overdue one as its source, and only an answer to that one closes it. So it is the same request, now also asked of the administrator. */
+export function stillWaiting(requests: readonly RunRequestView[]): WaitingRequest[] {
+  const open = requests.filter((request) => request.answered_by === null), byRecord = new Map(open.map((request) => [request.record, request]));
+  const first = (request: RunRequestView): RunRequestView => {
+    const seen = new Set<string>();
+    let at = request;
+    for (let before = byRecord.get(at.source); before !== undefined && !seen.has(before.record); before = byRecord.get(at.source)) { seen.add(at.record); at = before; }
+    return at;
+  };
+  return [...Map.groupBy(open, first)].map(([request, all]) => ({ ...request, asked: [...new Set([request.audience, ...all.map(({ audience }) => audience)])] }));
+}
+
 /** The unanswered requests of the listed tasks: a page never needs the requests of any other run. */
-export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[]): Promise<RunRequestView[]> {
+export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[]): Promise<WaitingRequest[]> {
   if (!tasks.length) return [];
   if (ctx.deps.runs.listWaitingRequestsForRuns) {
-    return (await ctx.deps.runs.listWaitingRequestsForRuns(ctx.principal, tasks.map((task) => task.run.run))).filter((r) => r.answered_by === null);
+    return stillWaiting(await ctx.deps.runs.listWaitingRequestsForRuns(ctx.principal, tasks.map((task) => task.run.run)));
   }
   if (!ctx.deps.runs.listRequests) return [];
-  return (await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat().filter((r) => r.answered_by === null);
+  return stillWaiting((await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat());
 }
 
 /**
