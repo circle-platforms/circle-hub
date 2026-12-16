@@ -54,6 +54,8 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
+- 2026-12-16 Isolated validation uses gateway 0.6.8 and managed runner 1.7.4, release `20261216-11`. New local gateway settings `tls_ca_sha256` and `clear_data` support registered TLS file checks including FTPS. The interface and nine columns stay unchanged. The source and version bindings were renewed.
+
 - 2026-12-16 Case compilation 3.36.0 candidate pairs with recompose 1.5.0, recompose-authority 1.1.30 and recompose-adjudication 1.1.30. A cited unnamed partition can use `segment: {"named":false}`. An actor left to the script can use `identity: {"from_plan":true}`. Update the verifying packs and client before producing these records. Existing records and signed workbooks remain intact.
 
 - 2026-12-16 The isolated environment uses gateway 0.6.7 and managed runner 1.7.3. Required versions follow the features in the workbook. These candidate volumes require `20261216-10`. The gateway retains `framework.pin_device_keys` introduced in 0.6.6. A sample receiver can opt into `capture_syn` for one HTTP connection. The Linux receiver and runner need a shared private capture directory. A missing header or ambiguous request cannot establish a flow match.
