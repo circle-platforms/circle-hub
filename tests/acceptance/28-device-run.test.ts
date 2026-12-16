@@ -400,9 +400,11 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const manifest = await carry('target','carried');
     assert.deepEqual(manifest.carried.map(row=>row.item),[plan.item]);
     assert.equal(await readFile(join(directory,'carried','00.json'),'utf8'),originalPlan);
+    // Decisions 260 & 261: when a compile continues onto a run whose bed documents moved to newer revisions, plans carry across and the Hub re-checks them against the new run's bound documents at merge.
     await mkdir(join(directory,'fresh'));
     await writeFile(join(directory,'fresh','run.json'),JSON.stringify(await run(fresh.planRun)));
-    await assert.rejects(carry('fresh','wrong-revision'), /绑定的输入（subject\/contract\/inventory\/profile）不一致/);
+    const freshManifest = await carry('fresh','newer-revision');
+    assert.deepEqual(freshManifest.carried.map(row=>row.item),[plan.item]);
   });
 
   test('two authored cases use independent bookings, different S, terminal results and qualified reports', async () => {

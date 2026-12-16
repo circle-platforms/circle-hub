@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
-import { OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
+import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
@@ -2331,4 +2331,20 @@ test('renew sends a carried plan with fidelity stripped through re-gating instea
   assert.equal(readFileSync(join('cases', '01', 'plan', '01.json'), 'utf8'), '{"plan":"01 carried"}', 'stripped plan is copied into plan/ before re-gating');
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/check-plan.ts' && call.args.some((arg) => arg.includes(join('cases', '01', 'plan', '01.json')))), true, 're-gated through check-plan');
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/open-compile.ts' && call.args.includes('--booking-fallback')), true, 'renew without explicit booking passes --booking-fallback yes');
+});
+
+test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {
+  let head = OTHER_BED_DOCS;
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { bookingDocuments: () => head });
+  head = BED_DOCS;
+  const newBooking = 'run_01newbookingnewbooking0001';
+  const step = await renew(state, { ...OPENED, version: 'v1' }, { booking: newBooking, bookingAcquired: true }, gates(t.run));
+  assert.match(step.message, /3 条写好的计划原样结转/);
+  const openArgs = openCalls(t.calls).at(-1)!;
+  assert.equal(flagOf(openArgs, '--booking'), newBooking);
+  assert.equal(flagOf(openArgs, '--booking-acquired'), 'yes');
+  assert.equal(flagOf(openArgs, '--version'), 'v1');
+  assert.deepEqual([flagOf(openArgs, '--contract'), flagOf(openArgs, '--inventory'), flagOf(openArgs, '--profile')], [undefined, undefined, undefined], 'renew onto a different booking does not forward the earlier booking\'s bed documents');
+  const recorded = JSON.parse(readFileSync(state.open!, 'utf8'));
+  assert.deepEqual([recorded.booking, recorded.contract, recorded.inventory, recorded.profile], [newBooking, BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile]);
 });

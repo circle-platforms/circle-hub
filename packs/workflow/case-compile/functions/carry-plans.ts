@@ -18,8 +18,6 @@ import {
   type ResolvedCwd,
 } from '../tools/workspace-path.ts';
 
-const SHARED_SLOTS = ['subject', 'contract', 'inventory', 'profile'] as const;
-
 export interface CarryPlansOptions {
   source: string;
   target: string;
@@ -63,7 +61,6 @@ interface ParsedRun {
   run: string;
   product: string | null;
   build: string | null;
-  sources: Array<{ slot: string; reference: string }>;
   scopeCases: Set<string> | null;
   excluded: Set<string>;
   items: RunItemEntry[];
@@ -96,22 +93,6 @@ function optionalStringField(obj: Record<string, unknown>, key: string): string 
     throw new CallFailure('invalid_parameters', `参数无效：run.json 字段 ${key} 格式无效`, "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
   }
   return val;
-}
-
-function sharedSourcesOf(raw: unknown): Array<{ slot: string; reference: string }> {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw)) throw new CallFailure('invalid_parameters', '参数无效：run.json 字段 sources 必须是数组', "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-  const picked: Array<{ slot: string; reference: string }> = [];
-  for (const row of raw) {
-    if (!isRecord(row)) continue;
-    if (typeof row.slot === 'string' && (SHARED_SLOTS as readonly string[]).includes(row.slot)) {
-      if (typeof row.reference !== 'string' || !row.reference) {
-        throw new CallFailure('invalid_parameters', `参数无效：run.json sources 槽位 ${row.slot} 缺少 reference`, "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-      }
-      picked.push({ slot: row.slot, reference: row.reference });
-    }
-  }
-  return picked.sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : a.reference.localeCompare(b.reference)));
 }
 
 async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): Promise<ParsedRun> {
@@ -169,7 +150,6 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
     run: raw.run,
     product: optionalStringField(raw, 'product'),
     build: optionalStringField(raw, 'build'),
-    sources: sharedSourcesOf(raw.sources),
     scopeCases,
     excluded,
     items,
@@ -186,9 +166,6 @@ function assertCompatibleRuns(source: ParsedRun, target: ParsedRun): void {
   }
   if (source.build !== target.build) {
     throw new CallFailure('invalid_parameters', `参数无效：--source（build=${source.build ?? '无'}）与 --target（build=${target.build ?? '无'}）构建不一致，拒绝结转`, "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-  }
-  if (canonicalJson(source.sources) !== canonicalJson(target.sources)) {
-    throw new CallFailure('invalid_parameters', '参数无效：--source 与 --target 绑定的输入（subject/contract/inventory/profile）不一致，拒绝结转', "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
   }
 }
 
