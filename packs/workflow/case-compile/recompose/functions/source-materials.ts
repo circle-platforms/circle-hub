@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { isRecord, failCall } from './text.ts';
+import { isRecord, failCall, objectRefSha256 } from './text.ts';
 
 export interface SourceMaterial {
   slot: string | null;
@@ -88,4 +88,33 @@ export async function assertEmptySourceOutput(directory: string): Promise<void> 
   if (!info.isDirectory() || info.isSymbolicLink()) failCall('occupied', '输出位置不是空的普通目录', '另选新的空目录下载，不覆盖已有资料', { path: directory, legal_form: '--out <新的空目录>' });
   const names = await readdir(directory);
   if (names.length > 0) failCall('occupied', `输出位置不是空的普通目录：目录内已有 ${names.slice(0, 20).join('、')}${names.length > 20 ? ` 等 ${names.length} 项` : ''}，不覆盖`, '另选新的空目录下载，不覆盖已有资料', { path: directory, legal_form: '--out <新的空目录>' });
+}
+
+export async function loadRunObjects(runDirectory: string, run: unknown): Promise<Record<string, unknown>> {
+  if (!isRecord(run)) return {};
+  const sourceRefs = new Set((Array.isArray(run.sources) ? run.sources : []).filter(isRecord).map((s) => String(s.reference ?? '')));
+  const wanted = new Set<string>();
+  const walk = (value: unknown): void => {
+    const digest = objectRefSha256(value);
+    if (digest !== null && sourceRefs.has(`src:${digest}`)) wanted.add(digest);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (isRecord(value)) Object.values(value).forEach(walk);
+  };
+  walk(run.groups);
+  if (wanted.size === 0) return {};
+  let materials: SourceMaterial[];
+  try { materials = await readSourceManifest(runDirectory); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  const bySha = new Map(materials.filter((m) => m.sha256 && m.file).map((m) => [m.sha256!, m.file!] as const));
+  const objects: Record<string, unknown> = {};
+  for (const digest of wanted) {
+    const file = bySha.get(digest);
+    if (!file) continue;
+    const raw = await materialBytes(runDirectory, file);
+    if (sha256(raw) !== digest) continue;
+    try { objects[digest] = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { }
+  }
+  return objects;
 }
