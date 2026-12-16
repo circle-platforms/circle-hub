@@ -157,7 +157,10 @@ function defaultRunner(skillsRoot: string): RunTool {
       }
       throw new CallFailure('invalid_parameters', `未知内部工具 ${tool}`, '请检查流水线调用的工具名');
     } catch (error) {
-      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: formatClientCallError(error) + '\n' };
+      // A NotReady carries the words of the tool that threw it (what was not opened and what the Hub answered) and its exit code, as the
+      // tool prints them when it is run as a command. It is no CallFailure: formatted as one, its words were lost and every one of them
+      // read as an outage, so a start the Hub had refused was asked again without end.
+      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: (error instanceof NotReady ? error.message : formatClientCallError(error)) + '\n' };
     }
   };
 }

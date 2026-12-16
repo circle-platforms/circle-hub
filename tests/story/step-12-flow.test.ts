@@ -95,7 +95,14 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
 // was the same in both roots. This story did not see it, because its scripted writer cited the mind map alone. It now cites the entry of the command
 // a case configures as a real writer does (support/flow.ts), and a reference to a root the run did not lock is read at the same path of the root it
 // did lock (B03 R[10], hub/runs/engine/exact.ts): the revision here makes every command entry anew, with another digest and the same words.
-test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，第一批仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
+//
+// The plans of that batch were then judged, and not one passed: the pack fills the knowledge root into every checkpoint a writer sets for an
+// expectation (`criteria[].scope_root`, 985 of them in 145 of the 156 plans) and requires it to be the root of the run that judges the plan
+// (functions/block-expected.ts). Two roots in one compile cannot work, and the sentence above that allowed it was wrong. The runs of a later
+// batch now name the plan run of the compile when they are opened (`knowledge_of`, functions/open-batch.ts and tools/open-merge.ts), and the
+// Hub locks for them the roots that run locked or refuses to open them (K01 R[6]): every run of a compile reads the tree it was opened with.
+// The plans of this story have no blocks and no checkpoints of that kind; what it holds is that no run of the compile is on another root.
+test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，两批都仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2;
   const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], revision: { batch: 2 } });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
@@ -111,9 +118,13 @@ test('S12 整条流程：编到第二批时产品资料有了新修订、这个�
   const first = [...mergesOf('.', /^merge-\d+$/), ...mergesOf('rework-2', /^merge-\d+$/)], later = [...mergesOf('.', /^merge-\d+-b2$/), ...mergesOf('rework-2', /^merge-\d+-b2$/)];
   assert.deepEqual([first.length, later.length], [2, 2], '每一批在第一轮和返工那一轮各合并一次');
   // The first batch: the runs the compile was opened with, and every run opened for it after the revision (the plan run it is judged in and its merge run, in both rounds).
-  assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, ...first.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行锁定的都是开编时的知识根');
-  // The second batch was opened after the revision: its runs locked the newer root, in both rounds.
-  assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.after], '第二批的每个运行锁定的都是新修订的知识根');
+  // The plan run of the rework round was opened after the revision too, on the recomposition run of the compile, which it names.
+  const reworked = json(join(ran.folder, 'rework-2', 'open-compile.json')) as { recompose_run: string; plan_run: string };
+  assert.ok(reworked.recompose_run === opened.recompose_run && reworked.plan_run !== opened.plan_run, '返工那一轮开了新的脚本编写运行，沿用开编时的用例重组运行');
+  assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, reworked.plan_run, ...first.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行和返工那一轮的脚本编写运行，锁定的都是开编时的知识根');
+  // The second batch was opened after the revision. Its runs name the plan run of the compile (knowledge_of) and locked the root that run
+  // locked, in both rounds: one compile reads one tree, whatever revisions the version line gets while it is under way.
+  assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第二批的每个运行锁定的也是开编时的知识根');
   // The writers of both batches work in the plan run the compile was opened with: what they cite of the product's knowledge names the root that run locked.
   assert.deepEqual(ran.cited, [roots.before], '两批的计划引用的命令条目，都是在开编时的知识根下读到的');
 

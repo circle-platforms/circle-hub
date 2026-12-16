@@ -19,6 +19,17 @@ import { inputOf, runRecord } from '../tools/open-merge.ts';
 const refused = (fact: string, next: string) => new ExitFailure('invalid_parameters', fact, next, { exitCode: SYSEXITS.EX_DATAERR });
 const runOf = (answer: ToolAnswer): string | null => (isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? answer.envelope.run.run : null);
 /**
+ * What a start_run that opened nothing is thrown as. Where every error of the answer is the Hub's code for "ask again later" (it is
+ * reading the build, or a source did not answer) the pipeline waits and asks again (EX_UNAVAILABLE); any other answer is a refusal,
+ * which asking again does not change, and stops the cases of the batch with the Hub's words (EX_DATAERR). The registered code decides,
+ * never the words.
+ */
+export function notOpened(what: string, answer: ToolAnswer): NotReady {
+  const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.filter(isRecord) : [];
+  const later = errors.length > 0 && errors.every((error) => error.code === 'SOURCE_RETRYABLE');
+  return new NotReady(`${what}开不起来：${refusalWords(answer)}`, later ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR);
+}
+/**
  * The arguments of a start_run with the client key they are sent with. An answer that is lost (the call times out, the process is
  * killed) leaves a run the register does not know: the same call sent again with the same key is answered with that run for a day
  * (D05 R[5]). The key is made of the compile, the batch and the arguments themselves, so it names no other compile's run and a call
@@ -43,13 +54,16 @@ export async function openBatchRuns(
   if (recomposeRun === undefined || recomposeRecord === undefined) {
     const scope = isRecord(open.scope) && typeof open.scope.words === 'string' && open.scope.words.trim() ? open.scope.words.trim() : '整份脑图';
     const spec = Array.isArray(open.spec) ? open.spec.filter((file): file is string => typeof file === 'string' && file !== '') : [];
+    // knowledge_of: the batch is a part of the compile, opened hours after it. Its runs read the knowledge the compile's plan run
+    // locked (K01 R[6]); with the roots current at that later moment the plans of the batch, written in the plan run, cite and
+    // declare another tree than the one they are judged on, and none of them passes (2026-12-16).
     const begun = await call('start_run', keyed(compile, batch, {
-      pack: 'recompose', product: open.product, build: open.build, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
+      pack: 'recompose', product: open.product, build: open.build, knowledge_of: planRun, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
       inputs: { subject: open.subject.startsWith('src:') ? { reference: open.subject } : { external: open.subject }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },
       parameters: { scope: { words: `${scope}（第 ${batch} 批，共 ${String(row.total ?? batches.length)} 批）`, cases } },
     }));
     const run = runOf(begun), record = typeof begun.envelope?.record === 'string' ? begun.envelope.record : null;
-    if (begun.failed || run === null || record === null) throw new NotReady(`第 ${batch} 批的用例重组运行开不起来：${refusalWords(begun)}`, SYSEXITS.EX_DATAERR);
+    if (begun.failed || run === null || record === null) throw notOpened(`第 ${batch} 批的用例重组运行`, begun);
     recomposeRun = run; recomposeRecord = record;
     known.set(batch, { plan_run: planRun, recompose_run: run, recompose_record: record });
     await writeBatchRuns(input.openFile, known);
@@ -58,7 +72,7 @@ export async function openBatchRuns(
   const frozen = await runRecord(input.origin, input.token, planRun, retry);
   const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
   const begun = await call('start_run', keyed(compile, batch, {
-    pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun,
+    pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun, knowledge_of: planRun,
     parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch },
     inputs: {
       subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
@@ -66,7 +80,7 @@ export async function openBatchRuns(
     },
   }));
   const lateRun = runOf(begun);
-  if (begun.failed || lateRun === null) throw new NotReady(`第 ${batch} 批的脚本编写运行开不起来：${refusalWords(begun)}`, SYSEXITS.EX_DATAERR);
+  if (begun.failed || lateRun === null) throw notOpened(`第 ${batch} 批的脚本编写运行`, begun);
   const runs: BatchRuns = { plan_run: planRun, recompose_run: recomposeRun, recompose_record: recomposeRecord, late_run: lateRun };
   known.set(batch, runs);
   await writeBatchRuns(input.openFile, known);

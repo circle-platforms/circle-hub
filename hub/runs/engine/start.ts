@@ -28,7 +28,7 @@ import type { ContextBuild, RequirementTemplate, RunContext, ProjectionOutput } 
 import { RunRecord, RunSummary, type RequirementSummary, type RunRecordView } from '../../../contracts/src/run.ts';
 import { StartRunInput, type StartRunOutput } from '../../../contracts/src/tools.ts';
 import { deliveryCountsOf, type DeliveryCounts, type ValidationResult } from '../../../contracts/src/validation.ts';
-import { CanonicalizationError, RecordsError, AccessError, LimitError, scanContent, canonicalize, newId, type VariableSnapshot, type Principal, type StoredRecord } from '../../records/api.ts';
+import { CanonicalizationError, RecordsError, AccessError, LimitError, scanContent, canonicalize, newId, recordExistence, type VariableSnapshot, type Principal, type StoredRecord } from '../../records/api.ts';
 import { KnowledgeFlowError, describeFlowOutcome, type FlowManifestOutcome } from '../../knowledge/api.ts';
 import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
 import { parseReference, prefetchReferences, recReference, resolveReference } from '../../refs/api.ts';
@@ -664,6 +664,17 @@ async function startFresh(
       throw missing(predecessor !== null, '/predecessor', `运行 ${input.predecessor}`, `predecessor ${input.predecessor} is ${predecessor === null ? 'unknown' : `not visible to ${user.id}`}`, fix);
     }
   }
+  // K01 R[6]: the run this one is opened beside, as another part of the same work; its roots are the ones to lock (resolveTarget).
+  let beside: StoredRecord<RunRecord> | null = null;
+  if (input.knowledge_of !== undefined) {
+    beside = await runById(store, input.knowledge_of);
+    if (beside === null || !canSeeRun(user, beside.body)) {
+      const note = `knowledge_of ${input.knowledge_of} is ${beside === null ? 'unknown' : `not visible to ${user.id}`}`;
+      // A run of another account's personal workflow, or one that read its personal content, is not told apart from no run (D05 R[3]), as submit_result answers it.
+      if (beside !== null && await recordExistence(store, user.id, beside) === 'neutral') throw unavailable('/knowledge_of', note);
+      throw missing(beside !== null, '/knowledge_of', `运行 ${input.knowledge_of}`, note, beside === null ? '核对运行号' : 'knowledge_of 写你自己的运行');
+    }
+  }
   if (workflow.requirements.some(t => t.independent_of !== undefined&&!t.independence_by_account)) {
     if (sessionOf(call) === null) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '独立复核运行缺少本会话的 id，运行没有开始', {path:'',fix:'在请求头 Circle-Session-Id 里带上本会话的 id（1 到 200 个可打印 ASCII 字符），原样再开始'})]);
     if (predecessor !== null) {
@@ -677,7 +688,7 @@ async function startFresh(
   const defaulted=await defaultPredecessorInputs(ctx,workflow,predecessor,input.inputs,user);
   input={...input,inputs:defaulted.inputs};
   if (predecessor !== null) await checkLineage(ctx, user, workflow, input, predecessor.body);
-  const target = await step('resolve-target', () => resolveTarget(ctx, user, workflow, input, startedAt, call.traceId, defaulted.taken));
+  const target = await step('resolve-target', () => resolveTarget(ctx, user, workflow, input, startedAt, call.traceId, defaulted.taken, beside?.body));
   if(workflow.knowledge?.requires.length){
     const missing=[] as string[];
     for(const requirement of workflow.knowledge.requires){

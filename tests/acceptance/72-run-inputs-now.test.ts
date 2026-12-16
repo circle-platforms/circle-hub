@@ -36,7 +36,8 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
       sync: { start: ['demo-inputs:item:1'], plan: { module: 'functions/plan.ts' } },
       producers: [{ id: 'words', title: '合成词', function: { module: 'functions/produce.ts' }, inputs: { page: { source: 'page' } } }] } },
     'functions/plan.ts': `export default function(){return {fetch:[],done:true,builds:${JSON.stringify([BUILD])}};}`,
-    'functions/produce.ts': "export default function(){return {entries:[{kind:'definition',path:'/words',statement:'synthetic words',data:{},fragments:[{slot:'page',parser:'json@1',selector:'p/text'}],applicability:null}],warnings:[]};}",
+    // The entry names the page it was made from, so a page that was edited gives the build another root when the product line is synced again.
+    'functions/produce.ts': "export default function(input){return {entries:[{kind:'definition',path:'/words',statement:'synthetic words of page '+input.slots.page.sha256.slice(0,12),data:{},fragments:[{slot:'page',parser:'json@1',selector:'p/text'}],applicability:null}],warnings:[]};}",
   } });
   await hub.publishPack(await product('1.0.0', POLICY));
   const synced = await hub.knowledgeSync('demo-inputs-product');
@@ -73,9 +74,30 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
   const own = await ask(second);
   assert.deepEqual([own.knowledge?.changed, own.knowledge?.sealed, own.sources], [false, after.knowledge?.now, item(false)], JSON.stringify(own));
 
+  // A run opened beside another (knowledge_of, K01 R[6]) reads the knowledge that run locked, or is not opened. The first run's knowledge was made by
+  // the earlier version of the product pack: the start is refused at the parameter. Beside the second run, of this version, it is opened on that run's root.
+  const beside = (run: string) => client.call('start_run', { pack: 'source-read', product: 'SyntheticInputsProduct', build: BUILD.name, knowledge_of: run, inputs: { external: { external: 'demo-inputs:item:1' } } });
+  const refused = await beside(first);
+  const refusal = (refused.structuredContent as { errors?: Array<{ code: string; path?: string }> }).errors?.[0];
+  assert.deepEqual([refused.isError, refusal?.code, refusal?.path], [true, 'SUBMISSION_SCHEMA_VIOLATION', '/knowledge_of'], JSON.stringify(refused.content).slice(0, 600));
+  const followed = await beside(second);
+  assert.equal(followed.isError, false, JSON.stringify(followed.content).slice(0, 600));
+  assert.deepEqual((await ask(String((followed.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed);
+
   // The object the run read is edited in its system: the answer names that source.
   text = 'Synthetic source, edited';
   assert.deepEqual((await ask(second)).sources, item(true));
+
+  // The product line is synced again and reads the edited page: the build has a new root, made by the same version of the product pack. A run
+  // opened now locks it. A run opened beside the second run locks the root the second run locked, not the current one.
+  const again = await hub.knowledgeSync('demo-inputs-product');
+  assert.equal(again.error, null);
+  const current = (await ask(await open())).knowledge?.sealed;
+  assert.notEqual(current?.root, own.knowledge?.sealed.root, 'the sync gave the build another root');
+  assert.equal(current?.product_pack, own.knowledge?.sealed.product_pack);
+  const kept = await beside(second);
+  assert.equal(kept.isError, false, JSON.stringify(kept.content).slice(0, 600));
+  assert.deepEqual((await ask(String((kept.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed);
 
   // Only the runner and an administrator are answered; another run id of the right shape is not a run.
   const none = await requestHttp(hub.port, '/run-export/run_00000000000000000000000000/inputs', { headers: { authorization: 'Bearer ' + hub.admin.token } });

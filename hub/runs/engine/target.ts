@@ -252,8 +252,10 @@ export function lockedTogether(runs: readonly Pick<RunRecord, 'target_basis' | '
  * `taken` are the runs whose results the new run is bound to by run number through slots declared from_runs
  * (defaultPredecessorInputs). Where those of them that locked a root of this product line are all runs of the build resolved here,
  * made with the same version of the product pack, and all locked the same roots, the new run locks those roots instead of the current ones.
+ * `beside` is the run the caller named with knowledge_of: it is counted with them, and the start is refused when its roots are not
+ * the ones this run locks in the end.
  */
-export async function resolveTarget(ctx: EngineContext, user: Principal, workflow: LoadedWorkflow, input: Input, at: string, traceId: string, taken: readonly RunRecord[] = []): Promise<Target> {
+export async function resolveTarget(ctx: EngineContext, user: Principal, workflow: LoadedWorkflow, input: Input, at: string, traceId: string, taken: readonly RunRecord[] = [], beside?: RunRecord): Promise<Target> {
   const { packs, knowledge } = ctx.deps;
   const binding = workflow.workflow.product;
   const readable = await packs.readableProducts(user);
@@ -307,6 +309,8 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     if (input.version !== undefined || input.build !== undefined) {
       throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '这个任务包不绑定产品线，不能指定版本或构建', { path: input.build !== undefined ? '/build' : '/version', fix: unbound && input.build !== undefined ? '去掉 build 参数；要按这个构建读取时同时写 product' : '去掉 version 和 build 参数' })]);
     }
+    // A run of a workflow bound to no product line locks no knowledge root: there is none to take from another run.
+    if (beside !== undefined) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `/knowledge_of 写的是运行 ${beside.run}，而这个工作流不绑定产品线，开出的运行不锁定知识根`, { path: '/knowledge_of', fix: '去掉 knowledge_of 参数' })]);
     return { product: null, build: null, buildName: null, line: null, root: null, basis: [] };
   }
   const pid = product.product.id;
@@ -478,19 +482,21 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   // and product pack version locks the roots they all locked, the versioned one and the product-wide one together; an old root is
   // kept (K01 R[6]). A run among them of another build or product pack version, or runs that locked different roots, leave the default.
   const named = (name: string): string => name.normalize('NFC').toLowerCase();
-  const rooted = taken.filter((run) => run.product === pid && run.root !== undefined);
+  const rooted = [...taken, ...(beside === undefined || taken.some((run) => run.run === beside.run) ? [] : [beside])].filter((run) => run.product === pid && run.root !== undefined);
   let base: string | null | undefined;
-  let sameTarget = rooted.length > 0;
+  /** The first of them that is not a run of this run's target: made with another version of the product pack, or of another build. */
+  let odd: { run: RunRecord; of: 'product_pack' | 'build' } | null = null;
   for (const run of rooted) {
-    if (!sameTarget) break;
-    if (run.product_pack_digest !== product.digest || run.build === undefined) sameTarget = false;
+    if (run.product_pack_digest !== product.digest) odd = { run, of: 'product_pack' };
+    else if (run.build === undefined) odd = { run, of: 'build' };
     // The same name, or another name of the build whose tree this one uses (both followed to the end of their aliases).
     else if (named(run.build) !== named(buildName)) {
       base ??= (await knowledge.resolveBuild(pid, buildName))?.base ?? null;
-      sameTarget = base !== null && (await knowledge.resolveBuild(pid, run.build))?.base === base;
+      if (base === null || (await knowledge.resolveBuild(pid, run.build))?.base !== base) odd = { run, of: 'build' };
     }
+    if (odd !== null) break;
   }
-  const theirs = sameTarget ? lockedTogether(rooted) : null;
+  const theirs = rooted.length > 0 && odd === null ? lockedTogether(rooted) : null;
   let root = current, unversionedRoot: RootInfo<null> | null = currentUnversioned;
   if (theirs !== null) {
     const versioned = theirs.root.root === current?.root
@@ -502,12 +508,40 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     // Both or neither: a root that cannot be found by the composition its run recorded leaves the default for the two.
     if (versioned !== undefined && productWide !== undefined) { root = versioned; unversionedRoot = productWide; }
   }
-  const bound = rooted.map((run) => run.run);
+  // A run opened beside another (knowledge_of) reads the knowledge that run locked, or is not opened. With the current roots it would
+  // be a part of the same work on another tree: the parts are then compared root for root by the workflow, and the later one is refused
+  // after hours of work (2026-12-16: the batches of a compile that were opened after a manual got a new revision).
+  if (beside !== undefined) {
+    const followed = theirs !== null && rooted.some((run) => run.run === beside.run) && root?.root === theirs.root.root && (unversionedRoot?.root ?? null) === (theirs.unversioned?.root ?? null);
+    if (!followed) {
+      // The fact that stands in the way, of the named run or of a run this one is bound to by run number; the roots and digests go to the admin log.
+      const others = rooted.filter((run) => run.run !== beside.run).map((run) => run.run);
+      const whose = (run: RunRecord): string => (run.run === beside.run ? '它' : `本运行按运行号绑定的运行 ${run.run} `);
+      const pairs = new Set(rooted.map((run) => `${run.root} ${run.unversioned_root ?? ''}`));
+      const fact = beside.product !== pid ? `它不是产品线 ${pid} 的运行`
+        : beside.root === undefined ? '它没有锁定知识根'
+        : odd?.of === 'product_pack' ? `${whose(odd.run)}是用产品包的另一个版本开的`
+        : odd?.of === 'build' ? `${whose(odd.run)}的构建是 ${odd.run.build ?? '（没有写明）'}，本运行的构建是 ${buildName}`
+        : pairs.size > 1 ? `它与本运行按运行号绑定的运行（${others.join('、')}）锁定的不是同一对知识根`
+        : theirs === null ? 'Hub 从它的运行记录里读不出所锁知识根的组成'
+        : 'Hub 里找不到它锁定的知识根';
+      const seen = rooted.map((run) => `${run.run} build=${run.build ?? '-'} product_pack=${(run.product_pack_digest ?? '-').slice(0, 12)} root=${(run.root ?? '-').slice(0, 12)} unversioned=${(run.unversioned_root ?? '-').slice(0, 12)}`).join('; ');
+      throw new Refusal(
+        [protocolError('SUBMISSION_SCHEMA_VIOLATION', `/knowledge_of 写的是运行 ${beside.run}，它锁定的知识根不能沿用：${fact}。能沿用的是与本运行同一条产品线、同一个构建、同一个产品包版本，并且与本运行按运行号绑定的运行锁定同一对知识根的运行`, { path: '/knowledge_of' })],
+        `knowledge_of ${beside.run} is not followed (product ${beside.product ?? '-'}, this run ${pid} build=${buildName} product_pack=${product.digest.slice(0, 12)}): ${seen || 'no run of this product line with a root'}`,
+      );
+    }
+  }
+  const bound = rooted.map((run) => run.run), others = bound.filter((run) => run !== beside?.run);
+  /** Why the run locks roots that are not the current ones: the runs whose results it takes, and the run it was opened beside. */
+  const followedWhy = [others.length > 0 ? `本运行按运行号绑定了运行 ${others.join('、')} 的结果，这些运行锁定的是这个根` : '', beside === undefined ? '' : `开运行时写明沿用运行 ${beside.run} 锁定的根`].filter((part) => part !== '').join('；');
+  /** The same runs, as the claim about the product-wide root names them. */
+  const followedRuns = beside === undefined ? '本运行按运行号绑定其结果的运行' : `本运行沿用其知识根的运行（${bound.join('、')}）`;
   const kept = root !== null && root.root !== current?.root, keptUnversioned = (unversionedRoot?.root ?? null) !== (currentUnversioned?.root ?? null);
   // Which tree the run reads (B01 qualifier): the line's seedling root or the build's own sync root, and the build it was produced from.
   if (root !== null && kept) {
     const now = current === null ? '' : `；${read?.source === 'seedling' ? `版本线 ${build.line} 现在的树苗根` : '这个构建现在的同步根'}是 ${current.root.slice(0, 12)}，没有锁定`;
-    buildText += `；锁定的是知识根 ${root.root.slice(0, 12)}：本运行按运行号绑定了运行 ${bound.join('、')} 的结果，这些运行锁定的是这个根${now}`;
+    buildText += `；锁定的是知识根 ${root.root.slice(0, 12)}：${followedWhy}${now}`;
   } else if (root !== null && read !== null) {
     const from = root.build !== null && root.build.name !== buildName && root.build.name !== build.base ? `，这个根产自构建 ${root.build.name}` : '';
     buildText += read.source === 'seedling'
@@ -565,7 +599,7 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   basis.push(basisClaim({
     field: 'unversioned_root',
     text: keptUnversioned
-      ? unversionedRoot === null ? `没有锁定产品线不分版本的根：本运行按运行号绑定其结果的运行没有锁定它${unversionedNow}` : `产品线不分版本的根 ${unversionedRoot.root.slice(0, 12)}：与本运行按运行号绑定其结果的运行锁定的相同${unversionedNow}`
+      ? unversionedRoot === null ? `没有锁定产品线不分版本的根：${followedRuns}没有锁定它${unversionedNow}` : `产品线不分版本的根 ${unversionedRoot.root.slice(0, 12)}：与${followedRuns}锁定的相同${unversionedNow}`
       : unversionedRoot === null ? '这条产品线还没有不分版本的根；下一步：管理员同步这条产品线（circle-hub knowledge sync）' : '产品线不分版本的当前根',
     data: { value: unversionedRoot?.root ?? null, root: unversionedRoot?.root ?? null, composition: unversionedRoot?.composition ?? null, ...(keptUnversioned ? { root_from_runs: bound } : {}) },
     provenance: 'projected', warrant: { producer: 'function', id: 'runs.unversioned_root@1' },

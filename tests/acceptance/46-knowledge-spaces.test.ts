@@ -308,10 +308,11 @@ test('private input labels follow actual reader rights and automatic production 
   const map={root:{data:{id:'r1',text:'合成个人输入'},children:[{data:{id:'c1',text:'合成个人用例',resource:['合成功能']},children:[]}]},template:'default',theme:'fresh-blue',version:'1.4.43'};
   const bytes=Buffer.from(JSON.stringify(map)),source=await hub.hub.knowledge.spaces!.importFile(owner.principal,bytes,'application/json','synthetic-private-map.json');
   const references=[{reference:'src:'+source.body.sha256},{reference:'src:'+source.body.sha256,artifact:source.digest},{reference:'rec:'+source.digest}];
+  let privateRun='';
   for(const reference of references){
     const started=await client.call('start_run',{pack:REVIEW_PACK,inputs:{map:reference}});
     if(reference.reference.startsWith('rec:')){assert.equal(started.out.errors[0]?.code,'demo-check.invalid_input',started.text);assert.equal(started.out.run,undefined);continue;}
-    assert.equal(started.isError,false,started.text);assert.ok(started.out.run);
+    assert.equal(started.isError,false,started.text);assert.ok(started.out.run);privateRun=started.out.run.run;
     assert.equal(await hub.hub.runs.getRun(hub.admin.principal,started.out.run.run),null,'administrator run queries never expose private projected labels');
     const stored=(await hub.records.store.find({key:'runs.id',value:started.out.run.run,kind:'run',limit:1})).items[0];
     const hidden=await admin.call('get_nodes',{reference:'rec:'+stored.digest});assert.equal(hidden.out.errors[0]?.code,'SOURCE_UNAVAILABLE',hidden.text);
@@ -330,6 +331,11 @@ test('private input labels follow actual reader rights and automatic production 
   const adminInput=await admin.call('start_run',{pack:LOCATE_PACK,inputs:{map:{reference:'rec:'+source.digest}}});assert.equal(adminInput.out.errors[0]?.code,'SOURCE_UNAVAILABLE');
   await hub.assignPack(other.principal,LOCATE_PACK);
   const outsiderInput=await outsider.call('start_run',{pack:LOCATE_PACK,inputs:{map:{reference:'rec:'+source.digest}}});assert.equal(outsiderInput.out.errors[0]?.code,'SOURCE_UNAVAILABLE');
+  // The same for a run named with knowledge_of: a run that read a member's private input is not told apart from no run, and a run number nobody has is absent.
+  const outsiderBeside=await outsider.call('start_run',{pack:LOCATE_PACK,knowledge_of:privateRun,inputs:{map:{reference:'rec:'+source.digest}}});
+  assert.deepEqual([outsiderBeside.out.errors[0]?.code,outsiderBeside.out.errors[0]?.path,outsiderBeside.out.run],['SOURCE_UNAVAILABLE','/knowledge_of',undefined],outsiderBeside.text);assert.ok(!outsiderBeside.text.includes(privateRun));
+  const nobodyBeside=await outsider.call('start_run',{pack:LOCATE_PACK,knowledge_of:'run_00000000000000000000000000',inputs:{map:{reference:'rec:'+source.digest}}});
+  assert.deepEqual([nobodyBeside.out.errors[0]?.code,nobodyBeside.out.errors[0]?.path],['SOURCE_ABSENT','/knowledge_of'],nobodyBeside.text);
   const ordinary=await hub.records.artifacts.ingest({bytes,mediaType:'application/json',name:'synthetic-common-map.json',origin:{upload:{session:null,message:null}},author:{user:owner.user.id},provenanceType:'declared',visibility:{readers:[owner.user.id],admins:true,packs:[],shareable:true}});
   const allowed=await client.call('start_run',{pack:REVIEW_PACK,inputs:{map:{reference:'src:'+ordinary.body.sha256,artifact:ordinary.digest}}});assert.equal(allowed.isError,false,allowed.text);assert.ok(allowed.out.run);
   assert.ok(await hub.hub.runs.getRun(hub.admin.principal,allowed.out.run.run),'a private duplicate does not hide an independent authorized input');

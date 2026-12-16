@@ -180,6 +180,7 @@ export const StartRunInput = z.strictObject({
   parameters: z.record(z.string(), z.unknown()).optional().describe('The parameters the pack declares, as one object by name, for example {"<name>": <value>}; list_task_packs with pack_id gives each parameter with its name, description and schema'),
   submission_due:IsoTime.optional().describe('Requested absolute submission deadline; the service binds its actual finite policy before writing the run'),
   predecessor: RunId.optional().describe('Earlier run this one continues'),
+  knowledge_of: RunId.optional().describe('A run of yours that this run is opened beside, as another part of the same work (a later batch of one compile): this run locks the knowledge roots that run locked, whatever the current ones are. The call is refused when that cannot be done: that run, and every run this one is bound to by run number, must be of the same product line, build and product pack version as this run and must have locked the same roots. Leave it out for a run that starts new work'),
   client_key: z
     .string()
     .min(1)

@@ -501,8 +501,10 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
     recomposeRun = opened; recomposeRecord = recompose.envelope.record;
     product ??= str(opened.product);
   }
+  // knowledge_of: the plan run reads the knowledge the recomposition run of the compile locked (K01 R[6]), also when it is opened for a
+  // later round, hours or a day after it; where the Hub cannot lock those roots it refuses the start, and no run of a compile is on another tree.
   const plan = await startRun({
-    pack: 'case-compile', ...top(), predecessor: booking,
+    pack: 'case-compile', ...top(), predecessor: booking, knowledge_of: recomposeRun.run,
     inputs: { subject: subjectInput(options.subject), contract: { external: documents.contract }, inventory: { external: documents.inventory }, profile: { external: documents.profile }, recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun.run } },
     parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}) },
   });
