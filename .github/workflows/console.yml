@@ -1,0 +1,47 @@
+name: Console
+
+# The console's own checks on a pull request that changes the console, the design library's version or this workflow (#440):
+# types and the console's unit tests (hub/server/console), about a minute. In checks.yml a pull request runs only the fast
+# jobs and the unit tests wait for the merge queue, so a change of the console's interface or of the circle-design version
+# would otherwise show its console tests only there. package.json and package-lock.json are matched whole: a path filter
+# cannot tell which dependency changed, and the job is short. Synthetic fixtures only; no secret is read. A draft is skipped,
+# like the pull request checks of circle-platforms/circle. This workflow is not a required check; the merge queue still
+# runs every unit test.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'hub/server/console/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/console.yml'
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its running console checks.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  console:
+    name: Console tests
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Run the console tests
+        shell: bash
+        run: node --test "hub/server/console/*.test.ts" 2>&1 | tee "$RUNNER_TEMP/console.log"
+      - name: Count what ran and what was skipped
+        if: ${{ !cancelled() }}
+        run: node .github/checks/test-summary.ts "$RUNNER_TEMP/console.log" 'Console tests'

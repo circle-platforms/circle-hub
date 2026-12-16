@@ -12,8 +12,8 @@ import {sessionDirectory} from '../../packs/workflow/knowledge-contribution/tool
 
 test('one capture can support distinct integration runs while an identical retry reuses its run',async t=>{
   if(!await osIsolationAvailable()){t.skip('sandbox-exec 不可用；未验证真实 Hub 沙箱验收');return;}
-  const postgres=await startPostgres();t.after(()=>postgres.stop());
-  const bed=await openBed({postgres,syncOneName:false});t.after(()=>bed.close());
+  const postgres=await startPostgres();
+  const bed=await openBed({postgres,syncOneName:false});t.after(async()=>{await bed.close();await postgres.stop();});
   await bed.hub.assignPack(bed.reviewer.principal,'knowledge-contribution');
   const site=await productSite(),local=await scratch(t);
   await writeFile(local.tokenFile,bed.reviewer.token+'\n',{mode:0o600});

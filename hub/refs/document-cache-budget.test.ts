@@ -54,14 +54,15 @@ test('at most two different parses are in flight while identical loads coalesce'
 });
 
 test('one monotonic deadline is shared by documents throughout a request', async () => {
-  const cache=createDocumentCache(10,1024,40), deadlines:number[]=[];
+  // The budget only has to outlast the two sets on a crowded runner (#440); the test then waits for the deadline it was given.
+  const cache=createDocumentCache(10,1024,500), deadlines:number[]=[];
   const first={...document(10).value,setOperationDeadline:(deadline:number)=>deadlines.push(deadline)};
   const second={...document(10).value,setOperationDeadline:(deadline:number)=>deadlines.push(deadline)};
   cache.set('first',first);
   cache.set('second',second);
   assert.equal(deadlines.length,2);
   assert.equal(deadlines[0],deadlines[1]);
-  await new Promise<void>(resolve=>setTimeout(resolve,50));
+  while(performance.now()<=deadlines[0])await new Promise<void>(resolve=>setTimeout(resolve,Math.ceil(deadlines[0]-performance.now())+1));
   assert.throws(()=>cache.get('first'),{code:'SANDBOX_TIMEOUT'});
   await assert.rejects(cache.load!('later',async()=>document(10).value),{code:'SANDBOX_TIMEOUT'});
 });
@@ -78,7 +79,9 @@ test('a blocked parse returns at the request deadline and late completion cannot
 });
 
 test('a stalled source read shares the reference operation deadline',async()=>{
-  const cache=createDocumentCache(2,1024,30);
+  // The read never settles, so the budget only decides how long the test waits; it must outlast the start of the first read
+  // on a crowded runner (#440).
+  const cache=createDocumentCache(2,1024,1000);
   const reference='src:'+'a'.repeat(64)+'/text@1/l/1';
   let reads=0;
   const context={

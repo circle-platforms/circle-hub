@@ -11,8 +11,8 @@ import {openConsole} from './support/console.ts';
 import {draft,startReview} from './support/review.ts';
 
 test('T7-4 positive and negative publish samples run before publication; only the owner releases a new version',async t=>{
- const postgres=await startPostgres();t.after(()=>postgres.stop());
- const bed=await openPackTestbed({postgres});t.after(()=>bed.close());
+ const postgres=await startPostgres();
+ const bed=await openPackTestbed({postgres});t.after(async()=>{await bed.close();await postgres.stop();});
  const id='synthetic-t7-publication';
  for(const path of ['samples/positive/titles-good.json','samples/negative/titles-bad.json']){
   const bad=editJson<Record<string,any>>(workflowPack({id}),path,sample=>{if(path==='samples/positive/titles-good.json')sample.expect[0].item='missing';else sample.expect[0].code='core.structure.cardinality';});
@@ -46,8 +46,8 @@ test('T7-4 positive and negative publish samples run before publication; only th
 });
 
 test('T7-4 author-only sample marks and withdrawn-rule labels remain visible without changing historical receipts',async t=>{
- const postgres=await startPostgres();t.after(()=>postgres.stop());
- const bed=await openBed({postgres});t.after(()=>bed.close());
+ const postgres=await startPostgres();
+ const bed=await openBed({postgres});t.after(async()=>{await bed.close();await postgres.stop();});
  const client=await bed.connect(bed.reviewer,'synthetic-t7-publication-read');
  const consoleClient=await openConsole(bed.hub,bed.reviewer.token);
  const subject=await client.upload(Buffer.from(JSON.stringify({root:{data:{id:'root',text:'合成发布规则'},children:[{data:{id:'case',text:'合成检查',priority:2,resource:['functional']},children:[{data:{id:'expected',text:'ready'}}]}]}})),'synthetic-publish.km.json');

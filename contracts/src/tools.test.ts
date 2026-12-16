@@ -161,3 +161,15 @@ test('every generated record and pack-file schema is JSON Schema 2020-12', () =>
     assert.deepEqual(audit(schema, file).filter((p) => !p.includes('must be English')), [], file);
   }
 });
+
+// #346: a client validates structuredContent against the outputSchema it listed when it connected. A field the Hub adds to an answer later
+// must not turn that answer into -32602 for a client still holding the earlier schema, so no object of a published output schema is closed.
+test('every object of a published output schema admits members the schema does not name', () => {
+  const closed = (schema: unknown, at: string): string[] => {
+    if (Array.isArray(schema)) return schema.flatMap((one, i) => closed(one, `${at}[${i}]`));
+    if (schema === null || typeof schema !== 'object') return [];
+    const own = (schema as Schema).additionalProperties === false || (schema as Schema).unevaluatedProperties === false ? [at] : [];
+    return [...own, ...Object.entries(schema as Schema).flatMap(([key, value]) => closed(value, `${at}.${key}`))];
+  };
+  for (const tool of tools) assert.deepEqual(closed(tool.outputSchema, `${tool.name}.outputSchema`), [], tool.name);
+});
