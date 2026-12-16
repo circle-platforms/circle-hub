@@ -1,8 +1,14 @@
 // Fixed, SRI-pinned DOM enhancement. It reads only server-rendered links, forms and chart readouts.
 import { BASE } from 'circle-design/base';
+import { toHtml, icon } from 'circle-design/markup';
+import { CircleAlert } from 'circle-design/icons';
 import { btnClass } from 'circle-design/components/button';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { TIP_PARTS, tipClass } from 'circle-design/components/tooltip';
+import { TABLE_PARTS } from 'circle-design/components/data-table';
+/** The mark before what is wrong with a field, as the library writes it. */
+const ALERT_ICON = String(toHtml(icon(CircleAlert.inner, { size: 13 })));
+
 export const INTERACTION_SCRIPT = `(() => {
  if (!document.querySelector) return;
  let request = null, sequence = 0, changedHistory = false, activeDialog = null, dialogOpener = null, lastPath = location.pathname + location.search, tipCount = 0;
@@ -22,7 +28,13 @@ export const INTERACTION_SCRIPT = `(() => {
   checks: new Set(fields(root).filter(node => kept(node) && node.checked).map(fieldKey)),
   focus: root.contains(document.activeElement) ? {id:document.activeElement.id,href:document.activeElement.getAttribute('href'),chart:document.activeElement.dataset.chartIndex} : null,
  });
- const updateBulk = (root) => { for (const form of root.querySelectorAll('[data-knowledge-selection]')) { const node = form.querySelector('[data-bulk-count]'); if (node) node.textContent = '已选 ' + form.querySelectorAll('input[name="selected_entry"]:checked').length + ' 条'; } };
+ // The head of a list with checkboxes gets one that checks every row that may be checked, half checked while only some are.
+ const selectable = (form) => [...form.querySelectorAll('tbody input.${TABLE_PARTS.checkbox}:not(:disabled)')];
+ const selectAll = () => { for (const head of document.querySelectorAll('[data-knowledge-selection] thead th.${TABLE_PARTS.check}')) {
+  if (head.querySelector('input')) continue;
+  const all = document.createElement('input');all.type = 'checkbox';all.className = '${TABLE_PARTS.checkbox}';all.dataset.selectAll = '';all.setAttribute('aria-label','全选');head.replaceChildren(all);
+ } };
+ const updateBulk = (root) => { for (const all of document.querySelectorAll('[data-select-all]')) { const boxes = selectable(all.form),on = boxes.filter(box => box.checked).length;all.checked = on > 0 && on === boxes.length;all.indeterminate = on > 0 && on < boxes.length; } for (const form of root.querySelectorAll('[data-knowledge-selection]')) { const node = form.querySelector('[data-bulk-count]'); if (node) node.textContent = '已选 ' + form.querySelectorAll('input[name="selected_entry"]:checked').length + ' 条'; } };
  const restore = (root,saved) => {
   for (const [key,node] of details(root)) if (saved.open.has(key)) node.open = saved.open.get(key);
   scrollNodes(root).forEach((node,i) => { if (saved.scroll[i]) { node.scrollLeft = saved.scroll[i][0]; node.scrollTop = saved.scroll[i][1]; } });
@@ -60,7 +72,7 @@ export const INTERACTION_SCRIPT = `(() => {
  };
  const focusOriginal=()=>{const hit=document.getElementById('quoted-text');if(hit&&location.hash==='#quoted-text')requestAnimationFrame(()=>{if(hit.isConnected){hit.scrollIntoView({block:'center',inline:'nearest'});hit.focus({preventScroll:true});}});};
  const controlTips=()=>{for(const control of document.querySelectorAll('button[title],a.ch-btn[title]')){if(control.closest('.ch-tip')||control.querySelector('.ch-tip-bubble'))continue;const description=control.getAttribute('title');let host=control;if(control.matches(':disabled,[aria-disabled="true"]')){host=document.createElement('span');control.replaceWith(host);host.append(control);host.tabIndex=0;}if(control.tagName==='BUTTON')control.dataset.actionLabel=control.textContent.trim();const bubble=document.createElement('span');bubble.id='tip-control-'+(++tipCount);bubble.className='${TIP_PARTS.bubble}';bubble.setAttribute('role','tooltip');bubble.setAttribute('aria-hidden','true');bubble.textContent=description;host.classList.add('${tipClass()}');host.setAttribute('aria-describedby',[...(host.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),bubble.id].join(' '));host.append(bubble);}};
- document.addEventListener('invalid',event=>{const node=event.target;if(!node.closest?.('[data-editor-foreground]'))return;for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;},true);
+ document.addEventListener('invalid',event=>{const node=event.target;if(!node.parentElement)return;for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;},true);
  let tocFrame=null;
  const syncContents=()=>{
   tocFrame=null;
@@ -77,6 +89,31 @@ export const INTERACTION_SCRIPT = `(() => {
  const scheduleContents=()=>{if(tocFrame===null&&document.querySelector('[data-page-toc]'))tocFrame=requestAnimationFrame(syncContents);};
  const focusContents=(hash=location.hash)=>{const nav=document.querySelector('[data-page-toc]');if(!nav)return;const link=[...nav.querySelectorAll('a[href]')].find(link=>link.getAttribute('href')===hash),target=link&&document.getElementById(hash.slice(1));if(target){target.tabIndex=-1;target.focus({preventScroll:true});}scheduleContents();};
  window.addEventListener('scroll',scheduleContents,{passive:true});window.addEventListener('resize',scheduleContents);
+ // The key that goes with K on this system; the fields' own style hides the hint while one is used.
+ const shortcutHints = () => { if (!/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) for (const key of document.querySelectorAll('.ch-nav-find kbd,kbd[data-mod]')) key.textContent = 'Ctrl K'; };
+ // A place that does not fit on its line keeps its first level and its last two; the levels between go behind "…". Without
+ // this script the line wraps between levels, so only here is it told to stay one line (data-collapse).
+ const foldCrumbs = () => {
+  for (const nav of document.querySelectorAll('.ch-crumbs:not([data-collapse])')) {
+   const list = nav.querySelector('.ch-crumbs-list'),levels = list ? [...list.children] : [];if (levels.length < 4) continue;
+   nav.dataset.collapse = '';
+   const more = document.createElement('li'),button = document.createElement('button'),menu = document.createElement('div');
+   more.className = 'ch-crumbs-item';more.hidden = true;button.type = 'button';button.className = 'ch-crumbs-more';button.textContent = '…';button.setAttribute('aria-expanded','false');
+   menu.className = 'ch-float ch-crumbs-menu';menu.id = 'crumbs-menu-'+(++tipCount);menu.popover = 'auto';button.setAttribute('popovertarget',menu.id);
+   menu.addEventListener('toggle',event => button.setAttribute('aria-expanded',String(event.newState === 'open')));
+   more.append(button,menu);levels[0].after(more);
+   const fit = () => {
+    if (!nav.clientWidth) return;
+    for (const level of levels) level.hidden = false;more.hidden = true;const folded = [];
+    list.classList.add('is-measuring');
+    for (let i = 1;i < levels.length-2 && list.scrollWidth > list.clientWidth+1;i++) { levels[i].hidden = true;more.hidden = false;folded.push(levels[i]); }
+    list.classList.remove('is-measuring');
+    menu.replaceChildren(...folded.map(level => { const link = document.createElement('a');link.href = level.querySelector('a').getAttribute('href');link.textContent = level.textContent.trim();return link; }));
+    button.setAttribute('aria-label','显示被收起的 '+folded.length+' 层');
+   };
+   let width = -1;new ResizeObserver(() => { if (nav.clientWidth !== width) { width = nav.clientWidth;requestAnimationFrame(fit); } }).observe(nav);fit();
+  }
+ };
  const localMinutes = () => {
   const pad = (n) => String(n).padStart(2, '0');
   for (const node of document.querySelectorAll('time[data-local-minute][datetime]')) {
@@ -87,7 +124,7 @@ export const INTERACTION_SCRIPT = `(() => {
   }
  };
  const initialize = () => {
-  controlTips();focusOriginal();updateBulk(document);syncDialog();scheduleContents();localMinutes();
+  controlTips();shortcutHints();foldCrumbs();selectAll();focusOriginal();updateBulk(document);syncDialog();scheduleContents();localMinutes();
   // A row of page tabs that does not fit scrolls in its own box: bring the current tab into it, without moving the page.
   for (const current of document.querySelectorAll('main nav.ch-page-tabs a[aria-current]')) { const row = current.parentElement; if (row.scrollWidth > row.clientWidth) row.scrollLeft += current.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - current.offsetWidth) / 2; }
   document.dispatchEvent(new Event('circle-hub:render'));
@@ -123,6 +160,16 @@ export const INTERACTION_SCRIPT = `(() => {
   finally { clearTimeout(waiting);if (own === sequence) { const shell = document.querySelector('.ch-app');shell?.removeAttribute('aria-busy');shell?.querySelectorAll('.ch-figure').forEach(node => node.classList.remove('is-loading'));shell?.querySelectorAll('.ch-table-wrap[aria-busy]').forEach(node => node.removeAttribute('aria-busy')); } }
  };
  const positionTip=element=>{const trigger=element.closest?.('.ch-tip');if(!trigger)return;const bubble=trigger.querySelector('.ch-tip-bubble');if(!bubble)return;trigger.classList.remove('is-below','is-edge-right');const panel=trigger.closest('.ch-dialog')?.getBoundingClientRect(),bounds=bubble.getBoundingClientRect();trigger.classList.toggle('is-below',bounds.top<Math.max(8,panel?.top+8||8));trigger.classList.toggle('is-edge-right',bounds.right>Math.min(innerWidth-8,panel?.right-8||innerWidth-8));};
+ // A resting pointer waits 450 ms for a tooltip; the keyboard's focus shows it at once. The style shows a bubble as soon as its
+ // trigger is pointed at, so until then the trigger is marked as one whose bubble was put away.
+ const waitingTips = new Map();
+ const releaseTip = trigger => { if(!waitingTips.has(trigger))return;clearTimeout(waitingTips.get(trigger));waitingTips.delete(trigger);trigger.classList.remove('is-dismissed');positionTip(trigger); };
+ const delayTip = event => {
+  const trigger = event.target.closest?.('.ch-tip');
+  if(!trigger || event.pointerType === 'touch' || trigger.contains(event.relatedTarget) || trigger.matches('.is-dismissed,.is-open') || trigger.contains(document.activeElement))return;
+  trigger.classList.add('is-dismissed');waitingTips.set(trigger,setTimeout(() => releaseTip(trigger),450));
+ };
+ const leaveTip = event => { const trigger = event.target.closest?.('.ch-tip');if(trigger && !trigger.contains(event.relatedTarget) && waitingTips.has(trigger)){clearTimeout(waitingTips.get(trigger));waitingTips.delete(trigger);} };
  const showChart = (target) => {
   const figure = target.closest('[data-chart]');if (!figure) return;
   const index = target.dataset.chartIndex;
@@ -133,11 +180,11 @@ export const INTERACTION_SCRIPT = `(() => {
   figure.querySelectorAll('[data-chart-index]').forEach(node => {node.classList.toggle('is-hot',node === target);node.tabIndex = node === target ? 0 : -1;});
  };
  const hideChart = (figure) => { figure.querySelector('.ch-charttip')?.setAttribute('hidden','');figure.querySelectorAll('.ch-figure-svg,.ch-bars').forEach(node => node.classList.remove('is-dim'));figure.querySelectorAll('[data-chart-index]').forEach(node => node.classList.remove('is-hot')); };
- document.addEventListener('pointerover',event => { positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
+ document.addEventListener('pointerover',event => { delayTip(event);positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
  // A tooltip closed with Esc stays closed until the pointer and focus have both left its trigger.
  const undismiss = (event) => { const trigger = event.target.closest?.('.ch-tip.is-dismissed');if (trigger && !trigger.contains(event.relatedTarget)) requestAnimationFrame(() => { if (!trigger.matches(':hover') && !trigger.contains(document.activeElement)) trigger.classList.remove('is-dismissed'); }); };
- document.addEventListener('pointerout',event => { undismiss(event);const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
- document.addEventListener('focusin',event => { positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
+ document.addEventListener('pointerout',event => { leaveTip(event);undismiss(event);const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
+ document.addEventListener('focusin',event => { if(event.target.matches(':focus-visible')){const trigger=event.target.closest('.ch-tip');if(trigger)releaseTip(trigger);}positionTip(event.target);const target = event.target.closest?.('[data-chart-index]');if(target)showChart(target); });
  document.addEventListener('focusout',event => { undismiss(event);const figure = event.target.closest?.('[data-chart]');if(figure && !figure.contains(event.relatedTarget))hideChart(figure); });
  document.addEventListener('click',event => {
   if (!(event.target instanceof Element) || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -164,6 +211,8 @@ export const INTERACTION_SCRIPT = `(() => {
   if (!(target instanceof Element)) return;
   // Esc closes what is nearest first: a tooltip on show, then the dialog, then the detail page.
   if (event.key === 'Escape') { const shown = [...document.querySelectorAll('.ch-tip:not(.is-dismissed)')].filter(tip => tip.matches(':hover,:focus-within,.is-open') && tip.querySelector(':scope > .ch-tip-bubble')?.getClientRects().length);if (shown.length) { event.preventDefault();for (const tip of shown) tip.classList.add('is-dismissed');return; } }
+  // The browser closes an open menu of the place by itself.
+  if (event.key === 'Escape' && document.querySelector('.ch-crumbs-menu:popover-open')) return;
   const dialog = currentDialog();
   if (dialog) {
    if (event.key === 'Escape') { event.preventDefault();closeDialog();return; }
@@ -224,16 +273,37 @@ export const INTERACTION_SCRIPT = `(() => {
    event.preventDefault();void post(form,form.enctype==='multipart/form-data'?data:new URLSearchParams([...data].filter(([,value])=>typeof value==='string')),label,old,action);
   }
  });
+ // What is wrong with a field, said under it: when the form is sent, and when a field that was changed is left. The browser
+ // holds the rules (required, type, pattern, range, length) and a field says its own format; the server decides in any case.
+ const problem = field => {
+  const state = field.validity;
+  if (state.customError) return field.validationMessage;
+  if (state.valueMissing) return '请填写此项。';
+  if (state.typeMismatch && field.type === 'url') return '填写完整的地址，例如 https://192.0.2.20。';
+  if (state.tooShort) return '至少 '+field.minLength+' 个字符，现在是 '+field.value.length+' 个。';
+  if (field.type === 'number' && field.min !== '' && field.max !== '') return '填写 '+field.min+' 到 '+field.max+' 之间的整数。';
+  return field.dataset.formatNote || '填写格式不正确，请核对字段提示。';
+ };
+ const jsonObject = text => { if (text.trim() === '') return true;try { const value = JSON.parse(text);return typeof value === 'object' && value !== null && !Array.isArray(value); } catch { return false; } };
+ const changed = new WeakSet();let leaving = false, firstInvalid = null;
  document.addEventListener('invalid',event => {
   const field = event.target;if (!(field instanceof HTMLElement)) return;
   const container=field.closest('.ch-field')||field.parentElement;let node = container.querySelector('[data-field-error]');if(!node) { node=document.createElement('span');node.className='${FIELD_PARTS.error}';node.dataset.fieldError='';node.id='field-error-'+Math.random().toString(36).slice(2);container.append(node); }
-  node.setAttribute('role','alert');node.textContent=field.validity?.valueMissing?'请填写此项。':'填写格式不正确，请核对字段提示。';field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',[...new Set([...(field.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),node.id])].join(' '));
+  node.setAttribute('role','alert');node.innerHTML=${JSON.stringify(ALERT_ICON)};node.append(problem(field));field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',[...new Set([...(field.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),node.id])].join(' '));
+  // The words stand under the field, so the browser's own bubble stays away; with it goes its step to the first field.
+  event.preventDefault();if (leaving) return;
+  const box = field.closest('.ch-input');if (box) { box.classList.remove('is-shaking');void box.offsetWidth;box.classList.add('is-shaking');box.addEventListener('animationend',() => box.classList.remove('is-shaking'),{once:true}); }
+  if (!firstInvalid) { firstInvalid = field;setTimeout(() => { firstInvalid.focus();firstInvalid = null; }); }
  },true);
- document.addEventListener('input',event => { const field=event.target;if(field.form&&!['checkbox','radio'].includes(field.type))field.form.dataset.liveDirty='true';if(field.matches?.('[aria-invalid="true"]')&&field.validity.valid) { field.removeAttribute('aria-invalid');const node=(field.closest('.ch-field')||field.parentElement).querySelector('[data-field-error]');if(node)node.textContent=''; } });
+ document.addEventListener('focusout',event => {
+  const field = event.target;if (!field.form || field.form.method !== 'post' || !changed.has(field) || field.validity.valid) return;
+  leaving = true;try { field.checkValidity(); } finally { leaving = false; }
+ });
+ document.addEventListener('input',event => { const field=event.target;changed.add(field);if(field.dataset?.jsonObject!==undefined)field.setCustomValidity(jsonObject(field.value)?'':field.dataset.jsonObject);if(field.form&&!['checkbox','radio'].includes(field.type))field.form.dataset.liveDirty='true';if(field.matches?.('[aria-invalid="true"]')&&field.validity.valid) { field.removeAttribute('aria-invalid');const node=(field.closest('.ch-field')||field.parentElement).querySelector('[data-field-error]');if(node)node.textContent=''; } });
  window.addEventListener('hashchange',()=>{syncDialog();focusOriginal();focusContents();});
  window.addEventListener('popstate',() => { if(changedHistory && location.pathname + location.search !== lastPath)void navigate(location.href,{push:false});else syncDialog(); });
  window.addEventListener('pageshow',() => { for(const button of disabledByUs){button.disabled=false;button.removeAttribute('aria-busy');}disabledByUs.clear();document.querySelectorAll('form').forEach(form=>{if(form.querySelector('[data-post-uncertain]'))pendingForms.add(form);else pendingForms.delete(form);form.removeAttribute('aria-busy');});document.querySelectorAll('[data-submitter-copy]').forEach(node=>node.remove()); });
- document.addEventListener('change',event=>{const field=event.target;if(field.form&&!['checkbox','radio'].includes(field.type))field.form.dataset.liveDirty='true';updateBulk(document);});
+ document.addEventListener('change',event=>{const field=event.target;if(field.matches?.('[data-select-all]'))for(const box of selectable(field.form))box.checked=field.checked;if(field.form&&!['checkbox','radio'].includes(field.type))field.form.dataset.liveDirty='true';updateBulk(document);});
  document.addEventListener('reset',event=>{if(event.target instanceof HTMLFormElement){delete event.target.dataset.liveDirty;document.dispatchEvent(new Event('circle-hub:draft-clear'));}});
  document.addEventListener('DOMContentLoaded',()=>{initialize();focusContents();},{once:true});
  document.addEventListener('circle-hub:updated',initialize);

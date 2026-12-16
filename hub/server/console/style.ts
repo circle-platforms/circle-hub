@@ -60,7 +60,7 @@ const HOME_CSS = `
 .hub-home-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: 400 16px/24px var(--font-sans); }
 .hub-home-search input::placeholder { color: var(--text-tertiary); }
 .hub-home-search input::-webkit-search-cancel-button { display: none; }
-.hub-home-keys { display: inline-flex; gap: 4px; }
+.hub-home-search:focus-within .hub-home-key, .hub-home-search input:not(:placeholder-shown) ~ .hub-home-key { display: none; }
 .hub-home-states { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: -8px; }
 .hub-home-states a { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 10px; border-radius: 999px; color: var(--text-secondary); font: 400 13px/20px var(--font-sans); text-decoration: none; transition: background-color var(--dur-fast) var(--ease-standard); }
 .hub-home-states a:hover { background: var(--surface-hover); color: var(--text-primary); }

@@ -6,7 +6,7 @@ import {parseCapacity} from '../capacity.ts';
 // Space pages and owner actions. Services enforce the same boundaries for browser forms and MCP calls.
 import {grantDialog,checkTable,grantPreviewLocation} from './grant-dialog.ts';
 import {spaceLayout,currentAudience,knowledgeTabs} from './space-layout.ts';
-import {APPLICABILITY_FIELD,DATA_FIELD} from './form-recovery.ts';
+import {APPLICABILITY_FIELD,DATA_FIELD,FIELD_PROBLEM} from './form-recovery.ts';
 import {directoryName} from './audience.ts';
 import {knowledgeDirectory,batchSharePage,shareBatch,existingTeamLink} from './knowledge-directory.ts';
 import { BASE } from 'circle-design/base';
@@ -94,8 +94,8 @@ ${draft ? html `<input type="hidden" name="replaces" value="${draft.row.entry}">
 ${field('陈述', html `<textarea name="statement" required maxlength="262144" rows="5">${content?.statement ?? ''}</textarea>`)}
 ${field('类型', selectControl('kind', ENTRY_KIND.map((kind) => ({ value: kind, label: uiLabelOf('entry_kind', kind), selected: kind === (content?.kind ?? 'observation') }))))}
 ${field('文件夹路径', html `<input name="path" value="${path}" required maxlength="2000">`)}
-${fieldFold('结构化数据与适用条件',fieldGrid(html`${field(DATA_FIELD.label, html `<textarea name="data" rows="2" placeholder="{}">${content ? JSON.stringify(content.data, null, 2) : ''}</textarea>`, DATA_FIELD.hint)}
-${field(APPLICABILITY_FIELD.label, html `<textarea name="applicability" rows="2" placeholder="留空表示未声明">${content?.applicability ? JSON.stringify(content.applicability, null, 2) : ''}</textarea>`, APPLICABILITY_FIELD.hint)}`),{open:!!content&&(Object.keys(content.data).length>0||!!content.applicability),attrs:{'data-editor-advanced':true}})}
+${fieldFold('结构化数据与适用条件',fieldGrid(html`${field(DATA_FIELD.label, html `<textarea name="data" rows="2" placeholder="{}" data-json-object="${FIELD_PROBLEM.data}">${content ? JSON.stringify(content.data, null, 2) : ''}</textarea>`, DATA_FIELD.hint)}
+${field(APPLICABILITY_FIELD.label, html `<textarea name="applicability" rows="2" placeholder="留空表示未声明" data-json-object="${FIELD_PROBLEM.applicability}">${content?.applicability ? JSON.stringify(content.applicability, null, 2) : ''}</textarea>`, APPLICABILITY_FIELD.hint)}`),{open:!!content&&(Object.keys(content.data).length>0||!!content.applicability),attrs:{'data-editor-advanced':true}})}
 ${ground(0)}
 ${fieldFold('更多来源与逐字引文',fieldGrid(Array.from({length:Math.min(100,Math.max(3,grounds.length+1))-1},(_,i)=>ground(i+1))),{open:grounds.length>1,attrs:{'data-editor-sources':true}})}
 ${draft ? field('修改原因', html `<input name="reason" maxlength="1000" value="修订知识条目" required>`) : html`<input type="hidden" name="reason" value="${space === 'team' ? '公共知识导入' : '我的条目写入'}">`}
