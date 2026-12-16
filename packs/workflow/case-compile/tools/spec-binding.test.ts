@@ -12,6 +12,22 @@ test('a binding whose quotes stand verbatim in both texts and hold the number wh
   assert.deepEqual(specBindingProblems(binding(), 0, { spec: SPEC, subject: SUBJECT }), []);
 });
 
+test('an escape ending in a digit is decoded before the number boundary, also under a child and a JSON wrapper', () => {
+  const raw = String.raw`{"root":{"data":{"text":"title"},"children":[{"data":{"text":"\u9700\u6c4212345 合成功能"}}]}}`;
+  const inspect = (subject: string, quote = '需求12345') =>
+    specBindingProblems(binding({subject_quote: quote}), 0, {spec:SPEC, subject});
+  for (const item of [raw, JSON.stringify(raw), raw.replace('"text":"\\u','"note":"\\u')]) {
+    assert.deepEqual(inspect(item),[]);
+    assert.deepEqual(inspect(item,'12345'),[]);
+    assert.equal(inspect(item.replace('12345','012345'),'12345').length,1);
+    assert.equal(inspect(item.replace('12345','123456'),'12345').length,1);
+  }
+  assert.equal(inspect(raw.replace('12345','12345\\u0036'),'12345').length,1);
+  assert.equal(inspect('{"root":{"data":{"id":"需求12345","text":"需求"},"children":[{"data":{"text":"12345"}}]}}').length,1);
+  assert.equal(inspect('{"root":{"data":{"text":"需求12345"}}').length,1);
+  assert.deepEqual(inspect('plain 需求12345 text'),[]);
+});
+
 test('a quote not in its text, a number that is only part of a longer one, or a text the Hub gave none of is refused at its place', () => {
   assert.equal(specBindingProblems(binding({ spec_quote: '| 需求号 | 12346 |' }), 0, { spec: SPEC, subject: SUBJECT }).length, 1);
   assert.equal(specBindingProblems(binding({ requirement: '1234' }), 1, { spec: SPEC, subject: SUBJECT }).length, 2);

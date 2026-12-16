@@ -76,6 +76,31 @@ export function parseSpecBindings(text: string): SpecBinding[] {
     return binding;
   });
 }
+/** The two KityMinder encodings carry the same author text. Never join adjacent nodes or match JSON metadata. */
+function mindMapPassages(text: string): string[] {
+  const source = text.trimStart();
+  if (!source.startsWith('{') && !source.startsWith('"')) return [text];
+  let document: unknown;
+  try {
+    document = JSON.parse(source);
+    if (typeof document === 'string') document = JSON.parse(document);
+  } catch { return []; }
+  if (!isRecord(document) || !isRecord(document.root)) return [];
+  const pending: unknown[] = [document.root], passages: string[] = [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!isRecord(node)) return [];
+    if (isRecord(node.data)) {
+      for (const value of [node.data.text, node.data.note]) if (typeof value === 'string') passages.push(value);
+    }
+    if (node.children != null) {
+      if (!Array.isArray(node.children)) return [];
+      for (const child of node.children) pending.push(child);
+    }
+  }
+  return passages;
+}
+
 /** What keeps one binding from tying its file to the mind map: each quote must stand verbatim in its text and hold the number whole. */
 export function specBindingProblems(binding: SpecBinding, index: number, texts: { spec: string | null; subject: string | null }): string[] {
   const at = `--spec 第 ${index + 1} 项`, number = binding.requirement, out: string[] = [];
@@ -87,13 +112,13 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
         if (!digit(text, found + inner - 1) && !digit(text, found + inner + number.length)) return true;
     return false;
   };
-  const check = (quote: string, text: string | null, field: string, source: string) => {
-    if (text === null) out.push(`${at}的${source}读不到原文，${field} 无从核对`);
-    else if (!text.includes(quote)) out.push(`${at}的 ${field} 不在${source}原文里，要逐字复制`);
-    else if (!holds(quote, text)) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
+  const check = (quote: string, passages: string[] | null, field: string, source: string) => {
+    if (passages === null) out.push(`${at}的${source}读不到原文，${field} 无从核对`);
+    else if (!passages.some(text => text.includes(quote))) out.push(`${at}的 ${field} 不在${source}原文里，要逐字复制`);
+    else if (!passages.some(text => holds(quote, text))) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
   };
-  check(binding.spec_quote, texts.spec, 'spec_quote', `规格书 ${binding.file} `);
-  check(binding.subject_quote, texts.subject, 'subject_quote', '脑图');
+  check(binding.spec_quote, texts.spec === null ? null : [texts.spec], 'spec_quote', `规格书 ${binding.file} `);
+  check(binding.subject_quote, texts.subject === null ? null : mindMapPassages(texts.subject), 'subject_quote', '脑图');
   return out;
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
