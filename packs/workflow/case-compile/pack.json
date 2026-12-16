@@ -60,7 +60,7 @@
     },
     {
       "pack": "failure-attribution",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "attribution"
     }
   ],
@@ -84,8 +84,8 @@
     },
     {
       "path": "checks.json",
-      "sha256": "0ef651a10f17f25b6ef3481b9feb1cdbae2484a743517d394eac9f2ca20a8588",
-      "size": 7263
+      "sha256": "13b4aa7736defe0babeee13f0ce01c376860be0762d8b0255762acc43ddcff07",
+      "size": 7254
     },
     {
       "path": "examples/bed-topology.json",
@@ -189,8 +189,8 @@
     },
     {
       "path": "functions/block-expected.ts",
-      "sha256": "8ea6cad2d7823b320c73a0f85af3f8a099ab0998e851356f9406ed2492a564ed",
-      "size": 10659
+      "sha256": "7075bfc544243fabacd69b8e50edeebf611f9f8d22449c312320e28678c3f314",
+      "size": 10436
     },
     {
       "path": "functions/block-restore.ts",
@@ -229,8 +229,8 @@
     },
     {
       "path": "functions/carry-plans.ts",
-      "sha256": "f6b1b6fe301ebd904b743fd6e2abe045800929c75c5fac0779f7365e8ee6ec24",
-      "size": 24902
+      "sha256": "2ac2008134434808633ccacc79b0d972b0a01d37b4703cc1cf121f37b4acb89b",
+      "size": 24505
     },
     {
       "path": "functions/cell-commands.ts",
@@ -254,8 +254,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "d4ac69cdc19a0b4520272b160b71df1e7edaeb4f8c4042ca171456999b04d955",
-      "size": 43221
+      "sha256": "12678abf76ccf689d31ea7478548419a1fb1a99b0753f56ee6bbfe00bd86f5b4",
+      "size": 43160
     },
     {
       "path": "functions/client-cli.ts",
@@ -439,8 +439,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
-      "sha256": "5181b5309e4dc0dd3c50d429f65f9e3e87df8148d6e0a20dcdedef0eac513413",
-      "size": 23299
+      "sha256": "c5ec6658245cb7cee75f0393b8f7d21c7ed80adc79c8392cf037054c9e6958ac",
+      "size": 23441
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/index.ts",
@@ -559,8 +559,8 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "fcb5d698d990081c65653174f27856e54daad0fcf5de6d85db597fa320628b21",
-      "size": 8462
+      "sha256": "05764eba5d9de9116f4527f62a6ec318c23f5293325f89c0f8b952a862b603fc",
+      "size": 8471
     },
     {
       "path": "functions/plan-advice.ts",
@@ -599,13 +599,13 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "57f302e874f997a60914c47c99a550343ce7b9c92ba343e1ed752ad266cb36e9",
-      "size": 34674
+      "sha256": "c799b8b6d0aacd95e98e3e4eb950692d2c4e36142bb2bd7ecdc41150da32cb05",
+      "size": 34608
     },
     {
       "path": "functions/quote-sources.ts",
-      "sha256": "2c9b5dd4bfaaa5a83c2cced3f4877d3ba147bf1c35d813d6ee981d3ebd109f06",
-      "size": 13045
+      "sha256": "74a8b14275cc2eb3b5c2015a2173a0a20a73dfb47d4a7ccc297439707c02b1a2",
+      "size": 12794
     },
     {
       "path": "functions/quote-width.ts",
@@ -634,8 +634,8 @@
     },
     {
       "path": "functions/recomposition.ts",
-      "sha256": "495d331c4571dd080bd9a15f9ddf31c73b927105723deaebb035611e46fba824",
-      "size": 19891
+      "sha256": "1aed3fba912ad751bf1208aa06f11c2fb544aad74f1f744e7d1671e8fce8e643",
+      "size": 19765
     },
     {
       "path": "functions/refresh-late.ts",
@@ -1149,8 +1149,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "556ab18d0d4d8bdc1b7879b83dc16c840e85e645c809c46e5c3d49f137e6367c",
-      "size": 74107
+      "sha256": "77557188d28ea7be265356f03e48e17e0249949df2737a7caeacf8d60973b490",
+      "size": 74065
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1189,8 +1189,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "f94b5597488de500700b995ba737e882113232b80639fd6f6cc0d062a9e20ac3",
-      "size": 9734
+      "sha256": "1dcfc7554ae38fe8e025be9d6237561bd36af540c0a25589e0577a0d82b40167",
+      "size": 9730
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1259,8 +1259,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "ed55f6222d90572164248e41db351d4cbaa3432407900fd539be1850f509ae3b",
-      "size": 75763
+      "sha256": "08901ee3b2c670ee3e0452df75a518430a1b9bccdaf791981f81c7ad12000c61",
+      "size": 75704
     },
     {
       "path": "tools/open-merge.cli.json",
@@ -1269,8 +1269,8 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "f6bcb566919dc65adc068c29d074016f99274a1beaa48d0e977012c51cf346e8",
-      "size": 26414
+      "sha256": "707494b70df9d75c34d41226fa13e907d67de98dcfaa06a23e7f085f11b96702",
+      "size": 26384
     },
     {
       "path": "tools/pipeline.cli.json",
@@ -1334,8 +1334,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "9f6c673a60d86aa517d7061a23270a5583f70801b991ab2f9d0fc9ec18be7878",
-      "size": 61288
+      "sha256": "837b7392f872499ef1df3ac590c54941d0b4e95a5fd9a362ab44a8447b8e9b78",
+      "size": 61250
     }
   ]
 }

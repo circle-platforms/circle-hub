@@ -38,7 +38,7 @@ EOF
 
 ## 3. 写每条结论
 
-未交付用例写 ID、标题和结论（只用`通过`、`未通过`、`无结论`；模型判断标注未经确认；原因取生成词表或写还没查清，配单行 <=200 字 `cause`、`remedy` 与逐字连续单一文件 `evidence`，不拼文件、不泄内部号）。怀疑设备问题须先排除写法错误、缺失前置与被拒命令；原始用例要的取值被手册排除时，写原始用例的问题，不写设备的问题。`pipeline.ts note` 把 `{cases:{<autoid>:{round,judged,cause,remedy,evidence}},batch}` 写入 `<轮目录>/notes/<序号>.json`，可附 `defect_candidate`（仅无 `syntax_rejected` 时写 `{repro,expected,actual}`）；author_conflict 仅在原始用例与手册不一致时填写：`{"author":"原始用例原句","manual":"手册原话","reference":"<下载文件中的手册引用>"}`（核原句存在不证明模型对两句话的理解正确；不论编写几轮、是否上机，均可等待作者或使用者决定，不再为它上机；不和 defect_candidate 同写；原始用例本来就测非法输入时不用这一项；未上机不写 `round`/`evidence`；人工介入与设备残留未清记入 `batch`）。
+未交付用例写 ID、标题和结论（只用`通过`、`未通过`、`无结论`；模型判断标注未经确认；原因取生成词表或写还没查清，配一句话的 `cause`、`remedy` 与逐字连续单一文件 `evidence`，不拼文件、不泄内部号）。怀疑设备问题须先排除写法错误、缺失前置与被拒命令；原始用例要的取值被手册排除时，写原始用例的问题，不写设备的问题。`pipeline.ts note` 把 `{cases:{<autoid>:{round,judged,cause,remedy,evidence}},batch}` 写入 `<轮目录>/notes/<序号>.json`，可附 `defect_candidate`（仅无 `syntax_rejected` 时写 `{repro,expected,actual}`）；author_conflict 仅在原始用例与手册不一致时填写：`{"author":"原始用例原句","manual":"手册原话","reference":"<下载文件中的手册引用>"}`（核原句存在不证明模型对两句话的理解正确；不论编写几轮、是否上机，均可等待作者或使用者决定，不再为它上机；不和 defect_candidate 同写；原始用例本来就测非法输入时不用这一项；未上机不写 `round`/`evidence`；人工介入与设备残留未清记入 `batch`）。
 
 ## 4. 最后一次上机验证
 

@@ -2473,7 +2473,7 @@
           "pattern": "^run_[0-7][0-9a-hjkmnp-tv-z]{25}$"
         },
         "knowledge_of": {
-          "description": "A run of yours that this run is opened beside, as another part of the same work (a later batch of one compile): this run locks the knowledge roots that run locked, whatever the current ones are. The call is refused when that cannot be done: that run, and every run this one is bound to by run number, must be of the same product line, build and product pack version as this run and must have locked the same roots. Leave it out for a run that starts new work",
+          "description": "A run of yours that this run is opened beside, as another part of the same work (a later batch of one compile): this run locks the knowledge roots that run locked, whatever the current ones are, where that run is of the same product line, build and product pack version as this run and locked the same roots as the runs of that product line this one is bound to by run number. Otherwise the run is opened on the roots it would lock without this member, and the basis of its build says which fact stood in the way. Leave it out for a run that starts new work",
           "type": "string",
           "pattern": "^run_[0-7][0-9a-hjkmnp-tv-z]{25}$"
         },

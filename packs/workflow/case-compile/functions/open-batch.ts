@@ -55,8 +55,8 @@ export async function openBatchRuns(
     const scope = isRecord(open.scope) && typeof open.scope.words === 'string' && open.scope.words.trim() ? open.scope.words.trim() : '整份脑图';
     const spec = Array.isArray(open.spec) ? open.spec.filter((file): file is string => typeof file === 'string' && file !== '') : [];
     // knowledge_of: the batch is a part of the compile, opened hours after it. Its runs read the knowledge the compile's plan run
-    // locked (K01 R[6]); with the roots current at that later moment the plans of the batch, written in the plan run, cite and
-    // declare another tree than the one they are judged on, and none of them passes (2026-12-16).
+    // locked (K01 R[6]), so that a compile reads one tree whatever revisions its version line gets meanwhile (2026-12-16: the batches
+    // opened after a revision stood on another tree than the plans that had been written for them).
     const begun = await call('start_run', keyed(compile, batch, {
       pack: 'recompose', product: open.product, build: open.build, knowledge_of: planRun, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
       inputs: { subject: open.subject.startsWith('src:') ? { reference: open.subject } : { external: open.subject }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },

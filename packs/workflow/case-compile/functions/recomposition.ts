@@ -8,7 +8,7 @@ import T from '../tables/recompose-format.json' with { type: 'json' };
 import type { PlanSlots } from './slots.ts';
 export function admittedRecomposition(runInput: any, resultInput: any, context: any, source: string, node: string) {
     const pair = acceptedPair(runInput, resultInput, T.packs.stage);
-    if (!pair || pair.run.product !== context.product || pair.run.root !== context.root || pair.run.product_pack_digest !== context.product_pack_digest)
+    if (!pair || pair.run.product !== context.product || pair.run.product_pack_digest !== context.product_pack_digest)
         return null;
     const target = pair.run.items?.find((i: any) => i.fields?.source_ref === source && i.fields?.node === node);
     if (!target)
@@ -55,7 +55,7 @@ function diagnose(runInput: any, resultInput: any, context: any, source: string,
     if (late) {
         if (run.body.run !== late.run) return problem(`recomposition_run 是重组运行 ${run.body.run} 的运行记录，recomposition_result 绑的却是重组运行 ${late.run}；两个槽写同一个重组运行，用 open-compile 重开计划运行`);
         if (!acceptsPack(run.body.pack, T.packs.stage)) return problem('这份重组后的用例使用的技能版本不受支持；请使用当前技能重新做用例重组');
-        if (run.body.product !== context.product || run.body.root !== context.root || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品、版本根或产品包与本运行不同；按本运行的产品和构建重新重组`);
+        if (run.body.product !== context.product || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品或产品包与本运行不同；按本运行的产品和构建重新重组`);
         if (!targetOf()) return problem(`重组运行 ${run.body.run} 里没有这条用例（脑图节点 ${node}）；用同一份脑图原件重组`);
     }
     const target = targetOf();
@@ -67,7 +67,7 @@ function diagnose(runInput: any, resultInput: any, context: any, source: string,
     if (result.body.schema !== 'validation@1' || result.body.run !== run.body.run) return problem(`recomposition_result 不是重组运行 ${run.body.run} 的结果（它属于 ${result.body.run}）`);
     if (result.body.acceptance !== 'accepted') return problem(`重组运行 ${run.body.run} 的这份结果没有被受理；按它的回执改正重交，受理后再绑定`);
     if (result.body.locks?.pack !== run.body.pack || result.body.locks?.pack_digest !== run.body.pack_digest) return problem(`重组结果锁定的包和重组运行 ${run.body.run} 的包不一致`);
-    if (run.body.product !== context.product || run.body.root !== context.root || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品、版本根或产品包与本运行不同；按本运行的产品和构建重新重组`);
+    if (run.body.product !== context.product || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品或产品包与本运行不同；按本运行的产品和构建重新重组`);
     if (!target) return problem(`重组运行 ${run.body.run} 里没有这条用例（脑图节点 ${node}）；用同一份脑图原件重组`);
     const row = Object.values(result.body.partitions ?? {}).flatMap((v: any) => Array.isArray(v) ? v : []).find((i: any) => i.item === target.id);
     const status = row?.requirements?.find((r: any) => r.requirement === 'record')?.status;

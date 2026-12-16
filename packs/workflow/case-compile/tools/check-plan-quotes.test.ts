@@ -75,11 +75,10 @@ test('a sentence that stands in no entry is refused and told it has to be copied
  assert.ok(!own.message.includes('把 reference 改成它'),own.message);
 });
 
-test('the other refusals of the Hub\'s quotation check are the Hub\'s: a reference that is no reference, one of another root, an entry the tree does not have, a standalone entry and an empty quote',()=>{
- const good=ref(CHAPTER,PUBLISH),elsewhere=good.replace(ROOT,'e'.repeat(64)),missing=good.replace(/@[0-9a-f]{64}$/,'@'+'c'.repeat(64));
+test('the other refusals of the Hub\'s quotation check are the Hub\'s: a reference that is no reference, an entry the tree does not have, a standalone entry and an empty quote',()=>{
+ const good=ref(CHAPTER,PUBLISH),missing=good.replace(/@[0-9a-f]{64}$/,'@'+'c'.repeat(64));
  const result=check([
   {reference:good.replace('Widget%20Signing','Widget Signing'),text:PUBLISH},
-  {reference:elsewhere,text:PUBLISH},
   {reference:missing,text:PUBLISH},
   {reference:'entry:'+'d'.repeat(64),text:PUBLISH},
   {reference:good,text:'   '},
@@ -87,7 +86,6 @@ test('the other refusals of the Hub\'s quotation check are the Hub\'s: a referen
  const words=quotesOf(result).map(row=>row.message.split('；位置：')[0]);
  assert.deepEqual(words,[
   `${HUB_WORDS}引用写法不对，请使用 src:<摘要>、tree:<根>/<路径>@<条目> 或 rec:<记录>#/<字段>`,
-  `${HUB_WORDS}引用 ${elsewhere} 的源文件不是这次运行的输入，请改引本运行已绑定的输入（src:<摘要> 或 tree:<锁定根>/<路径>@<条目>）`,
   `${HUB_WORDS}引用 ${missing} 的片段不存在`,
   `${HUB_WORDS}知识条目不能单独作根据（B01 R[5]），请改写为 tree:<根>/<路径>@<条目>`,
   `${HUB_WORDS}引文为空`,

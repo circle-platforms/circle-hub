@@ -74,14 +74,23 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
   const own = await ask(second);
   assert.deepEqual([own.knowledge?.changed, own.knowledge?.sealed, own.sources], [false, after.knowledge?.now, item(false)], JSON.stringify(own));
 
-  // A run opened beside another (knowledge_of, K01 R[6]) reads the knowledge that run locked, or is not opened. The first run's knowledge was made by
-  // the earlier version of the product pack: the start is refused at the parameter. Beside the second run, of this version, it is opened on that run's root.
+  // A run opened beside another (knowledge_of, K01 R[6]) reads the knowledge that run locked wherever that can be done. The first run's knowledge was
+  // made by the earlier version of the product pack: its roots are not kept, the run is opened all the same and locks what a run opened now locks.
+  // Beside the second run, of this version, it is opened on that run's root.
   const beside = (run: string) => client.call('start_run', { pack: 'source-read', product: 'SyntheticInputsProduct', build: BUILD.name, knowledge_of: run, inputs: { external: { external: 'demo-inputs:item:1' } } });
-  const refused = await beside(first);
-  const refusal = (refused.structuredContent as { errors?: Array<{ code: string; path?: string }> }).errors?.[0];
-  assert.deepEqual([refused.isError, refusal?.code, refusal?.path], [true, 'SUBMISSION_SCHEMA_VIOLATION', '/knowledge_of'], JSON.stringify(refused.content).slice(0, 600));
+  const notKept = await beside(first);
+  assert.equal(notKept.isError, false, JSON.stringify(notKept.content).slice(0, 600));
+  // the basis of the build names the run that was named and whether its roots are the ones the run locks
+  const named = (answer: typeof notKept): unknown => (answer.structuredContent as { run: { target_basis: Array<{ statement: { data?: { field?: string; knowledge_of?: unknown } } }> } }).run.target_basis.find((claim) => claim.statement.data?.field === 'build')?.statement.data?.knowledge_of;
+  assert.deepEqual(named(notKept), { run: first, followed: false });
+  assert.deepEqual((await ask(String((notKept.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed, 'the roots of a run of another product pack version are not kept');
+  assert.notDeepEqual(own.knowledge?.sealed, same.knowledge?.sealed);
   const followed = await beside(second);
   assert.equal(followed.isError, false, JSON.stringify(followed.content).slice(0, 600));
+  assert.deepEqual(named(followed), { run: second, followed: true });
+  // a workflow started with no product line locks no root: the member has nothing to act on there, and the run is opened
+  const unbound = await client.call('start_run', { pack: 'source-read', knowledge_of: second, inputs: { external: { external: 'demo-inputs:item:1' } } });
+  assert.equal(unbound.isError, false, JSON.stringify(unbound.content).slice(0, 600));
   assert.deepEqual((await ask(String((followed.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed);
 
   // The object the run read is edited in its system: the answer names that source.
@@ -97,6 +106,7 @@ test('the Hub tells of a run whether a run opened now would seal the same knowle
   assert.equal(current?.product_pack, own.knowledge?.sealed.product_pack);
   const kept = await beside(second);
   assert.equal(kept.isError, false, JSON.stringify(kept.content).slice(0, 600));
+  assert.deepEqual(named(kept), { run: second, followed: true });
   assert.deepEqual((await ask(String((kept.structuredContent as { run: { run: string } }).run.run))).knowledge?.sealed, own.knowledge?.sealed);
 
   // Only the runner and an administrator are answered; another run id of the right shape is not a run.

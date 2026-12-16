@@ -6,9 +6,10 @@ import { notOpened } from './open-batch.ts';
 import { SYSEXITS } from './sysexits.ts';
 
 const answered = (...errors: Array<Record<string, unknown>>) => ({ failed: true, text: '', envelope: { errors } });
-// start_run while the Hub reads the manuals and the command tree of the build, and start_run refused at a parameter.
+// start_run while the Hub reads the manuals and the command tree of the build.
 const READING = { code: 'SOURCE_RETRYABLE', message: 'reading', path: '/build' };
-const REFUSED = { code: 'SUBMISSION_SCHEMA_VIOLATION', message: 'the roots of that run cannot be followed', path: '/knowledge_of' };
+// A Hub that does not know a member of the call (the pack was published before the Hub was upgraded) refuses it at the member.
+const REFUSED = { code: 'SUBMISSION_SCHEMA_VIOLATION', message: 'the member is not known', path: '/knowledge_of' };
 
 test('a start the Hub will make later is waited for, and a start it refused is not asked again', () => {
   assert.equal(notOpened('第 2 批的用例重组运行', answered(READING)).exitCode, SYSEXITS.EX_UNAVAILABLE);

@@ -96,11 +96,12 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
 // a case configures as a real writer does (support/flow.ts), and a reference to a root the run did not lock is read at the same path of the root it
 // did lock (B03 R[10], hub/runs/engine/exact.ts): the revision here makes every command entry anew, with another digest and the same words.
 //
-// The plans of that batch were then judged, and not one passed: the pack fills the knowledge root into every checkpoint a writer sets for an
-// expectation (`criteria[].scope_root`, 985 of them in 145 of the 156 plans) and requires it to be the root of the run that judges the plan
-// (functions/block-expected.ts). Two roots in one compile cannot work, and the sentence above that allowed it was wrong. The runs of a later
+// The plans of that batch were then judged, and not one passed: the pack filled the knowledge root into every checkpoint a writer sets for an
+// expectation (`criteria[].scope_root`, 985 of them in 145 of the 156 plans) and required it to be the root of the run that judged the plan
+// (functions/block-expected.ts). Two roots in one compile could not work, and the sentence above that allowed it was wrong. The runs of a later
 // batch now name the plan run of the compile when they are opened (`knowledge_of`, functions/open-batch.ts and tools/open-merge.ts), and the
-// Hub locks for them the roots that run locked or refuses to open them (K01 R[6]): every run of a compile reads the tree it was opened with.
+// Hub locks for them the roots that run locked (K01 R[6]): every run of a compile reads the tree it was opened with. The pack no longer compares
+// roots either (decision 260).
 // The plans of this story have no blocks and no checkpoints of that kind; what it holds is that no run of the compile is on another root.
 test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，两批都仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2;

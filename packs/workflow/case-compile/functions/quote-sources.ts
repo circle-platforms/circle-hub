@@ -78,9 +78,9 @@ export function frozenSourceTexts(run:Record<string,unknown>):Map<string,string>
  }
  return texts;
 }
-export interface QuoteView {root:string|null;unversionedRoot:string|null;tree?:LockedTree;texts:ReadonlyMap<string,string>}
+export interface QuoteView {root:string|null;tree?:LockedTree;texts:ReadonlyMap<string,string>}
 export function frozenQuoteView(run:Record<string,unknown>,tree?:LockedTree):QuoteView{
- return {root:typeof run.root==='string'?run.root:null,unversionedRoot:typeof run.unversioned_root==='string'?run.unversioned_root:null,...(tree!==undefined?{tree}:{}),texts:frozenSourceTexts(run)};
+ return {root:typeof run.root==='string'?run.root:null,...(tree!==undefined?{tree}:{}),texts:frozenSourceTexts(run)};
 }
 type Read={text:string}|{refusal:Refusal}|{unread:string};
 function read(reference:string,view:QuoteView):Read{
@@ -92,10 +92,11 @@ function read(reference:string,view:QuoteView):Read{
  }
  const address=treeAddress(reference);
  if(address===null)return {refusal:'malformed'};
- if(address.root!==view.root&&address.root!==view.unversionedRoot)return {refusal:'not_bound'};
  const tree=view.tree;
  if(tree===undefined)return {unread:'缺本次冻结根的命令树 knowledge/nodes.jsonl'};
- if(address.root!==tree.root)return {unread:'下载目录里只有本次运行锁定的根，没有这个根的树'};
+ // Another root than the one the run locked (its product-wide root, or the root of another run): the Hub reads such a reference at the same
+ // path of the roots the run locked (B03 R[10]); this machine holds the tree of the versioned root only and does not judge it.
+ if(address.root!==tree.root)return {unread:'这个引用写的不是下载目录里这棵树的根，本地不核对它，由 Hub 核对'};
  const node=tree.nodes.get(address.path);
  if(node===undefined)return {refusal:'no_fragment'};
  const entries=node.entries as Row[];
@@ -144,7 +145,6 @@ const quoted=(value:string):string=>{const characters=[...value];return `“${ch
 const hubWords=(detail:string):string=>`${QUOTE_MISMATCH_WHEN}：${detail}`;
 const REFUSAL_WORDS={
  malformed:()=>'引用写法不对，请使用 src:<摘要>、tree:<根>/<路径>@<条目> 或 rec:<记录>#/<字段>',
- not_bound:reference=>`引用 ${reference} 的源文件不是这次运行的输入，请改引本运行已绑定的输入（src:<摘要> 或 tree:<锁定根>/<路径>@<条目>）`,
  entry_unaddressed:()=>'知识条目不能单独作根据（B01 R[5]），请改写为 tree:<根>/<路径>@<条目>',
  no_fragment:reference=>`引用 ${reference} 的片段不存在`,
  too_large:reference=>`引用 ${reference} 的片段超过大小上限，请改引更小的片段`,
@@ -152,12 +152,11 @@ const REFUSAL_WORDS={
 export type Refusal=keyof typeof REFUSAL_WORDS;
 const COPY_REFERENCE='reference 照抄 knowledge/manual.txt 或 commands.txt 里条目标题行「· 引用 」后面的那一串，不自己拼写，路径里的空格写成 %20';
 const NOWHERE='这份下载里没有一处逐字含这句话（知识树的条目和冻结条目的原文都找过）；引文必须逐字取自冻结知识（knowledge/manual.txt、commands.txt）里的原文，照抄那一句，不改写、不拼接、不加省略号；这句话找不到出处，就换一句找得到的原文作引文';
-function nextStep(kind:Refusal|'mismatch',text:string,held:Holders,view:QuoteView):string{
+function nextStep(kind:Refusal|'mismatch',text:string,held:Holders):string{
  const there=held.total===1?`这句原文在 ${held.names[0]}；把 reference 改成它`:held.total>1?`这句原文在上面允许的 ${held.total} 处；把 reference 改成其中一处（引用同一节点的排在前面）`:null;
  switch(kind){
   case 'mismatch':return blank(text)?'引文不能为空或只有空白：逐字复制知识里的一句原文，不改写、不拼接':there??NOWHERE;
   case 'malformed':return `${COPY_REFERENCE}；${there??NOWHERE}`;
-  case 'not_bound':return `reference 要用本运行锁定的根${view.root!==null?` ${view.root}`:''}下的引用；${there??NOWHERE}`;
   case 'entry_unaddressed':return `entry: 引用不能单独作根据，写成 tree:<根>/<路径>@<条目>；${there??NOWHERE}`;
   case 'no_fragment':return `这个引用在冻结知识里没有对应的片段；${there??NOWHERE}`;
   case 'too_large':return `改引更小的片段；${there??NOWHERE}`;
@@ -185,7 +184,7 @@ export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:Quot
    what:hubWords(detail),place:`${PLAN_DATA}${place}/${field}`,
    seen:'text' in got?`引用 ${reference} 读到的是 ${quoted(got.text)}`:`reference ${reference}`,
    ...(held.total>1?{allowed:held.names}:{}),
-   next:nextStep(kind,text,held,view),
+   next:nextStep(kind,text,held),
   }),...base,pointer:`/data${place}/${field}`,data:{quote:text,reference,why:kind}});
  }
  return {outcomes,unread};

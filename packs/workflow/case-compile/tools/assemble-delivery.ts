@@ -50,7 +50,7 @@ function givenBooking(values: Record<string, string>): GivenBooking | null {
   return read.given;
 }
 
-const CAUSE_CHARS = 200, REASON_CHARS = 600, EVIDENCE_CHARS = 300;
+const REASON_CHARS = 600, EVIDENCE_CHARS = 300;
 const REFERENCE_RE = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
 const clipText = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text);
 const plainWords = (text: string): string => text.replace(REFERENCE_RE, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
@@ -66,7 +66,7 @@ function neverRanNote(c: CaseView): CaseNote {
   const reason = clipText(plainWords(c.excluded ?? c.stopped ?? '没有记下原因'), REASON_CHARS);
   return {
     judged: `无结论：这条原始用例的自动化用例没有写成，没有上机验证。停下的原因（取自编译流水线的记录）：${reason}`,
-    cause: clipText(`没有写成，没有上机验证：${reason}`, CAUSE_CHARS),
+    cause: `没有写成，没有上机验证：${reason}`,
     remedy: '由使用者决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
   };
 }
