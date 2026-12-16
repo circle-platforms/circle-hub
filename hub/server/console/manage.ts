@@ -1,4 +1,4 @@
-import { commandBlock } from './presentation.ts';
+import { commandBlock, issuedToken } from './presentation.ts';
 import {UNREPORTED_CLIENT} from './client-provenance.ts';
 import {technicalCode} from './presentation.ts';
 // The console's management (owner decision 122): administrators manage users and tokens, task packs, resources, secrets and
@@ -602,7 +602,15 @@ function outputStreams(run: CommandRun, scrub: boolean): Html {
   return html`${stdout.length > 0 ? commandBlock(stdout) : ''}${stderr.length > 0 ? html`<pre class="${BASE.failed}"><code>${stderr}</code></pre>` : ''}`;
 }
 
+/** An access token as the records write one (32 random bytes in base64url), alone on its line of a command's output. */
+const TOKEN_LINE = /^[A-Za-z0-9_-]{43}$/;
+
 function runLines(run: CommandRun, once: string | null): Html {
+  const at = once === null || run.code !== 0 ? -1 : run.stdout.findIndex((line) => TOKEN_LINE.test(line));
+  if (once !== null && at !== -1) {
+    return html`<p class="ok">${uiLabelOf('action_result', 'completed')}（退出码 ${run.code}）</p>
+<div class="hub-stack">${outputStreams({ ...run, stdout: run.stdout.filter((_, index) => index !== at) }, true)}${issuedToken('issued-token', run.stdout[at], once)}</div>`;
+  }
   return html`<p class="${run.code === 0 ? 'ok' : BASE.failed}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
 ${once !== null && run.code === 0 ? html`${notice(html`${once}`)}` : ''}${outputStreams(run, true)}`;
 }

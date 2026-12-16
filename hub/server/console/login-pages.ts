@@ -4,7 +4,7 @@ import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import { DEFAULT_ADMIN_NAME, LimitError, PASSWORD_POLICY_RULES, passwordPolicyProblem, type PasswordVerifyResult, type Principal } from '../../records/api.ts';
 import { cookiesOf } from '../http.ts';
 import { errorLine, notice, postForm } from './components.ts';
-import { tooltip, technical } from './presentation.ts';
+import { issuedToken, tooltip, technical } from './presentation.ts';
 import { code, html, link, page, pre, type Html } from './html.ts';
 import { completeSetup } from './manage.ts';
 import { NEUTRAL, componentEntriesNote } from './context.ts';
@@ -235,8 +235,7 @@ export async function setup(request: IncomingMessage, response: ServerResponse, 
       { ...anonymous('管理员已创建'), wide: true },
       html`${stepper(SETUP_STEPS, 2)}
 <p>已创建管理员 ${outcome.name}。</p>${outcome.password === null ? '' : html`${notice(html`初始密码仅显示一次；首次登录必须修改。`)}${pre(outcome.password)}`}
-${notice(html`下面是这位管理员的访问令牌，只用于连接客户端，不能登录控制台；只显示这一次：现在复制，保存到只有本人能读的地方。离开这页后不再显示；遗失后由管理员重新签发。`)}
-${pre(outcome.token)}
+${issuedToken('admin-token', outcome.token, '下面是这位管理员的访问令牌，只用于连接客户端，不能登录控制台；只显示这一次：现在复制，保存到只有本人能读的地方。离开这页后不再显示；遗失后由管理员重新签发。')}
 <h2>在客户端中连接这个 Hub</h2>
 <h2 class="${SECTION_PARTS.label}">${tooltip('MCP 标准连接确认', '下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。首次连接时登录控制台并确认身份。')}</h2>
 ${commandBlock(circleEntry(mcpOrigin(request, secure), false))}

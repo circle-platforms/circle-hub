@@ -6,6 +6,7 @@ import { btnClass } from 'circle-design/components/button';
 import { FIELD_PARTS } from 'circle-design/components/text-field';
 import { TIP_PARTS, tipClass } from 'circle-design/components/tooltip';
 import { TABLE_PARTS } from 'circle-design/components/data-table';
+import { SECRET_PARTS } from 'circle-design/components/secret-field';
 /** The mark before what is wrong with a field, as the library writes it. */
 const ALERT_ICON = String(toHtml(icon(CircleAlert.inner, { size: 13 })));
 
@@ -114,6 +115,42 @@ export const INTERACTION_SCRIPT = `(() => {
    let width = -1;new ResizeObserver(() => { if (nav.clientWidth !== width) { width = nav.clientWidth;requestAnimationFrame(fit); } }).observe(nav);fit();
   }
  };
+ // A value shown once stays masked; its button shows it for twenty seconds, or until the window loses focus.
+ const quiet = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const maskTimers = new WeakMap();
+ const say = (box,text) => { let node = box.parentElement.querySelector('[data-secret-state]');if (!node) { node = document.createElement('span');node.dataset.secretState = '';node.className = '${BASE.visuallyHidden}';node.setAttribute('role','status');box.after(node); } node.textContent = text; };
+ const settle = (box,input) => {
+  if (quiet()) return;
+  const noise = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789',value = input.value,layer = document.createElement('span'),started = performance.now();
+  layer.className = '${SECRET_PARTS.scramble}';layer.setAttribute('aria-hidden','true');
+  for (const [name,size] of [['left',input.offsetLeft],['top',input.offsetTop],['width',input.offsetWidth],['height',input.offsetHeight],['line-height',input.offsetHeight]]) layer.style.setProperty(name,size+'px');
+  box.append(layer);box.classList.add('${SECRET_PARTS.decoding}');
+  const finish = () => { layer.remove();box.classList.remove('${SECRET_PARTS.decoding}'); };
+  const step = now => {
+   if (!layer.isConnected) return;const part = Math.min(1,(now-started)/540),done = Math.floor(part*part*(3-2*part)*value.length),rest = document.createElement('span');
+   rest.className = '${SECRET_PARTS.noise}';rest.textContent = [...value.slice(done)].map(() => noise[Math.random()*noise.length|0]).join('');layer.replaceChildren(value.slice(0,done),rest);
+   if (part < 1) requestAnimationFrame(step);else finish();
+  };
+  requestAnimationFrame(step);setTimeout(finish,700);
+ };
+ const reveal = (box,show,told) => {
+  const input = box.querySelector('input');clearTimeout(maskTimers.get(box));
+  input.type = show ? 'text' : 'password';box.querySelector('.${SECRET_PARTS.toggle}').setAttribute('aria-pressed',String(show));
+  if (show) { settle(box,input);maskTimers.set(box,setTimeout(() => reveal(box,false,true),20000)); }
+  else { box.querySelector('.${SECRET_PARTS.scramble}')?.remove();box.classList.remove('${SECRET_PARTS.decoding}');if (told) say(box,'令牌已遮住'); }
+ };
+ const secrets = () => { for (const box of document.querySelectorAll('.${SECRET_PARTS.field}')) {
+  if (box.dataset.ready !== undefined) continue;box.dataset.ready = '';
+  const toggle = box.querySelector('.${SECRET_PARTS.toggle}'),copy = box.querySelector('[data-copy-target]'),input = box.querySelector('input');
+  toggle.addEventListener('click',() => reveal(box,toggle.getAttribute('aria-pressed') !== 'true'));
+  // The whole value, masked or not. Where the browser gives no clipboard (a Hub reached without HTTPS) it is shown and selected.
+  copy.addEventListener('click',async () => {
+   try { await navigator.clipboard.writeText(input.value);copy.dataset.state = 'copied';say(box,'已复制令牌'); }
+   catch { reveal(box,true);input.focus();input.select();copy.dataset.state = 'selected';say(box,'浏览器没有允许复制，已选中令牌，请用键盘复制'); }
+   setTimeout(() => { delete copy.dataset.state; },1200);
+  });
+ } };
+ window.addEventListener('blur',() => { for (const box of document.querySelectorAll('.${SECRET_PARTS.field}')) if (box.querySelector('input').type === 'text') reveal(box,false,true); });
  const localMinutes = () => {
   const pad = (n) => String(n).padStart(2, '0');
   for (const node of document.querySelectorAll('time[data-local-minute][datetime]')) {
@@ -124,7 +161,7 @@ export const INTERACTION_SCRIPT = `(() => {
   }
  };
  const initialize = () => {
-  controlTips();shortcutHints();foldCrumbs();selectAll();focusOriginal();updateBulk(document);syncDialog();scheduleContents();localMinutes();
+  controlTips();shortcutHints();foldCrumbs();selectAll();secrets();focusOriginal();updateBulk(document);syncDialog();scheduleContents();localMinutes();
   // A row of page tabs that does not fit scrolls in its own box: bring the current tab into it, without moving the page.
   for (const current of document.querySelectorAll('main nav.ch-page-tabs a[aria-current]')) { const row = current.parentElement; if (row.scrollWidth > row.clientWidth) row.scrollLeft += current.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - current.offsetWidth) / 2; }
   document.dispatchEvent(new Event('circle-hub:render'));
