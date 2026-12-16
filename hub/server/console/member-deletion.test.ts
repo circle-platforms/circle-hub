@@ -5,6 +5,7 @@ import {createTestHub} from '../testing-real.ts';
 import {openConsole} from '../../../tests/acceptance/support/console.ts';
 import {deleteMember,deletionCheck} from '../member-deletion.ts';
 import {wordingProblems} from './testing-wording.ts';
+import {byRole} from './testing-read.ts';
 const options={repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false};
 const withoutTechnical=(body:string)=>body.replace(/<details\b[^>]*>[\s\S]*?<\/details>/g,'');
 test('deletion preview is administrator-only and read-only; tombstone pages expose recovery/completion but no mutation controls',async()=>{
@@ -19,7 +20,7 @@ test('deletion preview is administrator-only and read-only; tombstone pages expo
   const visible=withoutTechnical(page.body);for(const [label,n]of [['知识',2],['记忆',2],['原文',1],['来源确认',1],['归档的原文',1]])assert.ok(visible.includes('<dt>'+label+'</dt><dd>'+n+'</dd>'),String(label));
   // Issue 236: the consequences come in labelled groups, in the order of who or what they touch, and none is dropped.
   assert.match(visible,/data-deletion-effects/);
-  assert.deepEqual([...visible.matchAll(/<section class="hub-stack"><h3>([^<]+)<\/h3><ul class="ch-list ch-list--lines">/g)].map(m=>m[1]),['将清除','将转移','将保留','引用和分享的影响','账户和登录','不可撤销']);
+  assert.deepEqual(byRole(visible,'heading').filter(h=>h.tag==='h3').map(h=>h.text).filter(t=>['将清除','将转移','将保留','引用和分享的影响','账户和登录','不可撤销'].includes(t)),['将清除','将转移','将保留','引用和分享的影响','账户和登录','不可撤销']);
   for(const phrase of ['现有私人分享失效','分享不随之转移','团队已取得的独立内容保留','任务引用过的私人知识原文一并清除','旧密码、令牌、会话和同步请求均不能恢复该账户','该成员客户端设备上的本地副本不受影响','此操作不可撤销'])assert.ok(visible.includes(phrase),phrase);
   assert.doesNotMatch(visible,/本机副本/);
   // Owner ruling 4 (issue 141): the dialog names the receiving administrator for private workflows and skills.
@@ -30,7 +31,7 @@ test('deletion preview is administrator-only and read-only; tombstone pages expo
   const intent=await hub.records.memberDeletions!.prepare(hub.admin.principal,{...prepared.preview,operation_id:prepared.operation_id});const pending=await manager.get(url);assert.equal(pending.status,200);assert.match(pending.body,/等待清除中/);
   assert.match(pending.body,/<h1[^>]*>[^<]*已删除的成员/);assert.match(pending.body,/>已删除<\/span>/);assert.doesNotMatch(withoutTechnical(pending.body),/<dt>(记录|载荷|原件|私人版本)<\/dt>/);assert.deepEqual(wordingProblems(pending.body),[]);
   const finished=await deleteMember(hub.records,hub.admin.principal,member.user.id,intent.operation_id);assert.ok(finished.record);const done=await manager.get(url);assert.equal(done.status,200);assert.match(done.body,/私人内容已清除/);assert.doesNotMatch(done.body,/重置密码|启用…|调整发布权…|签发 Circle 访问令牌/);assert.doesNotMatch(withoutTechnical(done.body),/<dt>(记录|载荷|原件|私人版本)<\/dt>/);assert.deepEqual(wordingProblems(done.body),[]);
-  const teamList=await manager.get('/console/team?tab=members');assert.match(teamList.body,/<h2 class="ch-card-title">已删除的成员<\/h2>/);
+  const teamList=await manager.get('/console/team?tab=members');assert.ok(byRole(teamList.body,'heading','已删除的成员').some(h=>h.tag==='h2'));
   const records=await manager.get('/console/records?user='+member.user.id);assert.equal(records.status,200);assert.match(records.body,/已删除的成员/);assert.ok(!records.body.includes(member.user.name));assert.deepEqual(await hub.records.store.get(call.digest),auditBefore);
   const fresh=await hub.createUser(member.user.name),search=await manager.get('/console/search?q='+encodeURIComponent(member.user.name));assert.equal(search.status,200,search.body);assert.match(search.body,new RegExp('href="/console/team/'+fresh.user.id+'"'));assert.doesNotMatch(search.body,new RegExp('href="/console/team/'+member.user.id+'"'));assert.equal((await hub.records.principals.findByName(member.user.name))?.id,fresh.user.id);
   assert.ok(!teamList.body.includes('>'+member.user.name+'</a></td><td>成员</td><td>已停用'));

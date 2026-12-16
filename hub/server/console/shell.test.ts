@@ -4,6 +4,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { html, href, liveModule, page, pageLayout, type NavKey } from './html.ts';
 import { directoryTree } from './space-layout.ts';
 import { button } from './ui.ts';
+import { read } from './testing-read.ts';
 
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
@@ -30,10 +31,10 @@ test('all ten member areas use one three-column shell and the navigation in four
     assert.deepEqual(nav.map(text), ['总览', '会话', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
     // Four groups, each under its name; no line between them and no dot before a place.
     assert.deepEqual(all.filter((el) => has(el, 'ch-nav-label')).map(text), ['工作', '内容', '接入', '系统']);
-    assert.match(source, /<div class="ch-nav-label">工作<\/div><a class="ch-nav-item[^"]*" href="\/console\/overview"/);
-    assert.match(source, /<div class="ch-nav-label">内容<\/div><a class="ch-nav-item[^"]*" href="\/console\/knowledge"/);
-    assert.match(source, /<div class="ch-nav-label">接入<\/div><a class="ch-nav-item[^"]*" href="\/console\/connections"/);
-    assert.match(source, /<div class="ch-nav-label">系统<\/div><a class="ch-nav-item[^"]*" href="\/console\/records"/);
+    // Each group's name is followed by the first place of the group, as a reader meets them in order (#440).
+    const order = read(source);
+    const firstAfter = (label: string): string | undefined => order.slice(order.findIndex((el) => el.text === label && el.tag === 'div')).find((el) => el.role === 'link')?.attrs.href;
+    assert.deepEqual(['工作', '内容', '接入', '系统'].map(firstAfter), ['/console/overview', '/console/knowledge', '/console/connections', '/console/records']);
     assert.equal(all.filter((el) => has(el, 'ch-nav-sep') || has(el, 'ch-dot')).length, 0);
     for (const place of nav) assert.equal(elements(place, 'svg').length, 1, 'every place has one icon');
     assert.equal(nav.filter((el) => attr(el, 'aria-current') === 'page').length, 1);

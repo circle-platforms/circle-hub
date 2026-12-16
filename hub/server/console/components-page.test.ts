@@ -9,6 +9,7 @@ import type { HostedComponent, HostedComponentAttempt } from '../../ports.ts';
 import type { CallLogLine, CallLogQuery, Principal } from '../../records/api.ts';
 import type { PageContext } from './context.ts';
 import { ASKS_FIRST, MAX_TOOLS, USAGE_LINES, componentRows, componentsPage, declaredTools, toolUsage } from './components-page.ts';
+import { byRole } from './testing-read.ts';
 
 const admin: Principal = { id: 'usr_00000000000000000000000000', name: '合成管理员', role: 'admin' };
 const component = (id: string, tools: unknown[] | ((cursor: string | undefined) => { tools: unknown[]; nextCursor?: string }) = [], title = '合成' + id): HostedComponent => ({
@@ -130,7 +131,8 @@ test('a call log that cannot be read leaves every count unknown, once, and the l
 
 /** The tabs of a page as a reader meets them: where each leads, whether it is the one shown, and what it says. */
 const tabsOf = (body: string): Array<[string, boolean, string]> =>
-  [...(/<nav class="ch-page-tabs" aria-label="连接内容" data-connection-tabs>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '').matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]+)/g)].map((match) => [match[1], !!match[2], match[3].trim()]);
+  byRole(byRole(body, 'navigation', '连接内容')[0]?.html ?? '', 'link').map((tab) => [tab.attrs.href ?? '', tab.attrs['aria-current'] === 'page', tab.text.replace(/ \d+$/, '')]);
+const tabText = (body: string, href: string): string | undefined => byRole(byRole(body, 'navigation', '连接内容')[0]?.html ?? '', 'link').find((tab) => tab.attrs.href === href)?.text;
 
 test('the page of the components draws the tabs of the connections with 组件 the one shown, whether or not the Hub hosts a component', async () => {
   const page = async (deps: object): Promise<string> => {
@@ -149,7 +151,7 @@ test('the page of the components draws the tabs of the connections with 组件 t
   ];
   const hosting = await page({ components: [component('one-a')], componentAttempts: [attempt(1, 'one-a', true)] });
   assert.deepEqual(tabsOf(hosting), strip(true), 'the way to each of the lists of the connections, from the page of the components');
-  assert.match(hosting, /<a href="\/console\/components" aria-current="page">组件 <span class="ch-page-tabs-count">1<\/span><\/a><\/nav>/, 'it says how many there are, as the strip of the connections does');
-  assert.match(hosting, /<a href="\/console\/connections\?tab=clients">客户端<\/a>/, 'the other tabs carry no number: the page did not read their lists');
+  assert.equal(tabText(hosting, '/console/components'), '组件 1', 'it says how many there are, as the strip of the connections does');
+  assert.equal(tabText(hosting, '/console/connections?tab=clients'), '客户端', 'the other tabs carry no number: the page did not read their lists');
   assert.deepEqual(tabsOf(await page({})), strip(true), 'also where the Hub hosts none');
 });

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {packsPage,packPage,skillInstallation,teamWorkflowTitles} from './packs.ts';
 import type { PackListing } from '../../ports.ts';
 import type { PageContext } from './context.ts';
+import {byRole} from './testing-read.ts';
 
 /** Who may use each pack of a list, as its column says. */
 const audienceOf=(body:string)=>[...body.matchAll(/<td data-label="谁能用"[^>]*>([\s\S]*?)<\/td>/g)].map(match=>match[1].replace(/<[^>]+>/g,'').trim());
@@ -70,7 +71,7 @@ test('workflow and skill details retain the scope counts of their own place with
  const listings=[{...base,id:'workflow-one',title:'合成工作流',kind:'workflow'},{...base,id:'workflow-two',title:'合成第二工作流',kind:'workflow'},{...base,id:'skill-one',title:'合成技能',kind:'skill'},{...base,id:'skill-one',title:'合成旧技能',kind:'skill',version:'0.9.0',withdrawn:true},{...base,id:'system-one',title:'合成系统',kind:'system'},{...base,id:'product-one',title:'合成产品',kind:'product'}];
  const ctx={principal,admin:false,url:new URL('http://127.0.0.1/console/workflows?scope=all'),userName:async()=>principal.name,chrome:(title:string,extra:object)=>({title,...extra,csrf:null,user:{name:principal.name,role:'成员',admin:false}}),deps:{packs:{list:async()=>listings},workflows:{byDigest:async()=>null},records:{teams:{memberships:async()=>[]},authorizations:{canPublish:async()=>false,teamsOf:async()=>({teams:[],all:false})}}}} as unknown as PageContext;
  // The counts of the scopes beside the navigation; a pack's own page also counts its tabs, which are not these.
- const counts=(body:string)=>[...body.matchAll(/<a class="ch-nav-subitem" href="\/console\/(?:workflows|skills)\?scope=\w+"(?: aria-current="page")?><span class="ch-nav-text">[^<]*<\/span> <span class="ch-nav-count">([^<]+)<\/span><\/a>/g)].map(match=>match[1]);
+ const counts=(body:string)=>byRole(body,'link').filter(a=>/^\/console\/(?:workflows|skills)\?scope=\w+$/.test(a.attrs.href??'')).map(a=>/ (\S+)$/.exec(a.text)?.[1]);
  // All, mine, team: two workflows in one place, one skill (two versions of it) in the other.
  const workflows=String((await packsPage(ctx)).body);assert.deepEqual(counts(workflows),['2','0','2']);
  ctx.url=new URL('http://127.0.0.1/console/skills?scope=all');
