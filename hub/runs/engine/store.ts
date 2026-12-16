@@ -390,6 +390,8 @@ export interface ValidateDetail {
   repair: string[];
   /** Digest of the validation_result record, when one was written. */
   result: string | null;
+  /** The release that judged (EngineContext.release), when the process has a release record. */
+  release?: string;
   production?: boolean;
   [key: string]: unknown;
 }

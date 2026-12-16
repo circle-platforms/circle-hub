@@ -54,6 +54,11 @@ export interface RunsEngineDeps {
   now?: () => Date;
   /** Window in which repeating start_run with the same client key returns the same run; default 24 hours (D05 R[5]). */
   clientKeyWindowMs?: number;
+  /**
+   * The release this process serves (the id of release.json in its code root), null in a checkout. A hand-in the Hub refused
+   * whole is answered from the stored result only by the release that refused it (D05 R[5]).
+   */
+  release?: string | null;
   /** Receives the real reasons behind neutral answers and pack function failures (the server writes them as admin notes). */
   adminLog?: (entry: AdminLogEntry) => void;
   /** The lease service (D04 R[0]); without it a workflow that declares leases cannot start. */
@@ -110,6 +115,8 @@ export interface EngineContext {
   documents: DocumentCache;
   now: () => Date;
   clientKeyWindowMs: number;
+  /** The release this process serves, null in a checkout (RunsEngineDeps.release). */
+  release: string | null;
   /** Largest record body the store takes (canonical JSON bytes), when the kit's configuration was given. */
   maxRecordBytes: number | null;
   lock: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
@@ -125,6 +132,7 @@ export function createEngineContext(deps: RunsEngineDeps): EngineContext {
     documents: createDocumentCache(32),
     now: deps.now ?? (() => new Date()),
     clientKeyWindowMs: window,
+    release: deps.release ?? null,
     maxRecordBytes: deps.records.config?.limits.maxRecordBytes ?? null,
     lock: createKeyedLock(),
     log: (entry) => {
