@@ -39,7 +39,7 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
-  schema: string; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
+  schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
   volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; cases: CaseView[];
 }
 
@@ -65,6 +65,8 @@ export interface Position {
     judge: 'plumb' | 'jev' | 'model';
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
     limits: { device_rounds: number; volumes: number };
+    /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
+    width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
     counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
     device_rounds: number;
@@ -367,6 +369,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
+      width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
       device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),

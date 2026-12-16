@@ -391,7 +391,11 @@ async function analyze(g, s, rows) {
     }
     // A conclusion is noted as soon as its subagent hands it back, one note at a time: a launch that ends before the others have answered keeps what was noted, and the
     // next one analyses the rest. On 2026-12-15 one subagent of 122 ended without its conclusion, the launch ended, and the next one analysed all 122 again.
-    await Promise.all(tasks.map(async ({ row: r, prompt }) => {
+    // No more analyses at a time than the pipeline has subagents at work at a time (the position names the number), as the writers are and as the
+    // reference engine bounds its attributors. All of them at once went past what the model service gives an account in a minute: on 2026-12-16 it
+    // refused 46 of 53, Circle ends an agent the service refuses, and those cases went to the rework without an analysis.
+    const waiting = [...tasks], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
+    const analyseOne = async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
       let answer
       // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
@@ -406,7 +410,8 @@ async function analyze(g, s, rows) {
         } catch (error) { told.set(r.index, '结论没有记下：' + clip(saidBy(error), 300)) }
       })
       await noting
-    }))
+    }
+    await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
   }
   // A subagent Circle cannot make answers for no case at all, in no attempt. Where a call of this launch came back, or a case of this compile has an analysis from this
   // round or an earlier one, the subagent is there, and the cases that got no conclusion are told below like any other.

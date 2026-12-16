@@ -218,6 +218,30 @@ test('S12 整条流程：一次没做完的编译，产品的参考资料有了�
   assert.deepEqual([after?.now?.root, after?.changed, after?.reference_changed], [tree.after, true, undefined], '命令树多了一条命令，Hub 说这个运行依赖的资料变了');
 });
 
+// The first compile that reached the failure analyses at the size of a real mind map (2026-12-16: 96 cases, 53 of which failed their first device
+// round) asked for all 53 analyses at once. The model service gives an account so many tokens a minute and refused 46 of them, Circle ends an agent the
+// service refuses, and those cases went to the rework without an analysis. The writers are never more at a time than the pipeline's width; the analyses
+// are now no more either. A real compile also ends with cases that fail every round, which no story of the whole flow had: they are given up after the
+// last round, and what is delivered is the rest, verified on the devices again without them, with the cases given up told one by one.
+test('S12 整条流程：九条第一轮没有通过，同时在做的失败分析不超过流水线的并发数；其中三条每一轮都没有通过，最后一轮之后放下，其余的重新上机验证后交付', { skip, timeout: 1_500_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2, never = 9;
+  const fail = [...Array.from({ length: 8 }, (_, at) => ({ batch: 1, at, rounds: at < 2 ? never : 1 })), { batch: 2, at: 0, rounds: never }];
+  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail });
+  const failedCommands = ran.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result.totals, failedCommands]).slice(0, 2000));
+  const width = json(join(ran.folder, 'pipeline.json')).width as number;
+  assert.ok(fail.length > width, '第一轮没有通过的条数多于流水线的并发数');
+  assert.equal(ran.analysing, width, '同时在做的失败分析，最多是流水线的并发数');
+  assert.deepEqual(ran.result.totals, { cases: count, accepted: count - 3, failed: 3, unsettled: 0, unrun: 0 });
+  const rounds = ran.submissions.length / 2 - 1;
+  assert.deepEqual(ran.submissions, [...Array.from({ length: rounds }, () => [size, 2]).flat(), size - 2, 1], '每一轮两批都上机；放下三条之后，其余的分两批重新上机验证');
+  const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
+  for (const name of ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.xlsx', 'unsuccessful_cases.md']) assert.ok(existsSync(join(delivery, name)), '交付目录里有 ' + name + '：' + readdirSync(delivery).join(', '));
+  const told = ran.result.cases as Array<{ autoid: string; status: string }>;
+  assert.deepEqual([told.filter((one) => one.status === 'accepted').length, told.filter((one) => one.status === 'failed').length], [count - 3, 3], '逐条写明哪些交付、哪些没有通过');
+  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+});
+
 // On 2026-12-14 a compile of 156 cases wrote every case and then stopped: 28 cases had been declared skipped, each with a reason of several
 // hundred characters, and the position the workflow reads after every step had grown to 108,600 bytes. The client hands a workflow the first
 // 80,000 bytes of what a command prints, the workflow parsed half an answer, and every launch stopped at the same reading. The rehearsal of that
