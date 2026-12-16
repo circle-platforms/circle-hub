@@ -198,3 +198,29 @@ test('invalid service declarations are localized without echoing unrelated data'
     assert.ok(!JSON.stringify(result).includes('unrelated-value'));
   }
 });
+
+test('renaming two bindings cannot decide which conflicting replacement survives', () => {
+  const c = ctx();
+  const source = '198.51.100.9';
+  const target = { ...fileBinding, author_case_literal: source };
+  const other = { role: 'client_host', device: 'client0', family: 'ipv4', author_case_literal: source };
+  const lower = (a: string, b: string, second: unknown) => lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 'address uses',
+    address_bindings: { [a]: target, [b]: second },
+    steps: [{ object: 'host0', method: 'shell', args: ['${addr:' + a + '}', '${addr:' + b + '}', source], keywords: {} }],
+    expects: [],
+  }, c);
+  for (const [left, right] of [['a', 'z'], ['z', 'a']] as const) {
+    const split = lower(left, right, other);
+    assert.ok(!split.ok);
+    assert.deepEqual(split.problems.map(p => p.pointer), ['/address_bindings/z/author_case_literal']);
+    const same = lower(left, right, target);
+    assert.ok(same.ok);
+    const data = same.payload.slots!.plan[0]!.data;
+    assert.deepEqual(data.replacements, [{ case: source, bed: '192.0.2.90' }]);
+    assert.deepEqual((data.steps as {args: string[]}[])[0]!.args, ['192.0.2.90', '192.0.2.90', source]);
+    const distinct = lower(left, right, { ...other, author_case_literal: '198.51.100.10' });
+    assert.ok(distinct.ok);
+    assert.equal((distinct.payload.slots!.plan[0]!.data.replacements as unknown[]).length, 2);
+  }
+});

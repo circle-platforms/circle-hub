@@ -8,8 +8,25 @@ import {checkContractShape} from './checks.ts';
 import {signTypedRuntime} from '../testing/typed-fixtures.ts';
 import type {PlanSlots} from './slots.ts';
 function recipe(slots:PlanSlots){const f=fixture();return {slots,fields:f.fields,contract:f.contract,profile:f.profile,plan_run:'run_00000000000000000000000000',build:'SYN_ORBIT_10_8_1'};}
+test('restore guards are derived from the locked recipe without mutating the authored plan', () => {
+  const input = recipe(positiveBlocks().RESTORE_FROM);
+  const before = structuredClone(input.slots);
+  const model = coreModel(generateWorkbook(input));
+  const valid = readWorkbook(model, input);
+  assert.ok(valid.ok);
+  const restored = valid.executions.find(row => row.method === 'restore_checked');
+  assert.equal(restored?.keywords.root, input.fields.command_catalog.root);
+  assert.deepEqual(input.slots, before);
+  for (const changed of [{manifest_sha256: '0'.repeat(64)}, {command_catalog: undefined}]) {
+    const result = readWorkbook(model, {...input, fields: {...input.fields, ...changed}});
+    assert.ok(!result.ok);
+    assert.ok(result.problems.some(problem => problem.rule === 'step'));
+  }
+});
 for(const corruption of ['expected-register','actual-register','captured-twice','operator','restore-target','unknown-input'])test('independent row reading rejects '+corruption,()=>{
  const input=recipe(corruption==='restore-target'?positiveBlocks().RESTORE_FROM:positiveBlocks().CAPTURE_COMPARE),model=coreModel(generateWorkbook(input));
+ const original=readWorkbook(model,input);
+ assert.ok(original.ok,JSON.stringify(original));
  const rows=(model as any).sheets[0].rows;
  const has=(row:any,column:string)=>row.cells.find((cell:any)=>cell.reference.startsWith(column));
  const checkpoints=rows.filter((row:any)=>has(row,'E')?.text==='check');

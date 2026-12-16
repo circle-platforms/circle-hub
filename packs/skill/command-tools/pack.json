@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "kind": "skill",
   "title": "命令工具",
   "description": "按锁定命令树解答命令写法、核对语法与参数取值并推出逆操作（含双轨引用过滤与未命中如实披露），并供上层工作流内嵌命令核对模块；只读查证，不写命令",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "cc25663183c2b3ea5c817db942b4bb216857213dfe871fb635aca68a798f37b8",
-      "size": 35828
+      "sha256": "698e90fb46c055f2aae3cc050392e170cef5ff59f22157cd1635ef2c617a23c6",
+      "size": 36410
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",

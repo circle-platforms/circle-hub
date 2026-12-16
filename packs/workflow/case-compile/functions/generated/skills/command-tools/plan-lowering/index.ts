@@ -263,6 +263,7 @@ function resolveService(spec: AddressBindingSpec, subnet: string | null, bed: Lo
 function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
   const resolved = new Map<string, { ip: string; subnet: string | null }>(), replacements: Array<{ case: string; bed: string }> = [], problems: PlanLoweringProblem[] = [];
   if (!bindings) return { resolved, replacements, problems };
+  const targets = new Map<string, string>();
   const remaining = new Set(Object.keys(bindings).sort()), seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
   while (remaining.size > 0) {
     let progressed = false;
@@ -281,7 +282,19 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
           resolved.set(key, pick);
           if (spec.author_case_literal) {
             const ak = addressKeyOf(spec.author_case_literal), bk = addressKeyOf(pick.ip);
-            if (ak && bk && ak.family === bk.family && !replacements.some((r) => r.case === spec.author_case_literal)) replacements.push({ case: spec.author_case_literal, bed: pick.ip });
+            if (ak && bk && ak.family === bk.family) {
+              const previous = targets.get(ak.key);
+              if (previous === undefined) {
+                targets.set(ak.key, pick.ip);
+                replacements.push({ case: spec.author_case_literal, bed: pick.ip });
+              } else if (addressKeyOf(previous)?.key !== bk.key) {
+                problems.push({
+                  code: 'address_binding_unresolved',
+                  pointer: `/address_bindings/${key}/author_case_literal`,
+                  message: `原地址 ${spec.author_case_literal} 同时声明替换为 ${previous} 和 ${pick.ip}，同一原地址只能登记一个替换目标`,
+                });
+              }
+            }
           }
         }
       }
