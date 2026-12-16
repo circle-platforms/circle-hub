@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 const WORKFLOW = readFileSync(new URL('../workflows/checks.yml', import.meta.url), 'utf8');
 const MACOS = readFileSync(new URL('../workflows/macos.yml', import.meta.url), 'utf8');
 const RELEASE = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+const CONSOLE = readFileSync(new URL('../workflows/console.yml', import.meta.url), 'utf8');
 
 /** One job as text (the workflows are plain enough that indentation finds it). */
 function job(name: string, workflow = WORKFLOW): string {
@@ -65,7 +66,7 @@ describe('test jobs count what ran', () => {
   });
 
   it('no plain scalar holds a colon and a space, which YAML refuses (the whole workflow would then fail to start)', () => {
-    for (const workflow of [WORKFLOW, MACOS, RELEASE]) {
+    for (const workflow of [WORKFLOW, MACOS, RELEASE, CONSOLE]) {
       const refused = workflow.split('\n').filter((line) => {
         const value = /^\s*(?:- )?[\w-]+: (?!["'|>])(.*)$/.exec(line)?.[1];
         return value !== undefined && value.includes(': ');
@@ -269,4 +270,28 @@ describe('the macOS-only paths run outside pull requests', () => {
       assertCounted(steps('macos', MACOS), `node tools/run-guarded-tests.ts macos ${kind}`, log);
     });
   }
+});
+
+describe('a pull request that changes the console or the design library runs the console tests (#440)', () => {
+  const triggers = CONSOLE.slice(CONSOLE.indexOf('\non:'), CONSOLE.indexOf('\npermissions:'));
+
+  it('runs on a pull request only, for the console, the package files and itself', () => {
+    assert.match(triggers, /^  pull_request:$/m);
+    assert.doesNotMatch(triggers, /^  (push|merge_group|schedule):/m, 'the merge queue and main run every unit test in checks.yml');
+    for (const path of ['hub/server/console/**', 'package.json', 'package-lock.json', '.github/workflows/console.yml']) {
+      assert.ok(triggers.includes(`      - '${path}'`), `matches ${path}`);
+    }
+  });
+
+  it('skips a draft and lets a newer push replace the running check', () => {
+    assert.ok(job('console', CONSOLE).includes('    if: ${{ !github.event.pull_request.draft }}'));
+    assert.ok(CONSOLE.includes('cancel-in-progress: true'));
+  });
+
+  it('type-checks, then keeps and counts the console tests, and reads no secret', () => {
+    const all = steps('console', CONSOLE);
+    assert.ok(all.some((s) => s.includes('npm run typecheck')), 'type-checks');
+    assertCounted(all, 'node --test "hub/server/console/*.test.ts"', 'console');
+    assert.doesNotMatch(CONSOLE, /secrets\./);
+  });
 });
