@@ -30,7 +30,7 @@ const ITEMS_PER_PAGE = 100, NAMED_CHECKS = 2, OPEN_FACTS = 20;
 
 type Judged = Extract<Verdict, 'pass' | 'fail'> | 'unknown';
 /** why: the registered reason something is unknown for, or the registered cause it failed by. */
-interface Outcome { mark: Judged | 'none'; why?: string }
+interface Outcome { mark: Judged | 'unasked'; why?: string }
 
 const MARKS: Readonly<Record<Judged, { text: string; tone: Tone; dot: DotState; mark: RequirementMark; s: string }>> = {
   pass: { text: uiLabelOf('verdict', 'pass'), tone: 'pass', dot: 'ok', mark: 'pass', s: 'pass' },
@@ -42,7 +42,7 @@ const DRAWN = Object.keys(MARKS) as Judged[], [PASS, FAIL, UNKNOWN] = DRAWN, GRA
 
 /** A check that was not asked of an item says nothing of it, which is no unknown. */
 function outcomeOf(result: RequirementResult | undefined): Outcome {
-  if (result === undefined) return { mark: 'none' };
+  if (result === undefined) return { mark: 'unasked' };
   const cause = result.layers.find((layer) => layer.attribution !== undefined)?.attribution, reason = result.layers.find((layer) => layer.reason !== undefined)?.reason;
   if (result.status === 'unsatisfied') return { mark: 'fail', ...(cause === undefined ? {} : { why: uiLabelOf('attribution', cause) }) };
   if (result.status === 'satisfied') return { mark: 'pass' };
@@ -127,12 +127,12 @@ function wholeCheck(name: string, claims: readonly Claim[], ruleWithdrawn: boole
 }
 
 function checksCard(run: Run, result: ValidationResult, entries: readonly Entry[], checks: readonly Requirement[], ruleWithdrawn: boolean): Html | '' {
-  const outcomes = entries.flatMap((entry) => entry.outcomes).filter(({ mark }) => mark !== 'none'), of = Map.groupBy(result.cross_item, (claim) => claim.requirement ?? '');
+  const outcomes = entries.flatMap((entry) => entry.outcomes).filter(({ mark }) => mark !== 'unasked'), of = Map.groupBy(result.cross_item, (claim) => claim.requirement ?? '');
   // A program that worked everything out and found it in order has nothing to add to its own conclusions below.
   if (factOnly({ run }) && of.size === 0 && entries.every(hasResult) && outcomes.every(({ mark }) => mark === 'pass')) return '';
   const rows = run.requirements.map((requirement) => {
     const at = checks.findIndex(({ key }) => key === requirement.key);
-    return at < 0 ? wholeCheck(requirement.name, of.get(requirement.key) ?? [], ruleWithdrawn, requirement) : itemCheck(requirement, entries.map((entry) => entry.outcomes[at]).filter(({ mark }) => mark !== 'none'));
+    return at < 0 ? wholeCheck(requirement.name, of.get(requirement.key) ?? [], ruleWithdrawn, requirement) : itemCheck(requirement, entries.map((entry) => entry.outcomes[at]).filter(({ mark }) => mark !== 'unasked'));
   });
   const known = new Set(run.requirements.map(({ key }) => key)), rest = [...of].filter(([key]) => !known.has(key)).flatMap(([, claims]) => claims);
   if (rest.length > 0) rows.push(wholeCheck('其他', rest, ruleWithdrawn));
@@ -155,7 +155,7 @@ async function checksOf(ctx: PageContext, run: Run, item: ItemResult, ruleWithdr
     const result = item.requirements.find((row) => row.requirement === requirement.key);
     return result === undefined ? [] : [(async (): Promise<RequirementRow> => {
       const open = result.layers.flatMap((layer) => [...(layer.reason === undefined ? [] : [layer.exit]), ...(layer.gaps ?? []).map((gap) => gap.exit)]);
-      const { mark, why } = outcomeOf(result), { text, tone, mark: sign } = MARKS[mark === 'none' ? 'unknown' : mark];
+      const { mark, why } = outcomeOf(result), { text, tone, mark: sign } = MARKS[mark === 'unasked' ? 'unknown' : mark];
       return {
         name: requirement.name, mark: sign, open: facts || mark === 'fail',
         state: asChild(html`${tags(ranksOf(result.claims))}${stateText(why === undefined ? text : `${text}（${why}）`, tone)}`),
