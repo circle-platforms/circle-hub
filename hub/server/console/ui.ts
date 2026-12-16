@@ -179,11 +179,11 @@ export const commandModal=sharedCommandModal;
 /** Milliseconds as the design writes durations: 毫秒 below a second, 秒 below a minute, then 分 and 小时. */
 export function duration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '未知';
-  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分 ${Math.round(seconds % 60)} 秒`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} 毫秒`;
+  // Rounded before it is split, so that no part reaches 60: 59.96 seconds are 1 分 0 秒, not 60.0 秒.
+  if (Math.round(ms / 100) < 600) return `${(ms / 1000).toFixed(1)} 秒`;
+  const seconds = Math.round(ms / 1000), minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours} 小时 ${minutes % 60} 分`;
   return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;

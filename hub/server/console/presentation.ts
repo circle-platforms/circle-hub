@@ -15,6 +15,7 @@ import { field as designField } from 'circle-design/components/text-field';
 import { h, icon as designIcon } from 'circle-design/markup';
 import { ChevronRight } from 'circle-design/icons';
 import { techClass, TECH_PARTS } from 'circle-design/components/tech-details';
+import { secretField, secretOnce } from 'circle-design/components/secret-field';
 import { tip } from 'circle-design/components/tooltip';
 import { versionHistory, versionCompare as designVersionCompare } from 'circle-design/components/version-history';
 import { section as designSection } from 'circle-design/components/section';
@@ -202,6 +203,14 @@ export function confirmation(id:string,title:string,text:Html,actions:Html,optio
 /** small: the 30 px button of a row in a table. */
 export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean;small?:boolean}={}):Html{
  return fromDesign(linkButton({ href: url, variant: kind, size: options.small ? 'sm' : undefined, download: options.download, children: asChild(label) }));
+}
+
+/**
+ * A newly issued access token, on the one page that ever shows it (the library's secret field): what to do with it, then
+ * the value, masked; the console's script shows it for a while and copies it. Without a script it stands as plain text.
+ */
+export function issuedToken(id: string, token: string, once: string): Html {
+  return html`${fromDesign(secretOnce(once))}${fromDesign(secretField({ id, label: '访问令牌', value: token, show: '显示令牌', copy: '复制令牌', unscripted: asChild(commandBlock(token)) }))}`;
 }
 
 /** Text a person copies as it is (a command, a configuration entry), as the design library writes a code block; a long line
