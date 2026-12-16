@@ -14,7 +14,8 @@ import { getInterpreter, type CheckOutcome } from '../../rules/api.ts';
 // submit_result (W07, W08, T03, A04): the arguments are stored exactly as received before anything else; a repeat of the same
 // (run, submission digest) observed at the same session and declared model returns the stored result without re-running
 // anything. A different session or model is a different judge of that body and is validated again, so a drafter cannot
-// receive the verifier's receipt by resubmitting it. A run superseded by a newer revision of
+// receive the verifier's receipt by resubmitting it. A stored result that refused the whole hand-in is that answer only for
+// the release that gave it: after another release is installed the same bytes are validated again (D05 R[5], decision 256). A run superseded by a newer revision of
 // its own runner answers RUN_SUPERSEDED. Arguments the records cannot hold as checked JSON (a lone surrogate, nesting past the
 // bound, a body over the record limit) are kept verbatim as an object and answered not accepted before anything reads them.
 // Otherwise the structure, the item projection and the exact values are checked: any violation keeps the whole submission
@@ -88,6 +89,15 @@ async function resultForObserver(ctx: EngineContext, run: string, submission: st
     if (record === null || record.kind !== 'validation_result') continue;
     // Authorization can change without changing the submission. Re-evaluate a prior audience refusal.
     if(record.body.errors.some(error=>error.code==='RESULT_GROUNDS_UNREADABLE'))return null;
+    // D05 R[5]: a hand-in the Hub refused whole is answered from the stored result only by the release that refused it. Another
+    // release judges the same bytes again: what they were refused for may be what that release changed. On 2026-12-16 the plans
+    // of a batch were refused under a rule the next release replaced, and went on getting the refusal the old one had stored.
+    // A process with no release record (a checkout) answers from the stored result as it always did.
+    const judgedBy=typeof detail.release==='string'?detail.release:null;
+    if(ctx.release!==null&&record.body.acceptance!=='accepted'&&judgedBy!==ctx.release){
+      ctx.log({traceId:null,run,what:'submit_result',detail:`the stored refusal of submission ${submission} was given by release ${judgedBy??'(none recorded)'}; release ${ctx.release} judges it again`});
+      return null;
+    }
     if(transitional(record.body))continue;
     return record.body;
   }
@@ -245,7 +255,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
       acceptance: input.acceptance,
       result: input.actionResult, errorCode: input.errorCode,
       codes: input.codes,
-      detail: { submission: received.digest, session, model, ...(input.extra?.refusal === 'session_missing' ? {} : {repair: input.repair}), result: input.result, ...(late !== null ? { late } : {}), ...(input.extra ?? {}) },
+      detail: { submission: received.digest, session, model, ...(input.extra?.refusal === 'session_missing' ? {} : {repair: input.repair}), result: input.result, ...(late !== null ? { late } : {}), ...(ctx.release !== null ? { release: ctx.release } : {}), ...(input.extra ?? {}) },
       submissionRecord: record.digest,
     });
 
@@ -675,7 +685,8 @@ async function validate(base: Basis, submission: EffectiveSubmission, before: Pr
           model:submission.model,session:sessionOf(call),
           composition:(()=>{const value=run.target_basis.find(c=>c.statement.data?.field==='build'&&c.statement.data?.root===run.root)?.statement.data?.composition;return typeof value==='string'?value:null;})(),
           root:run.root ?? null, product:run.product ?? null, resolve:async reference => {
-            const resolved = await resolver.resolve(reference);
+            // K03 R[5]: this layer takes the originals of the locked roots as they are written; one written as of another root is refused.
+            const resolved = await resolver.resolve(reference, { sameRoot: true });
             if (!resolved.ok) return resolved;
             const ref = parseReference(reference);
             if (ref.scheme !== 'rec') return resolved;

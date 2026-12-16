@@ -771,6 +771,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
       return out;
     }),
     catalog: (root, catalogId, selection): Promise<CatalogView | null> => withReadCache(()=>reading.catalog(root, catalogId, selection)),
+    sameCatalog: (from, to, catalogId): Promise<boolean | null> => withReadCache(() => reading.sameCatalog(from, to, catalogId)),
     reading: <T>(operation: () => Promise<T>): Promise<T> => withReadCache(operation),
     treeReader: (lock?: TreeLock | null): TreeReader => {
       const productTree=reading.treeReader(lock??null), scoped=spaces.treeReader();

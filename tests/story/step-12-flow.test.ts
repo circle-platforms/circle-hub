@@ -81,6 +81,46 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   assert.deepEqual(await bed.held(), [], '测试环境已释放');
 });
 
+// On 2026-12-15 a compile of a mind map of 156 cases was in its fourth batch, six hours in, when two pages of the product's manual got a new
+// revision: the Hub read it at the next start_run, and from then on the version line had another knowledge root. The runs of the first four batches
+// had locked the root before. The plan run a batch is judged in, its merge run and the runs of a rework are opened later, and a run opened then locked
+// the new root: the workflow compares the root of the recomposition with its own (functions/recomposition.ts) and refuses every case whose
+// recomposition was accepted on the other one. A run that takes the accepted results of earlier runs now locks the root they locked (K01 R[6],
+// hub/runs/engine/target.ts): the batches before the revision go on with the knowledge they were recomposed with, the batches after it have the newer one.
+//
+// That left the writers. Every plan of a compile is written in the plan run the compile was opened with, so what a writer cites of the product's
+// knowledge names the root that run locked, whichever batch the case is in. On 2026-12-16 the fifth batch of that compile, opened after the revision,
+// was judged in a run that had locked the new root, and its 24 plans were refused whole: 1,378 references to manual pages and commands whose content
+// was the same in both roots. This story did not see it, because its scripted writer cited the mind map alone. It now cites the entry of the command
+// a case configures as a real writer does (support/flow.ts), and a reference to a root the run did not lock is read at the same path of the root it
+// did lock (B03 R[10], hub/runs/engine/exact.ts): the revision here makes every command entry anew, with another digest and the same words.
+test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，第一批仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2;
+  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], revision: { batch: 2 } });
+  const failedCommands = ran.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
+  assert.deepEqual(ran.result.totals, all(count));
+  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, size, 2], 2], '两轮各分两批发到设备上，第一轮有两条在设备上没有通过');
+  const roots = ran.roots;
+  assert.ok(roots !== undefined && roots.before !== roots.after, '编到第二批时这个构建换了知识根');
+
+  const rootsOf = async (runs: string[]) => [...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))];
+  const opened = json(join(ran.folder, 'open-compile.json')), second = json(join(ran.folder, 'open-compile.batches.json')).batches['2'] as { recompose_run: string; late_run: string };
+  const mergesOf = (dir: string, named: RegExp) => readdirSync(join(ran.folder, dir)).filter((name) => named.test(name) && existsSync(join(ran.folder, dir, name, 'open-merge.json'))).map((name) => json(join(ran.folder, dir, name, 'open-merge.json')) as { batch_plan_run: string; merge_run: string });
+  const first = [...mergesOf('.', /^merge-\d+$/), ...mergesOf('rework-2', /^merge-\d+$/)], later = [...mergesOf('.', /^merge-\d+-b2$/), ...mergesOf('rework-2', /^merge-\d+-b2$/)];
+  assert.deepEqual([first.length, later.length], [2, 2], '每一批在第一轮和返工那一轮各合并一次');
+  // The first batch: the runs the compile was opened with, and every run opened for it after the revision (the plan run it is judged in and its merge run, in both rounds).
+  assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, ...first.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行锁定的都是开编时的知识根');
+  // The second batch was opened after the revision: its runs locked the newer root, in both rounds.
+  assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.after], '第二批的每个运行锁定的都是新修订的知识根');
+  // The writers of both batches work in the plan run the compile was opened with: what they cite of the product's knowledge names the root that run locked.
+  assert.deepEqual(ran.cited, [roots.before], '两批的计划引用的命令条目，都是在开编时的知识根下读到的');
+
+  const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
+  assert.ok(existsSync(join(delivery, 'case.xlsx')) && existsSync(join(delivery, 'delivery_report.md')), '交付目录里有 Excel 和报告：' + readdirSync(delivery).join(', '));
+  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+});
+
 // A launch asks for the cases it names. Two sequences are on record, both in one work folder and both after a delivery. On 2026-12-14 three cases
 // of a mind map were delivered and the whole mind map was asked for next, with the same workflow pack: the launch compared the mind map and the build
 // with the folder's compile, not the cases, and would have handed the delivery of the three back. On 2026-12-10 two cases were delivered and two
@@ -119,6 +159,42 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
   assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
+});
+
+// The owner's rule, said again on 2026-12-16 (decision 254): the manuals and the other reference material of a product inform a compile and are no
+// condition of it; however they change while a compile is under way, nothing of the compile is refused, put away or made again. Until then a launch
+// asked the Hub whether a run opened now would seal the same knowledge root, and the root of a version line moves when a page of its manual gets a
+// new revision: on 2026-12-15 two pages did, six hours into a compile of 156 cases, and every launch after that would have put the compile away and
+// compiled from the start. What a compile depends on of the product's knowledge is what its workflow is bound to, the command catalog: the Hub now
+// answers "changed" for the knowledge when that catalog or the product pack changed, and says of the rest only that it did.
+test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动，接着做完，不收起；命令变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
+  const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
+  bed.gateway.behaviour.loginRefused.add(1);
+  const first = await runCompileFlow(bed, { cases, only: part });
+  assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  bed.gateway.behaviour.loginRefused.clear();
+  const opened = json(join(first.folder, 'open-compile.json')) as { recompose_run: string; plan_run: string };
+
+  // the description of a command gets a newer revision: another knowledge root, the same commands
+  const reference = await bed.newerReference();
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
+  assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
+  assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '参考资料有了新修订，这次编译没有被收起');
+  const told = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([told?.sealed.root, told?.now?.root, told?.changed, told?.reference_changed], [reference.before, reference.after, false, true], 'Hub 说这个运行依赖的资料没有变，变的是参考资料');
+  // every run of the compile, those the second launch opened too, locked the root the compile was opened on (decision 253)
+  const merges = readdirSync(first.folder).filter((name) => /^merge-\d+/.test(name) && existsSync(join(first.folder, name, 'open-merge.json'))).map((name) => json(join(first.folder, name, 'open-merge.json')) as { batch_plan_run?: string; merge_run: string });
+  const runs = [opened.recompose_run, json(join(first.folder, 'open-compile.json')).plan_run as string, ...merges.flatMap((one) => [...(one.batch_plan_run ? [one.batch_plan_run] : []), one.merge_run])];
+  assert.deepEqual([...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))], [reference.before], '这次编译的每个运行锁定的都是开编时的知识根');
+
+  // What the workflow is bound to is the command catalog. A command whose access level is another is another command for a compile (the
+  // level decides whether a step owes its undoing), and so is a tree with one command more: the Hub says the knowledge changed.
+  const access = await bed.newerAccess();
+  const levelled = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([levelled?.now?.root, levelled?.changed, levelled?.reference_changed], [access.after, true, undefined], '一条命令的权限级别变了，Hub 说这个运行依赖的资料变了');
+  const tree = await bed.newerKnowledge();
+  const after = (await bed.inputsNow(opened.recompose_run)).knowledge;
+  assert.deepEqual([after?.now?.root, after?.changed, after?.reference_changed], [tree.after, true, undefined], '命令树多了一条命令，Hub 说这个运行依赖的资料变了');
 });
 
 // On 2026-12-14 a compile of 156 cases wrote every case and then stopped: 28 cases had been declared skipped, each with a reason of several

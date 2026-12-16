@@ -54,13 +54,13 @@ async function ancestors(ctx:EngineContext,start:StoredRecord<RunRecord>):Promis
   return out;
 }
 
-async function acceptedOf(ctx:EngineContext,user:Principal,runId:string,expected:string,path:string):Promise<{run:string;reference:string}>{
+async function acceptedOf(ctx:EngineContext,user:Principal,runId:string,expected:string,path:string):Promise<{run:string;reference:string;record:StoredRecord<RunRecord>}>{
   const record=await runById(ctx.deps.records.store,runId);
   if(record===null||!canSeeRun(user,record.body))throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`运行 ${runId} 不存在或当前用户不可见`,{path,fix:`改为一个可见的 ${expected} 运行编号，或直接给出该运行已受理结果的 rec:`})]);
   if(packIdOf(record.body.pack)!==expected)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`运行 ${runId} 的任务包是 ${record.body.pack}，此槽要求 ${expected}`,{path,fix:`改为 ${expected} 的运行编号，或直接给出已受理结果的 rec:`})]);
   const result=await latestSubmittedResult(ctx,record);
   if(result===null)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`运行 ${runId} 没有已受理提交`,{path,fix:'先让该运行按回执改正并重新提交，被受理后再引用；也可直接给出已受理结果的 rec:'})]);
-  return{run:record.body.run,reference:recReference(result.digest)};
+  return{run:record.body.run,reference:recReference(result.digest),record};
 }
 
 async function lateRunOf(ctx:EngineContext,user:Principal,workflow:LoadedWorkflow,slot:string,runId:string,expected:string,path:string):Promise<StoredRecord<RunRecord>>{
@@ -71,10 +71,16 @@ async function lateRunOf(ctx:EngineContext,user:Principal,workflow:LoadedWorkflo
   return record;
 }
 
-export async function defaultPredecessorInputs(ctx:EngineContext,workflow:LoadedWorkflow,predecessor:StoredRecord<RunRecord>|null,inputs:Record<string,InputBinding|InputBinding[]>,user:Principal):Promise<{inputs:Record<string,InputBinding|InputBinding[]>;defaults:InputDefault[];late:NonNullable<RunRecord['late_inputs']>}>{
+/**
+ * `taken` are the runs whose accepted results this run takes by run number through slots declared from_runs (given, or defaulted from
+ * the lineage): the tree they locked is the one their results were verified on (K01 R[6], resolveTarget). A result given as its own
+ * rec: is frozen as it is and names no run here.
+ */
+export async function defaultPredecessorInputs(ctx:EngineContext,workflow:LoadedWorkflow,predecessor:StoredRecord<RunRecord>|null,inputs:Record<string,InputBinding|InputBinding[]>,user:Principal):Promise<{inputs:Record<string,InputBinding|InputBinding[]>;defaults:InputDefault[];late:NonNullable<RunRecord['late_inputs']>;taken:RunRecord[]}>{
   let current={...inputs};
   const defaults:InputDefault[]=[];
   const late:NonNullable<RunRecord['late_inputs']>=[];
+  const taken:RunRecord[]=[];
   const without=(slot:string)=>{const {[slot]:_dropped,...rest}=current;current=rest;};
   const resultSlots=workflow.workflow.inputs.filter(slot=>slot.default_from_predecessor?.slot===undefined&&slot.role==='artifact_under_verification'&&slot.default_from_predecessor!==undefined&&!Object.hasOwn(current,slot.slot));
   if(predecessor!==null&&resultSlots.length>0){
@@ -123,6 +129,7 @@ export async function defaultPredecessorInputs(ctx:EngineContext,workflow:Loaded
       if(slot.from_runs.after_start===true){
         const record=await lateRunOf(ctx,user,workflow,slot.slot,matches[0].body.run,expected,'/inputs/'+slot.slot);
         late.push({slot:slot.slot,run:record.body.run,defaulted:true});
+        taken.push(record.body);
         without(slot.slot);
         continue;
       }
@@ -133,6 +140,7 @@ export async function defaultPredecessorInputs(ctx:EngineContext,workflow:Loaded
         const reference=recReference(result.digest);
         resolved.push({reference});
         defaults.push({slot:slot.slot,predecessor:record.body.run,reference});
+        taken.push(record.body);
       }
       current={...current,[slot.slot]:slot.many?resolved:resolved[0]};
       continue;
@@ -144,6 +152,7 @@ export async function defaultPredecessorInputs(ctx:EngineContext,workflow:Loaded
       const binding=list[0] as {run:string};
       const record=await lateRunOf(ctx,user,workflow,slot.slot,binding.run,expected,path);
       late.push({slot:slot.slot,run:record.body.run});
+      taken.push(record.body);
       without(slot.slot);
       continue;
     }
@@ -154,10 +163,11 @@ export async function defaultPredecessorInputs(ctx:EngineContext,workflow:Loaded
       const accepted=await acceptedOf(ctx,user,binding.run,expected,path);
       resolved.push({reference:accepted.reference});
       defaults.push({slot:slot.slot,predecessor:accepted.run,reference:accepted.reference});
+      taken.push(accepted.record.body);
     }
     current={...current,[slot.slot]:Array.isArray(given)||slot.many?resolved:resolved[0]};
   }
-  return{inputs:current,defaults,late};
+  return{inputs:current,defaults,late,taken};
 }
 
 export function predecessorInputRefusal(error:unknown,predecessor:RunRecord|null,workflow:LoadedWorkflow):never{

@@ -519,6 +519,20 @@ export interface CompileBed {
   openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string; /** Names no build, as a member who says only "compile this" does: the tool finds it out. */ noBuild?: boolean }): Promise<OpenedByTool>;
   /** The specification as the manual store serves it from now on (the original text when none is given). */
   rewriteSpec(body?: string): void;
+  /**
+   * The command tree of the product's build gets a newer revision on the build site (one more command, nothing a case uses) and the
+   * administrator's sync reads it: the build has another knowledge root from now on. Gives the root before and the root after.
+   */
+  newerKnowledge(): Promise<{ before: string; after: string }>;
+  /**
+   * The description of one command gets a newer revision on the build site (its help text; no syntax changes) and the administrator's sync
+   * reads it: the build has another knowledge root from now on, and its command catalog has the members it had. Gives the root before and after.
+   */
+  newerReference(): Promise<{ before: string; after: string }>;
+  /** The access level of one command gets another name in the command tree and the sync reads it: another root, and a command that is not the one it was. */
+  newerAccess(): Promise<{ before: string; after: string }>;
+  /** What the Hub answers of a run when a client asks whether a run opened now would seal the same inputs (/run-export/<run>/inputs). */
+  inputsNow(run: string, as?: TestUser): Promise<{ knowledge: { sealed: { root: string }; now: { root: string } | null; changed: boolean | null; reference_changed?: true } | null }>;
   /** One local tool of the compile pack run in a work folder, as the compile workflow runs it there (paths relative to the folder; the member's token on standard input when the tool reads one). */
   inFolder(folder: string, tool: string, argv: string[], as?: TestUser): Promise<ToolRun>;
   /** Puts the bed back as a test found it: the gateway is normal and nobody holds the bed. */
@@ -624,6 +638,8 @@ async function buildBed(): Promise<CompileBed> {
   let specStore: StubServer | undefined;
   /** What the manual store serves now: a test that rewrites the specification changes this, and the stub answers from it. */
   const specFiles: Record<string, string> = { [SPEC_PAGE.path]: SPEC_PAGE.body };
+  /** How many newer revisions of the command tree the build site has served (newerKnowledge). */
+  let revisions = 0;
   try {
     const hub = world.hub;
     const admin = hub.admin;
@@ -750,6 +766,14 @@ async function buildBed(): Promise<CompileBed> {
       }),
     });
     const stagedTool = (name: string): string => join(compilePack, 'tools', name);
+    // The administrator's sync with --recheck: the sources of a build that has a root are read again, and it is produced again when one changed.
+    const rootNow = async (): Promise<string> => {
+      const again = await hub.knowledgeSync(product.line, { options: { case_index: false }, recheck: true, maxAgeSeconds: 0 });
+      assert.equal(again.error, null, JSON.stringify(again));
+      const found = again.builds.find((build) => build.name === site.RELEASED)?.root;
+      assert.ok(found, 'the synthetic build is in the knowledge');
+      return found;
+    };
     const verified: Array<{ run: string; as: TestUser }> = [];
 
     const open: CompileBed = {
@@ -940,6 +964,43 @@ async function buildBed(): Promise<CompileBed> {
         return { ...ran, folder, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },
       rewriteSpec(body) { specFiles[SPEC_PAGE.path] = body ?? SPEC_PAGE.body; },
+      async newerReference() {
+        const before = await rootNow();
+        revisions += 1;
+        // the description of one command, none of its syntax: the help text the command tree gives beside the command
+        const tree = Buffer.from(files[treeKey].body).toString('latin1');
+        const described = tree.replace(/help_string="retries \(synthetic[^"]*\)"/, () => 'help_string="retries (synthetic, revision ' + String(revisions) + ')"');
+        assert.notEqual(described, tree, 'the synthetic command tree describes the command retries');
+        files[treeKey] = { ...files[treeKey], body: Buffer.from(described, 'latin1') };
+        const after = await rootNow();
+        assert.notEqual(after, before, 'the newer description gave the build another knowledge root');
+        return { before, after };
+      },
+      async newerAccess() {
+        const before = await rootNow();
+        const tree = Buffer.from(files[treeKey].body).toString('latin1');
+        // the item retries alone: its level, as the command tree declares it for the command
+        const levelled = tree.replace(/(<item name="retries"[^>]*user_level=")DEMO_LEVEL_CONFIG(")/, (_all, head: string, tail: string) => head + 'DEMO_LEVEL_ENABLE' + tail);
+        assert.notEqual(levelled, tree, 'the synthetic command tree gives the command retries the level DEMO_LEVEL_CONFIG');
+        files[treeKey] = { ...files[treeKey], body: Buffer.from(levelled, 'latin1') };
+        const after = await rootNow();
+        assert.notEqual(after, before, 'the other access level gave the build another knowledge root');
+        return { before, after };
+      },
+      async inputsNow(run, as = member) {
+        const reply = await requestHttp(hub.port, '/run-export/' + run + '/inputs', { headers: { authorization: 'Bearer ' + as.token } });
+        assert.equal(reply.status, 200, 'the inputs of ' + run + ': ' + reply.body.slice(0, 300));
+        return JSON.parse(reply.body) as Awaited<ReturnType<CompileBed['inputsNow']>>;
+      },
+      async newerKnowledge() {
+        const before = await rootNow();
+        revisions += 1;
+        const tree = Buffer.from(files[treeKey].body).toString('latin1');
+        files[treeKey] = { ...files[treeKey], body: Buffer.from(tree.replace('</scope>', () => '<menu name="revision"><item name="mark' + String(revisions) + '"><arguments><arg name="note" type="STRING"/></arguments></item></menu></scope>'), 'latin1') };
+        const after = await rootNow();
+        assert.notEqual(after, before, 'the newer command tree gave the build another knowledge root');
+        return { before, after };
+      },
       inFolder(folder, tool, argv, as) {
         return runTool([stagedTool(tool), ...argv.map((word) => (word === '%HUB_URL%' ? hub.mcpUrl : word))], as === undefined ? '' : as.token + '\n', folder);
       },
