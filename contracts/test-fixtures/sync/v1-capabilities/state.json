@@ -1,0 +1,49 @@
+{
+  "schema": "personal-sync-state-vectors@1",
+  "note": "Capability first-sync-notice. never-synced is the state of an account no client has uploaded, committed, aborted a session or changed the mode for on this server. without-capability is the same state from a server that does not advertise the capability: the member is absent and the client decides from its own records. Values are synthetic.",
+  "states": [
+    {
+      "name": "never-synced",
+      "capability": "first-sync-notice",
+      "body": {
+        "epoch": "66666666-6666-4666-8666-666666666666",
+        "mode": "hub",
+        "status": "idle",
+        "state_version": "4b90215efb42bf4cc9178736ab92af723742870826fb049eec8222f338deff01",
+        "snapshot": null,
+        "last_synced_at": null,
+        "used_bytes": 0,
+        "capacity_bytes": 1073741824,
+        "limits": {
+          "object_bytes": 8388608,
+          "batch_bytes": 8388608,
+          "batch_objects": 64,
+          "page_items": 500,
+          "session_seconds": 86400
+        },
+        "never_synced": true
+      }
+    },
+    {
+      "name": "without-capability",
+      "capability": null,
+      "body": {
+        "epoch": "66666666-6666-4666-8666-666666666666",
+        "mode": "hub",
+        "status": "idle",
+        "state_version": "4b90215efb42bf4cc9178736ab92af723742870826fb049eec8222f338deff01",
+        "snapshot": null,
+        "last_synced_at": null,
+        "used_bytes": 0,
+        "capacity_bytes": 1073741824,
+        "limits": {
+          "object_bytes": 8388608,
+          "batch_bytes": 8388608,
+          "batch_objects": 64,
+          "page_items": 500,
+          "session_seconds": 86400
+        }
+      }
+    }
+  ]
+}
