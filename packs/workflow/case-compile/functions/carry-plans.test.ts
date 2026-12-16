@@ -183,10 +183,13 @@ test('carry-plans fails closed on mismatched build or sources, changed item spec
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
     assert.ok((await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_other_root' })).carried.length > 0);
 
+    // Decision 260: plans are carried between runs of one product and build even when bed document revisions change; Hub re-checks every carried plan against target's bound documents at merge.
     run2BadBuild.root = 'e'.repeat(64);
     run2BadBuild.sources[1].reference = 'src:' + '0'.repeat(64);
+    run2BadBuild.sources[2].reference = 'src:' + '1'.repeat(64);
+    run2BadBuild.sources[3].reference = 'src:' + '2'.repeat(64);
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_src' }), CallFailure);
+    assert.ok((await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_other_docs' })).carried.length > 0);
 
     run2BadBuild.sources = makeSources();
     run2BadBuild.parameters = { scope: { words: '只要 1 号', cases: ['100000000000000001', '100000000000000004'] } };

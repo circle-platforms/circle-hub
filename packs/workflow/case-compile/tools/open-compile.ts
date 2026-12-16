@@ -411,6 +411,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     return [...active.keys()][0]!;
   };
   let booking = options.booking;
+  let fellBack = false;
   if (booking === undefined) booking = await pickActiveBooking();
   let listedAnswer = await call('list_task_packs', { booking: { run: booking, workflow: 'case-compile' } });
   if (
@@ -419,14 +420,16 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     listedAnswer.envelope.errors.some((error) => isRecord(error) && error.code === 'SOURCE_ABSENT' && error.path === '/booking/run')
   ) {
     booking = await pickActiveBooking();
+    fellBack = booking !== options.booking;
     listedAnswer = await call('list_task_packs', { booking: { run: booking, workflow: 'case-compile' } });
   }
   if (listedAnswer.failed) throw listFailure(listedAnswer);
   const packs = Array.isArray(listedAnswer.envelope?.packs) ? listedAnswer.envelope.packs.filter(isRecord) : [];
   await checkReadiness(packs, skillsRoot, plumb, jev);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
-  const needsRun = options.build === undefined || (options.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
-  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]), build = options.build ?? buildReadNow(await options.inputsNow?.(booking) ?? null) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  const docOptions = fellBack ? { ...options, contract: undefined, inventory: undefined, profile: undefined } : options;
+  const needsRun = docOptions.build === undefined || (docOptions.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
+  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, docOptions, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]), build = options.build ?? buildReadNow(await options.inputsNow?.(booking) ?? null) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }

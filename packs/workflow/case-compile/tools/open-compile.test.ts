@@ -706,10 +706,11 @@ test('open-compile --booking-fallback yes falls back to the active booking when 
     }
     return inner(name, args);
   };
-  const result = await run(argv(at('fallback.json'), ['--booking-acquired', 'yes', '--booking-fallback', 'yes', '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), connect, root);
+  const result = await run(argv(at('fallback.json'), ['--booking-acquired', 'yes', '--booking-fallback', 'yes', '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64), '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile]), connect, root);
   assert.equal(result.code, 0, result.out);
   const written = await read('fallback.json');
   assert.equal(written.booking, BOOKING_B);
+  assert.deepEqual([written.contract, written.inventory, written.profile], [BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile], 'fallback onto another booking resolves that booking\'s bed documents instead of pinning the released booking\'s revisions');
   assert.equal(Object.hasOwn(written, 'booking_acquired'), false, 'booking_acquired of the released booking is not copied onto the fallback booking');
   assert.deepEqual(calls.filter((c) => c.name === 'list_task_packs').map((c) => c.args), [{ booking: { run: BOOKING, workflow: 'case-compile' } }, {}, { booking: { run: BOOKING_B, workflow: 'case-compile' } }]);
   const badFlag = await run(argv(at('bad-fallback.json'), ['--booking-fallback', 'no']), connect, root);
