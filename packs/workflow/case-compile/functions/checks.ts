@@ -1,6 +1,7 @@
 import {recompositionGaps} from './recomposition.ts';
 import {refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
+import {commandEchoIsolated} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
@@ -228,6 +229,7 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
     const step = slots.steps[expect.after - 1]; if (!step) continue;
     const allowed = allowedCall(s.profile!, step.object, step.method);
     if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell')) continue;
+    if (commandEchoIsolated(s.contract!, step.object, step.method)) continue;
     const command = [...step.args.map(String), ...Object.values(step.keywords ?? {}).map(String)];
     if (!command.some((text) => text.includes(expect.text))) continue;
     const pointer = blockMeta(slots) && expect.origin ? '/data' + expect.origin : `/data/expects/${i}`;

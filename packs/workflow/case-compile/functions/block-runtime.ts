@@ -11,6 +11,10 @@ export function runtimeBlocks(contract:RuntimeContract):Record<string,any>|null{
  const document=sourceDocument(contract),runtime=isRecord(document?.runtime)?document.runtime:{};
  return isRecord(runtime.block_model)&&runtime.block_model.schema===TABLE.runtime_schema?runtime.block_model:null;
 }
+export function commandEchoIsolated(contract:RuntimeContract,object:string,method:string):boolean{
+ const cap=runtimeBlocks(contract),outputs=Array.isArray(cap?.output_methods)?cap.output_methods:[];
+ return outputs.some((row:unknown)=>isRecord(row)&&row.object===object&&row.method===method&&row.command_echo===false);
+}
 export interface AssertionTarget {call:AllowedCall;entry:RuntimeEntry;matching:string}
 export function declaredLiteralMatching(contract:RuntimeContract,call:Pick<AllowedCall,'object'|'method'>):string{
  const block=runtimeBlocks(contract),rows=isRecord(block)&&Array.isArray(block.operators)?block.operators:[];
@@ -25,7 +29,7 @@ export function assertionTarget(contract:RuntimeContract,profile:RuntimeProfile,
  const source=expect.register?'register':'literal';
  const choices=expect.comparison==='differs'?(isRecord(block.differs)?[block.differs]:[]):Array.isArray(block.operators)?block.operators.filter((row:any)=>isRecord(row)&&row.op===operator&&row.expected===source):[];
  if(choices.length!==1)return null;const row=choices[0];
- if(!TABLE.matching_modes.includes(row.matching)||expect.register&&row.matching==='escaped_literal'||expect.comparison==='differs'&&row.matching!=='exact_text'||expect.comparison!=='differs'&&row.matching==='exact_text')return null;
+ if(!TABLE.matching_modes.includes(row.matching)||expect.register&&row.matching==='escaped_literal'||expect.comparison==='differs'&&row.matching!=='exact_text'||operator==='equals'&&row.matching!=='exact_text'||expect.comparison!=='differs'&&operator!=='equals'&&row.matching==='exact_text')return null;
  const call=calls.find(call=>call.object===row.object&&call.method===row.method),entry=call?runtimeMethod(contract,call.object,call.method):null;
  return call&&entry?{call,entry,matching:row.matching}:null;
 }

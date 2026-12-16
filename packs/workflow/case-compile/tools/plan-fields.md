@@ -147,7 +147,7 @@ expects*: 列表，每项：
     reference*: string（非空）
     text*: string（非空）
   after*: integer（1..）
-  op: "not_found" — Use not_found to check absence; omit it to retain the existing found check
+  op: "not_found" | "equals" — Use not_found to check absence, or equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator; omit it for the default substring check
   basis: "model_judgment" — 显式声明 model_judgment 时 text 是模型选择的设备可观察检查文字；不写时维持引文片段规则
   rationale: string（非空） — model_judgment 的非空理由；声明是模型判断，Hub 不断言其语义正确
 replacements*: 列表，每项：
@@ -182,7 +182,7 @@ criteria: 列表（至多 128 项） — Checkpoints you chose yourself for auth
   expectation*: string（非空）
   quote*: 同 plan.data.blocks[]（kind="OBSERVE_ASSERT"）.assertions[].quote
   kind*: "literal" | "count" | "capture_relation"
-  operator*: "found" | "not_found" | "abs_found" | "found_times"
+  operator*: "found" | "not_found" | "abs_found" | "found_times" | "equals"
   literal: string（非空）
   count: integer（1..）
   relation: string（非空）
