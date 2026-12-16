@@ -3,14 +3,15 @@
 // attributes, because the Content-Security-Policy refuses style attributes; every value is escaped by `html`.
 import {banner as designBanner} from 'circle-design/components/banner';
 import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
-import { html, href, icon, asChild, fromDesign, Html, type ICONS } from './html.ts';
+import { html, href, icon, asChild, fromDesign, table, Html, type EmptyState, type ICONS, type TableColumn } from './html.ts';
 import { linkButton } from 'circle-design/components/button';
 import { chipLinks } from 'circle-design/components/filter-chip';
 import { sectionHead as designSectionHead } from 'circle-design/components/section';
 import { foldRow as designFoldRow, list as designList, listRow as designListRow, rowChev as designRowChev, type ListRowItem } from 'circle-design/components/list-row';
 import { stepper as designStepper } from 'circle-design/components/stepper';
-import { dot as designDot } from 'circle-design/components/badge';
-import { card as designCard, tile as designTile } from 'circle-design/components/card';
+import { dot as designDot, statusClass } from 'circle-design/components/badge';
+import { h } from 'circle-design/markup';
+import { boardClass, card as designCard, tile as designTile } from 'circle-design/components/card';
 import { tagClass } from 'circle-design/components/tag';
 
 import {time,fullTime,localMinute} from './format.ts';
@@ -29,6 +30,11 @@ export function dot(state: DotState): Html {
  const kind=state==='ok'?'pass':state==='down'?'fail':state==='warn'?'warn':state==='info'?'info':'pending';
  return fromDesign(designDot({ tone: kind }));
 }
+
+/** How something came out, in a line of facts or at the end of a row (the library's compact state): its dot and the words. */
+export const stateText = (text: unknown, tone: Tone): Html =>
+  fromDesign(h('span', { class: statusClass({ tone: STATE_TONE[tone] }) }, designDot({ tone: STATE_TONE[tone] }), asChild(text)));
+const STATE_TONE = { pass: 'pass', fail: 'fail', judgment: 'info', incomplete: 'warn', unchecked: 'pending', unknown: 'pending' } as const;
 
 /** A row of a list (the library's list row): what it is about and where it leads, its facts, its state and its time. */
 export interface Row { title: unknown; href?: string; lead?: unknown; facts?: readonly unknown[]; state?: unknown; owed?: unknown; time?: unknown; selected?: boolean; id?: string; attrs?: Readonly<Record<string, string>> }
@@ -91,6 +97,24 @@ export function callout(tone:'info'|'warn'|'unknown',body:unknown):Html{
 }
 export function sectionHead(title:unknown,sub?:unknown,extra?:unknown,id?:string,hint?:string):Html{
  return fromDesign(designSectionHead({ title: asChild(hint?tooltip(title,hint):title), count: sub ? asChild(sub) : undefined, actions: extra === undefined || extra === null ? undefined : asChild(extra), ...(id ? { id } : {}) }));
+}
+
+const empty = (part: unknown): boolean => part === undefined || part === null || part === '' || (part instanceof Html && part.text.trim() === '');
+/** A page's cards in two columns (the library's board): the main ones, and beside them what a reader needs less often. Nothing beside: one column. */
+export function board(main: unknown, side: readonly unknown[]): Html {
+  const beside = side.filter((part) => !empty(part));
+  return beside.length === 0 ? html`<div class="hub-column">${main}</div>` : html`<div class="${boardClass()}"><div class="hub-column">${main}</div><div class="hub-column">${beside}</div></div>`;
+}
+/** Whether the rows differ in a value: a column that says the same in every row says nothing and is left out. */
+export const differ = <T>(rows: readonly T[], of: (row: T) => unknown): boolean => new Set(rows.map(of)).size > 1;
+
+/** A column of a list: what it says of a row. skip: no row has anything of its own to say in it, so it is left out. */
+export interface ListColumn<T> extends TableColumn { head: string | Html; cell: (row: T) => unknown; skip?: boolean }
+/** Things as a table that fills its card, a row each; the whole row leads where `to` says. */
+export function listTable<T>(rows: readonly T[], columns: readonly ListColumn<T>[], { to, selected, empty = '没有记录', name }: { to?: (row: T) => string; selected?: number; empty?: string | EmptyState; name?: string } = {}): Html {
+  const own = columns.filter((column) => column.skip !== true);
+  return table(own.map(({ head }) => head), rows.map((row) => own.map(({ cell }) => cell(row))), empty, name, to === undefined ? undefined : { selected, hrefs: rows.map(to) },
+    { fill: true, flush: true, fold: true, columns: own.map(({ head: _head, cell: _cell, skip: _skip, ...column }, index) => ({ ...(index === 0 ? { primary: true } : {}), ...column })) });
 }
 
 /** A link styled as a button. */
@@ -177,4 +201,4 @@ export function clock(iso: string | number): string {
   return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
-export { count };
+export { count, icon };

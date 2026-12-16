@@ -1,7 +1,7 @@
 import {codeBlock as designCodeBlock} from 'circle-design/components/code-block';
 import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts';
 // Shared component compositions for knowledge and workflow pages. No business decisions or writes.
-import { html, href, link, code, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
+import { html, href, page, pageLayout, nameTables, section as titledSection, Html, asChild, fromDesign, tipId, type PageChrome } from './html.ts';
 import { badge as designBadge } from 'circle-design/components/badge';
 import { accordion } from 'circle-design/components/accordion';
 import { linkButton, btnClass } from 'circle-design/components/button';
@@ -22,7 +22,7 @@ import type { CardHead, CommandDialog, Tone } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { parseReference } from '../../refs/api.ts';
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
-import { figure, radio, SelectBox } from './components.ts';
+import { csrfField, fieldGrid, figure, radio, SelectBox, stayField, submitButton } from './components.ts';
 import { knowledgeSourcePath, knowledgeSpacePath } from './routes.ts';
 
 /** Original names, quotations and returned diagnostics are data, not editable interface copy. */
@@ -60,8 +60,8 @@ export function badge(text: unknown, tone: Tone | 'plain' | null = null): Html {
  * What only troubleshooting needs, folded away (the library's technical details): the summary says what it opens after
  * its chevron, the content is the body. data-technical marks it for the wording checks, which leave such content alone.
  */
-export function technical(body: unknown, label = '查看技术信息'): Html {
-  return fromDesign(h('details', { class: techClass(), 'data-technical': true },
+export function technical(body: unknown, label = '查看技术信息', open = false): Html {
+  return fromDesign(h('details', { class: techClass(), 'data-technical': true, open: open || undefined },
     h('summary', null, designIcon(ChevronRight.inner, { size: 12, className: TECH_PARTS.chev }), asChild(label)),
     h('div', { class: TECH_PARTS.body }, asChild(body))));
 }
@@ -71,6 +71,9 @@ export const techText = (value: unknown): Html => fromDesign(h('pre', { class: T
 
 /** A technical value behind a disclosure that says what it opens (wording table, W25): never the bare word 查看. */
 export const technicalCode=(value:unknown)=>technical(techText(value),'查看编号');
+
+/** The numbers of a row, behind one disclosure: nobody reads them, whoever traces something copies them. */
+export const numbers = (rows: readonly (readonly [string, string | null | undefined])[]): Html => technical(techText(rows.filter(([, value]) => value).map(([label, value]) => `${label} ${value}`).join('\n')), '查看编号');
 
 /**
  * Versions from the newest down (the library's version history, without pick boxes): each a dot on the rail, what the
@@ -158,6 +161,15 @@ export async function sourceBlock(ctx: PageContext, reference: string, quotation
   return fromDesign(designSource({ wrap: true, file: asChild(evidence(name)), at, state: state === undefined ? undefined : asChild(state), open: open && { ...open, name: at === undefined ? name : `${name} · ${at}` }, unavailable: open ? undefined : '无法打开', quote, more: asChild(technical(techText(reference), '查看引用')) }));
 }
 
+/** Where the reader may open a bound original; null where he may not, or where there is none to open. */
+export async function originalHref(ctx: PageContext, reference: string, capture?: string): Promise<string | null> {
+  try {
+    const ref = parseReference(reference);
+    const source = ref.scheme === 'src' ? await ctx.deps.knowledge.spaces?.source(ctx.principal, ref.sha256, undefined, 'model', capture) : null;
+    return source && ref.scheme === 'src' ? `${knowledgeSourcePath()}?${new URLSearchParams({ sha256: ref.sha256, artifact: source.artifact.digest })}` : null;
+  } catch { return null; }
+}
+
 /** The sources of one thing (the library's source list), one column. */
 export const sourceList = (items: readonly Html[]): Html => fromDesign(designSources({ items: items.map(asChild) }));
 
@@ -171,6 +183,12 @@ export function dialog(id:string,title:string,body:Html,actions:Html=html``,form
  return fromDesign(fragmentDialog({ id, title, body: asChild(body), actions: asChild(actions), close: '关闭', form }));
 }
 
+/** A form in a dialog that a button opens (actionLink('#id')), so that no page carries a form nobody asked for. text: what it does, where the title does not say it. */
+export function formDialog(id: string, title: string, form: { action: string; csrf: string; fields: unknown; submit: string; text?: unknown; danger?: boolean; multipart?: boolean; personalEpoch?: string; disabled?: boolean; stay?: string }): Html {
+  return dialog(id, title, html`${form.text === undefined ? '' : html`<p>${form.text}</p>`}${csrfField(form.csrf)}${form.personalEpoch === undefined ? '' : html`<input type="hidden" name="personal_epoch" value="${form.personalEpoch}">`}${stayField(form.stay)}${fieldGrid(form.fields, { single: true })}`,
+    submitButton(form.submit, { danger: form.danger, disabled: form.disabled }), { action: form.action, multipart: form.multipart });
+}
+
 /**
  * A confirmation before an action that affects others or cannot be undone, opened by its fragment without script (the
  * library's confirmation): the tone's icon beside the title, then what will happen (it describes the card), the rest of
@@ -181,8 +199,9 @@ export function dialog(id:string,title:string,body:Html,actions:Html=html``,form
 export function confirmation(id:string,title:string,text:Html,actions:Html,options:{body?:Html;tone?:'danger'|'share';size?:'sm'|'md'}={}):Html{
  return fromDesign(confirmDialog({ id, title, text: asChild(text), body: options.body === undefined ? undefined : asChild(options.body), actions: asChild(actions), close: '关闭', tone: options.tone, size: options.size }));
 }
-export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean}={}):Html{
- return fromDesign(linkButton({ href: url, variant: kind, download: options.download, children: asChild(label) }));
+/** small: the 30 px button of a row in a table. */
+export function actionLink(url:string,label:unknown,kind:'ghost'|'danger'|'secondary'|'primary'='secondary',options:{download?:boolean;small?:boolean}={}):Html{
+ return fromDesign(linkButton({ href: url, variant: kind, size: options.small ? 'sm' : undefined, download: options.download, children: asChild(label) }));
 }
 
 /** Text a person copies as it is (a command, a configuration entry), as the design library writes a code block; a long line

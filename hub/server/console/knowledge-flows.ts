@@ -5,19 +5,20 @@
 import { flowKindLabel, type FlowSummary } from '../../knowledge/api.ts';
 import { UsageError } from '../errors.ts';
 import { buildRegisteredAction } from './command-form.ts';
-import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { code, html, page, pageLayout, table, type Html } from './html.ts';
+import { hereOf, neutralPage, type PageContext, type PageResult } from './context.ts';
+import { emptyBlock, html, page, pageLayout, type Html } from './html.ts';
 import { FormError, actionForm, registerActions, type Action } from './manage.ts';
-import { panel as knowledgePanel } from './presentation.ts';
-import { FLOWS_PATH, knowledgeTabs, spaceLayout } from './space-layout.ts';
-import { chip, when } from './ui.ts';
+import { evidence } from './presentation.ts';
+import { FLOWS_PATH } from './space-layout.ts';
+import { teamTabs } from './team-tabs.ts';
+import { box, count, listTable } from './ui.ts';
 import { BASE } from 'circle-design/base';
 
 export const KNOWLEDGE_FLOW_ACTIONS: Readonly<Record<string, Action>> = {
   'knowledge-flow-set': {
     title: '决定知识库谁能用',
     back: FLOWS_PATH,
-    active: 'knowledge',
+    active: 'team',
     build: (form) => {
       try {
         return buildRegisteredAction('knowledge-flow-set', form);
@@ -31,30 +32,20 @@ export const KNOWLEDGE_FLOW_ACTIONS: Readonly<Record<string, Action>> = {
 
 registerActions(KNOWLEDGE_FLOW_ACTIONS);
 
-const wording = (visibility: FlowSummary['visibility']): string => (visibility === 'public' ? '通用：大家按各自读产品的权限用' : '只给维护人自己用');
-
 export async function flowsPage(ctx: PageContext): Promise<PageResult> {
   if (!ctx.admin) return neutralPage(ctx);
-  const flows = ctx.deps.knowledge.flows;
-  const rows = flows === undefined ? [] : await flows.listAll(ctx.principal);
-  const csrf = ctx.csrf ?? '';
-  const names = new Map<string, string>();
-  for (const row of rows) for (const id of [row.maintainer, row.decided_by]) if (id !== null && !names.has(id)) names.set(id, await ctx.userName(id));
-  const decide = (row: FlowSummary): Html => {
-    const to = row.visibility === 'public' ? 'personal' : 'public';
-    return actionForm('knowledge-flow-set', csrf, html`<input type="hidden" name="flow" value="${row.id}"><input type="hidden" name="visibility" value="${to}">`, to === 'public' ? '设成通用' : '改回只给维护人自己用', { inline: true, primary: to === 'public' });
+  const flows = ctx.deps.knowledge.flows === undefined ? [] : await ctx.deps.knowledge.flows.listAll(ctx.principal), names = new Map<string, string>();
+  for (const id of new Set(flows.map(({ maintainer }) => maintainer))) names.set(id, await ctx.userName(id));
+  const decide = ({ id, visibility }: FlowSummary): Html => {
+    const to = visibility === 'public' ? 'personal' : 'public';
+    return actionForm('knowledge-flow-set', ctx.csrf ?? '', html`<input type="hidden" name="flow" value="${id}"><input type="hidden" name="visibility" value="${to}">`, to === 'public' ? '让大家都能用' : '改回只有维护人能用', { inline: true, stay: hereOf(ctx) });
   };
-  const body = table(
-    ['知识库', '维护人', '来源', '谁能用', '操作'],
-    rows.map((row) => [
-      html`${row.title}<br>${code(row.id)}`,
-      names.get(row.maintainer) ?? '账户已不存在',
-      flowKindLabel(row.kind),
-      html`${chip(wording(row.visibility), row.visibility === 'public' ? 'pass' : 'plain')}${row.asked_visibility === 'public' && row.visibility !== 'public' ? html`<br><span class="${BASE.meta}">维护人申请设成通用，等你决定</span>` : ''}${row.decided_at === null ? '' : html`<br><span class="${BASE.meta}">${names.get(row.decided_by ?? '') ?? '管理员'} 于 ${when(row.decided_at)} 决定</span>`}`,
-      decide(row),
-    ]),
-    '还没有成员建过知识库',
-  );
-  const content = html`${knowledgeTabs(ctx)}${knowledgePanel({ title: '成员建的知识库', meta: '这里只看得到有哪些、谁维护、谁能用；知识库里的内容管理员读不到。成员建好的知识库只有他自己用，设成通用后，大家按各自读产品的权限读得到、问得到。' }, body)}`;
-  return { status: 200, body: page(ctx.chrome('知识库', { active: 'knowledge', hint: '成员用知识库工作流建自己的知识库，谁建谁维护；是否通用由管理员决定' }), await spaceLayout(ctx, pageLayout(content, { inspector: null }))) };
+  const list = flows.length === 0 ? box(null, emptyBlock({ title: '还没有成员建过知识库', text: '成员在客户端里用工作流建好自己的知识库后列在这里；在这里决定谁能用。' }, { card: true })) : box({ title: '成员建的知识库', meta: `${count(flows.length)} 个`, hint: '建好后只有维护人自己能用；设成大家都能用以后，其他人按各自读产品的权限搜得到里面的内容。管理员在这里看不到内容。' }, listTable(flows, [
+    { head: '知识库', min: 'sm', cell: ({ title }) => evidence(title) },
+    { head: '维护人', nowrap: true, cell: ({ maintainer }) => names.get(maintainer) ?? '账户已不存在' },
+    { head: '内容来自', cell: ({ kind }) => flowKindLabel(kind) },
+    { head: '谁能用', cell: ({ visibility, asked_visibility: asked }) => html`${visibility === 'public' ? '大家都能用' : '只有维护人能用'}${asked === 'public' && visibility !== 'public' ? html`<p class="${BASE.meta}">维护人希望大家都能用</p>` : ''}` },
+    { head: '操作', nowrap: true, cell: decide },
+  ]), { flush: true });
+  return { status: 200, body: page(ctx.chrome('团队', { active: 'team' }), pageLayout(html`<div class="hub-column">${await teamTabs(ctx, 'flows')}${list}</div>`, { inspector: null })) };
 }

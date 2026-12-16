@@ -95,7 +95,7 @@ describe('a run that reads a business system while a masking rule is in force', 
     const admin = await openConsole(bed.hub, bed.hub.admin.token);
     const settings = await admin.get('/console/settings?tab=secrets');
     assert.equal(settings.status, 200);
-    assert.match(settings.body, /<td class="is-primary">device-password<\/td><td>\[密码已遮盖 \*\*\*\*\*\]<\/td>/);
+    assert.match(settings.body, /<td class="is-primary">device-password<\/td><td class="is-nowrap"[^>]*>\[密码已遮盖 \*\*\*\*\*\]<\/td>/);
     assert.ok(!settings.body.includes(VALUE));
     assert.ok(original.body.sha256.length === 64);
   });

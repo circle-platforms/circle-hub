@@ -156,5 +156,9 @@ export async function handleAuthenticatedConsole(
       result = { status: 500, body: page(ctx.chrome('Hub 内部错误'), html`${errorLine('Hub 内部错误，原因已记入服务日志')}`) };
     }
   }
+  if (result.location !== undefined) {
+    if (result.notice !== undefined) session.notice = result.notice;
+    return redirect(response, result.location);
+  }
   sendHtml(response, result.status, result.body);
 }

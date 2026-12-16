@@ -35,7 +35,8 @@ import {
   healthPath,
   knowledgePath,
   logoutPath,
-  overviewPath,
+  mePath,
+  overviewPath, sessionsPath,
   recordsPath,
   runsPath,
   searchPath,
@@ -86,6 +87,8 @@ export interface PageLayout {
   /** Where the detail view returns to: the list it was opened from. */
   back?: { href: string; label: string };
   actions?: Html;
+  /** The page draws its own heading (the home page): no title row above the content. */
+  ownHead?: boolean;
 }
 
 export function pageLayout(content: Html, layout: PageLayout): Html {
@@ -284,7 +287,7 @@ export function secureConsoleResponse(body:Html,policy=CONTENT_SECURITY_POLICY):
  * The places of the navigation (decision 151: skills left the workflows place and the places stand in four groups); only
  * the current place may expand its authorized navigation. The components of the Hub are a tab of the connections.
  */
-export type NavKey = 'overview' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
+export type NavKey = 'overview' | 'sessions' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
 /** The name of the skills place. The kind it lists keeps its vocabulary name (pack_kind skill). */
 export const SKILLS_PLACE = '技能';
 
@@ -301,6 +304,8 @@ export interface PageChrome {
   active?: NavKey;
   /** The factual line under the title (a period, a count, who and when), one fact per item: the line draws the " · " between them. */
   facts?: readonly unknown[];
+  /** The state of what the page shows, under its facts: a badge in a live module, so that it changes without a reload. */
+  state?: Html;
   /** How to read the page: shown on hover over the title, never inline. */
   hint?: string;
   /** Buttons to the right of the title. */
@@ -333,6 +338,7 @@ export const ICONS = {
   key: 'M8 15a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 11h9M18 11v3M21 11v2',
   back: 'M15 18l-6-6 6-6',
   chat: 'M4 5h16v11H10l-5 4v-4H4z',
+  talk: 'M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
   flow: 'M3 6h5c5 0 5 12 10 12h3M3 18h5c2.5 0 3.5-3 4.5-6M15 6h6',
   menu: 'M4 6h16M4 12h16M4 18h16',
@@ -360,7 +366,7 @@ type Place = readonly [NavKey, string, string, keyof typeof ICONS];
  * place has its own line icon; the current one takes the colour of its area where it has one.
  */
 const NAV_GROUPS: readonly (readonly [string, readonly Place[]])[] = [
-  ['工作', [['overview', '总览', overviewPath(), 'home'], ['tasks', '任务', runsPath(), 'review']]],
+  ['工作', [['overview', '总览', overviewPath(), 'home'], ['sessions', '会话', sessionsPath(), 'talk'], ['tasks', '任务', runsPath(), 'review']]],
   ['内容', [['knowledge', '知识库', knowledgePath(), 'book'], ['workflows', uiLabelOf('pack_kind', 'workflow'), workflowsPath(), 'pack'], ['skills', SKILLS_PLACE, skillsPath(), 'skill']]],
   ['接入', [['connections', '连接', connectionsPath(), 'sys'], ['team', '团队', teamPath(), 'users']]],
   ['系统', [['records', '记录', recordsPath(), 'rec'], ['health', '运行状况', healthPath(), 'flow'], ['bot', 'Bot 管理', botPath(), 'chat'], ['settings', '设置', settingsPath(), 'gear']]],
@@ -386,7 +392,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
   // A table no titled section named takes the page's title.
   const content = nameTables(html`${body}`, chrome.title) as Html;
   // Escaped text can never hold this attribute: only liveModule() writes it.
-  const updates = user !== null && [content, layout.inspector, layout.sidebar].some((part) => part?.text.includes(' data-live="'));
+  const updates = user !== null && [content, layout.inspector, layout.sidebar, chrome.state].some((part) => part?.text.includes(' data-live="'));
   // The library's live indicator of a page that never pauses (liveIndicator()): shown by the live script only while the
   // connection is down (data-state reconnecting), its word, its separator and the time of the last update the page took,
   // which only the script knows and writes, to the minute.
@@ -397,8 +403,10 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const crumbs = above === undefined || above.length === 0 ? undefined : trail(above, heading);
   const title = chrome.hint === undefined ? heading : fromDesign(tip({ start: true, id: 'page-hint', label: asChild(heading), text: chrome.hint }));
   const actions=layout.actions??chrome.actions;
+  // The head is a column: in a box of its own a badge keeps the width of its words.
+  const badge = chrome.state === undefined ? undefined : html`<div>${chrome.state}</div>`;
   const notice=chrome.notice?html`<div class="${toastsClass({inline:true})}">${fromDesign(designToast({tone:'pass',text:asChild(chrome.notice),attrs:{role:'status','data-toast-success':true,tabindex:'0'}}))}</div>`:'';
-  const top = html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? undefined : asChild(state), actions: actions === undefined ? undefined : asChild(actions) }))}`;
+  const top = layout.ownHead ? html`${notice}${state}` : html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? badge && asChild(badge) : asChild(html`${badge}${state}`), actions: actions === undefined ? undefined : asChild(actions) }))}`;
   // Nobody is signed in: the library's sign-in panel, without the frame; data-sign-in marks it for the console's script.
   if (user === null) return htmlDocument(chrome.title, fromDesign(signInShell({ brand: asChild(brand()), head: asChild(top), body: asChild(content), bodyAttrs: { 'data-sign-in-content': true }, foot: asChild(themeSwitch()), wide: chrome.wide, attrs: { 'data-sign-in': true } })));
   const area = areaClass(chrome.active);
@@ -412,7 +420,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
     brand: { word: 'circle-hub' },
     search: { action: searchPath(), label: '搜索', placeholder: '搜索', id: 'console-search', shortcut: '⌘K' },
     groups,
-    me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="${iconBtnClass({ size: 'sm' })}" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
+    me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, href: mePath(), title: '我能做的事', out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="${iconBtnClass({ size: 'sm' })}" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
   }));
   // The library's frame: the navigation, the main area and, on a page that has one, the detail column.
   // A detail page keeps its title as the level-one heading where the detail column stands in for the main area (the library's

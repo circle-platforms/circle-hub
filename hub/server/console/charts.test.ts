@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parse} from 'parse5';
-import {chart,comparisons,curve,parts,pointText,timeline,type Curve} from './charts.ts';
+import {chart,curve,parts,pointText,timeline,type Curve} from './charts.ts';
 import {hoverTime,relativeTime,size,time,zoneOf} from './format.ts';
 
 const text=(markup:string)=>{const walk=(node:any):string=>node.nodeName==='#text'?node.value:(node.childNodes??[]).map(walk).join('');return walk(parse(markup));};
@@ -18,24 +18,6 @@ test('chart readouts and the accessible table retain every observation, includin
  assert.throws(()=>chart('错列',[{label:'合成',values:[1,2]}],[{label:'合成'}]),RangeError);
 });
 
-test('a comparison says what each row is, the value and its unit, wherever a row is read alone; a title is never a unit (issue 240)',()=>{
- const rows=[{label:'合成调用甲',value:8},{label:'合成调用乙',value:0}],duration={rows:'调用',column:'耗时（毫秒）',unit:'毫秒'};
- const markup=comparisons('耗时最长的调用',rows,undefined,duration).text;
- // The hover text and the accessible name of a bar: the call, then the number with its unit.
- assert.match(markup,/aria-label="合成调用甲：8 毫秒"/);
- assert.match(markup,/<title>合成调用乙：0 毫秒<\/title>/);
- // The tooltip repeats neither the title nor the column head: the value with its unit is enough beside the row's name.
- assert.match(markup,/<div class="ch-charttip-when">合成调用甲<\/div><div class="ch-charttip-row is-plain"><b class="ch-charttip-val">8 毫秒<\/b><\/div>/);
- // The table: what the rows are, then the value's column with the unit in its head.
- assert.match(text(markup.slice(markup.indexOf('<table'))),/调用耗时（毫秒）合成调用甲8合成调用乙0/);
- assert.doesNotMatch(markup,/8 耗时|0 耗时|项目/);
- const one=comparisons('耗时最长的调用',rows.slice(0,1),undefined,duration).text;
- assert.match(text(one),/合成调用甲8 毫秒/);
- const counts=comparisons('主要阻塞原因',rows,undefined,{rows:'原因',column:'条目数',unit:'个条目'}).text;
- assert.match(counts,/aria-label="合成调用甲：8 个条目"/);assert.doesNotMatch(counts,/8 主要阻塞原因/);
- assert.match(text(counts.slice(counts.indexOf('<table'))),/原因条目数合成调用甲8/);
-});
-
 test('a point of several series names each with its value and unit; a series without a unit is read by its label',()=>{
  const points=[{label:'2026-11-01',values:[3,0]}];
  assert.equal(pointText(points[0],[{label:'启动任务',unit:'次'},{label:'提交结果',unit:'次'}]),'2026-11-01：启动任务 3 次，提交结果 0 次');
@@ -45,10 +27,8 @@ test('a point of several series names each with its value and unit; a series wit
  assert.match(daily,/<title>11-01：5 个任务<\/title>/);assert.match(text(daily.slice(daily.indexOf('<table'))),/日期任务数11-01511-020/);
 });
 
-test('a single comparison is a Stat; composition and temporal spans retain a full data table',()=>{
- const count={rows:'项目',column:'数量',unit:'个'};const one=comparisons('合成数量',[{label:'合成项目',value:48000}],undefined,count).text;assert.match(one,/ch-stat-value">48,000 <span class="ch-stat-unit">个<\/span>/);assert.doesNotMatch(one,/<svg/);
+test('composition and temporal spans retain a full data table',()=>{
  const bar=parts([{label:'通过',value:3,className:'fill-pass'},{label:'未知',value:0,className:'fill-unknown'}],'合成分布').text;
- assert.throws(()=>comparisons('未知统计',[{label:'合成项目',value:NaN}],undefined,count),RangeError);
  assert.match(bar,/class="ch-parts ch-parts--svg"/);assert.match(text(bar.slice(bar.indexOf('<table'))),/通过3未知0/);assert.doesNotMatch(bar,/NaN|Infinity|donut/);
  const start=Date.parse('2026-11-01T10:00:00Z');const span=timeline('合成执行',[{label:'合成长步骤',detail:'原始说明 <raw>',start,end:start+1200}]).text;
  assert.ok(span.includes('2026-11-01T10:00:00.000Z'));assert.ok(span.includes('2026-11-01T10:00:01.200Z'));assert.match(text(span),/原始说明 <raw>/);assert.match(span,/<td class="is-num">1,200<\/td>/);

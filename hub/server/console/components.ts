@@ -1,5 +1,6 @@
-import { csrfField, emptyBlock, html, href, link, Html, asChild, fromDesign, type EmptyState } from './html.ts';
+import { csrfField, emptyBlock, html, href, Html, asChild, fromDesign, type EmptyState } from './html.ts';
 import { button as designButton } from 'circle-design/components/button';
+import { BASE } from 'circle-design/base';
 import { pageTabs } from 'circle-design/components/tabs';
 import { stat as designStat } from 'circle-design/components/stat';
 import { checkClass, CHECK_MARKS, CHECK_PARTS } from 'circle-design/components/checkbox';
@@ -10,7 +11,7 @@ import { banner as designBanner } from 'circle-design/components/banner';
 import { bulkBar } from 'circle-design/components/bulk-bar';
 import { emptyState } from 'circle-design/components/empty-state';
 import { errorClass, ERROR_PARTS } from 'circle-design/components/error-state';
-import { formFold, formGrid, formWide } from 'circle-design/components/form';
+import { FORM_PARTS, formFold, formGrid, formWide } from 'circle-design/components/form';
 import { h, icon as designIcon } from 'circle-design/markup';
 import { CircleAlert } from 'circle-design/icons';
 import { pager as designPager } from 'circle-design/components/pagination';
@@ -18,6 +19,9 @@ import { count } from './numbers.ts';
 
 export { csrfField, emptyBlock, type EmptyState };
 export { count };
+
+/** The hidden field of postForm's `stay`. */
+export const stayField = (path: string | undefined): Html | '' => path === undefined ? '' : html`<input type="hidden" name="return_to" value="${path}">`;
 
 export function postForm(input: {
   action: string;
@@ -30,6 +34,8 @@ export function postForm(input: {
   disabled?: boolean;
   multipart?: boolean;
   personalEpoch?: string;
+  /** Where the form comes back to when the action went well (hereOf()); without it the action shows a page of its own. */
+  stay?: string;
   extra?: string;
   formClass?: string;
 }): Html {
@@ -38,7 +44,7 @@ export function postForm(input: {
     secondary: input.primary === false,
     disabled: input.disabled,
   });
-  return html`<form method="post" action="${input.action}"${input.formClass ? html` class="${input.formClass}"` : ''}${input.multipart ? html` enctype="multipart/form-data"` : ''}${input.extra ? new Html(input.extra) : ''}>${csrfField(input.csrf)}${input.personalEpoch === undefined ? '' : html`<input type="hidden" name="personal_epoch" value="${input.personalEpoch}">`}${input.fields}${button}</form>`;
+  return html`<form method="post" action="${input.action}" class="${input.formClass ?? FORM_PARTS.fields}"${input.multipart ? html` enctype="multipart/form-data"` : ''}${input.extra ? new Html(input.extra) : ''}>${csrfField(input.csrf)}${input.personalEpoch === undefined ? '' : html`<input type="hidden" name="personal_epoch" value="${input.personalEpoch}">`}${stayField(input.stay)}${input.fields}<div class="${BASE.actions}">${button}</div></form>`;
 }
 
 /**

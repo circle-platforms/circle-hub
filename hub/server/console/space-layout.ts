@@ -1,14 +1,12 @@
 // Both knowledge views and workflows derive navigation solely from currently readable content.
 import {memoReadPort} from '../../records/api.ts';
-import {KnowledgeSearchScopeSchema,KnowledgeViewSchema,isKnowledgeSearchScope,uiLabelOf,type KnowledgeSearchScope,type KnowledgeView} from '../../../contracts/generated/vocabulary.ts';
+import {KnowledgeSearchScopeSchema,KnowledgeViewSchema,isKnowledgeSearchScope,uiLabelOf,type KnowledgeSearchScope} from '../../../contracts/generated/vocabulary.ts';
 import type {PackListing} from '../../ports.ts';
-import {PACK_PLACES,packPath,type PlaceKind} from './pack-display.ts';
+import {PACK_PLACES,type PlaceKind} from './pack-display.ts';
 import type { PageContext } from './context.ts';
 import {html,href,pageLayout,fromDesign,asChild,type Html} from './html.ts';
 import { navSub, navTree, type NavFolder } from 'circle-design/components/sidebar';
-import { BASE } from 'circle-design/base';
 import { count, segments } from './components.ts';
-import { fold } from './presentation.ts';
 import {containsDirectory,directoryName,describeAudience} from './audience.ts';
 import {knowledgeSearchScopeLabel} from './knowledge-display.ts';
 
@@ -21,38 +19,20 @@ export const inScope=(scope:KnowledgeSearchScope,space:string,viewer:string)=>sc
 export const PRODUCT_SOURCES_PATH='/console/knowledge/products';
 /** Where an administrator sees the knowledge bases the members built and decides who may use them (administrators only). */
 export const FLOWS_PATH='/console/knowledge/flows';
-/**
- * The tabs of the knowledge place: its three views, then the product knowledge sources. The fourth is no view of the
- * vocabulary: it is the list of the packs of that kind, named by the kind's own label, at a path of its own.
- */
-/**
- * Where a reader is in the knowledge place, in one line at the same spot on every view of it (issue 212): whose content,
- * which kind of content and, inside a folder, which folder. The words are the vocabulary's.
- */
-export function knowledgeContext(ctx:PageContext,content:string,position?:string,range?:string):Html{
- return html`<p class="${BASE.meta}" data-knowledge-context>范围：${range??knowledgeSearchScopeLabel(selectedScope(ctx))} · 内容：${content}${position===undefined?'':html` · 位置：${position}`}</p>`;
-}
-/** One line a reader can open: what the three kinds of content are and whose content the left column chooses (issue 212). */
-export function knowledgeGuide():Html{
- // The scopes are described, not named: a scope with nothing in it is not shown on the left, and the guide does not name it either.
- const view=(code:KnowledgeView)=>uiLabelOf('knowledge_view',code);
- return fold(html`${view('knowledge')}、${view('memory')}和${view('sources')}有什么不同`,html`<p class="${BASE.meta}">${view('knowledge')}是带来源的陈述，可以分享到公共空间，供任务引用。${view('memory')}是客户端会话用的偏好和习惯，不作为任务的来源。${view('sources')}是上传或读取到的原始文件，供${view('knowledge')}逐字引用。左侧按内容属于谁来选：本人的、其他成员分享的、公共空间的。</p>`,{attrs:{'data-knowledge-guide':true}});
-}
+/** What the three kinds of content are: the hint of the place's title on each of them. */
+export const knowledgeHint=():string=>`${uiLabelOf('knowledge_view','knowledge')}是带来源的陈述，可以分享到公共空间，供任务引用。${uiLabelOf('knowledge_view','memory')}是客户端会话用的偏好和习惯，不作为任务的来源。${uiLabelOf('knowledge_view','sources')}是上传或读取到的文件，供${uiLabelOf('knowledge_view','knowledge')}逐字引用。我的内容保存在 Hub 的数据库和服务器备份里，只有本人和获得分享的人能读。`;
+/** The tabs of the knowledge place: its three kinds of content. */
 export function knowledgeTabs(ctx:PageContext):Html{
- const scope=selectedScope(ctx),products=ctx.url.pathname===PRODUCT_SOURCES_PATH,flows=ctx.url.pathname===FLOWS_PATH,current=products||flows?null:ctx.url.pathname.endsWith('/sources')?'sources':KnowledgeViewSchema.safeParse(ctx.url.searchParams.get('view')).data??'knowledge';
- return segments('知识库内容', [
-  ...KnowledgeViewSchema.options.map((view) => ({
-   href: '/console/knowledge?' + new URLSearchParams({ scope, ...(view === 'knowledge' ? {} : { view }) }),
-   label: uiLabelOf('knowledge_view', view),
-   current: current === view,
-  })),
-  {
-   href: PRODUCT_SOURCES_PATH + '?' + new URLSearchParams({ scope }),
-   label: uiLabelOf('pack_kind', 'product'),
-   current: products,
-  },
-  ...(ctx.admin?[{href:FLOWS_PATH,label:'成员建的知识库',current:flows}]:[]),
- ]);
+ const scope=selectedScope(ctx),current=ctx.url.pathname.endsWith('/sources')?'sources':KnowledgeViewSchema.safeParse(ctx.url.searchParams.get('view')).data??'knowledge';
+ return segments('知识库内容',KnowledgeViewSchema.options.map((view)=>({href:'/console/knowledge?'+new URLSearchParams({scope,...(view==='knowledge'?{}:{view})}),label:uiLabelOf('knowledge_view',view),current:current===view})));
+}
+export interface ProductKnowledge {product:string;title:string;line:string|null;path:string}
+/** The product knowledge of the public space the reader may read, a version each, the newest version line first. */
+export async function productKnowledge(ctx:PageContext):Promise<ProductKnowledge[]>{
+ const [visible,readable,products]=await Promise.all([ctx.deps.knowledge.spaces?.visible(ctx.principal,'all',undefined,{initialize:false})??[],ctx.deps.products?.readableProducts(ctx.principal)??new Set<string>(),ctx.deps.products?.products?.()??[]]);
+ const titles=new Map(products.map(({product})=>[product.id,product.title]));
+ return (visible.find(v=>v.space==='team')?.version.body.products??[]).filter(mount=>readable.has(mount.product)).map(mount=>({product:mount.product,title:titles.get(mount.product)??mount.product,line:mount.line,path:mount.path}))
+  .sort((a,b)=>a.title.localeCompare(b.title,'zh')||(b.line??'').localeCompare(a.line??'','en',{numeric:true}));
 }
 export async function currentAudience(ctx:PageContext,space:string,path='/',product=false,pack?:string,memory=false){
  const own=space===ctx.principal.id;
@@ -116,11 +96,13 @@ export async function spaceLayout(ctx:PageContext,content:Html,packs?:readonly P
    const tree=allowed.includes('/')?directoryFolders(allowed,url,'/',label,3,selected):roots.map(root=>({href:url(root),label:label(root),title:label(root),current:root===selected,folders:directoryFolders(allowed,url,root,label,2,selected)}) satisfies NavFolder);
    return v.space===ctx.principal.id||v.space==='team'?tree:[{href:href(sources?'/console/knowledge':'/console/knowledge/space',{...(sources?{view:'sources'}:{}),space:v.space,path:v.paths[0],scope:s}),label:names.get(v.space)??'',folders:tree} satisfies NavFolder];
   });
+  // Product knowledge stands in folders of the public space and has no count of its own there: a number without it would be untrue.
+  const uncounted=!packs&&!memory&&!sources&&(s==='all'||s==='team')&&visible.some(v=>v.space==='team'&&v.version.body.products.length>0);
   const total=sources?archive?.counts[s]??0:memory?memories.filter(item=>inScope(s,item.space,ctx.principal.id)).length:visible.filter(v=>inScope(s,v.space,ctx.principal.id)).reduce((sum,v)=>sum+v.version.body.entries.filter(row=>v.paths.some(path=>containsDirectory(path,row.path))).length,0);
   const link=base+'?'+new URLSearchParams({scope:s,...(memory?{view:'memory'}:sources?{view:'sources'}:{})});
   const folders=[...memoryGroups,...knowledgeGroups].flat();
-  return {href:link,label:asChild(knowledgeSearchScopeLabel(s)),count:count(subset?packCount(place):total),current:scope===s,tree:folders.length?navTree(folders):undefined};
+  return {href:link,label:asChild(knowledgeSearchScopeLabel(s)),...(uncounted?{}:{count:count(subset?packCount(place):total)}),current:scope===s,tree:folders.length?navTree(folders):undefined};
  })}));
  // Decision 151: a place's list is not repeated in a side pane. A page that selects one thing passes its own pane.
- return pageLayout(html`<div class="hub-stack" data-page-content data-area-content>${content}</div>`,{...content.layout,sidebar:nav,inspector:content.layout.inspector??null});
+ return pageLayout(html`<div class="hub-column" data-page-content data-area-content>${content}</div>`,{...content.layout,sidebar:nav,inspector:content.layout.inspector??null});
 }

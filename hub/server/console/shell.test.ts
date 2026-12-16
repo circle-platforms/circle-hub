@@ -17,8 +17,8 @@ const text = (node: Node): string => 'value' in node ? node.value : 'childNodes'
 const member = { name: '合成成员', role: '成员', admin: false };
 const bodyOf = (source: string) => elements(parse(source), 'body')[0];
 
-test('all nine member areas use one three-column shell and the navigation in four named groups, each place with its icon', () => {
-  const areas: NavKey[] = ['overview', 'tasks', 'knowledge', 'workflows', 'skills', 'connections', 'team', 'records', 'settings'];
+test('all ten member areas use one three-column shell and the navigation in four named groups, each place with its icon', () => {
+  const areas: NavKey[] = ['overview', 'sessions', 'tasks', 'knowledge', 'workflows', 'skills', 'connections', 'team', 'records', 'settings'];
   for (const active of areas) {
     const source = page({ title: '合成页面', active, user: member, csrf: 'synthetic-csrf', actions: html`${button('/secondary', '查看')}${button('/primary', '新建', { primary: true })}` }, pageLayout(html`<p>合成内容</p>`, { inspector: html`<h2 class="ch-inspector-title">合成概况</h2><p>知识 3 条</p>` })).text;
     const body = bodyOf(source), all = elements(body);
@@ -27,7 +27,7 @@ test('all nine member areas use one three-column shell and the navigation in fou
     assert.equal(elements(shell).filter((el) => has(el, 'ch-app-pane')).length, 1);
     assert.equal(elements(shell).filter((el) => has(el, 'ch-inspector')).length, 1);
     const nav = all.filter((el) => has(el, 'ch-nav-item'));
-    assert.deepEqual(nav.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
+    assert.deepEqual(nav.map(text), ['总览', '会话', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
     // Four groups, each under its name; no line between them and no dot before a place.
     assert.deepEqual(all.filter((el) => has(el, 'ch-nav-label')).map(text), ['工作', '内容', '接入', '系统']);
     assert.match(source, /<div class="ch-nav-label">工作<\/div><a class="ch-nav-item[^"]*" href="\/console\/overview"/);
@@ -43,7 +43,7 @@ test('all nine member areas use one three-column shell and the navigation in fou
     assert.equal((attr(shell, 'class') ?? '').includes('area-task'), active === 'tasks');
     const foot = all.find((el) => has(el, 'ch-nav-foot'))!;
     assert.match(text(foot), /合成成员.*成员/s);
-    // The theme is chosen on the appearance tab of the settings, not in the navigation of every page.
+    // The theme is chosen on the settings, not in the navigation of every page.
     assert.ok(!all.some((el) => attr(el, 'data-theme-switch') !== undefined));
     const header = all.find((el) => has(el, 'ch-page-head'))!;
     assert.ok(!elements(header).some((el) => attr(el, 'data-theme-switch') !== undefined));
@@ -58,12 +58,12 @@ test('运行状况 and Bot 管理 are listed for administrators only, and 组件
   const admin = { name: '合成管理员', role: '管理员', admin: true };
   const nav = (user: typeof admin, active: NavKey) => elements(bodyOf(page({ title: '合成页面', active, user, csrf: 'synthetic-csrf' }, html`<p>合成内容</p>`).text)).filter((el) => has(el, 'ch-nav-item'));
   const places = nav(admin, 'health');
-  assert.deepEqual(places.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '运行状况', 'Bot 管理', '设置']);
-  assert.equal(attr(places[8], 'href'), '/console/health');
-  assert.equal(attr(places[8], 'aria-current'), 'page');
-  assert.equal(attr(places[9], 'href'), '/console/bot');
-  assert.equal(attr(places[9], 'aria-current'), undefined);
-  assert.equal(attr(nav(admin, 'bot')[9], 'aria-current'), 'page');
+  assert.deepEqual(places.map(text), ['总览', '会话', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '运行状况', 'Bot 管理', '设置']);
+  assert.equal(attr(places[9], 'href'), '/console/health');
+  assert.equal(attr(places[9], 'aria-current'), 'page');
+  assert.equal(attr(places[10], 'href'), '/console/bot');
+  assert.equal(attr(places[10], 'aria-current'), undefined);
+  assert.equal(attr(nav(admin, 'bot')[10], 'aria-current'), 'page');
   assert.ok(!places.some((el) => attr(el, 'href') === '/console/components'));
   assert.ok(!nav(member, 'settings').map(text).includes('运行状况'));
   assert.ok(!nav(member, 'settings').map(text).includes('Bot 管理'));

@@ -145,7 +145,7 @@ test('the page of the components draws the tabs of the connections with 组件 t
     return String((await componentsPage(ctx, () => {})).body);
   };
   const strip = (current: boolean): Array<[string, boolean, string]> => [
-    ['/console/connections', false, '业务系统'], ['/console/connections?tab=packs', false, '业务系统接入'], ['/console/connections?tab=clients', false, '客户端'], ['/console/connections?tab=environments', false, '运行环境'], ['/console/components', current, '组件'],
+    ['/console/connections', false, '业务系统'], ['/console/connections?tab=clients', false, '客户端'], ['/console/connections?tab=environments', false, '运行环境'], ['/console/components', current, '组件'],
   ];
   const hosting = await page({ components: [component('one-a')], componentAttempts: [attempt(1, 'one-a', true)] });
   assert.deepEqual(tabsOf(hosting), strip(true), 'the way to each of the lists of the connections, from the page of the components');

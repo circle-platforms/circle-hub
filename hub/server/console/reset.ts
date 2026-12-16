@@ -14,7 +14,7 @@ import {
   setupPath,
 } from './routes.ts';
 import { checkbox, postForm, selectControl, submitButton } from './components.ts';
-import { field } from './presentation.ts';
+import { field, formDialog } from './presentation.ts';
 import { code, html, link, page, section, type Html } from './html.ts';
 import { box, callout, card } from './ui.ts';
 import type { PageContext, PageResult } from './context.ts';
@@ -40,30 +40,19 @@ export function isResetScope(value: string): value is ResetChoice {
 }
 
 const ARCHIVE_NOTE =
-  '执行前会先做一份校验过的备份，并把当前库改名归档到数据目录里（不直接删除）。页面结果里会写归档位置。密钥库（凭据的加密内容）不动；重置后业务系统和执行器仍按名字接回凭据。';
-
-const KEEP_CONFIG_NOTE =
-  '勾选后，程序会在重置前导出当前配置（账户与令牌的散列、团队、分配、业务系统、执行器等，不含任何凭据明文），重置后再自动写回。库的结构已经和本版本对不上、导不出来时，只能选「归档并初始化」或带着定义文件恢复。';
+  '执行前先做一份校验过的备份，并把现在的库改名归档，不直接删除；凭据的加密内容不动。执行前请确认没有别人正在写入。';
 
 const PAGE_HINT = '数据与本版本不兼容时的重建入口；平常重置也在设置页。';
 const ASYNC_NOTE = '预检正确后会打开确认页；真正执行走后台重建，不会在网页请求里同步停服。';
 
-function scopeHelp(): Html {
-  return html`<ul class="${BASE.meta}">${RESET_SCOPES.map((row) => html`<li><b>${row.label}</b>：${row.clears}${row.keeps}</li>`)}</ul>`;
-}
-
+/** Starting over, in a dialog of the settings page (#reset-rebuild): which part is cleared, then a word typed on purpose. It only checks; the next page confirms. */
 export function resetRebuildSection(ctx: PageContext): Html {
   if (!ctx.admin) return html``;
-  const selected = ctx.url.searchParams.get('reset_scope') ?? 'history';
-  const keepOn = ctx.url.searchParams.get('keep_config') === '1' || ctx.url.searchParams.get('keep-config') === '1';
-  const fields = html`${field('范围', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: row.label, selected: row.value === selected })), undefined, { required: true }), '只清所选范围；全部初始化会回到空库。')}
-${checkbox({ name: 'keep_config', value: '1', checked: keepOn, label: '保留配置重建', wide: true })}
-<p class="${BASE.meta}">${KEEP_CONFIG_NOTE}</p>
-${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `请输入「${RESET_CONFIRM_WORD}」再预检。`)}
-<p class="${BASE.meta}">${ARCHIVE_NOTE}</p>
-<p class="${BASE.meta}">${ASYNC_NOTE}</p>`;
-  return html`<section id="reset-rebuild">${card({ title: '重置和重建', hint: '更新后不兼容、配置乱了、或想从头来时用这里。与命令行 circle-hub reset 是同一条命令。' },
-    html`${callout('warn', html`<span>只有管理员可以执行。执行前请确认没有其他人正在写入 Hub。</span>`)}${scopeHelp()}${postForm({ action: adminDoPath('reset'), csrf: ctx.csrf ?? '', fields, submit: '预检所选范围', danger: true })}`)}</section>`;
+  const params = ctx.url.searchParams, selected = params.get('reset_scope') ?? 'history', keepOn = params.get('keep_config') === '1' || params.get('keep-config') === '1';
+  return formDialog('reset-rebuild', '重置', { action: adminDoPath('reset'), csrf: ctx.csrf ?? '', submit: '检查后继续', danger: true, text: ARCHIVE_NOTE,
+    fields: html`${field('清掉什么', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: `${row.label}：${row.clears.replace(/^清掉|。$/g, '')}`, selected: row.value === selected })), undefined, { required: true }))}
+${checkbox({ name: 'keep_config', value: '1', checked: keepOn, label: '保留账户和配置', hint: '重置前导出账户、团队、分配、业务系统和执行器，重置后写回；不含凭据明文。数据结构不兼容时导不出来。' })}
+${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `输入「${RESET_CONFIRM_WORD}」`)}` });
 }
 
 export function rebuildNeededBanner(needed: RebuildNeeded): Html {

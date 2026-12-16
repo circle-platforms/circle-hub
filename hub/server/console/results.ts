@@ -5,7 +5,6 @@ import {packTitles,taskTitle} from './tasks.ts';
 // interface term (display rule 20).
 import { DELIVERY_DISPOSITION, LAYER, VERDICT, isVerdict, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
-import { EXIT_NOT_RECORDED, MISSING_NOT_RECORDED, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, coverageText, statusText, terminalKind, terminalText } from '../claims.ts';
 import { countsLine } from '../text.ts';
 import { emptyLine, errorLine, filterField, filterForm, nextPage, notice, pager, selectControl, toolbar } from './components.ts';

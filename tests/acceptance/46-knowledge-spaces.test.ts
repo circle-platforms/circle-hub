@@ -167,7 +167,7 @@ test('console password sessions browse the three spaces and owner forms enforce 
   const ownConsole = await openConsole(hub, owner.token), otherConsole = await openConsole(hub, other.token), adminConsole = await openConsole(hub, hub.admin.token);
   const home = await ownConsole.get('/console/knowledge');
   assert.equal(home.status, 200);
-  for (const text of ['全部', '我的', '公共空间', '服务器备份', '最近变化', '分享到公共空间记录'])
+  for (const text of ['全部', '我的', '公共空间', '服务器备份', '最近更新'])
     assert.ok(home.body.includes(text), text);
   assert.ok(!home.body.includes('与我共享'),'the empty received group is hidden');
   assert.match((await ownConsole.get('/console/knowledge?scope=personal')).body,/导入我的知识/);
@@ -186,7 +186,7 @@ test('console password sessions browse the three spaces and owner forms enforce 
   assert.ok(originalEntry);
   const editor = await ownConsole.get(spacePath(owner.user.id, '/合成/目录', saved.root) + '&entry=' + originalEntry.entry + '&edit=1');
   assert.equal(editor.status, 200);
-  assert.ok(editor.body.includes('修改我的条目'));
+  assert.ok(editor.body.includes('编辑知识条目'));
   assert.ok(editor.body.includes(`name="replaces" value="${originalEntry.entry}"`));
   assert.ok(editor.body.includes('>合成控制台观察</textarea>'));
   const edited = await ownConsole.post('/console/knowledge/do/entry', { ...fields, statement: '合成控制台观察（修订）', replaces: originalEntry.entry, expected_version: saved.root });
@@ -211,7 +211,7 @@ test('console password sessions browse the three spaces and owner forms enforce 
   assert.ok(shared.body.includes('合成控制台观察'));
   assert.ok(!shared.body.includes('action="/console/knowledge/do/entry"'));
   assert.ok(!shared.body.includes('action="/console/knowledge/do/grant"'));
-  assert.ok(shared.body.includes('版本记录仅本人可见'));
+  assert.doesNotMatch(shared.body, /知识版本记录|history=1/, 'the versions of a space are its owner\'s to read');
   assert.deepEqual(await spaces.history(other.principal,owner.user.id),{items:[],next:null});
   await spaces.grant(owner.principal,{path:'/',audience:'member',member:other.user.id});
   assert.deepEqual(await spaces.history(other.principal,owner.user.id),{items:[],next:null},'a whole-space grant does not grant the audit history');
@@ -225,8 +225,8 @@ test('console password sessions browse the three spaces and owner forms enforce 
   const ownNode=await ownConsole.get(entryPage);
   assert.equal(ownNode.status,200,ownNode.body);
   assert.match(ownNode.body,/合成控制台观察（修订）/);
-  assert.match(ownNode.body,/class="ch-stat-label">被引用次数<\/span><span class="ch-stat-value">1<\/span>/);
-  assert.match(ownNode.body,/data-label="被引用"><span class="ch-nowrap">1<\/span>/);
+  assert.match(ownNode.body,/<dt>被引用<\/dt><dd>1 次<\/dd>/);
+  assert.match(ownNode.body,/data-label="被引用"[^>]*>(?:<[^>]+>)*1</);
   const sharedNode=await otherConsole.get(entryPage);
   assert.equal(sharedNode.status,200,sharedNode.body);
   assert.match(sharedNode.body,/合成控制台观察（修订）/);
@@ -270,7 +270,7 @@ test('console original imports remain private and version comparison selects his
   const history = await spaces.history(owner.principal, owner.user.id);
   const current = history.items[0], previous = history.items[1];
   assert.ok(previous);
-  const page = await ownConsole.get(spacePath(owner.user.id));
+  const page = await ownConsole.get(spacePath(owner.user.id) + '&history=1');
   assert.match(page.body, new RegExp(`value="${previous.root}" selected`));
   assert.ok(page.body.includes(`value="${current.root}"`));
   const diff = await ownConsole.get('/console/knowledge/space-diff?' + new URLSearchParams({ from: previous.root, to: current.root }));
@@ -355,6 +355,6 @@ test('MCP and console search report skipped over-limit scopes while retaining av
     assert.equal(response.status,200,response.body);assert.match(response.body,/未检索该范围/);assert.ok(response.body.includes(input.statement));
     spaces.search=async()=>{throw failure;};
     const fallback=await browser.get('/console/search?'+new URLSearchParams({q:'降级检索',scope:'all'}));
-    assert.equal(fallback.status,200,fallback.body);assert.ok(fallback.body.includes(failure.fix!));assert.match(fallback.body,/当前知识范围未检索/);
+    assert.equal(fallback.status,200,fallback.body);assert.ok(fallback.body.includes(failure.fix!));assert.match(fallback.body,/知识没有搜索/);
   }finally{index.states=states;spaces.search=search;await spaces.grant(other.principal,{path:input.path,audience:'member',member:owner.user.id,revoke:true});}
 });

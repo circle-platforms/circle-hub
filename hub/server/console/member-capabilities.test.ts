@@ -71,13 +71,7 @@ test('assigned member sees team-a content without internal ids', async () => {
   assert.match(text, /合成连接/);
   assert.match(text, /未知/);
   assert.match(text, /测试环境使用权限尚未接线/);
-  assert.match(text, /连接新的客户端/);
-  assert.match(text, /先用用户名和密码登录控制台，再输入客户端显示的设备码并确认连接/);
-  assert.match(text, /用设备码连接的客户端还会显示一串设备码，用授权码连接的客户端不显示/, 'a client that connects with an authorization code shows no device code');
-  assert.match(text, /客户端没有显示设备码时，登录后直接在确认页确认/);
-  assert.doesNotMatch(text, /邀请码/);
-  assert.match(text, /&quot;mcpServers&quot;:/);
-  assert.match(text, /&quot;Hub&quot;:/);
+  assert.match(text, /href="\/console\/settings\?tab=clients"[^>]*>接入客户端</, 'how a client is connected stands on the settings');
   assert.doesNotMatch(text.replace(/href="[^"]*"/g, ''), INTERNAL_ID);
 });
 
@@ -90,11 +84,11 @@ test('occupancy without until shows unlimited duration', () => {
     }],
   })).text;
   assert.match(html, /不限时长/);
-  assert.match(html, /被合成成员乙的运行占用/);
+  assert.match(html, /合成成员乙 占用/);
   assert.doesNotMatch(html, /到何时未知/);
 });
 
-test('the test environment card says what an assignment decides', () => {
+test('the card of the environments says who may book one, and what the member holds', () => {
   const html = renderMemberCapabilities(sample({
     environmentAccess: { ready: true, missing: null, nextAction: null },
     environments: [{
@@ -102,17 +96,16 @@ test('the test environment card says what an assignment decides', () => {
       occupancy: [{ name: '合成成员甲', since: '2026-11-09T02:00:00.000Z', until: '2026-11-09T03:00:00.000Z', mine: true }],
     }],
   })).text;
-  assert.match(html, /测试环境的分配只决定这里列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。/);
+  assert.match(html, /谁能预订和上机由工作流的规则决定。/);
   assert.match(html, /本人占用/);
-  assert.match(html, /当前不能做的事/);
+  assert.doesNotMatch(html, /不能做的事/, 'nothing to say, so no card');
   assert.doesNotMatch(html, /已无分配|预览/);
 });
 
 test('member capabilities card for assigned resources is 业务系统 not 连接', () => {
   const body = renderMemberCapabilities(sample({ connections: [] })).text;
-  assert.match(body, /ch-section-title">业务系统</);
-  assert.match(body, /尚无可用的已分配业务系统/);
-  assert.doesNotMatch(body, /尚无可用的已分配连接/);
+  assert.doesNotMatch(body, /业务系统|>连接</, 'without one there is no card');
+  assert.match(renderMemberCapabilities(sample()).text, /ch-card-title">业务系统</);
 });
 
 test('unassigned member sees empty team guidance', async () => {
@@ -140,7 +133,6 @@ test('administrator view-as uses the target projection', async () => {
     view: sample({ member: { name: '合成成员乙', enabled: true }, teams: ['team-a'] }),
   }));
   assert.match(page.body.text, /合成成员乙 能做的事/);
-  assert.match(page.body.text, /管理员按 合成成员乙 的视角查看/);
   assert.match(page.body.text, /team-a/);
 });
 
@@ -158,7 +150,6 @@ test('ready=false does not claim proven no environment access', () => {
   })).text;
   assert.match(html, /未知/);
   assert.match(html, /权限端口未就绪/);
-  assert.match(html, /尚未核对/);
   assert.doesNotMatch(html, /没有可用的测试环境|无权使用测试环境/);
 });
 

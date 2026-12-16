@@ -12,23 +12,21 @@
 // Unknown stays 未知: a reading that failed or was never taken is not 0, and a read that failed here is not an empty table.
 import { isTraceOrigin, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { KIND_TEXT, MAX_CLIENT_NAMES, RETENTION_MS, type CurvePoint, type HealthReader, type HealthSummary, type NumericField, type ReleaseRun, type ReportSummary, type StoredProcessEvent } from '../../health/api.ts';
-import { BATCH_ROWS, FLUSH_MS, MAX_RELEASE_CALLS_READ, MAX_ROOTS_READ, MAX_ROUNDS_READ, QUEUE_ROWS, TIMED_BACKGROUND_STEPS, type BackgroundStep, type BackgroundTotal, type ClientTotal, type ClientTotals, type ReleaseTotal, type TraceReader, type WriterStats } from '../../telemetry/api.ts';
-import { TABLE_PARTS } from 'circle-design/components/data-table';
+import { MAX_ROOTS_READ, MAX_ROUNDS_READ, QUEUE_ROWS, TIMED_BACKGROUND_STEPS, type BackgroundStep, type BackgroundTotal, type ClientTotal, type ClientTotals, type ReleaseTotal, type TraceReader, type WriterStats } from '../../telemetry/api.ts';
 import { BASE } from 'circle-design/base';
 import { FIGURE_PARTS } from 'circle-design/components/chart-parts';
 import { ROW_PARTS } from 'circle-design/components/list-row';
-import { SECTION_PARTS } from 'circle-design/components/section';
-import { statClass, statsClass, STAT_PARTS } from 'circle-design/components/stat';
+import { statClass, STAT_PARTS } from 'circle-design/components/stat';
 import { whenClass } from 'circle-design/components/time';
-import { curve, type Curve } from './charts.ts';
+import { curve, viewSwitch, type Curve } from './charts.ts';
 import { hoverTime, size } from './format.ts';
-import { code, emptyBlock, href, html, page, table, type Html } from './html.ts';
+import { code, emptyBlock, href, html, link, page, pageLayout, table, type Html } from './html.ts';
 import type { PageContext, PageResult } from './context.ts';
-import { evidence, facts, technical, technicalCode } from './presentation.ts';
+import { evidence, facts, fold, technical, technicalCode } from './presentation.ts';
 import { storageFacts, type HubFacts } from './settings.ts';
 import { segments } from './components.ts';
 import { DAY_MS } from './params.ts';
-import { card, chip, clock, count, dot, duration, foldedRow, kpi, rowChevron, rowList, when, type Row } from './ui.ts';
+import { board, box, chip, clock, count, dot, duration, foldedRow, icon, listTable, rowChevron, rowList, when, type Row } from './ui.ts';
 
 /** What the page reads; `serve` gives one. A Hub without it says 未知 everywhere, not 0. */
 export interface HealthPageSources {
@@ -39,7 +37,7 @@ export interface HealthPageSources {
 }
 const GB = 1024 ** 3;
 const LEASE_HOLD_MS = 24 * 60 * 60 * 1000;
-const BACKUP_STALE_MS = 7 * DAY_MS;
+const STALE_MS = 7 * DAY_MS;
 const DISK_LOW_BYTES = 5 * GB;
 /** The curves of the last 24 hours: 288 points of 5 minutes, whatever the table holds. */
 const CURVE_POINTS = 288;
@@ -119,6 +117,8 @@ function dayCurve(points: readonly CurvePoint[], now: Date, lines: readonly Line
   const axis = [0, 72, 144, 216, CURVE_POINTS - 1].map((index) => [index, pointLabel(stamps[index]!, now).slice(-5)] as const);
   return curve({
     ...head,
+    untitled: true,
+    switched: true,
     note:[head.note,`曲线每 5 分钟${least?'取最小值':'取最大值'}；提示每 30 分钟、表格每小时分别${least?'取最小值':'取最大值'}。缺测保持未知。`].filter(Boolean).join(' '),
     labels: stamps.map((at) => pointLabel(at, now)),
     series: lines.map((line) => ({ label: line.label, ...(line.className ? { className: line.className } : {}), values: points.map((point) => point[line.field]) })),
@@ -135,9 +135,9 @@ function dayCurve(points: readonly CurvePoint[], now: Date, lines: readonly Line
   });
 }
 
-/** A resource: its value now, what it is, the rest of its readings and its curves. The value is the first thing read. */
-function resourceCard(input: { title: string; value: unknown; unit?: string | null; label: unknown; note: unknown; failure?: string | null; figures: Html }): Html {
-  return html`<section class="hub-stack hub-resource"><h2 class="${SECTION_PARTS.label}">${input.title}</h2><div class="${statClass()}"><span class="${STAT_PARTS.value}">${input.value}${input.unit ? html`<span class="${STAT_PARTS.unit}"> ${input.unit}</span>` : ''}</span><span class="${STAT_PARTS.label}">${input.label}</span><span class="${STAT_PARTS.note}">${input.note}</span>${input.failure ? html`<span class="${STAT_PARTS.note}">${input.failure}</span>` : ''}</div>${input.figures}</section>`;
+/** A resource: its value now and what it is, its other readings, and its last 24 hours. */
+function resourceCard(input: { id: string; title: string; hint?: string; value: unknown; unit?: string | null; label: unknown; note?: unknown; failure?: string | null; figure: Html }): Html {
+  return box({ title: input.title, hint: input.hint, tail: viewSwitch(`health-${input.id}`, input.title) }, html`<div class="hub-stack hub-resource"><div class="${statClass()}"><span class="${STAT_PARTS.value}">${input.value}${input.unit ? html`<span class="${STAT_PARTS.unit}"> ${input.unit}</span>` : ''}</span><span class="${STAT_PARTS.label}">${input.label}</span>${input.note === undefined ? '' : html`<span class="${STAT_PARTS.note}">${input.note}</span>`}${input.failure ? html`<span class="${STAT_PARTS.note}">${input.failure}</span>` : ''}</div>${input.figure}</div>`);
 }
 
 function resourceCards(summary: HealthSummary | null, points: readonly CurvePoint[], crashes: readonly StoredProcessEvent[], now: Date): Html {
@@ -160,71 +160,68 @@ function resourceCards(summary: HealthSummary | null, points: readonly CurvePoin
   const delayTop = axisTop(values('event_loop_delay_max_ms'), 100);
   const heapTop = limit ?? byteTop(values('heap_used_bytes'));
   const main = resourceCard({
-    title: '主线程', value: shown(delay, duration), label: '事件循环延迟最大值 · 最近 10 秒',
-    note: html`延迟 p99 ${shown(current('event_loop_delay_p99_ms'), duration)} · 事件循环利用率 ${shown(current('event_loop_utilization'), percent)} · 进程 CPU ${shown(current('process_cpu_ratio'), percent)}（一核为 100%）`,
+    id: 'loop', title: '主线程', hint: '延迟是主线程被占住的最长时间，曲线每 5 分钟取最大值。', value: shown(delay, duration), label: '延迟 · 最近 10 秒里最长的一次',
+    note: html`占用 ${shown(current('event_loop_utilization'), percent)} · CPU ${shown(current('process_cpu_ratio'), percent)}`,
     failure: failed('event-loop', 'cpu'),
-    figures: dayCurve(points, now, [{ label: '延迟最大值', field: 'event_loop_delay_max_ms',tableLabel:'延迟最大值（毫秒）',tableValue:value=>value }], { title: '近 24 小时 · 延迟最大值（毫秒）', note: '每 5 分钟取最大值，以保留短时峰值。最近 10 秒内的单次长阻塞可能未体现在 p99 中，因此此处显示延迟最大值。', max: delayTop, ticks: ticksOf(delayTop), tick: (value) => count(Math.round(value)), value: duration, marks }),
+    figure: dayCurve(points, now, [{ label: '延迟最大值', field: 'event_loop_delay_max_ms',tableLabel:'延迟最大值（毫秒）',tableValue:value=>value }], { title: '近 24 小时 · 延迟最大值（毫秒）', max: delayTop, ticks: ticksOf(delayTop), tick: (value) => count(Math.round(value)), value: duration, marks }),
   });
   const memory = resourceCard({
-    title: '内存', value: shown(heap, size), unit: limit === null ? null : `/ 上限 ${size(limit)}`,
-    label: html`堆已用 · 占上限 ${heap === null || limit === null ? UNKNOWN : percent(heap / limit)}`,
+    id: 'memory', title: '内存', hint: '曲线每 5 分钟取最大值。', value: shown(heap, size), unit: limit === null ? null : `/ 上限 ${size(limit)}`,
+    label: '堆已用',
     note: html`常驻内存 ${shown(current('rss_bytes'), size)} · 垃圾回收暂停 ${shown(current('gc_pause_ms'), duration)}`,
     failure: failed('memory'),
-    figures: dayCurve(points, now, [{ label: '堆已用', field: 'heap_used_bytes' }], { title: '近 24 小时 · 堆已用（GB）', note: '每 5 分钟取最大值。', max: heapTop, ticks: ticksOf(heapTop), tick: gb, value: size, marks }),
+    figure: dayCurve(points, now, [{ label: '堆已用', field: 'heap_used_bytes' }], { title: '近 24 小时 · 堆已用（GB）', max: heapTop, ticks: ticksOf(heapTop), tick: gb, value: size, marks }),
   });
   const sandboxLimit = current('sandbox_limit');
   const sandbox = resourceCard({
-    title: '沙箱', value: shown(current('sandbox_running'), count), unit: sandboxLimit === null ? null : `/ 上限 ${count(sandboxLimit)}`, label: '运行中',
+    id: 'sandbox', title: '沙箱', hint: '运行工作流检查程序的隔离环境。累计数从本次启动算起。', value: shown(current('sandbox_running'), count), unit: sandboxLimit === null ? null : `/ 上限 ${count(sandboxLimit)}`, label: '运行中',
     note: html`排队 ${shown(current('sandbox_waiting'), count)} · 超时累计 ${shown(current('sandbox_timeouts'), count)} · 队列满累计 ${shown(current('sandbox_queue_full'), count)}`,
     failure: failed('sandbox'),
-    figures: dayCurve(points, now, [{ label: '运行中', className: 's1', field: 'sandbox_running' }, { label: '排队', className: 's2', field: 'sandbox_waiting' }], { title: '近 24 小时 · 运行中和排队数', note: '每 5 分钟取最大值。累计数从进程启动算起。', ...counts(['sandbox_running', 'sandbox_waiting'], sandboxLimit) }),
+    figure: dayCurve(points, now, [{ label: '运行中', className: 's1', field: 'sandbox_running' }, { label: '排队', className: 's2', field: 'sandbox_waiting' }], { title: '近 24 小时 · 运行中和排队数', ...counts(['sandbox_running', 'sandbox_waiting'], sandboxLimit) }),
   });
   const poolTotal = current('pool_total'), poolIdle = current('pool_idle'), poolLimit = current('pool_limit');
   const pool = resourceCard({
-    title: '连接池', value: poolTotal === null || poolIdle === null ? UNKNOWN : count(poolTotal - poolIdle), unit: poolLimit === null ? null : `/ 上限 ${count(poolLimit)}`, label: '使用中',
+    id: 'pool', title: '数据库连接', value: poolTotal === null || poolIdle === null ? UNKNOWN : count(poolTotal - poolIdle), unit: poolLimit === null ? null : `/ 上限 ${count(poolLimit)}`, label: '使用中',
     note: html`等待 ${shown(current('pool_waiting'), count)} · 连接失败累计 ${shown(current('pool_connection_failures'), count)}`,
     failure: failed('pool'),
-    figures: dayCurve(points, now, [{ label: '使用中', className: 's1', field: 'pool_in_use' }, { label: '等待', className: 's2', field: 'pool_waiting' }], { title: '近 24 小时 · 使用中和等待数', note: '使用中 = 已开连接减去空闲连接。每 5 分钟取最大值。', ...counts(['pool_in_use', 'pool_waiting'], poolLimit) }),
+    figure: dayCurve(points, now, [{ label: '使用中', className: 's1', field: 'pool_in_use' }, { label: '等待', className: 's2', field: 'pool_waiting' }], { title: '近 24 小时 · 使用中和等待数', ...counts(['pool_in_use', 'pool_waiting'], poolLimit) }),
   });
   const database = resourceCard({
-    title: '数据库', value: shown(current('pg_active_connections'), count), label: '活动连接',
+    id: 'database', title: '数据库', value: shown(current('pg_active_connections'), count), label: '活动连接',
     note: html`缓存命中率 ${shown(current('pg_cache_hit_ratio'), percent1)} · 锁等待 ${shown(current('pg_waiting_locks'), count)} · 死锁累计 ${shown(current('pg_deadlocks'), count)}`,
     failure: failed('postgres'),
-    figures: dayCurve(points, now, [{ label: '活动连接', className: 's1', field: 'pg_active_connections' }, { label: '锁等待', className: 's2', field: 'pg_waiting_locks' }], { title: '近 24 小时 · 活动连接和锁等待', note: '每分钟读一次，每 5 分钟取最大值。', ...counts(['pg_active_connections', 'pg_waiting_locks'], null) }),
+    figure: dayCurve(points, now, [{ label: '活动连接', className: 's1', field: 'pg_active_connections' }, { label: '锁等待', className: 's2', field: 'pg_waiting_locks' }], { title: '近 24 小时 · 活动连接和锁等待', ...counts(['pg_active_connections', 'pg_waiting_locks'], null) }),
   });
   const diskTop = byteTop(values('data_free_bytes'));
   const disk = resourceCard({
-    title: '磁盘和请求', value: shown(current('data_free_bytes'), size), label: '数据文件夹可用空间',
-    note: html`处理中的请求 ${shown(current('requests_in_flight'), count)} · I/O 等待 ${shown(current('io_wait_ratio'), percent1)}`,
-    failure: failed('disk', 'requests'),
-    figures: html`${dayCurve(points, now, [{ label: '可用空间', field: 'data_free_bytes' }], { title: '近 24 小时 · 可用空间（GB）', note: '每 5 分钟取最小值。', max: diskTop, ticks: ticksOf(diskTop), tick: gb, value: size }, true)}${dayCurve(points, now, [{ label: '处理中', field: 'requests_in_flight' }], { title: '近 24 小时 · 处理中的请求', note: '每 5 分钟取最大值。实时推送流不算请求。', ...counts(['requests_in_flight'], null) })}`,
+    id: 'disk', title: '磁盘', hint: '曲线每 5 分钟取最小值。', value: shown(current('data_free_bytes'), size), label: '数据目录可用空间',
+    note: html`I/O 等待 ${shown(current('io_wait_ratio'), percent1)}`,
+    failure: failed('disk'),
+    figure: dayCurve(points, now, [{ label: '可用空间', field: 'data_free_bytes' }], { title: '近 24 小时 · 可用空间（GB）', max: diskTop, ticks: ticksOf(diskTop), tick: gb, value: size }, true),
   });
-  return html`<div data-cards>${main}${memory}${sandbox}${pool}${database}${disk}</div>`;
+  const requests = resourceCard({
+    id: 'requests', title: '请求', value: shown(current('requests_in_flight'), count), label: '处理中',
+    failure: failed('requests'),
+    figure: dayCurve(points, now, [{ label: '处理中', field: 'requests_in_flight' }], { title: '近 24 小时 · 处理中的请求', ...counts(['requests_in_flight'], null) }),
+  });
+  return html`<div data-cards>${requests}${main}${memory}${sandbox}${pool}${database}${disk}</div>`;
 }
 
-const unreadable = (what: string): Html => html`<p class="${BASE.meta}">${unknown()} · 这次没有读出${what}，原因记在服务日志；刷新页面重读。这不是没有数据。</p>`;
+const unreadable = (what: string): Html => html`<p>这次没有读出${what}，原因记在服务日志；刷新页面再读。</p>`;
 
 function backgroundTable(tasks: readonly BackgroundTotal[] | null, now: Date): Html {
-  const hint = '每轮后台任务都是一条追踪。行数和大小来自这一轮根步骤的用量，含它的子步骤。每轮的值是近 24 小时的平均。间隔是定时任务近 24 小时相邻两轮的中位数。';
-  const basis = '统计口径：大小只统计文本列，不含结构化列。';
-  if (tasks === null) return card({ title: '后台任务', hint }, unreadable('后台任务'));
-  if (tasks.length === 0) return card({ title: '后台任务' }, emptyBlock({ title: '还没有后台任务的记录', text: '每轮后台任务结束后写一条追踪，这里按占用排序列出每种任务的间隔、上次耗时、读的行数和大小。' }));
-  const total = tasks.reduce((sum, task) => sum + task.db_rows, 0);
-  const top = tasks[0]!;
-  const rows = tasks.map((task) => {
-    const ran = task.rounds > 0;
-    const interval = !TIMED.has(task.name) ? '按需' : task.gap_ms !== null ? period(task.gap_ms) : ran ? '只跑过 1 次' : '近 24 小时没有运行';
-    return [
-      html`${TASK_LABEL[task.name]} <code class="${TABLE_PARTS.aside}">${task.name}</code>`,
-      ran ? count(Math.round(task.db_rows / task.rounds)) : '暂无数据',
-      ran ? size(task.db_bytes / task.rounds) : '暂无数据',
-      interval, duration(task.last_ms), when(task.last_at, now), count(task.db_rows), size(task.db_bytes),
-      task.capped ? `${count(task.rounds)} 以上` : count(task.rounds),
-    ];
-  });
-  const capped = tasks.some((task) => task.capped) ? ` · 超过 ${count(MAX_ROUNDS_READ)} 轮的任务只算最新的 ${count(MAX_ROUNDS_READ)} 轮` : '';
-  const share = total === 0 ? '' : ` · 合计 ${count(total)} 行，${TASK_LABEL[top.name]}占 ${percent1(top.db_rows / total)}`;
-  return card({ title: '后台任务', meta: `按近 24 小时读的行数排序${share}${capped}`, hint }, html`${table(['任务', '每轮读的行数', '每轮读的大小', '间隔', '上次耗时', '上次运行', '近 24 小时读的行数 ↓', '近 24 小时读的大小', '近 24 小时轮数'], rows, '没有后台任务', 'background', undefined, { tight: true, columns: [{ nowrap: true }, { num: true }, { num: true }, undefined, { num: true }, undefined, { num: true }, { num: true }, { num: true }] })}<p class="${BASE.meta}">${basis}</p>`);
+  if (tasks === null) return box({ title: '后台任务' }, unreadable('后台任务'));
+  if (tasks.length === 0) return box(null, emptyBlock({ title: '还没有后台任务的记录', text: '每轮后台任务结束后记一条。' }, { card: true }));
+  const often = (task: BackgroundTotal): string => !TIMED.has(task.name) ? '有事才运行' : task.gap_ms !== null ? `每 ${period(task.gap_ms)}` : task.rounds > 0 ? '只运行过一次' : '近 24 小时没有运行';
+  return box({ title: '后台任务', meta: '按近 24 小时读的行数排序', hint: `读的行数和大小是近 24 小时的合计，大小只算文本列。超过 ${count(MAX_ROUNDS_READ)} 轮的任务只算最新的 ${count(MAX_ROUNDS_READ)} 轮。` }, listTable(tasks, [
+    { head: '任务', nowrap: true, cell: (task) => TASK_LABEL[task.name] },
+    { head: '多久一次', nowrap: true, cell: often },
+    { head: '上次运行', nowrap: true, cell: (task) => when(task.last_at, now) },
+    { head: '上次耗时', num: true, cell: (task) => duration(task.last_ms) },
+    { head: '运行轮数', num: true, cell: (task) => `${count(task.rounds)}${task.capped ? ' 以上' : ''}` },
+    { head: '读的行数', num: true, cell: (task) => count(task.db_rows) },
+    { head: '读的大小', num: true, cell: (task) => size(task.db_bytes) },
+  ], { name: 'background' }), { flush: true });
 }
 
 /** When a process really ended: the report's time. `at` is when the next start found out. */
@@ -296,7 +293,8 @@ function crashCurves(event: StoredProcessEvent, points: readonly CurvePoint[], r
   const limit = event.heap_limit_bytes ?? reportOf(event)?.heap?.limit_bytes ?? byteTop([...heap, reported]);
   const delayTop = axisTop(delay, 100), gcTop = axisTop(gc, 100);
   const pins = reported === null ? [] : [{ index: CRASH_POINTS, value: reported, label: `崩溃报告 ${size(reported)}` }];
-  return html`<div data-cards>${curve({ title: '堆已用（GB）', labels, xLabels, series: [{ label: '堆已用', values: heap }], max: limit, ticks: ticksOf(limit), tick: gb, value: size, marks, points: pins, table: { head: ['时间', '堆已用'], rows: rows(heap, size) } })}${curve({ title: '事件循环延迟最大值（毫秒）', labels, xLabels, series: [{ label: '延迟最大值', values: delay }], max: delayTop, ticks: ticksOf(delayTop), tick: (value) => count(Math.round(value)), value: duration, marks, table: { head: ['时间', '延迟最大值'], rows: rows(delay, duration) } })}${curve({ title: '垃圾回收暂停（毫秒，每 10 秒合计）', labels, xLabels, series: [{ label: '垃圾回收暂停', values: gc }], max: gcTop, ticks: ticksOf(gcTop), tick: (value) => count(Math.round(value)), value: duration, marks, table: { head: ['时间', '垃圾回收暂停'], rows: rows(gc, duration) } })}</div>`;
+  const figure = (id: string, title: string, drawn: Omit<Curve, 'title' | 'labels' | 'xLabels' | 'untitled' | 'switched'>): Html => box({ title, tail: viewSwitch(`crash-${id}`, title) }, curve({ title, labels, xLabels, untitled: true, switched: true, ...drawn }));
+  return html`<div data-cards>${figure('heap', '堆已用（GB）', { series: [{ label: '堆已用', values: heap }], max: limit, ticks: ticksOf(limit), tick: gb, value: size, marks, points: pins, table: { head: ['时间', '堆已用'], rows: rows(heap, size) } })}${figure('delay', '主线程延迟（毫秒）', { series: [{ label: '延迟最大值', values: delay }], max: delayTop, ticks: ticksOf(delayTop), tick: (value) => count(Math.round(value)), value: duration, marks, table: { head: ['时间', '延迟最大值'], rows: rows(delay, duration) } })}${figure('gc', '垃圾回收暂停（毫秒）', { series: [{ label: '垃圾回收暂停', values: gc }], max: gcTop, ticks: ticksOf(gcTop), tick: (value) => count(Math.round(value)), value: duration, marks, table: { head: ['时间', '垃圾回收暂停'], rows: rows(gc, duration) } })}</div>`;
 }
 
 /** What the opened crash needs beyond its own row. */
@@ -354,22 +352,21 @@ function eventRow(event: StoredProcessEvent, opened: CrashDetail | null, now: Da
 }
 
 function eventList(events: readonly StoredProcessEvent[] | null, total: number | null, opened: CrashDetail | null, now: Date): Html {
-  const hint = '启动、正常停止和异常退出。异常退出的时间取崩溃报告的时间，没有报告时取最后一次活动。';
-  if (events === null) return card({ title: '崩溃和重启', hint }, unreadable('进程事件'));
-  if (events.length === 0) return card({ title: '崩溃和重启' }, emptyBlock({ title: '还没有进程事件', text: 'Hub 服务启动、正常停止和异常退出都记在这里。异常退出时能看到当时在处理的请求和之前 5 分钟的曲线。' }));
+  if (events === null) return box({ title: '启动和退出' }, unreadable('进程事件'));
+  if (events.length === 0) return box(null, emptyBlock({ title: '还没有启动和退出的记录', text: 'Hub 服务每次启动、停止和异常退出记一条；异常退出时能看到当时在处理的请求和之前 5 分钟的曲线。' }, { card: true }));
   const all = total === null ? UNKNOWN : total >= EVENTS_COUNTED ? `${count(EVENTS_COUNTED)} 以上` : count(total);
-  return card({ title: '崩溃和重启', meta: html`显示 ${count(events.length)} / 共 ${all} · 新的在前`, hint }, rowList(events.map((event) => eventRow(event, opened, now)), { id: 'crashes' }));
+  return box({ title: '启动和退出', meta: total !== null && total <= events.length ? `${count(total)} 次` : html`最近 ${count(events.length)} 次，共 ${all} 次`, hint: '异常退出的时间取崩溃报告的时间；没有报告时取最后一次活动。' }, rowList(events.map((event) => eventRow(event, opened, now)), { id: 'crashes', lined: true, flush: true }), { flush: true });
 }
 
 function clientTable(totals: ClientTotals | null, summary: HealthSummary | null, oldest: Html | null): Html {
-  const hint = '名字、版本和平台是客户端自己报的，只作声明；平台要等客户端在 MCP initialize 里声明才有。连接数是最新样本的值，只按名字分，不分平台；调用和 p95 是近 24 小时。';
+  const hint = '名字、版本和平台由客户端自己报告。调用和耗时是近 24 小时的；耗时是 100 次里第 95 慢的那次。';
   const sessions = summary?.fields.mcp_sessions.current ?? null, streams = summary?.fields.console_streams.current ?? null;
   const byClient = summary?.mcp_sessions_by_client ?? null;
-  if (totals === null) return card({ title: '按客户端', hint }, unreadable('客户端的调用'));
+  if (totals === null) return box({ title: '客户端' }, unreadable('客户端的调用'));
   const open = byClient === null ? [] : Object.entries(byClient);
   // A name is whatever a client declares: `constructor` must not find what every object inherits.
   const connectionsOf = new Map(open);
-  if (totals.rows.length === 0 && open.length === 0) return card({ title: '按客户端' }, emptyBlock({ title: '还没有客户端连接', text: '客户端连接 Hub 后，这里按客户端列出平台、连接数、调用量和 p95。' }));
+  if (totals.rows.length === 0 && open.length === 0) return box(null, emptyBlock({ title: '还没有客户端连接', text: '客户端连接后，它的调用次数和耗时列在这里。' }, { card: true }));
   const named = new Set(totals.rows.filter((row) => row.origin === 'mcp').map((row) => row.client_name));
   /** Connections are counted by name: a name past the sample's bound is unknown, one the sample does not list has none. */
   const connections = (row: ClientTotal): unknown => {
@@ -387,9 +384,9 @@ function clientTable(totals: ClientTotals | null, summary: HealthSummary | null,
     const browser = row.origin === 'console';
     return [
       row.client_name !== null ? evidence(row.client_name) : browser ? '浏览器' : '未声明名字',
-      browser ? '不适用' : row.client_platform === null ? unknown('客户端没有声明平台') : evidence(row.client_platform),
+      browser ? '' : row.client_platform === null ? unknown('客户端没有声明平台') : evidence(row.client_platform),
       uiLabelOf('trace_origin', row.origin),
-      browser ? '不适用' : row.client_version === null ? UNKNOWN : evidence(row.client_version),
+      browser ? '' : row.client_version === null ? UNKNOWN : evidence(row.client_version),
       repeat ? html`<span title="连接数只按名字分">同上</span>` : connections(row),
       count(row.calls),
       duration(row.p95_ms),
@@ -400,10 +397,12 @@ function clientTable(totals: ClientTotals | null, summary: HealthSummary | null,
   const cut = totals.capped || (totals.groups > totals.rows.length && totals.rows.at(-1)?.origin === 'mcp');
   const outside = cut ? unknown('这个客户端的调用不在读到的范围里') : null;
   for (const [name, value] of open) if (!named.has(name)) rows.push([evidence(name), outside ?? unknown('近 24 小时没有调用，没有声明可读'), uiLabelOf('trace_origin', 'mcp'), UNKNOWN, value, outside ?? '0', outside ?? '无调用']);
-  const parts: unknown[] = [sessions === null && streams === null ? '连接数未知，调用量和 p95 来自追踪，不受影响' : html`现在 ${shown(sessions, count)} 个 MCP 会话、${shown(streams, count)} 个实时推送流`];
+  const parts: unknown[] = [sessions === null && streams === null ? '现在的连接数读不出' : html`现在 ${shown(sessions, count)} 个连接`];
   if (totals.groups > totals.rows.length) parts.push(`显示 ${count(totals.rows.length)} / 共 ${count(totals.groups)}`);
   if (oldest !== null) parts.push(html`近 24 小时的调用超过 ${count(MAX_ROOTS_READ)} 次，只算最新的 ${count(MAX_ROOTS_READ)} 次，从 ${oldest} 起`);
-  return card({ title: '按客户端', meta: html`${parts.map((part, index) => html`${index === 0 ? '' : ' · '}${part}`)}`, hint }, table(['客户端', '平台', '入口', '客户端版本', '现在的连接', '近 24 小时调用', '近 24 小时 p95'], rows, '没有客户端', 'clients', undefined, { tight: true, columns: [undefined, undefined, undefined, undefined, { num: true }, { num: true }, { num: true }] }));
+  // Few clients say what platform they run on: the column is left out while none does.
+  const platforms = totals.rows.some((row) => row.client_platform !== null), without = <T>(cells: readonly T[]): T[] => platforms ? [...cells] : cells.filter((_, index) => index !== 1);
+  return box({ title: '客户端', meta: html`${parts.map((part, index) => html`${index === 0 ? '' : ' · '}${part}`)}`, hint }, table(without(['客户端', '平台', '入口', '版本', '现在的连接', '调用', '耗时']), rows.map(without), '没有客户端', 'clients', undefined, { flush: true, fold: true, tight: true, columns: without([{ primary: true }, undefined, undefined, undefined, { num: true }, { num: true }, { num: true }]) }), { flush: true });
 }
 
 interface Runs {
@@ -417,125 +416,62 @@ function withRunNow(runs: Runs, hub: HubFacts | undefined, now: Date): Runs {
   return { rows: [{ release: hub.release, first_start: hub.startedAt.toISOString(), last_event: now.toISOString() }, ...runs.rows], total: runs.total + 1 };
 }
 
-function releaseTable(runs: Runs | null, totals: readonly ReleaseTotal[] | null, current: string | null, now: Date): Html {
-  const hint = `一次部署一行：回到早先的发布也是部署，重启不是。部署时间是这次部署后第一次启动的时间。全部 MCP 调用都算，一行超过 ${count(MAX_RELEASE_CALLS_READ)} 次时只算最新的 ${count(MAX_RELEASE_CALLS_READ)} 次。每行算这次部署运行的最后 24 小时，和它下面一行比较。`;
-  if (runs === null || totals === null) return card({ title: '按发布', hint }, unreadable('发布'));
-  if (runs.rows.length === 0) return card({ title: '按发布' }, emptyBlock({ title: '还没有发布的调用记录', text: '有了调用之后，这里列出每个发布的 p95，部署前后是快了还是慢了一眼可比。' }));
-  const retained = now.getTime() - RETENTION_MS;
+/** The last deployments, a row each: when, how many calls it answered, and whether it answered faster or slower than the one before. */
+function releaseList(runs: Runs | null, totals: readonly ReleaseTotal[] | null, current: string | null, now: Date): Html | '' {
+  const hint = '一次部署一行，重启不算。调用和耗时取每次部署运行的最后 24 小时；耗时是 100 次里第 95 慢的那次。';
+  if (runs === null || totals === null) return box({ title: '部署' }, unreadable('部署'));
+  if (runs.rows.length === 0) return '';
   // One more was read than is shown: the last line shown still has a run to compare with. The totals are in the order of the runs.
   const listed = runs.rows.slice(0, RELEASES_SHOWN);
-  const rows = listed.map((run, index) => {
-    const total = totals[index];
-    const before = totals[index + 1]?.p95_ms ?? null;
-    const p95 = total?.p95_ms ?? null;
-    const change = p95 === null
-      ? '暂无数据'
-      : runs.rows[index + 1] === undefined
-        ? unknown('进程事件里没有上一个发布：已过 14 天保留期，或恢复备份时清空了')
-        : before === null
-          ? unknown('上一个发布没有 MCP 调用')
-          : Math.round(Math.abs(p95 - before)) === 0 ? '没有变化' : `${p95 > before ? '慢了' : '快了'} ${duration(Math.abs(p95 - before))}`;
-    const first = Date.parse(run.first_start), last = Date.parse(run.last_event);
-    const running = index === 0 && run.release === current;
-    const span = running ? html`已运行 ${duration(now.getTime() - first)}` : first <= retained ? html`运行到 ${when(run.last_event, now)}；只算保留期内` : html`运行 ${duration(last - first)}`;
-    const deployed = new Date(first);
-    return [
-      // The deployment's time and 部署 keep to one line (the table's nowrap); 当前 may go under them.
-      html`<span class="${TABLE_PARTS.nowrap}"><time class="${whenClass({ mono: true })}" datetime="${run.first_start}" title="${hoverTime(run.first_start)}">${two(deployed.getMonth() + 1)}-${two(deployed.getDate())} ${two(deployed.getHours())}:${two(deployed.getMinutes())}</time> 部署</span>${running ? html` ${chip('当前', 'pass')}` : ''}`,
-      span,
-      total === undefined ? UNKNOWN : total.capped ? `${count(total.calls)} 以上` : count(total.calls),
-      p95 === null ? '无调用' : duration(p95),
-      change,
-      technicalCode(run.release),
-    ];
-  });
-  const meta = `MCP 调用 · 每次部署运行的最后 24 小时，只算 14 天保留期内${runs.total > listed.length ? ` · 显示 ${count(listed.length)} / 共 ${count(runs.total)}` : ''}`;
-  return card({ title: '按发布', meta, hint }, table(['发布', '运行时段', '调用', 'p95', '比上一个发布', '发布号'], rows, '没有发布', 'releases', undefined, { tight: true, columns: [undefined, undefined, { num: true }, { num: true }] }));
+  return box({ title: '部署', ...(runs.total > listed.length ? { meta: `最近 ${count(listed.length)} 次，共 ${count(runs.total)} 次` } : {}), hint }, rowList(listed.map((run, index) => {
+    const total = totals[index], p95 = total?.p95_ms ?? null, before = totals[index + 1]?.p95_ms ?? null, running = index === 0 && run.release === current;
+    const change = p95 === null || before === null || before === 0 ? undefined : Math.abs(p95 - before) / before < 0.05 ? '和上一次差不多' : `比上一次${p95 > before ? '慢' : '快'} ${percent(Math.abs(p95 - before) / before)}`;
+    return { title: html`${when(run.first_start, now)} 部署`, facts: [total === undefined ? '调用次数未知' : total.calls === 0 ? '没有调用' : `${count(total.calls)}${total.capped ? ' 以上' : ''} 次调用`, ...(p95 === null ? [] : [`耗时 ${duration(p95)}`]), ...(change === undefined ? [] : [change])], ...(running ? { state: chip('当前', 'pass') } : {}) };
+  }), { label: '部署', lined: true, flush: true }), { flush: true });
 }
 
 function observation(writer: WriterStats | null, summary: HealthSummary | null, points: readonly CurvePoint[] | null): Html {
-  const failed = points?.reduce((sum, point) => sum + point.failed, 0);
-  const counted = (value: number | undefined): unknown => (value === undefined ? UNKNOWN : count(value));
-  const first = html`<section class="${statsClass({ plain: true })}">${kpi('写入延迟 p95', shown(writer?.writeDelayP95Ms, duration), { note: writer !== null && writer.writeDelayP95Ms === null ? '还没有写入过' : `每 ${FLUSH_MS / 1000} 秒或攒够 ${BATCH_ROWS} 行写一次`, hint: '一行从进队列到写进数据库等了多久，最新 1,000 行的 p95。' })}${kpi('队列', counted(writer?.queued), { unit: '行', note: `上限 ${count(QUEUE_ROWS)} 行` })}${kpi('丢弃', counted(writer?.dropped), { unit: '行', note: '队列满时丢弃' })}${kpi('写入失败', counted(writer?.failed), { unit: '行' })}</section>`;
-  const second = html`<section class="${statsClass({ plain: true })}">${kpi('已写入', counted(writer?.written), { unit: '行' })}${kpi('每批写入耗时', shown(writer?.lastBatchMs, duration), { note: '最近一批' })}${kpi('没有写入的样本', summary === null ? UNKNOWN : count(summary.dropped_samples), { unit: '个', note: '近 24 小时' })}${kpi('读取失败的样本', shown(failed, count), { unit: '个', note: '近 24 小时' })}</section>`;
-  return card({ title: '观测自身', meta: '写入的计数从本次启动算起', hint: '写入观测数据不阻塞请求；队列满时丢弃并计数。进程异常退出时，还没写入的数据会丢失，不计入丢弃数。' }, html`${first}${second}`);
+  const counted = (value: number | undefined, unit: string): unknown => (value === undefined ? UNKNOWN : `${count(value)} ${unit}`);
+  return fold('诊断数据的写入', facts([
+    ['已写入', counted(writer?.written, '行')], ['丢弃', counted(writer?.dropped, '行')], ['写入失败', counted(writer?.failed, '行')], ['排队', html`${counted(writer?.queued, '行')}，上限 ${count(QUEUE_ROWS)} 行`],
+    ['写入延迟', shown(writer?.writeDelayP95Ms, duration)], ['没有写入的样本', summary === null ? UNKNOWN : `${count(summary.dropped_samples)} 个`], ['读取失败的样本', shown(points?.reduce((sum, point) => sum + point.failed, 0), (value) => `${count(value)} 个`)],
+  ], { wide: true }), { compact: true });
 }
 
-const SLOW_QUERIES = card({ title: '最慢的查询' }, html`<p class="${BASE.meta}">这里还不显示。在运行 Hub 的服务器上执行 ${code('circle-hub db top')} 查看。</p>`);
-const NO_SAMPLES = emptyBlock({ title: '近 24 小时没有资源样本', text: 'Hub 服务运行后每 10 秒写一个样本，这里会出现主线程、内存、沙箱、连接池、数据库、磁盘和请求的当前值和 24 小时曲线。' });
-const HINT = '主线程、内存、沙箱、连接池、数据库、磁盘和请求的当前值和曲线，后台任务，崩溃和重启。只有管理员可见。诊断数据保留 14 天，不作根据。';
+const NO_SAMPLES = emptyBlock({ title: '近 24 小时没有资源样本', text: 'Hub 服务运行后每 10 秒记一次主线程、内存、数据库和磁盘的读数。' }, { card: true });
 
 /** The tabs of the page, in the order shown. A crash asked for by `event` opens the tab that lists it. */
-const HEALTH_TABS = ['alerts', 'resources', 'tasks', 'events', 'clients', 'releases', 'self'] as const;
+const HEALTH_TABS = ['overview', 'tasks', 'events', 'clients'] as const;
 type HealthTab = typeof HEALTH_TABS[number];
-const HEALTH_TAB_LABEL: Record<HealthTab, string> = { alerts: '告警', resources: '资源', tasks: '后台任务', events: '崩溃和重启', clients: '按客户端', releases: '按发布', self: '观测自身' };
+const HEALTH_TAB_LABEL: Record<HealthTab, string> = { overview: '概况', tasks: '后台任务', events: '重启和部署', clients: '客户端' };
 
-interface AlertHit {
-  id: string;
-  text: string;
-  next: string;
-}
+/** Something an administrator has to see to: what it is, and where he does it. */
+interface AlertHit { text: Html; next: Html }
 
 async function collectAlerts(ctx: PageContext, summary: HealthSummary | null, background: BackgroundTotal[] | null, now: Date): Promise<AlertHit[]> {
-  const hits: AlertHit[] = [];
-  if (ctx.rebuildNeeded) {
-    hits.push({ id: 'A10', text: `库结构不兼容，需要重建：${ctx.rebuildNeeded.reason}`, next: '打开 /console/rebuild，按维护流程重建。' });
-  }
+  const hits: AlertHit[] = [], old = (at: string): boolean => { const age = now.getTime() - Date.parse(at); return Number.isFinite(age) && age > STALE_MS; };
+  if (ctx.rebuildNeeded) hits.push({ text: html`数据库结构不兼容，需要重建`, next: html`${ctx.rebuildNeeded.reason}。${link('/console/rebuild', '打开重建页')}` });
   try {
-    const storage = await storageFacts(ctx);
-    if (storage.backups === null) {
-    } else if (storage.backups.count === 0) {
-      hits.push({ id: 'A9', text: '尚无备份', next: '在设置页用备份命令做一份校验过的备份。' });
-    } else if (storage.backups.latest_at !== null) {
-      const age = now.getTime() - Date.parse(storage.backups.latest_at);
-      if (Number.isFinite(age) && age > BACKUP_STALE_MS) {
-        hits.push({ id: 'A9', text: `最近备份已超过 7 天（${when(storage.backups.latest_at)}）`, next: '在设置页再做备份。' });
-      }
-    }
-  } catch { }
+    const { backups } = await storageFacts(ctx);
+    const toBackup = link('/console/settings', '查看备份命令');
+    if (backups?.count === 0) hits.push({ text: html`还没有备份`, next: toBackup });
+    else if (backups && backups.latest_at !== null && old(backups.latest_at)) hits.push({ text: html`最近一次备份超过 7 天`, next: html`${when(backups.latest_at)} 备份。${toBackup}` });
+  } catch { /* unknown stays unsaid: nothing here claims that all is well */ }
   const disk = summary?.fields.data_free_bytes.current ?? null;
-  if (disk !== null && disk < DISK_LOW_BYTES) {
-    hits.push({ id: 'A9', text: `数据目录可用空间不足 ${size(DISK_LOW_BYTES)}（现 ${size(disk)}）`, next: '清理磁盘或扩大数据卷后再备份/重置。' });
-  }
-  if (background !== null) {
-    const sync = background.find((row) => row.name === 'sync-knowledge');
-    if (sync !== undefined) {
-      const age = now.getTime() - Date.parse(sync.last_at);
-      if (Number.isFinite(age) && age > BACKUP_STALE_MS) {
-        hits.push({ id: 'A8', text: `知识同步上次运行已超过 7 天（${when(sync.last_at)}）`, next: '到「后台任务」页核对 sync-knowledge；成员也可在知识库看同步条。' });
-      }
+  if (disk !== null && disk < DISK_LOW_BYTES) hits.push({ text: html`磁盘可用空间不足 ${size(DISK_LOW_BYTES)}`, next: html`现在还有 ${size(disk)}。清理磁盘或扩大数据卷。` });
+  const sync = background?.find((row) => row.name === 'sync-knowledge');
+  if (sync !== undefined && old(sync.last_at)) hits.push({ text: html`知识同步超过 7 天没有运行`, next: html`上次 ${when(sync.last_at)}。${link('/console/health', '查看后台任务', { tab: 'tasks' })}` });
+  try {
+    for (const entry of (await ctx.deps.leases?.view('', true))?.entries ?? []) {
+      const held = now.getTime() - Date.parse(entry.since);
+      if (entry.until !== null || !Number.isFinite(held) || held < LEASE_HOLD_MS) continue;
+      hits.push({ text: html`${entry.key} 被占用超过 24 小时，没有到期时间`, next: html`${entry.user === undefined ? '没有记录的账户' : await ctx.userName(entry.user)} 从 ${when(entry.since)} 起占用。不再需要时在服务器上释放；释放不代表远端已经停止。` });
     }
-  }
-  const leases = ctx.deps.leases;
-  if (leases !== undefined) {
-    try {
-      const { entries } = await leases.view('', true);
-      for (const entry of entries) {
-        if (entry.until !== null) continue;
-        const held = now.getTime() - Date.parse(entry.since);
-        if (!Number.isFinite(held) || held < LEASE_HOLD_MS) continue;
-        const who = entry.user === undefined ? '未知账户' : await ctx.userName(entry.user);
-        hits.push({
-          id: 'A1',
-          text: `租约 ${entry.key} 自 ${when(entry.since)} 被持有且没有到期时间（持有人 ${who}）`,
-          next: '核对占用运行是否仍需要；结束后释放租约。本地释放不能代替远端停止执行。',
-        });
-      }
-    } catch { }
-  }
+  } catch { /* unknown stays unsaid */ }
   return hits;
 }
 
-function alertsPanel(hits: AlertHit[]): Html {
-  if (hits.length === 0) {
-    return card({ title: '告警' }, html`<p class="${BASE.meta}">当前没有已判定的告警（租约无到期、备份过期、磁盘不足、知识同步失败、需要重建）。读不到的数据不会标成正常。</p>`);
-  }
-  return card({ title: '告警', meta: count(hits.length) }, table(
-    ['编号', '条件', '下一步'],
-    hits.map((hit) => [hit.id, hit.text, hit.next]),
-    '没有告警',
-  ));
-}
+const alertsCard = (hits: readonly AlertHit[]): Html | '' => hits.length === 0 ? '' : box({ title: '要处理的', meta: `${count(hits.length)} 件` }, rowList(hits.map(({ text, next }) => ({ lead: icon('warn'), title: text, facts: [next] })), { label: '要处理的', lined: true, flush: true }), { flush: true });
 
 export async function healthPage(ctx: PageContext, sources: HealthPageSources | undefined, log: (line: string) => void): Promise<PageResult> {
   const now = ctx.deps.now?.() ?? new Date();
@@ -556,23 +492,21 @@ export async function healthPage(ctx: PageContext, sources: HealthPageSources | 
   // Decision 151, step 8: one part a tab, and a tab reads only what it shows. The page used to make nine reads, one after the
   // other, for six blocks down one page. The latest sample is read on every tab: it is the line under the title.
   const asked = ctx.url.searchParams.get('tab');
-  const tab: HealthTab = ctx.url.searchParams.has('event') ? 'events' : HEALTH_TABS.find((key) => key === asked) ?? 'alerts';
+  const tab: HealthTab = ctx.url.searchParams.has('event') ? 'events' : HEALTH_TABS.find((key) => key === asked) ?? 'overview';
   // One after the other: the reads share one connection, and a page that reports on load keeps to one at a time.
   const summary = await read('样本', (s) => s.health.summary(by, { since: from }));
-  const uptime = ctx.hub === undefined ? [] : [`本次启动已运行 ${duration(now.getTime() - ctx.hub.startedAt.getTime())}`];
-  const facts = summary === null ? [html`最新样本 ${UNKNOWN}`, ...uptime] : summary.latest === null ? ['近 24 小时没有样本', 'Hub 服务运行后每 10 秒写一个'] : [html`最新样本 ${when(summary.latest, now)}`, '每 10 秒一个', ...uptime];
+  const uptime = ctx.hub === undefined ? [] : [`已运行 ${duration(now.getTime() - ctx.hub.startedAt.getTime())}`];
+  const told = [...uptime, summary === null ? '最新的读数未知' : summary.latest === null ? '近 24 小时没有读数' : html`读数时间 ${when(summary.latest, now)}`];
   const curveOf = () => read('曲线', (s) => s.health.curve(by, { from, to, points: CURVE_POINTS }));
   const eventsOf = () => read('进程事件', (s) => s.health.events(by, { limit: EVENTS_SHOWN }));
   let content: Html;
-  if (tab === 'alerts') {
+  if (tab === 'overview') {
     const background = await read('后台任务', (s) => s.traces.background(by, { since: from.toISOString(), retained }));
-    content = alertsPanel(await collectAlerts(ctx, summary, background, now));
-  } else if (tab === 'resources') {
-    const curvePoints = await curveOf();
+    const alerts = alertsCard(await collectAlerts(ctx, summary, background, now)), curvePoints = await curveOf();
     const crashes = (await eventsOf())?.filter((event) => event.kind === 'abnormal_exit') ?? [];
     const points = curvePoints ?? Array.from({ length: CURVE_POINTS }, (_, index): CurvePoint => ({ at: new Date(from.getTime() + index * POINT_MS).toISOString(), last_at: null, samples: 0, failed: 0, dropped: 0, event_loop_delay_max_ms: null, heap_used_bytes: null, gc_pause_ms: null, sandbox_running: null, sandbox_waiting: null, pool_in_use: null, pool_waiting: null, pg_active_connections: null, pg_waiting_locks: null, data_free_bytes: null, requests_in_flight: null }));
     const fresh = summary !== null && curvePoints !== null && summary.samples === 0;
-    content = fresh ? card({ title: '资源' }, NO_SAMPLES) : resourceCards(summary, points, crashes, now);
+    content = html`${alerts}${fresh ? box(null, NO_SAMPLES) : resourceCards(summary, points, crashes, now)}${observation(sources?.writer() ?? null, summary, curvePoints)}`;
   } else if (tab === 'tasks') {
     content = backgroundTable(await read('后台任务', (s) => s.traces.background(by, { since: from.toISOString(), retained })), now);
   } else if (tab === 'events') {
@@ -590,24 +524,19 @@ export async function healthPage(ctx: PageContext, sources: HealthPageSources | 
       const accounts = ids.length === 0 ? new Map<string, string>() : await read('账号', async () => new Map((await ctx.deps.records.principals.some(ids)).map((user) => [user.id, user.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : user.name])));
       opened = { event: openEvent, points, names: accounts };
     }
-    content = eventList(events, eventTotal, opened, now);
-  } else if (tab === 'clients') {
-    const clients = await read('客户端', (s) => s.traces.clients(by, { since: from.toISOString(), limit: CLIENTS_SHOWN }));
-    content = clientTable(clients, summary, clients?.capped === true && clients.oldest !== null ? stamp(clients.oldest) : null);
-  } else if (tab === 'releases') {
     const runs = await read('发布', async (s) => withRunNow(await s.health.releases(by, { limit: RELEASES_SHOWN + 1, events: RELEASE_EVENTS_READ }), ctx.hub, now));
     // A run ends where the line above it begins.
     const releases = runs === null ? null : await read('发布的调用', (s) => s.traces.releases(by, { runs: runs.rows.map((run, index) => ({ release: run.release, from: run.first_start, until: runs.rows[index - 1]?.first_start ?? null })), retained, windowMs: DAY_MS }));
-    content = releaseTable(runs, releases, ctx.hub?.release ?? null, now);
+    content = board(eventList(events, eventTotal, opened, now), [releaseList(runs, releases, ctx.hub?.release ?? null, now)]);
   } else {
-    content = html`${observation(sources?.writer() ?? null, summary, await curveOf())}
-${SLOW_QUERIES}`;
+    const clients = await read('客户端', (s) => s.traces.clients(by, { since: from.toISOString(), limit: CLIENTS_SHOWN }));
+    content = clientTable(clients, summary, clients?.capped === true && clients.oldest !== null ? stamp(clients.oldest) : null);
   }
   const tabs = segments('运行状况内容', HEALTH_TABS.map((key) => ({
-    href: href('/console/health', key === 'alerts' ? {} : { tab: key }),
+    href: href('/console/health', key === 'overview' ? {} : { tab: key }),
     label: HEALTH_TAB_LABEL[key],
     current: key === tab,
   })), 'data-health-tabs');
-  const body = html`<div class="hub-column" data-health>${tabs}<div data-health-tab="${tab}">${content}</div></div>`;
-  return { status: 200, body: page(ctx.chrome('运行状况', { active: 'health', hint: HINT, facts }), body) };
+  const body = html`<div class="hub-column" data-health>${tabs}<div class="hub-column" data-health-tab="${tab}">${content}</div></div>`;
+  return { status: 200, body: page(ctx.chrome('运行状况', { active: 'health', hint: '诊断数据只有管理员可见，保留 14 天，不作为任务的依据。', facts: told }), pageLayout(body, { inspector: null })) };
 }

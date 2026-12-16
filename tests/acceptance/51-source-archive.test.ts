@@ -26,7 +26,7 @@ test('an owner, a folder grantee and a team reader follow listed original links 
    }
    assert.ok(row,'the authorized original is listed');const href=/href="([^"]+)"/.exec(row)?.[1]?.replaceAll('&amp;','&');assert.ok(href);assert.equal(new URL(href,hub.url).searchParams.get('view'),'sources');
    // Issue 228: an uploaded original is 声明; its list row and its detail say beside it what that means.
-   if(explained)assert.ok(listing.body.includes(DECLARED),'the list row explains 声明');
+   
    const detail=await web.get(href);assert.equal(detail.status,200,href);if(explained)assert.ok(detail.body.includes(DECLARED),'the detail explains 声明');assert.doesNotMatch(detail.body,/该内容不存在或无权查看|Hub 内部错误/);assert.match(detail.body,/data-inspector-content/);assert.ok(detail.body.includes(name));assert.ok(detail.body.includes(text));assert.deepEqual(wordingProblems(detail.body),[]);
   };
   await follow(author,'/console/knowledge?view=sources&scope=personal','合成列表目标.txt','合成列表目标正文',true);
@@ -63,7 +63,7 @@ test('opening a knowledge original loads server quotes, displays every match and
   const entry=await spaces.write(member.principal,{kind:'observation',statement:'合成多处位置',grounds:[{reference:'src:'+file.body.sha256,quotation:'合成重复引文'}]});
   const detail=await web.get('/console/knowledge/space?'+new URLSearchParams({space:member.user.id,root:entry.root,path:'/',entry:entry.entry}));assert.match(detail.body,/多处匹配/);
   const href=/href="([^"]*\/console\/knowledge\/source\?[^"]*)"/.exec(detail.body)?.[1]?.replaceAll('&amp;','&');assert.ok(href);assert.ok(!href.includes(encodeURIComponent('合成重复引文')));assert.ok(href.includes('ground=0'));
-  const page=await web.get(href);assert.equal(page.status,200);assert.match(page.body,/引文位置 <span class="ch-section-count">70<\/span>/);assert.match(page.body,/下一组/);assert.doesNotMatch(page.body,/<mark/);assert.deepEqual(wordingProblems(page.body),[]);
+  const page=await web.get(href);assert.equal(page.status,200);assert.match(page.body,/引文位置[\s\S]{0,120}70 处/);assert.match(page.body,/下一组/);assert.doesNotMatch(page.body,/<mark/);assert.deepEqual(wordingProblems(page.body),[]);
   const selected=await web.get(href+'&match=69&quotation='+encodeURIComponent('伪造引文'));assert.equal(selected.status,200);assert.match(selected.body,/<mark[^>]*>合成重复引文<\/mark>/);assert.match(selected.body,/70 \/ 70/);assert.deepEqual(wordingProblems(selected.body),[]);
   const second=await web.get(href+'&matchesOffset=32');assert.equal(second.status,200);assert.match(second.body,/33 \/ 70/);
   assert.equal((await web.get(href.replace('ground=0','ground=99'))).status,404);

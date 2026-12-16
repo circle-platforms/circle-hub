@@ -6,8 +6,6 @@
 import type { SourceBinding } from '../../../contracts/src/run.ts';
 import { canonicalize } from '../../records/api.ts';
 import { subjectIdentities } from '../../runs/api.ts';
-import { count } from './numbers.ts';
-import { requestTotals, type RequestGroup } from './requests.ts';
 import { packIdOf, type TaskRow } from './tasks.ts';
 
 export interface Work {
@@ -33,14 +31,8 @@ export interface Work {
   pending: number;
 }
 
-/** How runs become tasks and what a task's figures count, in the words every page that lists tasks says it with. */
-export const TASK_RULE = '同一成员用同一工作流，以同样的输入和启动参数对同一批条目多次运行，算一个任务；每个条目按已读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果';
-
-/** What a row says of a task that may have runs the page did not read: the page holds the newest runs only, so the task may reach beyond them. */
-export const NOT_READ = '更早的运行未读取';
-
-/** How many runs a task has as far as a page read: all of them when it read every run, at least so many when it read only the newest. */
-export const runsText = (runs: number, cut: boolean): string => `${cut ? '至少运行' : '共运行'} ${count(runs)} 次`;
+/** A run as a row whose statistics nobody read: enough to tell pieces of work apart and count them. */
+export const unread = (run: TaskRow['run']): TaskRow => ({ run, statistics: null, phase: null, pending: 0 });
 
 const startedAt = (task: TaskRow): number => Date.parse(task.run.started_at);
 const delivered = (task: TaskRow): boolean => task.statistics?.phase === 'completed' && task.statistics.disposition === 'accepted';
@@ -124,29 +116,30 @@ export function worksOf(tasks: readonly TaskRow[]): Work[] {
   }).sort((a, b) => startedAt(b.rounds[0]) - startedAt(a.rounds[0]));
 }
 
+/** What counts as one task, for the pages that list them. */
+export const TASK_DEFINITION = '一次会话里做的一项工作算一个任务。在同一次会话里对同样的内容重做，仍是这个任务；换一次会话重做，算另一个任务。';
+
+/**
+ * The tasks of these runs: each piece of work one client session created, the newest first. A run the Hub recorded no session for
+ * belongs with the runs it names as its predecessors, and with no other: nothing says which conversation it was started in.
+ */
+export function tasksOf(rows: readonly TaskRow[]): Work[] {
+  const known = new Map(rows.map((row) => [row.run.run, row.run]));
+  const origin = (run: TaskRow['run']): string => {
+    if (run.session !== undefined) return JSON.stringify([run.runner ?? run.host, run.session]);
+    const seen = new Set([run.run]);
+    let first = run;
+    for (;;) {
+      const before = first.predecessor === undefined ? undefined : known.get(first.predecessor);
+      if (before === undefined || before.session !== undefined || seen.has(before.run)) return first.run;
+      seen.add(before.run);
+      first = before;
+    }
+  };
+  return [...Map.groupBy(rows, (row) => origin(row.run)).values()].flatMap(worksOf).sort((a, b) => startedAt(b.rounds[0]) - startedAt(a.rounds[0]));
+}
+
 /** The runs whose figures count: the current runs of every piece of work. */
 export function currentRuns(works: readonly Work[]): Set<string> {
   return new Set(works.flatMap((work) => work.current.map((task) => task.run.run)));
-}
-
-/**
- * What a piece of work still owes: its undecided requirements, which follow the items (those of the current runs), and the
- * kinds of request waiting on any run of it (the groups of requests.ts, each counted once however many of the runs put it).
- * A request waits until the engine closes it, whichever run later handed in over the same items: the engine answers only
- * the continuation requests of the run a revision names as its predecessor and leaves the others open, even on a run that
- * was superseded (hub/runs/engine/README.md, Supersession). The page reads the waiting requests of every run it holds and
- * leaves it to the engine to say which are closed. `requests` is the number of kinds of request and `rows` the number of
- * requests they are on the runs of this work (a kind asked of three recipients is one of the first and three of the second).
- * `elsewhere` says that some of what is owed lies on a run other than the one the work speaks by, so a row that opens that
- * run alone would not show it.
- */
-export function owedOf(work: Work, groups: readonly RequestGroup[]): { pending: number; requests: number; rows: number; elsewhere: boolean } {
-  const lead = work.lead.run.run, runs = new Set(work.rounds.map((task) => task.run.run));
-  const { kinds, rows } = requestTotals(groups, runs);
-  return {
-    pending: work.pending,
-    requests: kinds,
-    rows,
-    elsewhere: work.current.some((task) => task !== work.lead && task.pending > 0) || groups.some((group) => group.runs.some((run) => run !== lead && runs.has(run))),
-  };
 }

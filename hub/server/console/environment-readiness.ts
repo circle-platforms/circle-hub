@@ -1,8 +1,9 @@
 import type { EnvironmentReadiness, EnvironmentReadinessCheck, EnvironmentReadinessExecutor } from '../../dispatch/api.ts';
-import { code, html, type Html } from './html.ts';
-import { technical } from './presentation.ts';
-import { box, callout, chip, when, type Tone } from './ui.ts';
+import { asChild, code, fromDesign, html, type Html } from './html.ts';
+import { facts, technical } from './presentation.ts';
+import { box, callout, when, type Tone } from './ui.ts';
 import { BASE } from 'circle-design/base';
+import { requirements, type RequirementRow } from 'circle-design/components/requirement-row';
 
 export function readinessSatisfiedChip(satisfied: boolean | null): { text: string; tone: Tone } {
   if (satisfied === true) return { text: '已确认', tone: 'pass' };
@@ -10,48 +11,37 @@ export function readinessSatisfiedChip(satisfied: boolean | null): { text: strin
   return { text: '未知', tone: 'unknown' };
 }
 
-export function readinessCheckBlock(check: EnvironmentReadinessCheck): Html {
-  const state = readinessSatisfiedChip(check.satisfied);
-  const disclose = check.satisfied !== true && (check.missing_fact !== undefined || check.next_action !== undefined);
-  return html`<div class="hub-column" data-readiness-check data-condition="${check.condition}">
-<div class="${BASE.actions}">${chip(state.text, state.tone)}<span>${check.label}</span><span class="${BASE.meta}" data-condition-id>${check.condition}</span><span class="${BASE.meta}">${when(check.observed_at)}</span></div>
-${disclose ? html`<p class="${BASE.meta}">缺什么：${check.missing_fact ?? '未说明'}；下一步：${check.next_action ?? '未说明'}</p>` : ''}
-</div>`;
-}
+const checkRow = (check: EnvironmentReadinessCheck): RequirementRow => {
+  const state = readinessSatisfiedChip(check.satisfied), owed = check.satisfied !== true && (check.missing_fact !== undefined || check.next_action !== undefined);
+  return {
+    name: check.label,
+    mark: check.satisfied === true ? 'pass' : check.satisfied === false ? 'fail' : 'none',
+    state: state.text,
+    more: asChild(html`<div data-readiness-check data-condition="${check.condition}">${owed ? html`<p>缺什么：${check.missing_fact ?? '未说明'}</p><p>下一步：${check.next_action ?? '未说明'}</p>` : ''}<p class="${BASE.meta}">${when(check.observed_at)} 核对</p></div>`),
+  };
+};
+export const readinessChecks = (checks: readonly EnvironmentReadinessCheck[]): Html => fromDesign(requirements({ label: '就绪核对', flush: true, rows: checks.map(checkRow) }));
 
 export function readinessUnknownNotice(missing = '报告尚未接线', next = '请管理员在 Hub 装配中接入只读就绪报告后重读'): Html {
   return callout('unknown', html`只读报告未知。缺什么：${missing}；下一步：${next}`);
 }
 
-function occupancyLines(row: EnvironmentReadinessExecutor): Html {
-  if (row.occupancy === null) return html`<p class="${BASE.meta}">本地租约占用未知</p>`;
-  if (row.occupancy.length === 0) return html`<p class="${BASE.meta}">本地声明资源没有有效租约（不表示物理空闲）</p>`;
-  return html`${row.occupancy.map((entry) => html`<p class="${BASE.meta}">${entry.mine ? '本人占用' : '他人占用'} · 自 ${when(entry.since)}${entry.until ? html` · 至 ${when(entry.until)}` : html` · 不限时长`}</p>`)}`;
+function occupancyText(row: EnvironmentReadinessExecutor): Html {
+  if (row.occupancy === null) return html`读不到`;
+  if (row.occupancy.length === 0) return html`没有人预订`;
+  return html`${row.occupancy.map((entry) => html`<div>${entry.mine ? '本人占用' : '他人占用'} · 自 ${when(entry.since)}${entry.until ? html` 至 ${when(entry.until)}` : ''}</div>`)}`;
 }
 
-function executorBlock(row: EnvironmentReadinessExecutor): Html {
-  return html`<section class="hub-column" data-readiness-executor data-ordinal="${row.ordinal}">
-${row.executor === undefined ? '' : technical(html`${code(row.executor)}`, '查看执行器身份')}
-${row.checks.map(readinessCheckBlock)}
-${occupancyLines(row)}
-${row.baseline_registrations.length ? html`<p class="${BASE.meta}">基线登记元数据：${row.baseline_registrations.map((item) => html`第 ${item.ordinal} 项 ${when(item.recorded_at)}`)}</p>` : ''}
-</section>`;
+/** One executor of the report: its checks, then who holds it and when its baselines were recorded. */
+export function readinessExecutor(row: EnvironmentReadinessExecutor): Html {
+  return html`<div class="hub-column" data-readiness-executor data-ordinal="${row.ordinal}">${readinessChecks(row.checks)}${facts([['预订', occupancyText(row)], ...(row.baseline_registrations.length ? [['基线登记', html`${row.baseline_registrations.map((item) => html`<div>第 ${item.ordinal} 项 · ${when(item.recorded_at)}</div>`)}`] as const] : [])])}${row.executor === undefined ? '' : technical(html`${code(row.executor)}`, '查看编号')}</div>`;
 }
 
 export function readinessReportCard(report: EnvironmentReadiness): Html {
-  if (report.target === null) {
-    return box(
-      { title: '测试环境就绪', meta: when(report.observed_at) },
-      html`${readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '核对目标配置与账户分配后重读')}
-${report.limitations.map((line) => html`<p class="${BASE.meta}">${line}</p>`)}`,
-    );
-  }
-  return box(
-    { title: report.target, meta: html`观察 ${when(report.observed_at)}`, hint: '只读观察，不作上机或预订许可' },
-    html`${report.executors.map(executorBlock)}
-${report.missing_fact || report.next_action ? html`<p class="${BASE.meta}">缺什么：${report.missing_fact ?? '未说明'}；下一步：${report.next_action ?? '未说明'}</p>` : ''}
-${report.limitations.map((line) => html`<p class="${BASE.meta}">${line}</p>`)}`,
-  );
+  const limits = [...report.limitations].join('；');
+  if (report.target === null) return box({ title: '运行环境', hint: limits }, readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '核对目标配置与账户分配后重读'));
+  return box({ title: report.target, meta: html`${when(report.observed_at)} 核对`, hint: limits },
+    html`<div class="hub-column">${report.executors.map(readinessExecutor)}${report.missing_fact || report.next_action ? html`<p>缺什么：${report.missing_fact ?? '未说明'}；下一步：${report.next_action ?? '未说明'}</p>` : ''}</div>`);
 }
 
 export async function loadReadinessReports(

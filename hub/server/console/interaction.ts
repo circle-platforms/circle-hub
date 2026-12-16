@@ -12,19 +12,21 @@ export const INTERACTION_SCRIPT = `(() => {
  const visible = (node) => node.getClientRects().length > 0 && !node.closest('[inert]');
  const details = (root) => [...root.querySelectorAll('details')].map((node,i) => [node.id || (node.querySelector('summary')?.textContent.trim() || '') + ':' + i,node]);
  const fields = (root) => [...root.querySelectorAll('input,textarea,select')].filter(node => node.name && node.type !== 'hidden' && node.type !== 'password' && node.type !== 'file');
+ // A checkbox, or a choice outside any form: the switch between a chart and its table.
+ const kept = (node) => node.type === 'checkbox' || node.type === 'radio' && !node.form;
  const fieldKey = (node) => (node.form?.getAttribute('action') || '') + ':' + node.name + ':' + (node.type === 'checkbox' || node.type === 'radio' ? node.value : '');
  const scrollNodes = (root) => [...root.querySelectorAll('.ch-app-pane,.ch-nav-scroll,.ch-app-side,.ch-table-scroll')];
  const snapshot = (root) => ({
   open: new Map(details(root).map(([key,node]) => [key,node.open])),
   scroll: scrollNodes(root).map(node => [node.scrollLeft,node.scrollTop]),
-  checks: new Set(fields(root).filter(node => node.type === 'checkbox' && node.checked).map(fieldKey)),
+  checks: new Set(fields(root).filter(node => kept(node) && node.checked).map(fieldKey)),
   focus: root.contains(document.activeElement) ? {id:document.activeElement.id,href:document.activeElement.getAttribute('href'),chart:document.activeElement.dataset.chartIndex} : null,
  });
  const updateBulk = (root) => { for (const form of root.querySelectorAll('[data-knowledge-selection]')) { const node = form.querySelector('[data-bulk-count]'); if (node) node.textContent = '已选 ' + form.querySelectorAll('input[name="selected_entry"]:checked').length + ' 条'; } };
  const restore = (root,saved) => {
   for (const [key,node] of details(root)) if (saved.open.has(key)) node.open = saved.open.get(key);
   scrollNodes(root).forEach((node,i) => { if (saved.scroll[i]) { node.scrollLeft = saved.scroll[i][0]; node.scrollTop = saved.scroll[i][1]; } });
-  for (const field of fields(root)) if (field.type === 'checkbox' && !field.disabled && saved.checks.has(fieldKey(field))) field.checked = true;
+  for (const field of fields(root)) if (kept(field) && !field.disabled && saved.checks.has(fieldKey(field))) field.checked = true;
   updateBulk(root);
   const focus = saved.focus;let node = focus?.id ? root.querySelector('#'+CSS.escape(focus.id)) : null;
   if (!node && focus?.href) node = [...root.querySelectorAll('a[href]')].find(node => node.getAttribute('href') === focus.href);
@@ -150,7 +152,7 @@ export const INTERACTION_SCRIPT = `(() => {
     if (target?.matches('.ch-dialog-layer')) { dialogParents.set(target.id,location.hash !== url.hash ? location.hash : '');dialogOpeners.set(target.id,link);dialogOpener = link; }
     return;
    }
-   if (link.matches('.ch-chip,.ch-page-tabs a,[data-enhance]') || link.closest('[data-row-href]')) { event.preventDefault();void navigate(url); }
+   if (link.matches('.ch-chip,.ch-page-tabs a,.ch-inspector .ch-page-head-back,[data-enhance]') || link.closest('[data-row-href]')) { event.preventDefault();void navigate(url); }
    return;
   }
   if (event.target.closest('button,input,select,textarea,label,summary') || window.getSelection()?.toString()) return;

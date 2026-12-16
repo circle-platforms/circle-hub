@@ -4,23 +4,31 @@ import {axisUiLabel,uiLabelOf,SyncModeSchema,SyncStatusSchema} from '../../../co
 import {RecordsError} from '../../records/api.ts';
 import {PROTOCOL_CODES} from '../../../contracts/generated/protocol.ts';
 import type { PageContext } from './context.ts';
-import {html,href,type Html} from './html.ts';
+import {asChild,fromDesign,html,href,type Html} from './html.ts';
 import { checkbox, count, postForm } from './components.ts';
-import {panel,facts,badge,actionLink,tooltip,stat,technical,confirmation as confirmationDialog} from './presentation.ts';
+import {facts,badge,actionLink,technical,confirmation as confirmationDialog} from './presentation.ts';
 import {timestamp,size,number} from './knowledge-display.ts';
 import {tokenClient,UNREPORTED_CLIENT} from './client-provenance.ts';
 import { BASE } from 'circle-design/base';
-import { btnClass } from 'circle-design/components/button';
-import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
+import { INSPECTOR_PARTS, inspectorHead } from 'circle-design/components/inspector';
 import { listClass } from 'circle-design/components/list-row';
 import { CONFLICT_PARTS } from 'circle-design/components/sync-conflict';
-import { tagClass } from 'circle-design/components/tag';
 export async function personalLocal(ctx:PageContext):Promise<boolean>{return await ctx.deps.records.personalPayloads?.mode(ctx.principal.id)===SyncModeSchema.enum.local;}
 export const syncSelected=(ctx:PageContext)=>ctx.url.searchParams.has('sync');
 const location=(ctx:PageContext,sync?:string)=>href('/console/knowledge',{scope:'personal',...(ctx.url.searchParams.get('view')==='memory'?{view:'memory'}:{}),sync});
-export async function personalSyncNotice(ctx:PageContext):Promise<Html>{
- const sync=ctx.deps.knowledge.personalSync,api=ctx.deps.records.personalSync;if(!sync||!api)return html``;
- const state=await api.state(ctx.principal),local=state.mode===SyncModeSchema.enum.local,selected=syncSelected(ctx);
+export interface PersonalSync {
+ /** The setting with its controls, for the detail column (syncSelected()). */
+ pane:Html;
+ /** How the space is synced and when it last was, for the card of the space. */
+ facts:readonly (readonly [string,unknown])[];
+ /** Where the setting opens. */
+ settings:string;
+ /** What cannot wait until somebody opens the setting: a purge to confirm, conflicts, an empty copy on the Hub. */
+ attention:Html;
+}
+export async function personalSync(ctx:PageContext):Promise<PersonalSync|null>{
+ const sync=ctx.deps.knowledge.personalSync,api=ctx.deps.records.personalSync;if(!sync||!api)return null;
+ const state=await api.state(ctx.principal),local=state.mode===SyncModeSchema.enum.local;
  const syncFields=html`<input type="hidden" name="epoch" value="${state.epoch}"><input type="hidden" name="operation_id" value="${randomUUID()}">`;
  const status=badge(uiLabelOf('sync_status',state.status),state.status===SyncStatusSchema.enum.conflicted?'incomplete':state.status===SyncStatusSchema.enum.complete?'pass':null);
  let confirmation=html``,control:Html;
@@ -35,15 +43,16 @@ export async function personalSyncNotice(ctx:PageContext):Promise<Html>{
   control=actionLink('#sync-mode','清除 Hub 副本…','danger');
  }else control=actionLink(location(ctx,SyncModeSchema.enum.local)+'#sync-mode',uiLabelOf('sync_mode','local')+'…');
  const conflicts=state.status===SyncStatusSchema.enum.conflicted?await api.transact(ctx.principal,state.epoch,async(scope,tx)=>Number((await api.head(ctx.principal,scope.epoch,tx)).conflicts)):0;
- const details=html`${facts([[uiLabelOf('sync_field','last_synced_at'),state.last_synced_at?timestamp(state.last_synced_at):'尚未同步']])}${conflicts?html`${stat(uiLabelOf('sync_status','conflicted'),conflicts)}<p class="${CONFLICT_PARTS.line}">冲突版本保留，等待客户端选择后同步；未解决的记忆不用于新会话。</p>`:''}${local?html`<p>Hub 上的当前私人空间为空；客户端设备上的副本与公共空间副本保留，任务引用过的私人原文已一并清除。</p>`:html`<p class="${BASE.meta}">${tooltip('知识与记忆共用同步方式','同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，仅本人及当前获分享权限者可读。')}</p>`}`;
- const actions=html`<footer class="${INSPECTOR_PARTS.foot}">${control}</footer>`;
- const pending=local?html``:await purgeRequestPanel(ctx,state.epoch);
- if(selected)return html`<div data-sync-settings data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">${axisUiLabel('sync_mode')}</span>${status}</div><h2 class="${INSPECTOR_PARTS.title}">${uiLabelOf('sync_mode',state.mode)}</h2>${pending}${details}${actions}${confirmation}</div>`;
- // Decision 151: on the list page the setting is one line of facts with the way to change it; the controls, the
- // confirmation and the explanation are in the pane that 更改… opens. What needs attention stays visible: a pending purge,
- // unresolved conflicts, and that the Hub copy is empty, with the one action that state has (sync to the Hub again).
- const attention=html`${pending}${conflicts?html`<p class="${CONFLICT_PARTS.line}">${uiLabelOf('sync_status','conflicted')} ${count(conflicts)}：冲突版本保留，等待客户端选择后同步；未解决的记忆不用于新会话。</p>`:''}${local?html`<p class="${BASE.meta}">Hub 上的当前私人空间为空；客户端设备上的副本与公共空间副本保留，任务引用过的私人原文已一并清除。</p>${actions}${confirmation}`:''}`;
- return html`<div data-sync-settings><p class="${CONFLICT_PARTS.line}" data-sync-line><span>${tooltip(axisUiLabel('sync_mode'),'知识与记忆共用同步方式。同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，仅本人及当前获分享权限者可读。')}：${uiLabelOf('sync_mode',state.mode)}</span> ${status} · ${uiLabelOf('sync_field','last_synced_at')} ${state.last_synced_at?timestamp(state.last_synced_at):'尚未同步'} · <a class="${btnClass({ variant: 'ghost', size: 'xs' })}" href="${location(ctx,'settings')}">更改…</a></p>${attention}</div>`;
+ const last=state.last_synced_at?timestamp(state.last_synced_at):'尚未同步',pending=local?html``:await purgeRequestPanel(ctx,state.epoch);
+ const conflictLine=conflicts?html`<p class="${CONFLICT_PARTS.line}">${uiLabelOf('sync_status','conflicted')} ${count(conflicts)}：冲突版本保留，等待客户端选择后同步；未解决的记忆不用于新会话。</p>`:'';
+ const localLine=local?html`<p>Hub 上的当前私人空间为空；客户端设备上的副本与公共空间副本保留，任务引用过的私人原文已一并清除。</p>`:'';
+ const head=fromDesign(inspectorHead({kind:axisUiLabel('sync_mode'),state:asChild(status),title:uiLabelOf('sync_mode',state.mode)}));
+ return {
+  pane:html`<div data-sync-settings data-inspector-content>${head}${pending}${facts([[uiLabelOf('sync_field','last_synced_at'),last]])}${conflictLine}${localLine}${local?'':html`<p class="${BASE.meta}">知识与记忆共用同步方式。同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，仅本人及当前获分享权限者可读。</p>`}<footer class="${INSPECTOR_PARTS.foot}">${control}</footer>${confirmation}</div>`,
+  facts:[[axisUiLabel('sync_mode'),uiLabelOf('sync_mode',state.mode)],[uiLabelOf('sync_field','last_synced_at'),last]],
+  settings:location(ctx,'settings'),
+  attention:html`${pending}${conflictLine}${local?html`${localLine}<div class="${BASE.actions}">${control}</div>${confirmation}`:''}`,
+ };
 }
 type Impact={personal_bytes:number;directory_grants:number;team_copies_preserved:number;run_held_originals?:number;affected_runs?:number};
 const purgeFacts=(impact:Impact)=>facts([['清除内容',size(impact.personal_bytes)],['文件夹分享',number(impact.directory_grants)],['保留的公共空间副本',number(impact.team_copies_preserved)],['任务引用的私人原文',number(impact.run_held_originals??0)],['受影响的任务',number(impact.affected_runs??0)]]);

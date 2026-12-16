@@ -863,7 +863,7 @@ test('S17-5 没有在做活的成员照常被取消：甲的活在做，乙的�
   const button = row === null ? null : rowButton(row, s.b, 'disable');
   assert.ok(button !== null, '页上乙这一行要有「停用」的按钮：' + (row?.text ?? '页上没有乙这一行'));
   const pressed = await submit(web, button, {});
-  assert.equal(pressed.status, 200, '乙没有在做活，取消成功：' + pageText(pressed.body).slice(0, 400));
+  assert.equal(pressed.status, 303, '乙没有在做活，取消成功，回到这一页：' + pageText(pressed.body).slice(0, 400));
   const page = (await botManagementPage(web)).page.body;
   assert.equal(rowSays(memberRow(page, B)!), 'not-enabled', '页上乙这一行写明没有启用');
   assert.equal(rowSays(memberRow(page, A)!), 'enabled', '页上甲这一行仍然是启用的');

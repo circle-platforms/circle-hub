@@ -1,34 +1,29 @@
-import {technical,technicalCode,facts,evidence,tooltip} from './presentation.ts';
+import {actionLink,confirmation,evidence,facts,field,formDialog,panel as card,technical,technicalCode} from './presentation.ts';
 // 连接 (the design canvas's Connections board): the Circles connected with a token, the business systems the Hub reads
-import { ENVIRONMENT_STATE, axisUiLabel, isEnvironment, uiLabelOf, type EnvironmentState } from '../../../contracts/generated/vocabulary.ts';
+import { axisUiLabel, isEnvironment, uiLabelOf, type EnvironmentState } from '../../../contracts/generated/vocabulary.ts';
 import type { TokenInfo } from '../../records/api.ts';
 import type { ExecutorView } from '../api.ts';
 import type { ResourceListing } from '../../ports.ts';
 import { commands } from './commands.ts';
 import { connectedClients, connectionText, clientLabel, nameOrigin, ownDisconnect, type ConnectedClient } from './circles.ts';
 import {tokensForMembers} from './member-reads.ts';
-import { code, emptyAction, html, link, liveModule, page, pageLayout, table, href, type Html } from './html.ts';
-import { neutralPage, type PageContext, type PageResult } from './context.ts';
+import { asChild, code, emptyAction, emptyBlock, fromDesign, html, link, liveModule, page, pageLayout, href, type Html } from './html.ts';
+import { hereOf, neutralPage, type PageContext, type PageResult } from './context.ts';
 import { readsText, systemReads } from './trial.ts';
-import { packSources } from './pack-sources.ts';
-import { loadReadinessReports, readinessUnknownNotice } from './environment-readiness.ts';
-import { box, button, card, chip, commandLink, commandModal, duration, when, type CommandDialog, type DotState, type Tone } from './ui.ts';
-import { checkbox, count, errorLine, fieldGrid, segments, postForm, selectBox } from './components.ts';
-import { field } from './presentation.ts';
-import { byId, shownVersion, teamWorkflowTitles } from './packs.ts';
-import { componentEndpointPath } from '../component-path.ts';
+import { packPath, packPurpose } from './pack-display.ts';
+import { loadReadinessReports, readinessExecutor, readinessUnknownNotice } from './environment-readiness.ts';
+import { board, box, button, chip, commandLink, commandModal, differ, duration, listTable, rowList, when, type CommandDialog, type DotState, type Tone } from './ui.ts';
+import { checkbox, count, errorLine, fieldGrid, postForm, segments, selectControl } from './components.ts';
+import { byId, shownVersion, teamWorkflowTitles } from './pack-listing.ts';
 import { componentRows } from './components-page.ts';
 import { packWarrant } from '../../dispatch/api.ts';
 import { adminConnectionTabs, CONNECTION_TABS, CONNECTION_TAB_LABEL, type ConnectionTab } from './connection-tabs.ts';
-import { componentsPath, executorDefinitionPath } from './routes.ts';
+import { connectionsPath, executorDefinitionPath, operationsPackPath } from './routes.ts';
 import { BASE } from 'circle-design/base';
 import { btnClass } from 'circle-design/components/button';
-import { INSPECTOR_PARTS } from 'circle-design/components/inspector';
-import { tagClass } from 'circle-design/components/tag';
+import { INSPECTOR_PARTS, inspectorHead } from 'circle-design/components/inspector';
 
 export type Circle = ConnectedClient;
-
-const DAY = 86_400_000;
 
 export async function circlesOf(ctx: PageContext): Promise<Circle[]> {
   const users = ctx.admin ? await ctx.deps.records.principals.list() : [{ id: ctx.principal.id, name: ctx.principal.name, disabled: false }];
@@ -43,15 +38,12 @@ export async function circlesOf(ctx: PageContext): Promise<Circle[]> {
   return out.sort((a, b) => (b.token.last_used_at ?? '').localeCompare(a.token.last_used_at ?? ''));
 }
 
-/** The columns of a connected-client list, shared by 连接 and 团队. */
-export const CLIENT_COLUMNS = ['客户端', '成员', '连接方式', '最近凭据使用'] as const;
-export const noClients = (admin: boolean) => ({ title: '尚无已登记的客户端', text: '有效客户端凭据列在这里；名称取最近报告、登记名称或令牌标签，不表示当前在线。', action: admin ? emptyAction('/console/team', '打开团队') : emptyAction('/console/settings?tab=clients#mine', '查看连接配置') });
-export function clientRow(item: ConnectedClient, name: Html): unknown[] {
-  return [name, item.owner, connectionText(item), item.token.last_used_at===null?'未记录':when(item.token.last_used_at)];
-}
-/** One connection in the Inspector: what it reported and how it connected; where the name came from only in the details. */
+/** The columns of a connected-client list, shared by 连接 and 设置. */
+export const CLIENT_COLUMNS = ['客户端', '成员', '连接方式', '最近使用'] as const;
+export const noClients = (admin: boolean) => ({ title: '还没有连接过的客户端', text: '客户端连接这个 Hub 后列在这里。', action: admin ? emptyAction('/console/team', '打开团队') : emptyAction('/console/settings?tab=clients#mine', '查看连接配置') });
+/** One connection in the detail column: what it reported and how it connected; where the name came from only in the details. */
 export function clientInspector(item: ConnectedClient): Html {
-  return html`<span class="${tagClass()}">客户端</span><h2 class="${INSPECTOR_PARTS.title}">${evidence(item.name)}</h2>${facts([['客户端版本', item.version ? evidence(item.version) : '未报告'], ['成员', item.owner], ['连接方式', connectionText(item)], ['最近凭据使用', item.token.last_used_at===null?'未记录':when(item.token.last_used_at)], ['最近报告名称', item.reported ? when(item.reported.at) : '未报告']])}<p class="${BASE.meta}">此项来自有效凭据和客户端声明，不代表实时在线；未记录不表示离线。</p>${technical(facts([['名称来源', nameOrigin(item)], ['令牌', code(item.token.id)], ...(item.connection.kind === 'oauth' ? [['已登记的客户端', code(item.connection.client)] as [string, unknown]] : [])]))}`;
+  return html`${fromDesign(inspectorHead({kind:'客户端',title:asChild(evidence(item.name)),facts:asChild(html`${item.owner}`)}))}${facts([...(item.version ? [['版本', evidence(item.version)] as [string, unknown]] : []), ['连接方式', connectionText(item)], ['最近使用', item.token.last_used_at===null?'还没有用过':when(item.token.last_used_at)]])}${technical(facts([['名称来源', nameOrigin(item)], ['令牌', code(item.token.id)], ...(item.connection.kind === 'oauth' ? [['已登记的客户端', code(item.connection.client)] as [string, unknown]] : [])]))}`;
 }
 
 const shortJob = (job: string): string => job.slice(0, 12);
@@ -91,12 +83,12 @@ export async function heldOccupancyForEnvironment(
 
 export function unassignOccupancyFields(occupancy: HeldOccupancy[] | null): Html {
   if (occupancy === null) {
-    return html`<p class="${BASE.meta}" data-unassign-occupancy="unknown">当前占用暂不可读；撤回后预订仍留在持有人名下，可稍后用 circle-hub lease release 强制释放。</p>`;
+    return html`<p class="${BASE.meta}" data-unassign-occupancy="unknown">当前占用暂不可读；收回后预订仍留在持有人名下，可稍后用 circle-hub lease release 强制释放。</p>`;
   }
   if (occupancy.length === 0) {
-    return html`<p class="${BASE.meta}" data-unassign-occupancy="none">当前没有读到该账户或团队成员在此测试环境上的预订。</p>`;
+    return html`<p class="${BASE.meta}" data-unassign-occupancy="none">没有读到这个账户或团队成员在这个运行环境上的预订。</p>`;
   }
-  return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后将在撤回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`测试环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
+  return html`<div data-unassign-occupancy="held"><p>下列运行环境仍被占用；勾选后在收回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`运行环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
 }
 
 export type EnvironmentLastCheck = {
@@ -167,33 +159,12 @@ export function environmentState(view: ExecutorView): { code: EnvironmentState; 
   return as('available', 'pass', 'ok', []);
 }
 
-/** The note under the environments count: how many are in use, frozen, disabled or unknown. */
-function environmentNote(executors: readonly ExecutorView[]): string {
-  const counts = new Map<EnvironmentState, number>();
-  for (const e of executors) {
-    const code = environmentState(e).code;
-    counts.set(code, (counts.get(code) ?? 0) + 1);
-  }
-  // An environment may have several executors, one for each workflow that runs on it: the line says both numbers.
-  const head = `${uiLabelOf('environment_state', 'available')} ${count(counts.get('available') ?? 0)} 个，共 ${count(executors.length)} 个执行器，分属 ${count(new Set(executors.map((e) => e.target)).size)} 个运行环境`;
-  const parts = ENVIRONMENT_STATE.filter((code) => code !== 'available' && (counts.get(code) ?? 0) > 0).map((code) => `${uiLabelOf('environment_state', code)} ${counts.get(code)}`);
-  return parts.length > 0 ? `${head}；${parts.join('，')}` : head;
-}
-
 /** Addresses allowed in plaintext that are not among the system's own addresses, where each is already marked. */
 const plaintextElsewhere=(resource:ResourceListing):string[]=>(resource.allow_plaintext??[]).filter(origin=>!Object.values(resource.origins??{}).includes(origin));
 
 function systemState(resource: ResourceListing): { text: string; tone: Tone; dot: DotState } {
   if (resource.binding_error !== undefined) return { text: '配置有误', tone: 'fail', dot: 'down' };
   return resource.enabled ? { text: '启用', tone: 'pass', dot: 'ok' } : { text: '已停用', tone: 'unchecked', dot: 'idle' };
-}
-
-function executorForms(csrf: string, id: string, enabled: boolean): { update: Html; disable: Html | null } {
-  const hidden = html`<input type="hidden" name="executor" value="${id}">`;
-  return {
-    update: postForm({ action: '/console/admin/do/executor-update', csrf, multipart: true, submit: '更新', fields: html`${hidden}${field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}` }),
-    disable: enabled ? postForm({ action: '/console/admin/do/executor-disable', csrf, fields: hidden, submit: '停用', danger: true }) : null,
-  };
 }
 
 const bySlot = ([a]: readonly [string, string], [b]: readonly [string, string]): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -212,19 +183,31 @@ export function executorRegistrationFacts(view: ExecutorView): Array<[string, un
   return [['输入槽文档', documents], ['指定的核验函数', warrant]];
 }
 
-/**
- * The form that changes only the input documents of an executor's registration: it runs `circle-hub executor documents`, whose
- * words are the lines of the first field (`<slot>=<document>`) and whose `--remove` are the lines of the second. Nothing else in
- * the definition is asked for, so no definition file is needed.
- */
-export function executorDocumentsForm(csrf: string, view: ExecutorView): Html {
+/** What an administrator does with one executor, each in a dialog of its own that a button of the pane opens. */
+async function executorDialogs(ctx: PageContext, view: ExecutorView, same: readonly ExecutorView[]): Promise<{ actions: Html[]; dialogs: Html[] }> {
+  const csrf = ctx.csrf ?? '', stay = hereOf(ctx), executor = html`<input type="hidden" name="executor" value="${view.id}">`;
+  const teams = (await ctx.deps.records.teams?.list(ctx.principal) ?? []).filter((row) => row.id !== 'team' && row.deleted_at === null);
+  const users = (await ctx.deps.records.principals.list()).filter((row) => !row.disabled && !row.deleted_at);
+  const choice = (name: string, label: string, rows: readonly { id: string; name: string }[]): Html | '' => rows.length === 0 ? '' : field(label, selectControl(name, rows.map(({ id, name: text }) => ({ value: id, label: text })), { value: '', label: '（不选）' }));
   const lines = Object.entries(view.documents ?? {}).sort(bySlot).map(([slot, name]) => `${slot}=${name}`).join('\n');
-  return postForm({
-    action: '/console/admin/do/executor-documents',
-    csrf,
-    submit: '更新输入槽文档',
-    fields: html`<input type="hidden" name="executor" value="${view.id}">${field('输入槽文档', html`<textarea name="documents" rows="3" autocomplete="off">${lines}</textarea>`, '每行写成 槽位=文档名。只改写在这里的输入槽，别的输入槽和定义的其余部分都不动。')}${field('去掉的输入槽', html`<textarea name="remove" rows="2" autocomplete="off"></textarea>`, '每行一个槽位。没有写在这里的输入槽不会被去掉。')}`,
-  });
+  return {
+    actions: [
+      actionLink('#executor-assign', '分配…'),
+      actionLink('#executor-documents', '更改输入文档…'),
+      actionLink('#executor-update', '更新定义…'),
+      ...(view.enabled ? [actionLink('#executor-disable', '停用…', 'danger')] : []),
+    ],
+    dialogs: [
+      // Every executor of one environment is given together, unless one is unticked: a member books an environment, not an executor.
+      formDialog('executor-assign', `分配 ${view.target}`, { action: '/console/admin/do/executor-assign', csrf, stay, submit: '分配', text: '分配后，成员的「我能做的事」列出这个运行环境；谁能预订和上机由工作流的规则决定。团队和成员选一个。',
+        fields: html`${same.length < 2 ? html`<input type="hidden" name="executors" value="${view.id}">` : same.map((row, index) => checkbox({ name: 'executors', value: row.id, checked: true, label: `执行器 ${index + 1}`, hint: row.enabled ? undefined : '已停用' }))}${choice('team', '团队', teams)}${choice('user', '成员', users)}` }),
+      formDialog('executor-documents', '更改输入文档', { action: '/console/admin/do/executor-documents', csrf, stay, submit: '更改', text: '只改写在这里的输入，其余的不动。',
+        fields: html`${executor}${field('输入文档', html`<textarea name="documents" rows="3" autocomplete="off">${lines}</textarea>`, '每行写成 输入=文档名')}${field('去掉的输入', html`<textarea name="remove" rows="2" autocomplete="off"></textarea>`, '每行一个')}` }),
+      formDialog('executor-update', `更新 ${view.target} 的定义`, { action: '/console/admin/do/executor-update', csrf, stay, multipart: true, submit: '更新', text: html`上传改好的整份定义。现在的定义可以先${link(executorDefinitionPath(), '下载', { executor: view.id })}；定义里的凭据只是密钥的名字，没有密钥的值。`,
+        fields: html`${executor}${field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}` }),
+      ...(view.enabled ? [confirmation('executor-disable', `停用 ${view.target}`, html`<p>停用后不再向它发起执行；已发出的执行照旧查询和处置。</p>`, postForm({ action: '/console/admin/do/executor-disable', csrf, stay, fields: executor, submit: '停用', danger: true }), { tone: 'danger' })] : []),
+    ],
+  };
 }
 
 function executorsByTarget(executors: readonly ExecutorView[]): Array<{ target: string; rows: ExecutorView[] }> {
@@ -242,101 +225,8 @@ function executorsByTarget(executors: readonly ExecutorView[]): Array<{ target: 
   return order.map((target) => ({ target, rows: map.get(target)! }));
 }
 
-function targetAssignForm(
-  csrf: string,
-  target: string,
-  rows: readonly ExecutorView[],
-  teamChoices: Array<{ value: string; label: string }>,
-  userChoices: Array<{ value: string; label: string }>,
-): Html {
-  if (teamChoices.length === 0 && userChoices.length === 0) {
-    return html`<p class="${BASE.meta}">尚无团队或启用账户，无法分配。</p>`;
-  }
-  const boxes = rows.map((row) => checkbox({ name: 'executors', value: row.id, checked: true, label: technicalCode(row.id), hint: row.enabled ? undefined : '已停用', wide: true }));
-  const teamField = teamChoices.length === 0
-    ? html``
-    : field('团队', selectBox(html`<select name="team"><option value="">（不填）</option>${teamChoices.map((row) => html`<option value="${row.value}">${row.label}</option>`)}</select>`), '与账户互斥');
-  const userField = userChoices.length === 0
-    ? html``
-    : field('账户', selectBox(html`<select name="user"><option value="">（不填）</option>${userChoices.map((row) => html`<option value="${row.value}">${row.label}</option>`)}</select>`), '与团队互斥');
-  return postForm({
-    action: '/console/admin/do/executor-assign',
-    csrf,
-    fields: html`<p class="${BASE.meta}">目标 ${target}：勾选要一起分配的执行器，再选团队或账户之一。</p>${boxes}${teamField}${userField}`,
-    submit: '分配所选',
-    primary: true,
-  });
-}
-
-async function environmentAdminForms(ctx: PageContext, executors: readonly ExecutorView[] | null): Promise<Html> {
-  const csrf = ctx.csrf ?? '';
-  const teamsApi = (ctx.deps.records as { teams?: { list(by: PageContext['principal']): Promise<Array<{ id: string; name: string; deleted_at: string | null }>> } }).teams;
-  const teams = teamsApi === undefined ? [] : (await teamsApi.list(ctx.principal)).filter((row) => row.id !== 'team' && row.deleted_at === null);
-  const teamChoices = teams.map((row) => ({ value: row.id, label: row.name }));
-  const users = (await ctx.deps.records.principals.list()).filter((row) => !row.disabled && !row.deleted_at);
-  const userChoices = users.map((row) => ({ value: row.id, label: row.name }));
-  const docPut = card({ title: '登记或更新环境清单', hint: '上传 bed-topology JSON；经已有上传得到原件引用后交给命令，不在服务器落临时文件，也不要求填写主机路径。' },
-    postForm({
-      action: '/console/admin/do/doc-put',
-      csrf,
-      multipart: true,
-      fields: html`${field('文档名', html`<input name="name" value="bed-topology" required>`)}${field('清单文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}`,
-      submit: '登记清单',
-      primary: true,
-    }));
-  const executorAdd = card({
-    title: '登记测试环境执行器',
-    hint: '上传执行器 JSON 定义；经上传原件引用登记。密钥另用密钥库设置。同一目标若已有执行器，请用下方「更新」；再登记一次会新增多条（后端同名策略见执行器命名定稿）。',
-  },
-    postForm({
-      action: '/console/admin/do/executor-add',
-      csrf,
-      multipart: true,
-      fields: html`${field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}`,
-      submit: '登记执行器',
-      primary: true,
-    }));
-  const groups = executorsByTarget(executors ?? []);
-  const grouped = groups.length === 0
-    ? html`<p class="${BASE.meta}">尚无已登记的执行器。</p>`
-    : html`${groups.map(({ target, rows }) => card(
-      { title: `测试环境 ${target}`, hint: '按执行器目标归组，一次可把同组多个执行器分给同一团队或账户。测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。' },
-      html`${table(
-        ['执行器', '网关', '资源', '状态', ''],
-        rows.map((row) => {
-          const state = environmentState(row);
-          let gateway = row.endpoint;
-          try { gateway = new URL(gateway).origin; } catch { }
-          const { update, disable } = executorForms(csrf, row.id, row.enabled);
-          return [technicalCode(row.id), gateway, row.resources.length, chip(state.text, state.tone), html`<div class="hub-column" data-executor-ops>${update}${disable ?? html`<span class="${BASE.meta}">已停用</span>`}</div>`];
-        }),
-      )}${targetAssignForm(csrf, target, rows, teamChoices, userChoices)}`,
-    ))}`;
-  return html`<div class="hub-column" data-environment-admin>${docPut}${executorAdd}${grouped}</div>`;
-}
-
-/**
- * The components this Hub hosts in its own process (D06 R[8]), as the page of the business systems shows them: one line for each,
- * provided by this Hub (or not started), read-only, with no address and no account to enter, and one link to the page of the components
- * (/console/components), which says the rest. Nothing here is a form: the component needs none, and what a connected system is
- * configured with is not what this is. Empty when the Hub hosts none and tried none.
- */
-export function hostedComponentsCard(ctx: PageContext): Html {
-  const rows = componentRows(ctx.deps);
-  if (rows.length === 0) return html``;
-  return card(
-    { title: '本 Hub 提供的组件', hint: '这些组件跑在 Hub 自己的进程里，成员用自己的 Hub 令牌调用：不用填地址，也不用填账号，这里只读。', tail: link(componentsPath(), '查看全部组件') },
-    table(
-      ['组件', '来源', '入口', '成员怎么用'],
-      rows.map((row) => [
-        row.title ?? `第 ${row.place} 个托管组件`,
-        row.component === null ? chip('没有启动', 'fail') : chip('由本 Hub 提供', 'judgment'),
-        row.id === null ? html`<span class="${BASE.unknown}">未知</span>` : code(componentEndpointPath(row.id)),
-        row.component === null ? '没有启动，原因记在管理员日志里。' : 'Circle 用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目自动出现；其他客户端把入口地址加成一个 MCP 条目，登录方式与 Hub 的条目相同。',
-      ]),
-    ),
-  );
-}
+/** Registering an environment: its list of devices as a document, and the executor that runs on it. */
+const registerDialogs = (csrf: string, stay: string): Html => html`${formDialog('register-environment', '登记运行环境', { action: '/console/admin/do/executor-add', csrf, stay, multipart: true, submit: '登记', text: '上传执行器的定义。已经登记过的环境，在它的详情里更新定义，不要再登记一次。', fields: field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`, '执行器的 JSON 定义；密钥另在设置的凭据里保存') })}${formDialog('register-inventory', '登记环境清单', { action: '/console/admin/do/doc-put', csrf, stay, multipart: true, submit: '登记', text: '上传环境里有哪些设备的清单；名称相同就更新那一份。', fields: html`${field('名称', html`<input name="name" value="bed-topology" required>`)}${field('清单文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}` })}`;
 
 export async function resourceAudienceText(ctx: PageContext, resourceId: string): Promise<string> {
   if (!ctx.admin) return '未知';
@@ -347,72 +237,136 @@ export async function resourceAudienceText(ctx: PageContext, resourceId: string)
   return parts.length > 0 ? parts.join('、') : '尚未分配';
 }
 
-/** Read-only lists and a single authorized selection share one inspector. */
-export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
- const now=(ctx.deps.now?.()??new Date()).getTime(),circles=await circlesOf(ctx),resources=ctx.admin?await ctx.deps.resources.list(ctx.principal):[];
- const systemId=ctx.url.searchParams.get('system'),circleId=ctx.url.searchParams.get('circle'),environmentId=ctx.url.searchParams.get('environment');
- const asked=ctx.url.searchParams.get('tab');
- // The registry of environments (each executor's state and its calls of a day) and the readiness reports are read only for
- // the tab that shows them: read for every tab, they made each of the other lists wait for them.
- const environmentsShown=environmentId!==null||asked==='environments';
- let executors:ExecutorView[]|null=null,executorsFailed=false;
- if(environmentsShown&&ctx.admin&&ctx.deps.dispatch){try{executors=await ctx.deps.dispatch.executors(ctx.principal);}catch{executorsFailed=true;}}
- let memberTargets:string[]=[];
- if(environmentsShown&&!ctx.admin){
-  try{
-   const capabilities=await ctx.deps.memberCapabilities(ctx.principal);
-   memberTargets=[...new Set(capabilities.environments.map(item=>item.name))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
-  }catch{memberTargets=[];}
- }
- const readinessTargets=ctx.admin
-  ?[...new Set((executors??[]).map(executor=>executor.target))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
-  :memberTargets;
- const readinessCards=environmentsShown?await loadReadinessReports(ctx.deps.dispatch?.readiness,ctx.principal,readinessTargets):[];
- const chosen=resources.find(resource=>resource.id===systemId),circle=circles.find(circle=>circle.token.id===circleId),environment=executors?.find(executor=>executor.id===environmentId);
- if([systemId,circleId,environmentId].filter(Boolean).length>1||systemId&&!chosen||circleId&&!circle||environmentId&&!environment)return neutralPage(ctx);
- const recent=circles.filter(circle=>circle.token.last_used_at!==null&&now-Date.parse(circle.token.last_used_at)<DAY).length;
- // Decision 151, step 7: one list a tab instead of four lists down one page. A selected system, client or environment opens
- const tab:ConnectionTab=!ctx.admin
-  ?(asked==='environments'||environment?'environments':'clients')
-  :chosen?'systems':circle?'clients':environment?'environments':CONNECTION_TABS.find(key=>key===asked)??'systems';
- const listings=ctx.admin?await ctx.deps.packs.list(ctx.principal):[];
- const systemPacks=new Map([...byId(listings).values()].map(shownVersion).filter(pack=>pack.kind==='system').map(pack=>[pack.id,pack]));
- // A system names the access it was configured from by that access's title; its identifier stays in the pane's technical details.
- const systemPackTitle=(resource:ResourceListing)=>{const pack=systemPacks.get(resource.system_pack.split('@')[0]);return pack?pack.title:'未找到';};
- const counts:Partial<Record<ConnectionTab,number>>={systems:resources.length,packs:systemPacks.size,clients:circles.length,...(environmentsShown?{environments:readinessTargets.length}:{})};
- const memberTabs=([{href:href('/console/connections'),label:CONNECTION_TAB_LABEL.clients,count:counts.clients,current:tab==='clients'},{href:href('/console/connections',{tab:'environments'}),label:CONNECTION_TAB_LABEL.environments,count:counts.environments,current:tab==='environments'}] as const);
- const tabs=ctx.admin
-  ?liveModule('connections',['member.connected','system.added','system.status','environment.status'],adminConnectionTabs(tab,{...counts,components:componentRows(ctx.deps).length}))
-  :liveModule('connections',['member.connected','environment.status'],segments('连接内容',[...memberTabs],'data-connection-tabs'));
- // The reads of the last day are worked out only where they show: the list of systems, or the pane of a selected one.
- const reads=tab==='systems'?await systemReads(ctx,resources.map(resource=>resource.id)):new Map<string,never>();
- const audienceById=new Map<string,string>();
- if(ctx.admin)for(const resource of resources)audienceById.set(resource.id,await resourceAudienceText(ctx,resource.id));
- const systems=ctx.admin?table(['系统',uiLabelOf('pack_kind','system'),'环境','使用范围','访问地址','访问方式','状态',tooltip('近 24 小时读取','读取次数取自读取清单，耗时为已完成读取从开始到结束的时间中位数。')],resources.map(resource=>{const state=systemState(resource);return [link('/console/connections',resource.name,{system:resource.id}),systemPackTitle(resource),isEnvironment(resource.environment)?uiLabelOf('environment',resource.environment):resource.environment,audienceById.get(resource.id)??'未知',resource.origins?html`${Object.entries(resource.origins).map(([role,origin])=>html`<div>${role}：${origin}${resource.allow_plaintext?.includes(origin)?html` <span class="${BASE.meta}">明文 http</span>`:''}</div>`)}`:'未配置',html`${chip('只读','judgment')}${plaintextElsewhere(resource).length?html`<p class="${BASE.meta}">明文 http：${plaintextElsewhere(resource).join('、')}</p>`:''}`,html`${chip(state.text,state.tone)}${resource.binding_error?errorLine(resource.binding_error.message):''}`,reads===null?'暂不可用':readsText(reads.get(resource.id))];}),'尚无业务系统',undefined,{selected:resources.findIndex(resource=>resource.id===systemId),hrefs:resources.map(resource=>href('/console/connections',{system:resource.id}))},{flush:true}):html`<p class="${BASE.meta}">业务系统的配置仅管理员可见；任务中的读取显示在各任务的执行过程中。</p>`;
- const period=reads===null?undefined:[...reads.values()][0];
- const systemFacts=html`<p class="${BASE.meta}" data-tab-facts>已启用 ${count(resources.filter(resource=>resource.enabled).length)} 个，共 ${count(resources.length)} 个${period?html` · 统计时段 ${when(period.since)} 至 ${when(period.until)}`:''}</p>`;
- const orderedExecutors=executors===null?null:executorsByTarget(executors).flatMap((group)=>group.rows);
- // Two executors of one environment differ in the workflow whose verification they run: the row names it.
- const workflowTitles=teamWorkflowTitles(listings);
- const executorPurpose=(executor:ExecutorView)=>{const title=workflowTitles.get(packWarrant(executor.warrant)?.pack??'');return title===undefined?'':html` <p class="${BASE.meta}">用途：${title}</p>`;};
- const environmentRows=(orderedExecutors??[]).map(executor=>{const state=environmentState(executor),latest=executor.state?.latest,calls=executor.calls_24h;let gateway=executor.endpoint;try{gateway=new URL(gateway).origin;}catch{}return [html`${link('/console/connections',executor.target,{environment:executor.id})}${executorPurpose(executor)}`,technicalCode(executor.id),executor.state?.known.version?executor.state.reported_version?technicalCode(executor.state.reported_version):'未上报':'未知',gateway,executor.resources.length,environmentCheckCell(executor),executor.state?.known.latest?latest?html`${latest.run?link('/console/runs/'+latest.run,when(latest.at)):when(latest.at)}<div class="${BASE.meta}">${uiLabelOf('effect_outcome',latest.outcome)}${latest.frozen?' · 执行结果未确认':''}</div>`:'尚无执行':'未知',calls?calls.calls===0&&!calls.partial?'近 24 小时无调用':html`${calls.partial?'至少 ':''}${calls.calls} 次<div class="${BASE.meta}">中位 ${calls.median_ms===null?'未知':duration(calls.median_ms)} · 最慢 ${calls.slowest_ms===null?'未知':duration(calls.slowest_ms)}</div>`:'暂不可用',html`${chip(state.text,state.tone)}${state.detail.map(line=>html`<p class="${BASE.meta}">${line}</p>`)}`];});
- const environmentTable=!ctx.admin?html`<p class="${BASE.meta}">运行环境仅管理员可见；已分配的测试环境在「我能做的事」。${link('/console/me','打开')}</p>`:executors===null?html`<p class="${BASE.meta}">${executorsFailed?'运行环境列表暂不可用。':'这个 Hub 进程未接入在运行环境上执行；运行环境在运行 Hub 的服务器上以 circle-hub executor 登记。'}</p>`:table(['运行环境','执行器','执行器版本','网关','资源','最近核对','最近执行','响应时间','状态'],environmentRows,{title:'尚无运行环境',text:'在运行 Hub 的服务器上以 circle-hub executor 登记后列在这里。'},undefined,{selected:orderedExecutors!.findIndex(executor=>executor.id===environmentId),hrefs:orderedExecutors!.map(executor=>href('/console/connections',{environment:executor.id}))},{flush:true});
- const readinessSection=html`<div class="hub-column" data-environment-readiness>${readinessTargets.length?readinessCards.map(card=>card.body):ctx.deps.dispatch?.readiness?html`<p class="${BASE.meta}">${ctx.admin?'尚无运行环境目标。':'尚无已分配的运行环境；请管理员分配后重读。'}</p>`:readinessUnknownNotice()}${!ctx.deps.dispatch?.readiness&&readinessTargets.length?html`<p class="${BASE.meta}">上列目标的只读报告尚未接线；页面不作许可判断。</p>`:''}</div>`;
- const dialogs:CommandDialog[]=[];let inspector:Html;
- if(chosen){const toggle=commands.resourceToggle(chosen),relogin=commands.resourceResetLogin(chosen);dialogs.push(toggle,relogin);inspector=html`<div data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">业务系统</span>${chip(systemState(chosen).text,systemState(chosen).tone)}</div><h2 class="${INSPECTOR_PARTS.title}">${chosen.name}</h2>${facts([['环境',isEnvironment(chosen.environment)?uiLabelOf('environment',chosen.environment):chosen.environment],['使用范围',audienceById.get(chosen.id)??'未知'],['访问方式','只读'],['访问地址',html`${Object.values(chosen.origins??{}).map(origin=>html`<p>${origin}</p>`)}`],['近 24 小时读取',reads===null?'暂不可用':readsText(reads.get(chosen.id))]])}${technical(html`${code(chosen.id)} ${code(chosen.system_pack)}`)}<footer class="${INSPECTOR_PARTS.foot}">${commandLink(toggle,chosen.enabled?'停用…':'启用…',chosen.enabled?btnClass({ variant: 'danger' }):btnClass({ variant: 'secondary' }))}${commandLink(relogin,'重新认证…')}</footer></div>`;
- }else if(circle){const revoke=commands.tokenRevoke(circle.token,circle.owner);if(ctx.admin)dialogs.push(revoke);inspector=html`<div data-inspector-content>${clientInspector(circle)}<footer class="${INSPECTOR_PARTS.foot}">${ctx.admin?commandLink(revoke,'断开…',btnClass({ variant: 'danger' })):ownDisconnect(circle)}</footer></div>`;
- }else if(environment){const state=environmentState(environment),{update,disable}=executorForms(ctx.csrf??'',environment.id,environment.enabled),actions:Html[]=[update,...(disable?[disable]:[]),button(executorDefinitionPath(),'下载定义',{params:{executor:environment.id},hint:'定义里的凭据只是密钥的名字，没有密钥的值；改好以后用上面的「更新」上传整份定义'})];
-  if(environment.state?.bed_hold){const clear=commands.bedHoldClear(environment);dialogs.push(clear);actions.push(commandLink(clear,'确认已恢复…'));}
-  const frozen=environment.state?.holding?.find(job=>job.frozen);if(frozen){const dispose=commands.jobDispose(frozen.job);dialogs.push(dispose);actions.push(commandLink(dispose,'处置执行结果…',btnClass({ variant: 'danger' })));if(frozen.run)actions.push(link('/console/runs/'+frozen.run,'查看任务'));}
-  inspector=html`<div data-inspector-content><div class="${BASE.actions}"><span class="${tagClass()}">运行环境</span>${chip(state.text,state.tone)}</div><h2 class="${INSPECTOR_PARTS.title}">${environment.target}</h2>${state.detail.map(line=>html`<p>${line}</p>`)}${facts([...environmentCheckFacts(environment),['资源',environment.resources.length],['网关',environment.endpoint],...executorRegistrationFacts(environment)])}${executorDocumentsForm(ctx.csrf??'',environment)}${technicalCode(environment.id)}<footer class="${INSPECTOR_PARTS.foot}">${actions}</footer></div>`;
- }else inspector=html``;
- // Decision 151: with nothing selected there is no pane. The figures it repeated stand in the row at the top of the page.
- const selected=!!(chosen||circle||environment);
- const clients=liveModule('circles',['member.connected'],html`<p class="${BASE.meta}" data-tab-facts>${tooltip(`24 小时内使用过 ${count(recent)} 个`,'每行对应有效凭据；名称优先取最近报告，其次登记名称或令牌标签。最近凭据使用不是在线状态，未记录不表示离线。')}</p>${box(null,table(CLIENT_COLUMNS,circles.map(item=>clientRow(item,link('/console/connections',clientLabel(item),{circle:item.token.id}))),noClients(ctx.admin),undefined,{selected:circles.findIndex(item=>item.token.id===circleId),hrefs:circles.map(item=>href('/console/connections',{circle:item.token.id}))},{flush:true}),{flush:true})}${ctx.admin?'':html`<p class="${BASE.meta}">业务系统的配置仅管理员可见。测试环境与占用见 ${link("/console/me","我能做的事")}；只读就绪报告在「运行环境」页签，任务中的读取显示在各任务的执行过程中。</p>`}`);
- const content=tab==='clients'?clients
-  :tab==='systems'?liveModule('systems',['system.added','system.status'],html`${systemFacts}${box(null,systems,{flush:true})}${ctx.admin?hostedComponentsCard(ctx):''}`)
-  :tab==='packs'?await packSources(ctx,'system',resources,{listings,bare:true})
-  :liveModule('environments',['environment.status'],html`${executors?.length?html`<p class="${BASE.meta}" data-tab-facts>${environmentNote(executors)}</p>`:''}${readinessSection}${box(null,environmentTable,{flush:true})}${ctx.admin?await environmentAdminForms(ctx,executors):''}`);
- const body=html`<div class="hub-column" data-connections>${tabs}<div data-connection-tab="${tab}">${content}</div></div>`;
- return {status:200,body:page(ctx.chrome('连接',{active:'connections',hint:'业务系统只读访问，写操作尚未开放；运行环境就绪为本地只读观察；占用与冻结取执行记录；读取与响应时间接口仅提供近 24 小时，未推断更长时段。',actions:ctx.admin?html`${button('/console/operations/pack',`发布${uiLabelOf('pack_kind','system')}`,{params:{kind:'system'},icon:'upload'})}${button('/console/operations/system','接入业务系统',{primary:true,icon:'plus'})}`:html``}),pageLayout(body,{inspector:selected?liveModule('connection-inspector',['member.connected','system.added','system.status','environment.status'],html`${inspector}${dialogs.map(commandModal)}`):null,detail:selected,back:{href:href('/console/connections'),label:'返回连接'}}))};
+/** The lists of what is connected, one a tab; the one selected opens in the detail column. */
+export async function connectionsPage(ctx: PageContext): Promise<PageResult> {
+  const circles = await circlesOf(ctx), resources = ctx.admin ? await ctx.deps.resources.list(ctx.principal) : [];
+  const systemId = ctx.url.searchParams.get('system'), circleId = ctx.url.searchParams.get('circle'), environmentId = ctx.url.searchParams.get('environment'), asked = ctx.url.searchParams.get('tab');
+  // The registry of environments (each executor's state and its calls of a day) and the readiness reports are read only for
+  // the tab that shows them: read for every tab, they made each of the other lists wait for them.
+  const environmentsShown = environmentId !== null || asked === 'environments';
+  let executors: ExecutorView[] | null = null, executorsFailed = false;
+  if (environmentsShown && ctx.admin && ctx.deps.dispatch) { try { executors = await ctx.deps.dispatch.executors(ctx.principal); } catch { executorsFailed = true; } }
+  const system = resources.find((resource) => resource.id === systemId), circle = circles.find((one) => one.token.id === circleId), environment = executors?.find((executor) => executor.id === environmentId);
+  if ([systemId, circleId, environmentId].filter(Boolean).length > 1 || systemId && !system || circleId && !circle || environmentId && !environment) return neutralPage(ctx);
+  const tab: ConnectionTab = !ctx.admin ? (asked === 'environments' ? 'environments' : 'clients') : system ? 'systems' : circle ? 'clients' : environment ? 'environments' : CONNECTION_TABS.find((key) => key === asked) ?? 'systems';
+  const part = tab === 'clients' ? clientsPart(ctx, circles, circle) : tab === 'systems' ? await systemsPart(ctx, resources, system) : ctx.admin ? await environmentsPart(ctx, executors, executorsFailed, environment) : await memberEnvironments(ctx);
+  const counts = { systems: resources.length, clients: circles.length, ...(part.count === undefined ? {} : { [tab]: part.count }) };
+  const tabs = liveModule('connections', ctx.admin ? ['member.connected', 'system.added', 'system.status', 'environment.status'] : ['member.connected', 'environment.status'],
+    ctx.admin ? adminConnectionTabs(tab, { ...counts, components: componentRows(ctx.deps).length })
+      : segments('连接内容', (['clients', 'environments'] as const).map((key) => ({ href: href(connectionsPath(), key === 'clients' ? {} : { tab: key }), label: CONNECTION_TAB_LABEL[key], count: counts[key as keyof typeof counts], current: key === tab })), 'data-connection-tabs'));
+  const body = html`<div class="hub-column" data-connections>${tabs}<div data-connection-tab="${tab}">${part.list}</div>${part.dialogs ?? ''}</div>`;
+  return {
+    status: 200,
+    body: page(ctx.chrome('连接', { active: 'connections', hint: part.hint, ...(part.actions === undefined ? {} : { actions: part.actions }) }), pageLayout(body, {
+      inspector: part.pane === undefined ? null : liveModule('connection-inspector', ['member.connected', 'system.added', 'system.status', 'environment.status'], html`<div class="hub-stack" data-inspector-content>${part.pane}</div>`),
+      detail: part.pane !== undefined, back: { href: href(connectionsPath(), tab === 'systems' || !ctx.admin && tab === 'clients' ? {} : { tab }), label: '返回列表' },
+    })),
+  };
+}
+
+/** What one tab puts on the page: its list, the pane of the selected row with the dialogs it opens, and the dialogs of the page's own buttons. */
+interface ConnectionPart { list: Html; hint: string; pane?: Html; dialogs?: Html; actions?: Html; count?: number }
+
+const footer = (...actions: readonly unknown[]): Html => html`<footer class="${INSPECTOR_PARTS.foot}">${actions}</footer>`;
+
+function clientsPart(ctx: PageContext, circles: readonly Circle[], circle: Circle | undefined): ConnectionPart {
+  const list = circles.length === 0 ? box(null, emptyBlock(noClients(ctx.admin), { card: true })) : box(null, listTable(circles, [
+    { head: CLIENT_COLUMNS[0], min: 'sm', cell: (item) => html`<a href="${href(connectionsPath(), { circle: item.token.id })}">${clientLabel(item)}</a>` },
+    { head: CLIENT_COLUMNS[1], nowrap: true, cell: (item) => item.owner, skip: !ctx.admin },
+    { head: CLIENT_COLUMNS[2], cell: connectionText },
+    { head: CLIENT_COLUMNS[3], nowrap: true, cell: (item) => item.token.last_used_at === null ? '还没有用过' : when(item.token.last_used_at) },
+  ], { to: (item) => href(connectionsPath(), { circle: item.token.id }), selected: circles.findIndex((item) => item.token.id === circle?.token.id) }), { flush: true });
+  const revoke = circle && ctx.admin ? commands.tokenRevoke(circle.token, circle.owner) : null;
+  return {
+    list: liveModule('circles', ['member.connected'], list),
+    hint: '客户端的名称和版本由它自己报告。最近使用是它最后一次带着凭据来访的时间，不表示现在在线。',
+    ...(circle === undefined ? {} : { pane: html`${clientInspector(circle)}${footer(revoke === null ? ownDisconnect(circle) : commandLink(revoke, '断开…', btnClass({ variant: 'danger' })))}${revoke === null ? '' : commandModal(revoke)}` }),
+  };
+}
+
+async function systemsPart(ctx: PageContext, resources: readonly ResourceListing[], system: ResourceListing | undefined): Promise<ConnectionPart> {
+  const listings = await ctx.deps.packs.list(ctx.principal), access = [...byId(listings).values()].map(shownVersion).filter((pack) => pack.kind === 'system');
+  // A system names the access it was configured from by that access's title; its identifier stays in the pane's technical details.
+  const typeOf = (resource: ResourceListing): string => access.find((pack) => pack.id === resource.system_pack.split('@')[0])?.title ?? '未找到';
+  const [reads, audiences] = await Promise.all([systemReads(ctx, resources.map((resource) => resource.id)), Promise.all(resources.map(async (resource) => [resource.id, await resourceAudienceText(ctx, resource.id)] as const))]);
+  const audienceOf = new Map(audiences), environmentOf = (resource: ResourceListing): string => isEnvironment(resource.environment) ? uiLabelOf('environment', resource.environment) : resource.environment;
+  const readOf = (resource: ResourceListing): string => { const stats = reads === null ? null : reads.get(resource.id); return stats?.reads === 0 ? '' : readsText(stats); };
+  const to = (resource: ResourceListing): string => href(connectionsPath(), { system: resource.id });
+  const table = resources.length === 0 ? box(null, emptyBlock({ title: '还没有接入业务系统', text: '接入后，Hub 只读取它的内容；任务里的读取显示在各任务的过程里。', action: emptyAction('/console/operations/system', '接入业务系统') }, { card: true })) : box(null, listTable(resources, [
+    { head: '系统', min: 'sm', cell: (resource) => html`<a href="${to(resource)}">${resource.name}</a>${typeOf(resource) === resource.name ? '' : html`<p class="${BASE.meta}">${typeOf(resource)}</p>`}` },
+    { head: '环境', nowrap: true, cell: environmentOf, skip: !differ(resources, environmentOf) },
+    { head: '谁能用', cell: (resource) => audienceOf.get(resource.id) ?? '未知' },
+    { head: '近 24 小时读取', nowrap: true, cell: readOf, skip: resources.every((resource) => readOf(resource) === '') },
+    { head: '状态', nowrap: true, cell: (resource) => { const state = systemState(resource); return chip(state.text, state.tone); } },
+  ], { to, selected: resources.findIndex((resource) => resource.id === system?.id) }), { flush: true });
+  const types = box({ title: uiLabelOf('pack_kind', 'system'), meta: `${count(access.length)} 个`, hint: packPurpose('system') }, access.length === 0 ? html`<p>还没有发布。</p>` : rowList(access.map((pack) => {
+    const used = resources.filter((resource) => resource.system_pack.split('@')[0] === pack.id);
+    return { title: pack.title, href: packPath(pack), facts: [used.length === 0 ? '没有系统在用' : used.map((resource) => resource.name).join('、')] };
+  }), { label: uiLabelOf('pack_kind', 'system'), lined: true, flush: true }), { flush: access.length > 0, foot: link(operationsPackPath(), `发布${uiLabelOf('pack_kind', 'system')}`, { kind: 'system' }) });
+  const part: ConnectionPart = {
+    list: liveModule('systems', ['system.added', 'system.status'], board(table, system === undefined ? [types] : [])),
+    hint: 'Hub 只读取业务系统，不修改它们的数据。读取的耗时是已完成读取的中位数。',
+    actions: button('/console/operations/system', '接入业务系统', { primary: true, icon: 'plus' }),
+  };
+  if (system === undefined) return part;
+  const toggle = commands.resourceToggle(system), relogin = commands.resourceResetLogin(system), state = systemState(system);
+  const addresses = Object.entries(system.origins ?? {}).map(([role, origin]) => html`<div>${role}：${origin}${system.allow_plaintext?.includes(origin) ? html` <span class="${BASE.meta}">不加密</span>` : ''}</div>`);
+  return {
+    ...part,
+    pane: html`${fromDesign(inspectorHead({ kind: '业务系统', state: asChild(chip(state.text, state.tone)), title: system.name, facts: asChild(html`${typeOf(system)} · ${environmentOf(system)}`) }))}
+${system.binding_error ? errorLine(html`${system.binding_error.message}；${system.binding_error.fix}`) : ''}
+${facts([['谁能用', audienceOf.get(system.id) ?? '未知'], ['访问地址', html`${addresses.length === 0 ? '没有配置' : addresses}${plaintextElsewhere(system).length === 0 ? '' : html`<div class="${BASE.meta}">还允许不加密访问：${plaintextElsewhere(system).join('、')}</div>`}`], ['近 24 小时', reads === null ? '暂不可用' : readsText(reads.get(system.id), '')]])}
+${technical(html`${code(system.id)} ${code(system.system_pack)}`)}
+${footer(commandLink(toggle, system.enabled ? '停用…' : '启用…', btnClass({ variant: system.enabled ? 'danger' : 'secondary' })), commandLink(relogin, '重新认证…'))}${commandModal(toggle)}${commandModal(relogin)}`,
+  };
+}
+
+const ENVIRONMENTS_HINT = '运行环境是工作流上机执行的地方。就绪核对只读本地的登记和记录，不连接设备，不代表可以上机。';
+
+/** The environments an administrator registered, a row for each executor; everything about one opens in the pane. */
+async function environmentsPart(ctx: PageContext, executors: readonly ExecutorView[] | null, failed: boolean, environment: ExecutorView | undefined): Promise<ConnectionPart> {
+  const csrf = ctx.csrf ?? '', actions = html`${actionLink('#register-inventory', '登记环境清单…')}${actionLink('#register-environment', '登记运行环境…', 'primary')}`;
+  if (executors === null) return { list: box(null, emptyBlock({ title: failed ? '运行环境暂时读不出' : '这个 Hub 没有接入运行环境', text: failed ? '刷新页面再读；仍读不出时查看服务日志。' : '运行环境由装配决定是否启用。' }, { card: true })), hint: ENVIRONMENTS_HINT };
+  const dialogs = registerDialogs(csrf, hereOf(ctx));
+  if (executors.length === 0) return { list: box(null, emptyBlock({ title: '还没有运行环境', text: '登记后列在这里。' }, { card: true })), hint: ENVIRONMENTS_HINT, actions, dialogs, count: 0 };
+  const ordered = executorsByTarget(executors).flatMap(({ rows }) => rows), titles = teamWorkflowTitles(await ctx.deps.packs.list(ctx.principal));
+  // Two executors of one environment differ in the workflow whose verification they run: the row names it.
+  const usedBy = (executor: ExecutorView): string => titles.get(packWarrant(executor.warrant)?.pack ?? '') ?? '';
+  const to = (executor: ExecutorView): string => href(connectionsPath(), { environment: executor.id });
+  const lastRun = (executor: ExecutorView): unknown => { const latest = executor.state?.latest; return !executor.state?.known.latest ? '未知' : !latest ? '' : html`${when(latest.at)} · ${uiLabelOf('effect_outcome', latest.outcome)}`; };
+  const list = box(null, listTable(ordered, [
+    { head: '运行环境', min: 'sm', cell: (executor) => html`<a href="${to(executor)}">${executor.target}</a>` },
+    { head: '用在', cell: usedBy, skip: ordered.every((executor) => usedBy(executor) === '') },
+    { head: '最近核对', nowrap: true, cell: environmentCheckCell, skip: ordered.every((executor) => environmentLastCheck(executor) === undefined) },
+    { head: '最近执行', nowrap: true, cell: lastRun, skip: ordered.every((executor) => lastRun(executor) === '') },
+    { head: '状态', nowrap: true, cell: (executor) => { const state = environmentState(executor); return chip(state.text, state.tone); } },
+  ], { to, selected: ordered.findIndex((executor) => executor.id === environment?.id) }), { flush: true });
+  const part: ConnectionPart = { list: liveModule('environments', ['environment.status'], list), hint: ENVIRONMENTS_HINT, actions, dialogs, count: new Set(ordered.map(({ target }) => target)).size };
+  return environment === undefined ? part : { ...part, ...await environmentPane(ctx, environment, ordered.filter(({ target }) => target === environment.target), usedBy(environment)) };
+}
+
+async function environmentPane(ctx: PageContext, environment: ExecutorView, same: readonly ExecutorView[], used: string): Promise<{ pane: Html }> {
+  const state = environmentState(environment), calls = environment.calls_24h, { actions, dialogs } = await executorDialogs(ctx, environment, same), moves: Html[] = [], models: CommandDialog[] = [];
+  if (environment.state?.bed_hold) { const clear = commands.bedHoldClear(environment); models.push(clear); moves.push(commandLink(clear, '确认已恢复…')); }
+  const frozen = environment.state?.holding?.find((job) => job.frozen);
+  if (frozen) { const dispose = commands.jobDispose(frozen.job); models.push(dispose); moves.push(commandLink(dispose, '处置执行结果…', btnClass({ variant: 'danger' }))); if (frozen.run) moves.push(link('/console/runs/' + frozen.run, '查看任务')); }
+  let gateway = environment.endpoint;
+  try { gateway = new URL(gateway).origin; } catch { /* shown as registered */ }
+  const report = ctx.deps.dispatch?.readiness === undefined ? null : await ctx.deps.dispatch.readiness(ctx.principal, environment.target).catch(() => null), ready = report?.executors.find(({ executor }) => executor === environment.id);
+  const latency = !calls ? '暂不可用' : calls.calls === 0 && !calls.partial ? '没有调用' : `${calls.partial ? '至少 ' : ''}${count(calls.calls)} 次 · 中位 ${calls.median_ms === null ? '未知' : duration(calls.median_ms)} · 最慢 ${calls.slowest_ms === null ? '未知' : duration(calls.slowest_ms)}`;
+  return {
+    pane: html`${fromDesign(inspectorHead({ kind: '运行环境', state: asChild(chip(state.text, state.tone)), title: environment.target, ...(used === '' ? {} : { facts: `用在 ${used}` }) }))}
+${state.detail.map((line) => html`<p>${line}</p>`)}${moves.length === 0 ? '' : html`<div class="${BASE.actions}">${moves}</div>`}
+${facts([...environmentCheckFacts(environment), ['设备', `${count(environment.resources.length)} 台`], ['网关', gateway], ['近 24 小时', latency], ...executorRegistrationFacts(environment)])}
+<div data-environment-readiness>${card({ title: '就绪核对', ...(report === null ? {} : { meta: when(report.observed_at) }), label: true }, ready === undefined ? readinessUnknownNotice(report?.missing_fact, report?.next_action) : readinessExecutor({ ...ready, executor: undefined }))}</div>
+${technicalCode(environment.id)}
+${footer(actions)}${dialogs}${models.map(commandModal)}`,
+  };
+}
+
+/** What a member sees of the environments given to him: the readiness of each, read-only. */
+async function memberEnvironments(ctx: PageContext): Promise<ConnectionPart> {
+  const targets = await ctx.deps.memberCapabilities(ctx.principal).then((capabilities) => [...new Set(capabilities.environments.map((item) => item.name))].sort((a, b) => a.localeCompare(b, 'zh-CN')), () => []);
+  const cards = await loadReadinessReports(ctx.deps.dispatch?.readiness, ctx.principal, targets);
+  return { count: targets.length, hint: ENVIRONMENTS_HINT, list: liveModule('environments', ['environment.status'], html`<div class="hub-column" data-environment-readiness>${cards.length === 0 ? box(null, emptyBlock({ title: '还没有可用的运行环境', text: '管理员分配后列在这里。' }, { card: true })) : cards.map(({ body }) => body)}</div>`) };
 }

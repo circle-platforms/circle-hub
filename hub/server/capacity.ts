@@ -7,7 +7,9 @@ export const unitBytes=(unit:CapacityUnit)=>unit==='gb'?1073741824n:unit==='mb'?
 const integer=(value:number)=>{if(!Number.isSafeInteger(value)||value<0)throw new TypeError('capacity must be an exact nonnegative byte count');return BigInt(value);};
 export const exactBytes=(bytes:number)=>integer(bytes).toLocaleString('en-US')+' 字节';
 export function formatCapacity(bytes:number):string{
- const n=integer(bytes),unit:CapacityUnit=n>=unitBytes('gb')?'gb':n>=unitBytes('mb')?'mb':'kb',factor=unitBytes(unit),tenths=(n*10n+factor/2n)/factor;
+ const n=integer(bytes),tenthsOf=(unit:CapacityUnit)=>{const factor=unitBytes(unit);return (n*10n+factor/2n)/factor;};
+ // Chosen by the rounded value, so that a little less than 1 GB never reads 1,024.0 MB.
+ const unit:CapacityUnit=tenthsOf('mb')>=10240n?'gb':tenthsOf('kb')>=10240n?'mb':'kb',tenths=tenthsOf(unit);
  return (tenths/10n).toLocaleString('en-US')+'.'+tenths%10n+' '+uiLabelOf('capacity_unit',unit);
 }
 export function parseCapacity(amount:string,rawUnit:string):number{

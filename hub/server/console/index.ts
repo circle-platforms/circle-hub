@@ -109,7 +109,7 @@ async function handleConsoleRequest(request: IncomingMessage, response: ServerRe
     // After signing in, a page leads back to itself (an action to its page, not to the form's target).
     return toLogin(isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : `${url.pathname}${url.search}`);
   }
-  if (segments.length === 0) return redirect(response, principal.role === 'admin' ? HOME : '/console/me');
+  if (segments.length === 0) return redirect(response, HOME);
   // The full name the account wrote on its personal settings, shown with the account at the foot of the navigation.
   const fullName = (await options.deps.records.principals.fullNames?.([principal.id]).catch(() => null))?.get(principal.id) ?? null;
   const ctx = pageContext(options, request, url, principal, session!, secure, fullName);

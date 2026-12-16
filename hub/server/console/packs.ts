@@ -6,70 +6,36 @@ import {personalPackControls} from './personal-packs.ts';
 // it), and one pack's requirements, checks, versions and permissions. Publishing runs in the console (the publish
 // operation); changing who may use or maintain a pack, retiring a version and switching a product pack are commands for the
 // administrator's Circle (proposal decision 6 of 2026-10-31).
-// Decision 151, step 6: a place is one table, and a pack is a page of its own with its content in tabs. It used to open in a
-// pane beside the list, where the requirement table was cut off at the pane's edge.
+// A place is one table, and a pack is a page of its own: what a workflow checks, beside it who may use it and its versions.
 import { axisUiLabel, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
-import { acceptedProducerHead, doneRuleHead } from './pack-display.ts';
 import type { LoadedWorkflow, PackListing } from '../../ports.ts';
 import {KnowledgeSearchScopeSchema,type KnowledgeSearchScope} from '../../../contracts/generated/vocabulary.ts';
 import {timestamp} from './knowledge-display.ts';
-import {badge as chip,facts as kv,commandModal,tooltip} from './presentation.ts';
-import { compareVersions } from '../../runs/api.ts';
+import {actionLink,badge as chip,commandLink,commandModal,confirmation,evidence,facts as kv,field,fold,formDialog,recordFeed,technical} from './presentation.ts';
+import { byId, shownVersion, stateOf, teamWorkflowTitles } from './pack-listing.ts';
 import { commands } from './commands.ts';
-import { code, html, href, link, liveModule, page, pageLayout, table, type Html } from './html.ts';
-import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { box, button, card, type CommandDialog, type Tone } from './ui.ts';
-import { registeredActionForm } from './command-form.ts';
+import { code, emptyBlock, html, href, link, liveModule, page, pageLayout, table, type Html } from './html.ts';
+import { hereOf, neutralPage, type PageContext, type PageResult } from './context.ts';
+import { board, box, button, differ, foldedRow, listTable, rowList, type Tone } from './ui.ts';
 import { isBundledSkillId } from '../bundled-skills.ts';
-import { confirmation, dialog } from './presentation.ts';
-import { field } from './presentation.ts';
-import { notice, selectControl, postForm, segments, submitButton } from './components.ts';
-import { connectionsPath, knowledgePath, knowledgeProductsPath, operationsPackPath } from './routes.ts';
-import { BASE } from 'circle-design/base';
-import { btnClass } from 'circle-design/components/button';
-import { toolbarClass, TOOLBAR_PARTS } from 'circle-design/components/toolbar';
+import { count, selectControl, postForm, submitButton } from './components.ts';
+import { connectionsPath, knowledgePath, knowledgeProductsPath, operationsPackPath, runsPath } from './routes.ts';
+import { runsSince } from './runs-since.ts';
+import { packIdOf } from './tasks.ts';
+import { tasksOf, unread } from './work.ts';
 
-export function stateOf(pack: PackListing): { text: string; tone: Tone | 'plain' } {
-  if (pack.withdrawn) return { text: uiLabelOf('pack_status', 'retired'), tone: 'unchecked' };
-  if (pack.kind === 'product') return pack.active ? { text: uiLabelOf('pack_status', 'enabled'), tone: 'pass' } : { text: uiLabelOf('pack_status', 'inactive'), tone: 'plain' };
-  return { text: uiLabelOf('pack_status', 'published'), tone: 'pass' };
-}
+export { teamWorkflowTitles };
 
-export const packIdentity=(pack:PackListing)=>pack.space&&pack.space!=='team'?pack.space+'/'+pack.id:pack.id;
-
-/** Every version of each pack id, newest version first. */
-export function byId(listings: readonly PackListing[]): Map<string, PackListing[]> {
-  const out = new Map<string, PackListing[]>();
-  for (const listing of listings) out.set(packIdentity(listing), [...(out.get(packIdentity(listing)) ?? []), listing]);
-  for (const versions of out.values()) versions.sort((a, b) => compareVersions(b.version, a.version));
-  return out;
-}
-
-/** The version a card shows: the newest one still published, else the newest. */
-export const shownVersion = (versions: readonly PackListing[]): PackListing => versions.find((v) => !v.withdrawn) ?? versions[0];
-
-/**
- * The title of each team workflow by its id, in the version shown. A warrant names a team workflow by its id alone, so a
- * personal copy under the same id, or a pack of another kind, gives it no name.
- */
-export function teamWorkflowTitles(listings: readonly PackListing[]): Map<string, string> {
-  return new Map([...byId(listings.filter((pack) => pack.kind === 'workflow' && (!pack.space || pack.space === 'team'))).values()].map(shownVersion).map((pack) => [pack.id, pack.title]));
-}
-
-async function assignedNames(ctx: PageContext, pack: PackListing): Promise<string[] | null> {
-  if (pack.assigned_to === undefined) return null;
-  return Promise.all(pack.assigned_to.map((user) => ctx.userName(user)));
-}
 
 async function usageAudience(ctx:PageContext,pack:PackListing):Promise<string>{
   if(pack.space&&pack.space!=='team')return (await currentAudience(ctx,pack.space,'/',false,pack.id)).text;
   if(pack.kind!=='workflow')return uiLabelOf('audience_scope','team');
   if(!ctx.admin){
     const teams=await ctx.deps.records.teams.memberships(ctx.principal);
-    return teams.length?teams.map((team)=>`团队 ${team.name}`).join('、'):`已分配给当前账户（${ctx.principal.name}）`;
+    return teams.length?`团队 ${teams.map(({name})=>name).join('、')}`:`已分配给当前账户（${ctx.principal.name}）`;
   }
   const of=await ctx.deps.records.authorizations.teamsOf(ctx.principal,'pack',pack.id);
-  if(of.teams.length)return of.teams.map((team)=>`团队 ${team.name}`).join('、');
+  if(of.teams.length)return `团队 ${of.teams.map(({name})=>name).join('、')}`;
   const users=(await memoReadPort(ctx.deps.records.principals,['get','list']).list()).filter(user=>!user.disabled);
   const assigned=new Set(pack.assigned_to??await ctx.deps.records.authorizations.usersOf(pack.id));
   const eligible=users.filter(user=>assigned.has(user.id));
@@ -122,31 +88,61 @@ const scopeOf=(ctx:PageContext,pack:PackListing):KnowledgeSearchScope=>{
   return !pack.space||pack.space==='team'?values.team:pack.space===ctx.principal.id?values.personal:values.shared;
 };
 
-/**
- * One table for the place: the reader's own first, then what is shared with them, then the team's. Under 全部 a column says
- * which of the three a row is; a group with nothing in it takes no room (it used to be a titled empty card above the list).
- */
+/** How many tasks each workflow had in the last DAYS days, by the reader's own visibility; more: the period holds runs this did not read. */
+const DAYS = 30, RUNS_COUNTED = 500;
+const usedKey = (space: string | undefined, id: string): string => `${space ?? 'team'}/${id}`;
+async function tasksByPack(ctx: PageContext): Promise<(pack: PackListing) => string> {
+  const since = (ctx.deps.now?.() ?? new Date()).getTime() - DAYS * 86_400_000, { runs, more } = await runsSince(ctx, since, RUNS_COUNTED), counts = new Map<string, number>();
+  for (const { lead: { run } } of tasksOf(runs.map(unread))) { const key = usedKey(run.pack_space, packIdOf(run.pack)); counts.set(key, (counts.get(key) ?? 0) + 1); }
+  return (pack) => { const n = counts.get(usedKey(pack.space, pack.id)) ?? 0; return n === 0 ? '' : `${more ? '至少 ' : ''}${count(n)} 个任务`; };
+}
+
+/** One table for the place: the reader's own first, then what is shared with them, then the team's. A column that would say the same in every row is left out. */
 async function packList(ctx:PageContext,listings:readonly PackListing[],scope:KnowledgeSearchScope,place:PlaceKind):Promise<Html>{
   const groups=byId(listings.filter(pack=>inScope(scope,pack.space??'team',ctx.principal.id)));
-  const values=KnowledgeSearchScopeSchema.enum,noun=uiLabelOf('pack_kind',place),every=scope===values.all;
+  const values=KnowledgeSearchScopeSchema.enum,noun=uiLabelOf('pack_kind',place);
   // A team skill is usable only while installed: its row says that, not merely that it was published.
-  const installed=place==='skill'?await installedSkillVersions(ctx):null;
-  const rows:unknown[][]=[],hrefs:string[]=[];
+  const [installed,tasks]=await Promise.all([place==='skill'?installedSkillVersions(ctx):null,place==='workflow'?tasksByPack(ctx).catch(()=>null):null]);
+  const rows:{pack:PackListing;to:string;group:KnowledgeSearchScope;audience:string;used:string;state:{text:string;tone:Tone|'plain'}}[]=[];
   for(const group of [values.personal,values.shared,values.team])for(const versions of groups.values()){
     const pack=shownVersion(versions);
     if(pack.kind!==place||scopeOf(ctx,pack)!==group)continue;
-    const state=skillInstallation(pack,installed).label??stateOf(pack),url=href(packPath(pack),{space:pack.space,scope});
-    rows.push([html`<a href="${url}">${pack.title}</a>`,...(every?[html`<span data-pack-scope="${group}">${uiLabelOf('knowledge_search_scope',group)}</span>`]:[]),html`<span data-pack-audience>${await usageAudience(ctx,pack)}</span>`,timestamp(pack.published_at),chip(state.text,state.tone)]);
-    hrefs.push(url);
+    rows.push({pack,to:href(packPath(pack),{space:pack.space,scope}),group,audience:await usageAudience(ctx,pack),used:tasks?.(pack)??'',state:skillInstallation(pack,installed).label??stateOf(pack)});
   }
-  const empty={title:`尚无可用的${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}在此列出。`:`发布或获得分配后在此列出。`};
-  return html`<section class="hub-stack" id="${place}" aria-label="${noun}" data-area-content>${box(null,table(['名称',...(every?['所属']:[]),'使用范围','发布时间','状态'],rows,empty,'packs',{hrefs},{flush:true}),{flush:true})}</section>`;
+  if(rows.length===0)return box(null,emptyBlock({title:`还没有${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}列在这里。`:`发布或分配后列在这里。`},{card:true}));
+  return box(null,listTable(rows,[
+    {head:'名称',min:'sm',cell:({pack,to})=>html`<a href="${to}">${pack.title}</a>`},
+    {head:'所属',nowrap:true,cell:({group})=>html`<span data-pack-scope="${group}">${uiLabelOf('knowledge_search_scope',group)}</span>`,skip:!differ(rows,({group})=>group)&&rows[0].group!==values.shared},
+    {head:'谁能用',cell:({audience})=>html`<span data-pack-audience>${audience}</span>`,skip:place==='skill'&&rows.every(({group})=>group===values.team)},
+    {head:`近 ${DAYS} 天`,nowrap:true,cell:({used})=>used,skip:rows.every(({used})=>used==='')},
+    {head:'状态',nowrap:true,cell:({state})=>chip(state.text,state.tone),skip:!differ(rows,({state})=>state.text)},
+    {head:'发布时间',nowrap:true,cell:({pack})=>timestamp(pack.published_at)},
+  ],{to:({to})=>to,name:'packs'}),{flush:true});
 }
 
-/** The tabs of one pack's page: a workflow has all four, every other kind the last two (it declares no acceptance). */
-const PACK_TABS = ['requirements', 'checks', 'versions', 'technical'] as const;
-type PackTab = typeof PACK_TABS[number];
-const PACK_TAB_LABEL: Record<PackTab, string> = { requirements: '验收要求', checks: '检查项', versions: '版本记录', technical: '技术信息' };
+/** What a pack without acceptance says it is for, from its own declaration; null where it cannot be read. */
+async function declaredPurpose(ctx:PageContext,pack:PackListing):Promise<string|null>{
+  if(pack.space&&pack.space!=='team')return null;
+  try{
+    const info=await ctx.deps.registry?.byDigest(pack.digest),record=info?await ctx.deps.records.store.get<{manifest?:{description?:string}}>(info.record):null;
+    return record?.body.manifest?.description||null;
+  }catch{return null;}
+}
+
+/** What a workflow checks, a row each: its name and who judges it; what it asks and the checks behind it open on demand. */
+function requirementsCard(loaded:LoadedWorkflow):Html{
+  const checkOf=(id:string)=>loaded.checks.find(check=>check.id===id);
+  return box({title:'检查项',meta:`${count(loaded.requirements.length)} 项`},rowList(loaded.requirements.map(r=>foldedRow({title:r.name,facts:[r.accepted_producer==='fact'?'程序判断':r.accepted_producer==='judgment'?'模型判断':'另一个模型独立判断',...(r.required?[]:['可以不做'])],
+    more:html`<p>${r.description}</p>${kv([[axisUiLabel('done_rule'),uiLabelOf('done_rule',r.done_rule)],...(r.checks.length===0?[]:[['程序检查',r.checks.map(id=>checkOf(id)?.title??'没有名称的检查').join('、')] as const])])}`})),{label:'检查项',lined:true,flush:true}),{flush:true});
+}
+
+/** The versions, the newest first; the shown one and the installed one say so only where there are several. */
+function versionsCard(versions:readonly PackListing[],installed:string|null,beside:boolean):Html{
+  const line=(version:PackListing)=>{const marks=[version.withdrawn?stateOf(version).text:'',version.version===installed&&versions.length>1?'已安装':''].filter(Boolean);return {text:html`${version.version}`,...(marks.length?{detail:marks.join(' · ')}:{}),time:timestamp(version.published_at)};};
+  const shown=beside?versions.slice(0,VERSIONS_BESIDE):versions,rest=versions.slice(shown.length);
+  return box({title:'版本',meta:`${count(versions.length)} 个`},html`${recordFeed(shown.map(line))}${rest.length===0?'':fold(`更早的 ${count(rest.length)} 个版本`,recordFeed(rest.map(line)),{compact:true})}`);
+}
+const VERSIONS_BESIDE=5;
 
 export async function packPage(ctx: PageContext, id: string): Promise<PageResult> {
   if (!PACK_ID.test(id)) return neutralPage(ctx);
@@ -154,103 +150,44 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
   const listings=await ctx.deps.packs.list(ctx.principal);
   const versions = byId(listings).get(space&&space!=='team'?space+'/'+id:id);
   if (versions === undefined) return neutralPage(ctx);
-  const pack=shownVersion(versions);
-  const state = stateOf(pack), path = packPath(pack);
-  const dialogs: CommandDialog[] = [];
-  let loaded: LoadedWorkflow | null = null;
-  if (pack.kind === 'workflow') {
-    try {
-      loaded = await ctx.deps.workflows.byDigest(pack.digest,pack.space);
-    } catch {
-      loaded = null;
-    }
-  }
-  // Every link of the page keeps the space and the list's scope.
-  const kept = { space: pack.space, scope: ctx.url.searchParams.get('scope') };
-  const tabsOf: readonly PackTab[] = pack.kind === 'workflow' ? PACK_TABS : PACK_TABS.filter((key) => key === 'versions' || key === 'technical');
-  const asked = ctx.url.searchParams.get('tab'), tab = tabsOf.find((key) => key === asked) ?? tabsOf[0];
-  const counts: Partial<Record<PackTab, number>> = { ...(loaded === null ? {} : { requirements: loaded.requirements.length, checks: loaded.checks.length }), versions: versions.length };
-  const kindTitle=uiLabelOf('pack_kind',pack.kind);
+  const pack=shownVersion(versions),workflow=pack.kind==='workflow',kindTitle=uiLabelOf('pack_kind',pack.kind);
+  const [loaded,tasks,personal]=await Promise.all([workflow?ctx.deps.workflows.byDigest(pack.digest,pack.space).catch(()=>null):null,workflow?tasksByPack(ctx).catch(()=>null):null,personalPackControls(ctx,pack)]);
   const installed = skillInstallation(pack, pack.kind === 'skill' ? await installedSkillVersions(ctx) : null);
-  const tabs = segments(`${kindTitle}内容`, tabsOf.map((key) => ({
-    href: href(path, { ...kept, ...(key === tabsOf[0] ? {} : { tab: key }) }),
-    label: PACK_TAB_LABEL[key],
-    count: counts[key],
-    current: key === tab,
-  })), 'data-pack-tabs');
-  const unreadable = box(null, html`${notice(html`该版本的验收要求与检查项暂不可读；版本记录照常显示。`)}`);
-  let content: Html;
-  if (tab === 'requirements') {
-    content = loaded === null ? unreadable : box(null, table(
-      ['要求项', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '必需', '检查项'],
-      loaded.requirements.map((r) => [html`<b>${r.name}</b>`, r.description, r.layers.map((layer) => uiLabelOf('layer', layer)).join('、'), uiLabelOf('done_rule', r.done_rule), uiLabelOf('accepted_producer', r.accepted_producer), r.required ? '必需' : '可选', r.checks.length === 0 ? '未配置检查' : r.checks.map(id=>loaded?.checks.find(check=>check.id===id)?.title??'检查项').join('、')]),
-      '没有要求项', 'pack-requirements', undefined, { fill: true, flush: true, columns: [{ nowrap: true }, { min: 'lg' }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { nowrap: true }, { min: 'sm' }] }), { flush: true });
-  } else if (tab === 'checks') {
-    content = loaded === null ? unreadable : box(null, table(
-      ['检查项', tooltip(axisUiLabel('check_tier'), '阻断项为错误时结果不可用；提示项仅作标记'), axisUiLabel('source_role'), '用于要求项'],
-      loaded.checks.map((c) => [html`<b>${c.title ?? '检查项'}</b>`, c.tier === undefined ? '未声明' : chip(uiLabelOf('check_tier', c.tier), c.tier === 'blocking' ? 'fail' : 'plain'), uiLabelOf('source_role', c.judges), loaded?.requirements.filter((r) => r.checks.includes(c.id)).map((r) => r.name).join('、') || '无']),
-      '没有检查项', undefined, undefined, { flush: true }), { flush: true });
-  } else if (tab === 'versions') {
-    // Every listed version with its number: a version is what an administrator installs, assigns or retires.
-    const workflow = pack.kind === 'workflow';
-    content = box(null, table(
-      ['版本', '发布时间', '状态', ...(workflow ? ['样例'] : []), '说明'],
-      versions.map((version) => { const versionState = stateOf(version); return [version.version, timestamp(version.published_at), chip(versionState.text, versionState.tone), ...(workflow ? [Object.values(version.samples).reduce((sum,n)=>sum+n,0)] : []), [version === pack ? '当前显示' : '', installed.version === version.version ? '已安装' : ''].filter(Boolean).join(' · ')]; }),
-      '没有版本记录', undefined, undefined, { flush: true }), { flush: true });
-  } else {
-    // The values a person does not read stand on this tab alone: identifiers, digests and check scripts.
-    content = box({ title: '技术信息', meta: '供排查和对账使用' }, html`<div class="hub-column" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}
-${loaded === null ? '' : html`${table(['要求项', '键'], loaded.requirements.map((r) => [r.name, code(r.key)]), '没有要求项')}
-${table(['检查项', '标识', '检查脚本'], loaded.checks.map((c) => [c.title ?? '检查项', code(c.id), c.function ? html`${code(c.function.module)} · ${code(c.function.export ?? 'default')}` : code(c.interpreter ?? '未声明')]), '没有检查项')}`}
-${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_at), code(pack.version), code(pack.digest)]], '没有版本记录')}</div>`);
+  const csrf = ctx.csrf ?? '', stay = hereOf(ctx), manage = ctx.admin && !pack.space;
+
+  // Who may use it, and the administrator's way to let a team use it.
+  const teams = manage && workflow && !pack.withdrawn ? (await ctx.deps.records.teams?.list(ctx.principal) ?? []).filter((row) => row.id !== 'team' && row.deleted_at === null) : [];
+  const assign = teams.length === 0 ? '' : formDialog('assign-team', '分配给团队', { action: '/console/admin/do/pack-assign-team', csrf, stay, submit: '分配', fields: html`<input type="hidden" name="pack" value="${pack.id}">${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}` });
+  const audience = box({ title: '谁能用' }, html`<p data-pack-audience>${personal.audience ?? await usageAudience(ctx, pack)}</p>`, assign === '' ? {} : { foot: html`<a href="#assign-team">分配给团队…</a>` });
+
+  // The administrator's actions on exactly this pack: the page's title row holds them.
+  const maintainer = manage ? commands.packMaintainer(pack.id) : null, actions: Html[] = [], dialogs: Html[] = [];
+  if (maintainer !== null) { actions.push(commandLink(maintainer, '调整维护人…')); dialogs.push(commandModal(maintainer)); }
+  if (manage && installed.state !== null && installed.state !== 'bundled') {
+    // Installing is the one primary action while this version is not the installed one; uninstalling asks first and says what it changes.
+    if (installed.state !== 'none') {
+      actions.push(actionLink('#skill-uninstall', '卸载…', 'danger'));
+      dialogs.push(confirmation('skill-uninstall', `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, stay, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true }), { tone: 'danger' }));
+    }
+    if (installed.state !== 'installed') actions.push(postForm({ action: '/console/admin/do/pack-install', csrf, stay, fields: html`<input type="hidden" name="pack" value="${pack.id}@${pack.version}">`, submit: installed.state === 'other' ? '安装这个版本' : '安装', primary: true }));
   }
-  // What the page opens with: the state, whose it is, who may use it, and the actions on exactly that.
-  const personalControls=await personalPackControls(ctx,pack);
-  const csrf = ctx.csrf ?? '';
-  const accessForms: Html[] = [], confirmations: Html[] = [];
-  if (ctx.admin&&!pack.space) {
-    if (pack.kind === 'workflow' && !pack.withdrawn) {
-      const teamsApi = (ctx.deps.records as { teams?: { list(by: typeof ctx.principal): Promise<Array<{ id: string; name: string; deleted_at: string | null }>> } }).teams;
-      const teams = teamsApi === undefined ? [] : (await teamsApi.list(ctx.principal)).filter((row) => row.id !== 'team' && row.deleted_at === null);
-      accessForms.push(card({ title: '分配给团队' }, teams.length === 0
-        ? html`<p class="${BASE.meta}">尚无团队。</p>`
-        : postForm({
-          action: '/console/admin/do/pack-assign-team',
-          csrf,
-          fields: html`<input type="hidden" name="pack" value="${pack.id}">${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}`,
-          submit: '分配',
-          primary: true,
-        })));
-    }
-    if (installed.state !== null && installed.state !== 'bundled') {
-      // The two actions act on this skill only: its id and version are fixed, nothing is typed. Installing is the one primary
-      // action while this version is not the installed one; uninstalling asks first and says what it changes.
-      const install = installed.state === 'installed' ? '' : postForm({ action: '/console/admin/do/pack-install', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}@${pack.version}">`, submit: installed.state === 'other' ? '安装这个版本' : '安装', primary: true });
-      const uninstallId = 'skill-uninstall';
-      const uninstall = installed.state === 'none' ? '' : html`<a class="${btnClass({ variant: 'danger' })}" href="#${uninstallId}">卸载…</a>`;
-      accessForms.push(html`<div class="${BASE.actions}" data-skill-install>${install}${uninstall}</div>`);
-      if (installed.state !== 'none') confirmations.push(confirmation(uninstallId, `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true }), { tone: 'danger' }));
-    }
-    if (pack.kind === 'product' && !pack.withdrawn) {
-      accessForms.push(card({ title: pack.active ? '停用产品知识来源' : '启用产品知识来源' },
-        registeredActionForm(pack.active ? 'pack-deactivate' : 'pack-activate', csrf, pack.active ? '停用' : '启用', { values: { pack: pack.id }, primary: !pack.active })));
-    }
-    const d = commands.packMaintainer(pack.id); dialogs.push(d); accessForms.push(html`<p class="${BASE.meta}"><a href="#${d.id}">调整维护人…</a></p>`);
-  }
-  const head = html`<section class="hub-stack" data-pack-head><p class="${BASE.meta}" data-pack-facts>${chip(state.text, state.tone)}${installed.label ? html` ${chip(installed.label.text, installed.label.tone)}` : ''} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
-<div class="${toolbarClass()}"><div class="${TOOLBAR_PARTS.row}">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div></div>
-${accessForms.length === 0 ? '' : html`<div class="hub-column" data-pack-admin>${accessForms}</div>`}
-</section>`;
-  // Publishing a new version is the page's primary action except on a skill that waits to be installed: there installing is.
-  const actions = html`${personalControls.actions}${ctx.admin&&!pack.space?button(operationsPackPath(),'发布新版本…',{primary:installed.state===null||installed.state==='installed'||installed.state==='bundled',params:{kind:pack.kind}}):''}`;
-  const body = html`<div class="hub-column" data-pack-page>${head}${tabs}<div data-pack-tab="${tab}">${content}</div>${dialogs.map(commandModal)}${confirmations}</div>`;
+  if (manage && pack.kind === 'product' && !pack.withdrawn) actions.push(postForm({ action: `/console/admin/do/${pack.active ? 'pack-deactivate' : 'pack-activate'}`, csrf, stay, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: pack.active ? '停用' : '启用', primary: !pack.active }));
+  if (manage) actions.push(button(operationsPackPath(), '发布新版本…', { primary: installed.state === null || installed.state === 'installed' || installed.state === 'bundled', params: { kind: pack.kind } }));
+
+  const used = tasks?.(pack) ?? '', state = installed.label ?? (workflow && !pack.withdrawn ? null : stateOf(pack));
+  const facts = [uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack)), html`${await ctx.userName(pack.owner)} 发布于 ${timestamp(pack.published_at)}`, ...(used === '' ? [] : [html`近 ${DAYS} 天 ${link(runsPath(), used, { pack: pack.id })}`])];
+  // The values nobody reads stand at the end, folded: identifiers, digests and check scripts.
+  const technicalRows = technical(html`<div class="hub-column" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}${loaded === null ? '' : html`${table(['要求项', '键'], loaded.requirements.map((r) => [r.name, code(r.key)]), '没有要求项')}${table(['检查', '标识', '脚本'], loaded.checks.map((c) => [c.title ?? '没有名称的检查', code(c.id), c.function ? html`${code(c.function.module)} · ${code(c.function.export ?? 'default')}` : code(c.interpreter ?? '未声明')]), '没有检查')}`}</div>`);
+  const content = !workflow ? '' : loaded === null ? box(null, emptyBlock({ title: '这个版本的内容暂时读不出', text: '版本和使用范围照常显示。' }, { card: true })) : requirementsCard(loaded);
+  const purpose = loaded?.manifest.description ?? await declaredPurpose(ctx, pack);
+  const about = purpose === null ? '' : box({ title: '做什么' }, html`<p>${evidence(purpose)}</p>`);
+  const body = html`<div class="hub-column" data-pack-page>${workflow ? board(html`${content}${technicalRows}`, [about, audience, versionsCard(versions, installed.version, true)]) : board(html`${about}${versionsCard(versions, installed.version, false)}${technicalRows}`, [audience])}${assign}${dialogs}${personal.dialogs}</div>`;
   // Where the kind is listed: a section of the knowledge page, a tab of the connections page, or a place of its own.
   const home = pack.kind === 'product' ? {active:'knowledge' as const,title:'知识库',path:knowledgePath(),list:knowledgeProductsPath()}
-    : pack.kind === 'system' ? {active:'connections' as const,title:'连接',path:connectionsPath(),list:connectionsPath()+'?tab=packs'}
+    : pack.kind === 'system' ? {active:'connections' as const,title:'连接',path:connectionsPath(),list:connectionsPath()}
     : {...PACK_PLACES[pack.kind],list:PACK_PLACES[pack.kind].path};
-  // A place that lists one kind is not followed by that kind's name again.
   // The page itself, the pack's title, is the last place of the trail: page() adds it.
-  const breadcrumb = [{href:href(home.path),label:home.title},...(home.title===kindTitle||pack.kind==='skill'?[]:[{href:href(home.list),label:kindTitle}])];
-  const layout=pageLayout(body,{inspector:null});
-  return { status: 200, body: page(ctx.chrome(pack.title, { active: home.active, crumbs:breadcrumb, ...(actions.text ? { actions } : {}) }),pack.kind==='workflow'||pack.kind==='skill'?await spaceLayout(ctx,layout,listings,pack.kind):layout) };
+  const breadcrumb = [{href:href(home.path),label:home.title},...(pack.kind==='product'||pack.kind==='system'?[{href:href(home.list),label:kindTitle}]:[])];
+  const controls = html`${personal.actions}${actions}`, layout = pageLayout(body, { inspector: null });
+  return { status: 200, body: page(ctx.chrome(pack.title, { active: home.active, crumbs: breadcrumb, facts, ...(state === null ? {} : { state: chip(state.text, state.tone) }), ...(controls.text ? { actions: controls } : {}) }), workflow || pack.kind === 'skill' ? await spaceLayout(ctx, layout, listings, pack.kind as PlaceKind) : layout) };
 }

@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spaceLayout,inScope,knowledgeTabs,FLOWS_PATH} from './space-layout.ts';
 import {html,pageLayout,type Html} from './html.ts';
+import {flowsPage} from './knowledge-flows.ts';
+import {teamTabs} from './team-tabs.ts';
 const render=(content:Html)=>content.text+(content.layout.sidebar?.text??'');
 import type { PageContext } from './context.ts';
 test('the shared panel groups only current authorized paths and keeps displayed directories slash-free',async()=>{
@@ -41,12 +43,9 @@ test('the memory panel derives directories from memory permissions without query
  const own=render(await spaceLayout({...ctx,principal:{...ctx.principal,id:'owner'},url:new URL('http://127.0.0.1/console/knowledge?scope=personal&view=memory')},html``));assert.doesNotMatch(own,/<summary>个人<\/summary>/);
  items.length=0;assert.doesNotMatch(render(await spaceLayout(ctx,html``)),/与我共享/);
 });
-test('the tab of the bases members built belongs to the administrator: shown to him, marked on its own page, never to a member',()=>{
- const tabs=(admin:boolean,path:string)=>String(knowledgeTabs({admin,principal:{id:'reader'},url:new URL('http://127.0.0.1'+path)} as unknown as PageContext));
- assert.match(tabs(true,'/console/knowledge'),/<a href="\/console\/knowledge\/flows">成员建的知识库<\/a>/);
- assert.match(tabs(true,FLOWS_PATH),/<a href="\/console\/knowledge\/flows" aria-current="page">成员建的知识库<\/a>/);
- assert.doesNotMatch(tabs(true,FLOWS_PATH),/view=[a-z]+" aria-current="page"|aria-current="page">知识</,'on its own page none of the three views is current');
- assert.doesNotMatch(tabs(true,'/console/knowledge'),/flows" aria-current/);
- assert.doesNotMatch(tabs(false,'/console/knowledge'),/成员建的知识库|knowledge\/flows/);
- assert.doesNotMatch(tabs(false,FLOWS_PATH),/成员建的知识库|knowledge\/flows/,'even on that address a member is shown no tab');
+test('the bases members built stand with the members and their teams, never among the tabs of the knowledge',async()=>{
+ const ctx=(admin:boolean,path:string)=>({admin,principal:{id:'reader'},url:new URL('http://127.0.0.1'+path),chrome:(title:string)=>({title,user:null,csrf:null}),deps:{records:{principals:{list:async()=>[]}},knowledge:{flows:{listAll:async()=>[{},{}]}}}} as unknown as PageContext);
+ for(const admin of [true,false])assert.doesNotMatch(String(knowledgeTabs(ctx(admin,'/console/knowledge'))),/成员建的知识库|knowledge\/flows/);
+ assert.match(String(await teamTabs(ctx(true,FLOWS_PATH),'flows')),/<a href="\/console\/knowledge\/flows" aria-current="page">成员建的知识库/);
+ assert.equal((await flowsPage(ctx(false,FLOWS_PATH) as never)).status,404,'a member has no such page');
 });

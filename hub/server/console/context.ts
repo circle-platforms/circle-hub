@@ -18,7 +18,7 @@ export interface PageContext {
   principal: Principal;
   admin: boolean;
   url: URL;
-  chrome: (title: string, extra?: Pick<PageChrome, 'active' | 'facts' | 'hint' | 'actions' | 'crumbs'>) => PageChrome;
+  chrome: (title: string, extra?: Pick<PageChrome, 'active' | 'facts' | 'hint' | 'actions' | 'crumbs' | 'state'>) => PageChrome;
   csrf?: string;
   personalEpoch?: string;
   feedback?: string;
@@ -41,7 +41,17 @@ export async function warmUsers(ctx: Pick<PageContext, 'userName' | 'userNames'>
 export interface PageResult {
   status: number;
   body: Html;
+  /** Instead of a page of its own: the page the form was on, opened again with `notice` as the line that says what was done. */
+  location?: string;
+  notice?: string;
 }
+
+/** The address a form on this page comes back to when its action went well: the page as it is shown now. */
+export const hereOf = (ctx: PageContext): string => {
+  const params = new URLSearchParams(ctx.url.searchParams);
+  for (const passing of ['deletion', 'handover_to', 'cursor']) params.delete(passing);
+  return ctx.url.pathname + (params.size === 0 ? '' : `?${params}`);
+};
 
 export const NEUTRAL = '该内容不存在或无权查看';
 
@@ -74,7 +84,7 @@ export function circleEntry(origin: string, token = true): string {
 export function componentEntriesNote(deps: Pick<ServerDeps, 'components'>, origin: string): Html | '' {
   const components = deps.components ?? [];
   if (components.length === 0) return '';
-  return html`<p class="${BASE.meta}" data-component-entries>本 Hub 提供的组件各有自己的 MCP 地址，工具不在上面的条目里：${components.map((component, index) => html`${index > 0 ? '；' : ''}${component.title} ${code(`${origin}${componentEndpointPath(component.id)}`)}`)}。Circle 连接本 Hub 后自动带上这些组件；其他客户端把每个地址再加成一个 MCP 条目，登录方式与上面的条目相同。</p>`;
+  return html`<p class="${BASE.meta}" data-component-entries>还有单独的 MCP 地址：${components.map((component, index) => html`${index > 0 ? '；' : ''}${component.title} ${code(`${origin}${componentEndpointPath(component.id)}`)}`)}。Circle 会自动添加，其他客户端需要另外添加。</p>`;
 }
 
 export function originOf(ctx: PageContext): string {

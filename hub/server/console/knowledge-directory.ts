@@ -3,22 +3,21 @@ import {personalOriginCleared,clearedPersonalFolder} from './personal-origin.ts'
 import {z} from 'zod';
 import {Sha256} from '../../../contracts/src/common.ts';
 import {TreePath} from '../../../contracts/src/reference.ts';
-import {ENTRY_KIND,uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
+import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import type {SpaceVersion} from '../../knowledge/api.ts';
 import type {NodesPage} from '../../ports.ts';
 import {KnowledgeError} from '../../knowledge/api.ts';
 import {parseReference} from '../../refs/api.ts';
-import {html,href,link,page,table,emptyAction,type Html} from './html.ts';
+import {html,href,link,page,emptyAction,emptyBlock,type Html} from './html.ts';
 import { checkedBar, nextPage, postForm, submitButton } from './components.ts';
 import {shareFeedback} from './feedback.ts';
-import {sectionHead} from './ui.ts';
+import {box,count,differ,icon,listTable,rowList} from './ui.ts';
 import {evidence,panel as card} from './presentation.ts';
-import {knowledgeState,number,timestamp} from './knowledge-display.ts';
-import {containsDirectory,directoryName} from './audience.ts';
-import {currentAudience,spaceLayout} from './space-layout.ts';
+import {knowledgeState,timestamp} from './knowledge-display.ts';
+import {containsDirectory} from './audience.ts';
+import {productKnowledge,spaceLayout} from './space-layout.ts';
 import {checkTable} from './grant-dialog.ts';
 import { warmUsers, type PageContext, type PageResult, neutralPage } from './context.ts';
-import { BASE } from 'circle-design/base';
 import { TABLE_PARTS } from 'circle-design/components/data-table';
 import { controlClass } from 'circle-design/components/text-field';
 
@@ -27,40 +26,40 @@ export function existingTeamLink(reference:string):Html{
  return ref.scheme==='tree'?link('/console/knowledge/space','已有公共空间条目',{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):html``;
 }
 
-export async function knowledgeDirectory(ctx:PageContext,nodes:NodesPage,version:SpaceVersion,space:string,own:boolean,showCitations:boolean,actions:Html=html``):Promise<Html>{
- const spaces=ctx.deps.knowledge.spaces!;
- const allTeam=space==='team'?nodes.nodes.flatMap(node=>node.entries.map(entry=>({path:node.path,entry:entry.entry}))):[];
- const viewByKey=new Map<string,Awaited<ReturnType<typeof spaces.entry>>>();
- if(allTeam.length){
-  const views=await spaces.entries(ctx.principal,version.root,allTeam);
-  allTeam.forEach((item,i)=>viewByKey.set(`${item.path}\0${item.entry}`,views[i]));
-  await warmUsers(ctx,views.map(view=>view?.body.by));
- }
- const clearedMemo=new Map<string,Promise<boolean>>(),readMemo=new Map<string,Promise<boolean>>();
- const cleared=(root:string)=>clearedMemo.get(root)??clearedMemo.set(root,personalOriginCleared(ctx,root)).get(root)!;
- const mayReadShared=(s:string,p:string)=>{const k=`${s}\0${p}`;return readMemo.get(k)??readMemo.set(k,spaces.mayRead(ctx.principal,s,p)).get(k)!;};
- const blocks:Html[]=[];
- for(const node of nodes.nodes){
-  const current=node.path===(ctx.url.searchParams.get('path')??'/'),location={space,root:version.root,path:node.path,scope:ctx.url.searchParams.get('scope')},folder=directoryName(node.path);
-  if(!current&&node.entries.length===0){blocks.push(html`<section class="hub-stack" data-empty-child><p>${link('/console/knowledge/space',folder,location)} · 此子文件夹暂无知识</p><p class="${BASE.meta}">进入文件夹查看其子目录${own?'或新建知识':''}。</p></section>`);continue;}
-  const headers:Array<string|Html>=[...(own?['选择']:[]),'陈述',html`<span title="${ENTRY_KIND.map(kind=>uiLabelOf('entry_kind',kind)).join('、')}">类型</span>`,'分享范围','状态',...(showCitations?['被引用']:[]),...(space==='team'?['提交人','来源','合并时间']:[])];
-  const product=version.body.products.some(mount=>containsDirectory(mount.path,node.path));
-  const audienceText=node.entries.length?(await currentAudience(ctx,space,node.path,product)).text:'';
-  const rows=[],rowLinks:string[]=[];
-  for(const entry of node.entries){
-   const view=space==='team'?(viewByKey.get(`${node.path}\0${entry.entry}`)??null):null;
-   const shared=view?.body.shared_from;
-   const source=shared?await cleared(shared.root)?clearedPersonalFolder():await mayReadShared(shared.space,shared.path)?link('/console/knowledge/space',uiLabelOf('knowledge_origin','personal_entry'),{space:shared.space,root:shared.root,path:shared.path,entry:shared.entry}):uiLabelOf('knowledge_origin','personal_entry'):view?uiLabelOf('knowledge_origin','team_import'):product?uiLabelOf('knowledge_origin','product_source'):'未记录';
-   const location={space,path:node.path,root:version.root,entry:entry.entry,scope:ctx.url.searchParams.get('scope'),node_cursor:ctx.url.searchParams.get('node_cursor')};
-   rowLinks.push(href('/console/knowledge/space',location));
-   rows.push([...(own?[entry.status==='verified'?html`<input type="checkbox" class="${TABLE_PARTS.checkbox}" name="selected_entry" value="${entry.entry}" aria-label="选择条目">`:html`<input type="checkbox" class="${TABLE_PARTS.checkbox}" disabled aria-label="无法选择条目" title="只有本人的已验证条目可以分享到公共空间">`]:[]),html`<span data-statement>${link('/console/knowledge/space',evidence(entry.statement),location)}</span>`,uiLabelOf('entry_kind',entry.kind),audienceText,entry.status?knowledgeState(entry.status):'未记录',...(showCitations?[entry.cited_count==null?'暂无数据':number(entry.cited_count)]:[]),...(space==='team'?[view?await ctx.userName(view.body.by):'未记录',source,view?timestamp(view.body.at):'未记录']:[])]);
-  }
-  const selectedIndex=node.entries.findIndex(entry=>entry.entry===ctx.url.searchParams.get('entry'));
-  const listing=table(headers,rows,{title:`${folder} 中还没有知识`,text:own?'可以在此新建笔记；提供来源时需附逐字引文，没有来源的笔记记为待验证。':'此处显示当前账户可读的知识；没有条目不代表其他文件夹也为空。',...(own?{action:emptyAction('/console/knowledge/space','在此新建知识',{...location,edit:'1'})}:{})},'knowledge-entries',{selected:selectedIndex,hrefs:rowLinks},{fill:true,fold:true,columns:[...(own?[{check:true}]:[]),{primary:true,min:'md'},{nowrap:true,label:'类型'},{nowrap:true},{nowrap:true},...(showCitations?[{nowrap:true}]:[]),...(space==='team'?[{nowrap:true},{nowrap:true},{nowrap:true}]:[])]});
-  const selected=own?html`<form data-knowledge-selection method="get" action="/console/knowledge/share-batch"><input type="hidden" name="root" value="${version.root}"><input type="hidden" name="path" value="${node.path}">${checkedBar(html`<span data-bulk-count>已选条目</span>`,submitButton('分享到公共空间…',{small:true}))}${listing}</form>`:listing;
-  blocks.push(html`${current?'':sectionHead(folder)}${node.children.length?table(['子文件夹'],node.children.map(child=>[link('/console/knowledge/space',child.name,{space,root:version.root,path:child.path})])):''}${selected}`);
- }
- return card({title:'知识',tail:actions,hint:own?'只有本人的已验证条目可以选择；每条独立预检并在确认时重新检查':'按当前权限显示文件夹、条目和合并来源'},html`${blocks}${nodes.next?nextPage('/console/knowledge/space',{space,root:version.root,path:ctx.url.searchParams.get('path')??'/',node_cursor:nodes.next}):''}`,'knowledge-directory');
+/** A folder of the knowledge: the folders in it, then its own entries. */
+export async function knowledgeDirectory(ctx:PageContext,nodes:NodesPage,version:SpaceVersion,space:string,own:boolean,showCitations:boolean):Promise<Html>{
+ const spaces=ctx.deps.knowledge.spaces!,here=ctx.url.searchParams.get('path')??nodes.nodes[0]?.path??'/',scope=ctx.url.searchParams.get('scope');
+ const node=nodes.nodes.find(({path})=>path===here)??nodes.nodes[0];
+ if(node===undefined)return box(null,emptyBlock({title:'这个文件夹里没有可读的知识'},{card:true}));
+ const product=version.body.products.some(mount=>containsDirectory(mount.path,node.path));
+ const inside=(path:string)=>version.body.entries.filter(row=>containsDirectory(path,row.path)).length;
+ const named=new Map((await productKnowledge(ctx)).flatMap(({path,title,line})=>[[path,line??'不分版本'],[path.split('/').slice(0,-1).join('/'),title]] as const));
+ const folders=node.children.length===0?'':box({title:'文件夹',meta:`${count(node.children.length)} 个`},rowList(node.children.map(child=>{const n=inside(child.path),within=version.body.products.some(mount=>containsDirectory(mount.path,child.path)||containsDirectory(child.path,mount.path));
+  return {lead:icon('pack'),title:evidence(named.get(child.path)??child.name),href:href('/console/knowledge/space',{space,root:ctx.url.searchParams.get('root')??undefined,path:child.path,scope}),facts:within&&n===0?[]:[`${count(n)} 条`]};}),{label:'文件夹',lined:true,flush:true}),{flush:true});
+ const views=space==='team'&&!product?await spaces.entries(ctx.principal,version.root,node.entries.map(({entry})=>({path:node.path,entry}))):[];
+ await warmUsers(ctx,views.map(view=>view?.body.by));
+ const rows=await Promise.all(node.entries.map(async(entry,index)=>{
+  const view=views[index]??null,shared=view?.body.shared_from;
+  return {entry,to:href('/console/knowledge/space',{space,path:node.path,root:version.root,entry:entry.entry,scope,node_cursor:ctx.url.searchParams.get('node_cursor')}),
+   by:view===null?'':await ctx.userName(view.body.by),at:view?.body.at,
+   source:shared?await personalOriginCleared(ctx,shared.root)?clearedPersonalFolder():uiLabelOf('knowledge_origin','personal_entry'):view?uiLabelOf('knowledge_origin','team_import'):''};
+ }));
+ const offered=own&&rows.some(({entry})=>entry.status==='verified');
+ const boxOf=({entry}:typeof rows[number]):Html=>entry.status==='verified'?html`<input type="checkbox" class="${TABLE_PARTS.checkbox}" name="selected_entry" value="${entry.entry}" aria-label="选择条目">`:html`<input type="checkbox" class="${TABLE_PARTS.checkbox}" disabled aria-label="无法选择条目" title="只有本人的已验证条目可以分享到公共空间">`;
+ if(rows.length===0&&folders!=='')return folders;
+ if(rows.length===0)return box(null,emptyBlock(own?{title:'这个文件夹里还没有知识',text:'新建一条，或导入文件后从中摘录；有来源时附上逐字引文。',action:emptyAction('/console/knowledge/space','新建',{space,path:node.path,edit:'1',scope})}:{title:'这个文件夹里还没有知识'},{card:true}));
+ const listing=listTable(rows,[
+  {head:'选择',check:true,primary:false,cell:boxOf,skip:!offered},
+  {head:'条目',primary:true,min:'md',cell:({entry,to})=>html`<span data-statement><a href="${to}">${evidence(entry.statement)}</a></span>`},
+  {head:'类型',nowrap:true,cell:({entry})=>uiLabelOf('entry_kind',entry.kind)},
+  {head:'状态',nowrap:true,cell:({entry})=>entry.status?knowledgeState(entry.status):'未记录',skip:rows.every(({entry})=>entry.status===undefined)},
+  {head:'被引用',num:true,cell:({entry})=>entry.cited_count==null?'':count(entry.cited_count),skip:!showCitations||rows.every(({entry})=>!entry.cited_count)},
+  {head:'提交人',nowrap:true,cell:({by})=>by,skip:rows.every(({by})=>by==='')},
+  {head:'来自',nowrap:true,cell:({source})=>source,skip:rows.every(({source})=>source==='')||!differ(rows,({source})=>String(source))},
+  {head:'更新',nowrap:true,cell:({at})=>at===undefined?'':timestamp(at),skip:rows.every(({at})=>at===undefined)},
+ ],{to:({to})=>to,selected:rows.findIndex(({entry})=>entry.entry===ctx.url.searchParams.get('entry')),name:'knowledge-entries'});
+ const selectable=offered?html`<form data-knowledge-selection method="get" action="/console/knowledge/share-batch"><input type="hidden" name="root" value="${version.root}"><input type="hidden" name="path" value="${node.path}">${checkedBar(html`<span data-bulk-count>已选条目</span>`,submitButton('分享到公共空间…',{small:true}))}${listing}</form>`:listing;
+ return html`${folders}${box({title:'条目',meta:`${count(rows.length)} 条${nodes.next||ctx.url.searchParams.has('node_cursor')?'，本页':''}`},selectable,{flush:true,...(nodes.next?{foot:nextPage('/console/knowledge/space',{space,root:version.root,path:here,scope,node_cursor:nodes.next})}:{})})}`;
 }
 
 const Batch=z.strictObject({root:Sha256,path:TreePath,entries:z.array(Sha256).min(1).max(100),team_path:TreePath.optional()});

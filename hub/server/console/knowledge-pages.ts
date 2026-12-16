@@ -1,14 +1,15 @@
-import {panel as knowledgePanel,facts as knowledgeFacts,section as knowledgeSection,areaPage as knowledgeShell,technicalCode,stat} from './presentation.ts';
+import {panel as knowledgePanel,facts as knowledgeFacts,areaPage as knowledgeShell,evidence,technical,technicalCode,techText,stat} from './presentation.ts';
 import { digestOf } from '../../records/api.ts';
-import { isEntryKind, isNodeLevel, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
+import type { KnownBuild } from '../../../contracts/src/product.ts';
+import type { RootInfo } from '../../ports.ts';
+import { isEntryKind, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { packPurpose } from './pack-display.ts';
-import { knowledgeContext, knowledgeTabs, spaceLayout } from './space-layout.ts';
-import { coverageText } from '../claims.ts';
-import { href, html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
-import { button, sectionHead } from './ui.ts';
-import { citationsLine, countText, nodeCitations } from './citations.ts';
+import { knowledgeHint, spaceLayout } from './space-layout.ts';
+import { emptyBlock, href, html, link, liveModule, page, pageLayout, table, type Html } from './html.ts';
+import { board, box, button, count, foldedRow, icon, listTable, rowList, sectionHead } from './ui.ts';
+import { countText, nodeCitations } from './citations.ts';
 import { loadKnowledgeNodes } from './knowledge-reads.ts';
-import { packSources } from './pack-sources.ts';
+import { productSources } from './pack-sources.ts';
 import {knowledgeHome} from './knowledge-home.ts';
 import {sourceArchivePage} from './source-archive.ts';
 import {memoryPage} from './memory.ts';
@@ -65,25 +66,34 @@ export async function rootReadable(ctx: PageContext, root: string): Promise<bool
   return infos.some((info) => lines.has(info.product));
 }
 
-async function intakePending(ctx: PageContext): Promise<Html> {
+/** Originals the Hub read that nobody named a product for: they are kept, but no product's knowledge holds them. */
+async function unplacedOriginals(ctx: PageContext): Promise<Html | ''> {
   const todos = await ctx.deps.knowledge.feeding?.todos(ctx.principal) ?? [];
-  return todos.length === 0 ? html`` : knowledgeSection('知识入库待处理', table(['来源', '待补充内容', '后续处理', '检查脚本出错详情'], todos.map(row => [technicalCode(JSON.stringify(row.source)), row.missing, row.next_action, row.detail ? technicalCode(JSON.stringify(row.detail)) : '无'])));
+  if (todos.length === 0) return '';
+  const nameOf = async (source: unknown): Promise<string> => {
+    const { document, system } = (typeof source === 'object' && source !== null ? source : {}) as { document?: unknown; system?: unknown };
+    if (typeof document !== 'string') return '没有名称的原文';
+    return SHA256.test(document) ? (await ctx.deps.knowledge.spaces?.source(ctx.principal, document).catch(() => null))?.artifact.body.name ?? '没有名称的原文' : `${String(system ?? '')} ${document}`.trim();
+  };
+  const names = await Promise.all(todos.map((row) => nameOf(row.source)));
+  return box({ title: '没有归入产品的原文', meta: `${count(todos.length)} 份`, hint: '读取时没有说明属于哪个产品和构建，所以没有进入任何产品的知识。' }, rowList(todos.map((row, index) => foldedRow({ lead: icon('rec'), title: evidence(names[index]), more: technical(techText([row.missing, row.next_action, JSON.stringify(row.source), ...(row.detail ? [JSON.stringify(row.detail)] : [])].join('\n')), '查看技术信息') })), { label: '没有归入产品的原文', lined: true, flush: true }), { flush: true });
 }
 
 export async function productSourcesPage(ctx: PageContext): Promise<PageResult> {
-  const content = html`${knowledgeTabs(ctx)}${knowledgeContext(ctx, uiLabelOf('pack_kind', 'product'), undefined, uiLabelOf('knowledge_search_scope', 'team'))}${await packSources(ctx, 'product', [], { bare: true })}${await intakePending(ctx)}`;
-  return { status: 200, body: page(ctx.chrome('知识库', { active: 'knowledge', hint: packPurpose('product') }), await spaceLayout(ctx, pageLayout(content, { inspector: null }))) };
+  const actions = ctx.admin ? button(operationsPackPath(), `发布${uiLabelOf('pack_kind', 'product')}…`, { params: { kind: 'product' } }) : undefined;
+  const chrome = ctx.chrome(uiLabelOf('pack_kind', 'product'), { active: 'knowledge', hint: packPurpose('product'), crumbs: [{ href: knowledgePath(), label: '知识库' }, { href: href(knowledgePath(), { scope: 'team' }), label: uiLabelOf('knowledge_search_scope', 'team') }], ...(actions === undefined ? {} : { actions }) });
+  return { status: 200, body: page(chrome, await spaceLayout(ctx, pageLayout(board(await productSources(ctx), [await unplacedOriginals(ctx)]), { inspector: null }))) };
 }
 
 export async function knowledgePage(ctx: PageContext): Promise<PageResult> {
   if(ctx.url.searchParams.get('view')==='sources')return sourceArchivePage(ctx);
   if(ctx.url.searchParams.get('view')==='memory')return memoryPage(ctx);
-  if(ctx.deps.knowledge.spaces)return {status:200,body:knowledgeShell(ctx.chrome('知识库',{active:'knowledge',hint:'同步到 Hub 的私人内容保存在 Hub 数据库和服务器备份中，仅本人及当前获分享权限者可读；记忆仅作会话偏好，不作为任务的来源'}),await knowledgeHome(ctx))};
+  if(ctx.deps.knowledge.spaces)return {status:200,body:knowledgeShell(ctx.chrome('知识库',{active:'knowledge',hint:knowledgeHint()}),await knowledgeHome(ctx))};
   const { spaceOverview } = await import('./spaces.ts');
   const spaces = await spaceOverview(ctx);
-  const sources = await packSources(ctx, 'product');
+  const sources = await productSources(ctx);
   const lines = await readableLines(ctx);
-  const pending = await intakePending(ctx);
+  const pending = await unplacedOriginals(ctx);
   const blocks: Html[] = [];
   for (const line of lines) {
     const builds = await ctx.deps.knowledge.builds(line.id);
@@ -164,123 +174,76 @@ export async function productPage(ctx: PageContext): Promise<PageResult> {
   const listing=pagedArray(ctx,builds,500,'cursor',`builds:${line.id}:${versionLine??''}`);
   if(listing===null)return invalidArrayCursor(ctx);
   const shown = listing.items;
-  const rows = shown.map((b) => [
-    b.name,
-    b.family,
-    b.line,
-    b.base === b.name ? '不是别名' : `别名，基于 ${b.base}`,
-    b.platform ?? '主平台',
-    b.built_at ?? '未记录',
-    b.released_at ?? '未发布',
-    b.root === null ? '尚未产出' : link(knowledgeRootPath(), '查看知识版本', { root: b.root }),
-  ]);
-  const more = pager({ info: html`分页：本页 ${shown.length?listing.start+1:0} 至 ${listing.start+shown.length}，共 ${builds.length} 个`, next: listing.next ? { href: href(knowledgeProductPath(),{id:line.id,line:versionLine,cursor:listing.next}), label: '下一页' } : undefined });
+  const more = listing.next === null && listing.start === 0 ? undefined : pager({ info: `第 ${count(listing.start + 1)}–${count(listing.start + shown.length)} 个，共 ${count(builds.length)} 个`, next: listing.next ? { href: href(knowledgeProductPath(), { id: line.id, line: versionLine, cursor: listing.next }), label: '下一页' } : undefined });
+  const table = shown.length === 0 ? box(null, emptyBlock({ title: '还没有构建' }, { card: true })) : box({ title: '构建', meta: `${count(builds.length)} 个` }, listTable(shown, [
+    { head: '构建', cell: (build) => build.name },
+    { head: '版本线', nowrap: true, cell: (build) => build.line, skip: versionLine !== undefined },
+    { head: '平台', nowrap: true, cell: (build) => build.platform ?? '', skip: shown.every((build) => build.platform === null || build.platform === undefined) },
+    { head: '说明', cell: (build) => build.base === build.name ? '' : `基于 ${build.base}`, skip: shown.every((build) => build.base === build.name) },
+    { head: '构建时间', nowrap: true, cell: (build) => timestamp(build.built_at) },
+    { head: '发布时间', nowrap: true, cell: (build) => build.released_at === null ? '未发布' : timestamp(build.released_at) },
+    { head: '知识', nowrap: true, cell: (build) => build.root === null ? '还没有' : link(knowledgeTreePath(), '浏览知识', { root: build.root, path: '/' }) },
+  ]), { flush: true, ...(more === undefined ? {} : { foot: more }) });
+  const others = line.names.filter((name) => name !== line.title);
   return {
     status: 200,
-    body: knowledgeShell(
-      ctx.chrome(`${line.title}${versionLine ? ` ${versionLine}` : ''}`, { active: 'knowledge', facts: [link(knowledgePath(), '知识库'), '构建'] }),
-      html`<p>名称：${line.names.join('、') || '未声明'}</p>${table(['构建', '名称族', '版本线', '别名', '平台', '构建时间', '发布时间', '根'], rows, '没有构建')}${more}`,
-    ),
+    body: knowledgeShell(ctx.chrome(`${line.title}${versionLine ? ` ${versionLine}` : ''}`, { active: 'knowledge', crumbs: [{ href: knowledgePath(), label: '知识库' }, { href: href(knowledgePath(), { scope: 'team' }), label: uiLabelOf('knowledge_search_scope', 'team') }], ...(others.length === 0 ? {} : { facts: [`又名 ${others.join('、')}`] }) }), table),
   };
 }
+
+/** What a version of the product knowledge is of: the product, its line and the build it was made from. */
+const versionTitle = (info: RootInfo<KnownBuild | null> | undefined, titles: ReadonlyMap<string, string>): string => info === undefined ? '知识版本' : [titles.get(info.product) ?? info.product, info.build?.line ?? ''].filter(Boolean).join(' ');
 
 export async function rootPage(ctx: PageContext): Promise<PageResult> {
   const root = param(ctx, 'root') ?? '';
   if (!(await rootReadable(ctx, root))) return neutralPage(ctx);
-  const infos = await ctx.deps.knowledge.rootInfo(root);
-  return {
-    status: 200,
-    body: knowledgeShell(
-      ctx.chrome('知识版本', { active: 'knowledge', crumbs: [{href:href(knowledgePath()),label:'知识库'}] }),
-      html`<p>${link(knowledgeTreePath(), '浏览条目', { root, path: '/' })}</p>${technicalCode(root)}
-${table(
-  ['组成记录', '产品线', '构建', '名称族', '版本线', '产出时间'],
-  infos.map((info) => [technicalCode(info.composition), info.product, info.build?.name ?? '构建未声明', info.build?.family ?? '未声明', info.build?.line ?? '不分版本', info.produced_at]),
-)}`,
-    ),
-  };
+  const infos = await ctx.deps.knowledge.rootInfo(root), titles = new Map((await readableLines(ctx)).map(({ id, title }) => [id, title]));
+  const body = box({ title: '知识版本' }, html`<div class="hub-stack">${infos.map((info) => knowledgeFacts([['产品', titles.get(info.product) ?? info.product], ['版本线', info.build?.line ?? '不分版本'], ['构建', info.build?.name ?? '没有说明'], ['更新时间', timestamp(info.produced_at)]]))}${technical(techText([root, ...infos.map((info) => info.composition)].join('\n')), '查看编号')}</div>`);
+  return { status: 200, body: knowledgeShell(ctx.chrome(versionTitle(infos[0], titles), { active: 'knowledge', crumbs: [{ href: knowledgePath(), label: '知识库' }], actions: button(knowledgeTreePath(), '浏览知识', { primary: true, params: { root, path: '/' } }) }), body) };
 }
 
+/** A folder of one version of the product knowledge: the folders in it, then its entries. */
 export async function treePage(ctx: PageContext): Promise<PageResult> {
-  const root = param(ctx, 'root') ?? '';
-  const path = param(ctx, 'path') ?? '/';
-  const cursor = param(ctx, 'cursor');
+  const root = param(ctx, 'root') ?? '', path = param(ctx, 'path') ?? '/', cursor = param(ctx, 'cursor');
   if (!SHA256.test(root)) return neutralPage(ctx);
-  const nodes = await loadKnowledgeNodes(ctx, root, path, cursor ?? null);
-  if (nodes === null) return neutralPage(ctx);
-  const main = nodes.nodes.find((node) => node.path === path);
-  const citations = main === undefined ? null : await nodeCitations(ctx, root, main);
-  const parts = nodes.nodes.map((node) => {
-    const cited = node === main ? citations : null;
-    const byEntry = new Map((cited?.entries ?? []).map((entry) => [entry.entry, entry]));
-    const grounds = (entry: string) => {
-      const found = byEntry.get(entry);
-      if (found === undefined || found.grounds === null) return '未记录';
-      if (found.grounds.length === 0) return '未记录来源';
-      return html`${found.grounds.map((ground) => html`<div>${technicalCode(ground)}</div>`)}${found.grounds_truncated ? html`<div class="${BASE.meta}">仅列出前 ${found.grounds.length} 条</div>` : ''}`;
-    };
-    return knowledgeSection(
-      `${node.path}（${isNodeLevel(node.level) ? uiLabelOf('node_level', node.level) : node.level}）`,
-      html`${knowledgeFacts([
-        ['名称', node.name],
-        ['引用', technicalCode(node.reference)],
-        ['内容哈希', technicalCode(node.digest)],
-        ...(cited === null ? [] : [['被引用', citationsLine(cited)] as [string, string]]),
-      ])}
-${table(['下级', '路径'], node.children.map((child) => [link(knowledgeTreePath(), child.name, { root, path: child.path }), technicalCode(child.path)]), '没有下级')}
-${table(
-  ['类型', '陈述', '适用', '引用', ...(cited === null ? [] : ['来源', `近 ${cited.days} 天被引用`]), '数据'],
-  node.entries.map((entry) => {
-    const counted = cited === null ? undefined : byEntry.get(entry.entry);
-    return [
-      isEntryKind(entry.kind) ? uiLabelOf('entry_kind', entry.kind) : entry.kind,
-      entry.statement,
-      entry.applicability,
-      technicalCode(entry.reference),
-      ...(cited === null ? [] : [grounds(entry.entry), counted === undefined ? '暂无数据' : countText(cited, counted.count, counted.capped)]),
-      entry.data === undefined ? '' : pre(JSON.stringify(entry.data, null, 2)),
-    ];
-  }),
-  '没有条目',
-)}${cited?.entries_truncated ? html`<p class="${BASE.meta}">条目较多，仅前 ${cited.entries.length} 条给出来源与被引用次数。</p>` : ''}`,
-    );
-  });
-  const parent = path === '/' ? null : path.slice(0, path.lastIndexOf('/')) || '/';
-  const next = nodes.next === null ? html`` : nextPage(knowledgeTreePath(), { root, path, cursor: nodes.next });
+  const nodes = await loadKnowledgeNodes(ctx, root, path, cursor ?? null), node = nodes?.nodes.find((candidate) => candidate.path === path);
+  if (nodes === null || node === undefined) return neutralPage(ctx);
+  const [cited, infos, lines] = await Promise.all([nodeCitations(ctx, root, node), ctx.deps.knowledge.rootInfo(root), readableLines(ctx)]);
+  const byEntry = new Map((cited?.entries ?? []).map((entry) => [entry.entry, entry])), name = versionTitle(infos[0], new Map(lines.map(({ id, title }) => [id, title]))), parts = path.split('/').filter(Boolean);
+  const to = (at: string): string => href(knowledgeTreePath(), { root, path: at });
+  const folders = node.children.length === 0 ? '' : box({ title: '文件夹', meta: `${count(node.children.length)} 个` }, rowList(node.children.map((child) => ({ lead: icon('pack'), title: evidence(child.name), href: to(child.path) })), { label: '文件夹', lined: true, flush: true }), { flush: true });
+  const entries = node.entries.length === 0 ? '' : box({ title: '条目', meta: `${count(node.entries.length)} 条${nodes.next !== null || cursor !== undefined ? '，本页' : ''}` }, rowList(node.entries.map((entry) => {
+    const counted = byEntry.get(entry.entry), grounds = counted?.grounds ?? [];
+    return foldedRow({ title: evidence(entry.statement), facts: [isEntryKind(entry.kind) ? uiLabelOf('entry_kind', entry.kind) : entry.kind, ...(counted === undefined || counted.count === 0 ? [] : [`近 ${cited!.days} 天被引用 ${countText(cited!, counted.count, counted.capped)}`])],
+      more: html`${entry.applicability ? knowledgeFacts([['适用', entry.applicability]]) : ''}${technical(techText([entry.reference, ...grounds, ...(entry.data === undefined ? [] : [JSON.stringify(entry.data, null, 2)])].join('\n')), '查看技术信息')}` });
+  }), { label: '条目', lined: true, flush: true }), { flush: true, ...(nodes.next === null ? {} : { foot: nextPage(knowledgeTreePath(), { root, path, cursor: nodes.next }) }) });
+  const body = folders === '' && entries === '' ? box(null, emptyBlock({ title: '这个文件夹里还没有知识' }, { card: true })) : html`<div class="hub-column">${folders}${entries}</div>`;
   return {
     status: 200,
-    body: knowledgeShell(
-      ctx.chrome('知识条目', { active: 'knowledge', facts: [link(knowledgePath(), '知识库'), path] }),
-      html`<div class="${BASE.actions}">知识版本 ${technicalCode(root)}${parent === null ? '' : html` · ${link(knowledgeTreePath(), '上一级', { root, path: parent })}`}</div>
-<p>覆盖：${coverageText(nodes.coverage) ?? '未记录'}</p>${parts}${next}`,
-    ),
+    body: knowledgeShell(ctx.chrome(parts.at(-1) ?? name, { active: 'knowledge', facts: infos[0]?.build ? [`构建 ${infos[0].build.name}`, html`更新于 ${timestamp(infos[0].produced_at)}`] : [],
+      crumbs: [{ href: knowledgePath(), label: '知识库' }, ...(parts.length === 0 ? [] : [{ href: to('/'), label: name }]), ...parts.slice(0, -1).map((part, index) => ({ href: to('/' + parts.slice(0, index + 1).join('/')), label: evidence(part) }))] }), body),
   };
 }
 
 export async function diffPage(ctx: PageContext): Promise<PageResult> {
-  const from = param(ctx, 'from') ?? '';
-  const to = param(ctx, 'to') ?? '';
+  const from = param(ctx, 'from') ?? '', to = param(ctx, 'to') ?? '';
   if (!(await rootReadable(ctx, from)) || !(await rootReadable(ctx, to))) return neutralPage(ctx);
   const diff = await ctx.deps.knowledge.diffRoots(from, to);
   if (diff === null) return neutralPage(ctx);
-  const lists=[['added',diff.added,to],['removed',diff.removed,from],['modified',diff.modified,to]] as const;
-  const pages=lists.map(([key,paths])=>pagedArray(ctx,paths,1000,`${key}_cursor`,`${from}:${to}:${key}`));
-  if(pages.some(p=>p===null))return invalidArrayCursor(ctx);
-  const listOf = (index:number) => {
-    const [key,paths,root]=lists[index], listing=pages[index]!;
-    const parameters:Record<string,string>={from,to};
-    for(const [name] of lists){const value=param(ctx,`${name}_cursor`);if(value!==undefined)parameters[`${name}_cursor`]=value;}
-    if(listing.next)parameters[`${key}_cursor`]=listing.next;
-    return html`${table(['路径'],listing.items.map(p=>[link(knowledgeTreePath(),p,{root,path:p})]),'没有')}${pager({ info: html`分页：本页 ${listing.items.length} 条，共 ${paths.length} 条`, next: listing.next ? { href: href(knowledgeDiffPath(),parameters), label: '下一页' } : undefined })}`;
-  };
+  const lists = [['added', diff.added, to, '新增'], ['removed', diff.removed, from, '删除'], ['modified', diff.modified, to, '修改']] as const;
+  const pages = lists.map(([key, paths]) => pagedArray(ctx, paths, 1000, `${key}_cursor`, `${from}:${to}:${key}`));
+  if (pages.some((one) => one === null)) return invalidArrayCursor(ctx);
+  const cards = lists.map(([key, paths, root, title], index) => {
+    const listing = pages[index]!, parameters: Record<string, string> = { from, to };
+    if (paths.length === 0) return '';
+    for (const [name] of lists) { const value = param(ctx, `${name}_cursor`); if (value !== undefined) parameters[`${name}_cursor`] = value; }
+    if (listing.next) parameters[`${key}_cursor`] = listing.next;
+    return box({ title, meta: `${count(paths.length)} 处` }, rowList(listing.items.map((path) => ({ title: evidence(path.split('/').filter(Boolean).join(' › ')), href: href(knowledgeTreePath(), { root, path }) })), { label: title, lined: true, flush: true }), { flush: true, ...(listing.next ? { foot: pager({ next: { href: href(knowledgeDiffPath(), parameters), label: '下一页' } }) } : {}) });
+  });
+  const titles = new Map((await readableLines(ctx)).map(({ id, title }) => [id, title])), nameOf = async (root: string): Promise<string> => { const [info] = await ctx.deps.knowledge.rootInfo(root); return `${versionTitle(info, titles)}${info?.build ? `（${info.build.name}）` : ''}`; };
   return {
     status: 200,
-    body: knowledgeShell(
-      ctx.chrome('版本差异', { active: 'knowledge', facts: [link(knowledgePath(), '知识库')] }),
-      html`<div class="${BASE.actions}">从 ${technicalCode(from)} 到 ${technicalCode(to)}</div>
-${knowledgeSection(`只在新根里（${diff.added.length}）`, listOf(0))}
-${knowledgeSection(`只在旧根里（${diff.removed.length}）`, listOf(1))}
-${knowledgeSection(`内容变了（${diff.modified.length}）`, listOf(2))}`,
-    ),
+    body: knowledgeShell(ctx.chrome('版本差异', { active: 'knowledge', crumbs: [{ href: knowledgePath(), label: '知识库' }], facts: [`从 ${await nameOf(from)}`, `到 ${await nameOf(to)}`] }),
+      html`<div class="hub-column">${cards.every((card) => card === '') ? box(null, emptyBlock({ title: '两个版本没有差异' }, { card: true })) : cards}${technical(techText(`${from}\n${to}`), '查看编号')}</div>`),
   };
 }

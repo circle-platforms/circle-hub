@@ -16,7 +16,7 @@ import {
 import { stepper } from './ui.ts';
 import {
   type ConsoleOptions, SETUP_COOKIE, SECURE_SETUP_COOKIE,
-  ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME,
+  ENDED_COOKIE, SECURE_ENDED_COOKIE,
   sendHtml, redirect, anonymous, hasAdmin, forbidden, sameOrigin, formOf, fields, mcpOrigin, signInAddress,
 } from './console-http.ts';
 import { BASE } from 'circle-design/base';
@@ -117,9 +117,7 @@ export async function login(request: IncomingMessage, response: ServerResponse, 
   const session = options.sessions.open(token, secure);
   const principal = await (principals.authenticateConsoleSession?.('Bearer ' + token) ?? principals.authenticate('Bearer ' + token));
   const state = principal ? await principals.passwordState?.(principal.id) : null;
-  const next = safeNext(form.get('next'));
-  const home = principal?.role === 'admin' ? HOME : '/console/me';
-  const destination = next === HOME && principal?.role !== 'admin' ? home : next;
+  const destination = safeNext(form.get('next'));
   redirect(response, state?.mustChange ? '/console/password?next=' + encodeURIComponent(destination) : destination, [cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, session.token, '/console', undefined, secure), cookie(secure ? SECURE_LOGIN_COOKIE : LOGIN_COOKIE, '', '/console/login', 0, secure)]);
 }
 
