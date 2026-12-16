@@ -7,7 +7,16 @@ export { BASE_IR_SCHEMA };
 export type AddressBindingRole = 'dut_interface' | 'backend_server' | 'client_host' | 'leased_ip' | 'custom';
 export type AddressFamily = 'ipv4' | 'ipv6';
 export type CleanupMode = 'auto' | 'none' | 'manual';
-export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; service?: Pick<LoweringBed['services'][number], 'proto' | 'port'>; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string }
+export interface AddressBindingSpec {
+  role: AddressBindingRole;
+  family: AddressFamily;
+  device?: string;
+  service?: Pick<LoweringBed['services'][number], 'proto' | 'port'>;
+  same_subnet_as?: string;
+  exclude_seats?: string[];
+  literal?: string;
+  author_case_literal?: string;
+}
 export type QuoteLocator = { reference: string; line_range?: [number, number]; span?: [number, number] } | { atom_id: string; span?: [number, number] };
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number> }
 export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
@@ -218,13 +227,18 @@ function pickAddressCandidate(spec: AddressBindingSpec, reqSubnet: string | null
 /** Match a required service to its registered interface before selecting an address.
  * Multiple registrations of the same endpoint still name one address. */
 function resolveService(spec: AddressBindingSpec, subnet: string | null, bed: LoweringBed | undefined, pointer: string) {
-  const problem = (message: string): PlanLoweringProblem => ({ code: 'address_binding_unresolved', pointer, message });
+  const problem = (message: string, field = 'service'): PlanLoweringProblem => ({ code: 'address_binding_unresolved', pointer: `${pointer}/${field}`, message });
   const { service, device, family } = spec;
   if (spec.role !== 'backend_server' || !device)
     return problem(`服务绑定要求 role 为 backend_server 且指定 device，收到 role=${spec.role}、device=${device ?? '未填写'}`);
-  if (!isRecord(service) || Object.keys(service).some(key => key !== 'proto' && key !== 'port') ||
-      (service.proto !== 'tcp' && service.proto !== 'udp') || !Number.isInteger(service.port) || service.port < 1 || service.port > 65535)
-    return problem(`收到 ${JSON.stringify(service)}，service 只接受协议 proto（tcp 或 udp）和端口 port（1 到 65535 的整数）`);
+  if (family !== 'ipv4' && family !== 'ipv6')
+    return problem(`收到地址族 ${family}，只接受 ipv4 或 ipv6`, 'family');
+  if (!isRecord(service) || Object.keys(service).some(key => key !== 'proto' && key !== 'port'))
+    return problem('服务声明的结构不符，只接受 proto 和 port 两个字段');
+  if (service.proto !== 'tcp' && service.proto !== 'udp')
+    return problem(`收到协议 ${service.proto}，只接受 tcp 或 udp`, 'service/proto');
+  if (!Number.isInteger(service.port) || service.port < 1 || service.port > 65535)
+    return problem(`收到端口 ${service.port}，只接受 1 到 65535 的整数`, 'service/port');
   if (spec.same_subnet_as && !subnet)
     return problem(`无法确定 ${spec.same_subnet_as} 的网段，无法核对同网段条件`);
   const host = bed?.devices.find(d => d.name === device && d.type === 'server');
@@ -260,7 +274,7 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
         const pick = spec.service === undefined
           ? pickAddressCandidate(spec, reqSubnet, ctx, seatOrdinal)
-          : resolveService(spec, reqSubnet, ctx.bed, `/address_bindings/${key}/service`);
+          : resolveService(spec, reqSubnet, ctx.bed, `/address_bindings/${key}`);
         if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
         else if ('code' in pick) problems.push(pick);
         else {

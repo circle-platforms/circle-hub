@@ -184,3 +184,17 @@ test('an unresolved service does not hide a separate undeclared argument', () =>
   assert.ok(!result.ok);
   assert.deepEqual(result.problems.map(p => p.pointer), ['/address_bindings/file/service', '/steps/0/args/1']);
 });
+
+test('invalid service declarations are localized without echoing unrelated data', () => {
+  for (const [change, field] of [
+    [{ family: 'other' }, 'family'],
+    [{ service: { ...fileBinding.service, other: 'unrelated-value' } }, 'service'],
+    [{ service: { ...fileBinding.service, proto: 'other' } }, 'service/proto'],
+    [{ service: { ...fileBinding.service, port: 65536 } }, 'service/port'],
+  ] as const) {
+    const result = bindService(ctx(), { ...fileBinding, ...change });
+    assert.ok(!result.ok);
+    assert.deepEqual(result.problems.map(p => p.pointer), ['/address_bindings/target/' + field]);
+    assert.ok(!JSON.stringify(result).includes('unrelated-value'));
+  }
+});
