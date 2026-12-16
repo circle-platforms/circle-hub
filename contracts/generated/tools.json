@@ -2472,6 +2472,11 @@
           "type": "string",
           "pattern": "^run_[0-7][0-9a-hjkmnp-tv-z]{25}$"
         },
+        "knowledge_of": {
+          "description": "A run of yours that this run is opened beside, as another part of the same work (a later batch of one compile): this run locks the knowledge roots that run locked, whatever the current ones are, where that run is of the same product line, build and product pack version as this run and locked the same roots as the runs of that product line this one is bound to by run number. Otherwise the run is opened on the roots it would lock without this member, and the basis of its build says which fact stood in the way. Leave it out for a run that starts new work",
+          "type": "string",
+          "pattern": "^run_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+        },
         "client_key": {
           "description": "Leave this out. It is only for sending a call again whose answer was lost: the same arguments with the same key return the same run within its time window. A key stays bound to its arguments for that whole window, in every session of this account, so a key made from what is read collides with a later read or returns an old run",
           "type": "string",

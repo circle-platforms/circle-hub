@@ -161,7 +161,7 @@ test('carry-plans selectively carries verified unchanged plans and fidelity arti
   }
 });
 
-test('carry-plans fails closed on mismatched build/root/sources, changed item spec, collisions, symlinks, escapes, or SHA readback mismatch', async () => {
+test('carry-plans fails closed on mismatched build or sources, changed item spec, collisions, symlinks, escapes, or SHA readback mismatch', async () => {
   const w = await setupWorkspace();
   const prevCwd = process.cwd();
   process.chdir(w.root);
@@ -177,10 +177,11 @@ test('carry-plans fails closed on mismatched build/root/sources, changed item sp
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
     await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_product' }), /product|产品/);
 
+    // Decision 260: plans are carried between runs of one product and build whatever knowledge roots they locked.
     run2BadBuild.product = 'orbit';
     run2BadBuild.root = '9'.repeat(64);
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_root' }), CallFailure);
+    assert.ok((await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_other_root' })).carried.length > 0);
 
     run2BadBuild.root = 'e'.repeat(64);
     run2BadBuild.sources[1].reference = 'src:' + '0'.repeat(64);

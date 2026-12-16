@@ -11,7 +11,7 @@ import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { CONFLICT_FIX, conflictText, volumeOrder, volumeProblems, type MovedCase } from '../functions/channels.ts';
 import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { DELIVERY_PREFIX, NOTES_DIRECTORY, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
+import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
@@ -50,7 +50,7 @@ function givenBooking(values: Record<string, string>): GivenBooking | null {
   return read.given;
 }
 
-const CAUSE_CHARS = 200, REASON_CHARS = 600, EVIDENCE_CHARS = 300;
+const REASON_CHARS = 600, EVIDENCE_CHARS = 300;
 const REFERENCE_RE = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
 const clipText = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text);
 const plainWords = (text: string): string => text.replace(REFERENCE_RE, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
@@ -66,7 +66,7 @@ function neverRanNote(c: CaseView): CaseNote {
   const reason = clipText(plainWords(c.excluded ?? c.stopped ?? '没有记下原因'), REASON_CHARS);
   return {
     judged: `无结论：这条原始用例的自动化用例没有写成，没有上机验证。停下的原因（取自编译流水线的记录）：${reason}`,
-    cause: clipText(`没有写成，没有上机验证：${reason}`, CAUSE_CHARS),
+    cause: `没有写成，没有上机验证：${reason}`,
     remedy: '由使用者决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
   };
 }
@@ -87,7 +87,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const accepted = whole ? members.map((c) => c.autoid) : [];
   const dropped = new Set(input.drop ?? []);
   const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
-  const rounds = roundDirectories(state).reverse();
+  const rounds = deliveredRoundDirectories(state).reverse();
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
@@ -380,6 +380,13 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       keys.add(m.key);
     }
     if (!keys.size) failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
+    const pipelineState = args.state ? await readJsonOrNull(args.state) : null;
+    const preRenewPlanRuns = new Set<string>(
+      isRecord(pipelineState) && typeof pipelineState.renewed === 'number' && Array.isArray(pipelineState.plan_history)
+        ? pipelineState.plan_history.slice(0, pipelineState.renewed).flatMap((row) => (isRecord(row) && typeof row.run === 'string' ? [row.run] : []))
+        : [],
+    );
+    const primaryPack = typeof primaryMeta?.run.pack === 'string' && primaryMeta.run.pack.includes('@') ? primaryMeta.run.pack : null;
     for (const d of runEntries) {
       const pRun = plans.get(d.plan_run)!.run as Record<string, unknown>;
       if (!planRuns.has(d.plan_run)) planRuns.set(d.plan_run, typeof pRun.started_at === 'string' ? pRun.started_at : '');
@@ -395,6 +402,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const run = queue.shift()!; if (visited.has(run)) continue; visited.add(run);
       for (const next of await successorsOf(run)) {
         if (next.pack.split('@')[0] !== 'case-compile' || !keys.has(lineageKeyOf(next.sources) ?? '')) continue;
+        if (preRenewPlanRuns.has(next.run) || (primaryPack !== null && next.pack.includes('@') && next.pack !== primaryPack)) continue;
         if (typeof next.parameters.plan_run === 'string') started.set(next.run, next.started_at); else planRuns.set(next.run, next.started_at);
         queue.push(next.run);
       }
@@ -696,7 +704,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       return gaps.length ? { ...found, gaps, attributions: [...new Set(gaps.flatMap((gap) => gap.attribution ? [gap.attribution] : []))] } : undefined;
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
-    const pipelineState = args.state ? await readJsonOrNull(args.state) : null;
     const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' ? [c.autoid] : []) : []);
     const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
     assembly.cases = settled.cases.map(outcome => {

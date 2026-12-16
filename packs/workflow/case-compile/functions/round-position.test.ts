@@ -7,7 +7,7 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { deliveredRoundDirectories, latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -191,4 +191,19 @@ test('a launch is compared with the compile by the cases it names: the order, a 
   // Through the command line, as the workflow asks: a launch without the three names the whole mind map.
   const said = async (...words: string[]) => JSON.parse((await capturing(() => main(['position', '--state', 'pipeline.json', '--open', 'open-compile.json', ...words], async () => { throw new Error('no standard input'); }))).output).opened.other_cases;
   assert.deepEqual([await said('--scope', 'same.json'), await said('--scope', 'other.json'), await said(), await said('--scope', 'same.json', '--exclude', b), await said('--autoid', a)], [undefined, true, true, true, true]);
+});
+
+test('deliveredRoundDirectories keeps only the plan runs since renew, while roundDirectories keeps every plan run', () => {
+  const state = {
+    plan_dir: join('rework-3', 'plan-run'),
+    plan_history: [
+      { run: PLAN, dir: 'plan-run' },
+      { run: 'run_01planplanplanplanplan02', dir: join('rework-2', 'plan-run') },
+      { run: NEXT, dir: join('renew-1', 'plan-run') },
+    ],
+    renewed: 2,
+  };
+  assert.deepEqual(roundDirectories(state), ['.', 'rework-2', 'renew-1', 'rework-3']);
+  assert.deepEqual(deliveredRoundDirectories(state), ['renew-1', 'rework-3']);
+  assert.deepEqual(deliveredRoundDirectories({ plan_dir: state.plan_dir, plan_history: state.plan_history }), ['.', 'rework-2', 'renew-1', 'rework-3']);
 });

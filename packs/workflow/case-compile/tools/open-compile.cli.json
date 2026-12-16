@@ -63,6 +63,14 @@
       "type": "text"
     },
     {
+      "name": "booking-fallback",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "out",
       "required": true,
       "kind": "string",
@@ -195,6 +203,11 @@
         },
         {
           "name": "booking-acquired",
+          "placeholder": "yes",
+          "optional": true
+        },
+        {
+          "name": "booking-fallback",
           "placeholder": "yes",
           "optional": true
         },

@@ -191,7 +191,6 @@ export function projectItems(input: unknown): unknown {
     recompRunEnv &&
     acceptsPack(recompRunEnv.body.pack, RECOMPOSE_FORMAT.packs.stage) &&
     (!context.product || recompRunEnv.body.product === context.product) &&
-    (!context.root || recompRunEnv.body.root === context.root) &&
     (!context.product_pack_digest || recompRunEnv.body.product_pack_digest === context.product_pack_digest)
   ) {
     const recompItems = Array.isArray(recompRunEnv.body.items) ? recompRunEnv.body.items : [];

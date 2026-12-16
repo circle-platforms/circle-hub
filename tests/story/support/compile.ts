@@ -10,9 +10,11 @@
 // synthetic: loopback listeners, addresses of 192.0.2.0/24, invented names, scripted answers. No model is called.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import CASE_COMPILE_PACK from '../../../packs/workflow/case-compile/pack.json' with { type: 'json' };
 import type { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
@@ -25,7 +27,8 @@ import { startWebDavStub, type StubServer } from '../../../hub/connectors/testin
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import type { TestUser } from '../../../hub/server/testing-real.ts';
-import { stage } from '../../../packs/workflow/case-compile/pack-files.ts';
+import { IDENTITY, PACK_DIR, stage } from '../../../packs/workflow/case-compile/pack-files.ts';
+import { followWorkflow } from '../../../hub/server/publication-follow.ts';
 import { stageRecompose } from '../../../packs/workflow/case-compile/testing/stage-recompose.ts';
 import { entry } from '../../../packs/workflow/case-compile/testing/runtime.ts';
 import { templateDocument } from '../../../packs/workflow/case-compile/testing/template.ts';
@@ -529,6 +532,8 @@ export interface CompileBed {
    * reads it: the build has another knowledge root from now on, and its command catalog has the members it had. Gives the root before and after.
    */
   newerReference(): Promise<{ before: string; after: string }>;
+  /** The compile workflow is published again in a newer version (the same files under the next version number) and the member installs it: from now on a run of it locks another pack. */
+  newerPack(): Promise<void>;
   /** The access level of one command gets another name in the command tree and the sync reads it: another root, and a command that is not the one it was. */
   newerAccess(): Promise<{ before: string; after: string }>;
   /** What the Hub answers of a run when a client asks whether a run opened now would seal the same inputs (/run-export/<run>/inputs). */
@@ -639,7 +644,7 @@ async function buildBed(): Promise<CompileBed> {
   /** What the manual store serves now: a test that rewrites the specification changes this, and the stub answers from it. */
   const specFiles: Record<string, string> = { [SPEC_PAGE.path]: SPEC_PAGE.body };
   /** How many newer revisions of the command tree the build site has served (newerKnowledge). */
-  let revisions = 0;
+  let revisions = 0, packs = 0;
   try {
     const hub = world.hub;
     const admin = hub.admin;
@@ -991,6 +996,30 @@ async function buildBed(): Promise<CompileBed> {
         const reply = await requestHttp(hub.port, '/run-export/' + run + '/inputs', { headers: { authorization: 'Bearer ' + as.token } });
         assert.equal(reply.status, 200, 'the inputs of ' + run + ': ' + reply.body.slice(0, 300));
         return JSON.parse(reply.body) as Awaited<ReturnType<CompileBed['inputsNow']>>;
+      },
+      async newerPack() {
+        packs += 1;
+        // The pack as its next version, made the way a release makes it: one edit of the version and pack-files.ts --write. It is done in a copy of
+        // the pack's directory that has the repository beside it, because the generator of the typed samples reads the Hub's parsers.
+        const root = join(staged, 'newer-' + String(packs)), copy = join(root, 'packs', 'workflow', 'case-compile'), directory = join(staged, 'case-compile-newer-' + String(packs));
+        await mkdir(join(root, 'packs', 'workflow'), { recursive: true });
+        await cp(PACK_DIR, copy, { recursive: true });
+        for (const name of ['hub', 'contracts', 'node_modules']) {
+          const target = fileURLToPath(new URL('../../../' + name, import.meta.url));
+          await symlink(existsSync(target) ? target : fileURLToPath(new URL('../../../../' + name, import.meta.url)), join(root, name));
+        }
+        const tool = join(copy, 'pack-files.ts'), source = await readFile(tool, 'utf8'), stated = "version: '" + IDENTITY.version + "'";
+        const [major, minor, patch] = IDENTITY.version.split('.').map(Number);
+        assert.ok(source.includes(stated), 'pack-files.ts states the version of the pack');
+        await writeFile(tool, source.replace(stated, () => "version: '" + [major, minor, patch! + packs].join('.') + "'"));
+        await mkdir(directory);
+        for (const argv of [['--write'], ['--stage', directory]]) execFileSync(process.execPath, [tool, ...argv], { stdio: 'pipe' });
+        // as `circle-hub pack publish` does (decision 204): the test environments follow the version just published
+        const published = await hub.publishPack(directory), opened = await hub.hub.registry.open(published.digest);
+        assert.ok(opened !== null, 'the version just published can be opened');
+        await followWorkflow(hub.hub.dispatch!.registry, opened, admin.principal);
+        // the member installs the version the Hub publishes now, as the start tool asks of whoever has an older one
+        await cp(directory, compilePack, { recursive: true });
       },
       async newerKnowledge() {
         const before = await rootNow();

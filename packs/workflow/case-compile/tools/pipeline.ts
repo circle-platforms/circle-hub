@@ -71,6 +71,8 @@ export interface PipelineState {
   open?: string;
   judge?: 'model' | 'jev';
   plan_history?: Array<{ run: string; dir: string }>;
+  /** How many of the plan runs in plan_history were opened under an earlier version of the pack (renew): what they merged is not this compile's to deliver. */
+  renewed?: number;
   volume?: { n: number; result?: 'passed' | 'failed' };
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
 }
@@ -152,12 +154,15 @@ function defaultRunner(skillsRoot: string): RunTool {
       if (tool === 'open-compile.ts') {
         const j = val('--judge'), scopePath = val('--scope'), exclude = splitCsv(val('--exclude')), reuseRun = val('--recompose-run'), reuseRec = val('--recompose-record');
         const scope = scopePath !== undefined ? JSON.parse(await readFile(resolve(scopePath), 'utf8')) as { words: string; cases: string[] } : undefined;
-        const res = await openCompileToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', plumbUrl: val('--plumb'), plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: j === 'jev' || j === 'model' ? j : 'plumb', subject: val('--subject')!, product: val('--product')!, build: val('--build')!, booking: val('--booking')!, bookingAcquired: val('--booking-acquired') === 'yes', out: val('--out')!, ...pickOpts(args, { version: 'version', autoid: 'autoid', contract: 'contract', inventory: 'inventory', profile: 'profile' }), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(reuseRun && reuseRec ? { reuse: { run: reuseRun, record: reuseRec } } : {}) }, undefined, skillsRoot);
+        const res = await openCompileToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', plumbUrl: val('--plumb'), plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: j === 'jev' || j === 'model' ? j : 'plumb', subject: val('--subject')!, product: val('--product')!, build: val('--build')!, booking: val('--booking')!, bookingAcquired: val('--booking-acquired') === 'yes', bookingFallback: val('--booking-fallback') === 'yes', out: val('--out')!, ...pickOpts(args, { version: 'version', autoid: 'autoid', contract: 'contract', inventory: 'inventory', profile: 'profile' }), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(reuseRun && reuseRec ? { reuse: { run: reuseRun, record: reuseRec } } : {}) }, undefined, skillsRoot);
         return { code: 0, stdout: JSON.stringify(res.record) + '\n', stderr: '' };
       }
       throw new CallFailure('invalid_parameters', `未知内部工具 ${tool}`, '请检查流水线调用的工具名');
     } catch (error) {
-      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: formatClientCallError(error) + '\n' };
+      // A NotReady carries the words of the tool that threw it (what was not opened and what the Hub answered) and its exit code, as the
+      // tool prints them when it is run as a command. It is no CallFailure: formatted as one, its words were lost and every one of them
+      // read as an outage, so a start the Hub had refused was asked again without end.
+      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: (error instanceof NotReady ? error.message : formatClientCallError(error)) + '\n' };
     }
   };
 }
@@ -822,7 +827,7 @@ async function deviceRows(returnsDir: string): Promise<NonNullable<Awaited<Retur
   return (await rowsOfRound(returnsDir))!;
 }
 
-type Carried = Map<string, { autoid?: string; file?: string; sha256?: string }>;
+type Carried = Map<string, { autoid?: string; file?: string; sha256?: string; fidelity?: string }>;
 
 function recordedAutoid(open: Record<string, unknown>): string | undefined {
   if (open.autoid === undefined) return undefined;
@@ -835,16 +840,19 @@ function stepFailure(what: string, run: ToolRun): CallFailure {
   return new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code });
 }
 
-async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates): Promise<{ target: string; planDir: string; openFile: string }> {
+async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates, anew?: { exclude: string[]; booking?: string; bookingAcquired?: boolean }): Promise<{ target: string; planDir: string; openFile: string; booking?: string }> {
   const planDir = join(base, 'plan-run'), openFile = join(base, 'open-compile.json'), scopeFile = join(base, 'compile-scope.json');
   const autoid = recordedAutoid(open);
-  const scope = recordedScope(open), left = [...new Set([...recordedExclude(open), ...exclude])];
+  // anew (renew): the cases the open record leaves out were left out by the flow under the pack before; only the launch's own stay out.
+  const scope = recordedScope(open), left = [...new Set([...(anew ? anew.exclude : recordedExclude(open)), ...exclude])];
   if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 与 scope/exclude 互斥；--open 写 open-compile.ts 写的文件，不手改', '重新生成单一模式开运行记录');
   if (scope) { await mkdir(base, { recursive: true }); await writeFile(scopeFile, JSON.stringify(scope, null, 2) + '\n'); }
   const names = recordedNames(open);
-  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', String(open.subject), '--product', String(open.product), '--build', String(open.build), '--booking', String(open.booking), ...recordedBooking(open), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
+  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', String(open.subject), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
   if (opened.code !== 0 || !existsSync(openFile)) throw stepFailure(`${what}没有开成`, opened);
-  const target = String(((await readJson(openFile)) as Record<string, unknown>).plan_run ?? '');
+  const newOpen = (await readJson(openFile)) as Record<string, unknown>;
+  const target = String(newOpen.plan_run ?? '');
+  const booking = typeof newOpen.booking === 'string' && newOpen.booking ? newOpen.booking : undefined;
   if (!target || target === state.plan_run) throw new CallFailure('invalid_parameters', `open-compile.ts 没有给出新的脚本编写运行（看到 ${target || '空'}）`, '核对开运行记录后重试');
   const history = join(dirname(state.plan_history?.[0]?.dir ?? state.plan_dir), HISTORY_DIRECTORY);
   const got = await g.run('case-compile', 'download-run.ts', ['--hub', g.hub, '--run', target, '--out', planDir, '--history-reuse', history], `${g.token}\n`);
@@ -860,13 +868,13 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
       if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 批重组后的用例`, taken);
     }
   }
-  return { target, planDir, openFile };
+  return { target, planDir, openFile, ...(booking ? { booking } : {}) };
 }
 
-async function carryPlans(state: PipelineState, base: string, planDir: string, which: string[], g: Pick<Gates, 'run'>): Promise<Carried> {
-  const carry = await g.run('case-compile', 'carry-plans.ts', ['--source', state.plan_dir, '--target', planDir, '--plans', join(base, 'carried'), '--source-plans', join(base, 'source-plans'), ...which]);
+async function carryPlans(state: PipelineState, base: string, planDir: string, which: string[], g: Pick<Gates, 'run'>, from: { source: string; plans: string; into: string } = { source: state.plan_dir, plans: join(base, 'source-plans'), into: join(base, 'carried') }): Promise<Carried> {
+  const carry = await g.run('case-compile', 'carry-plans.ts', ['--source', from.source, '--target', planDir, '--plans', from.into, '--source-plans', from.plans, ...which]);
   if (carry.code !== 0) throw new CallFailure('invalid_parameters', `结转没有做成：${words(carry)}`, '修正结转条件后重试');
-  const manifest = JSON.parse(carry.stdout.slice(carry.stdout.indexOf('{'))) as { carried?: Array<{ autoid?: string; file?: string; sha256?: string }> };
+  const manifest = JSON.parse(carry.stdout.slice(carry.stdout.indexOf('{'))) as { carried?: Array<{ autoid?: string; file?: string; sha256?: string; fidelity?: string }> };
   return new Map((manifest.carried ?? []).map((row) => [String(row.autoid), row]));
 }
 
@@ -929,8 +937,10 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
   for (const c of cases) {
     const row = carriedBy.get(c.autoid);
     if (row?.file && row.sha256) {
+      await copyFile(row.file, join('cases', c.k, 'plan', `${c.plan.index}.json`));
+      if (row.fidelity === 'stripped') { regate.push(c); continue; }
       const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
-      await copyFile(row.file, kept); await copyFile(row.file, join('cases', c.k, 'plan', `${c.plan.index}.json`));
+      await copyFile(row.file, kept);
       c.ready_sha256 = await sha256File(kept); carried.push(c.k);
     } else regate.push(c);
   }
@@ -960,8 +970,11 @@ async function stageCarriedRun(
 async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, _unsettled = false): Promise<Reworked> {
   const members = inPlay.filter((c) => !out.includes(c));
   if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过上机验证，没有可交付的自动化用例`); }
-  const n = (state.volume?.n ?? 0) + 1, base = `deliver-${n}`;
-  if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${n} 次交付用的上机验证已经开过`, '继续未完成的交付用的上机验证步骤', { exitCode: SYSEXITS.EX_TEMPFAIL });
+  // The directory is the first that is free, as a rework and a reopen take theirs: a compile that went on under a newer pack has the volumes of the pack before.
+  const n = (state.volume?.n ?? 0) + 1;
+  let at = n;
+  while (existsSync(`deliver-${at}`)) at++;
+  const base = `deliver-${at}`;
   const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的上机验证的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
@@ -1028,8 +1041,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     return openVolume(state, open, inPlay, unsettled, (c) => `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
   }
   if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
-  const base = `rework-${round}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
-  if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${round} 轮返工已经开过`, '从当前返工目录继续', { exitCode: SYSEXITS.EX_TEMPFAIL });
+  let at = round;
+  while (existsSync(`rework-${at}`)) at++;
+  const base = `rework-${at}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
   const noticed = new Map<CaseState, string[]>();
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid), '新的脚本编写运行', inPlay, ['--rework', failed.map((c) => c.autoid).join(',')], g, async () => {
     await mkdir(priorPlans, { recursive: true });
@@ -1103,6 +1117,75 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   await fill(state, g, actions, (c, error) => stop(c, `新开运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
   const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${refused.size ? `，${refused.size} 条带着 Hub 的原话重新派编写` : ''}${out.length ? `；retry 后又停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
+  return { ...step, message };
+}
+
+/**
+ * Goes on with the compile of this folder under the pack that is installed now (decision 261): what the folder holds is kept, and the Hub
+ * judges it again. A plan run is opened anew on the recomposition the compile has, by the tools and the checks of the pack as it is now;
+ * every plan that was ready is carried into it from the plan run it was written in, as it is, and is judged at the merge like any other.
+ * A case the flow had stopped or left out under the pack before is taken in again: with its ready plan where it has one, else to be
+ * written (a fix of the pack reaches it). A case a writer was at work on is written again. Nothing is set aside and nothing is deleted.
+ */
+export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
+  checkOpen(state, open);
+  const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
+  const back: CaseState[] = [];
+  for (const c of state.cases) {
+    if (c.stage === 'stopped' || c.stage === 'excluded') {
+      // its verdict was the earlier pack's: the reason and the retry mark go with it, and it has its tries again
+      delete c.stopped; delete c.excluded; delete c.retried; delete c.decision; delete c.regated;
+      c.stage = existsSync(ready(c)) ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
+      c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };
+      back.push(c);
+    } else if (c.stage === 'writing' || c.stage === 'auditing') { c.stage = 'accepted'; c.attempts.write = 0; }
+    else if (c.stage === 'recomposing') { c.stage = 'queued'; c.attempts.recompose = 0; }
+    if (c.stage !== 'ready') { delete c.ready_sha256; delete c.action; }
+    delete c.pending;
+    jevAnswered(c);
+    // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds.
+    delete c.device_rounds; delete c.device_passed; delete c.gave_up;
+  }
+  delete state.volume;
+  // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
+  const had = new Set(state.cases.map((c) => c.autoid)), leftOut = recordedExclude(open).filter((autoid) => !had.has(autoid));
+  const members = state.cases.filter((c) => c.stage === 'ready');
+  // The plan run a ready plan was written in: the newest of the compile's plan runs that has the case. Its record of the case is what the
+  // carry compares with the new run's.
+  const dirs = [state.plan_dir, ...(state.plan_history ?? []).map((row) => row.dir).reverse()], held = new Map<string, Set<string>>();
+  for (const dir of dirs) if (!held.has(dir)) held.set(dir, new Set((await itemFiles(dir).catch((err: NodeJS.ErrnoException): Array<{ index: string; value: Record<string, unknown> }> => { if (err.code === 'ENOENT') return []; throw err; })).map((row) => String(row.value.id))));
+  const bySource = new Map<string, CaseState[]>();
+  for (const c of members) {
+    const dir = dirs.find((one) => held.get(one)!.has(c.plan.item)) ?? state.plan_dir;
+    bySource.set(dir, [...(bySource.get(dir) ?? []), c]);
+  }
+  let n = 1;
+  while (existsSync(`renew-${n}`)) n++;
+  const base = `renew-${n}`;
+  await mkdir(base, { recursive: true });
+  let opened: { target: string; planDir: string; openFile: string; booking?: string };
+  const carriedBy: Carried = new Map();
+  try {
+    opened = await newPlanRun(state, open, base, [], '新的脚本编写运行', g, { exclude: leftOut, ...launch });
+    for (const [index, [source, cases]] of [...bySource].entries()) {
+      const plans = join(base, `source-plans-${index + 1}`), into = join(base, `carried-${index + 1}`);
+      await mkdir(plans, { recursive: true });
+      for (const c of cases) await copyFile(ready(c), join(plans, `${c.plan.index}.json`));
+      for (const [autoid, row] of await carryPlans(state, base, opened.planDir, [], g, { source, plans, into })) carriedBy.set(autoid, row);
+    }
+  } catch (error) {
+    await rm(base, { recursive: true, force: true });
+    throw error;
+  }
+  await switchRun(state, opened.target, opened.planDir, opened.openFile);
+  state.renewed = state.plan_history!.length;
+  // the lines read from the devices for the writers are read under the booking the compile is on now
+  if (opened.booking !== undefined && state.device_reads) state.device_reads.booking = opened.booking;
+  const actions: Action[] = [];
+  const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
+  await fill(state, g, actions, (c, error) => stop(c, `新开运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  const step = summary(state, actions), again = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').length;
+  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新核对${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${again ? `；${again} 条要编写` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -1197,6 +1280,7 @@ const STOP_STEP_NAMES: Record<string, string> = {
   retry_stopped: '重试停下条目',
   reopen_stopped: '重开脚本编写运行',
   reopen_refused: '合并被拒后重开运行',
+  renew: '工作流包更新后续跑编译',
   merge_step: '分段合并与提交',
   wait_returns: '等待设备上机验证',
   residue_check: '核查设备残留',
@@ -1479,6 +1563,11 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const { state, gates } = await serviceState(a);
       return reply(a.state, state, await reopen(state, (await readJson(a.open)) as Record<string, unknown>, a.refused, gates));
     }
+    if (command === 'renew') {
+      const a = parseCliOptions(rest, { state: true, open: true, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
+      const { state, gates } = await serviceState(a as Record<string, string>);
+      return reply(a.state!, state, await renew(state, (await readJson(a.open!)) as Record<string, unknown>, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}, gates));
+    }
     if (command === 'position') {
       const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>]') as Record<string, string | undefined>;
       process.stdout.write(await answerLine(await position({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', asks: { scope: a.scope, autoid: a.autoid, exclude: a.exclude } }), 'position') + '\n');
@@ -1538,7 +1627,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(await answerPart(a.file, a.part) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');

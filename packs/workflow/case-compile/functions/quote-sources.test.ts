@@ -76,7 +76,6 @@ describe('a reference is read as the core reads it',()=>{
 async function hubRead(reference:string,lines:typeof LINES,roots:readonly string[],texts:ReadonlyMap<string,string>):Promise<{text:string}|{why:string}>{
   let parsed;try{parsed=parseReference(reference);}catch{return {why:'malformed'};}
   if(parsed.scheme==='entry')return {why:'entry_unaddressed'};
-  if(parsed.scheme==='tree'&&!roots.includes(parsed.root))return {why:'not_bound'};
   if(parsed.scheme!=='tree'){const text=texts.get(reference);return text===undefined?{why:'unavailable'}:{text};}
   const read=await resolveReference(reference,{reader,parsers:createDefaultRegistry(),trees:treeReaderOf(lines)});
   if(!read.resolved)return {why:read.code==='REFERENCE_UNRESOLVED'?'no_fragment':'unavailable'};
@@ -96,7 +95,7 @@ async function hubOutcomes(quotes:Array<{reference:string;text:string}>,lines:ty
   return getInterpreter('quote@1')!.run(request);
 }
 const placesOf=(quotes:Array<{reference:string;text:string}>):QuotePlace[]=>quotes.map((quote,index)=>({quote,place:`/block_context/causal_links/${index}/quote`}));
-const viewOf=(tree=TREE,texts:Record<string,string>={}):QuoteView=>({root:ROOT,unversionedRoot:null,tree,texts:new Map(Object.entries(texts))});
+const viewOf=(tree=TREE,texts:Record<string,string>={}):QuoteView=>({root:ROOT,tree,texts:new Map(Object.entries(texts))});
 
 describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>{
   const publish=ref(CHAPTER,PUBLISH),big='甲'.repeat(300_000);
@@ -128,7 +127,6 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     ['an escape in lower case',publish.replace('%20','%2f'),PUBLISH],
     ['an escape that was not needed',publish.replace('Widget','%57idget'),PUBLISH],
     ['a trailing slash',publish.replace(/@[0-9a-f]{64}$/,'/'),PUBLISH],
-    ['an entry of another root',publish.replace(ROOT,'e'.repeat(64)),PUBLISH],
     ['a path the tree does not have',publish.replace('Widget%20Signing','Widget%20Nothing'),PUBLISH],
     ['an entry the node does not have',publish.replace(/@[0-9a-f]{64}$/,'@'+'c'.repeat(64)),PUBLISH],
     ['an entry of another node cited at this node',ref(APPENDIX,REPEATED).replace('Widget%20Appendix','Widget%20Signing'),ECHOED],
@@ -142,7 +140,7 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
   test('every quote is supported, refused or refused with the same grade as the interpreter does',async()=>{
     const list=quotes.map(([,reference,text])=>({reference,text})),texts=new Map([[FROZEN_REF,FROZEN]]);
     const hub=await hubOutcomes(list,HUGE_LINES,[ROOT],texts);
-    const own=quoteVerdicts('synthetic-item',placesOf(list),{root:ROOT,unversionedRoot:null,tree:HUGE_TREE,texts});
+    const own=quoteVerdicts('synthetic-item',placesOf(list),{root:ROOT,tree:HUGE_TREE,texts});
     assert.equal(hub.length,list.length);assert.equal(own.unread.length,0,JSON.stringify(own.unread));assert.equal(own.outcomes.length,list.length);
     for(const [index,[label]] of quotes.entries()){
       const core=hub[index]!,mine=own.outcomes[index]!;
@@ -170,15 +168,17 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     const unplaced=quoteVerdicts('synthetic-item',placesOf([{reference:`tree:${ROOT}/@${'c'.repeat(64)}`,text:'未放置条目的原文'}]),viewOf());
     assert.deepEqual(unplaced.outcomes,[]);assert.deepEqual(unplaced.unread.map(row=>row.why),['根节点上未放置的条目不在下载里']);
   });
-  test('the unversioned root of the run is a root the run is bound to, whose tree the download does not hold: not refused, not read',()=>{
-    const other='b'.repeat(64),view:QuoteView={...viewOf(),unversionedRoot:other};
-    const own=quoteVerdicts('synthetic-item',placesOf([{reference:`tree:${other}/manual/x@${'a'.repeat(64)}`,text:'另一个根下的原文'}]),view);
-    assert.deepEqual(own.outcomes,[]);assert.deepEqual(own.unread.map(row=>row.why),['下载目录里只有本次运行锁定的根，没有这个根的树']);
-    assert.equal(frozenQuoteView({root:ROOT,unversioned_root:other,items:[]},TREE).unversionedRoot,other);
+  // Decision 260: a reference to a root the run did not lock is not refused here. The Hub reads it at the same path of the root the run
+  // locked (B03 R[10]); this machine holds the tree of the locked root only, so it does not read the reference and says so.
+  test('a reference of another root is neither refused nor passed here: it is listed as not read',()=>{
+    const elsewhere=publish.replace(ROOT,'e'.repeat(64));
+    const own=quoteVerdicts('synthetic-item',placesOf([{reference:elsewhere,text:PUBLISH},{reference:publish,text:PUBLISH}]),viewOf());
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),['pass']);
+    assert.deepEqual(own.unread.map(row=>[row.reference,row.why]),[[elsewhere,'这个引用写的不是下载目录里这棵树的根，本地不核对它，由 Hub 核对']]);
   });
-  test('without the downloaded tree a tree reference is not read, and a reference of another root is still refused',()=>{
-    const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,unversionedRoot:null,texts:new Map()});
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),['fail']);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl']);
+  test('without the downloaded tree a tree reference is not read, of the locked root or of another',()=>{
+    const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,texts:new Map()});
+    assert.deepEqual(own.outcomes,[]);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl','缺本次冻结根的命令树 knowledge/nodes.jsonl']);
   });
   test('the entries that hold a sentence are named in the tree\'s order, the cited node first, and a common phrase is counted, not listed',()=>{
     const many:FlatCatalog={...CATALOG,manual:[{words:['a'],entries:Array.from({length:30},(_,index)=>({statement:`第${index}条：同一句话。`}))},{words:['b'],entries:[{statement:'另一章：同一句话。'}]},{words:['c'],entries:[{statement:'别的'}]}]};
