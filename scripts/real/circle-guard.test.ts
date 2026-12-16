@@ -210,6 +210,11 @@ test('guard-offline B/C: virtual readOnly files, ALLOWED.md access, shell altern
     hOps.assertRefused3(hOps.exec('sleep 601'), /1 到 600/);
     hOps.assertRefused3(hOps.exec("sleep 10 <<'EOF'\n%HUB_TOKEN%\nEOF"), /不读标准输入/);
     hSkills.assertRefused3(hSkills.exec('sleep 10'), /只放行技能目录里的脚本/);
+
+    // Workflow subagents invoked with a schema return their JSON result via Circle's built-in structured_output tool.
+    hOps.assertAllowed(hOps.call('structured_output', { judged: true, cause: 'synthetic', remedy: 'synthetic', evidence: [] }));
+    hSkills.assertRefused3(hSkills.call('structured_output', { judged: true }), /不在这个配置放行/);
+    assert.match(hOps.allowedText(), /\bstructured_output\b/);
   } finally {
     hOps.close();
     hSkills.close();
