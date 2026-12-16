@@ -10,6 +10,7 @@
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-flow.test.ts
 import assert from 'node:assert/strict';
+import { createRequestService } from '../../hub/requests/api.ts';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
@@ -186,12 +187,21 @@ test('S12 整条流程：一次没做完的编译，产品的参考资料有了�
   const merges = readdirSync(first.folder).filter((name) => /^merge-\d+/.test(name) && existsSync(join(first.folder, name, 'open-merge.json'))).map((name) => json(join(first.folder, name, 'open-merge.json')) as { batch_plan_run?: string; merge_run: string });
   const runs = [opened.recompose_run, json(join(first.folder, 'open-compile.json')).plan_run as string, ...merges.flatMap((one) => [...(one.batch_plan_run ? [one.batch_plan_run] : []), one.merge_run])];
   assert.deepEqual([...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))], [reference.before], '这次编译的每个运行锁定的都是开编时的知识根');
+  // Decision 257 (W06 R[5]): the maintenance that finds a run locked to a root that is not its build's root now asks the runner to run it
+  // again on the new root, unless the two roots differ only in what the run does not depend on (decision 254). After a newer manual page
+  // no run of the compile is asked; after a command changed, a run that no later run of its pack continued is.
+  const rootRequests = async () => (await Promise.all(runs.map(async (run) => (await createRequestService(bed.world.hub.records).all(run))
+    .filter((one) => one.answered_by === null && one.code === 'awaiting_step' && one.missing.includes(reference.before))))).flat();
+  await bed.world.hub.hub.runs.maintain();
+  assert.deepEqual(await rootRequests(), [], '参考资料有了新修订，维护没有为这次编译的运行记重跑请求');
 
   // What the workflow is bound to is the command catalog. A command whose access level is another is another command for a compile (the
   // level decides whether a step owes its undoing), and so is a tree with one command more: the Hub says the knowledge changed.
   const access = await bed.newerAccess();
   const levelled = (await bed.inputsNow(opened.recompose_run)).knowledge;
   assert.deepEqual([levelled?.now?.root, levelled?.changed, levelled?.reference_changed], [access.after, true, undefined], '一条命令的权限级别变了，Hub 说这个运行依赖的资料变了');
+  await bed.world.hub.hub.runs.maintain();
+  assert.ok((await rootRequests()).length > 0, '一条命令的权限级别变了，维护照旧请运行者在新根上重跑');
   const tree = await bed.newerKnowledge();
   const after = (await bed.inputsNow(opened.recompose_run)).knowledge;
   assert.deepEqual([after?.now?.root, after?.changed, after?.reference_changed], [tree.after, true, undefined], '命令树多了一条命令，Hub 说这个运行依赖的资料变了');
