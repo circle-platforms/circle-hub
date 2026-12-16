@@ -1,6 +1,7 @@
 import { primeStartupSecrets } from './secret-readiness.ts';
 import { acceptedDispatch, dispatchedRuns, readEnvironmentCalls, readRunJobs, runInFlight, runReservations } from '../../dispatch/api.ts';
 import { productVariableNameAvailable } from '../variables.ts';
+import { readReleaseId } from '../release.ts';
 // assembleHub: the Hub built from the real packages over an opened configuration and records kit. Order: the vault master
 // key (when required: a missing or wrong key stops here, before anything listens), the core parsers, the pack registry and
 // its three ports, the connectors (resources, logins, read plugins) with the ExternalReaderPort and the resource catalog,
@@ -90,6 +91,11 @@ export interface AssemblyOptions {
   knowledgeAdmin?: Principal | null;
   /** Window of start_run's client keys (default the engine's, 24 hours). */
   clientKeyWindowMs?: number;
+  /**
+   * The code root whose release.json names the release this process serves (hub/server/release.ts, the id /healthz gives); default
+   * the root this code runs from. The engine is told the id (D05 R[5]); a command assembly judges no hand-in and reads none.
+   */
+  codeRoot?: string;
   /** The lease service for workflows that declare leases (D04 R[0]). Default: one built over the same database as the
    * records kit (its clock follows this assembly's `now`); null for a read-only assembly that wants no pool of its own. */
   leases?: LeaseService | null;
@@ -157,6 +163,8 @@ export function sandboxRefusal(reason: string | undefined, platform: NodeJS.Plat
 export async function assembleHub(config: HubConfig, records: RecordsKit, options: AssemblyOptions = {}): Promise<AssembledHub> {
   const notes = new CallNotes(options.log ?? stderrLog);
   const notices: string[] = [];
+  // Read before anything is opened: a release.json that is no release record refuses the start, as it does in createApp.
+  const release = options.command === true ? null : readReleaseId(options.codeRoot);
   // 1. The vault master key: read (never created) and checked against the vault before anything else.
   if (options.requireVaultKey !== false) await requireVaultKey(records, { command: options.command === true });
   if(options.sweepStages===true){const count=await sweepPackStages(options.extractDir??join(config.dataDir,'packs'));notes.log(`已清除发布暂存目录 ${count} 个`);}
@@ -272,6 +280,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     sandbox,
     ...(now === undefined ? {} : { now }),
     ...(options.clientKeyWindowMs === undefined ? {} : { clientKeyWindowMs: options.clientKeyWindowMs }),
+    release,
     ...(leases !== undefined ? { leases, leaseJobs: async (keys: readonly string[]) => {
       if (!dispatch) throw new Error('作业读取端口未就绪，请管理员检查装配');
       return dispatch.activeLeaseJobs(keys);
