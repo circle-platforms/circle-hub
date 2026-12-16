@@ -3,7 +3,8 @@
 // (whether a job still runs on a lease) and its access tokens (who is calling). Beside it the test-bed workflow books the same
 // devices under the same keys (bed/<bed>/<device>), so a lease taken there is a lease here.
 import { LeaseOpSchema, type CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
-import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { canonicalBytes, isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { addressCandidates, compareBooking, type BedReadings } from './bed-readings.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
@@ -545,13 +546,44 @@ export function createHubAutomationBacking(deps: {
       return { ok: true, bookingId: started.run.run };
     },
 
-    async readServices({ bed, caller }) {
+    async readBed({ bed, caller }) {
       const readings = new Map<string,import('./precheck.ts').ServiceReading>();
+      const read: BedReadings = { services: readings, probe: {} };
       const services = bed.inventory.services ?? [];
       const principal = await principalOf(caller.user_id);
-      if (!principal || !services.length || bed.known !== undefined) return readings;
-      const result = await deps.dispatch?.readTargetServices?.(principal,bed.inventory.bed_id,services.map(s => s.name));
-      if (!result) return readings;
+      if (!principal || bed.known !== undefined || !deps.dispatch?.readTargetServices) return read;
+      const inventory = inventoryDocumentOf(bed.inventory);
+      if (!inventory.ok) return read;
+      const id = bed.inventory.bed_id;
+      const leases = await activeBedEntries(id);
+      const resources = deviceKeysOf(bed);
+      const holding = leases.find(row => row.user === principal.id && resources.includes(row.key));
+      const held = holding && resources.every(key => leases.some(r => r.key === key && r.user === principal.id && r.run === holding.run));
+      if (leases.length && !held) return { ...read, managed: true };
+      const targets = bed.inventory.devices.flatMap((device, index) =>
+        device.dispatch_target ? [{seat: device.name, device: '/beds/0/devices/' + index}] : []);
+      const manifest = sha256Hex(canonicalBytes(inventory.manifest));
+      if (held && holding) {
+        read.managed = true;
+        const booking = await deps.runs?.getRun(principal, holding.run);
+        if (booking?.run.runner === principal.id && booking.run.run === holding.run)
+          read.inventory = compareBooking(booking.run.sources, manifest);
+        if (read.inventory && read.inventory.booked !== read.inventory.registered) read.probe.executor_rules_match = false;
+      }
+      const scope = read.inventory?.booked === 'src:' + manifest ? { manifest, targets, resources } : undefined;
+      if (scope) read.probe.free_ip_pool = addressCandidates(inventory, targets.map(t => t.seat), leases);
+      const result = await deps.dispatch.readTargetServices(principal,id,services.map(s => s.name),scope).catch(() => null);
+      if (!result) return read;
+      if (scope && 'coverage' in result && result.coverage === false) read.probe.executor_rules_match = false;
+      if (!result.reference) return read;
+      if (scope && 'check' in result) {
+        read.probe.executor_rules_match = result.check ?? undefined;
+        read.probe.expected_rules_identity_sha256 = bed.rules_identity_sha256 ?? result.pin;
+        read.probe.observed_rules_identity_sha256 = result.observed;
+        const scan = result.scan;
+        if (scan) read.probe.residual_observations = async () => scan.map(row => ({ device: row.seat, foreign_items: row.leftovers }));
+        read.references = { response: result.reference, residuals: (scan ?? []).map(({seat, references}) => ({seat, references})) };
+      }
       for (const service of services) {
         const rows = result.rows.filter((value): value is Record<string,unknown> => value !== null && typeof value === 'object' &&
           'name' in value && value.name === service.name);
@@ -578,7 +610,7 @@ export function createHubAutomationBacking(deps: {
           ...(file && typeof file.bytes === 'number' && typeof file.sha256 === 'string'
             ? {file:{bytes:file.bytes,sha256:file.sha256}} : {})});
       }
-      return readings;
+      return read;
     },
 
     async readDevices({ bed, caller }) {

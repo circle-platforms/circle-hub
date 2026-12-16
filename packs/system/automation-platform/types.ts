@@ -266,7 +266,7 @@ export interface AutomationPlatformBacking {
    * What the devices under test of the environment show now, read by the Hub through the environment's own verification program
    * (decision 223): the build each reports and its interface addresses. Null when they could not be read; nothing is changed by asking.
    */
-  readServices?(input: { bed: StoredBedRecord; caller: CallerIdentity }): Promise<Map<string,import('./precheck.ts').ServiceReading>>;
+  readBed?(input: { bed: StoredBedRecord; caller: CallerIdentity }): Promise<import('./bed-readings.ts').BedReadings>;
   readDevices?(input: { bed: StoredBedRecord; caller: CallerIdentity }): Promise<DeviceReading[] | null>;
   /** Keeps device echoes from the member's pre-booking read available to the booking it starts. */
   withBookingReadings?<T>(book: () => Promise<T>): Promise<T>;

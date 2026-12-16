@@ -35,6 +35,8 @@ export class RpcClient {
   readonly #now: () => Date;
   serverVersion: string | null = null;
   #schemas = new Map<string,Record<string,unknown>>();
+  #readOnly = new Set<string>();
+  declaresReadOnly(tool: string): boolean { return this.#readOnly.has(tool); }
   #id = 0;
   #session: string | undefined;
   #protocol = LATEST_PROTOCOL_VERSION;
@@ -62,6 +64,7 @@ export class RpcClient {
     const own=scrub(text,0);return this.#redactor?.maskText(own)??own;
   }
   async connect(): Promise<void> {
+    this.#readOnly.clear();
     const init = await this.rpc('initialize', { protocolVersion: this.#protocol, capabilities: {}, clientInfo: { name: 'circle-hub', version: '1.0.0' } });
     if (typeof init.value.protocolVersion !== 'string' || !SUPPORTED_PROTOCOL_VERSIONS.includes(init.value.protocolVersion)) throw new Error('目标协议版本不可用');
     this.serverVersion = object(init.value.serverInfo) && typeof init.value.serverInfo.version === 'string' ? init.value.serverInfo.version : null;
@@ -74,6 +77,7 @@ export class RpcClient {
       if (!Array.isArray(page.value.tools)) throw new Error('目标工具清单无效');
       for (const tool of page.value.tools) if (object(tool) && typeof tool.name === 'string') {
         if (this.definition.refused_tools.includes(tool.name)) throw new CapabilityPolicyError();
+        if (object(tool.annotations) && tool.annotations.readOnlyHint === true) this.#readOnly.add(tool.name);
         if (tool.name === this.definition.service_probe?.call.tool &&
             (!object(tool.annotations) || tool.annotations.readOnlyHint !== true)) throw new InvocationDefinitionError();
         if(!object(tool.inputSchema))throw new Error('目标工具的参数声明无效；尚未调用工具');

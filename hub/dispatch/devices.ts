@@ -12,6 +12,9 @@ import { checkReadLine, readOutput } from './read-line.ts';
 import { canRetryRead } from './read-policy.ts';
 import type { DispatchService } from './service.ts';
 import { environmentOf } from './precheck-context.ts';
+import { judgeResidue } from './residue.ts';
+import { ExecutionRuntime } from '../../contracts/src/execution-context.ts';
+import { runtimeReady } from './execution-context.ts';
 
 const OBSERVATION_KEY = 'dispatch.device_observation';
 type AdminLogEntry = Parameters<NonNullable<DispatchService['options']['adminLog']>>[0];
@@ -428,20 +431,76 @@ export async function readSeat(this: DeviceContext, by: Principal, run: string, 
     });
   }
 
-/** One authorized precheck under the same lease as the device probes. Only return the declared resource projection. */
-export async function readTargetServices(this: DeviceContext, by: Principal, target: string, names: string[]) {
+export interface TargetScope {
+  manifest: string;
+  resources: string[];
+  targets: { seat: string; device: string }[];
+}
+
+export interface TargetReadings {
+  rows: unknown[];
+  reference: string | null;
+  coverage?: boolean;
+  check?: boolean | null;
+  pin?: string;
+  observed?: string;
+  scan?: { seat: string; references: string[]; leftovers: string[] }[];
+}
+
+export function matchesTargetScope(d: ExecutorDefinition, scope: TargetScope): boolean {
+  const seats = d.probes?.seats ?? [];
+  return scope.manifest === d.manifest_sha256 && scope.targets.length > 0 && scope.targets.length === seats.length &&
+    scope.resources.length === d.resources.length && scope.resources.every(key => d.resources.includes(key)) &&
+    scope.targets.every(t => seats.some(s => s.seat === t.seat && s.manifest.device === t.device));
+}
+
+/** Read each declared table even when an earlier one has leftovers. A partial read is never a clean scan. */
+async function residuals(client: RpcClient, probes: Probes, context: Record<string, unknown>) {
+  if (!client.declaresReadOnly(probes.call.tool) || probes.seats.some(s => !s.residue?.length)) return;
+  const rows: { seat: string; references: string[]; leftovers: string[] }[] = [];
+  let complete = true;
+  for (const seat of probes.seats) {
+    const row: typeof rows[number] = { seat: seat.seat, references: [], leftovers: [] };
+    for (const [i, probe] of seat.residue!.entries()) {
+      const reply = await client.declaredRead(probes.call, { ...context, command: probe.command, seat_index: seat.index },
+        'residue.' + seat.index + '.' + i);
+      const finding = judgeResidue(at(reply.value, probes.output), probe);
+      row.references.push(reply.source);
+      if (finding.state === 'unread' || at(reply.value, '/truncated') === true) complete = false;
+      if (finding.state === 'residue') row.leftovers.push(reply.source);
+    }
+    rows.push(row);
+  }
+  return complete ? rows : undefined;
+}
+
+/** Project only verified fields of the declared read. Do not send a workbook, repair the bed or clean a seat here. */
+export async function readTargetServices(this: DeviceContext, by: Principal, target: string, names: string[], scope?: TargetScope): Promise<TargetReadings | null> {
   const entries = (await this.registry.probed()).filter(e => e.definition.target === target && (e.definition.service_probe || e.definition.execution_precheck));
-  if (entries.length !== 1 || !names.length) return null;
-  const [registered] = entries, d = registered.definition;
+  if (entries.length !== 1) return null;
+  const [registered] = entries, d = registered.definition, runtime = d.execution_precheck;
+  if (!names.length && (!scope || !runtime)) return null;
+  const coverage = scope && runtime ? matchesTargetScope(d, scope) : undefined;
+  if (coverage === false) return { rows: [], reference: null, coverage };
   return this.queued(registered.id, async () => {
     if ((await this.activeLeaseJobs(d.resources)).length) return null;
     return withLease(this,probeBinding(by,registered),d,async (client,leased) => {
       const context = { ...await leased(), required_services: names };
+      if (!client.declaresReadOnly(d.service_probe?.call.tool ?? d.calls.precheck.tool)) return null;
       const result = d.service_probe
         ? await client.declaredRead(d.service_probe.call, context, 'service_probe')
         : await client.call('precheck', context);
       const rows = at(result.value, d.service_probe?.services ?? d.execution_precheck!.services);
-      return Array.isArray(rows) ? { rows: rows as unknown[], reference: result.source } : null;
+      const services = { rows: Array.isArray(rows) ? rows as unknown[] : [], reference: result.source };
+      if (!runtime || !coverage) return services;
+      const expected = ExecutionRuntime.safeParse(d.precheck_context?.execution_runtime);
+      const identity = at(result.value, runtime.runtime);
+      const version = at(identity, '/version'), observed = at(identity, '/source_sha256');
+      const check = expected.success ? runtimeReady({ ...expected.data, services: [] }, identity, []) : null;
+      const pin = expected.success && typeof version === 'string' && Object.hasOwn(expected.data.runners, version)
+        ? expected.data.runners[version] : undefined;
+      const scan = await residuals(client, d.probes!, context).catch(() => undefined);
+      return { ...services, coverage, check, pin, observed: typeof observed === 'string' && /^[a-f0-9]{64}$/.test(observed) ? observed : undefined, scan };
     });
   });
 }

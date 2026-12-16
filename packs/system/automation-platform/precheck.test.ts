@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { addressCandidates, compareBooking } from './bed-readings.ts';
+import { inventoryDocumentOf } from './inventory-document.ts';
 import {
   AUTO_FIX_REGISTRY,
   ENV_PRECHECK_SCHEMA,
@@ -41,6 +43,26 @@ const FOUR_READINGS = {
   observed_rules_identity_sha256: 'a'.repeat(64),
 } as const;
 const FOUR_KEYS = ['bed_device_build', 'bed_executor_rules_match', 'bed_free_ips', 'bed_rules_identity'];
+
+test('A service revision cannot silently replace the inventory frozen by the booking', () => {
+  const digest = 'a'.repeat(64), next = 'b'.repeat(64);
+  const row = { slot:'inventory', external:'doc:doc:manifest@'+digest, reference:'src:'+digest };
+  assert.deepEqual(compareBooking([row],next), {booked:'src:'+digest,registered:'src:'+next});
+  assert.equal(compareBooking([{...row, reference:'src:'+next}],next),undefined);
+  assert.equal(compareBooking([row,row],digest),undefined);
+  assert.equal(compareBooking([{...row,slot:'profile'}],digest),undefined);
+});
+
+test('Hosted address candidates exclude reservations, every device and current leases only on this bed', () => {
+  const doc = inventoryDocumentOf(makeBed());
+  assert.ok(doc.ok);
+  const leases = [{key:'bed/bed-precheck-1/ip/192.0.2.11'}, {key:'bed/other/ip/192.0.2.65'}];
+  assert.deepEqual(addressCandidates(doc, ['lb0'], leases), ['192.0.2.12', '192.0.2.66']);
+  assert.equal(addressCandidates(doc, [], leases), undefined);
+  assert.equal(addressCandidates(doc, ['lb0'], [{key:'bed/bed-precheck-1/ip/broken'}]), undefined);
+  const held = Array.from({length: 126}, (_,i) => ({key:'bed/bed-precheck-1/ip/192.0.2.'+(i+1)}));
+  assert.deepEqual(addressCandidates(doc, ['lb0'], held), []);
+});
 
 function makeBed(overrides: Partial<AutomationBedInventory> = {}): AutomationBedInventory {
   return {

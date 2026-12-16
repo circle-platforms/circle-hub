@@ -1158,8 +1158,11 @@ export class AutomationPlatformStore {
     // The check only reads. Somebody's word that the user agreed to a clearing is not an input of it: leftovers stay leftovers until
     // bed/clean has cleared them and read the devices again, so they are never ready on the strength of that word.
     const layer = probe.layer ?? 'pre_compile_19';
-    const services = layer === 'pre_dispatch_bed_6' && bed.inventory.services?.length && this.#backing?.readServices
-      ? await this.#backing.readServices({bed,caller}).catch(() => new Map()) : null;
+    const read = layer === 'pre_dispatch_bed_6' && this.#backing?.readBed
+      ? await this.#backing.readBed({bed,caller}).catch(() => null) : null;
+    const services = read?.services;
+    const controlled = read?.managed || (layer === 'pre_dispatch_bed_6' && this.#backing?.readBed && bed.occupancy);
+    const bedProbe = controlled ? {target_build: probe.bed_probe?.target_build, ...read?.probe} : probe.bed_probe;
     const engineInput: AutomationPrecheckInput = {
       bed_id: input.bed_id,
       bed,
@@ -1170,8 +1173,9 @@ export class AutomationPlatformStore {
       auto_fix_checks: probe.auto_fix_checks,
       serial_reset_configured: probe.serial_reset_configured,
       check_result_channel: probe.check_result_channel,
-      check_residuals: probe.check_residuals,
-      bed_probe: services ? { ...probe.bed_probe, read_service: async service => services.get(service.name) } : probe.bed_probe,
+      inventory_reading: read?.inventory,
+      check_residuals: controlled ? undefined : probe.check_residuals,
+      bed_probe: services ? { ...bedProbe, read_service: async service => services.get(service.name) } : bedProbe,
       workbook_probe: probe.workbook_probe,
       residual_user_confirmed: false,
       per_case_skips: probe.per_case_skips,
@@ -1181,7 +1185,8 @@ export class AutomationPlatformStore {
     const report = await runAutomationPrecheck(engineInput);
     // What this answer tells the member the devices hold is what he can later agree to have cleared; a scan that was not read tells him nothing.
     const scanned = layer !== 'pre_dispatch_workbook_4' && typeof (probe.check_residuals ?? probe.bed_probe?.residual_observations) === 'function' && !residualReadUnknown(report);
-    if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
+    if (controlled) this.#disclosed.delete(memberKey(caller.user_id, input.bed_id));
+    else if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
     const verified = services ? verifiedServices(bed.inventory.services ?? [], services) : [];
     const formatted = formatAutomationPrecheckReport(report, verified);
     const unknownItems = unknownTitles(report.findings);
@@ -1198,6 +1203,8 @@ export class AutomationPlatformStore {
       data: {
         ...report,
         formatted,
+        ...(read?.references ? { reading_references: read.references } : {}),
+        ...(read?.inventory ? { inventory_reading: read.inventory } : {}),
         ...(verified.length ? { verified_services: verified } : {}),
       },
     };

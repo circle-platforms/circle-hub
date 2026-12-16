@@ -1420,8 +1420,8 @@ export class DispatchService {
   }
 
   /** What the devices under test of one environment show now, read through the enabled executor that covers it (decision 223); null when they could not be read. */
-  async readTargetServices(by: Principal, target: string, names: string[]) {
-    return deviceOperations.readTargetServices.call(this.deviceContext(),by,target,names);
+  async readTargetServices(by: Principal, target: string, names: string[], scope?: deviceOperations.TargetScope) {
+    return deviceOperations.readTargetServices.call(this.deviceContext(),by,target,names,scope);
   }
   async readTarget(by: Principal, target: string): Promise<deviceOperations.SeatReading[] | null> { return deviceOperations.readTarget.call(this.deviceContext(), by, target); }
 

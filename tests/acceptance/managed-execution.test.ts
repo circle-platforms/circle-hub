@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sha256Hex } from '../../hub/records/api.ts';
 import { setup } from '../../hub/dispatch/testing/context.ts';
+import { probesWithResidue } from '../../hub/dispatch/testing/probes.ts';
 import { type ContextProvider } from '../../packs/system/automation-platform/runner/managed.ts';
 
 import { openManagedWorkbook } from '../../scripts/real/convert/managed-workbook.ts';
@@ -21,6 +22,43 @@ const subject = { ...workbookCheckInput(bytes).subject, ...input.subject, fields
 const checked = check({subject,objects:input.objects});
 assert.equal(checked[0].verdict,'pass');
 const contexts = checked[0].data!.execution_contexts as Record<string, Array<{ row: number }>>;
+
+test('A leased bed read verifies the registered runner and all target tables independently of service availability', async t => {
+  const source = sha256Hex('synthetic runner'), api = sha256Hex('synthetic interface'), version = '20260203-1';
+  const runtime = { protocol:'synthetic', minimum:version, interface_sha256:api, runners:{[version]:source}, services:[] };
+  let returns = ['peers:\nDEMO#', 'DEMO#', 'retained item\nDEMO#', 'DEMO#'];
+  let observed = source;
+  const c = await setup({readOnly:['inspect_slot','inspect_bound_seat'], alter(name, value) {
+    if (name === 'inspect_slot') return { ...value, services:[], runner:{protocol:runtime.protocol, version, interface_sha256:api, source_sha256:observed} };
+    if (name === 'inspect_bound_seat') return { output: returns.shift() };
+    return value;
+  }});
+  t.after(() => c.close());
+  const d = c.executor.definition;
+  const probes = {...probesWithResidue, call:{...probesWithResidue.call, tool:'inspect_bound_seat'}};
+  await c.registry.update(c.admin, c.executor.id, {...d, probes, execution_precheck:{runtime:'/runner',services:'/services'},
+    precheck_context:{execution_runtime:runtime}});
+  const scope = { manifest: d.manifest_sha256!, resources:d.resources, targets:probes.seats.map(s => ({seat:s.seat, device:s.manifest.device})) };
+  for (const changed of [{manifest:sha256Hex('different inventory')}, {targets:scope.targets.slice(1)}, {resources:scope.resources.slice(1)}]) {
+    const mismatch = await c.service.readTargetServices(c.admin,d.target,[],{...scope,...changed});
+    assert.equal(mismatch?.coverage,false);
+  }
+  assert.equal(c.calls.length,0);
+  const read = await c.service.readTargetServices(c.admin,d.target,[],scope);
+  assert.ok(read?.reference && read.check && read.coverage);
+  assert.equal(read.observed, source);
+  assert.equal(read.pin, source);
+  assert.deepEqual(read.scan?.map(r=>[r.seat,r.references.length,r.leftovers.length]), [['synthetic-0',2,0],['synthetic-1',2,1]]);
+  assert.ok(!JSON.stringify(read).includes('retained item'));
+  observed = sha256Hex('replaced');
+  returns = ['DEMO#','DEMO#','peers:', 'DEMO#'];
+  const partial = await c.service.readTargetServices(c.admin,d.target,[],scope);
+  assert.equal(partial?.check,false);
+  assert.equal(partial?.scan,undefined);
+  assert.equal(returns.length,0);
+  assert.equal(c.submitted.length,0);
+  assert.equal(c.calls.filter(call=>call==='close_slot').length,2);
+});
 
 for (const variant of ['complete','invalid initial identity','missing','wrong actor','restore','wrong request','wrong row','different version','unregistered']) {
   test('A scoped operation needs the certified session and matching execution receipt: '+variant, async t=>{

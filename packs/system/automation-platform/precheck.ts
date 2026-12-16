@@ -227,6 +227,7 @@ export interface WorkbookLayer2Probe {
 
 export interface AutomationPrecheckInput {
   bed_id: string;
+  inventory_reading?: {booked: string; registered: string};
   bed?: StoredBedRecord;
   layer?: PrecheckLayer;
   checker_error?: string;
@@ -724,7 +725,9 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: hasFreeIps ? '正常' : '严重问题',
         remediation_kind: 'human_action',
-        evidence: hasFreeIps ? `测试网段空闲地址池就绪（${freePool.length} 个可用地址）` : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
+        evidence: hasFreeIps ? input.inventory_reading
+          ? `按预订清单和当前租约查到 ${freePool.length} 个可分配候选地址，每个被测网段最多取一个，未探测网段上的实际占用`
+          : `测试网段空闲地址池就绪（${freePool.length} 个可用地址）` : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
         next_action: hasFreeIps ? '无需处理' : '清理过期占用或扩大环境清单中的非保留空闲 IP 地址池后再试',
       });
     }
@@ -785,8 +788,11 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: rulesMatch ? '正常' : '严重问题',
         remediation_kind: 'human_action',
-        evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配' : '执行器规则声明的设备角色/数量与目标环境拓扑不匹配',
-        next_action: rulesMatch ? '无需处理' : '调用 bed/match 或调整范围至匹配设备后再行派发',
+        evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配'
+          : input.inventory_reading && input.inventory_reading.booked !== input.inventory_reading.registered
+            ? `预订使用的清单 ${input.inventory_reading.booked} 与当前登记的清单 ${input.inventory_reading.registered} 不同`
+            : '执行器规则与登记的设备清单不匹配',
+        next_action: rulesMatch ? '无需处理' : '核对原预订和当前执行器绑定的清单',
       });
     }
 
