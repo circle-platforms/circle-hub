@@ -38,6 +38,8 @@ export interface FlowRun {
   failed: string[];
   /** The knowledge root of the build before and after the newer revision this launch was asked to have (`revision`). */
   roots?: { before: string; after: string };
+  /** The knowledge roots the plans of this launch cited an entry of (a writer cites what the plan run it works in locked). */
+  cited: string[];
 }
 
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
@@ -50,6 +52,29 @@ function handedBack(output: string): string {
 const json = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
 /** A call the client fails because the subagent ended without what it was to hand back: the workflow sees it, and it is not a fault of the story's stand-ins. */
 class AgentEnded extends Error {}
+/**
+ * What a writer cites of the product's knowledge for a step: the entry of the command the step uses, by the reference the download of
+ * the plan run it works in gives for it (`knowledge/nodes.jsonl`), with the first line of the entry word for word. A real plan
+ * carries tens of them, among the quotes of its statement and inside its data (417 and 961 in the 24 plans of one batch on 2026-12-16).
+ */
+function citedEntry(planDir: string, step: string): { reference: string; text: string } | null {
+  const file = join(planDir, 'knowledge', 'nodes.jsonl');
+  if (!existsSync(file)) return null;
+  const nodes = new Map<string, Array<{ reference?: unknown; statement?: unknown }>>();
+  for (const line of readFileSync(file, 'utf8').split('\n').slice(1)) {
+    if (line === '') continue;
+    const node = JSON.parse(line) as { path: string; entries: Array<{ reference?: unknown; statement?: unknown }> };
+    nodes.set(node.path, node.entries);
+  }
+  const words = step.split(' ');
+  for (let length = words.length; length > 0; length--) {
+    for (const entry of nodes.get('/commands/' + words.slice(0, length).map(encodeURIComponent).join('/')) ?? []) {
+      const text = typeof entry.statement === 'string' ? entry.statement.split('\n')[0]!.trim() : '';
+      if (typeof entry.reference === 'string' && /^tree:[0-9a-f]{64}\/.*@[0-9a-f]{64}$/.test(entry.reference) && text !== '') return { reference: entry.reference, text };
+    }
+  }
+  return null;
+}
 /** Text of about this many bytes: what a real record or plan carries beyond the standard one of the story. */
 const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(bytes / 21));
 
@@ -106,7 +131,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const guarded = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => { try { return await run(...args); } catch (error) { if (!(error instanceof AgentEnded)) broken ??= error; throw error; } };
   const slipped = new Map<string, number>();
 
-  const commands: FlowRun['commands'] = [], agents: string[] = [];
+  const commands: FlowRun['commands'] = [], agents: string[] = [], cited = new Set<string>();
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
@@ -162,7 +187,12 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const expectation = (proof.record?.traceability?.source_atoms ?? []).find((a: any) => a.kind === 'expectation');
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = expectation ? { reference: expectation.quote_ref, text: expectation.text } : { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
-      const plan: any = { text: '合成计划' + heavy(options.weight?.plan), quotes: [data.expects[0].quote], data };
+      // the entry of the command the case configures, as the writer read it in the plan run of the compile: among the quotes of the
+      // statement, which the Hub resolves when the plan is handed in, and as the source of a step the writer added (the pause after the
+      // command), which the quote check of the pack reads: the two ways a reference of a real plan is read
+      const entry = citedEntry(join(folder, st.plan_dir), step);
+      if (entry !== null) { data.steps[2].precondition_source = entry; cited.add(entry.reference.slice(5, 69)); }
+      const plan: any = { text: '合成计划' + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
       attachRecompositionFields({ id: item.id, fields: { recomposition: proof } }, proof.receipt, plan.data);
       if (proof.late === true && plan.data.recomposition) plan.data.recomposition.record_sha256 = proof.record_sha256;
       delete plan.data.fidelity; // the fidelity audit writes it, never the writer
@@ -201,5 +231,5 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
   const result = (await body(guarded(agent), guarded(execute), args, () => undefined, () => undefined)) as Record<string, unknown>;
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], ...(roots === undefined ? {} : { roots }) };
+  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }

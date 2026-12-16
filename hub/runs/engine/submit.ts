@@ -675,7 +675,8 @@ async function validate(base: Basis, submission: EffectiveSubmission, before: Pr
           model:submission.model,session:sessionOf(call),
           composition:(()=>{const value=run.target_basis.find(c=>c.statement.data?.field==='build'&&c.statement.data?.root===run.root)?.statement.data?.composition;return typeof value==='string'?value:null;})(),
           root:run.root ?? null, product:run.product ?? null, resolve:async reference => {
-            const resolved = await resolver.resolve(reference);
+            // K03 R[5]: this layer takes the originals of the locked roots as they are written; one written as of another root is refused.
+            const resolved = await resolver.resolve(reference, { sameRoot: true });
             if (!resolved.ok) return resolved;
             const ref = parseReference(reference);
             if (ref.scheme !== 'rec') return resolved;
