@@ -183,15 +183,13 @@ try {
     await capture('binary-original', orig(binary));
     await cdp('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: join(dir, 'downloads') });
     await evaluate("document.querySelector('a[download]').click()");
-    let downloaded;
-    for (let n = 0; n < 100; n++) {
-        try {
-            downloaded = await readFile(join(dir, 'downloads', '合成附件.zip'));
-            break;
-        }
-        catch {
-            await new Promise(r => setTimeout(r, 50));
-        }
+    // Chrome may show the file under its final name before it has written all of it, so the wait ends when the whole
+    // length is there (#440), not when the file first opens.
+    let downloaded: Buffer | undefined;
+    for (let n = 0; n < 200; n++) {
+        downloaded = await readFile(join(dir, 'downloads', '合成附件.zip')).catch(() => undefined);
+        if (downloaded !== undefined && downloaded.length >= binaryBytes.length) break;
+        await new Promise(r => setTimeout(r, 50));
     }
     assert.deepEqual(downloaded, binaryBytes);
     checks.push('browser download is an attachment with exact synthetic bytes; escaped HTML never executes');

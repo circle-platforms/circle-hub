@@ -36,8 +36,8 @@ function conditions(document:string):string[]{
 const WITHDRAWN='规则已撤回（版本已退役）';
 
 test('T7-4 read-time effective conditions survive new-version reassignment and agree for users and administrators',async t=>{
- const postgres=await startPostgres();t.after(()=>postgres.stop());
- const bed=await openBed({postgres});t.after(()=>bed.close());
+ const postgres=await startPostgres();
+ const bed=await openBed({postgres});t.after(async()=>{await bed.close();await postgres.stop();});
  const client=await bed.connect(bed.reviewer,'synthetic-withdrawal-lifecycle');
  const user=await openConsole(bed.hub,bed.reviewer.token),admin=await openConsole(bed.hub,bed.hub.admin.token);
  const bytes=Buffer.from(JSON.stringify({root:{data:{id:'root',text:'合成生命周期'},children:[{data:{id:'case',text:'合成结论',priority:2,resource:['functional']},children:[{data:{id:'expected',text:'ready'}}]}]}}));

@@ -14,9 +14,8 @@ import { sessionDirectory } from '../../packs/workflow/knowledge-contribution/to
 test('scenario 37: Circle captures and integrates operation records through the real Hub without model supplied versions', async t => {
   if (!await osIsolationAvailable()) { t.skip('sandbox-exec 不可用；未验证真实 Hub 沙箱验收'); return; }
   const postgres = await startPostgres();
-  t.after(() => postgres.stop());
   const bed = await openBed({ postgres, syncOneName: false });
-  t.after(() => bed.close());
+  t.after(async () => { await bed.close(); await postgres.stop(); });
   await bed.hub.assignPack(bed.reviewer.principal, 'knowledge-contribution');
   const site = await productSite();
   const local = await scratch(t);
