@@ -245,6 +245,19 @@ export class TraceReader {
     return rows.rows.map(stepOf);
   }
 
+  /** The client each session named at its first kept call since a time, by account and session; a session whose calls named none, or are no longer kept, is absent. */
+  async clientsOfSessions(principal: Principal, query: { sessions: readonly string[]; since: string }): Promise<{ user: string; session: string; name: string; version: string | null }[]> {
+    const viewer = await this.#viewer(principal);
+    if (viewer === null || query.sessions.length === 0) return [];
+    const values: unknown[] = [normalizeTime(query.since, 'since'), [...new Set(query.sessions)]];
+    if (!viewer.admin) values.push(viewer.id);
+    const rows = await this.#db.query(
+      `SELECT DISTINCT ON (user_id, session_id) user_id, session_id, client_name, client_version FROM trace_spans
+        WHERE is_root AND origin = 'mcp' AND started_at >= $1 AND session_id = ANY($2::text[]) AND client_name IS NOT NULL${viewer.admin ? '' : ' AND user_id = $3'}
+        ORDER BY user_id, session_id, started_at`, values);
+    return rows.rows.map((row) => ({ user: String(row.user_id), session: String(row.session_id), name: String(row.client_name), version: row.client_version === null ? null : String(row.client_version) }));
+  }
+
   /** One trace's step tree with its usage, or null when it does not exist or the reader may not see it. */
   async show(principal: Principal, traceId: string, query: { origin?: TraceOrigin; limit?: number } = {}): Promise<TraceDetail | null> {
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
