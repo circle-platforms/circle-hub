@@ -2,6 +2,7 @@ import {parentUnavailable,needsParentRecovery} from './parent-recovery.ts';
 import {ENGINE_COMPONENT} from './deps.ts';
 import { abandonDecision,finishAbandon } from './management.ts';
 import { canSeeRun } from './readers.ts';
+import { continuedWithResult, sameDependedKnowledge } from './dependence.ts';
 import { recheckProduction } from './start.ts';
 import { applyDispatchResults } from './dispatch-results.ts';
 import { parseReference } from '../../refs/api.ts';
@@ -183,6 +184,8 @@ async function expireRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promi
     return;
   }
   if (Date.parse(run.submission_due) > now.getTime()) return;
+  // W06 R[4] as amended by decision 257: a run continued by a later run of its runner that has an accepted result is not asked about.
+  if (await continuedWithResult(ctx, stored)) return;
   const input = { run: run.run, run_record: stored.digest, submission_due: run.submission_due, observed_at: now.toISOString() };
   const evidence = await putAction(ctx.deps.records.store, { action: 'validate', run: run.run, inputs: ['rec:' + stored.digest], startedAt: now.toISOString(), endedAt: ctx.now().toISOString(), acceptance: null, codes: [], detail: { input, deadline_checked: true, accepted_submission_absent: true } });
   const submission = digestOf(input);
@@ -265,6 +268,11 @@ async function rootUpdateRequest(ctx:EngineContext,stored:StoredRecord<RunRecord
   if(!current||current.root===run.root)return;
   const successors=await import('./store.ts').then(m=>m.successorsOf(ctx.deps.records.store,run.run));
   if(successors.some(s=>s.body.runner===run.runner&&s.body.pack.split('@')[0]===run.pack.split('@')[0]))return;
+  // W06 R[5] as amended by decision 257: a root that differs only in what the run does not depend on (W03 R[9], decision 254) asks nothing of
+  // the runner. The run's own workflow says what it is bound to; the product pack published now is what a new root would be made by.
+  const workflow=await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space).catch(()=>null);
+  const productPack=await ctx.deps.packs.productById(run.product).then(handle=>handle?.digest??null,()=>null);
+  if(workflow!==null&&productPack!==null&&await sameDependedKnowledge(ctx,run,workflow,{root:current.root,product_pack:productPack},null))return;
   await putRequest(ctx,{run:run.run,answer_action:'rerun',kind:'disposition',audience:run.runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),missing:`锁定根 ${run.root} 与当前根 ${current.root} 不同，缺少新根上的复核`,source:stored.digest,code:'awaiting_step',next_action:'运行者用 start_run 以本运行为 predecessor、选当前构建开新修订重跑；原运行和原结果不改写'});
 }
 async function repairedPackRequests(ctx:EngineContext,listed:()=>Promise<RequestView[]>):Promise<void>{

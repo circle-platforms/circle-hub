@@ -6,7 +6,9 @@ before(async()=>{postgres=await startPostgres();});after(async()=>{await postgre
 const build=(sources:Record<string,string|string[]>)=>({name:'Rel_ACME_10_6_1_71',family:'ACME',line:'10.6.1',base:'Rel_ACME_10_6_1_71',platform:null,built_at:null,released_at:null,root:null,sources});
 test('a timed-out document is retryable and its call is never remembered as a deterministic failure',async t=>{
  const slow=CASES_SOURCE.replace("if (root.text === 'THROW') throw new Error('hostile document');", "if(root.text==='SLOW')while(true){};");
- const w=await makeWorld(postgres,{pack:{functions:{'cases.ts':slow},declaration:{producers:[DEFAULT_PRODUCERS[0],casesProducer({batch:2})]}},knowledge:{sandbox:{producer:{timeoutMs:700},requireOsIsolation:false}}});t.after(()=>w.close());
+ // The slow document never ends, so the limit only has to let the normal one finish in its own sandboxed call on a crowded
+ // runner, where 700 ms was not always enough (#440); each timeout costs the test the whole limit.
+ const w=await makeWorld(postgres,{pack:{functions:{'cases.ts':slow},declaration:{producers:[DEFAULT_PRODUCERS[0],casesProducer({batch:2})]}},knowledge:{sandbox:{producer:{timeoutMs:3000},requireOsIsolation:false}}});t.after(()=>w.close());
  w.external.set('site:tree:synthetic',{bytes:catalogXml(BASE_CATALOG),mediaType:'application/xml'});
  const ids=['store:mindmap:slow','store:mindmap:good'];
  ids.forEach((id,i)=>w.external.set(id,{bytes:mindMap({id:`doc${i}`,text:i===0?'SLOW':'normal'},[{id:`case${i}`,text:'[cmd: system show] synthetic'}]),mediaType:'application/json'}));

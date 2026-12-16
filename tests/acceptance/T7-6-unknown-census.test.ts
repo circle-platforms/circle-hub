@@ -14,9 +14,8 @@ import { draft, startReview } from './support/review.ts';
 
 test('T7-6 every run in the synthetic world is inventoried and every current unknown has missing facts and an executable exit', async t => {
   const postgres = await startPostgres();
-  t.after(() => postgres.stop());
   const bed = await openBed({postgres});
-  t.after(() => bed.close());
+  t.after(async () => { await bed.close(); await postgres.stop(); });
   const client = await bed.connect(bed.reviewer, 'synthetic-census');
   const subject = await client.upload(bed.store.reviewMindmap(), 'synthetic-census.km.json');
   // No-result, accepted, rejected-latest and omitted-item controls share one durable world.

@@ -76,9 +76,8 @@ async function claimsOf(bed: Bed, run: string): Promise<Claim[]> {
 
 test('T4-4 synthetic reproduction: ticket, bed search, observation quotes, lease', { timeout: 600_000 }, async (t) => {
   const postgres = await startPostgres();
-  t.after(() => postgres.stop());
   const bed = await openBed({ postgres, syncOneName: false });
-  t.after(() => bed.close());
+  t.after(async () => { await bed.close(); await postgres.stop(); });
   for (const pack of ['source-read', 'test-bed', 'knowledge-contribution']) await bed.hub.assignPack(bed.reviewer.principal, pack);
   const client = await bed.connect(bed.reviewer, 'sess-t4-4');
 

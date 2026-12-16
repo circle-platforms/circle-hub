@@ -6,8 +6,8 @@ import { openBed } from './support/hub.ts';
 import { draft, finding, startReview, DRAFTER_IDENTITY, VERIFIER_IDENTITY } from './support/review.ts';
 
 test('T7-1 a different account in the author family is saved but cannot release the final report',async t=>{
-  const postgres=await startPostgres();t.after(()=>postgres.stop());
-  const bed=await openBed({postgres});t.after(()=>bed.close());
+  const postgres=await startPostgres();
+  const bed=await openBed({postgres});t.after(async()=>{await bed.close();await postgres.stop();});
   const author=await bed.connect(bed.reviewer,'synthetic-t7-author');
   const subject=await author.upload(Buffer.from(JSON.stringify({root:{data:{id:'root',text:'合成观察'},children:[{data:{id:'case',text:'合成用例',priority:2,resource:['functional']},children:[{data:{id:'expect',text:'ready'}}]}]}})),'synthetic-governance.km.json');
   const original=await startReview(author,{product:bed.second.names[0],version:'2.1',inputs:{subject:{reference:subject}}});

@@ -23,8 +23,8 @@ const shape = (result:ValidationResult) => ({
 });
 
 test('T8-1 Lumen and ORBIT use identical review and defect-to-case workflows and result contracts',async t=>{
-  const postgres=await startPostgres();t.after(()=>postgres.stop());
-  const bed=await openBed({postgres});t.after(()=>bed.close());
+  const postgres=await startPostgres();
+  const bed=await openBed({postgres});t.after(async()=>{await bed.close();await postgres.stop();});
   await bed.hub.assignPack(bed.reviewer.principal,'defect-to-case');
   const plm=await startStub(request=>request.path==='/plmquery/bug/detail/'?json({code:1000,data:[{id:'910001',title:'合成查询修复',status:'fixed',repair:'查询返回 ready'}]}):json({code:1000,data:[]}));
   t.after(()=>plm.close());
