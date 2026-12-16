@@ -33,7 +33,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound } from '../functions/round-position.ts';
 import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -1024,9 +1024,21 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   checkOpen(state, open);
   const ran = await deviceRows(returnsDir);
   const rows = new Map([...ran].map(([autoid, found]) => [autoid, found.row]));
+  const unsentBatches = await roundUnsentBatches(dirname(returnsDir));
+  const unsentByCase = new Map<string, string>();
+  if (unsentBatches.size && Array.isArray(open.batches)) {
+    for (const batchRow of open.batches.filter(isRecord)) {
+      const info = unsentBatches.get(Number(batchRow.batch));
+      if (!info || !Array.isArray(batchRow.cases)) continue;
+      for (const id of batchRow.cases) unsentByCase.set(String(id), info.reason);
+    }
+  }
+  const unsentOut = inPlay.filter((c) => !rows.has(c.autoid) && unsentByCase.has(c.autoid));
+  const reachedInPlay = inPlay.filter((c) => !unsentOut.includes(c));
+  const unsentWhy = (c: CaseState) => `上机验证未发到设备（${unsentByCase.get(c.autoid) ?? '环境条件未满足'}）`.slice(0, NOTE_CHARS);
   const blamed = culprits(rows.values());
   const failed: CaseState[] = [];
-  for (const c of inPlay) {
+  for (const c of reachedInPlay) {
     const row = rows.get(c.autoid);
     if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮上机里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '核对回传目录与当前编译运行后重试');
     if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
@@ -1052,28 +1064,32 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   if (state.volume) {
-    const notPassed = inPlay.filter((c) => verdictOf(c) !== 'pass');
-    if (!notPassed.length) {
+    const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
+    const outAll = [...notPassed, ...unsentOut];
+    if (!outAll.length) {
       state.volume.result = 'passed';
       return done(`交付用的自动化用例 Excel 整份上机验证正确：${inPlay.length} 条在同一次上机验证里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
     }
     if (state.volume.n >= MAX_VOLUMES) {
       state.volume.result = 'failed';
-      return done(`第 ${state.volume.n} 次交付用的上机验证仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），上机验证到此为止：没有整份核对正确的交付用自动化用例 Excel`);
+      return done(`第 ${state.volume.n} 次交付用的上机验证仍有 ${outAll.length} 条没有通过（${outAll.map((c) => c.k).join('、')}），上机验证到此为止：没有整份核对正确的交付用自动化用例 Excel`);
     }
-    const out = failed.length ? failed : notPassed, verified = state.volume.n;
-    return openVolume(state, open, inPlay, out, (c) => `交付用的上机验证第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
+    const out = failed.length ? [...failed, ...unsentOut] : outAll, verified = state.volume.n;
+    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `交付用的上机验证第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
   }
   if (!failed.length) {
-    const unsettled = inPlay.filter((c) => verdictOf(c) !== 'pass');
-    if (!unsettled.length) return done(`这一轮上机验证 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
-    return openVolume(state, open, inPlay, unsettled, (c) => `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
+    const unsettled = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
+    const out = [...unsettled, ...unsentOut];
+    if (!out.length) return done(`这一轮上机验证 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
+    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
   }
-  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
+  if (gaveUp.length) return openVolume(state, open, inPlay, [...failed, ...unsentOut], (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   const base = `rework-${round}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
   if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${round} 轮返工已经开过`, '从当前返工目录继续', { exitCode: SYSEXITS.EX_TEMPFAIL });
   const noticed = new Map<CaseState, string[]>();
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid), '新的脚本编写运行', inPlay, ['--rework', failed.map((c) => c.autoid).join(',')], g, async () => {
+  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...unsentOut].map((c) => c.autoid);
+  const carryArgs = [...(unsentOut.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', failed.map((c) => c.autoid).join(',')];
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', reachedInPlay, carryArgs, g, async () => {
     await mkdir(priorPlans, { recursive: true });
     // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
     for (const c of failed) {
@@ -1087,6 +1103,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     }
   });
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
+  for (const c of unsentOut) exclude(c, unsentWhy(c));
   for (const c of failed) {
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
     const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
@@ -1097,7 +1114,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     c.carry = `上机第 ${c.device_rounds} 轮没有通过（判定 ${String(rows.get(c.autoid)!.verdict)}）；这一轮跑的计划、设备回传和失败分析见任务文件${facts.length ? `。这份计划自检时看到的事实：${facts.join('；')}` : ''}`.slice(0, NOTE_CHARS);
   }
   const actions: Action[] = [];
-  const { carried } = await takeCarried(state, inPlay.filter((c) => !failed.includes(c)), carriedBy, g, actions);
+  const { carried } = await takeCarried(state, reachedInPlay.filter((c) => !failed.includes(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
   const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${failed.length} 条没通过的带着上一轮计划和设备回传重新派编写。${step.message}`;

@@ -722,7 +722,17 @@ export function unsuccessfulReport(input: ReportInput): string {
 type ReturnRowRaw = Record<string, unknown>;
 export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
   const named = new Set<string>();
-  for (const row of rows) if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
+  for (const row of rows) {
+    if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
+    if (
+      row.verdict === 'inconc' &&
+      ((Array.isArray(row.syntax_rejected) && row.syntax_rejected.length > 0) ||
+        (Array.isArray(row.execution_refused) && row.execution_refused.length > 0) ||
+        (isRecord(row.sessions) && Object.keys(row.sessions).some((k) => k.startsWith('diag-'))))
+    ) {
+      named.add(String(row.item));
+    }
+  }
   return named;
 }
 export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' ||

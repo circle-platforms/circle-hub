@@ -462,7 +462,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         }
       }
     }
-    const excluded = [...new Set([...plans.values()].flatMap((p) => excludedOf(p.run)))];
+    const compiledIds = new Set([...dispatches, ...unsent].flatMap((d) => d.items));
+    const excluded = [...new Set([...plans.values()].flatMap((p) => excludedOf(p.run)))].filter((id) => !compiledIds.has(id));
     for (const d of [...dispatches, ...unsent]) for (const item of (plans.get(d.plan_run)!.run.items as unknown[]) ?? []) {
       const autoid = autoidOf(item); if (!autoid || !isRecord(item)) continue;
       const original = planOriginal(item); if (original) originals[autoid] = original;
@@ -683,13 +684,13 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const basisFor = (outcome: { autoid: string; history: unknown[]; not_executed?: unknown[] }) => {
       const found = bases.get(outcome.autoid); if (!found) return undefined;
-      if (!outcome.history.length && !outcome.not_executed?.length) return found;
+      if (!outcome.history.length && !outcome.not_executed?.length && !unsent.some((u) => u.items.includes(outcome.autoid))) return found;
       const gaps = found.gaps.filter((gap) => gap.requirement !== 'workbook_verified');
       return gaps.length ? { ...found, gaps, attributions: [...new Set(gaps.flatMap((gap) => gap.attribution ? [gap.attribution] : []))] } : undefined;
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
     const pipelineState = args.state ? await readJsonOrNull(args.state) : null;
-    const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' ? [c.autoid] : []) : []);
+    const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' && !compiledIds.has(c.autoid) ? [c.autoid] : []) : []);
     const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
     assembly.cases = settled.cases.map(outcome => {
       const note = notes.cases[outcome.autoid];

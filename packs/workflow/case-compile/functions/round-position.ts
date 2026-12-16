@@ -156,6 +156,11 @@ export const roundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_histo
   [...new Set([...(state.plan_history ?? []).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
 
 const reached = (index: unknown): index is Record<string, unknown> => isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined;
+const unsentOnly = (index: unknown): index is Record<string, unknown> => {
+  if (!isRecord(index) || index.schema !== 'device-returns@1' || !Array.isArray(index.jobs)) return false;
+  const jobs = (index.jobs as unknown[]).filter(isRecord);
+  return jobs.length > 0 && ranJob(jobs) === undefined && jobs.every((job) => job.ended === 'done' && job.outcome === 'not_dispatched');
+};
 async function readIndex(dir: string): Promise<unknown> {
   const index = await readJson(join(dir, 'index.json'));
   checkReturnsFormat(index, join(dir, 'index.json'));
@@ -176,6 +181,30 @@ export async function roundReturns(round: string): Promise<BatchReturns[]> {
     if (reached(index)) out.set(attempt.batch, { batch: attempt.batch, dir: attempt.dir, index });
   }
   return [...out.values()].sort((a, b) => a.batch - b.batch);
+}
+
+/**
+ * The latest device-return attempt of every batch that remained not_dispatched (and never reached a device) in this round,
+ * mapped to its human-readable missing_facts text.
+ */
+export async function roundUnsentBatches(round: string): Promise<Map<number, { batch: number; dir: string; index: Record<string, unknown>; reason: string }>> {
+  const reachedBatches = new Set((await roundReturns(round)).map((r) => r.batch));
+  const out = new Map<number, { batch: number; dir: string; index: Record<string, unknown>; reason: string }>();
+  for (const attempt of (await batchDirs(round, RETURNS_PREFIX)).reverse()) {
+    if (reachedBatches.has(attempt.batch) || out.has(attempt.batch)) continue;
+    const index = await readIndex(attempt.dir);
+    if (!unsentOnly(index)) continue;
+    const facts: string[] = [];
+    for (const job of (index.jobs as unknown[]).filter(isRecord)) {
+      if (job.outcome !== 'not_dispatched') continue;
+      const rows = Array.isArray(job.member_missing_facts) ? job.member_missing_facts : Array.isArray(job.missing_facts) ? job.missing_facts : [];
+      for (const row of rows) {
+        if (isRecord(row) && typeof row.fact === 'string' && row.fact.trim()) facts.push(row.fact.trim());
+      }
+    }
+    out.set(attempt.batch, { batch: attempt.batch, dir: attempt.dir, index, reason: [...new Set(facts)].join('；') || '上机验证未发到设备' });
+  }
+  return out;
 }
 
 /** The rows of a round's returns by case, each with the directory of the batch it ran in. */
@@ -307,16 +336,35 @@ export async function position(input: { state: string; open: string; recomposeDi
 
   const returned = await roundReturns(round);
   const attempts = await batchDirs(round, RETURNS_PREFIX);
+  // In a multi-batch compile, a batch that already stopped once, was resubmitted on relaunch (Decision 219), and whose post-resubmit attempt
+  // still ended as not_dispatched is settled as unsent for this round so the remaining batches can proceed instead of deadlocking the compile.
+  const relaunchResubmits = isRecord(checkpoint) && isRecord(checkpoint.relaunch_resubmits) ? checkpoint.relaunch_resubmits : {};
+  const settledUnsent = new Map<number, { batch: number; dir: string; index: Record<string, unknown> }>();
+  if (batched && batchNumbers.length > 1) {
+    for (const batch of batchNumbers) {
+      if (returned.some((r) => r.batch === batch)) continue;
+      const batchMerge = merges.find((m) => m.batch === batch);
+      const resubmittedDir = batchMerge?.run && typeof relaunchResubmits[batchMerge.run] === 'string' ? String(relaunchResubmits[batchMerge.run]) : null;
+      if (!resubmittedDir) continue;
+      const latestAttempt = attempts.filter((a) => a.batch === batch).at(-1);
+      if (!latestAttempt) continue;
+      const resubmittedAttempt = attempts.find((a) => a.batch === batch && a.dir === resubmittedDir);
+      if (!resubmittedAttempt || latestAttempt.n < resubmittedAttempt.n) continue;
+      const idx = await readIndex(latestAttempt.dir);
+      if (unsentOnly(idx)) settledUnsent.set(batch, { batch, dir: latestAttempt.dir, index: idx });
+    }
+  }
+  const isBack = (batch: number) => returned.some((r) => r.batch === batch) || settledUnsent.has(batch);
   // The batch the round is at: the first one whose device returns are not here yet, or the last one when every batch has come back.
-  const at = batchNumbers.find((batch) => !returned.some((r) => r.batch === batch)) ?? batchNumbers.at(-1)!;
+  const at = batchNumbers.find((batch) => !isBack(batch)) ?? batchNumbers.at(-1)!;
   const merge = merges.find((m) => m.batch === at) ?? { batch: at, run: null, latest: undefined, refused: null, inProgress: false };
   const { run, latest, refused, inProgress } = merge;
-  const complete = batchNumbers.every((batch) => returned.some((r) => r.batch === batch));
-  const done = complete ? returned.find((r) => r.batch === batchNumbers[0])! : null;
+  const complete = returned.length > 0 && batchNumbers.every(isBack);
+  const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0]!) : null;
   const ownAttempts = attempts.filter((a) => a.batch === at);
   let unsent = false;
   const unsentFacts: Array<{ fact: string; next_action: string }> = [];
-  if (!returned.some((r) => r.batch === at)) {
+  if (!isBack(at)) {
     for (const attempt of ownAttempts.slice().reverse()) {
       const idx = await readIndex(attempt.dir);
       if (!isRecord(idx) || idx.schema !== 'device-returns@1' || !Array.isArray(idx.jobs)) continue;
@@ -339,11 +387,26 @@ export async function position(input: { state: string; open: string; recomposeDi
   if (done) {
     const byCase = roundRows(returned);
     const blamed = culprits([...byCase.values()].map((found) => found.row));
+    const unsentCaseDir = new Map<string, string>();
+    for (const batchRow of listed) {
+      const b = Number(batchRow.batch);
+      const settled = settledUnsent.get(b);
+      if (!settled || !Array.isArray(batchRow.cases)) continue;
+      for (const id of batchRow.cases) unsentCaseDir.set(String(id), settled.dir);
+    }
     for (const c of state.cases.filter((row) => row.stage === 'ready')) {
       const found = byCase.get(c.autoid);
       const row = found?.row;
       if (row?.verdict === 'pass') { passed++; continue; }
-      if (!found || !row) { rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) }); continue; }
+      if (!found || !row) {
+        const unsentDir = unsentCaseDir.get(c.autoid);
+        if (unsentDir !== undefined) {
+          rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+          continue;
+        }
+        rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+        continue;
+      }
       rows.push({
         k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
         output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
@@ -376,7 +439,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
       delivery: { dir: `${DELIVERY_PREFIX}${((await numbered('.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}` },
-      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter((batch) => returned.some((r) => r.batch === batch)).length } } : {}), ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
+      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },
     },

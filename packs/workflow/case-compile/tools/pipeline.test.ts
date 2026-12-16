@@ -710,6 +710,22 @@ test('a round with no failure but incomplete reports opens the delivery volume w
   assert.match(verified.message, /^交付用的自动化用例 Excel 整份上机验证正确：1 条在同一次上机验证里逐条正确（另有 2 条不放进这份 Excel）$/, 'what is not delivered is counted');
 });
 
+test('multi-batch rework sets an unsent batch case aside without re-authoring while carrying passing cases and reworking failed ones', async () => {
+  const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'pass' }]);
+  const [a, b, c] = state.cases.map((row) => row.autoid);
+  const openBatched = { ...OPENED, batches: [{ batch: 1, cases: [a] }, { batch: 2, cases: [b] }, { batch: 3, cases: [c] }] };
+  await mkdir('returns-1-b2');
+  await writeFile(join('returns-1-b2', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [{ fact: '合成：工程师身份未核实' }], rows: [] }] }));
+  await mkdir('returns-1-b3');
+  await writeFile(join('returns-1-b3', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: c, verdict: 'fail' }] }] }));
+  const step = await rework(state, openBatched, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([step.carried, step.reworked], [['00'], ['02']]);
+  assert.equal(state.cases[1]!.stage, 'excluded');
+  assert.match(state.cases[1]!.excluded ?? '', /上机验证未发到设备（合成：工程师身份未核实）/);
+  const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
+  assert.equal(opened[opened.indexOf('--exclude') + 1], b);
+});
+
 test('a case that stops again after its one retry leaves this compile: reopen opens a plan run without it, carries the others, and later tasks read their brief where the new run put it', async () => {
   const { state, t } = await afterDevice(() => []);
   state.open = 'open-compile.json';
