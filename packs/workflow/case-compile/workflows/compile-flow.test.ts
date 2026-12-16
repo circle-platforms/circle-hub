@@ -823,18 +823,6 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   assert.ok(String(stoppedAfter.reason).startsWith(refusal + '测试环境的预订已释放。'), String(stoppedAfter.reason));
 });
 
-test('a delivery that cannot be made again because the pack was upgraded stops with the step that can succeed, not with a start again unchanged', async () => {
-  const line = '参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 case-compile 3.0.2，沿用现有状态再做一次不会成功：再启动 compile-flow，它会按现在的版本从头重新编译。';
-  const world = await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: line }) });
-  const stopped = await world.run(startArgs());
-  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
-  assert.equal(stopped.reason, line, 'the tool\'s words are the whole of it');
-  assert.ok(!String(stopped.reason).includes('参数不变'));
-  // Another failure of the delivery tool keeps the next step it always had.
-  const other = await (await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: '参数无效：合成：别的原因。请改好后重试。' }) })).run(startArgs());
-  assert.equal(other.reason, '参数无效：合成：别的原因。请改好后重试。再启动 compile-flow（参数不变），它从状态接着做。');
-});
-
 // Decision 232. The shape of 2026-12-08: a member's work folder holds a compile the Hub refused to merge more often than the flow asks; the packs and the knowledge were then
 // updated with the fix, and the member asked to compile the mind map again in the same folder. A launch asks the Hub once whether a run opened now would seal what the folder's
 // compile sealed: while it would, the launch goes on with that compile (and here can only merge the same plans once more); once it would not, the compile is set aside whole and
@@ -872,7 +860,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assertMatchesWorkflowCommands(world.commands);
 });
 
-test('what the Hub cannot tell is not taken for changed, a compile that waits for the devices is asked like any other, and a launch that names another mind map or another build than the folder\'s compile compiles what it names', async () => {
+test('what the Hub cannot tell is not taken for changed, and a launch that names another mind map or another build than the folder\'s compile compiles what it names', async () => {
   // The Hub answers that it cannot tell, or the question fails: the launch goes on with the folder's compile and says so.
   for (const answer of [{ unknown: ['knowledge'] }, { fails: '暂时不可用：合成：连不上 Hub。' }]) {
     const world = await makeWorld({ inputs: () => answer });
@@ -884,18 +872,10 @@ test('what the Hub cannot tell is not taken for changed, a compile that waits fo
     assert.ok(!existsSync('previous-compile-1'));
   }
 
-  // A compile that waits for the devices is asked like any other (decision 236): its pack was replaced while it waited, so the launch sets it aside and compiles again.
-  const waiting = await makeWorld({ slices: 13, inputs: () => ({ changed: ['pack'] }) });
-  assert.equal((await waiting.run(startArgs())).status, 'stopped');
-  let mark = waiting.commands.length;
-  await waiting.run(startArgs());
-  assert.deepEqual(shape(waiting.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
-  assert.ok(existsSync(join('previous-compile-1', 'open-compile.json')));
-
   // Another mind map: the Hub is not asked, the folder's compile is set aside and the one named is opened.
   const other = await makeWorld({});
   assert.equal((await other.run(startArgs())).status, 'done');
-  mark = other.commands.length;
+  let mark = other.commands.length;
   assert.equal((await other.run(startArgs({ subject: 'agile:mindmap:900002' }))).status, 'done');
   assert.deepEqual(shape(other.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
   assert.ok(other.logs.includes('这个目录里上一次编译用的资料已经更新（脑图）：它的文件已收进 previous-compile-1，这次从头重新编译'));

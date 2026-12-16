@@ -11,7 +11,7 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
-import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -2298,4 +2298,37 @@ test('what a compile of several batches keeps for its later batches is set aside
   assert.deepEqual(readdirSync('.').sort(), ['notes-of-mine', 'previous-compile-1', 'records-submit-backup'], 'what the compile did not write stays');
   assert.deepEqual(readdirSync('previous-compile-1').sort(), ['analysis', 'open-compile.batches.json', 'open-compile.json', 'pipeline.json', 'records', 'records-submit', 'records-submit-b2', 'records-submit-b3']);
   assert.deepEqual(readdirSync(join('previous-compile-1', 'analysis')), ['003.json']);
+});
+
+test('rework after renew takes the first free rework directory when rework-<round> already exists from before renew', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+  mkdirSync('rework-2', { recursive: true });
+  writeFileSync(join('rework-2', 'marker.txt'), 'pre-renew');
+  const step = await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([step.round, step.reworked, step.carried], [2, ['01'], ['00', '02']]);
+  assert.deepEqual([state.plan_dir, state.open], [join('rework-3', 'plan-run'), join('rework-3', 'open-compile.json')]);
+  assert.equal(readFileSync(join('rework-2', 'marker.txt'), 'utf8'), 'pre-renew', 'existing pre-renew rework directory is left untouched');
+});
+
+test('renew sends a carried plan with fidelity stripped through re-gating instead of straight to ready', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
+  const strippedAutoid = state.cases[1]!.autoid;
+  const run: RunTool = async (skill, tool, args, stdin) => {
+    const out = await t.run(skill, tool, args, stdin);
+    if (tool === 'carry-plans.ts' && out.code === 0) {
+      const parsed = JSON.parse(out.stdout) as { carried: Array<{ autoid: string; file: string; sha256: string; fidelity?: string }> };
+      for (const row of parsed.carried) if (row.autoid === strippedAutoid) row.fidelity = 'stripped';
+      return { ...out, stdout: JSON.stringify(parsed) };
+    }
+    if (tool === 'check-plan.ts') return ok(JSON.stringify({ mode: 'plan', ok: true }));
+    if (tool === 'cmd-verify-plumb.ts') return ok(JSON.stringify({ ok: true }));
+    if (tool === 'fidelity-brief.ts') return ok(JSON.stringify({ briefs: 1 }));
+    if (tool === 'fidelity-plumb.ts') return ok(JSON.stringify({ ok: true, passed: true }));
+    return out;
+  };
+  const step = await renew(state, OPENED, {}, gates(run));
+  assert.equal(step.message.includes('1 条重新过关口'), true, step.message);
+  assert.equal(readFileSync(join('cases', '01', 'plan', '01.json'), 'utf8'), '{"plan":"01 carried"}', 'stripped plan is copied into plan/ before re-gating');
+  assert.equal(t.calls.some((call) => call.tool === 'case-compile/check-plan.ts' && call.args.some((arg) => arg.includes(join('cases', '01', 'plan', '01.json')))), true, 're-gated through check-plan');
+  assert.equal(t.calls.some((call) => call.tool === 'case-compile/open-compile.ts' && call.args.includes('--booking-fallback')), true, 'renew without explicit booking passes --booking-fallback yes');
 });

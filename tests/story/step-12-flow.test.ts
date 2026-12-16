@@ -174,6 +174,71 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
 });
 
+// Decision 261 (the owner's word of 2026-12-16): a workflow pack that is published again does not put a compile away. Until then every fix of
+// the pack cost the compile under way: a launch that found another pack version set the folder's compile aside and compiled from the start, a
+// day of writing for 156 cases, also when the fix touched nothing a written case depends on. What the folder holds is now kept and judged again:
+// a plan run is opened anew under the pack as it is, the plans that were ready are carried into it as they are and the Hub judges them at the
+// merge, and a case the earlier pack had left out is taken in again and written (a fix reaches it).
+test('S12 整条流程：一次没做完的编译，工作流包发布了新版本之后再启动，不收起：写好的计划原样带进新开的运行、由 Hub 重新核对，此前没有放进编译的那条重新编写，全部交付', { skip, timeout: 1_500_000 }, async () => {
+  const ids = autoids(3), cases = standardCases(ids);
+  // the writer declares the third case skipped, so the flow leaves it out; then the devices refuse the login and the launch stops
+  bed.gateway.behaviour.loginRefused.add(1);
+  const first = await runCompileFlow(bed, { cases, skip: { cases: [ids[2]!], reason: '资料定不了：合成的理由' } });
+  assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  bed.gateway.behaviour.loginRefused.clear();
+  const before = json(join(first.folder, 'pipeline.json')) as { plan_run: string; cases: Array<{ autoid: string; stage: string }> };
+  assert.deepEqual(before.cases.map((one) => one.stage).sort(), ['excluded', 'ready', 'ready'], '两条写好了，一条没有放进编译');
+
+  // The pack is published again. A compile under way holds its test environment, and the Hub publishes over it only once that is released:
+  // the booking is given back, the pack published, and the environment booked again for the next launch.
+  for (const booking of new Set((await bed.held()).map((row) => row.run))) assert.equal((await bed.release(booking)).isError, false);
+  await bed.newerPack();
+  const booked = await bed.book();
+  assert.equal(booked.answer.isError, false, '重新预订：' + booked.answer.text);
+
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: booked.run });
+  const failedCommands = second.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([second.result.status, failedCommands], ['done', []], '接着做完：' + JSON.stringify([second.result.reason ?? second.result.totals, failedCommands]).slice(0, 2000));
+  assert.deepEqual([second.result.totals, second.submissions], [all(3), [3]], '三条都交付，一次上机');
+  assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
+  const after = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_dir: string };
+  assert.ok(after.plan_run !== before.plan_run && after.plan_dir.startsWith('renew-1'), '新开了脚本编写运行：' + after.plan_dir);
+  // what the second launch had the models do: the case that had been left out is written (and audited); nothing is recomposed, and the two plans that were ready are not written again
+  const written = second.agents.filter((label) => label.startsWith('编写 ')), recomposed = second.agents.filter((label) => label.startsWith('重组 '));
+  assert.deepEqual([written.length, recomposed.length], [1, 0], '只编写了此前没有放进编译的那一条：' + JSON.stringify(second.agents));
+  // the new run is a run of the pack as it is now, on the recomposition the compile had
+  const [old, renewed] = await Promise.all([bed.runRecord(before.plan_run), bed.runRecord(after.plan_run)]);
+  assert.notEqual(renewed.pack_digest, old.pack_digest, '新开的运行锁定的是新发布的包');
+  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+});
+
+// The same at the shape a real compile has when its pack is replaced: two batches, each with runs of its own from the second on, a round that some
+// cases failed and a rework after it, one case given up after the last round and left out of the delivery. Launched again under the newer pack, the
+// compile opens one plan run anew, carries every ready plan from the plan run it was written in (the case given up from the run it was last written
+// in, the rest from the run of the delivery), merges and verifies both batches again, and delivers the case that had been given up with the others.
+test('S12 整条流程：两批的编译交付以后（一条每一轮都没有通过、被放下），工作流包发布了新版本之后再启动，不收起：所有就绪的计划原样带进新开的运行，两批各自重新合并、重新上机验证，放下的那条也交付', { skip, timeout: 2_400_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2, never = 9;
+  const cases = standardCases(autoids(count));
+  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: never }, { batch: 2, at: 0, rounds: 1 }] });
+  assert.deepEqual([first.result.status, first.result.totals], ['done', { cases: count, accepted: count - 1, failed: 1, unsettled: 0, unrun: 0 }], '第一次启动交付，一条放下：' + JSON.stringify(first.result.reason ?? first.result.totals).slice(0, 1500));
+  assert.deepEqual(await bed.held(), [], '交付以后测试环境已释放');
+  const before = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_history: Array<{ dir: string }> };
+
+  await bed.newerPack();
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, fail: [{ batch: 1, at: 1, rounds: 1 }] });
+  const failedCommands = second.commands.filter((one) => one.code !== 0);
+  assert.deepEqual([second.result.status, failedCommands], ['done', []], '接着做完：' + JSON.stringify([second.result.reason ?? second.result.totals, failedCommands]).slice(0, 2000));
+  assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [size, 2, size, 2]], '每条用例都交付，第一轮失败一条后返工一轮，两批各上机两次');
+  assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
+  assert.equal(existsSync(join(first.folder, 'rework-4', 'open-compile.json')), true, '续跑后返工避开已有的 rework-2、rework-3，新开 rework-4');
+  const after = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_dir: string; renewed: number };
+  assert.deepEqual([after.plan_dir, after.renewed], [join('rework-4', 'plan-run'), before.plan_history.length + 1], '续跑后新开了脚本编写运行并完成了一轮返工，此前的各轮不再算进交付');
+  assert.deepEqual(second.agents.filter((label) => label.startsWith('重组 ')), [], '没有一条用例重新重组：' + JSON.stringify(second.agents));
+  assert.equal(second.agents.filter((label) => label.startsWith('编写 ')).length, 1, '只有续跑后第一轮上机失败的那一条在返工时重新编写：' + JSON.stringify(second.agents));
+  assert.notEqual((await bed.runRecord(after.plan_run)).pack_digest, (await bed.runRecord(before.plan_run)).pack_digest, '新开的运行锁定的是新发布的包');
+  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+});
+
 // The owner's rule, said again on 2026-12-16 (decision 254): the manuals and the other reference material of a product inform a compile and are no
 // condition of it; however they change while a compile is under way, nothing of the compile is refused, put away or made again. Until then a launch
 // asked the Hub whether a run opened now would seal the same knowledge root, and the root of a version line moves when a page of its manual gets a

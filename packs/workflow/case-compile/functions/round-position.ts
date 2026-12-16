@@ -15,7 +15,7 @@ import { ANSWERS_DIRECTORY } from './answer.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 
-/** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, deliver-<n> after it). */
+/** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
 export const NOTES_DIRECTORY = 'notes';
 /** Where the subagent of a failure analysis writes its own copy of the conclusion (workflows/compile-flow.js gives it `analysis/<index>.json` as its output). */
@@ -28,7 +28,7 @@ export const DELIVERY_PREFIX = 'delivery-';
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
-export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'deliver-'];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
@@ -40,7 +40,7 @@ export interface CaseView {
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
-  volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; cases: CaseView[];
+  volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
 }
 
 export interface ReturnRow {
@@ -158,6 +158,9 @@ export const roundDirectory = (planDir: string): string => dirname(planDir);
 /** Every round directory of a compile, oldest first: the earlier plan runs the state remembers, then the current one. */
 export const roundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history'>): string[] =>
   [...new Set([...(state.plan_history ?? []).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
+/** The round directories of the plan runs this compile delivers: those since it last went on under a newer pack (renew). */
+export const deliveredRoundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history' | 'renewed'>): string[] =>
+  [...new Set([...(state.plan_history ?? []).slice(typeof state.renewed === 'number' ? state.renewed : 0).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
 
 const reached = (index: unknown): index is Record<string, unknown> => isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined;
 async function readIndex(dir: string): Promise<unknown> {
@@ -304,7 +307,9 @@ export async function position(input: { state: string; open: string; recomposeDi
 
   const merges = await mergesOf(round, state.plan_run);
   const everyRun: string[] = [];
-  for (const row of [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }]) {
+  // The merge runs this compile delivers: those of its plan runs since it last went on under a newer pack (renew). The ones before were made and
+  // checked by the generator of the pack before, and every case was merged and verified again after them.
+  for (const row of [...(state.plan_history ?? []).slice(typeof state.renewed === 'number' ? state.renewed : 0), { run: state.plan_run, dir: state.plan_dir }]) {
     const found = row.run === state.plan_run ? merges : await mergesOf(roundDirectory(row.dir), row.run);
     everyRun.push(...found.flatMap((merge) => (merge.run === null ? [] : [merge.run])));
   }
