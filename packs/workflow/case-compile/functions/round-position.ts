@@ -18,6 +18,8 @@ import { checkReturnsFormat } from './returns-format.ts';
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
 export const NOTES_DIRECTORY = 'notes';
+/** Where the subagent of a failure analysis writes its own copy of the conclusion (workflows/compile-flow.js gives it `analysis/<index>.json` as its output). */
+export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
@@ -25,7 +27,7 @@ export const DELIVERY_PREFIX = 'delivery-';
  * What a compile keeps in its work folder beside its open record, its state with the checkpoint and its two downloaded runs: the directories of the
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
-export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
+export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
 export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'deliver-'];
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';

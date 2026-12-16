@@ -2283,15 +2283,19 @@ test('toWriter passes --item and --index to refresh-late for on-demand single-ca
 });
 
 // Decision 252: a register another compile left beside a new open record would name that compile's runs, so it goes with its compile.
-test('what a compile of several batches keeps for its later batches is set aside with it: the register of their runs and the records handed in to each', async () => {
+// The failure analyses of its first round go with it too: on 2026-12-15 the third compile of one mind map in one folder stood before 125 of them, written by the
+// second under the names its own analyses would be given, and of 164 analysis subagents that found their output written already 159 had read it before writing.
+test('what a compile of several batches keeps for its later batches is set aside with it: the register of their runs and the records handed in to each, and the failure analyses of its first round', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pipeline-aside-'));
   process.chdir(dir);
   writeFileSync('open-compile.json', JSON.stringify({ schema: 'open-compile@1', recompose_run: 'run_01recomposerecompose00', plan_run: 'run_01planplanplanplanplan00' }));
   writeFileSync('open-compile.batches.json', '{}');
   writeFileSync('pipeline.json', JSON.stringify({ records_dir: 'records' }));
-  for (const name of ['records', 'records-submit', 'records-submit-b2', 'records-submit-b3', 'records-submit-backup', 'notes-of-mine']) mkdirSync(name);
+  for (const name of ['records', 'records-submit', 'records-submit-b2', 'records-submit-b3', 'records-submit-backup', 'notes-of-mine', 'analysis']) mkdirSync(name);
+  writeFileSync(join('analysis', '003.json'), '{}');
   const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.equal(aside.into, 'previous-compile-1');
   assert.deepEqual(readdirSync('.').sort(), ['notes-of-mine', 'previous-compile-1', 'records-submit-backup'], 'what the compile did not write stays');
-  assert.deepEqual(readdirSync('previous-compile-1').sort(), ['open-compile.batches.json', 'open-compile.json', 'pipeline.json', 'records', 'records-submit', 'records-submit-b2', 'records-submit-b3']);
+  assert.deepEqual(readdirSync('previous-compile-1').sort(), ['analysis', 'open-compile.batches.json', 'open-compile.json', 'pipeline.json', 'records', 'records-submit', 'records-submit-b2', 'records-submit-b3']);
+  assert.deepEqual(readdirSync(join('previous-compile-1', 'analysis')), ['003.json']);
 });
