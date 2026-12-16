@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.31",
+  "version": "3.31.0",
   "kind": "workflow",
   "dependencies": [
     {
@@ -40,12 +40,12 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.7",
+      "version": "1.2.0",
       "module": "command-check"
     },
     {
       "pack": "command-tools",
-      "version": "1.1.7",
+      "version": "1.2.0",
       "module": "plan-lowering"
     },
     {
@@ -424,13 +424,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "067855a3c3c51edb9415fbd843805c567ba6dd2285eceb14c27950af0d67e991",
-      "size": 32840
+      "sha256": "7113ff226ecbbe863c291d86cf30f180b27264aea726dc02cd8d49fea660e72b",
+      "size": 35506
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
-      "sha256": "79e4499ec2c15a8f65f3b7e61c35d093cacc40b5ec8d212ff234124b4de11587",
-      "size": 7723
+      "sha256": "07b37564476214fb211bada5aa840be1f5eb1e0e4aa10c7cba92aa4a1c44f520",
+      "size": 8248
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
@@ -629,8 +629,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9a24717143086c4eff3aa5b8c33f90053aabea219afc777d500ae36da271c71a",
-      "size": 5343
+      "sha256": "60b8abbc0d9f2c3e13697480b6ddbf9d2ed5fcd04b46aa9aa1bfad38f50746fb",
+      "size": 5359
     },
     {
       "path": "functions/recomposition.ts",
@@ -854,8 +854,8 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "64a82d088f223dc4542608dd8cd54b712f3a8420dcff77b762fe4e410e30291b",
-      "size": 196522
+      "sha256": "5ee94d8748c4ed287d920a10d872c952e63b90f4ee76f2dea7a07a448c00b13b",
+      "size": 196519
     },
     {
       "path": "samples/negative/typed-effect-budget.json",
@@ -899,8 +899,8 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "c8185d6e60e2029945dd27515846d64c58f37b44c952b3afc4ee2b61138094ee",
-      "size": 196526
+      "sha256": "cdde76a361cf54de4990680f2fd16733f3b9cda44784e281a986b38689a0069b",
+      "size": 196523
     },
     {
       "path": "samples/positive/quote.json",
@@ -989,8 +989,8 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "dee2542695c165f655f51400074c51c21f674259f85ee53920e0b2ea843fe702",
-      "size": 196475
+      "sha256": "4deb57a4385cd6b1f7cedde91cec2d46119d1b74bdccf8f4661a180b86c4ec24",
+      "size": 196472
     },
     {
       "path": "samples/positive/typed-effect-budget.json",
@@ -1034,8 +1034,8 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "f7b7127a31d17ce63d6d1b71eeb3c574bc172fb3ddbecdc84b92e35548df7995",
-      "size": 196479
+      "sha256": "7b1503a9f1475e1b3d609ab8ea80dc17c0683f670c3ade7b3fafc4927660f1c5",
+      "size": 196476
     },
     {
       "path": "slots.schema.json",
@@ -1089,8 +1089,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "ce6ae1024917b55b51eb508dcd08a7ec74aeb41e6ac4c35d43574c3372bd0777",
-      "size": 5967
+      "sha256": "a5b7bc3589f55a9457f6b92319385b8164f8959a894042bf5d5a5d68f3ded017",
+      "size": 6359
     },
     {
       "path": "tables/quotes.json",
@@ -1139,8 +1139,8 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "dc19af4adbe0f9716b2d638a3470354e9164b68791b986120bbbb28cfa8ed8ef",
-      "size": 554
+      "sha256": "873b9f293ca159b988a85ad592cc45d78317103c1974afd87d7b41ca7b28ba77",
+      "size": 553
     },
     {
       "path": "tools/assemble-delivery.cli.json",
@@ -1289,8 +1289,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "d1e1069d52b2a47e8bffd6db6dbe407092a89230e600c1c2b610169bfa554c87",
-      "size": 8781
+      "sha256": "c43efb5edf61f8960b307d828883856ad52849a283508b290ac7f0970425091d",
+      "size": 9149
     },
     {
       "path": "tools/rework-inputs.ts",

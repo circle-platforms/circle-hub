@@ -10,6 +10,9 @@ address_bindings: 对象 — 计划里用到的每个测试环境地址在这里
     role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — 从哪里选地址。dut_interface：清单里类型为 load-balancer 的设备的接口地址；backend_server：类型为 server 的设备的接口地址，或清单里登记在这类设备上的服务地址；client_host：类型既不是 load-balancer 也不是 console 的设备的接口地址；leased_ip：本次预订占着的这套测试环境的地址里最小的一个；custom：不选，直接用 literal 写的地址。前三种有多个候选时，按运行环境配置里席位的顺序、设备名、地址从小到大取第一个
     family*: "ipv4" | "ipv6" — 地址族
     device: string（非空） — 只从清单里这个名字的设备选
+    service: 对象 — 仅当要求使用指定服务时填写。role 选 backend_server，device 写设备名。程序从该设备登记的协议、端口及接口网段中选择唯一地址。不写时沿用原来的接口选择规则。：
+      proto*: "tcp" | "udp" — 服务登记的传输协议
+      port*: integer（1..65535） — 服务登记的端口号
     same_subnet_as: string（非空） — 另一个地址的名字：选与它同一网段的地址
     exclude_seats: 列表，每项 string（非空） — 不从清单里这些名字的设备选
     literal: string（非空） — role 为 custom 时写：地址原值（只有这里可以写不在测试环境清单里的地址）

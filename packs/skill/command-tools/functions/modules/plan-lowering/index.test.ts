@@ -112,3 +112,75 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   assert.equal(srvPick.ok && (srvPick.payload.slots!.plan[0].data as any).steps[0].args[0], 'echo 192.0.2.90');
   assert.equal(deriveInverseCommand('show widget health', ctx().policy), null);
 });
+
+// A spelling shared by two occurrences must not couple the payload to the selected host.
+const fileBinding = { role: 'backend_server', device: 'server0', family: 'ipv4', service: { proto: 'tcp', port: 80 } };
+function bindService(c: PlanLoweringContext, spec: unknown, bindings = {}) {
+  return lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 'fetch a sample',
+    address_bindings: { ...bindings, target: spec },
+    steps: [{ object: 'host0', method: 'shell', args: ['fetch http://${addr:target}/sample?text=198.51.100.8'], keywords: {} }],
+    expects: [],
+  }, c);
+}
+
+test('a declared endpoint follows the service while a device-only binding keeps its existing order', () => {
+  const c = ctx();
+  const server = c.bed!.devices[2]!;
+  server.ipv4.push({ ...server.ipv4[0]!, address: '192.0.2.91', value: 0xc000025bn });
+  const { service, ...device } = fileBinding;
+  for (const other of [{proto: 'udp', port: 80}, {proto: 'tcp', port: 8080}]) {
+    for (const ip of ['192.0.2.90','192.0.2.91']) {
+      const alternate = ip === '192.0.2.90' ? '192.0.2.91' : '192.0.2.90';
+      const record = { host: device.device, ip, ...service };
+      c.bed!.services = [record, {host: device.device, ip: alternate, ...other}, { ...record }];
+      for (const binding of [fileBinding, device]) {
+        const result = bindService(c, binding);
+        assert.ok(result.ok);
+        const steps = result.payload.slots!.plan[0]!.data.steps as {args: string[]}[];
+        assert.equal(steps[0]!.args[0], 'fetch http://' + (binding === device ? '192.0.2.90' : ip) + '/sample?text=198.51.100.8');
+      }
+      server.ipv4.reverse();
+    }
+  }
+});
+
+test('a unique registered endpoint is required only for a service binding', () => {
+  const c = ctx();
+  const server = c.bed!.devices[2]!;
+  server.ipv4.push({ ...server.ipv4[0]!, address: '192.0.2.11', value: 0xc000020bn, subnet: '192.0.2.0/26' });
+  const [original] = c.bed!.services;
+  const second = { ...original!, ip: '192.0.2.11' };
+  for (const services of [[], [original!, second], [{...original!, proto:'udp'}], [{...original!, port: 81}]]) {
+    c.bed!.services = services;
+    const result = bindService(c, fileBinding);
+    assert.ok(!result.ok);
+    assert.equal(result.problems[0]!.code, 'address_binding_unresolved');
+    assert.deepEqual(result.problems.map(p => p.pointer), ['/address_bindings/target/service']);
+  }
+  const binding = { ...fileBinding, same_subnet_as: 'client' };
+  const client = { client: {role: 'client_host', device: 'client0', family: 'ipv4'} };
+  c.bed!.services = [second];
+  assert.equal(bindService(c, binding, client).ok, false);
+  c.bed!.services.push(original!);
+  const joined = bindService(c, binding, client);
+  assert.ok(joined.ok);
+  const steps = joined.payload.slots!.plan[0]!.data.steps as {args: string[]}[];
+  assert.equal(steps[0]!.args[0], 'fetch http://192.0.2.90/sample?text=198.51.100.8');
+  for (const spec of [
+    {...fileBinding, role:'client_host'}, {...fileBinding, service:null}, {...fileBinding, device:undefined},
+    {...fileBinding, exclude_seats:['server0']}, {...fileBinding, family:'ipv6'},
+    {...fileBinding, service:{...fileBinding.service, port:70000}}, {...fileBinding, service:{...fileBinding.service, extra:true}},
+  ]) assert.equal(bindService(c, spec).ok, false);
+});
+
+test('an unresolved service does not hide a separate undeclared argument', () => {
+  const result = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'sample', handling: 'handled', text: 'read sample',
+    address_bindings: { file: { ...fileBinding, service: { proto: 'tcp', port: 443 } } },
+    steps: [{ object: 'host0', method: 'shell', args: ['${addr:file}', '${addr:missing}'], keywords: {} }],
+    expects: [],
+  }, ctx());
+  assert.ok(!result.ok);
+  assert.deepEqual(result.problems.map(p => p.pointer), ['/address_bindings/file/service', '/steps/0/args/1']);
+});

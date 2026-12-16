@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose-adjudication",
-  "version": "1.1.27",
+  "version": "1.2.0",
   "kind": "workflow",
   "title": "recompose-adjudication",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9a24717143086c4eff3aa5b8c33f90053aabea219afc777d500ae36da271c71a",
-      "size": 5343
+      "sha256": "60b8abbc0d9f2c3e13697480b6ddbf9d2ed5fcd04b46aa9aa1bfad38f50746fb",
+      "size": 5359
     },
     {
       "path": "functions/schema.ts",
