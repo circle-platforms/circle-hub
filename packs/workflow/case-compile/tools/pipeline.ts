@@ -22,7 +22,7 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { frozenConfig, loadRunObjects, runCheckPlan } from './check-plan.ts';
-import { unmatchedClaim } from '../functions/managed-sessions.ts';
+import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
@@ -488,11 +488,13 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
 
 async function promoteAccepted(state: PipelineState, envelope: Record<string, unknown> | null): Promise<void> {
   if (!envelope) return;
-  for (const c of state.cases)
-    if (c.stage === 'stopped' && c.attempts.write === 0 && existsSync(join(state.records_dir, `${c.recompose.index}.json`)) && recordStatus(envelope, c.recompose.item).satisfied) { c.stage = 'accepted'; c.record_accepted = true; delete c.stopped; await keepAccepted(state, c); }
+  for (const c of state.cases) {
+    const draft = join(state.records_dir, `${c.recompose.index}.json`);
+    if (c.stage === 'stopped' && c.attempts.write === 0 && existsSync(draft) && recordStatus(envelope, c.recompose.item).satisfied && !(await incompatibleScope(state, c, draft))) { c.stage = 'accepted'; c.record_accepted = true; delete c.stopped; await keepAccepted(state, c); }
+  }
 }
 
-async function incompatibleScope(state: PipelineState, c: CaseState, draft?: string): Promise<string | undefined> {
+async function incompatibleScope(state: PipelineState, c: CaseState, draft?: string): Promise<UnmatchedClaimDetail | undefined> {
   const file = join(state.plan_dir, 'run.json');
   if (!existsSync(file)) return;
   const run = await readJson(file);
@@ -502,7 +504,7 @@ async function incompatibleScope(state: PipelineState, c: CaseState, draft?: str
   const record = draft ? await readJson(draft) : recompositionRecordOf(item, readLateFile(state.plan_dir, state.plan_run));
   if (!isRecord(record) || (record.execution_context === undefined && record.execution_parts === undefined)) return;
   const cfg = frozenConfig(run, await loadRunObjects(state.plan_dir, run));
-  return cfg?.valid ? unmatchedClaim(record, cfg.profile.execution_contexts) : undefined;
+  return cfg?.valid ? unmatchedClaimDetail(record, cfg.profile.execution_contexts) : undefined;
 }
 
 export function onlyMissingSession(result: ToolRun): boolean {
@@ -520,8 +522,8 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
   if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`);
   if (c.attempts.recompose === 1 && state.max_attempts > 1 && !c.record_accepted) {
-    const pointer = await incompatibleScope(state, c, record);
-    if (pointer) return again(`${pointer} 的分区和身份没有对应的受管会话。请复核原文是否指定分区名和权限。原文明确指定时保留原值，在 open_issues 记录缺项。`);
+    const detail = await incompatibleScope(state, c, record);
+    if (detail) return again(formatUnmatchedClaim(detail));
   }
   const unopened = await openBatchOf(state, c, g);
   if (unopened !== null) {
@@ -823,7 +825,8 @@ export async function retry(state: PipelineState, which: string, decision: strin
   // runs again (with the new key, or when Jev answers), and its count of unanswered asks starts over.
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
   const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept;
-  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? '上一版计划改了原始用例要求的做法，场景保真审计没有通过；照原始用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
+  const scopeMismatch = c.record_accepted ? await incompatibleScope(state, c) : undefined;
+  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = scopeMismatch ? formatUnmatchedClaim(scopeMismatch) : waitedForRuling ? '上一版计划改了原始用例要求的做法，场景保真审计没有通过；照原始用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
   if (atKey || atSilence || atLog) { delete c.carry; c.stage = 'writing'; c.pending = atKey ? 'Jev 的密钥已换过：命令核验和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令核验和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令核验和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
@@ -832,7 +835,15 @@ export async function retry(state: PipelineState, which: string, decision: strin
     await fill(state, g, actions);
     return summary(state, actions);
   }
-  if (c.attempts.write === 0 && !c.record_accepted) { c.stage = 'queued'; c.attempts.recompose = 0; } else { c.stage = 'accepted'; c.attempts.write = 0; }
+  if (scopeMismatch) {
+    c.stage = 'queued'; c.record_accepted = false; c.attempts.recompose = 0; c.attempts.write = 0; delete c.ready_sha256;
+    await rm(join(state.records_dir, `${c.recompose.index}.json`), { force: true });
+    await rm(join(acceptedDir(state), `${c.recompose.index}.json`), { force: true });
+    if (handInBatch(c) > 1) await rm(submitDir(state, c), { recursive: true, force: true });
+    await rm(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), { force: true });
+    await rm(join(state.plan_dir, 'records', `${runIndex(c)}.json`), { force: true });
+    await rm(join('cases', c.k, 'plan', `${c.plan.index}.json`), { force: true });
+  } else if (c.attempts.write === 0 && !c.record_accepted) { c.stage = 'queued'; c.attempts.recompose = 0; } else { c.stage = 'accepted'; c.attempts.write = 0; }
   await fill(state, g, actions);
   return summary(state, actions);
 }

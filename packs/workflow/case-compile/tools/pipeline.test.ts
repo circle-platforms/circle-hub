@@ -2306,3 +2306,134 @@ test('what a compile of several batches keeps for its later batches is set aside
   assert.deepEqual(readdirSync('.').sort(), ['notes-of-mine', 'previous-compile-1', 'records-submit-backup'], 'what the compile did not write stays');
   assert.deepEqual(readdirSync('previous-compile-1').sort(), ['open-compile.batches.json', 'open-compile.json', 'pipeline.json', 'records', 'records-submit', 'records-submit-b2', 'records-submit-b3']);
 });
+
+test('incompatible execution_context discloses allowed sessions on recompose attempt 1 and resets to recomposition on retry', async () => {
+  await world(1);
+  const { documents } = await import('../testing/managed.ts');
+  const { MANIFEST_DOC } = await import('../functions/test-support.ts');
+  const { contractDoc, profileDoc } = documents();
+  const planRun = OPEN.plan_run;
+  await mkdir(join('plan-run', 'sources'), { recursive: true });
+  const putSource = async (slot: string, doc: unknown) => {
+    const bytes = JSON.stringify(doc);
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    await writeFile(join('plan-run', 'sources', `${slot}.json`), bytes);
+    return { slot, ref: `src:${sha}`, sha, file: `sources/${slot}.json`, bytes: Buffer.byteLength(bytes) };
+  };
+  const contractSrc = await putSource('contract', contractDoc);
+  const manifestSrc = await putSource('inventory', MANIFEST_DOC);
+  const profileSrc = await putSource('profile', profileDoc);
+  await writeFile(join('plan-run', 'sources.json'), JSON.stringify(
+    [contractSrc, manifestSrc, profileSrc].map((s) => ({ slot: s.slot, reference: s.ref, sha256: s.sha, file: s.file, media_type: 'application/json', bytes: s.bytes })),
+  ));
+  await writeFile(join('plan-run', 'run.json'), JSON.stringify({
+    run: planRun,
+    sources: [contractSrc, manifestSrc, profileSrc].map((s) => ({ slot: s.slot, reference: s.ref })),
+    items: [{ id: 'doc:00', fields: { autoid: '990000000000001000', title: '合成用例 00' }, location: { selector: 'n/00' } }],
+    groups: [{ kind: 'case-compile', contract: `doc:contract@${contractSrc.sha}`, manifest: `doc:inventory@${manifestSrc.sha}`, profile: `doc:profile@${profileSrc.sha}` }],
+  }));
+  const t = tools(() => undefined);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const c = state.cases[0]!;
+  c.batch = 2;
+  c.stage = 'recomposing';
+  c.attempts.recompose = 1;
+  const badRecord = { item: 'n/r00', execution_context: { segment: { named: false }, identity: 'observer权限', depth: 0, quote: 'observer权限执行' } };
+  await writeFile(join('records', '00.json'), JSON.stringify(badRecord));
+
+  // Attempt 1 refusal discloses pointer, received value, and allowed execution_contexts from profile.
+  const firstStep = await next(state, '重组 00', gates(t.run));
+  assert.equal(c.stage, 'recomposing');
+  assert.equal(c.attempts.recompose, 2);
+  const note1 = flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note') ?? '';
+  assert.match(note1, /\/execution_context/);
+  assert.match(note1, /"observer权限"/);
+  assert.match(note1, /identity="observer"/);
+  assert.equal(firstStep.actions[0]?.subagent_type, 'case-compile:compile-recomposer');
+
+  // Simulate accepted bad record stopped at writeEnded (onlyMissingSession + incompatibleScope): retry resets back to recomposition and removes stale artifacts.
+  c.stage = 'stopped';
+  c.record_accepted = true;
+  c.attempts.recompose = 2;
+  c.attempts.write = 1;
+  c.stopped = '重组记录要求的分区和身份没有对应的受管会话，保留本次计划。';
+  await writeFile(join('plan-run', 'late.json'), JSON.stringify({
+    schema: 'run-late@1',
+    run: planRun,
+    resolved_at: '2026-12-16T00:00:00Z',
+    late: { inputs: [{ slot: 'recomposition_result', run: OPEN.recompose_run }], refresh: null },
+    items: [{ id: 'doc:00', late: { recomposition: { run: OPEN.recompose_run, record_sha256: 'a'.repeat(64), record: badRecord } } }],
+  }));
+  await mkdir('records-accepted', { recursive: true });
+  await writeFile(join('records-accepted', '00.json'), JSON.stringify(badRecord));
+  await mkdir('records-submit-b2', { recursive: true });
+  await writeFile(join('records-submit-b2', 'answer-1-1.txt'), 'stale');
+  await writeFile(join('plan-run', 'briefs', '00.md'), 'stale brief');
+  await mkdir(join('plan-run', 'records'), { recursive: true });
+  await writeFile(join('plan-run', 'records', '00.json'), JSON.stringify(badRecord));
+  await mkdir(join('cases', '00', 'plan'), { recursive: true });
+  await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+
+  const retried = await retry(state, '00', '自动重做这一条', gates(t.run));
+  assert.equal(c.stage, 'recomposing');
+  assert.equal(c.record_accepted, false);
+  assert.equal(c.attempts.recompose, 1);
+  assert.equal(c.attempts.write, 0);
+  assert.equal(c.retried, planRun);
+  assert.equal(existsSync(join('records', '00.json')), false);
+  assert.equal(existsSync(join('records-accepted', '00.json')), false);
+  assert.equal(existsSync('records-submit-b2'), false);
+  assert.equal(existsSync(join('plan-run', 'briefs', '00.md')), false);
+  assert.equal(existsSync(join('plan-run', 'records', '00.json')), false);
+  assert.equal(existsSync(join('cases', '00', 'plan', '00.json')), false);
+  assert.equal(retried.actions[0]?.subagent_type, 'case-compile:compile-recomposer');
+  const retryNote = flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note') ?? '';
+  assert.match(retryNote, /"observer权限"/);
+  assert.match(retryNote, /identity="observer"/);
+});
+
+test('refreshLateDir removes stale briefs when a recomposition record_sha256 changes', async () => {
+  const { createServer } = await import('node:http');
+  const { refreshLateDir } = await import('../functions/refresh-late.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'refresh-late-changed-'));
+  const run = 'run_01refreshlatechanged0001';
+  await mkdir(join(dir, 'items'), { recursive: true });
+  await mkdir(join(dir, 'briefs'), { recursive: true });
+  await writeFile(join(dir, 'run.json'), JSON.stringify({ run }));
+  await writeFile(join(dir, 'items', '00.json'), JSON.stringify({ id: 'doc:00' }));
+  await writeFile(join(dir, 'briefs', '00.md'), 'old brief');
+  const lateDoc = (sha: string) => ({
+    schema: 'run-late@1',
+    run,
+    resolved_at: '2026-12-16T00:00:00Z',
+    late: { inputs: [{ slot: 'recomposition_result', run: 'run_01recomp0000000000000001' }], refresh: null },
+    items: [{ id: 'doc:00', late: { recomposition: { run: 'run_01recomp0000000000000001', record_sha256: sha, record: { item: 'n/r00' } } } }],
+  });
+  await writeFile(join(dir, 'late.json'), JSON.stringify(lateDoc('a'.repeat(64))));
+  const server = createServer((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(lateDoc('b'.repeat(64))));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const port = (server.address() as { port: number }).port;
+    let briefSawMissing = false;
+    const result = await refreshLateDir({
+      origin: `http://127.0.0.1:${port}`,
+      bearer: 'tok',
+      run,
+      dir,
+      brief: async (d, opts) => {
+        briefSawMissing = !existsSync(join(d, 'briefs', '00.md'));
+        assert.deepEqual(opts?.indices, ['00']);
+        await writeFile(join(d, 'briefs', '00.md'), 'new brief');
+        return { briefs: 1 };
+      },
+    });
+    assert.equal(briefSawMissing, true, 'stale brief must be removed before writeBriefs when record_sha256 changes');
+    assert.deepEqual(result.changed, ['doc:00']);
+    assert.equal(readFileSync(join(dir, 'briefs', '00.md'), 'utf8'), 'new brief');
+  } finally {
+    server.close();
+  }
+});

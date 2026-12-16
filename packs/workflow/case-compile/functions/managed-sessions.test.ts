@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { coreModel, digest, workbookCheckInput } from '../testing/workbook-model.ts';
 import { AUTOID, bedsOf, contractOf, goodData, MANIFEST_DOC, MINDMAP_MODEL } from './test-support.ts';
 import { parseProfile } from './profile.ts';
-import { executionContextGaps, executionContextProof, managedSession, requiredContext, unmatchedClaim, verifiedContext } from './managed-sessions.ts';
+import { executionContextGaps, executionContextProof, formatUnmatchedClaim, managedSession, requiredContext, unmatchedClaim, unmatchedClaimDetail, verifiedContext } from './managed-sessions.ts';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { generateWorkbook, generateWorkbookSet, executionVolumes } from './generate.ts';
 import { projectItems } from './project.ts';
@@ -263,6 +263,21 @@ test('an unsupported source identity is distinct from an absent identity and fro
   assert.equal(unmatchedClaim({execution_context:selected},[allowed]),undefined);
   assert.equal(unmatchedClaim({execution_parts:[selected,{...selected,segment:{named:false}}]},[allowed]),'/execution_parts/1');
   assert.equal(unmatchedClaim({execution_parts:[selected,{...selected,segment:{named:false}}]},[allowed,session]),undefined);
+  const detail = unmatchedClaimDetail({ execution_context: { segment: null, identity: 'config权限', depth: 0, quote: 'config权限下执行' } }, [allowed, session]);
+  assert.deepEqual(detail, {
+    pointer: '/execution_context',
+    segment: null,
+    identity: 'config权限',
+    allowed: [
+      { segment: null, identity: allowed.identity },
+      { segment: session.segment, identity: session.identity },
+    ],
+  });
+  const text = formatUnmatchedClaim(detail!);
+  assert.match(text, /\/execution_context/);
+  assert.match(text, /"config权限"/);
+  assert.match(text, new RegExp(`identity="${allowed.identity}"`));
+  assert.match(text, new RegExp(`segment="${session.segment}"`));
 });
 
 test('missing runtime evidence cannot direct a script rewrite or erase a prior observation', async ()=>{

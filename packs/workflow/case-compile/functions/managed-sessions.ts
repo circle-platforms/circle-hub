@@ -20,14 +20,41 @@ export function matchesClaim(claim: Record<string, unknown>, session: ManagedSes
     && (actorFromPlan(claim.identity) || claim.identity === session.identity);
 }
 
+export interface UnmatchedClaimDetail {
+  pointer: string;
+  segment: unknown;
+  identity: unknown;
+  allowed: Array<{ segment: string | null; identity: string }>;
+}
+
 // The writer cannot fix a role that is already frozen in the accepted source.
-export function unmatchedClaim(record: unknown, sessions?: readonly ManagedSession[]): string | undefined {
+export function unmatchedClaimDetail(record: unknown, sessions?: readonly ManagedSession[]): UnmatchedClaimDetail | undefined {
   if (!isRecord(record) || !sessions?.length) return;
   const parts = Array.isArray(record.execution_parts) ? record.execution_parts : [record.execution_context];
   for (const [index, part] of parts.entries()) {
     if (!isRecord(part) || part.identity === undefined || sessions.some(session => matchesClaim(part, session))) continue;
-    return Array.isArray(record.execution_parts) ? '/execution_parts/' + index : '/execution_context';
+    const allowed: Array<{ segment: string | null; identity: string }> = [];
+    for (const session of sessions) {
+      if (!allowed.some(a => a.segment === session.segment && a.identity === session.identity)) {
+        allowed.push({ segment: session.segment, identity: session.identity });
+      }
+    }
+    return {
+      pointer: Array.isArray(record.execution_parts) ? '/execution_parts/' + index : '/execution_context',
+      segment: part.segment,
+      identity: part.identity,
+      allowed,
+    };
   }
+}
+
+export function unmatchedClaim(record: unknown, sessions?: readonly ManagedSession[]): string | undefined {
+  return unmatchedClaimDetail(record, sessions)?.pointer;
+}
+
+export function formatUnmatchedClaim(detail: UnmatchedClaimDetail): string {
+  const allowed = listed(detail.allowed.map(s => `segment=${shownValue(s.segment)}, identity=${shownValue(s.identity)}`));
+  return `${detail.pointer} 收到 segment=${shownValue(detail.segment)}、identity=${shownValue(detail.identity)}，与运行环境登记的受管会话（${allowed}）不匹配。identity 只填引文中的身份标识词本身（不带“权限”等说明词）；仅当原文确实指定未登记的独立身份时才保留该身份词并在 open_issues 记录缺项。`;
 }
 
 // A cited but unnamed role can only be resolved by an explicit registered call in the original action.

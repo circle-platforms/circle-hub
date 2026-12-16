@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "f5fda46ccdf9f8448e988078c2c370bfdd5b628e25da70822b4f916ced943c41",
-      "size": 8452
+      "sha256": "84b96707a2871a5b03ebbec531104490311f1a66bf18326c07b8a25752e7f6ea",
+      "size": 8500
     },
     {
       "path": "agents/compile-writer.md",
@@ -574,8 +574,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "c8513ea3e68aa2fc278e47cdd64e3223bb36b5109792489d0d023121c50bc9ac",
-      "size": 13520
+      "sha256": "cdb2fb9fe505b6d9abe6e1bbd88aa7fcec3a3f5aa3dec46b1178ff5c485941f7",
+      "size": 14862
     },
     {
       "path": "functions/manifest.ts",
@@ -664,8 +664,8 @@
     },
     {
       "path": "functions/refresh-late.ts",
-      "sha256": "189e1b6976474d15d4af437533194af119b35e98ee63101cd7a3c4b0cd123e4d",
-      "size": 10119
+      "sha256": "1c97629ca729242fc881534870d011b62da08b6870e924d7cccb27d2a8b969d2",
+      "size": 10337
     },
     {
       "path": "functions/refresh.ts",
@@ -754,8 +754,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "3a9654ccf62787b6072323972ccd43a53a9131ff902a5f63a4f1880946fe25b3",
-      "size": 41892
+      "sha256": "5179cb1a43fd990e805d507bee672257bff112a8af2a7d2d8c590aec035c00f2",
+      "size": 41940
     },
     {
       "path": "functions/subject.ts",
@@ -1309,8 +1309,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "f01ba101577a755a1517db65a1eb255c17f9478ef5d8ebffc56e5477ab1c0fd8",
-      "size": 134079
+      "sha256": "4f273567c10715a771f31d2d43a558a9e011894252fe33892c0377038dd0283c",
+      "size": 134897
     },
     {
       "path": "tools/plan-fields.md",

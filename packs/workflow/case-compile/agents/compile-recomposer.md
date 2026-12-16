@@ -19,7 +19,7 @@ sessionPrompt: false
 4. 原始用例要求的取值或写法被同构建手册和命令树明确排除、期望却是成功时（非测非法输入），不问使用者、不照写上机，也不把这一条搁下：按手册和命令树做最小改写，保住作者的被测对象、被测动作和边界（长度、类型、数量不变），`adapted.action="parameter_change"`，`preconditions.summary` 以“模型决定：”开头写明原句、手册原话与改法并置 `adjudication_state="settled"`，`parameter_bindings.decided_by="模型"`、`value_ref` 引手册。任务文件或范围里已有使用者对本条的决定时照它做（`preconditions.summary` 以“使用者决定：”开头逐字写，`decided_by="使用者"`）。不写 `conflict`：它要求两个有签发权的来源，原始用例和手册都不是。有多种改法时依次取：与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小。
 5. `adapted.commands` 与 `parameter_bindings` 里的命令只写锁定命令树里的设备命令。作者步骤是在客户端或其他主机上做的动作（发起查询、发请求、抓包等）时，不把它写成命令改写：保留原句，在 `preconditions` 写明这一步由脚本编写按执行器规则在哪一类主机上落地。
 6. 规格书明确不支持时保留作者成功预期和原测试动作，在 open_issues 引用原文。执行器可执行时仍编写用例。
-7. 沿 path_nodes 核对执行范围。未有作者声明时，execution_context 的 depth 和 quote 引用完整原文层级。全局写 segment=null，指定分区写原名，只要求在分区中执行写 segment={"named":false}。identity 只写原文指定的执行身份，另层引文用 identity_depth 和 identity_quote。产品名不能代替权限。原文明确由脚本选择或未限制身份时写 identity={"from_plan":true}，无法判断时留缺。不同动作分别写 execution_parts，以 atom_id 关联。凭据由执行器保管。
+7. 沿 path_nodes 核对执行范围。未有作者声明时，execution_context 的 depth 和 quote 引用完整原文层级。全局写 segment=null，指定分区写原名，只要求在分区中执行写 segment={"named":false}。identity 只写引文中指定的身份标识词本身（不带“权限”等说明词），另层引文用 identity_depth 和 identity_quote。产品名不能代替权限。原文明确由脚本选择或未限制身份时写 identity={"from_plan":true}，无法判断时留缺。不同动作分别写 execution_parts，以 atom_id 关联。凭据由执行器保管。
 
 ## 写完自检
 写完（或返工改完）目标记录后，必须运行本次任务文件「本次执行」给出的 `check-record.ts --file` 自检命令：输出点名了问题就按它说的位置和值改记录，再运行同一条命令，直到输出 `"ok":true`；剩下的问题全部是 `"verdict":"inconc"`（本地读不到的引用，交 Hub 判定）时也算通过。自检本身离线，不接触 Hub。连改 5 次仍有别的问题时停下，在回复里逐条写明还剩什么。
