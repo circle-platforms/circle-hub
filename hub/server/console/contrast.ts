@@ -34,7 +34,7 @@ export function auditContrast(spec:Tokens):ContrastSample[]{
    }
   }
   const main=color('surface-1');
-  // The words of a pointed-at or selected row keep the library's colours (decision 308): quiet words and links on the hover
+  // The words of a pointed-at or selected row keep the library's colours (decision 309): quiet words and links on the hover
   // layer over any surface, and on surface-1 a table's selected row (8 %) and pointed at (12 %) and a list's selected row (9 %).
   for(const name of surfaces){const bg=composite(color('surface-hover'),color(name));sample(name+'/surface-hover/quiet',color('text-tertiary'),bg);sample(name+'/surface-hover/link',color('text-link'),bg);}
   for(const area of ['area-knowledge','area-workflow','area-task','text-secondary'])for(const opacity of [.08,.09,.12]){const accent=color(area),tint=composite([accent[0],accent[1],accent[2],opacity],main);sample('surface-1/'+area+'/'+opacity+'/quiet',color('text-tertiary'),tint);sample('surface-1/'+area+'/'+opacity+'/link',color('text-link'),tint);}
