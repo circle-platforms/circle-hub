@@ -9,7 +9,7 @@
   - `components/bundle.css`：组件样式；
   - `components/<组件>/preview.html` 与 `README.md`：组件预览与用法；
   - `assets/Logos`：两个标志。
-  当时这份目录与 Circle 仓库里的副本逐字节相同，文件摘要记在 `docs/design/circle-design-system.sha256`；2026-12-09 起规范只在 Circle 组件库里改（决定 242）。
+  当时这份目录与 Circle 仓库里的副本逐字节相同，文件摘要记在 `docs/design/circle-design-system.sha256`；2026-12-09 起规范只在 Circle 组件库里改（决定 258）。
 
 前提：页面重做与记忆（PR #132，`kw-console.md`）已完成，CI 通过，等所有者审阅合并。本任务在其基础上只改外观、结构与用词，不改功能。
 
