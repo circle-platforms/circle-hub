@@ -398,6 +398,36 @@ test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windo
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('the writer sees separate registered resources on the same listener and can select a named session only within the claimed scope',async()=>{
+  const {buildCompileBrief,validateCompileBrief,renderBedFactsLines}=await import('../functions/authoring-brief.ts');
+  const {bedFacts}=await import('../functions/bed.ts');
+  const original={segment:{named:false},quote:'partition tests',depth:1,identity:{from_plan:true}};
+  const record={...ITEM.fields.recomposition.record,execution_context:original};
+  const item={...ITEM,fields:{...ITEM.fields,path:['root',original.quote,'test'],recomposition:{...ITEM.fields.recomposition,record}}};
+  const endpoint={host:'sample',ip:'192.0.2.19',proto:'tcp' as const,port:1200,auth_ref:'vault:example'};
+  const file={path:'/sample',bytes:5,sha256:'3'.repeat(64)};
+  const environment=bedFacts({name:'sandbox',devices:[],reserved:[],services:[
+    {...endpoint,name:'first',application:'protocol-one',file},
+    {...endpoint,name:'second',application:'protocol-two',file},
+    {host:endpoint.host,ip:endpoint.ip,proto:'local',port:0,name:'local',application:'file',file},
+  ]});
+  assert.equal(environment.backends.length,1);
+  const inside={segment:'area-b',identity:'reader',id:'read-b',object:'fixture',method:'read'};
+  const global={...inside,id:'other',segment:null};
+  const input={item,index:'00',knowledge:{root:ROOT,nodes:new Map(),lines:new Map()},policy:null,bedFacts:environment,sessions:[inside,global]};
+  const brief=buildCompileBrief(input)!;
+  const facts=brief.materials.bed_facts;
+  assert.deepEqual(facts.services?.map(s=>[s.name,s.authentication]),[['first',true],['second',true],['local',false]]);
+  assert.deepEqual(facts.services?.[1]?.file,file);
+  assert.ok(!JSON.stringify(facts).includes(endpoint.auth_ref));
+  assert.ok(!renderBedFactsLines(facts).join('').includes(endpoint.auth_ref));
+  assert.deepEqual(brief.materials.original_case.execution?.calls?.map(v=>v.keywords.context),[inside.id]);
+  assert.equal(brief.materials.original_case.execution?.scope,null);
+  assert.deepEqual(validateCompileBrief(brief,item),{ok:true,problems:[]});
+  const conflicting=buildCompileBrief({...input,item:{...item,fields:{...item.fields,execution_context:null}}})!;
+  assert.deepEqual(conflicting.materials.original_case.execution?.calls,[]);
+});
+
 test('the structured writer keeps ancestor scope and only certified choices across a rework',async()=>{
   const {buildCompileBrief,validateCompileBrief,renderSupplementaryDisclosureLines} = await import('../functions/authoring-brief.ts');
   const {PROTOCOL}=await import('../functions/runner-version.ts');

@@ -351,7 +351,7 @@ async function writePlanCache(cachePath: string, key: string, value: CachedCheck
 
 type ParsedContract = Extract<ReturnType<typeof parseRuntimeContract>, { ok: true }>['contract'];
 type ParsedProfile = Extract<NonNullable<ReturnType<typeof parseProfile>>, { ok: true }>['profile'];
-function frozenConfig(run: unknown, objects?: Readonly<Record<string, unknown>>) {
+export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unknown>>) {
   if (!isRecord(run)) return null;
   const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
   const group = groups.length === 1 ? groups[0] : null;

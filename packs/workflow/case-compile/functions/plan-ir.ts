@@ -151,10 +151,32 @@ export function specializePlanSchemaForRun(run: unknown, objects?: Readonly<Reco
   return specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, g.profile as LoweringProfile, { enabled: g.contract.enabled, ...(bm ? { block_model: bm as LoweringContract['block_model'] } : {}) });
 }
 
+// A structured observation uses its source reference as the stable assertion id. Never replace a submitted binding.
+export function bindObservationSlots(parsed: Record<string, unknown>, record: unknown): Record<string, unknown> {
+  if (parsed.slot_bindings !== undefined || !Array.isArray(parsed.execution_requirements) || !isRecord(record) ||
+      !isRecord(record.expected_results) || !Array.isArray(record.expected_results.slots) ||
+      !isRecord(record.traceability) || !Array.isArray(record.traceability.source_atoms)) return parsed;
+  const rules = parsed.execution_requirements.filter(isRecord);
+  const atoms = record.traceability.source_atoms.filter(isRecord);
+  const used = new Set<string>();
+  const slots = [];
+  for (const slot of record.expected_results.slots) {
+    if (!isRecord(slot) || typeof slot.slot_id !== 'string') return parsed;
+    const sources = atoms.filter(a => a.id === slot.atom_id && a.kind === 'expectation');
+    const reference = sources[0]?.quote_ref;
+    if (sources.length !== 1 || typeof reference !== 'string' || !reference || used.has(reference)) return parsed;
+    const matches = rules.filter(r => r.expectation === reference);
+    if (matches.length !== 1 || (slot.criterion_id !== undefined && slot.criterion_id !== matches[0]!.criterion)) return parsed;
+    slots.push({slot:slot.slot_id, assertions:[reference]});
+    used.add(reference);
+  }
+  return slots.length ? {...parsed,slot_bindings:slots} : parsed;
+}
+
 export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
   const built = buildLoweringContext(params);
   if (!built.ctx) return { ok: false, problems: built.problems };
-  const lowered = lowerPlanIr(parsed, built.ctx);
+  const lowered = lowerPlanIr(bindObservationSlots(parsed, recompositionRecordOf(params.item, params.late)), built.ctx);
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
 }
 

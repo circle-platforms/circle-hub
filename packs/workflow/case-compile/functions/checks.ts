@@ -82,7 +82,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts));
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,plan.steps));
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -334,7 +334,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
   const sent=deviceCommandLines(s.contract!,s.profile!,read.slots,resolved.answers),where=sent.find(row=>row.line===rows[0].b[0]);
   return [refute(s,'combination_forbidden',`${rows.map(planConflictText).join('；')}。${PLAN_CONFLICT_FIX}`,'/data'+(where?blockPointer(read.slots,where.pointer):'/steps'),{conflicts:rows})];
  }
- const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts);
+ const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps);
  return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录核对；单格实际值在上机时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {

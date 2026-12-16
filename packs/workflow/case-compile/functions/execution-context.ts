@@ -2,20 +2,28 @@ import { isRecord } from './text.ts';
 
 export interface ExecutionContext { segment: string | null; identity: string }
 export interface PathClaim {
-  segment: string | null;
-  identity?: string;
+  segment: string | null | { named: false };
+  identity?: string | { from_plan: true };
   depth: number;
   quote: string;
   identity_depth?: number;
   identity_quote?: string;
 }
 
+export function unnamedSegment(value: unknown): value is { named: false } {
+  return isRecord(value) && Object.keys(value).length === 1 && value.named === false;
+}
+
+export function actorFromPlan(value: unknown): value is { from_plan: true } {
+  return isRecord(value) && Object.keys(value).length === 1 && value.from_plan === true;
+}
+
 export function citesContext(path: unknown, claim: PathClaim): boolean {
   const { segment, identity, depth, quote, identity_depth, identity_quote } = claim;
-  if (!Array.isArray(path) || (segment !== null && !contextName(segment)) ||
+  if (!Array.isArray(path) || (segment !== null && !unnamedSegment(segment) && !contextName(segment)) ||
       !Number.isSafeInteger(depth) || depth < 0 || typeof quote !== 'string' || path[depth] !== quote ||
-      !quote || (segment !== null && !quote.includes(segment))) return false;
-  if (identity === undefined) return identity_depth === undefined && identity_quote === undefined;
+      !quote || (typeof segment === 'string' && !quote.includes(segment))) return false;
+  if (identity === undefined || actorFromPlan(identity)) return identity_depth === undefined && identity_quote === undefined;
   if (!contextName(identity)) return false;
   if (identity_depth === undefined && identity_quote === undefined) return quote.includes(identity);
   return typeof identity_depth === 'number' && Number.isSafeInteger(identity_depth) && identity_depth >= 0 &&

@@ -358,6 +358,21 @@ test('an identity may be cited separately from its scope, and an absent identity
   assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
 });
 
+test('an unnamed segment and a script-selected actor keep a verbatim scope without inventing an actor quote', () => {
+  const f = fixture(), path = ['product-title', 'run inside a partition', 'read state'];
+  Object.assign(f.subject.fields, { path });
+  const claim = { segment: { named: false }, depth: 1, quote: path[1], identity: { from_plan: true } };
+  Object.assign(f.record, { execution_context: claim });
+  assert.deepEqual(outcomes(f).map(x => x.verdict), ['pass']);
+  Object.assign(claim, { depth: 2 });
+  assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
+  Object.assign(claim, { depth: 1, identity_quote: path[0], identity_depth: 0 });
+  assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
+  Object.assign(f.record, { execution_context: { segment:null, depth:1, quote:path[1], identity:{from_plan:true} } });
+  Object.assign(f.subject.fields, { execution_context: {segment:'unit',identity:'reader'} });
+  assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
+});
+
 test('a second execution part must cite its own original action and path', () => {
   const f = fixture(), path = ['root', 'area-a reader', 'area-b operator'];
   const atom_id = f.subject.fields.atoms.find(a => a.kind === 'action')!.id;

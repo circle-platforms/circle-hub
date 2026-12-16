@@ -44,11 +44,19 @@ export interface BackendFact {
 
 export interface BedFacts {
   bed: string;
+  services?: ReturnType<typeof namedServices>;
   segments: SegmentFact[];
   listeners: ListenerFact[];
   blind: BlindFact[];
   backends: BackendFact[];
   unknowns: Array<{ device: string; reason: string }>;
+}
+
+// Services sharing a socket or using a local path are distinct resources for the writer.
+function namedServices(bed: ManifestBed) {
+  return bed.services.flatMap(({ name, application, host, ip, proto, port, auth_ref, file }) =>
+    name && application ? [{ name, application, host, ip, proto, port, authentication: auth_ref !== undefined,
+      ...(file ? { file: { path: file.path, bytes: file.bytes, sha256: file.sha256 } } : {}) }] : []);
 }
 
 function compareText(a: string, b: string): number {
@@ -90,8 +98,10 @@ export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = T
     backends.push({ device: service.host, address: service.ip, service: `${service.host}:${service.port}/${service.proto}` });
   }
   const byAddress = <T extends { address: string; device: string }>(a: T, b: T): number => compareText(a.address, b.address) || compareText(a.device, b.device);
+  const services = namedServices(bed);
   return {
     bed: bed.name,
+    ...(services.length ? { services } : {}),
     segments: [...segments.values()].sort((a, b) => (a.family === b.family ? compareText(a.subnet, b.subnet) : a.family === 'ipv4' ? -1 : 1)),
     listeners: listeners.sort(byAddress),
     blind: blind.sort(byAddress),

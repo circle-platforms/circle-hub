@@ -73,14 +73,42 @@
                   },
                   {
                     "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "named": {
+                        "const": false
+                      }
+                    },
+                    "required": [
+                      "named"
+                    ]
                   }
                 ],
-                "description": "Use null for an explicitly cited global scope."
+                "description": "Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name."
               },
               "identity": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Public execution identity label from the path. Never supply a credential."
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "from_plan": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "from_plan"
+                    ]
+                  }
+                ],
+                "description": "Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain."
               },
               "depth": {
                 "type": "integer",
@@ -122,14 +150,42 @@
                     },
                     {
                       "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "named": {
+                          "const": false
+                        }
+                      },
+                      "required": [
+                        "named"
+                      ]
                     }
                   ],
-                  "description": "Use null for an explicitly cited global scope."
+                  "description": "Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name."
                 },
                 "identity": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "Public execution identity label from the path. Never supply a credential."
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "from_plan": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "from_plan"
+                      ]
+                    }
+                  ],
+                  "description": "Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain."
                 },
                 "depth": {
                   "type": "integer",

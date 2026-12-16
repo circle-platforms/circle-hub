@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { bindArguments } from './binding.ts';
-import { contextName, sameContext, sameScope, validContext, validParts, type ExecutionContext, type ExecutionScope, type AuthoredContext } from './execution-context.ts';
+import { actorFromPlan, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext, type ExecutionScope, type AuthoredContext } from './execution-context.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { listed, shownValue } from './refusal-form.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
@@ -15,20 +15,61 @@ export function managedSession(profile: { execution_contexts?: readonly ManagedS
   return profile.execution_contexts?.find(row => row.object === object && row.method === method && row.id === context);
 }
 
+export function matchesClaim(claim: Record<string, unknown>, session: ManagedSession): boolean {
+  return (unnamedSegment(claim.segment) ? session.segment !== null : claim.segment === session.segment)
+    && (actorFromPlan(claim.identity) || claim.identity === session.identity);
+}
+
+// The writer cannot fix a role that is already frozen in the accepted source.
+export function unmatchedClaim(record: unknown, sessions?: readonly ManagedSession[]): string | undefined {
+  if (!isRecord(record) || !sessions?.length) return;
+  const parts = Array.isArray(record.execution_parts) ? record.execution_parts : [record.execution_context];
+  for (const [index, part] of parts.entries()) {
+    if (!isRecord(part) || part.identity === undefined || sessions.some(session => matchesClaim(part, session))) continue;
+    return Array.isArray(record.execution_parts) ? '/execution_parts/' + index : '/execution_context';
+  }
+}
+
+// A cited but unnamed role can only be resolved by an explicit registered call in the original action.
+function plannedContexts(claim: Record<string, unknown>, sessions: readonly ManagedSession[], steps: readonly PlanStep[]): ExecutionContext[] {
+  if (!Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || !contextName(claim.quote) ||
+      (actorFromPlan(claim.identity) && (claim.identity_quote !== undefined || claim.identity_depth !== undefined))) return [];
+  const selected: ExecutionContext[] = [];
+  for (const step of steps) {
+    if (step.cleanup || (claim.atom_id !== undefined &&
+        (typeof claim.atom_id !== 'string' || !step.author_step_refs?.includes(claim.atom_id)))) continue;
+    const session = managedSession({execution_contexts:sessions}, step.object, step.method, step.keywords.context);
+    if (!session || !matchesClaim(claim, session)) continue;
+    if (selected.some(s => s.segment !== session.segment)) return [];
+    if (!selected.some(s => sameContext(s,session))) selected.push({segment:session.segment,identity:session.identity});
+  }
+  return selected;
+}
+
 // The accepted recomposition supplies a cited interpretation only for a case without an explicit declaration.
-export function requiredContext(authored: unknown, recomposition: unknown, sessions: readonly ManagedSession[] = []): ExecutionScope | null | undefined {
+export function requiredContext(authored: unknown, recomposition: unknown, sessions: readonly ManagedSession[] = [], steps: readonly PlanStep[] = []): ExecutionScope | null | undefined {
   const record = isRecord(recomposition) ? recomposition.record : undefined;
   const claim = isRecord(record) ? record.execution_context : undefined;
   if (isRecord(record) && record.execution_parts !== undefined) {
     if (authored !== undefined || claim !== undefined || !Array.isArray(record.execution_parts)) return null;
-    const parts = record.execution_parts.map(part => isRecord(part) && Number.isSafeInteger(part.depth) && Number(part.depth) >= 0 && contextName(part.quote)
-      ? { atom_id: part.atom_id, segment: part.segment, identity: part.identity } : null);
+    const parts: unknown[] = [];
+    for (const part of record.execution_parts) {
+      if (!isRecord(part) || !Number.isSafeInteger(part.depth) || Number(part.depth) < 0 || !contextName(part.quote)) return null;
+      const selected = unnamedSegment(part.segment) || actorFromPlan(part.identity)
+        ? plannedContexts(part, sessions, steps) : [{ segment: part.segment, identity: part.identity }];
+      if (!selected.length) return null;
+      for (const context of selected) parts.push({atom_id:part.atom_id, ...context});
+    }
     return validParts(parts) ? parts : null;
   }
   if (validParts(authored) && claim === undefined) return authored;
   if (authored !== undefined) return claim === undefined && validContext(authored) ? authored : null;
   if (claim === undefined) return undefined;
   if (!isRecord(claim) || !Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || typeof claim.quote !== 'string' || !claim.quote) return null;
+  if (unnamedSegment(claim.segment) || actorFromPlan(claim.identity)) {
+    const selected = plannedContexts(claim, sessions, steps);
+    return selected.length === 1 ? selected[0]! : null;
+  }
   // A cited scope alone may have exactly one authorized actor. Do not let the submitted call break a tie.
   if (claim.identity === undefined && (claim.segment === null || contextName(claim.segment))) {
     const identities = new Set(sessions.filter(s => s.segment === claim.segment).map(s => s.identity));

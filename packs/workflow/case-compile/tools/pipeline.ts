@@ -21,7 +21,9 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
-import { runCheckPlan } from './check-plan.ts';
+import { frozenConfig, loadRunObjects, runCheckPlan } from './check-plan.ts';
+import { unmatchedClaim } from '../functions/managed-sessions.ts';
+import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -490,12 +492,37 @@ async function promoteAccepted(state: PipelineState, envelope: Record<string, un
     if (c.stage === 'stopped' && c.attempts.write === 0 && existsSync(join(state.records_dir, `${c.recompose.index}.json`)) && recordStatus(envelope, c.recompose.item).satisfied) { c.stage = 'accepted'; c.record_accepted = true; delete c.stopped; await keepAccepted(state, c); }
 }
 
+async function incompatibleScope(state: PipelineState, c: CaseState, draft?: string): Promise<string | undefined> {
+  const file = join(state.plan_dir, 'run.json');
+  if (!existsSync(file)) return;
+  const run = await readJson(file);
+  if (!isRecord(run) || run.run !== state.plan_run || !Array.isArray(run.items)) return;
+  const item = run.items.find((i: unknown) => isRecord(i) && i.id === c.plan.item);
+  if (!isRecord(item) || fieldsOf(item).execution_context !== undefined) return;
+  const record = draft ? await readJson(draft) : recompositionRecordOf(item, readLateFile(state.plan_dir, state.plan_run));
+  if (!isRecord(record) || (record.execution_context === undefined && record.execution_parts === undefined)) return;
+  const cfg = frozenConfig(run, await loadRunObjects(state.plan_dir, run));
+  return cfg?.valid ? unmatchedClaim(record, cfg.profile.execution_contexts) : undefined;
+}
+
+export function onlyMissingSession(result: ToolRun): boolean {
+  let value: unknown;
+  try { value = JSON.parse(result.stdout); } catch { return false; }
+  return result.code !== 0 && isRecord(value) && value.mode === 'plan' && value.ok === false &&
+    Array.isArray(value.problems) && value.problems.length > 0 && value.problems.every(p => isRecord(p) &&
+      p.document === 'profile' && p.pointer === '/execution_contexts' && p.verdict === 'inconc' && p.code === 'missing_input');
+}
+
 async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   const record = join(state.records_dir, `${c.recompose.index}.json`);
   const again = async (reason: string) => c.attempts.recompose >= state.max_attempts ? (stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`), null) : dispatchRecompose(state, c, g, `上一次没有通过：${reason}`);
   if (!existsSync(record)) return finished ? again(`没有写出 ${record}`) : null;
   const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
   if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`);
+  if (c.attempts.recompose === 1 && state.max_attempts > 1 && !c.record_accepted) {
+    const pointer = await incompatibleScope(state, c, record);
+    if (pointer) return again(`${pointer} 的分区和身份没有对应的受管会话。请复核原文是否指定分区名和权限。原文明确指定时保留原值，在 open_issues 记录缺项。`);
+  }
   const unopened = await openBatchOf(state, c, g);
   if (unopened !== null) {
     if (unavailable(unopened)) return wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
@@ -531,6 +558,10 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const again = async (reason: string) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`); };
   if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
+  if (onlyMissingSession(checked) && await incompatibleScope(state, c)) {
+    stop(c, `重组记录要求的分区和身份没有对应的受管会话，保留本次计划。\n${words(checked)}`);
+    return null;
+  }
   if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason, is written once more, and is left out of the next plan run if it stops again; the other cases go on.

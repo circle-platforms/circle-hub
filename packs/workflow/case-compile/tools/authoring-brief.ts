@@ -113,9 +113,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const { runnerCleanup, sessions, certification } = await loadOptionalBoundSources(directory, bed);
+  const { runnerCleanup, sessions, certification, bedFactsData } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification);
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services);
     if (!brief) { report.without_record++; continue; }
     await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });

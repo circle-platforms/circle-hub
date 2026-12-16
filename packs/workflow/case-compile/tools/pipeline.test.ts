@@ -11,7 +11,18 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
-import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, onlyMissingSession, recordNote, recordStatus, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+
+test('a locked session gap must be the only typed problem before the writer retry can stop', () => {
+  const missing={document:'profile',pointer:'/execution_contexts',verdict:'inconc',code:'missing_input'};
+  const run=(problems:unknown[])=>({code:1,stderr:'',stdout:JSON.stringify({mode:'plan',ok:false,problems})});
+  assert.ok(onlyMissingSession(run([missing])));
+  assert.ok(!onlyMissingSession(run([])));
+  assert.ok(!onlyMissingSession(run([missing,{...missing,verdict:'fail'}])));
+  assert.ok(!onlyMissingSession(run([{...missing,pointer:'/steps/0'}])));
+  assert.ok(!onlyMissingSession({code:1,stdout:'',stderr:JSON.stringify(missing)}));
+  assert.ok(!onlyMissingSession({...run([missing]),code:0}));
+});
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });

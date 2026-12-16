@@ -13,8 +13,8 @@ const precondition = obj({ id: str, atom_id: str, summary: { type: 'string' }, s
 const postcondition = obj({ action_atom_id: str, policy_expectation: choice(T.postcondition_expectations), source_refs: array(str) }, ['action_atom_id', 'policy_expectation', 'source_refs']);
 const location = { type: 'integer', minimum: 0 };
 const claim = {
-  segment: { anyOf: [str, { type: 'null' }], description: 'Use null for an explicitly cited global scope.' },
-  identity: { ...str, description: 'Public execution identity label from the path. Never supply a credential.' },
+  segment: { anyOf: [str, { type: 'null' }, obj({ named: { const: false } })], description: 'Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name.' },
+  identity: { anyOf: [str, obj({ from_plan: { const: true } })], description: 'Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain.' },
   depth: { ...location, description: 'Zero-based depth of the scope quote, starting at the root.' },
   quote: { ...str, description: 'Entire original path component at depth.' },
   identity_depth: location,

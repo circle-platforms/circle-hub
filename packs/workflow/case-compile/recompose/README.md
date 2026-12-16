@@ -1,5 +1,7 @@
 # recompose
 
+1.5.0 保留完整路径引文。未指名的分区和由脚本选择的身份在重组阶段只描述原文范围。会话引用、实际对象和服务登记由编写阶段按本次预订核对。原文含糊时保留缺项。已声明的执行范围仍优先，重组不能覆盖它。
+
 case-compile 用例重组子包，副本由 `../testing/gen-recompose.ts` 生成、`../testing/stage-recompose.ts` stage：
 - `tools/download-run.ts`：下载运行与锁定知识树（带 `run_reference` 时写 `references.json`）。
 - `tools/check-record.ts`：用冻结下载离线自检 `record`、`full_set` 与 `data` 形状（`quote@1` 与未接线检查留在 `hub_checks.not_run`）。

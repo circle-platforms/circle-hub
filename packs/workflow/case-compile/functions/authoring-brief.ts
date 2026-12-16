@@ -1,6 +1,6 @@
 import type { Certification } from './runner-version.ts';
-import { sameContext } from './execution-context.ts';
-import { requiredContext, type ManagedSession } from './managed-sessions.ts';
+import { actorFromPlan, sameContext, unnamedSegment } from './execution-context.ts';
+import { matchesClaim, requiredContext, type ManagedSession } from './managed-sessions.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
 import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
@@ -386,12 +386,14 @@ function executionFacts(fields:Record<string,unknown>, recomposition:unknown, se
   const claims = citations.filter(isRecord).map(row => Object.fromEntries(
     ['atom_id','segment','depth','quote','identity','identity_depth','identity_quote']
       .filter(key => row[key] !== undefined).map(key => [key,row[key]])));
+  const deferred = fields.execution_context === undefined && claims.some(row => actorFromPlan(row.identity) || unnamedSegment(row.segment));
   const calls = sessions.flatMap(session => {
-    if (!scope || !(Array.isArray(scope) ? scope : [scope]).some(part => sameContext(part, session))) return [];
+    if (scope ? !(Array.isArray(scope) ? scope : [scope]).some(part => sameContext(part, session))
+      : !deferred || !claims.some(row => matchesClaim(row, session))) return [];
     const {object,method,id,channel} = session;
     const approved = cert?.methods.find(m => m.object === object && m.method === method);
     if (cert && (!approved || !Object.hasOwn(approved.contexts,id))) return [];
-    return [{object,method,keywords:{context:id},...(channel ? {channel} : {}),
+    return [{object,method,keywords:{context:id},...(deferred ? { segment:session.segment,identity:session.identity } : {}),...(channel ? {channel} : {}),
       ...(approved ? {parameters:Object.keys(approved.parameters),observations:approved.observations} : {})}];
   });
   if (!path.length && !claims.length && scope === undefined && !sessions.length) return;
@@ -402,12 +404,16 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
   if (!facts) return [];
   const lines = facts.path.length ? ['原始用例路径 ' + JSON.stringify(facts.path)] : [];
   if (facts.claims.length) lines.push('重组中的范围引文 ' + JSON.stringify(facts.claims));
-  if (facts.scope === null) lines.push('原始用例的执行身份尚未核实。');
+  if (facts.scope === null) lines.push(facts.calls?.length ? '由脚本按原文范围选择的受管调用 ' + JSON.stringify(facts.calls) : '原始用例的执行身份尚未核实。');
   if (facts.scope) lines.push('执行范围 ' + JSON.stringify(facts.scope), '运行环境中与该范围匹配的调用 ' + JSON.stringify(facts.calls));
   return lines;
 }
 
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification): AuthoringBrief | null {
+function serviceLines(services: BedFacts['services']) {
+  return services?.length ? ['清单登记的服务与文件（可用性由预检核对）', ...services.map(row => JSON.stringify(row))] : [];
+}
+
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services']): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -424,7 +430,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     '设备方法须保持原始用例的调用方式和执行身份。expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
   ];
-  out.push(...executionLines(executionFacts(fields,recomposition,sessions,certification)));
+  out.push(...executionLines(executionFacts(fields,recomposition,sessions,certification)), ...serviceLines(services));
   if (policy) out.push(`产品声明的命令规则（run.json 的 command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${policy.inverse_alternatives.map((pair) => pair.join('/')).join('、') || '无'}。`
     + (policy.inverse_alternatives.length ? '核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。' : ''));
   else out.push('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。');
@@ -540,6 +546,7 @@ export interface CompileBriefV1 {
     };
     prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: Array<{ atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN }>; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
+      services?: BedFacts['services'];
       execution_failure_markers: string[];
       plan_envelope: Record<string, unknown> | null;
     };
@@ -879,6 +886,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         listeners: input.bedFacts?.listeners ?? [],
         blind: input.bedFacts?.blind ?? [],
         backends: input.bedFacts?.backends ?? [],
+        ...(input.bedFacts?.services ? { services: input.bedFacts.services } : {}),
         unknowns: input.bedFacts?.unknowns ?? [],
         trigger_types: [...(input.triggerTypes ?? [])],
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
@@ -1132,6 +1140,7 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
     out.push(...wrapProseLine('  · 后端服务/服务器（backends）：', bf.backends.map((b) => `${b.device}@${b.address}${b.service ? `(${b.service})` : ''}`).join('、') || '无'));
     if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · 未知接口设备（unknowns）：', bf.unknowns.map((u) => `${u.device}（${u.reason}）`).join('；')));
   }
+  if (bf.facts_status === 'extracted_from_frozen_manifest') out.push(...serviceLines(bf.services));
   if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · 可用触发设备类型（trigger_types）：', bf.trigger_types.join('、')));
   if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · 禁止组合（forbidden_combinations）：', bf.forbidden_combinations.join('；')));
   if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · 声明的执行失败标志原话：', bf.execution_failure_markers.join(' | ')));
@@ -1250,7 +1259,8 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
 
   if (materials.bed_facts.plan_envelope) {
     out.push('', '## 这条用例的计划文件外壳', '', '```json', JSON.stringify(materials.bed_facts.plan_envelope, null, 2), '```');
-    const irSlots = materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
+    const structured = materials.original_case.execution?.calls?.some(call => call.observations?.length);
+    const irSlots = structured ? [] : materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
     const irEnv = { schema: 'plan-ir@1', item: brief.identity.item_id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(irSlots.length ? { slot_bindings: irSlots } : {}), steps: [], expects: [] };
     out.push('', '### 模型计划 IR 输入模板（由 check-plan / pipeline 下沉为上壳）', '', '```json', JSON.stringify(irEnv, null, 2), '```');
   }

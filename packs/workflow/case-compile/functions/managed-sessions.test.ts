@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { coreModel, digest, workbookCheckInput } from '../testing/workbook-model.ts';
 import { AUTOID, bedsOf, contractOf, goodData, MANIFEST_DOC, MINDMAP_MODEL } from './test-support.ts';
 import { parseProfile } from './profile.ts';
-import { executionContextGaps, executionContextProof, managedSession, requiredContext, verifiedContext } from './managed-sessions.ts';
+import { executionContextGaps, executionContextProof, managedSession, requiredContext, unmatchedClaim, verifiedContext } from './managed-sessions.ts';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { generateWorkbook, generateWorkbookSet, executionVolumes } from './generate.ts';
 import { projectItems } from './project.ts';
@@ -205,6 +205,64 @@ test('an approved scope with no actor may bind only the sole authorized identity
   assert.deepEqual(requiredContext(undefined,claim,[global,session,other]),required);
   assert.equal(requiredContext(undefined,claim,[session,{...session,identity:'another'}]),null);
   assert.equal(requiredContext(null,claim,[session]),null);
+});
+
+test('a script-selected identity requires an explicit matching managed call and cannot switch scope', () => {
+  const global = { ...session, segment:null, id:'outside' };
+  const claim = {segment:{named:false},identity:{from_plan:true},depth:1,quote:'inside an unnamed area'};
+  const source = {record:{execution_context:claim}};
+  const sessions = [global, session, other];
+  const call = {object:session.object, method:session.method, keywords:{context:session.id}, args:[]};
+  const outside = {...call,keywords:{context:global.id}};
+  const second = {...call,keywords:{context:other.id}};
+  assert.equal(requiredContext(undefined,source,sessions),null);
+  assert.equal(requiredContext(required,source,sessions,[call]),null);
+  assert.equal(requiredContext(undefined,source,sessions,[{...call,cleanup:true}]),null);
+  assert.equal(requiredContext(undefined,source,sessions,[{...call,method:'another'}]),null);
+  assert.equal(requiredContext(undefined,source,sessions,[outside]),null);
+  assert.equal(requiredContext(undefined,source,sessions,[call,second]),null);
+  assert.deepEqual(requiredContext(undefined,source,sessions,[call]),required);
+  const named = {record:{execution_context:{...claim,segment:session.segment,quote:session.segment}}};
+  assert.equal(requiredContext(undefined,named,sessions,[second]),null);
+  const fixedActor = {record:{execution_context:{...claim,identity:'writer'}}};
+  assert.equal(requiredContext(undefined,fixedActor,sessions,[call]),null);
+  const unrestricted = {record:{execution_context:{...claim,segment:null,quote:'global'}}};
+  assert.equal(requiredContext(undefined,unrestricted,sessions,[call]),null);
+  assert.deepEqual(requiredContext(undefined,unrestricted,sessions,[outside]),{segment:null,identity:global.identity});
+  assert.equal(requiredContext(undefined,{record:{execution_context:{...claim,identity:{from_plan:false}}}},sessions,[call]),null);
+});
+
+test('per-action selection keeps the console and partition distinct across cleanup and reads', () => {
+  const global = { ...session, segment:null, id:'outside',identity:'writer' };
+  const sources = {record:{execution_parts:[
+    {atom_id:'setup',segment:null,depth:1,quote:'prepare',identity:{from_plan:true}},
+    {atom_id:'read',segment:{named:false},depth:2,quote:'inside an area',identity:{from_plan:true}},
+  ]}};
+  const first = {object:session.object,method:session.method,keywords:{context:global.id},args:[],author_step_refs:['setup']};
+  const later = {...first,keywords:{context:session.id},author_step_refs:['read']};
+  assert.deepEqual(requiredContext(undefined,sources,[global,session],[first,later,{...first,cleanup:true}]),[
+    {atom_id:'setup',segment:null,identity:'writer'},{atom_id:'read',...required},
+  ]);
+  assert.equal(requiredContext(undefined,sources,[global,session],[first,{...later,author_step_refs:['setup']}]),null);
+  const reader = {...global,id:'global-reader',identity:'reader'};
+  const extra = {...first,keywords:{context:reader.id}};
+  assert.deepEqual(requiredContext(undefined,sources,[session,reader,global],[first,extra,later]),[
+    {atom_id:'setup',segment:null,identity:global.identity},{atom_id:'setup',segment:null,identity:reader.identity},
+    {atom_id:'read',...required},
+  ]);
+  assert.equal(requiredContext(undefined,sources,[session,reader,global],[first,extra]),null);
+});
+
+test('an unsupported source identity is distinct from an absent identity and from an unselected plan', () => {
+  const first={segment:null,identity:'product-title',depth:0,quote:'product-title'};
+  const allowed={...session,segment:null};
+  assert.equal(unmatchedClaim({execution_context:first},[allowed]),'/execution_context');
+  assert.equal(unmatchedClaim({execution_context:first},[]),undefined);
+  assert.equal(unmatchedClaim({execution_context:{...first,identity:undefined}},[allowed]),undefined);
+  const selected={...first,identity:{from_plan:true}};
+  assert.equal(unmatchedClaim({execution_context:selected},[allowed]),undefined);
+  assert.equal(unmatchedClaim({execution_parts:[selected,{...selected,segment:{named:false}}]},[allowed]),'/execution_parts/1');
+  assert.equal(unmatchedClaim({execution_parts:[selected,{...selected,segment:{named:false}}]},[allowed,session]),undefined);
 });
 
 test('missing runtime evidence cannot direct a script rewrite or erase a prior observation', async ()=>{

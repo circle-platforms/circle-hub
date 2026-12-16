@@ -27,7 +27,7 @@ manual_cleanup_blocks: 列表 — cleanup_mode 为 manual 时写：每项是一�
   precondition_locator: 引文的位置（写法见文末） — 这条清理是补齐的前提步骤的逆操作时，它的来源的位置
   reason*: string（非空）
   rationale*: string（非空）
-slot_bindings: 列表 — 重组记录里的期望各由哪些断言实现；不写时程序按重组记录列出每条期望、不带断言，每项：
+slot_bindings: 列表 — 重组记录里各项期望对应的断言。execution_requirements 逐项覆盖原始期望时省略，程序按原始引用绑定。使用实体检查点时填写断言 id，每项：
   slot*: string（非空） — 期望的编号（重组记录 expected_results.slots 里的 slot_id）
   assertions*: 列表（至少 1 项），每项 string（非空） — 实现这条期望的断言的 id
 steps: 列表 — 线性写法的步骤，与 expects 配套；有 blocks 时不读它，每项：

@@ -42,7 +42,7 @@ EOF
 
 规格书明确不支持时保留作者成功预期和原测试动作，在 open_issues 引用原文。执行器可执行时仍编写用例。
 
-沿 path_nodes 核对执行范围。原文未声明但能判断时，execution_context 写 segment、depth、quote，身份有依据时写 identity，另层引文用 identity_depth、identity_quote。引文为该层原文。多个执行部分分别写入 execution_parts，以 atom_id 关联动作。凭据由执行器保管。
+沿 path_nodes 核对执行范围。未有作者声明时，execution_context 的 depth 和 quote 引用完整原文层级。全局写 segment=null，指定分区写原名，只要求在分区中执行写 segment={"named":false}。identity 只写原文指定的执行身份，另层引文用 identity_depth 和 identity_quote。产品名不能代替权限。原文明确由脚本选择或未限制身份时写 identity={"from_plan":true}，无法判断时留缺。不同动作分别写 execution_parts，以 atom_id 关联。凭据由执行器保管。
 
 每条原始用例写一个文件，**只接受下面这一种精简机器形状**（`submit-records` 会自动封装为 `recompose-record@2`；严禁写完整 `schema`/`test_case_identifier`/`test_objective`/`traceability`/`test_inputs`/`expected_results`/`postconditions` 或 `handling`，否则将被拒收）。除前两项外可省略；没有提出问题的原句保持原样。具体字段取值（如 `method.kind` 允许 `declared`、`recomposed`、`missing`）以 `tables/recompose-format.json` 为准。
 

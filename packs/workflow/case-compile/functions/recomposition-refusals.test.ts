@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {recompositionGaps} from './recomposition.ts';
+import {bindObservationSlots} from './plan-ir.ts';
 import type {PlanSlots} from './slots.ts';
 
 const SOURCE = 'src:' + 'a'.repeat(64);
@@ -25,6 +26,31 @@ const plan = (recomposition?: unknown, expects: any[] = [expect(), expect({ afte
   ({ bucket: '103', blocks: [], steps: [], replacements: [], expects, ...(recomposition === undefined ? {} : { recomposition }) }) as unknown as PlanSlots;
 const declared = (slots: Array<{ slot: string; assertions: string[] }>, over: Record<string, unknown> = {}) => ({ receipt: RECEIPT, case_id: CASE_ID, slots, rebindings: [], ...over });
 const e1 = (...assertions: string[]) => [{ slot: 'e1', assertions }];
+
+test('a unique structured observation can serve its own source without an invented checkpoint', () => {
+  const actual = plan(declared(e1(QUOTE_REF)), []);
+  actual.steps = [{object:'fixture',method:'read',args:[],keywords:{context:'outside'}}];
+  const rule = { after:1,expectation:QUOTE_REF,criterion:'observed@1' };
+  actual.execution_requirements = [rule];
+  const input = {execution_requirements:[rule]};
+  assert.deepEqual(bindObservationSlots(input,proof().record).slot_bindings,e1(QUOTE_REF));
+  assert.equal(bindObservationSlots(input,proof().record).execution_requirements,input.execution_requirements);
+  assert.deepEqual(bindObservationSlots({...input,slot_bindings:e1('bad')},proof().record).slot_bindings,e1('bad'));
+  assert.equal(bindObservationSlots({execution_requirements:[rule,rule]},proof().record).slot_bindings,undefined);
+  assert.deepEqual(recompositionGaps(actual,proof()),[]);
+  const source = proof();
+  source.record.expected_results.slots[0].criterion_id = rule.criterion;
+  assert.deepEqual(recompositionGaps(actual,source),[]);
+  for (const rules of [[{...rule,expectation:SOURCE}],[{...rule,after:2}],[{...rule,criterion:'other'}],[rule,rule]]) {
+    assert.ok(recompositionGaps({...actual,execution_requirements:rules},source).length);
+  }
+  assert.ok(recompositionGaps({...actual,steps:[{...actual.steps[0],cleanup:true}]},source).length);
+  assert.ok(recompositionGaps({...actual,recomposition:declared(e1('1'))},source).length);
+  assert.ok(recompositionGaps({...actual,recomposition:declared(e1())},source).length);
+  assert.ok(recompositionGaps({...actual,recomposition:declared([])},source).length);
+  source.record.expected_results.slots.push({...source.record.expected_results.slots[0],slot_id:'e2'});
+  assert.ok(recompositionGaps({...actual,recomposition:declared([...e1(),{slot:'e2',assertions:[]}])},source).length);
+});
 const only = (issues: Array<{ message: string; verdict: string }>) => { assert.equal(issues.length, 1, JSON.stringify(issues)); return issues[0]!; };
 const has = (text: string, ...parts: string[]) => { for (const part of parts) assert.ok(text.includes(part), `missing ${JSON.stringify(part)} in: ${text}`); };
 

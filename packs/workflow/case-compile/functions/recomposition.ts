@@ -164,6 +164,16 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
     }
     for (const slot of recordSlots) {
         const rows = use.slots.filter(r => r.slot === slot.slot_id);
+        // A structured observation binds the frozen expectation directly. It has no physical assertion id.
+        if (rows.length === 1 && rows[0].assertions.length === 1 && slots.execution_requirements?.length) {
+            const atom = atomOf(slot);
+            const matches = slots.execution_requirements.filter(rule => rule.expectation === atom?.quote_ref);
+            const row = matches[0];
+            if (atom?.kind === 'expectation' && matches.length === 1 && row && rows[0].assertions[0] === row.expectation &&
+                recordSlots.filter(s => atomOf(s)?.quote_ref === row.expectation).length === 1 &&
+                (slot.criterion_id === undefined || slot.criterion_id === row.criterion) &&
+                slots.steps[row.after - 1] && !slots.steps[row.after - 1].cleanup) continue;
+        }
         if (rows.length !== 1 || !rows[0].assertions.length) {
             const offered = serving(slot);
             note(refusalText({

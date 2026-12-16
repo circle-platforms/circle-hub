@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "4aef65a455892ea1ca59313c4c684a2a8387cfafda49760ccefbe42efa91ae6a",
-      "size": 13641
+      "sha256": "4b80e5a83c0c29aa1cc4e0ffa938ad470a88f86ac51e43248f6406a87cdf9266",
+      "size": 13866
     },
     {
       "path": "checks.json",
@@ -50,8 +50,8 @@
     },
     {
       "path": "functions/execution-context.ts",
-      "sha256": "e2510b29f1693e0d582d9c1bc66a5b6d70f47a281b4b8d6049af258376c67631",
-      "size": 4151
+      "sha256": "7c2b4679265721086bc66504a809eb09bb69f727c2a09976cd8284953e6ceb6c",
+      "size": 4593
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "f65270b6b3efbb2ea2c82e182f4ac829307fb9f424c9485dcc0c818639d865df",
-      "size": 5393
+      "sha256": "bd2c92a350e57a65e9adad4bd68a5bc6e9337a6484d8d88a1866de1b119d9c62",
+      "size": 5410
     },
     {
       "path": "functions/record-shape.ts",
@@ -200,8 +200,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "3f14da45b77b81320d652e8ffac29866ae077c333d3c99feeca5ad7ee044bbc9",
-      "size": 30898
+      "sha256": "ce51e96f0114d3703bc2290166e268cfce6854def3aa92d73d48aeedf2b043e7",
+      "size": 32922
     },
     {
       "path": "tables/codes.json",
@@ -225,8 +225,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "085e442203ccb038922ce1410e3492f5a0eed0cbb08ee46cedb2c66919b6420f",
-      "size": 24978
+      "sha256": "ad7107da64f76ecc37f2b801b32ab5ec56ae38693ca7413d4d29f030af04116b",
+      "size": 26666
     },
     {
       "path": "tools/check-record.cli.json",

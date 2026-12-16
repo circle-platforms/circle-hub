@@ -287,7 +287,7 @@ export default function check(input: unknown): Outcome[] {
   if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
   const unverified = checked.find(v => v.verdict === 'inconc');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未核对。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
-  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts);
+  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts,slots.slots.steps);
   fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
   const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
   // Several cases (decision 104): the run froze, from the plan run's accepted result, every case's accepted plan and catalog
