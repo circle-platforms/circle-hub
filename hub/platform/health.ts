@@ -89,10 +89,20 @@ export function portAnswers(port: number, timeoutMs = 1000, host = LOOPBACK): Pr
   });
 }
 
-/** A malformed or unreadable kernel inventory is unknown, never proof of an idle port. */
+/** The IPv6 inventory of a kernel without IPv6: no IPv6 socket can listen, so the table is empty. */
+const NO_IPV6 = '  sl  local_address remote_address st\n';
+
+/**
+ * A malformed or unreadable kernel inventory is unknown, never proof of an idle port. One absence is not unknown:
+ * a kernel booted with IPv6 turned off (ipv6.disable=1) has no /proc/net/tcp6, and then nothing listens on IPv6.
+ */
 export async function linuxPortOccupied(port: number, read: (path: string) => Promise<string> = path => readFile(path, 'utf8')): Promise<boolean> {
   try {
-    const tables = await Promise.all([read('/proc/net/tcp'), read('/proc/net/tcp6')]);
+    const ipv6 = read('/proc/net/tcp6').catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code === 'ENOENT') return NO_IPV6;
+      throw error;
+    });
+    const tables = await Promise.all([read('/proc/net/tcp'), ipv6]);
     const target = port.toString(16).toUpperCase().padStart(4, '0');
     for (let table = 0; table < tables.length; table++) {
       const lines = tables[table]!.split('\n');
