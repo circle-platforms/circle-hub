@@ -113,7 +113,7 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
     let g: string; try { g = encodeG(step, gOptions(step.object, step.method, contract, profile)); } catch (e) { return reject(at(`/steps/${i}/G`), e instanceof Error ? e.message : 'G 无法往返'); }
     const assertions = [];
     for (const [k, expect] of slots.expects.entries()) if (expect.after === i + 1) {
-      if (!blockMeta(slots)&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell')) reject(at(`/expects/${k}/after`), '期望不能跟在等待或断言之后');
+      if (!blockMeta(slots)&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell' || v === 'device_readonly_shell')) reject(at(`/expects/${k}/after`), '期望不能跟在等待或断言之后');
       if (!expect.register&&!hasSingleLineValue(expect.text)) reject(at(`/expects/${k}/text`), '断言必须是有效单行原文，没有边缘空白、公式前缀或占位符');
       const target=assertionTarget(contract,profile,expect);if(!target)reject(at(`/expects/${k}`),'缺断言方法声明');
       const assertionSeat=profile.seats.find(value=>value.object===target!.call.object);

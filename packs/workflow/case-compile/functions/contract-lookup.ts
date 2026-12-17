@@ -205,10 +205,8 @@ function parameterLines(entry: Row, allowed: AllowedCall | undefined, authority:
   return out;
 }
 
-const HOST_LINE = '命令写成静态一行，不含 shell 动态写法：$、反引号、引号外的 * ? [ ] { } ~ ; | & < >';
-
 function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[] {
-  const out = [`#   效果 ${effect.id}：预算 ${effect.budget} 次（一份计划里这个效果被调用的总次数超过它会被拒）；角色 ${list(effect.roles)}。`];
+  const out = [`#   效果 ${effect.id}：不限单条计划调用次数（合约原记预算 ${effect.budget} 次）；角色 ${list(effect.roles)}。`];
   if (effect.commands !== undefined && (effect.commands.length > 0 || effect.roles.includes('device_cli'))) {
     const lines = effect.commands.map((identity) => commandLine(identity)).filter((line): line is string => line !== null);
     const shown = lines.slice(0, CONTRACT_BOUNDS.commands);
@@ -222,10 +220,16 @@ function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[]
       ? '#     没有声明命令范围，合约也没有破坏性命令声明：设备命令不能按命令树放行。'
       : `#     没有声明命令范围：锁定命令树里的命令都在范围内，除了合约声明的破坏性命令（exact ${destructive.exact.length} 条、prefixes ${destructive.prefixes.length} 条、segments ${destructive.segments.length} 个）。`);
   }
-  for (const program of effect.allowed_programs ?? []) out.push(`#     允许的程序：${program.program}（${program.addressPrefix === undefined ? '' : `以 ${program.addressPrefix} 开头的词必须是地址；`}${HOST_LINE}）`);
+  if (effect.roles.includes('host_shell')) {
+    out.push('#     主机命令（host_shell）：接受单行、引号成对且不以反斜杠结尾的 Linux root shell 命令（允许管道、重定向、连接符、子命令与后台语法；不限于字面表或程序白名单，不限调用次数）。');
+  }
+  if (effect.roles.includes('device_readonly_shell')) {
+    out.push('#     设备后台只读 shell（device_readonly_shell）：接受单行、引号成对的只读 Linux 命令与安全管道（仅限白名单只读工具，禁止写重定向、命令替换、后台运行与改配/提权命令；不走设备 CLI 命令树，无清理义务）。');
+  }
+  for (const program of effect.allowed_programs ?? []) out.push(`#     合约登记程序：${program.program}${program.addressPrefix === undefined ? '' : `（静态单行调用时以 ${program.addressPrefix} 开头的词按地址核对）`}`);
   if (effect.allowed_literals.length > 0) {
     const shown = effect.allowed_literals.slice(0, CONTRACT_BOUNDS.literals);
-    out.push(`#     允许的字面命令（合约原文，主机命令可以整条等于其中之一；共 ${effect.allowed_literals.length} 条${effect.allowed_literals.length > shown.length ? `，显示前 ${shown.length} 条` : ''}）：`);
+    out.push(`#     合约参考字面命令（共 ${effect.allowed_literals.length} 条${effect.allowed_literals.length > shown.length ? `，显示前 ${shown.length} 条` : ''}）：`);
     let clipped = 0;
     for (const literal of shown) {
       const text = clip(literal, CONTRACT_BOUNDS.literalChars);

@@ -34,6 +34,7 @@ import { summarizeRunPlanSchema } from '../functions/plan-ir.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import {
+  isInsideRoot,
   resolveCwdRoots,
   resolveExistingDirInsideCwd,
   resolveExistingFileInsideCwd,
@@ -61,6 +62,9 @@ const OPTIONS: Record<string, boolean> = {
   'prior-returns': false,
   'prior-answers': false,
   'prior-notes': false,
+  booking: false,
+  inventory: false,
+  bed: false,
 };
 const USAGE =
   "node <技能目录>/tools/task-brief.ts --role '<用例重组|脚本编写|保真核对|失败分析>' --case <用例或范围> --brief <简报或输入路径> --out <目标文件路径> --task-file <任务文件路径> [--scope <范围文件>] [--note '<补充说明>'] [--round <轮次>] [--run <运行目录>] [--item <条目JSON>] [--brief-json <结构简报JSON>] [--prior-plans <路径...>] [--prior-returns <目录...>] [--prior-answers <路径...>] [--prior-notes <路径...>] | --batch <批量清单或核对目录> --task-dir <核对任务目录>";
@@ -87,6 +91,9 @@ export interface BuildTaskBriefOptions {
   priorReturns?: string;
   priorAnswers?: string;
   priorNotes?: string;
+  booking?: string;
+  inventory?: string;
+  bed?: string;
   cwd?: string;
   packRoot?: string;
 }
@@ -409,6 +416,79 @@ async function resolveOptionalRunContext(cwd: ResolvedCwd, options: BuildTaskBri
   return null;
 }
 
+const RUN_ID_RE = /^run_[a-z0-9]+$/;
+const safeCliText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && !/[\r\n\0'"]/.test(value);
+
+async function readLocalJsonInsideCwd(cwd: ResolvedCwd, fullPath: string): Promise<Record<string, unknown> | null> {
+  if (!isInsideRoot(fullPath, cwd.canonical)) return null;
+  const st = await lstat(fullPath).catch(() => null);
+  if (!st || !st.isFile() || st.isSymbolicLink()) return null;
+  try {
+    const parsed: unknown = JSON.parse(await readFile(fullPath, 'utf8'));
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveHostReadConfig(
+  cwd: ResolvedCwd,
+  options: BuildTaskBriefOptions,
+  irRunDir: string | undefined,
+  compileBrief: CompileBriefV1 | undefined,
+): Promise<{ booking: string; inventory: string; bed?: string } | undefined> {
+  let booking = safeCliText(options.booking) ? options.booking.trim() : undefined;
+  let inventory = safeCliText(options.inventory) ? options.inventory.trim() : undefined;
+  let bed = safeCliText(options.bed) ? options.bed.trim() : undefined;
+
+  const openCandidates: string[] = [];
+  if (irRunDir) openCandidates.push(join(dirname(irRunDir), 'open-compile.json'));
+  const rootOpen = join(cwd.canonical, 'open-compile.json');
+  if (!openCandidates.includes(rootOpen)) openCandidates.push(rootOpen);
+
+  for (const candidate of openCandidates) {
+    const open = await readLocalJsonInsideCwd(cwd, candidate);
+    if (!open) continue;
+    if (!booking && safeCliText(open.booking) && RUN_ID_RE.test(open.booking.trim())) booking = open.booking.trim();
+    if (!inventory && safeCliText(open.inventory)) inventory = open.inventory.trim();
+    if (!bed && safeCliText(open.bed)) bed = open.bed.trim();
+  }
+
+  if (irRunDir && (!booking || !inventory || !bed)) {
+    const runMeta = await readLocalJsonInsideCwd(cwd, join(irRunDir, 'run.json'));
+    if (runMeta) {
+      if (!booking) {
+        const direct = safeCliText(runMeta.booking) && RUN_ID_RE.test(runMeta.booking.trim()) ? runMeta.booking.trim()
+          : safeCliText(runMeta.predecessor) && RUN_ID_RE.test(runMeta.predecessor.trim()) ? runMeta.predecessor.trim()
+          : undefined;
+        if (direct) booking = direct;
+      }
+      if (!inventory && Array.isArray(runMeta.sources)) {
+        const inv = runMeta.sources.find((s): s is Record<string, unknown> => isRecord(s) && s.slot === 'inventory');
+        if (inv && safeCliText(inv.external)) inventory = inv.external.trim();
+      }
+      if (!bed && Array.isArray(runMeta.groups)) {
+        for (const group of runMeta.groups) {
+          if (!isRecord(group)) continue;
+          const candidateBed = safeCliText(group.bed) ? group.bed.trim()
+            : isRecord(group.profile) && safeCliText(group.profile.bed) ? group.profile.bed.trim()
+            : undefined;
+          if (candidateBed) { bed = candidateBed; break; }
+        }
+      }
+    }
+    if (!bed) {
+      const profile = await readLocalJsonInsideCwd(cwd, join(irRunDir, 'sources', 'profile.json'));
+      if (profile && safeCliText(profile.bed)) bed = profile.bed.trim();
+    }
+  }
+  if (!bed && safeCliText(compileBrief?.materials.bed_facts.bed_name)) {
+    bed = compileBrief!.materials.bed_facts.bed_name.trim();
+  }
+  if (!booking || !RUN_ID_RE.test(booking) || !inventory) return undefined;
+  return { booking, inventory, ...(bed ? { bed } : {}) };
+}
+
 async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSpec): Promise<ResolvedRoleReference[]> {
   const resolved: ResolvedRoleReference[] = [];
   for (const ref of role.referenceFiles) {
@@ -571,11 +651,13 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const frozenRunDir = options.runDir !== undefined && (role.key === 'plan' || role.key === 'recompose') ? resolveRunDirectory(options.runDir, cwd).canonical : undefined;
   const irRunDir = role.key === 'plan' ? (frozenRunDir ?? runCtx?.directory) : undefined;
   const irSchemaSummary = irRunDir ? await summarizeRunPlanSchema(irRunDir) : null;
+  const hostRead = role.key === 'plan' ? await resolveHostReadConfig(cwd, options, irRunDir, compileBrief) : undefined;
   let brief = renderTaskBrief({
     ...(caseTitle === undefined ? {} : { caseTitle }),
     role,
     ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
     ...(irSchemaSummary ? { irSchemaSummary } : {}),
+    ...(hostRead ? { hostRead } : {}),
     caseRef,
     briefPath,
     outPath,
@@ -1004,6 +1086,9 @@ export async function main(argv: string[]): Promise<number> {
       ...(args['prior-returns'] !== undefined ? { priorReturns: args['prior-returns'] } : {}),
       ...(args['prior-answers'] !== undefined ? { priorAnswers: args['prior-answers'] } : {}),
       ...(args['prior-notes'] !== undefined ? { priorNotes: args['prior-notes'] } : {}),
+      ...(args.booking !== undefined ? { booking: args.booking } : {}),
+      ...(args.inventory !== undefined ? { inventory: args.inventory } : {}),
+      ...(args.bed !== undefined ? { bed: args.bed } : {}),
     });
     process.stdout.write(`${written.dispatchPrompt}\n`);
     return 0;

@@ -153,7 +153,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     for (const expect of plan.expects.filter((v) => v.after === i + 1)) {
       const actual = executionByRow.get(row); const cells = grid(row);
       const target=assertionTarget(recipe.contract,profile,expect),expected=target?assertionCells(expect,target):null;
-      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的期望或检查设备输出的写法与自动化用例不一致');
+      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell'||role==='device_readonly_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的期望或检查设备输出的写法与自动化用例不一致');
       row++;
     }
   }

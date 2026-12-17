@@ -69,6 +69,12 @@ export const TAUGHT_PLACEHOLDERS: Record<string, string> = {
   请求JSON: 'plumb-req.json',
   令牌文件: 'token.txt',
   值: 'synthetic',
+  测试主机名: 'client0',
+  '只读 Linux 命令': 'uname -sr',
+  'host-reads/下相对路径': 'host-reads/env-client0.txt',
+  文件名: 'env-client0',
+  'doc:doc:名字': 'doc:doc:bed-topology',
+  测试环境名: 'bed-a',
 };
 
 const META_QUOTED = "node '<技能目录>/tools/<脚本>.ts' --选项 值";

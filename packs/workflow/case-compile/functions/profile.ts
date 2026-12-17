@@ -155,6 +155,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       if (!param || param.redacted) issue(pat, '参数不在签名里或是脱敏凭据参数');
       if (typeof role !== 'string' || (!FORMAT.parameter_roles.includes(role)&&!method?.authority?.roles[role])) issue(pat, '不认识的参数角色');
       if (role === 'device_cli' && !seats.some((v) => v.object === raw.object)) issue(pat, '设备命令参数没有匹配的座位');
+      if (role === 'device_readonly_shell' && !seats.some((v) => v.object === raw.object)) issue(pat, '设备只读 shell 参数没有匹配的座位');
       if (role === 'host_shell' && !hosts.some((v) => v.object === raw.object && v.method === raw.method)) issue(pat, '主机 shell 参数没有匹配的主机方法');
       if (typeof role === 'string') parameters[name] = role;
     }

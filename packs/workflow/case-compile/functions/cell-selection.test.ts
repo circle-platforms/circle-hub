@@ -101,11 +101,12 @@ test('the same template text retains each distinct input reference',()=>{
 test('runtime parameters cannot replace command words or consume extra literal arguments',()=>{
  for(const line of ['demo {} 5','demo set {} extra']){const input=recipe();input.slots.blocks[2].call.args=[line];const parsed=readSlots(input.slots);assert.ok(parsed.ok);if(parsed.ok)assert.ok(planCommands(input.contract,input.profile,parsed.slots,input.catalog).problems.some(problem=>problem.verdict==='fail'));}
 });
-test('a declared host program accepts the bound position while its other syntax rules remain',()=>{
+test('host_shell with bound cell accepts single-line balanced shell commands and refuses unbalanced or multiline text',()=>{
  const input=recipe(),document=structuredClone(input.contractDoc) as any;document.effects.host.allowed_literals=[];document.effects.host.allowed_programs=[{program:'echo'}];const contract=signTypedRuntime(document),profile={...input.profileDoc,runtime:{...input.profileDoc.runtime }};
  input.slots.blocks[2]={kind:'STEP',id:'configure',input_register:'selected',call:{object:'client',method:'shell',args:['echo {}'],keywords:{}}};input.slots.blocks.pop();
  const subject=(data:unknown)=>input.subject(data,{contract,profile});assert.ok(checkContractShape(subject(input.slots)).every(outcome=>outcome.verdict==='pass'));
- for(const line of ['another {}','echo {}; other']){const data=structuredClone(input.slots);data.blocks[2].call.args=[line];assert.ok(checkContractShape(subject(data)).some(outcome=>outcome.verdict==='fail'));}
+ for(const line of ['another {}','echo {}; other']){const data=structuredClone(input.slots);data.blocks[2].call.args=[line];assert.ok(checkContractShape(subject(data)).every(outcome=>outcome.verdict==='pass'),line);}
+ for(const line of ['echo "unclosed {}','echo {}\\','echo {}\nother']){const data=structuredClone(input.slots);data.blocks[2].call.args=[line];assert.ok(checkContractShape(subject(data)).some(outcome=>outcome.verdict==='fail'),line);}
 });
 
 function addressScenario(mode:'direct'|'command'|'host',member=true){
