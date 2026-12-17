@@ -1,5 +1,4 @@
-import {timeline,comparisons} from './charts.ts';
-import {technicalCode} from './presentation.ts';
+import {timeline,viewSwitch} from './charts.ts';
 import { count } from './numbers.ts';
 // The tasks of the console (the design canvas's 任务 board): a run with the result display rule 20 derives, its head and the
 // waterfall of what happened, built only from what the Hub recorded: the call log lines of the run (each bar is the Hub's
@@ -13,11 +12,13 @@ import { isUnknownVerdict, type LayerResult, type RequirementResult } from '../.
 import type { RunDetail, RunRequestView, RunStatistics } from '../../ports.ts';
 import type { CallLogLine } from '../../records/api.ts';
 import {runStatistics} from '../../runs/api.ts';
-import { code, html, link, type Html } from './html.ts';
-import { pendingCount, phaseOf, primaryResult, statisticsDot, statisticsFill, taskChip } from './status.ts';
-import { card, kpi, chip, duration, when, fullTime, clock, localMinute, type DotState } from './ui.ts';
+import { code, html, type Html } from './html.ts';
+import { TASK_STATE, primaryResult, taskState } from './status.ts';
+import { box, kpi, duration, fullTime, rowList, type DotState } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { environmentState } from './connections.ts';
+import { BASE } from 'circle-design/base';
+import { statsClass } from 'circle-design/components/stat';
 
 export interface TaskRow {
   run: RunRecordView;
@@ -61,14 +62,29 @@ export async function loadTasks(ctx: PageContext, runs: readonly RunRecordView[]
   });
 }
 
+/** asked: everyone the request waits for. */
+export interface WaitingRequest extends RunRequestView { readonly asked: readonly string[] }
+
+/** The Hub asks an administrator again once a deadline passes: the new request names the overdue one as its source, and only an answer to that one closes it. So it is the same request, now also asked of the administrator. */
+export function stillWaiting(requests: readonly RunRequestView[]): WaitingRequest[] {
+  const open = requests.filter((request) => request.answered_by === null), byRecord = new Map(open.map((request) => [request.record, request]));
+  const first = (request: RunRequestView): RunRequestView => {
+    const seen = new Set<string>();
+    let at = request;
+    for (let before = byRecord.get(at.source); before !== undefined && !seen.has(before.record); before = byRecord.get(at.source)) { seen.add(at.record); at = before; }
+    return at;
+  };
+  return [...Map.groupBy(open, first)].map(([request, all]) => ({ ...request, asked: [...new Set([request.audience, ...all.map(({ audience }) => audience)])] }));
+}
+
 /** The unanswered requests of the listed tasks: a page never needs the requests of any other run. */
-export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[]): Promise<RunRequestView[]> {
+export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[]): Promise<WaitingRequest[]> {
   if (!tasks.length) return [];
   if (ctx.deps.runs.listWaitingRequestsForRuns) {
-    return (await ctx.deps.runs.listWaitingRequestsForRuns(ctx.principal, tasks.map((task) => task.run.run))).filter((r) => r.answered_by === null);
+    return stillWaiting(await ctx.deps.runs.listWaitingRequestsForRuns(ctx.principal, tasks.map((task) => task.run.run)));
   }
   if (!ctx.deps.runs.listRequests) return [];
-  return (await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat().filter((r) => r.answered_by === null);
+  return stillWaiting((await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat());
 }
 
 /**
@@ -103,27 +119,6 @@ export function taskTitle(run: Pick<RunRecordView, 'pack'|'pack_space'>, titles:
   return titles.get(`${space}/${run.pack}`) ?? (space==='team'?titles.get(run.pack):undefined) ?? titles.get(`${space}/${id}`) ?? (space==='team'?titles.get(id):undefined) ?? '工作流名称暂不可读';
 }
 
-export function resultCell(row: Pick<TaskRow, 'statistics' | 'pending' | 'lastActivityAt'>): Html {
-  const awaiting = row.statistics?.phase === 'awaiting' && row.lastActivityAt
-    ? html` <span class="ch-meta">还没有提交结果（最近一次活动 ${localMinute(row.lastActivityAt)}）</span>`
-    : '';
-  return html`${taskChip(row.statistics)}${row.statistics?.disposition === 'accepted' && row.pending > 0 ? html` ${chip(`${row.pending} 项未决`, 'unknown')}` : ''}${awaiting}`;
-}
-
-// ---------------------------------------------------------------- the head of one task
-
-export async function taskHead(ctx: PageContext, detail: RunDetail, titles: ReadonlyMap<string, string>): Promise<Html> {
-  const run = detail.run;
-  const statistics = runStatistics(detail);
-  const pending = pendingCount(detail);
-  const who = run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner);
-  const line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
-  return card(null, html`<div class="dhead"><div class="grow">
-<div class="ch-actions"><h2 class="ch-panel-title" title="需人工处理的事项在对应的客户端中完成">${taskTitle(run, titles)}</h2>${resultCell({ statistics, pending })}</div>
-<p class="ch-meta">工作流 ${taskTitle(run,titles)}${line ? ` · ${line}` : ''} · 执行人 ${who} · 开始于 ${when(run.started_at)}</p>
-</div></div>`);
-}
-
 // ---------------------------------------------------------------- the waterfall
 
 /** One step of a task's waterfall: times in milliseconds since the epoch, a fill class and a dot state for the page. */
@@ -150,6 +145,13 @@ export const TOOL_LABELS: ReadonlyMap<string, string> = new Map(TOOLS.map((tool)
 /** A tool of the call log by its Chinese name; a protocol method that is not a tool keeps its name. */
 export const toolName = (tool: string): string => TOOL_LABELS.get(tool) ?? tool;
 
+/** What a client asks of the Hub that is no tool, by the names of the MCP protocol, as the list of all calls says it. */
+const PROTOCOL_CALLS: ReadonlyMap<string, string> = new Map([
+  ['initialize', '建立连接'], ['ping', '检查连接'], ['tools/list', '读取工具列表'], ['resources/list', '读取资源列表'], ['resources/read', '读取资源'], ['resources/templates/list', '读取资源模板'],
+  ['prompts/list', '读取提示列表'], ['prompts/get', '读取提示'], ['completion/complete', '补全参数'], ['logging/setLevel', '设置日志级别'],
+]);
+export const callName = (tool: string): string => TOOL_LABELS.get(tool) ?? PROTOCOL_CALLS.get(tool) ?? tool;
+
 function callDot(line: CallLogLine): DotState {
   if (line.call_result !== 'ok') return 'down';
   if (line.acceptance === 'not_accepted') return 'warn';
@@ -170,7 +172,6 @@ function requirementLook(results: readonly RequirementResult[]): { fill: string;
   const layers = results.flatMap((r) => r.layers);
   if (layers.some((l) => l.verdict === 'fail' || l.verdict === 'error')) return { fill: 'fill-fail', dot: 'down' };
   if (layers.some((l) => isUnknownVerdict(l)) || results.some((r) => r.status === 'pending')) return { fill: 'fill-wait', dot: 'unknown' };
-  if (layers.some((l) => l.verdict === 'pass' && l.confirmed === false)) return { fill: 'fill-hand', dot: 'info' };
   return { fill: 'fill-hub', dot: 'ok' };
 }
 
@@ -292,12 +293,14 @@ export async function taskSteps(ctx: PageContext, detail: RunDetail, calls: read
 
   const statistics = runStatistics(detail);
   const resultMoment = resultAt ?? (lines.length > 0 ? Date.parse(lines[lines.length - 1].at) : Date.parse(run.started_at));
-  steps.push({ name: '任务结果', sub: uiLabelOf('run_phase', statistics.phase), fill: statisticsFill(statistics), dot: statisticsDot(statistics), start: resultMoment, end: resultMoment, point: true, depth: 0, dur: '' });
+  steps.push({ name: '任务结果', sub: TASK_STATE[taskState(statistics)].text, fill: TASK_STATE[taskState(statistics)].fill, dot: TASK_STATE[taskState(statistics)].dot, start: resultMoment, end: resultMoment, point: true, depth: 0, dur: '' });
   return steps;
 }
 
-/** The execution process of one task, then its longest steps. */
-export async function taskWaterfall(ctx: PageContext, detail: RunDetail, read?: readonly CallLogLine[]): Promise<Html> {
+/** How much of the timeline's width a wait that is still open takes after the last thing on record. */
+const OPEN_SHARE = 0.15;
+/** The execution process of one task on a timeline, and its longest calls. */
+export async function taskWaterfall(ctx: PageContext, detail: RunDetail, read?: readonly CallLogLine[]): Promise<{ process: Html; longest: Html | '' }> {
   const now = (ctx.deps.now?.() ?? new Date()).getTime();
   let calls: readonly CallLogLine[] = read ?? [];
   let callsShown = true;
@@ -311,27 +314,19 @@ export async function taskWaterfall(ctx: PageContext, detail: RunDetail, read?: 
   const steps = await taskSteps(ctx, detail, calls, now);
   const started = Date.parse(detail.run.started_at);
   const t0 = Math.min(started, ...steps.map((s) => s.start).filter(Number.isFinite));
-  let t1 = Math.max(...steps.map((s) => s.end).filter(Number.isFinite), t0);
-  if (t1 - t0 < 1000) t1 = t0 + 1000;
-  const open = steps.some((s) => s.open === true);
+  // The scale covers what is on record. A wait that is still open runs to the right edge: drawn to now, a day of waiting would press the calls into one line.
+  const last = Math.max(t0 + 1000, ...steps.map((s) => s.open === true ? s.start : s.end).filter(Number.isFinite));
+  const edge = last + (last - t0) * OPEN_SHARE;
   const toolCalls = calls.length;
-  const pending = pendingCount(detail);
-  const waiting = steps.filter((s) => s.open === true).reduce((sum, s) => sum + (s.count ?? 1), 0);
   const total = calls.length === 0 ? null : Date.parse([...calls].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0].at) - Math.min(...calls.map((c) => Date.parse(c.at) - c.duration_ms));
-  const summary=html`<div class="ch-stats">${kpi('工具调用',toolCalls)}${kpi('条目',detail.run.items.length)}${kpi('未决项',pending)}${kpi(uiLabelOf('request_status','waiting'),waiting)}${kpi('从第一次调用到最后一次',total===null?'暂无数据':duration(total))}</div>`;
-  const process=card({title:'执行过程',hint:'工具调用跨度是 Hub 处理时间；调用间空档未由 Hub 观测，不代表客户端计算耗时或执行位置。等待回应中的右端是当前截至时间。执行标记按核对时间（缺失时按任务起点）定位，不表示执行完成时间。'},html`${summary}${timeline('执行过程',steps.map(s=>({label:s.name,detail:[s.sub,s.dur].filter(Boolean).join(' · '),start:s.start,end:s.end,point:s.point})),open?'截至 '+clock(now):clock(t0)+' 至 '+clock(t1))}${callsShown?'':html`<p class="ch-meta">调用记录暂不可用，只显示 Hub 校验与请求。</p>`}`);
+  const summary=html`<div class="${statsClass({ plain: true })}">${kpi('工具调用',toolCalls)}${kpi('从第一次调用到最后一次',total===null?'暂无数据':duration(total))}</div>`;
+  const process=box({title:'执行过程',meta:`${fullTime(new Date(t0).toISOString())} 开始`,hint:'条的长度是 Hub 处理这次调用用的时间，调用之间的空档不是 Hub 的耗时。还在等待的请求画到右边缘，不按比例。',tail:viewSwitch('task-process','执行过程')},html`${summary}${timeline('执行过程',steps.map(s=>({label:s.name,detail:[s.sub,s.dur].filter(Boolean).join(' · '),start:s.start,end:s.open===true?edge:s.end,point:s.point,open:s.open})),undefined,{untitled:true,switched:true})}${callsShown?'':html`<p class="${BASE.meta}">调用记录暂不可用，只显示 Hub 校验与请求。</p>`}`);
   const slow=[...calls].sort((a,b)=>b.duration_ms-a.duration_ms).slice(0,3);
-  const longest=slow.length?comparisons('耗时最长的调用',slow.map(line=>({label:toolName(line.tool),value:line.duration_ms})),undefined,{rows:'调用',column:'耗时（毫秒）',unit:'毫秒'}):'';
-  return html`${process}${longest === '' ? '' : html`<div>${longest}</div>`}`;
+  return {process,longest:slow.length<2?'':box({title:'耗时最长的调用'},rowList(slow.map(line=>({title:callName(line.tool),time:duration(line.duration_ms)})),{label:'耗时最长的调用',lined:true,flush:true}),{flush:true})};
 }
 
-/** A tool of the call log by its Chinese name, with the name the protocol uses (a method that is not a tool shows only that). */
+/** What was called, by its name in words; a tool of a component has only its own name. */
 export function toolCell(tool: string): Html {
-  const label = TOOL_LABELS.get(tool);
-  return label === undefined ? code(tool) : html`${label} ${code(tool)}`;
-}
-
-/** A link to the full record of a run, for the list rows. */
-export function runLink(run: Pick<RunRecordView, 'run'>, text: unknown): Html {
-  return link(`/console/runs/${run.run}`, text);
+  const name = callName(tool);
+  return name === tool ? code(tool) : html`${name}`;
 }

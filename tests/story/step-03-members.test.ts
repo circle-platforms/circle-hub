@@ -70,6 +70,24 @@ test('S03-1 管理员两种都能加：添加成员页上同样可以选管理�
   }
 });
 
+test('S03-1 管理员在团队页建一个团队：做完还在团队页，并说一次结果；返回的地址只认这个控制台的页面', SLOW, async () => {
+  const hub = await story();
+  const admin = await hub.adminBrowser();
+  const made = await admin.submit('/console/team', '/console/admin/do/team-create', { name: 'synthetic-team-stay' });
+  assert.equal(made.status, 303, visibleText(made.body));
+  assert.equal(made.headers.location, '/console/team');
+  const back = await admin.get('/console/team');
+  assert.match(back.body, /data-toast-success/);
+  assert.match(visibleText(back.body), /synthetic-team-stay/);
+  assert.doesNotMatch((await admin.get('/console/team')).body, /data-toast-success/, '只说一次');
+  const fields = hiddenFields(back.body);
+  for (const [at, elsewhere] of ['https://192.0.2.9/console/', '//192.0.2.9/console/', '/console/../../x', '/login'].entries()) {
+    const kept = await admin.post('/console/admin/do/team-create', { ...fields, name: `synthetic-team-${at}`, return_to: elsewhere });
+    assert.equal(kept.status, 200, elsewhere);
+    assert.equal(kept.headers.location, undefined, elsewhere);
+  }
+});
+
 test('S03-1 新加的管理员能打开管理页；只是普通成员的人登录控制台后打不开管理页（发布包、添加业务系统），也提交不了', SLOW, async () => {
   const hub = await story();
   const newAdmin = await hub.settle(await hub.createMember('synthetic-admin-d', 'admin'));

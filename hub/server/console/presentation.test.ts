@@ -4,6 +4,8 @@ import {parse,type DefaultTreeAdapterMap} from 'parse5';
 import {html,table} from './html.ts';
 import {technical,sourceBlock} from './presentation.ts';
 import type { PageContext } from './context.ts';
+import {byRole,read} from './testing-read.ts';
+import {tableWrapClass} from 'circle-design/components/data-table';
 
 type Node=DefaultTreeAdapterMap['node'];
 const text=(node:Node):string=>'value' in node?node.value:'childNodes' in node?node.childNodes.map(text).join(''):'';
@@ -17,8 +19,9 @@ test('technical identifiers require an explicit view while the table retains a n
  const source=table(['名称','版本'],[['合成知识',technical(html`<code>${hash}</code>`,'查看')]],'',undefined,{selected:0,hrefs:[url]}).text;
  assert.doesNotMatch(visible(parse(source)),new RegExp(hash));
  assert.match(visible(parse(source)),/合成知识查看/);
- assert.match(source,/class="ch-table-wrap" tabindex="0" role="region" aria-label="表格"/);
- assert.match(source,/class="is-selected" aria-selected="true"/);
+ // The console's tables are as wide as their columns' text unless a page says the table fills its region.
+ assert.equal(byRole(source,'region','表格').length,1,'a table scrolls in a region a keyboard reaches');assert.ok(read(source).some(el=>el.attrs.class===tableWrapClass({content:true,legible:true})),'as wide as its columns, in the legible size');assert.equal(byRole(source,'table').length,1);
+ assert.equal(read(source).filter(el=>el.attrs['aria-selected']==='true').length,1);
  assert.match(source,/data-row-href="\/console\/knowledge\/space\?scope=personal&amp;root=/);
  assert.match(source,/<th scope="col">名称<\/th>/);
 });
@@ -29,7 +32,7 @@ test('source panels use authorized readable names and exact quotations, with ref
  const rendered=(await sourceBlock(ctx,'src:'+sha,quote)).text;
  // The link names the original it opens, in text kept for screen readers: several sources on a page carry the same words.
  assert.match(visible(parse(rendered)),/合成来源.txt打开原文：合成来源.txt<合成逐字引文>查看引用/);
- assert.ok(rendered.includes('打开原文<span class="ch-visually-hidden">：合成来源.txt</span></a>'));
+ assert.ok(byRole(rendered,'link').some(a=>a.text==='打开原文：合成来源.txt'),'the link names the original it opens');
  assert.doesNotMatch(visible(parse(rendered)),new RegExp(sha));
  assert.match(rendered,/&lt;合成逐字引文&gt;/);
  ctx.deps.knowledge.spaces!.source=async()=>null;

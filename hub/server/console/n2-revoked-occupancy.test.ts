@@ -40,10 +40,10 @@ test('heldOccupancyForEnvironment keeps only the named holders and names the 测
   }]);
 });
 
-test('unassign confirmation lists 测试环境, since, and force_release checkboxes', () => {
+test('unassign confirmation lists 运行环境, since, and force_release checkboxes', () => {
   const empty = html`${unassignOccupancyFields([])}`.text;
   assert.match(empty, /没有读到/);
-  assert.doesNotMatch(empty, /运行环境/);
+  assert.doesNotMatch(empty, /测试环境/);
   const unknown = html`${unassignOccupancyFields(null)}`.text;
   assert.match(unknown, /占用暂不可读/);
   const held = html`${unassignOccupancyFields([{
@@ -53,12 +53,12 @@ test('unassign confirmation lists 测试环境, since, and force_release checkbo
     holderId: 'usr_a',
     holderName: '合成成员甲',
   }])}`.text;
-  assert.match(held, /测试环境「合成实验室」/);
+  assert.match(held, /运行环境「合成实验室」/);
   assert.match(held, /合成成员甲/);
   assert.match(held, /force_release/);
   assert.match(held, /synthetic\/zone\/a/);
   assert.match(held, /自 /);
-  assert.doesNotMatch(held, /运行环境/);
+  assert.doesNotMatch(held, /测试环境/);
   assert.match(commands.executorUnassignConsequence, /预订仍留在持有人名下/);
 });
 

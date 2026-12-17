@@ -1012,11 +1012,35 @@ export interface CallLogQuery extends PageQuery {
   runId?: string;
   /** The W3C trace id of one call. */
   traceId?: string;
+  /** One call by its own digest. */
+  digest?: string;
   /** The digest of the call arguments (`argumentDigest`), to find the calls made with exactly these arguments. */
   argsDigest?: string;
   /** Inclusive lower and exclusive upper bound on `at`. */
   from?: string;
   to?: string;
+}
+
+/** What one client session did in a period, tool by tool. A refused call is one the Hub answered with an error or did not accept; refusals counts them by error code. */
+export interface CallSession {
+  user: string;
+  session: string;
+  first: string;
+  last: string;
+  tools: Readonly<Record<string, { calls: number; refused: number; last: string; refusals: readonly { code: string | null; calls: number; last: string }[] }>>;
+  /** The runs the session started, oldest first. */
+  runs: readonly string[];
+}
+
+export interface CallSessionQuery {
+  /** The tools that count; a session that called none of them is left out. */
+  tools: readonly string[];
+  /** From when on; a query for one session or for named runs may leave it out. */
+  from?: string;
+  userId?: string;
+  sessionId?: string;
+  /** Only the calls of these runs. */
+  runs?: readonly string[];
 }
 
 export interface CallLogErrorCountQuery {
@@ -1040,6 +1064,8 @@ export interface CallLog {
    * on every query (a disabled account sees nothing, a demoted admin only their own calls). Newest first by default.
    */
   query(principal: Principal, query?: CallLogQuery): Promise<Page<CallLogLine>>;
+  /** The client sessions of a period, the one that called last first, under the rule of `query`: administrators see every account's, a user their own. */
+  sessions?(principal: Principal, query: CallSessionQuery): Promise<CallSession[]>;
   countRecentErrors?(query: CallLogErrorCountQuery): Promise<number>;
   /** The initialize declaration of this account, token and Hub-issued Mcp-Session-Id; null when the session declared none. */
   declaredClient?(userId:string,mcpSession:string|null,tokenId:string|null):Promise<{name:string;version:string|null}|null>;

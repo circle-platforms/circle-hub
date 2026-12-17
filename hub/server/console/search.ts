@@ -1,4 +1,4 @@
-import {evidence,technicalCode} from './presentation.ts';
+import {evidence} from './presentation.ts';
 // Search for the console (the interface doc's GET /search?q): matches among the tasks, task packs, knowledge (product
 // lines, their builds and version lines, a tree path in the current roots), records (call-log lines) and, for
 // administrators, members, each with the visibility of its own page. Bounded: the query is at most SEARCH_MAX_QUERY
@@ -6,17 +6,22 @@ import {evidence,technicalCode} from './presentation.ts';
 // the reader may see, records among the latest CALLS_SCANNED call-log lines (or exactly, by a run id, a tool or a
 // member's name), knowledge in at most MAX_LINES product lines. When a bound stopped a kind before its end, the answer
 // says that kind is partial: more matches may exist.
-import { uiLabelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
+import { isKnowledgeSearchScope, uiLabelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import { packPath } from './pack-display.ts';
-import { code, html, link, page, table } from './html.ts';
-import { byId, shownVersion } from './packs.ts';
+import { emptyBlock, href, html, link, page, pageLayout } from './html.ts';
+import { knowledgeSearchScopeLabel } from './knowledge-display.ts';
+import { runPath } from './routes.ts';
+import { byId, shownVersion } from './pack-listing.ts';
 import { spaceSearch } from './spaces.ts';
 import { warmUsers, type PageContext, type PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { RUN_ID, USER_ID } from './params.ts';
+import { taskNames } from './task-result.ts';
 import { TOOL_LABELS, packTitles, taskTitle } from './tasks.ts';
-import { filterForm } from './components.ts';
-import { card, sectionHead, when } from './ui.ts';
+import { filterField, filterForm, toolbar } from './components.ts';
+import { box, count, rowList, when } from './ui.ts';
+import { BASE } from 'circle-design/base';
+import { controlClass } from 'circle-design/components/text-field';
 
 export const SEARCH_MAX_QUERY = 100;
 export const SEARCH_MAX_HITS = 10;
@@ -26,7 +31,7 @@ const CALLS_SCANNED = 300;
 const MAX_LINES = 20;
 const MAX_ROOTS = 20;
 
-export interface TaskHit { run: string; title: string; pack: string; product: string | null; started_at: string; runner: string | null }
+export interface TaskHit { run: string; title: string; kind?: string; pack: string; product: string | null; started_at: string; runner: string | null }
 export interface PackHit { space?:string;id: string; title: string; kind: PackKind; kind_label: string }
 export type KnowledgeHit =
   | { kind: 'line'; product: string; title: string; names: string[] }
@@ -71,12 +76,13 @@ export async function searchHub(ctx: PageContext, raw: string, options: { skipKn
     for (const run of listing.items) {
       scanned += 1;
       const runner = run.runner === undefined ? null : await ctx.userName(run.runner);
-      if (matches(needle, run.run, run.pack, taskTitle(run, titles), run.product, run.version, run.build, runner)) {
+      const { name, kind } = taskNames(run, titles);
+      if (matches(needle, run.run, run.pack, name, taskTitle(run, titles), run.product, run.version, run.build, runner)) {
         if (results.tasks.length === SEARCH_MAX_HITS) {
           results.partial.tasks = true;
           break scan;
         }
-        results.tasks.push({ run: run.run, title: taskTitle(run, titles), pack: run.pack, product: run.product ?? null, started_at: run.started_at, runner });
+        results.tasks.push({ run: run.run, title: name, ...(kind === undefined ? {} : { kind }), pack: run.pack, product: run.product ?? null, started_at: run.started_at, runner });
       }
     }
     cursor = listing.next;
@@ -162,32 +168,34 @@ async function memberNamed(ctx: PageContext, q: string): Promise<string | null> 
   return (await ctx.deps.records.principals.findByName(q))?.id ?? null;
 }
 
-/** The search page: /console/search?q=…, server-rendered; the sidebar's search box submits to it. */
+/** The search page: /console/search?q=…, server-rendered; the sidebar's search box submits to it. A kind without a hit is not shown. */
 export async function searchPage(ctx: PageContext): Promise<PageResult> {
-  const raw = ctx.url.searchParams.get('q') ?? '';
-  const [spaceKnowledge, results] = await Promise.all([
-    spaceSearch(ctx),
-    searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) }),
-  ]);
-  const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { sub: `“${results.q}”的查找结果` });
-  const form = filterForm('/console/search', html`<label>关键词 <input name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required></label>`, '搜索');
-  if (results.q === '') return { status: 200, body: page(chrome, html`${spaceKnowledge}${card(null, html`${form}`)}`) };
-  const partial = (yes: boolean, what: string) => (yes ? html`<p class="ch-meta">${what}</p>` : '');
-  const knowledgeRow = (hit: KnowledgeHit) => {
-    if (hit.kind === 'line') return ['产品线', link('/console/knowledge/product', hit.title, { id: hit.product }), hit.names.join('、')];
-    if (hit.kind === 'build') return ['构建', link('/console/knowledge/product', hit.build, { id: hit.product, line: hit.line }), `${hit.product} · 版本线 ${hit.line}`];
-    return ['条目', link('/console/knowledge/tree', hit.path, { root: hit.root, path: hit.path }), `${hit.product} · 版本线 ${hit.line} 的当前版本`];
-  };
-  const records = '/console/records';
-  const body = html`${spaceKnowledge}${card(null, form)}
-${sectionHead('任务', `${results.tasks.length} 个`)}
-${card(null, html`${table(['任务', uiLabelOf('pack_kind', 'workflow'), '执行人', '开始'], results.tasks.map((hit) => [link(`/console/runs/${hit.run}`, hit.title), technicalCode(hit.pack), hit.runner ?? '未记录', when(hit.started_at)]), '没有匹配的任务')}${partial(results.partial.tasks, `仅查找了最近的 ${RUNS_SCANNED} 个任务，或匹配多于 ${SEARCH_MAX_HITS} 个；可能还有其他匹配。`)}`)}
-${sectionHead('发布内容', `${results.packs.length} 个`)}
-${card(null, table(['标识', '名称', '类型'], results.packs.map((hit) => [link(packPath(hit), hit.title,hit.space?{space:hit.space}:{}), hit.title, hit.kind_label]), '没有匹配的发布内容'))}
-${ctx.deps.knowledge.spaces ? '' : html`${sectionHead('知识库', `${results.knowledge.length} 项`)}
-${card(null, html`${table(['类型', '名称', '所在'], results.knowledge.map(knowledgeRow), '没有匹配的知识')}${partial(results.partial.knowledge, `仅查找了前 ${MAX_LINES} 条产品线或前 ${MAX_ROOTS} 个当前版本，或匹配多于 ${SEARCH_MAX_HITS} 项；可能还有其他匹配。`)}`)}`}
-${sectionHead('记录', `${results.records.length} 条`)}
-${card(null, html`${table(['时间', '工具', '任务', ...(ctx.admin ? ['成员'] : [])], results.records.map((hit) => [when(hit.at), hit.tool_label, hit.run === null ? '无' : link(records, '查看任务记录', { run: hit.run }), ...(ctx.admin ? [hit.user ?? '未记录'] : [])]), '没有匹配的记录')}${partial(results.partial.records, `仅查找了最近的 ${CALLS_SCANNED} 条调用记录，或匹配多于 ${SEARCH_MAX_HITS} 条；可能还有其他匹配。`)}`)}
-${ctx.admin ? html`${sectionHead('成员', `${results.members.length} 人`)}${card(null, table(['用户名', '姓名', '角色', '编号'], results.members.map((hit) => [link(`/console/team/${hit.id}`, hit.name), hit.full_name === undefined ? '未填写' : evidence(hit.full_name), hit.role_label, technicalCode(hit.id)]), '没有匹配的成员'))}` : ''}`;
-  return { status: 200, body: page(chrome, body) };
+  const raw = ctx.url.searchParams.get('q') ?? '', scope = ctx.url.searchParams.get('scope');
+  const [knowledge, results] = await Promise.all([spaceSearch(ctx, raw.trim()), searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) })]);
+  const { q } = results, chrome = ctx.chrome('搜索', { hint: '在知识、任务、工作流与技能、记录和成员里查找' });
+  const form = toolbar(filterForm('/console/search', html`${scope === null ? '' : html`<input type="hidden" name="scope" value="${scope}">`}${filterField('关键词', html`<input class="${controlClass()}" name="q" value="${q}" maxlength="${SEARCH_MAX_QUERY}" required>`, { grow: true })}`, '搜索'));
+  if (q === '') return { status: 200, body: page(chrome, pageLayout(html`<div class="hub-column">${form}</div>`, { inspector: null })) };
+  const meta = (n: number, unit: string, more: boolean): string => more ? `至少 ${count(n)} ${unit}` : `${count(n)} ${unit}`;
+  const knowledgeRow = (hit: KnowledgeHit) =>
+    hit.kind === 'line' ? { title: evidence(hit.title), href: href('/console/knowledge/product', { id: hit.product }), facts: ['产品线'] }
+      : hit.kind === 'build' ? { title: evidence(hit.build), href: href('/console/knowledge/product', { id: hit.product, line: hit.line }), facts: ['构建', `版本线 ${hit.line}`] }
+        : { title: evidence(hit.path), href: href('/console/knowledge/tree', { root: hit.root, path: hit.path }), facts: ['文件夹', `版本线 ${hit.line}`] };
+  const cards = [
+    knowledge.card,
+    results.knowledge.length === 0 ? '' : box({ title: '产品知识', meta: meta(results.knowledge.length, '项', results.partial.knowledge) }, rowList(results.knowledge.map(knowledgeRow), { lined: true, flush: true }), { flush: true }),
+    results.tasks.length === 0 ? '' : box({ title: '任务', meta: meta(results.tasks.length, '个', results.partial.tasks), hint: `在最近 ${RUNS_SCANNED} 个任务里查找` }, rowList(results.tasks.map((hit) => ({ title: evidence(hit.title), href: runPath(hit.run), facts: [...(hit.kind === undefined ? [] : [hit.kind]), ...(hit.runner === null ? [] : [hit.runner])], time: when(hit.started_at) })), { lined: true, flush: true }), { flush: true }),
+    results.packs.length === 0 ? '' : box({ title: '工作流与技能', meta: meta(results.packs.length, '个', false) }, rowList(results.packs.map((hit) => ({ title: evidence(hit.title), href: href(packPath(hit), hit.space ? { space: hit.space } : {}), facts: [hit.kind_label] })), { lined: true, flush: true }), { flush: true }),
+    results.records.length === 0 ? '' : box({ title: '调用记录', meta: meta(results.records.length, '条', results.partial.records), hint: `在最近 ${CALLS_SCANNED} 条调用里查找` }, rowList(results.records.map((hit) => ({ title: hit.tool_label, href: href('/console/records', { call: hit.digest }), facts: ctx.admin && hit.user !== null ? [hit.user] : [], time: when(hit.at) })), { lined: true, flush: true }), { flush: true }),
+    results.members.length === 0 ? '' : box({ title: '成员', meta: meta(results.members.length, '人', false) }, rowList(results.members.map((hit) => ({ title: evidence(hit.full_name ?? hit.name), href: `/console/team/${hit.id}`, facts: [...(hit.full_name === undefined ? [] : [hit.name]), hit.role_label] })), { lined: true, flush: true }), { flush: true }),
+  ];
+  const nothing = cards.every((card) => card === '');
+  // A kind with hits says 至少 N itself.
+  const short = [
+    ...(results.partial.tasks && results.tasks.length === 0 ? [`任务只查了最近 ${RUNS_SCANNED} 个`] : []),
+    ...(results.partial.records && results.records.length === 0 ? [`调用只查了最近 ${CALLS_SCANNED} 条`] : []),
+    ...(results.partial.knowledge && results.knowledge.length === 0 ? ['产品知识只查了一部分'] : []),
+  ].join('，');
+  const unread = short === '' ? '' : html`<p class="${BASE.meta}">${short}，更早的可以去对应的页面按条件筛选。</p>`;
+  const within = scope !== null && scope !== 'all' && isKnowledgeSearchScope(scope) ? html`<p class="${BASE.meta}">知识只在“${knowledgeSearchScopeLabel(scope)}”里找。${link('/console/search', '在全部知识里找', { q })}</p>` : '';
+  return { status: 200, body: page(chrome, pageLayout(html`<div class="hub-column">${form}${within}${knowledge.notes}${nothing ? box(null, emptyBlock({ title: `没有找到“${q}”`, text: '换个词再试，或去对应的页面按条件筛选。' }, { card: true })) : cards}${unread}</div>`, { inspector: null })) };
 }

@@ -117,8 +117,8 @@ test('teamsPage lists live teams for an admin and hides the built-in team space 
   assert.match(body, /合成乙组/);
   assert.doesNotMatch(body, /不应出现/);
   assert.match(body, /action="\/console\/admin\/do\/team-create"/);
-  assert.match(body, /工作流 1 条，业务系统 3 条/);
-  assert.match(body, /action="\/console\/admin\/do\/team-delete"/);
+  assert.match(body, />1 个<\/span><\/td><td[^>]*>(?:<span[^>]*>)?3 个|1 个<\/td><td[^>]*>3 个/, 'what each team may use, the workflows and the business systems');
+  assert.doesNotMatch(body, /team-delete/, 'a team is deleted on its own page, where what goes with it is said');
   assert.deepEqual(wordingProblems(body), []);
 });
 
@@ -135,7 +135,7 @@ test('teamsPage stays empty without pretending when records.teams is absent', as
   const page = await teamsPage(context(ADMIN, undefined));
   assert.equal(page.status, 200);
   const body = String(page.body);
-  assert.match(body, /尚无团队/);
+  assert.match(body, /还没有团队/);
   assert.doesNotMatch(body, /合成甲组/);
   assert.match(body, /action="\/console\/admin\/do\/team-create"/);
 });
@@ -164,9 +164,8 @@ test('teamDetailPage for an admin shows members, assignments and delete counts',
   assert.match(body, /合成业务系统/);
   assert.match(body, /action="\/console\/admin\/do\/team-add"/);
   assert.match(body, /action="\/console\/admin\/do\/pack-assign-team"|action="\/console\/admin\/do\/pack-unassign-team"/);
-  assert.match(body, /批量分配业务系统/);
-  assert.match(body, /工作流 1 条，业务系统 1 条/);
-  assert.match(body, /测试环境分配/);
+  assert.match(body, /action="\/console\/admin\/do\/team-delete"/);
+  assert.match(body, /会一并收回分给它的 1 个工作流、1 个业务系统。成员的账户不受影响。/);
   assert.deepEqual(wordingProblems(body), []);
 });
 
@@ -185,7 +184,7 @@ test('teamDetailPage reads the registry of environments only for a team that has
   assert.equal(reads, 1, 'an assigned environment is named from the registry');
 });
 
-test('teamDetailPage lists executor assignments under 测试环境 with target names', async () => {
+test('teamDetailPage lists executor assignments under 运行环境 with target names', async () => {
   const executor = 'exe_01aryz0123456789abcdefghjk';
   const teams = fakeTeams({
     assignments: async () => ({
@@ -206,21 +205,18 @@ test('teamDetailPage lists executor assignments under 测试环境 with target n
   assert.equal(page.status, 200);
   const body = String(page.body);
   assert.match(body, /合成实验室/);
-  assert.match(body, /测试环境分配/);
-  assert.match(body, /测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。/);
-  assert.match(body, /<dt>业务系统<\/dt><dd>1<\/dd>/);
-  assert.match(body, /<dt>测试环境<\/dt><dd>1<\/dd>/);
+  assert.match(body, /决定成员的「我能做的事」列出哪些运行环境；谁能预订和上机由工作流的规则决定。/);
   assert.match(body, /name="resources" value="res_unassigned"/);
-  const businessSection = body.slice(body.indexOf('业务系统分配'), body.indexOf('测试环境分配'));
+  const businessSection = body.slice(body.indexOf('合成业务系统'), body.indexOf('决定成员的「我能做的事」'));
+  assert.ok(businessSection.length > 0);
   assert.doesNotMatch(businessSection, /合成实验室|exe_/);
-  const environmentSection = body.slice(body.indexOf('测试环境分配'));
+  const environmentSection = body.slice(body.indexOf('决定成员的「我能做的事」'));
   assert.match(environmentSection, /合成实验室/);
   assert.doesNotMatch(environmentSection.replace(/value="exe_[^"]+"/g, 'value="hidden"'), /exe_/);
   assert.match(environmentSection, /href="#unassign-environment-0"/);
-  assert.match(environmentSection, /撤回…/);
+  assert.match(environmentSection, /收回…/);
   assert.match(environmentSection, /id="unassign-environment-0"/);
-  assert.match(environmentSection, /确认撤回/);
   assert.match(environmentSection, /预订仍留在持有人名下/);
   assert.match(environmentSection, /data-unassign-occupancy/);
-  assert.doesNotMatch(environmentSection, /运行环境/);
+  assert.doesNotMatch(environmentSection, /测试环境|撤回/, 'one word for the environment and one for taking it back');
 });

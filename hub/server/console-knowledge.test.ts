@@ -10,19 +10,19 @@ function context(deps: unknown, admin = false): PageContext {
 const products = {products:async()=>[],readableProducts:async()=>new Set<string>()};
 test('knowledge removes the retired intake flow card and keeps explanations on the page heading',async()=>{
  const body=String((await knowledgePage(context({products,knowledge:{}}))).body);
- assert.doesNotMatch(body,/知识入库流程|class="knowledge-flow"/);assert.match(body,/title="统一的知识库/);
+ assert.doesNotMatch(body,/知识入库流程|class="knowledge-flow"/);assert.match(body,/aria-describedby="page-hint">知识库<span class="ch-tip-bubble" id="page-hint" role="tooltip" aria-hidden="true">统一的知识库/);
 });
-test('knowledge intake pending items live only in knowledge and an empty list is hidden', async () => {
+test('originals no product was named for live only in knowledge and an empty list is hidden', async () => {
   const todo = {source:{system:'synthetic',id:'source-1'},missing:'合成缺失内容',next_action:'补充来源',detail:{message:'合成脚本错误'}};
   let reader: unknown;
   const deps = {products,knowledge:{feeding:{todos:async(by:unknown)=>{reader=by;return [todo];}}},runs:{listRuns:async()=>({items:[],next:null})}};
   const ctx=context(deps);
   const body=String((await knowledgePage(ctx)).body);
   assert.equal(reader,ctx.principal);
-  assert.match(body,/知识入库待处理/);
-  for(const text of ['来源','待补充内容','后续处理','检查脚本出错详情',todo.missing,todo.next_action,todo.detail.message]) assert.ok(body.includes(text),text);
-  assert.doesNotMatch(String((await runsPage(ctx)).body),/知识入库待处理|知识喂入|合成缺失内容/);
-  assert.doesNotMatch(String((await knowledgePage(context({products,knowledge:{}}))).body),/知识入库待处理/);
+  assert.match(body,/没有归入产品的原文/);
+  for(const text of [todo.missing,todo.next_action,todo.detail.message]) assert.ok(body.includes(text),text);
+  assert.doesNotMatch(String((await runsPage(ctx)).body),/没有归入产品的原文|知识喂入|合成缺失内容/);
+  assert.doesNotMatch(String((await knowledgePage(context({products,knowledge:{}}))).body),/没有归入产品的原文/);
 });
 test('knowledge empty states reflect the reader and import remains an administrator action with a hover explanation', async () => {
   const deps={products,knowledge:{}};
@@ -65,31 +65,16 @@ test('different versions remain selectable when their knowledge content is ident
   assert.match(to,/selected>3 \/ current-build<\/option>/);
 });
 
-test('with knowledge spaces, as the real assembly always has, the product sources and the pending intake are the fourth tab of the place', async () => {
+test('with knowledge spaces the product sources and the originals without a product stand on a page of their own, never on the list of entries', async () => {
   const todo = {source:{system:'synthetic',id:'source-2'},missing:'合成待补充',next_action:'补充合成出处'};
   const spaces = {visible:async()=>[],recent:async()=>({items:[],total:0}),shareHistory:async()=>({items:[],next:null}),usage:async()=>({knowledge:0,memory:0,used:0,limit:1024 ** 3,remaining:1024 ** 3,over:0})};
   const deps = {products,knowledge:{spaces,feeding:{todos:async()=>[todo]}}};
-  // Decision 151: the home is the list of entries. It leads to the sources by the fourth tab and no longer carries them.
   for (const scope of ['all','team','personal']) {
     const ctx = context(deps, true); ctx.url = new URL(`http://127.0.0.1/console/knowledge?scope=${scope}`);
-    const body = String((await knowledgePage(ctx)).body);
-    assert.doesNotMatch(body, /id="(?:live-)?product-sources"|知识入库待处理/, scope);
-    assert.ok(body.includes(`<a href="/console/knowledge/products?scope=${scope}">产品知识来源</a>`), scope);
+    assert.doesNotMatch(String((await knowledgePage(ctx)).body), /id="(?:live-)?product-sources"|没有归入产品的原文|合成待补充/, scope);
   }
-  const ctx = context(deps, true); ctx.url = new URL('http://127.0.0.1/console/knowledge/products?scope=all');
+  const ctx = context(deps, true); ctx.url = new URL('http://127.0.0.1/console/knowledge/products');
   const body = String((await productSourcesPage(ctx)).body);
-  assert.match(body, /id="live-product-sources"/); assert.match(body, /知识入库待处理/); assert.ok(body.includes(todo.missing));
-  const tabs = /<nav class="ch-seg" aria-label="知识库内容">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-  assert.deepEqual([...tabs.matchAll(/<a href="[^"]+"( aria-current="page")?>([^<]+)<\/a>/g)].map((match) => [match[2], !!match[1]]), [['知识', false], ['记忆', false], ['原文', false], ['产品知识来源', true], ['成员建的知识库', false]], 'the administrator has a fifth tab, the bases members built; a member has the four (space-layout.test.ts)');
-  assert.doesNotMatch(body, /<aside class="ch-inspector"/);
-});
-
-test('the knowledge list shows the exact space-filtered count in its head, without uncertainty and without a side pane',async()=>{
- const spaces={visible:async()=>[],recent:async()=>({items:[],total:7}),shareHistory:async()=>({items:[],next:null}),usage:async()=>({knowledge:0,memory:0,used:0,limit:1024**3,remaining:1024**3,over:0})};
- const ctx=context({products,knowledge:{spaces}},true);ctx.url=new URL('http://127.0.0.1/console/knowledge?scope=personal');
- const body=String((await knowledgePage(ctx)).body);
- // Decision 151: the count stands in the head of the list it counts; no pane repeats it.
- assert.match(body,/<h2 class="ch-card-title">[\s\S]*?<\/h2><span class="ch-meta">7 条<\/span>/);
- assert.doesNotMatch(body,/<aside class="ch-inspector"/);
- assert.doesNotMatch(body,/至多|候选记录.*上限/);
+  assert.match(body, /id="live-product-sources"/); assert.match(body, /没有归入产品的原文/); assert.ok(body.includes(todo.missing));
+  assert.doesNotMatch(body, /<aside class="ch-app-side"/);
 });

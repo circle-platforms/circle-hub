@@ -10,11 +10,17 @@ import { AUTHORIZATION_REQUEST_TTL_MS, DEVICE_PAGE, UNNAMED_CLIENT, formatUserCo
 import { errorLine, postForm, submitButton } from './components.ts';
 import { CONTENT_SECURITY_POLICY, code, definitions, html, page, type Html } from './html.ts';
 import { stepper } from './ui.ts';
+import { BASE } from 'circle-design/base';
+import { dotClass } from 'circle-design/components/badge';
+import { inputClass, FIELD_PARTS } from 'circle-design/components/text-field';
 
 const CONFIRM_STEPS = ['确认连接', '完成'] as const;
 const DEVICE_STEPS = ['设备码', ...CONFIRM_STEPS] as const;
-const steps = (request: AuthorizationRequest, ended: boolean): Html =>
-  request.device ? stepper(DEVICE_STEPS, ended ? 2 : 1) : stepper(CONFIRM_STEPS, ended ? 1 : 0);
+/** The steps of a request: on its way, at 确认连接; approved, all done; denied, 确认连接 is the step that failed. */
+const steps = (request: AuthorizationRequest): Html => {
+  const names = request.device ? DEVICE_STEPS : CONFIRM_STEPS;
+  return request.ended === 'approved' ? stepper(names, names.length) : stepper(names, names.indexOf('确认连接'), { failed: request.ended === 'denied' });
+};
 /** User codes one sender may type on the device page in 15 minutes, right or wrong. */
 export const MAX_DEVICE_CODE_ATTEMPTS = 10;
 
@@ -65,11 +71,11 @@ function facts(request: AuthorizationRequest): Html {
     ['访问范围', '本 Hub 的 MCP 服务和本 Hub 提供的组件（请求的地址：' + request.resource + '）'],
     ['有效期', `连接请求 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效`],
   ];
-  return html`<dl class="ch-kv">${values.map(([label,value])=>html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>${technical(definitions([['名称来源', named(request) ? 'OAuth client_name' : '未报告'], ['已登记的客户端', code(request.client.id)]]))}`;
+  return html`${definitions(values.map(([label,value])=>[label,value] as const))}${technical(definitions([['名称来源', named(request) ? 'OAuth client_name' : '未报告'], ['已登记的客户端', code(request.client.id)]]))}`;
 }
 
 function callout(tone: 'info' | 'warn', body: Html): Html {
-  return html`<p class="ch-meta" role="note"><span class="ch-dot ${tone === 'warn' ? 'ch-dot--warn' : 'ch-dot--info'}" aria-hidden="true"></span>${body}</p>`;
+  return html`<p class="${BASE.meta}" role="note"><span class="${dotClass({ tone })}" aria-hidden="true"></span>${body}</p>`;
 }
 
 /**
@@ -80,15 +86,15 @@ export function confirmPage(request: AuthorizationRequest, account: { id: string
   const decide = postForm({
     action: `/console/authorize/${request.id}`,
     csrf,
-    formClass: 'ch-actions',
+    formClass: BASE.actions,
     fields: html`<input type="hidden" name="step" value="decide"><input type="hidden" name="account" value="${account.id}">`,
     actions: html`${submitButton('拒绝', { secondary: true, name: 'decision', value: 'deny' })}
 ${submitButton('允许连接', { name: 'decision', value: 'approve' })}`,
   });
-  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${steps(request, false)}
+  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${steps(request)}
 ${error === null ? '' : errorLine(error)}
 <p>以 <b data-evidence>${account.name}</b>（${account.role}）的身份允许 ${clientName(request)} 连接本 Hub。</p>
-<section class="ch-section">${facts(request)}</section>
+<section class="hub-stack">${facts(request)}</section>
 ${redirectNotice(request.redirectUri, account.name)}
 ${!request.device ? '' : callout('warn', html`<span>只在上面的设备码与客户端显示的一致、且连接由本人发起时允许；他人发来的设备码请拒绝。</span>`)}
 ${callout('info', html`<span>确认后，该客户端可以 ${evidence(account.name)} 的身份调用 Hub 的工具，权限与该账号相同。</span>`)}
@@ -99,7 +105,7 @@ ${decide}`);
 export function endedPage(request: AuthorizationRequest): Html {
   const approved = request.ended === 'approved';
   const next = request.device ? '客户端随后自动完成连接，可关闭本页。' : '可关闭本页。';
-  return page(chrome(approved ? '已允许连接' : '已拒绝'), html`${steps(request, true)}
+  return page(chrome(approved ? '已允许连接' : '已拒绝'), html`${steps(request)}
 <p>${approved ? html`已允许 ${clientName(request)} 连接本 Hub，${next}` : html`已拒绝 ${clientName(request)} 的连接请求，该客户端未获连接。`}</p>`);
 }
 
@@ -110,15 +116,15 @@ ${error === null ? '' : errorLine(error)}
 ${postForm({
     action: DEVICE_PAGE,
     csrf: nonce,
-    fields: html`<div class="ch-field"><label class="ch-field-label" for="user-code">设备码</label><div class="ch-input"><input id="user-code" name="user_code" value="${typed}" autocomplete="off" autocapitalize="characters" spellcheck="false" size="12" maxlength="20" required placeholder="XXXX-XXXX"></div></div>`,
+    fields: html`<div class="${FIELD_PARTS.field}"><label class="${FIELD_PARTS.label}" for="user-code">设备码</label><div class="${inputClass()}"><input id="user-code" name="user_code" value="${typed}" autocomplete="off" autocapitalize="characters" spellcheck="false" size="12" maxlength="20" required placeholder="XXXX-XXXX"></div></div>`,
     submit: '继续',
   })}
-<p class="ch-meta">设备码 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效，Hub 重启后失效。</p>`);
+<p class="${BASE.meta}">设备码 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效，Hub 重启后失效。</p>`);
 }
 
 /** A request that does not exist for this browser (expired, a restart, another browser's). */
 export function expiredPage(message = `连接请求已过期、不存在，或不是由本浏览器发起的。连接请求 ${AUTHORIZATION_REQUEST_TTL_MS / 60_000} 分钟内有效，Hub 重启后失效。`): Html {
-  return page(chrome('连接请求已失效'), html`<p>${message}</p><p class="ch-meta">请在客户端中重新连接，浏览器将打开新的连接确认页。</p>`);
+  return page(chrome('连接请求已失效'), html`<p>${message}</p><p class="${BASE.meta}">请在客户端中重新连接，浏览器将打开新的连接确认页。</p>`);
 }
 
 /** An authorization request the endpoint cannot answer at a redirect URI (unknown client, mismatched redirect URI). */

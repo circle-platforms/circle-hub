@@ -4,6 +4,7 @@ import { SKILLS_PLACE, type Html, type PageChrome } from './html.ts';
 import type { PageContext } from './context.ts';
 import { tooltip } from './presentation.ts';
 import {
+  connectionsPath,
   knowledgeProductsPath,
   operationsPackPath,
   skillPath,
@@ -19,7 +20,7 @@ export function publishingKind(ctx: PageContext): PackKind {
 
 export function packHome(kind: PackKind): { active: NonNullable<PageChrome['active']>; path: string } {
   if (kind === 'product') return { active: 'knowledge', path: knowledgeProductsPath() };
-  if (kind === 'system') return { active: 'connections', path: '/console/connections?tab=packs' };
+  if (kind === 'system') return { active: 'connections', path: connectionsPath() };
   return kind === 'skill' ? { active: 'skills', path: PACK_PLACES.skill.path } : { active: 'workflows', path: PACK_PLACES.workflow.path };
 }
 

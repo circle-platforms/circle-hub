@@ -136,11 +136,12 @@ describe('尝试连接', () => {
     assert.equal(refused.status, 404);
     assert.equal(agile.logins, 1, 'nothing sent for a refused request');
     const records = await send('/console/records?tab=trials', { headers: { cookie: admin.cookie } });
-    assert.match(records.body, /尝试读取记录/);
+    assert.match(records.body, /登录完成/);
+    assert.match(records.body, /4 个接口，读到 1 个/);
     assert.match(records.body, /plm-test@1.0.0/);
-    assert.match(records.body, /HTTP 200/);
+    assert.match(records.body, /<td[^>]*>200<\/td>/);
     const memberRecords = await send('/console/records?tab=trials', { headers: { cookie: member.cookie } });
-    assert.doesNotMatch(memberRecords.body, /尝试读取记录|plm-test@/);
+    assert.doesNotMatch(memberRecords.body, /tab=trials|登录完成|plm-test@/);
   });
 
   test('the operation page tries the form and comes back filled in, without the credential contents', async () => {
@@ -148,7 +149,7 @@ describe('尝试连接', () => {
     const page = await send('/console/operations/system', { headers: { cookie: admin.cookie } });
     assert.match(page.body, /formaction="\/console\/admin\/do\/system-test"/);
     assert.match(page.body, />尝试连接<\/button>/);
-    assert.match(page.body, /使用对象/);
+    assert.match(page.body, /谁能用/);
     assert.match(page.body, /name="audience"/);
     assert.match(page.body, /value="none" selected/);
     assert.match(page.body, />先不分配</);
@@ -252,7 +253,7 @@ describe('尝试连接', () => {
 });
 
 describe('the reads of the last day', () => {
-  test('a system\'s read manifests give its reads, results and median time on the interface, the connections page and the overview', async () => {
+  test('a system\'s read manifests give its reads, results and median time on the connections page', async () => {
     const now = Date.now();
     const manifest = (minutesAgo: number, ms: number, result: string) => ({
       action: 'read', run: null, item: null, inputs: [], component: 'connectors@1', lease: null,
@@ -270,8 +271,5 @@ describe('the reads of the last day', () => {
     const connections = await send('/console/connections', { headers: { cookie: admin.cookie } });
     assert.match(connections.body, /近 24 小时读取/);
     assert.match(connections.body, /3 次（报错 1 次） · 中位 200 毫秒/);
-    assert.match(connections.body, /<p class="ch-meta" data-tab-facts>已启用 \d+ 个，共 \d+ 个 · 统计时段 [^；]+? 至 [^；]+?<\/p>/);
-    const overview = await send('/console/overview', { headers: { cookie: admin.cookie } });
-    assert.match(overview.body, /4 次（报错 1 次）/, 'the selected seven-day period also includes the read 36 hours ago');
   });
 });

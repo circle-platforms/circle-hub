@@ -4,6 +4,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { html, href, liveModule, page, pageLayout, type NavKey } from './html.ts';
 import { directoryTree } from './space-layout.ts';
 import { button } from './ui.ts';
+import { read } from './testing-read.ts';
 
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
@@ -17,23 +18,23 @@ const text = (node: Node): string => 'value' in node ? node.value : 'childNodes'
 const member = { name: '合成成员', role: '成员', admin: false };
 const bodyOf = (source: string) => elements(parse(source), 'body')[0];
 
-test('all nine member areas use one three-column shell and the navigation in four named groups, each place with its icon', () => {
-  const areas: NavKey[] = ['overview', 'tasks', 'knowledge', 'workflows', 'skills', 'connections', 'team', 'records', 'settings'];
+test('all ten member areas use one three-column shell and the navigation in four named groups, each place with its icon', () => {
+  const areas: NavKey[] = ['overview', 'sessions', 'tasks', 'knowledge', 'workflows', 'skills', 'connections', 'team', 'records', 'settings'];
   for (const active of areas) {
-    const source = page({ title: '合成页面', active, user: member, csrf: 'synthetic-csrf', actions: html`${button('/secondary', '查看')}${button('/primary', '新建', { primary: true })}` }, pageLayout(html`<p>合成内容</p>`, { inspector: html`<h2 class="ch-panel-title">合成概况</h2><p>知识 3 条</p>` })).text;
+    const source = page({ title: '合成页面', active, user: member, csrf: 'synthetic-csrf', actions: html`${button('/secondary', '查看')}${button('/primary', '新建', { primary: true })}` }, pageLayout(html`<p>合成内容</p>`, { inspector: html`<h2 class="ch-inspector-title">合成概况</h2><p>知识 3 条</p>` })).text;
     const body = bodyOf(source), all = elements(body);
     const shell = all.find((el) => has(el, 'ch-app'))!;
     assert.equal(elements(shell).filter((el) => has(el, 'ch-nav')).length, 1);
-    assert.equal(elements(shell).filter((el) => has(el, 'ch-pane')).length, 1);
+    assert.equal(elements(shell).filter((el) => has(el, 'ch-app-pane')).length, 1);
     assert.equal(elements(shell).filter((el) => has(el, 'ch-inspector')).length, 1);
     const nav = all.filter((el) => has(el, 'ch-nav-item'));
-    assert.deepEqual(nav.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
+    assert.deepEqual(nav.map(text), ['总览', '会话', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置']);
     // Four groups, each under its name; no line between them and no dot before a place.
     assert.deepEqual(all.filter((el) => has(el, 'ch-nav-label')).map(text), ['工作', '内容', '接入', '系统']);
-    assert.match(source, /<div class="ch-nav-label">工作<\/div><a class="ch-nav-item[^"]*" href="\/console\/overview"/);
-    assert.match(source, /<div class="ch-nav-label">内容<\/div><a class="ch-nav-item[^"]*" href="\/console\/knowledge"/);
-    assert.match(source, /<div class="ch-nav-label">接入<\/div><a class="ch-nav-item[^"]*" href="\/console\/connections"/);
-    assert.match(source, /<div class="ch-nav-label">系统<\/div><a class="ch-nav-item[^"]*" href="\/console\/records"/);
+    // Each group's name is followed by the first place of the group, as a reader meets them in order (#440).
+    const order = read(source);
+    const firstAfter = (label: string): string | undefined => order.slice(order.findIndex((el) => el.text === label && el.tag === 'div')).find((el) => el.role === 'link')?.attrs.href;
+    assert.deepEqual(['工作', '内容', '接入', '系统'].map(firstAfter), ['/console/overview', '/console/knowledge', '/console/connections', '/console/records']);
     assert.equal(all.filter((el) => has(el, 'ch-nav-sep') || has(el, 'ch-dot')).length, 0);
     for (const place of nav) assert.equal(elements(place, 'svg').length, 1, 'every place has one icon');
     assert.equal(nav.filter((el) => attr(el, 'aria-current') === 'page').length, 1);
@@ -43,7 +44,7 @@ test('all nine member areas use one three-column shell and the navigation in fou
     assert.equal((attr(shell, 'class') ?? '').includes('area-task'), active === 'tasks');
     const foot = all.find((el) => has(el, 'ch-nav-foot'))!;
     assert.match(text(foot), /合成成员.*成员/s);
-    // The theme is chosen on the appearance tab of the settings, not in the navigation of every page.
+    // The theme is chosen on the settings, not in the navigation of every page.
     assert.ok(!all.some((el) => attr(el, 'data-theme-switch') !== undefined));
     const header = all.find((el) => has(el, 'ch-page-head'))!;
     assert.ok(!elements(header).some((el) => attr(el, 'data-theme-switch') !== undefined));
@@ -58,12 +59,12 @@ test('运行状况 and Bot 管理 are listed for administrators only, and 组件
   const admin = { name: '合成管理员', role: '管理员', admin: true };
   const nav = (user: typeof admin, active: NavKey) => elements(bodyOf(page({ title: '合成页面', active, user, csrf: 'synthetic-csrf' }, html`<p>合成内容</p>`).text)).filter((el) => has(el, 'ch-nav-item'));
   const places = nav(admin, 'health');
-  assert.deepEqual(places.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '运行状况', 'Bot 管理', '设置']);
-  assert.equal(attr(places[8], 'href'), '/console/health');
-  assert.equal(attr(places[8], 'aria-current'), 'page');
-  assert.equal(attr(places[9], 'href'), '/console/bot');
-  assert.equal(attr(places[9], 'aria-current'), undefined);
-  assert.equal(attr(nav(admin, 'bot')[9], 'aria-current'), 'page');
+  assert.deepEqual(places.map(text), ['总览', '会话', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '运行状况', 'Bot 管理', '设置']);
+  assert.equal(attr(places[9], 'href'), '/console/health');
+  assert.equal(attr(places[9], 'aria-current'), 'page');
+  assert.equal(attr(places[10], 'href'), '/console/bot');
+  assert.equal(attr(places[10], 'aria-current'), undefined);
+  assert.equal(attr(nav(admin, 'bot')[10], 'aria-current'), 'page');
   assert.ok(!places.some((el) => attr(el, 'href') === '/console/components'));
   assert.ok(!nav(member, 'settings').map(text).includes('运行状况'));
   assert.ok(!nav(member, 'settings').map(text).includes('Bot 管理'));
@@ -86,13 +87,13 @@ test('pre-sign-in pages are single panels without navigation, account content or
 
 test('layout slots keep authorized navigation inside the active area and preserve explicit detail and return URLs', () => {
   const back = href('/console/knowledge', { scope: 'personal', q: '合成筛选', page: 2 });
-  const content = pageLayout(html`<p>合成列表</p>`, { sidebar: html`<div class="ch-nav-sub">合成已授权文件夹</div>`, inspector: liveModule('synthetic-detail',['task.updated'],html`<h2 class="ch-panel-title">合成选中对象</h2>`), detail: true, back: html`<a href="${back}">返回列表</a>` });
-  const source = page({ title: '合成页面', active: 'knowledge', user: member, csrf: null, sub: '12 条知识', hint: '合成用法提示' }, content).text;
+  const content = pageLayout(html`<p>合成列表</p>`, { sidebar: html`<div class="ch-nav-sub">合成已授权文件夹</div>`, inspector: liveModule('synthetic-detail',['task.updated'],html`<h2 class="ch-inspector-title">合成选中对象</h2>`), detail: true, back: { href: back, label: '返回列表' } });
+  const source = page({ title: '合成页面', active: 'knowledge', user: member, csrf: null, facts: ['12 条知识'], hint: '合成用法提示' }, content).text;
   const all = elements(bodyOf(source));
   assert.ok(all.some((el) => has(el, 'ch-app') && has(el, 'is-detail')));
   const nav = all.find((el) => has(el, 'ch-nav'))!;
   assert.match(text(nav), /知识库合成已授权文件夹工作流/);
-  const main = all.find((el) => has(el, 'ch-pane'))!;
+  const main = all.find((el) => has(el, 'ch-app-pane'))!;
   const inspector = all.find((el) => has(el, 'ch-inspector'))!;
   assert.match(text(main), /合成列表/); assert.doesNotMatch(text(main), /合成已授权文件夹|合成选中对象/);
   assert.match(text(inspector), /合成选中对象/);
@@ -101,7 +102,9 @@ test('layout slots keep authorized navigation inside the active area and preserv
   assert.equal(attr(elements(inspector, 'a')[0], 'href'), back);
   const hint = all.find((el) => attr(el, 'id') === 'page-hint')!;
   assert.equal(attr(hint, 'role'), 'tooltip');
-  assert.ok(all.some((el) => attr(el, 'aria-describedby') === 'page-hint' && attr(el, 'title') === '合成用法提示'));
+  assert.equal(attr(hint, 'aria-hidden'), 'true');
+  assert.equal(text(hint), '合成用法提示');
+  assert.ok(all.some((el) => attr(el, 'aria-describedby') === 'page-hint' && attr(el, 'title') === undefined));
 });
 
 test('folder navigation stops at three levels without hiding the link that opens deeper folders', () => {

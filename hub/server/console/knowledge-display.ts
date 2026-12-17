@@ -4,6 +4,7 @@ import {html,type Html} from './html.ts';
 import {count,fullTime,type Tone} from './ui.ts';
 import {hoverTime,relativeTime} from './format.ts';
 import {badge as chip,tooltip} from './presentation.ts';
+import { BASE } from 'circle-design/base';
 
 export const PUBLIC_SPACE_LABEL='公共空间';
 export const knowledgeSearchScopeLabel=(scope:KnowledgeSearchScope)=>scope==='team'?PUBLIC_SPACE_LABEL:uiLabelOf('knowledge_search_scope',scope);
@@ -18,17 +19,17 @@ export const knowledgeState=(state:KnowledgeEntryStatus)=>{
  return state==='verified'?tooltip(status,VERIFIED_SCOPE):status;
 };
 export const memoryState=(state:MemoryStatus)=>chip(uiLabelOf('memory_status',state),memoryTones[state]);
-export const number=(value:number):Html=>html`<span class="num nowrap">${count(value)}</span>`;
+export const number=(value:number):Html=>html`<span class="${BASE.nowrap}">${count(value)}</span>`;
 import {size} from './format.ts';
 export {size};
 /** A byte count in the console's one unit style (1024-based B, KB, MB, …) with the exact count in the tooltip (issue 244). */
-export const exactSize=(bytes:number):Html=>html`<span class="nowrap" title="${count(bytes)} 字节">${size(bytes)}</span>`;
+export const exactSize=(bytes:number):Html=>html`<span class="${BASE.nowrap}" title="${count(bytes)} 字节">${size(bytes)}</span>`;
 export {time as timestamp} from './format.ts';
 export const minute=(iso:string|null|undefined)=>fullTime(iso).slice(0,16);
 /** Which version a numbered version is (wording table, W38): a bare 版本 3 does not say whether it is the knowledge's, a memory's, a workflow's or a product's. */
 export type VersionKind='知识版本'|'记忆版本';
 export const versionName=(kind:VersionKind,at:string,reason?:string,ordinal?:number)=>kind+(ordinal===undefined?'':' '+count(ordinal))+' · '+relativeTime(at)+(reason?' · '+reason:'');
-export const versionLabel=(kind:VersionKind,at:string,reason?:string,ordinal?:number):Html=>html`<span class="nowrap" title="${hoverTime(at)}">${versionName(kind,at,undefined,ordinal)}</span>${reason?html` · ${reason}`:''}`;
+export const versionLabel=(kind:VersionKind,at:string,reason?:string,ordinal?:number):Html=>html`<span class="${BASE.nowrap}" title="${hoverTime(at)}">${versionName(kind,at,undefined,ordinal)}</span>${reason?html` · ${reason}`:''}`;
 /** What the source type 声明 means: who provided the bytes and what was not collected independently (issue 228). */
 export const DECLARED_SCOPE='内容由上传的人提供，Hub 没有独立采集的证明；不代表内容已被核实。';
 /** What the team-source status says, apart from who uploaded the original: the confirmation is the uploader's, and it is neither a digital signature nor a copyright transfer. */

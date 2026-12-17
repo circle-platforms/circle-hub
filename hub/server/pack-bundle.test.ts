@@ -461,7 +461,7 @@ describe('web console pack-stage and pack-publish with multi-pack bundle zip', (
     const cookie = signed.cookies.find((c) => c.startsWith('circle_hub_session='))!.split(';')[0];
     const opsPage = await send('GET', '/console/operations/pack', { cookie });
     assert.equal(opsPage.status, 200);
-    assert.match(opsPage.body, /组合包 zip/);
+    assert.match(opsPage.body, /把它依赖的包一起放进同一个 zip/);
     const csrf = /name="csrf" value="([^"]+)"/.exec(opsPage.body)![1];
 
     const uploadZip = (entries: Record<string, string>) => {

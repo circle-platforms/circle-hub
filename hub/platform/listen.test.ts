@@ -47,6 +47,18 @@ test('Linux listener inventory fails closed when either table is missing or malf
   assert.equal(await linuxPortOccupied(8000, async () => 'local_address\n'), true);
   assert.equal(await linuxPortOccupied(8000, async () => `${header}broken line\n`), true);
   assert.equal(await linuxPortOccupied(8000, async path => { if (path.endsWith('tcp6')) throw new Error('unavailable'); return header; }), true);
+  const missing = () => Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+  assert.equal(await linuxPortOccupied(8000, async path => { if (!path.endsWith('tcp6')) throw missing(); return inventory(path); }), true, 'a missing IPv4 table stays unknown');
+});
+
+test('Linux listener inventory reads a kernel without IPv6, which has no tcp6 table, as IPv4 only', async () => {
+  const header = '  sl  local_address rem_address   st\n';
+  const noIpv6 = async (path: string) => {
+    if (path.endsWith('tcp6')) throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+    return header;
+  };
+  assert.equal(await linuxPortOccupied(8000, noIpv6), false, 'an idle port is idle when IPv6 is turned off');
+  assert.equal(await linuxPortOccupied(8000, async path => (await noIpv6(path)) + '0: 0100007F:1F40 00000000:0000 0A\n'), true, 'an IPv4 listener still blocks the port');
 });
 
 test('health and port checks connect to the configured literal and use the declared Host', async () => {

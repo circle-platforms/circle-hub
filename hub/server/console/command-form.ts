@@ -6,7 +6,7 @@ import {
   type DynamicChoices,
 } from '../command-parameters.ts';
 import { UsageError } from '../errors.ts';
-import { postForm, selectControl, type SelectOption } from './components.ts';
+import { checkbox, fieldFold, fieldGrid, postForm, selectControl, wideField, type SelectOption } from './components.ts';
 import { html, type Html } from './html.ts';
 import { field } from './presentation.ts';
 
@@ -63,14 +63,17 @@ export const UPLOAD_REFERENCE_ACTIONS = new Set<RegisteredActionName>(['executor
 
 const isBooleanSchema = (schema: Record<string, unknown>): boolean => schema.type === 'boolean';
 
+/** main: the fields most people fill in; given, every other one is folded away under 更多选项. */
 export function commandFields(
   id: CommandParameterId,
   choices: DynamicChoices = {},
   values: Record<string, string | readonly string[] | boolean> = {},
+  main?: readonly string[],
 ): Html {
   const shape = commandParameterShape(id, choices);
-  const parts: Html[] = [];
+  const shown: Html[] = [], folded: Html[] = [];
   for (const item of shape.fields) {
+    const parts = main === undefined || main.includes(item.name) ? shown : folded;
     const current = values[item.name];
     const hint = item.description;
     if (item.choices !== undefined) {
@@ -86,7 +89,7 @@ export function commandFields(
     }
     if (isBooleanSchema(item.schema) && !item.multiple) {
       const on = current === true || current === '1' || current === 'true';
-      parts.push(html`<label class="check" data-wide-field><input type="checkbox" name="${item.name}" value="1"${on ? html` checked` : ''}> ${item.label}</label>`);
+      parts.push(checkbox({ name: item.name, value: '1', checked: on, label: item.label, wide: true }));
       continue;
     }
     if (item.multiple) {
@@ -103,14 +106,14 @@ export function commandFields(
   }
   for (const stdin of shape.stdin) {
     if (stdin.key !== undefined) {
-      parts.push(field(stdin.key, html`<input type="password" name="stdin:${stdin.key}" autocomplete="off">`, stdin.description));
+      shown.push(field(stdin.key, html`<input type="password" name="stdin:${stdin.key}" autocomplete="off">`, stdin.description));
       continue;
     }
     if (stdin.keysFromOption !== undefined) {
-      parts.push(field('密钥内容', html`<input type="password" name="value" autocomplete="off">`, stdin.description));
+      shown.push(field('密钥内容', html`<input type="password" name="value" autocomplete="off">`, stdin.description));
     }
   }
-  return html`<div data-fields data-command="${id}">${parts}</div>`;
+  return fieldGrid(html`${shown}${folded.length === 0 ? '' : wideField(fieldFold('更多选项', fieldGrid(folded)))}`, { attrs: { 'data-command': id } });
 }
 
 export function registeredActionForm(

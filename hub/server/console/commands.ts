@@ -64,7 +64,7 @@ export const commands = {
   bedHoldClear: (executor: { id: string; target: string }): CommandDialog =>
     cmd('bed-hold-clear', executor.id, `确认运行环境 ${executor.target} 已恢复`, '核实运行环境已恢复原状（例如设备已重启、执行留下的配置已清除）后再执行；执行后该运行环境恢复接受执行，原记录保留。', command('bed', 'hold', 'clear', executor.id, REASON)),
   executorUnassignConsequence:
-    '撤回后成员的「我能做的事」不再列出这个测试环境；谁能预订和上机按工作流的分配和预订规则判断。预订仍留在持有人名下，正在进行的执行会跑完。',
+    '收回后成员的「我能做的事」不再列出这个运行环境；谁能预订和上机由工作流的规则决定。预订仍留在持有人名下，正在进行的执行会跑完。',
   jobDispose: (job: string): CommandDialog =>
     cmd('job-dispose', job, `处置执行 ${job.slice(0, 12)} 的结果`, '先查看执行状态与处置请求，再按核对结论执行 circle-hub job dispose（核对、保持未知、标记失败三选一）；处置前该运行环境不接受新的执行。', command('job', 'status', job)),
   tlsIssue: (): CommandDialog =>

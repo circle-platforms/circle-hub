@@ -4,7 +4,6 @@
 import type { NodeViews } from '../../ports.ts';
 import { citationsIndexedSince, countCitations, countEntryCitations } from '../../runs/api.ts';
 import type { PageContext } from './context.ts';
-import { when } from './ui.ts';
 
 export const CITATION_DAYS = 30;
 /** Counts stop here: beyond it the answer is "at least". */
@@ -82,14 +81,4 @@ export async function nodeCitations(ctx: PageContext, root: string, node: NodeVi
 export function countText(citations: Pick<Citations, 'complete'>, count: number, capped: boolean): string {
   const n = capped ? `${count} 次以上` : `${count} 次`;
   return citations.complete ? n : `至少 ${n}`;
-}
-
-/** The node's line: the count over the window and, when the index starts inside it, from when it counts. */
-export function citationsLine(citations: Citations): string {
-  const count = countText(citations, citations.count, citations.capped);
-  const head = `近 ${citations.days} 天被引用${citations.complete ? ` ${count}` : count}`;
-  if (citations.complete) return `${head}（按引用该节点或其条目的核对正确的提交计）`;
-  return citations.indexed_since === null
-    ? `近 ${citations.days} 天被引用：暂无统计（引用自本功能启用后核对正确的提交起统计）`
-    : `${head}（引用自 ${when(citations.indexed_since)} 起统计，更早的提交未计入）`;
 }

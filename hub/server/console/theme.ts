@@ -40,7 +40,7 @@ export const THEME_SCRIPT = `(() => {
   document.addEventListener('keydown', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
-        const search = document.getElementById('console-search');
+        const search = document.getElementById('home-search') || document.getElementById('console-search');
         if (search) {
           const toggle = document.getElementById('console-navigation-toggle');
           if (toggle) toggle.checked = true;

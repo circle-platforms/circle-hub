@@ -3,6 +3,7 @@
 // Content-Security-Policy. Dynamic values only ever go into element text or double-quoted attributes; links are built
 // from fixed paths and encoded query parameters. Every page of a signed-in account has the side navigation of the design
 // canvas; all pages have the theme script, and only pages with live modules have the live script.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import { KnowledgeSearchScopeSchema, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import type { LiveEventName } from './live.ts';
@@ -10,13 +11,32 @@ import { LIVE_SCRIPT } from './script.ts';
 import { THEME_BOOTSTRAP } from './theme.ts';
 import {CONSOLE_CSS,CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import { count } from './numbers.ts';
+import { raw, toHtml, icon as designIcon, type Child } from 'circle-design/markup';
+import { table as designTable, nameTables as designNameTables } from 'circle-design/components/data-table';
+import { emptyState } from 'circle-design/components/empty-state';
+import { descriptionList } from 'circle-design/components/description-list';
+import { tip } from 'circle-design/components/tooltip';
+import { crumbs as designCrumbs } from 'circle-design/components/breadcrumb';
+import { pageHead, backLink } from 'circle-design/components/page-header';
+import { section as designSection } from 'circle-design/components/section';
+import { appShell, signInShell } from 'circle-design/components/app-shell';
+import { inspector as designInspector } from 'circle-design/components/inspector';
+import { toast as designToast, toastsClass } from 'circle-design/components/toast';
+import { navigation as designNavigation, navSub } from 'circle-design/components/sidebar';
+import { linkButton } from 'circle-design/components/button';
+import { iconBtnClass } from 'circle-design/components/icon-button';
+import { liveIndicator } from 'circle-design/components/live-indicator';
+import { brand as designBrand } from 'circle-design/components/logo';
+import { segmented } from 'circle-design/components/segmented';
+import { BASE, AREA } from 'circle-design/base';
 import {
   botPath,
   connectionsPath,
   healthPath,
   knowledgePath,
   logoutPath,
-  overviewPath,
+  mePath,
+  overviewPath, sessionsPath,
   recordsPath,
   runsPath,
   searchPath,
@@ -25,6 +45,25 @@ import {
   teamPath,
   workflowsPath,
 } from './routes.ts';
+
+// How often each tooltip id has been given in the request being rendered (see tipId).
+const tipIds = new AsyncLocalStorage<Map<string, number>>();
+/** Runs a request with its own count of tooltip ids. */
+export const countingTipIds = <T>(render: () => T): T => tipIds.run(new Map(), render);
+/**
+ * The id of a tooltip's description (the library's tip() describes its trigger by reference), made from its words: a
+ * page rendered again from the same content is the same page, and a part of a later render that a live refresh puts into
+ * the page reuses the ids of the same words, so an id that meets another always stands for the same words. In one request
+ * a second tooltip with the same words takes a number after the id.
+ */
+export const tipId = (text: string): string => {
+  const id = 'tip-' + createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 10);
+  const seen = tipIds.getStore();
+  if (!seen) return id;
+  const n = (seen.get(id) ?? 0) + 1;
+  seen.set(id, n);
+  return n === 1 ? id : `${id}-${n}`;
+};
 
 /** Markup that is already safe: produced by `html` or a constant of this module. */
 export class Html {
@@ -45,8 +84,11 @@ export interface PageLayout {
   inspector?: Html | null;
   /** A selected object's inspector becomes the main view below 1180px. */
   detail?: boolean;
-  back?: Html;
+  /** Where the detail view returns to: the list it was opened from. */
+  back?: { href: string; label: string };
   actions?: Html;
+  /** The page draws its own heading (the home page): no title row above the content. */
+  ownHead?: boolean;
 }
 
 export function pageLayout(content: Html, layout: PageLayout): Html {
@@ -64,6 +106,20 @@ function render(value: unknown): string {
   if (Array.isArray(value)) return value.map(render).join('');
   if (value === null || value === undefined || value === false) return '';
   return escapeHtml(String(value));
+}
+
+/** A console value as a child of a design component, by the same rules as `html`: Html passes as it is, arrays join, null,
+ * undefined and false vanish, anything else is text. */
+export function asChild(value: unknown): Child {
+  if (value instanceof Html) return raw(value.text);
+  if (Array.isArray(value)) return value.map(asChild);
+  if (value === null || value === undefined || value === false) return null;
+  return String(value);
+}
+
+/** A design component's markup as console Html. */
+export function fromDesign(node: Child): Html {
+  return new Html(toHtml(node));
 }
 
 /** Escapes every interpolation that is not already Html; arrays are joined. */
@@ -85,58 +141,98 @@ export function link(path: string, text: unknown, params: Record<string, string 
   return html`<a href="${href(path, params)}">${text}</a>`;
 }
 
-/** An empty list: what it is (one fact), one line on what appears here, and at most one primary action. */
+/**
+ * An empty list: what it is (one fact), one line on what appears here, and at most one primary action. On the page it has
+ * its own edge; card: inside a card (box()), whose edge it takes, standing off it by the card's inset (the library's
+ * empty state in a card).
+ */
 export interface EmptyState { title: string; text?: string; action?: Html }
-export function emptyBlock(empty: string | EmptyState): Html {
+export function emptyBlock(empty: string | EmptyState, options: { card?: boolean } = {}): Html {
   const state = typeof empty === 'string' ? { title: empty } : empty;
-  return html`<div class="ch-empty"><p class="ch-empty-title">${state.title}</p>${state.text ? html`<p class="ch-empty-text">${state.text}</p>` : ''}${state.action ? html`<div class="ch-actions">${state.action}</div>` : ''}</div>`;
+  return fromDesign(emptyState({ framed: !options.card, card: options.card, title: state.title, text: state.text, action: state.action ? asChild(state.action) : undefined }));
 }
 
-/** The one primary action of an empty state. */
+/** The one primary action of an empty state: the library's primary link button. */
 export function emptyAction(path: string, text: unknown, params: Record<string, string | number | null | undefined> = {}): Html {
-  return html`<a class="ch-btn ch-btn--primary" href="${href(path, params)}">${text}</a>`;
+  return fromDesign(linkButton({ href: href(path, params), variant: 'primary', children: asChild(text) }));
 }
 
 export function csrfField(csrf: string): Html {
   return html`<input type="hidden" name="csrf" value="${csrf}">`;
 }
 
-export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}): Html {
-  if (rows.length === 0) return emptyBlock(empty);
-  return html`<div class="ch-table-wrap" tabindex="0" role="region" aria-label="表格"><table class="ch-table"${cls === undefined ? '' : html` data-view="${cls}"`}><thead><tr>${headers.map((h,i) => html`<th scope="col"${rows.some(row=>typeof row[i]==='number')?html` class="num"`:''}>${h}</th>`)}</tr></thead><tbody>${rows.map(
-    (row,i) => html`<tr${selection?.selected===i?html` class="is-selected" aria-selected="true"`:''}${selection?.hrefs?.[i]?html` data-row-href="${selection.hrefs[i]}"`:''}>${row.map((cell) => html`<td${typeof cell==='number'?html` class="num"`:''}>${typeof cell==='number'?count(cell):cell}</td>`)}</tr>`,
-  )}</tbody></table></div>`;
-}
+/**
+ * What a column needs beyond its head (the library's table): num, a column of measures written with their unit, right-aligned
+ * like numbers; nowrap, its cells on one line; min, the least width of a long text column (sm 192, md 224, lg 288 px);
+ * primary, the row's main words, whose plain link reads as text until pointed at; check, the selection column; label, the
+ * words a folding table writes before each value, for a head that is not plain text.
+ */
+export interface TableColumn { num?: boolean; nowrap?: boolean; min?: 'sm' | 'md' | 'lg'; primary?: boolean; check?: boolean; label?: string }
+/**
+ * columns: by position. fill: the table fills its region and long cells wrap (a list read row by row); without it each
+ * column is as wide as its text, a long cell wraps at about 40 characters and a wider table scrolls inside its region.
+ * fold: below 560px of region each row folds into a card. tight: a table of many columns pads less below 640px of region.
+ * flush: the table is the whole body of a card (box() with flush): the library's flush table, without a frame of its own,
+ * its first and last cells at the card's inset, its first column the row's name (primary, a plain link in it reading as
+ * text until pointed at); an empty one is the empty state in a card.
+ */
+export interface TableOptions { columns?: readonly (TableColumn | undefined)[]; fill?: boolean; fold?: boolean; tight?: boolean; flush?: boolean }
 
-/** What table() writes around a table before anything names it. Escaped text can never hold it: only table() does. */
-const UNNAMED_TABLE = /<div class="ch-table-wrap" tabindex="0" role="region" aria-label="表格"><table class="ch-table"( data-view="[^"]*")?>/g;
+/**
+ * A table (the library's data table). A column holding a number is a number column; a text cell in it ("未知", "—") stays
+ * text, since the library gives a cell its column's alignment unless the cell says otherwise. A column the caller marks
+ * num aligns every cell as a number. Every table is legible: while the console's script loads the next page (the frame
+ * busy) its rows fade to 90 %, so their words keep 4.5:1.
+ */
+export function table(headers: readonly (string|Html)[], rows: readonly unknown[][], empty: string | EmptyState = '没有记录', cls?: string, selection?: {selected?:number;hrefs?:readonly string[]}, options: TableOptions = {}): Html {
+  if (rows.length === 0) return emptyBlock(empty, { card: options.flush });
+  const own = (i: number): TableColumn | undefined => options.columns?.[i];
+  const primary = (i: number): boolean | undefined => own(i)?.primary ?? (options.flush && i === 0 && !own(i)?.check ? true : undefined);
+  return fromDesign(designTable({
+    label: '表格',
+    view: cls,
+    width: options.fill ? undefined : 'content',
+    fold: options.fold,
+    tight: options.tight,
+    flush: options.flush,
+    legible: true,
+    columns: headers.map((head, i) => ({ ...own(i), head: asChild(head), num: own(i)?.num ?? rows.some((row) => typeof row[i] === 'number'), primary: primary(i) })),
+    rows: rows.map((row, i) => ({
+      selected: selection?.selected === i,
+      href: selection?.hrefs?.[i],
+      cells: row.map((cell, c) => (typeof cell === 'number' ? { value: count(cell), num: true } : { value: asChild(cell), num: own(c)?.num ? undefined : false })),
+    })),
+  }));
+}
 
 /**
  * Names the tables in a part of a page that nothing named yet (accessibility guide, tables; responsive-table guide): the
  * scroll region around a table and the table itself say what they list, by the title of the section that holds them or,
  * for a table that stands in no titled section, the page's. The name is a caption only assistive technology gets: the
- * visible heading above the table already says it to a sighted reader. A table named earlier is left as it is.
+ * visible heading above the table already says it to a sighted reader. A table named earlier is left as it is. The
+ * pattern it rewrites lives in the design library next to the table it matches.
  */
 export function nameTables<T>(part: T, name: string): T | Html {
-  if (!(part instanceof Html) || !part.text.includes('aria-label="表格"><table class="ch-table"') || !name.trim()) return part;
-  const label = html`${name.trim()}`.text;
-  return new Html(part.text.replace(UNNAMED_TABLE, (_all, view: string | undefined) => `<div class="ch-table-wrap" tabindex="0" role="region" aria-label="${label}"><table class="ch-table"${view ?? ''}><caption class="ch-visually-hidden">${label}</caption>`), part.layout);
+  if (!(part instanceof Html) || !part.text.includes(`<caption class="${BASE.visuallyHidden}">表格</caption>`) || !name.trim()) return part;
+  return new Html(designNameTables(part.text, name.trim(), '表格'), part.layout);
 }
 
-export function definitions(pairs: readonly (readonly [string | Html, unknown])[]): Html {
-  return html`<dl class="ch-kv">${pairs.map(([term, value]) => html`<dt>${term}</dt><dd>${value}</dd>`)}</dl>`;
+/** wide: the name column as wide as the longest name, so no name breaks onto a second line. */
+export function definitions(pairs: readonly (readonly [string | Html, unknown])[], options: { wide?: boolean } = {}): Html {
+  return fromDesign(descriptionList({ pairs: pairs.map(([term, value]) => [asChild(term), asChild(value)] as const), wide: options.wide }));
 }
 
-export function section(title: string, body: unknown, hint?: string): Html {
-  return html`<section class="ch-section"><h2 class="ch-section-label"${hint === undefined ? '' : html` title="${hint}"`}>${title}</h2>${body}</section>`;
+/** A titled part of a page (the library's section); the hint shows on hover over the title, the count right after it. */
+export function section(title: string, body: unknown, hint?: string, count?: number): Html {
+  return fromDesign(designSection({ head: { title: hint === undefined ? title : tip({ start: true, id: tipId(hint), label: title, text: hint }), ...(count === undefined ? {} : { count: String(count) }) }, children: asChild(body) }));
 }
 
 /**
  * A module the live updates refresh (script.ts): a stable id, the events of console/live.ts that change it, and the run or
- * the job it shows when it shows one. It adds no box of its own.
+ * the job it shows when it shows one. It adds no box of its own (the library's ch-contents).
  */
 export function liveModule(id: string, events: readonly LiveEventName[], body: unknown, of: { run?: string; job?: string } = {}): Html {
-  return html`<div class="live-module" id="live-${id}" data-live="${events.join(' ')}"${of.run === undefined ? '' : html` data-live-run="${of.run}"`}${of.job === undefined ? '' : html` data-live-job="${of.job}"`}>${body}</div>`;
+  return html`<div class="${BASE.contents}" id="live-${id}" data-live="${events.join(' ')}"${of.run === undefined ? '' : html` data-live-run="${of.run}"`}${of.job === undefined ? '' : html` data-live-job="${of.job}"`}>${body}</div>`;
 }
 
 /** Monospace text, for digests, references and JSON. */
@@ -154,8 +250,8 @@ export function pre(value: unknown): Html {
  * itself last, a link to itself marked as the current page, so that every step of the trail is the same kind of thing.
  * The separators are drawn by the style sheet, so a screen reader reads the names only.
  */
-export function trail(above: readonly (Html | string)[], current: unknown): Html {
-  return html`<nav class="ch-crumbs" aria-label="位置"><ol>${above.map((place) => html`<li>${place}</li>`)}<li><a href="" aria-current="page">${current}</a></li></ol></nav>`;
+export function trail(above: readonly { href: string; label: unknown }[], current: unknown): Html {
+  return fromDesign(designCrumbs({ label: '位置', above: above.map((level) => ({ href: level.href, label: asChild(level.label) })), current: asChild(current) }));
 }
 
 export const SCRIPT_HASH = createHash('sha256').update(LIVE_SCRIPT, 'utf8').digest('base64');
@@ -171,6 +267,7 @@ export const LIVE_TAG=`<script type="module" src="${CONSOLE_LIVE.path}" integrit
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "style-src 'self'",
+  "font-src 'self'",
   `script-src 'sha256-${THEME_SCRIPT_HASH}'`,
   "connect-src 'self'",
   "img-src 'self'",
@@ -190,7 +287,7 @@ export function secureConsoleResponse(body:Html,policy=CONTENT_SECURITY_POLICY):
  * The places of the navigation (decision 151: skills left the workflows place and the places stand in four groups); only
  * the current place may expand its authorized navigation. The components of the Hub are a tab of the connections.
  */
-export type NavKey = 'overview' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
+export type NavKey = 'overview' | 'sessions' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
 /** The name of the skills place. The kind it lists keeps its vocabulary name (pack_kind skill). */
 export const SKILLS_PLACE = '技能';
 
@@ -205,15 +302,17 @@ export interface PageChrome {
   csrf: string | null;
   /** The place of the navigation this page belongs to; none on the neutral page, which never depends on the path. */
   active?: NavKey;
-  /** One factual line under the title (a period, a count, the way back). */
-  sub?: unknown;
+  /** The factual line under the title (a period, a count, who and when), one fact per item: the line draws the " · " between them. */
+  facts?: readonly unknown[];
+  /** The state of what the page shows, under its facts: a badge in a live module, so that it changes without a reload. */
+  state?: Html;
   /** How to read the page: shown on hover over the title, never inline. */
   hint?: string;
   /** Buttons to the right of the title. */
   actions?: unknown;
   /** Explicit parent location, above the title; no URL guessing or additional reads. */
   /** The places above this page, the nearest last; page() adds the page itself (breadcrumbs guide). */
-  crumbs?: readonly (Html | string)[];
+  crumbs?: readonly { href: string; label: unknown }[];
   /** A page without an account shown as a wider card (the setup steps). */
   wide?: boolean;
 }
@@ -239,6 +338,7 @@ export const ICONS = {
   key: 'M8 15a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 11h9M18 11v3M21 11v2',
   back: 'M15 18l-6-6 6-6',
   chat: 'M4 5h16v11H10l-5 4v-4H4z',
+  talk: 'M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
   flow: 'M3 6h5c5 0 5 12 10 12h3M3 18h5c2.5 0 3.5-3 4.5-6M15 6h6',
   menu: 'M4 6h16M4 12h16M4 18h16',
@@ -249,16 +349,14 @@ export const ICONS = {
  * The mark of circle-hub (owner decision 129): the Hub at the centre, the Circles it serves on an orbit around it, in
  * Circle's four colours. The centre and the orbit take the text colour; satellites use the shared brand tokens.
  */
-export function logo(): Html {
-  return html`<svg class="ch-hubmark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><circle cx="32" cy="32" r="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-opacity="0.35"></circle><circle cx="32" cy="32" r="8" fill="currentColor"></circle><circle class="s1" cx="32" cy="12" r="6.5"></circle><circle class="s2" cx="52" cy="32" r="6.5"></circle><circle class="s3" cx="32" cy="52" r="6.5"></circle><circle class="s4" cx="12" cy="32" r="6.5"></circle></svg>`;
-}
 
 /** The same mark as the browser's icon of the console (/console/favicon.svg): its own colours, darker ink on a dark tab bar. */
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><style>.k{fill:#141a20}.o{stroke:#141a20}@media (prefers-color-scheme:dark){.k{fill:#e8edf2}.o{stroke:#e8edf2}}</style><circle class="o" cx="32" cy="32" r="20" fill="none" stroke-width="2.5" stroke-opacity="0.35"/><circle class="k" cx="32" cy="32" r="8"/><circle cx="32" cy="12" r="6.5" fill="#0894ff"/><circle cx="52" cy="32" r="6.5" fill="#c959dd"/><circle cx="32" cy="52" r="6.5" fill="#ff2e54"/><circle cx="12" cy="32" r="6.5" fill="#ff9004"/></svg>
 `;
 
-export function icon(name: keyof typeof ICONS, cls = 'ico'): Html {
-  return html`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
+/** One of the console's line icons, drawn as the library's icon (ch-i, 16px), as the navigation draws them. */
+export function icon(name: keyof typeof ICONS): Html {
+  return fromDesign(designIcon(`<path d="${ICONS[name]}"/>`, { size: 16 }));
 }
 
 type Place = readonly [NavKey, string, string, keyof typeof ICONS];
@@ -268,7 +366,7 @@ type Place = readonly [NavKey, string, string, keyof typeof ICONS];
  * place has its own line icon; the current one takes the colour of its area where it has one.
  */
 const NAV_GROUPS: readonly (readonly [string, readonly Place[]])[] = [
-  ['工作', [['overview', '总览', overviewPath(), 'home'], ['tasks', '任务', runsPath(), 'review']]],
+  ['工作', [['overview', '总览', overviewPath(), 'home'], ['sessions', '会话', sessionsPath(), 'talk'], ['tasks', '任务', runsPath(), 'review']]],
   ['内容', [['knowledge', '知识库', knowledgePath(), 'book'], ['workflows', uiLabelOf('pack_kind', 'workflow'), workflowsPath(), 'pack'], ['skills', SKILLS_PLACE, skillsPath(), 'skill']]],
   ['接入', [['connections', '连接', connectionsPath(), 'sys'], ['team', '团队', teamPath(), 'users']]],
   ['系统', [['records', '记录', recordsPath(), 'rec'], ['health', '运行状况', healthPath(), 'flow'], ['bot', 'Bot 管理', botPath(), 'chat'], ['settings', '设置', settingsPath(), 'gear']]],
@@ -278,11 +376,13 @@ const NAV: readonly Place[] = NAV_GROUPS.flatMap(([, places]) => places);
 /** A place only an administrator's navigation lists; its page answers a member as any other administrators' page does. */
 const ADMIN_PLACES: ReadonlySet<NavKey> = new Set<NavKey>(['health', 'bot']);
 
+// data-notes="small": the console reads its notes and heads at the library's small size, 13px (decision 151); ch-running-text: its
+// own running text (plain lists and headings) keeps the spacing of running text.
 function htmlDocument(title: string, body: Html, script = false): Html {
   return html`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
+<html lang="zh-CN" data-notes="small"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>${title} · circle-hub</title><link rel="icon" type="image/svg+xml" href="/console/favicon.svg">${new Html(THEME_TAGS)}<link rel="stylesheet" href="${CONSOLE_CSS.path}" integrity="${CONSOLE_CSS.integrity}" crossorigin="anonymous"></head>
-<body class="hub">${body}${script ? new Html(LIVE_TAG) : ''}</body></html>`;
+<body class="hub ${BASE.runningText}">${body}${script ? new Html(LIVE_TAG) : ''}</body></html>`;
 }
 
 /** A page of the console: the side navigation and the signed-in account, then the title and the body. */
@@ -292,47 +392,60 @@ export function page(chrome: PageChrome, body: unknown): Html {
   // A table no titled section named takes the page's title.
   const content = nameTables(html`${body}`, chrome.title) as Html;
   // Escaped text can never hold this attribute: only liveModule() writes it.
-  const updates = user !== null && [content, layout.inspector, layout.sidebar].some((part) => part?.text.includes(' data-live="'));
-  const state = updates ? html`<p class="live-state" id="live-state" role="status" hidden></p>` : '';
+  const updates = user !== null && [content, layout.inspector, layout.sidebar, chrome.state].some((part) => part?.text.includes(' data-live="'));
+  // The library's live indicator of a page that never pauses (liveIndicator()): shown by the live script only while the
+  // connection is down (data-state reconnecting), its word, its separator and the time of the last update the page took,
+  // which only the script knows and writes, to the minute.
+  const state = updates ? fromDesign(liveIndicator({ id: 'live-state', word: '连接中断，正在重新连接', sep: '· 数据截至' })) : '';
   const current = NAV.find(([key]) => key === chrome.active);
   const heading = chrome.heading ?? chrome.title;
-  const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [link(current[2], current[1])] : undefined);
+  const above = chrome.crumbs ?? (user !== null && current && chrome.title !== current[1] ? [{ href: current[2], label: current[1] }] : undefined);
   const crumbs = above === undefined || above.length === 0 ? undefined : trail(above, heading);
-  const title = chrome.hint === undefined ? heading : html`<span class="ch-tip ch-tip--start" tabindex="0" title="${chrome.hint}" aria-describedby="page-hint">${heading}<span class="ch-tip-bubble" id="page-hint" role="tooltip">${chrome.hint}</span></span>`;
+  const title = chrome.hint === undefined ? heading : fromDesign(tip({ start: true, id: 'page-hint', label: asChild(heading), text: chrome.hint }));
   const actions=layout.actions??chrome.actions;
-  const notice=chrome.notice?html`<div class="ch-toast" role="status" data-toast-success tabindex="0">${chrome.notice}</div>`:'';
-  const top = html`${layout.detail?'':notice}${crumbs ?? ''}<header class="ch-page-head"><div><h1 class="ch-title">${title}</h1>${chrome.sub === undefined ? '' : html`<p class="ch-meta" id="page-sub">${chrome.sub}</p>`}${layout.detail ? '' : state}</div>${actions === undefined ? '' : html`<div class="ch-actions">${actions}</div>`}</header>`;
-  if (user === null) return htmlDocument(chrome.title, html`<main class="ch-pane" data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="ch-section" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
+  // The head is a column: in a box of its own a badge keeps the width of its words.
+  const badge = chrome.state === undefined ? undefined : html`<div>${chrome.state}</div>`;
+  const notice=chrome.notice?html`<div class="${toastsClass({inline:true})}">${fromDesign(designToast({tone:'pass',text:asChild(chrome.notice),attrs:{role:'status','data-toast-success':true,tabindex:'0'}}))}</div>`:'';
+  const top = layout.ownHead ? html`${notice}${state}` : html`${layout.detail?'':notice}${fromDesign(pageHead({ crumbs: asChild(crumbs), title: asChild(title), facts: chrome.facts?.map(asChild), factsId: chrome.facts === undefined ? undefined : 'page-sub', state: layout.detail ? badge && asChild(badge) : asChild(html`${badge}${state}`), actions: actions === undefined ? undefined : asChild(actions) }))}`;
+  // Nobody is signed in: the library's sign-in panel, without the frame; data-sign-in marks it for the console's script.
+  if (user === null) return htmlDocument(chrome.title, fromDesign(signInShell({ brand: asChild(brand()), head: asChild(top), body: asChild(content), bodyAttrs: { 'data-sign-in-content': true }, foot: asChild(themeSwitch()), wide: chrome.wide, attrs: { 'data-sign-in': true } })));
   const area = areaClass(chrome.active);
-  const nav = NAV_GROUPS.map(([group, places]) => html`<div class="ch-nav-label">${group}</div>${places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, glyph]) => html`<a class="ch-nav-item${areaClass(key) ? ' ' + areaClass(key) : ''}" href="${path}"${key === chrome.active ? html` aria-current="page"` : ''}>${icon(glyph)}<span>${label}</span></a>${key === chrome.active ? layout.sidebar ?? scopeNavigation(key) : ''}`)}`);
+  // The library's navigation: its line icons are the console's own glyphs, drawn as the library's icons.
+  const glyph = (name: keyof typeof ICONS) => designIcon(`<path d="${ICONS[name]}"/>`, { size: 16 });
+  const groups = NAV_GROUPS.map(([group, places]) => ({ label: group, places: places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, name]) => ({ href: path, label, icon: glyph(name), area: areaClass(key) || undefined, current: key === chrome.active, sub: key === chrome.active ? asChild(layout.sidebar ?? scopeNavigation(key)) : undefined })) }));
   const inspector = layout.inspector;
-  return htmlDocument(chrome.title, html`<a class="ch-skip" href="#console-main">跳到主要内容</a><div class="ch-app${area ? ' ' + area : ''}${layout.detail && inspector ? ' is-detail' : ''}"${inspector ? '' : html` data-without-inspector`}>
-<nav class="ch-nav" aria-label="主导航">
-<input class="ch-visually-hidden" type="checkbox" id="console-navigation-toggle" data-navigation-toggle aria-controls="console-navigation-links" aria-label="展开导航">
-<div class="ch-brand">${logo()}<span>circle-hub</span><label class="ch-icon-btn" for="console-navigation-toggle" title="展开导航" aria-label="展开导航">${icon('menu')}</label></div>
-<form role="search" method="get" action="${searchPath()}"><label class="ch-input">${icon('search')}<input id="console-search" type="search" name="q" maxlength="100" placeholder="搜索" aria-label="搜索"><span class="ch-kbd" aria-hidden="true">⌘K</span></label></form>
-<div class="ch-nav-list" id="console-navigation-links">${nav}</div>
-<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...(user.fullName ?? user.name)][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.fullName ?? user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
-</nav>
-<main class="ch-pane" id="console-main" tabindex="-1">${top}<div class="ch-section" data-area-content>${content}</div></main>
-${inspector ? html`<aside class="ch-inspector" aria-label="${layout.detail ? '详情' : '概况'}">${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav class="ch-crumbs" aria-label="返回列表">${layout.back}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}</aside>` : ''}
-</div>`, updates);
+  const navigation = fromDesign(designNavigation({
+    label: '主导航',
+    menu: { id: 'console-navigation-toggle', label: '展开导航', controls: 'console-navigation-links' },
+    brand: { word: 'circle-hub' },
+    search: { action: searchPath(), label: '搜索', placeholder: '搜索', id: 'console-search', shortcut: '⌘K' },
+    groups,
+    me: { initials: [...(user.fullName ?? user.name)][0] ?? '', name: user.fullName ?? user.name, nameAttrs: { 'data-evidence': true, title: user.name }, role: user.role, href: mePath(), title: '我能做的事', out: asChild(html`<form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="${iconBtnClass({ size: 'sm' })}" aria-label="退出登录" title="退出登录">${fromDesign(glyph('logout'))}</button></form>`) },
+  }));
+  // The library's frame: the navigation, the main area and, on a page that has one, the detail column.
+  // A detail page keeps its title as the level-one heading where the detail column stands in for the main area (the library's
+  // side.heading, for assistive technology only).
+  const side = inspector ? { label: layout.detail ? '详情' : '概况', heading: layout.detail ? asChild(html`${heading}`) : undefined, content: designInspector({ children: asChild(html`${layout.detail && layout.back ? html`<nav aria-label="返回列表">${fromDesign(backLink(layout.back))}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}`) }) } : undefined;
+  return htmlDocument(chrome.title, html`${fromDesign(appShell({ area: area || undefined, detail: layout.detail, skip: '跳到主要内容', nav: asChild(navigation), main: asChild(html`${top}<div class="hub-stack" data-area-content>${content}</div>`), mainAttrs: { id: 'console-main', tabindex: '-1' }, side }))}`, updates);
 }
 
+/** circle-hub's lockup at the top of the sign-in panel (the library's brand()). */
 function brand(): Html {
-  return html`<div class="ch-brand">${logo()}<span>circle-hub</span></div>`;
+  return fromDesign(designBrand({ word: 'circle-hub' }));
 }
 
 /**
- * The theme of this browser: before sign-in at the foot of the panel, after it on the appearance tab of the settings. The
- * fixed script shows it and keeps the choice in the browser; without scripts the page follows the system.
+ * The theme of this browser: before sign-in at the foot of the panel, after it on the appearance tab of the settings (the
+ * library's segmented()). The fixed script shows it and keeps the choice in the browser; without scripts the page follows
+ * the system.
  */
 export function themeSwitch(): Html {
-  return html`<div class="ch-seg" data-theme-switch hidden role="radiogroup" aria-label="主题"><button type="button" role="radio" data-theme-choice="system" aria-checked="true" tabindex="0">跟随系统</button><button type="button" role="radio" data-theme-choice="light" aria-checked="false" tabindex="-1">浅色</button><button type="button" role="radio" data-theme-choice="dark" aria-checked="false" tabindex="-1">深色</button></div><noscript><span class="ch-meta">主题跟随系统</span></noscript>`;
+  const choice = (value: string, label: string, checked = false) => ({ label, checked, attrs: { 'data-theme-choice': value } });
+  return html`${fromDesign(segmented({ label: '主题', attrs: { 'data-theme-switch': true, hidden: true }, choices: [choice('system', '跟随系统', true), choice('light', '浅色'), choice('dark', '深色')] }))}<noscript><span class="${BASE.meta}">主题跟随系统</span></noscript>`;
 }
 
 function areaClass(active?: NavKey): string {
-  return active === 'knowledge' ? 'area-knowledge' : active === 'workflows' || active === 'skills' ? 'area-workflow' : active === 'tasks' ? 'area-task' : '';
+  return active === 'knowledge' ? AREA.knowledge : active === 'workflows' || active === 'skills' ? AREA.workflow : active === 'tasks' ? AREA.task : '';
 }
 
 /** Detail pages without a directory projection still offer scope links, without inventing counts or a selected scope. */
@@ -340,5 +453,5 @@ function scopeNavigation(active: NavKey): Html {
   if (active !== 'knowledge' && active !== 'workflows' && active !== 'skills') return html``;
   const base = active === 'knowledge' ? knowledgePath() : active === 'skills' ? skillsPath() : workflowsPath();
   const values = KnowledgeSearchScopeSchema.enum;
-  return html`<div class="ch-nav-sub" aria-label="空间">${[values.all, values.personal, values.shared, values.team].map((scope) => link(base, uiLabelOf('knowledge_search_scope', scope), {scope}))}</div>`;
+  return fromDesign(navSub({ label: '空间', spaces: [values.all, values.personal, values.shared, values.team].map((scope) => ({ href: href(base, { scope }), label: uiLabelOf('knowledge_search_scope', scope) })) }));
 }
