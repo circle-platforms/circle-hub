@@ -11,7 +11,7 @@ nav_order: 4
 
 | 篇 | 回答什么 |
 |---|---|
-| [Circle 组件库](https://github.com/circle-platforms/circle-design) | 决定 141、142、258、259：Circle 工作台与控制台共用的视觉规范、组件库和精选画面——石墨主题的深浅两套设定、三栏结构、组件与交互、图表与界面用语（[用语](https://github.com/circle-platforms/circle-design/blob/main/pages/wording.html)）。2026-12-09 起是单独的公开仓库，按版本号发包；控制台的样式和部分标记取自固定版本的包，本仓库不再存规范的副本 |
+| [Circle 组件库](https://github.com/circle-platforms/circle-design) | 决定 141、142、262、263：Circle 工作台与控制台共用的视觉规范、组件库和精选画面——石墨主题的深浅两套设定、三栏结构、组件与交互、图表与界面用语（[用语](https://github.com/circle-platforms/circle-design/blob/main/pages/wording.html)）。2026-12-09 起是单独的公开仓库，按版本号发包；控制台的样式和部分标记取自固定版本的包，本仓库不再存规范的副本 |
 | [控制台导航](console-navigation.md) | 决定 130 的八项导航、团队与设置的职责 |
 | [知识库与工作流：个人与团队](knowledge-workflows.md) | 决定 131 的完整方案：个人与团队空间、同步、授权、提交共享、索引与版本，工作流（原任务包）与通用技能，以及分阶段实施 |
 | **[通用模型](generic-model.md)** | **11 组 74 个元素、三条不变量、词表、七个内核名字，以及第一个里程碑用到哪些** |
