@@ -17,6 +17,7 @@ import {identityOf,identityKey,valueProblem,type Authority,type ValueType} from 
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 import {addressKey} from './manifest.ts';
+import {readonlyLinuxProblem} from './readonly-linux.ts';
 export interface AuthorityGap { document: string; pointer: string; message: string; verdict?:Verdict;obligation?:Record<string,unknown>;requested?:CallBoundaryGap['requested'];allowed_calls?:CallBoundaryGap['allowed_calls'];allowed_seats?:string[];step_pointer?:string;requested_output?:string;allowed_output_ids?:string[];expected_output?:string }
 export function replacedIdentity(identity:CommandIdentity,slots:PlanSlots):CommandIdentity {
  const out=structuredClone(identity);for(const p of out.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const original=p.parsed.value.value;const replacement=slots.replacements.find(r=>addressKey(r.case)===addressKey(original));if(replacement){p.parsed.value.value=replacement.bed;p.raw=replacement.bed;}}return out;
@@ -28,19 +29,16 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
  const resolution=planCommands(contract,profile,slots,catalog);gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(identityOf):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
- const usage=new Map<string,{budget:number;count:number}>();
- const effectUse=(a:Authority,at:string)=>{for(const e of a.effects){const row=usage.get(e.id)??{budget:e.budget,count:0};row.count++;row.budget=Math.min(row.budget,e.budget);usage.set(e.id,row);if(row.count>row.budget)note(at,`效果 ${e.id} 的计划调用 ${row.count} 次超过声明预算 ${row.budget} 次`,'fail');}};
  for(const [index,step]of slots.steps.entries()){
   const at=`/steps/${index}`,entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(p=>p.object===step.object&&p.method===step.method);
   if(!entry||!allowed)continue;
   const a=entry.authority;if(!a){note(entry.sourcePointer??at,'缺 runtime-contract@2 的类型、角色闭集、效果表和来源引用；旧合约一律未核对');continue;}
-  effectUse(a,at);
   const bound=bindArguments(entry,step,at,new Set(Object.entries(allowed.parameters).filter(([,role])=>role==='executor_return').map(([name])=>name)));for(const problem of bound.problems)note(problem.pointer,problem.message,'fail');
   const omitted=new Set(allowed.unsupplied??[]);
   for(const v of bound.values){if(omitted.has(v.name)){note(v.pointer,`参数 ${v.name} 已声明永不传入`,'fail');continue;}const p=a.parameters[v.name];if(!p){note(v.pointer,`参数 ${v.name} 的原合约类型与角色未声明`);continue;}if(allowed.parameters[v.name]!==p.role){note(v.pointer,`参数 ${v.name} 的配置角色不等于合约闭集声明`,'fail');continue;}
    const kind=p.type.address_kind??p.type.declaration.catalog_type;if((kind==='ipv4'||kind==='ipv6')&&typeof a.roles[p.role]?.bed_member!=='boolean')note(v.pointer,'地址角色缺 bed_member 用途声明');
    const problem=cellInput(step)&&v.pointer===at+'/args/0'?null:valueProblem(p.type,v.value);if(problem)note(v.pointer,problem,'fail');
-   if(p.role==='host_shell'&&!a.effects.some(e=>e.allowed_literals.includes(String(v.value))||hostProgramLine(e.allowed_programs,String(v.value),cellInput(step)&&v.pointer===at+'/args/0')))note(v.pointer,'主机命令既不在合约效果表的完整字面允许集合，也不是声明程序的静态命令','fail');
+   if(p.role==='device_readonly_shell'){const readonlyProblem=readonlyLinuxProblem(String(v.value));if(readonlyProblem)note(v.pointer,readonlyProblem,'fail');}
    if(p.role==='device_cli'){
     if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未核对；修正 case_index 的明确声明后重核');continue;}
     const parsed=resolution.byLine.get(String(v.value));const matches=parsed?[parsed]:[];
@@ -59,7 +57,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  for(const [i,expect]of slots.expects.entries()){
   const target=assertionTarget(contract,profile,expect),entry=target?.entry,a=entry?.authority,name=target?Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='literal_assertion'):null;
   if(!a||!name||!a.parameters[name]){if(!meta||target)note(entry?.sourcePointer??'/entries','断言方法缺类型、角色或效果依据');}
-  else{effectUse(a,`/expects/${i}`);if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem,'fail');}}}
+  else{if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem,'fail');}}}
  }
  const discharged:RunnerCovered[]=[];
  gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged));

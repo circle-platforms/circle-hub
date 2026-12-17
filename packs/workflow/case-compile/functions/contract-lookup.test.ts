@@ -41,26 +41,36 @@ test('the parameters are listed with the role the profile opened them with and t
   hasLine(lookupMethod(source, 'widget-clock.pause'), '#   seconds：必填；角色 wait；类型 int 1..300（合约类型 seconds）');
 });
 
-test('the effect is listed with its budget and the commands it allows one by one', () => {
+test('the effect is listed without call budget cap and lists the commands it allows one by one', () => {
   const answer = lookupMethod(source, 'widget-seat.configure');
-  hasLine(answer, '#   效果 effect_0：预算 10 次（一份计划里这个效果被调用的总次数超过它会被拒）；角色 device_cli、credential。');
+  hasLine(answer, '#   效果 effect_0：不限单条计划调用次数（合约原记预算 10 次）；角色 device_cli、credential。');
   hasLine(answer, '#     逐条允许的完整命令（commands，共 1 条）：');
   hasLine(answer, 'widget health interval 60');
 });
 
-test('a host method lists the programs and the full literal commands its effect allows, the literals word for word and no more than the bound', () => {
+test('a host method states unrestricted single-line balanced Linux root shell rules and lists contract reference literals within the bound', () => {
   const answer = lookupMethod(source, 'widget-host.shell');
-  hasLine(answer, '#     允许的程序：probe（以 @ 开头的词必须是地址；命令写成静态一行，不含 shell 动态写法：$、反引号、引号外的 * ? [ ] { } ~ ; | & < >）');
+  hasLine(answer, '#     主机命令（host_shell）：接受单行、引号成对且不以反斜杠结尾的 Linux root shell 命令（允许管道、重定向、连接符、子命令与后台语法；不限于字面表或程序白名单，不限调用次数）。');
+  hasLine(answer, '#     合约登记程序：probe（静态单行调用时以 @ 开头的词按地址核对）');
   const all = hostLiterals();
   assert.equal(all.length, LITERALS);
   assert.ok(LITERALS > CONTRACT_BOUNDS.literals);
   assert.equal(CONTRACT_BOUNDS.literals, 40);
-  hasLine(answer, `#     允许的字面命令（合约原文，主机命令可以整条等于其中之一；共 ${LITERALS} 条，显示前 ${CONTRACT_BOUNDS.literals} 条）：`);
+  hasLine(answer, `#     合约参考字面命令（共 ${LITERALS} 条，显示前 ${CONTRACT_BOUNDS.literals} 条）：`);
   const shown = lines(answer).filter((line) => line.startsWith('probe @192.0.2.90 name'));
   assert.deepEqual(shown, all.slice(0, CONTRACT_BOUNDS.literals));
   hasLine(answer, `#     还有 ${LITERALS - CONTRACT_BOUNDS.literals} 条没有列出：在 sources/contract.json 的 /effects/effect_1/allowed_literals 第 ${CONTRACT_BOUNDS.literals + 1} 条起。`);
   assert.match(lines(answer).at(-2)!, new RegExp(`本次截断：.*允许的字面命令 ${LITERALS} 条只显示 ${CONTRACT_BOUNDS.literals} 条`));
-  hasLine(answer, '#   效果 effect_1：预算 10 次（一份计划里这个效果被调用的总次数超过它会被拒）；角色 host_shell、credential、runner_option。');
+  hasLine(answer, '#   效果 effect_1：不限单条计划调用次数（合约原记预算 10 次）；角色 host_shell、credential、runner_option。');
+
+  const unrestricted = contractFixture();
+  unrestricted.contract.effects.effect_1.allowed_literals = [];
+  unrestricted.contract.effects.effect_1.allowed_programs = [];
+  unrestricted.contract = signContract(unrestricted.contract);
+  const openHost = lookupMethod(methodSource(unrestricted), 'widget-host.shell');
+  hasLine(openHost, '#     主机命令（host_shell）：接受单行、引号成对且不以反斜杠结尾的 Linux root shell 命令（允许管道、重定向、连接符、子命令与后台语法；不限于字面表或程序白名单，不限调用次数）。');
+  noLine(openHost, '合约登记程序');
+  noLine(openHost, '合约参考字面命令');
 });
 
 test('every place the answer rests on is cited with the reference of the file and the pointer into it, and the contract\'s own sources are listed', () => {

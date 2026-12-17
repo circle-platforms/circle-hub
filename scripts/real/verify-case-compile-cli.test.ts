@@ -17,12 +17,12 @@ test('all thirteen staged release CLI entry points match declared argv and stdin
     const local = await buildLocalCliProbes(cc, root);
     const remote = await buildRemoteCliProbes(cc, rc, join(root, 'remote'));
     try {
-      assert.deepEqual(verifyCliInvocations(cc, CASE_COMPILE_CLI_HELPERS, { ...local.caseCompile, ...remote.caseCompile, ...remote.plumbCaseCompile, ...remote.readCaseCompile }), { declarations: 14, invocations: 29, processes: 43 });
+      assert.deepEqual(verifyCliInvocations(cc, CASE_COMPILE_CLI_HELPERS, { ...local.caseCompile, ...remote.caseCompile, ...remote.plumbCaseCompile, ...remote.readCaseCompile }), { declarations: 15, invocations: 30, processes: 45 });
       assert.deepEqual(verifyCliInvocations(rc, new Set(), { ...local.recompose, ...remote.recompose }), { declarations: 3, invocations: 3, processes: 5 });
       const receipts = await remote.receipts();
       assert.ok(receipts.length > 0);
       assert.ok(receipts.every(receipt => receipt.authorized));
-      assert.equal(receipts.filter(receipt => receipt.method === 'POST').length, 4);
+      assert.equal(receipts.filter(receipt => receipt.method === 'POST').length, 5);
     } finally { await remote.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

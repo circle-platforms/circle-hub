@@ -24,6 +24,7 @@ export const meta = {
     'node */tools/download-returns.ts *',
     'node */tools/submit-plans.ts *',
     'node */tools/device-read.ts *',
+    'node */tools/host-read.ts *',
     'node */tools/task-brief.ts *',
     'node */tools/assemble-delivery.ts *',
     'node */tools/check-plan.ts --file *',

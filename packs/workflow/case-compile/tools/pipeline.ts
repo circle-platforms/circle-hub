@@ -28,7 +28,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
-import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
+import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
@@ -73,6 +73,7 @@ export interface PipelineState {
   plan_history?: Array<{ run: string; dir: string }>;
   volume?: { n: number; result?: 'passed' | 'failed' };
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
+  host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; files: Record<string, string>; asked: Record<string, number> };
 }
 export interface Action { label: string; subagent_type: string; description: string }
 export interface Step {
@@ -206,7 +207,8 @@ export async function initState(recomposeDir: string, planDir: string, open: Rec
   }
   for (const c of cases) { const batch = batchOfCase(open, c.autoid); if (batch !== null) c.batch = batch; }
   const reads = await deviceReadsOf(planDir, open);
-  return { schema: 'compile-pipeline@1', width, max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: 'records', cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}) };
+  const hostReads = await hostReadsOf(planDir, open);
+  return { schema: 'compile-pipeline@1', width, max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: 'records', cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
 }
 async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['device_reads']> {
   if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
@@ -215,6 +217,25 @@ async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Pr
     const seat = isRecord(profile) && Array.isArray(profile.seats) ? profile.seats.find(isRecord) : undefined;
     if (!isRecord(profile) || !seat || typeof seat.device !== 'string' || !seat.device) return undefined;
     return { booking: open.booking, inventory: open.inventory, device: seat.device, ...(typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}), lines: {}, asked: {} };
+  } catch { return undefined; }
+}
+async function hostReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['host_reads']> {
+  if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
+  try {
+    const rawInventory: unknown = JSON.parse(await readFile(join(planDir, 'sources', 'inventory.json'), 'utf8'));
+    if (!isRecord(rawInventory) || !Array.isArray(rawInventory.beds)) return undefined;
+    const rawProfile: unknown = await readFile(join(planDir, 'sources', 'profile.json'), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
+    const bedName = isRecord(rawProfile) && typeof rawProfile.bed === 'string' && rawProfile.bed ? rawProfile.bed : undefined;
+    const beds = rawInventory.beds.filter(isRecord);
+    const selected = bedName ? beds.find((row) => row.name === bedName) : (beds.length === 1 ? beds[0] : undefined);
+    if (!selected || !Array.isArray(selected.devices)) return undefined;
+    const devices = selected.devices.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.name === 'string' && row.name.length > 0 && typeof row.type === 'string');
+    const clients = devices.filter((row) => row.type === 'client').slice(0, 1).map((row) => row.name as string);
+    const servers = devices.filter((row) => row.type === 'server').slice(0, 2).map((row) => row.name as string);
+    const hosts = [...new Set([...clients, ...servers])];
+    if (hosts.length === 0) return undefined;
+    const effectiveBed = typeof selected.name === 'string' && selected.name ? selected.name : bedName;
+    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, files: {}, asked: {} };
   } catch { return undefined; }
 }
 
@@ -241,31 +262,76 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   return (c.action = { label: label('write', c.k), subagent_type: WRITER, description: brief.stdout.trim() });
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
-async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
-  const reads = state.device_reads;
-  if (!reads) return undefined;
-  const brief = await readFile(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), 'utf8').catch(() => null);
-  if (brief === null) return undefined;
-  const now = Date.now(), asked = reads.asked ?? (reads.asked = {});
-  const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
-  const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
-  const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [];
-  for (const line of readableLines(brief, 12)) {
-    if (have.length + coming.length >= READ_LINES_PER_CASE) break;
-    const kept = reads.lines[line];
-    if (kept === undefined) {
-      if (none || !gates.start || !gates.hub || !gates.token || Object.keys(reads.lines).length >= READS_PER_COMPILE) continue;
-      const target = join(READS_DIRECTORY, readFileName(line));
-      await mkdir(READS_DIRECTORY, { recursive: true }); await rm(target, { force: true });
-      gates.start('case-compile', 'device-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--device', reads.device, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
-      reads.lines[line] = target; asked[line] = now; coming.push({ line, file: target });
-      continue;
+async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
+  const reads = state.host_reads;
+  const now = Date.now();
+  const have: Array<{ host: string; file: string; lines: number }> = [];
+  const coming: Array<{ host: string; file: string }> = [];
+  const seenFiles = new Set<string>();
+  if (reads) {
+    const asked = reads.asked ?? (reads.asked = {});
+    const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
+    const none = overdue >= READ_MISSES_END && !Object.values(reads.files).some((kept) => existsSync(kept));
+    for (const host of reads.hosts) {
+      const kept = reads.files[host];
+      if (kept === undefined) {
+        if (none || !gates.start || !gates.hub || !gates.token) continue;
+        const target = join(HOST_READS_DIRECTORY, `env-${readFileName(host)}`);
+        try {
+          await mkdir(HOST_READS_DIRECTORY, { recursive: true });
+          await rm(target, { force: true });
+          gates.start('case-compile', 'host-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', HOST_ENV_PROBE_LINE, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
+          reads.files[host] = target; asked[host] = now; coming.push({ host, file: target }); seenFiles.add(target);
+        } catch { continue; }
+        continue;
+      }
+      seenFiles.add(kept);
+      const text = await readFile(kept, 'utf8').catch(() => null);
+      if (text !== null) have.push({ host, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
+      else if (now - (asked[host] ?? 0) <= READ_WAIT_MS) coming.push({ host, file: kept });
     }
-    const text = await readFile(kept, 'utf8').catch(() => null);
-    if (text !== null) have.push({ line, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
-    else if (now - (asked[line] ?? 0) <= READ_WAIT_MS) coming.push({ line, file: kept });
   }
-  return deviceReadNote(reads.device, have, coming);
+  const extra = (await readdir(HOST_READS_DIRECTORY).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
+  for (const name of extra) {
+    const file = join(HOST_READS_DIRECTORY, name);
+    if (seenFiles.has(file)) continue;
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text === null) continue;
+    seenFiles.add(file);
+    have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
+  }
+  return hostReadNote(have, coming);
+}
+async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
+  const hostNote = await hostReadReference(state, gates).catch(() => undefined);
+  const reads = state.device_reads;
+  let deviceNote: string | undefined;
+  if (reads) {
+    const brief = await readFile(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), 'utf8').catch(() => null);
+    if (brief !== null) {
+      const now = Date.now(), asked = reads.asked ?? (reads.asked = {});
+      const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
+      const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
+      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [];
+      for (const line of readableLines(brief, 12)) {
+        if (have.length + coming.length >= READ_LINES_PER_CASE) break;
+        const kept = reads.lines[line];
+        if (kept === undefined) {
+          if (none || !gates.start || !gates.hub || !gates.token || Object.keys(reads.lines).length >= READS_PER_COMPILE) continue;
+          const target = join(READS_DIRECTORY, readFileName(line));
+          await mkdir(READS_DIRECTORY, { recursive: true }); await rm(target, { force: true });
+          gates.start('case-compile', 'device-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--device', reads.device, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
+          reads.lines[line] = target; asked[line] = now; coming.push({ line, file: target });
+          continue;
+        }
+        const text = await readFile(kept, 'utf8').catch(() => null);
+        if (text !== null) have.push({ line, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
+        else if (now - (asked[line] ?? 0) <= READ_WAIT_MS) coming.push({ line, file: kept });
+      }
+      deviceNote = deviceReadNote(reads.device, have, coming);
+    }
+  }
+  return [deviceNote, hostNote].filter(Boolean).join('；') || undefined;
 }
 async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
   const text = (path: string) => readFile(path, 'utf8').catch(() => null);
@@ -691,6 +757,7 @@ async function retryWaiting(state: PipelineState, current: CaseState | null, g: 
 }
 
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
+  if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
   const running = () => state.cases.filter((c) => RUNNING.includes(c.stage)).length;
   for (const c of state.cases) {
     if (running() >= state.width) break;
