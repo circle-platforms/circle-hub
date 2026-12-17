@@ -81,7 +81,6 @@ export async function readEnvironmentReadiness(sources: EnvironmentReadinessSour
     target: null, observed_at: now(), executors: [],
     limitations: [
       '仅本地只读观察，未连接网关或设备，未读取秘密值，不是预订或上机许可',
-      '基线只核登记，未读取基线正文或进行现场比较',
       '本地没有租约不表示物理环境空闲；本次观察没有追加核验记录',
       '清单时效与认证是否适用当前网关版本未确认，不凭文件时间或变量名称猜测',
     ],
@@ -115,15 +114,7 @@ export async function readEnvironmentReadiness(sources: EnvironmentReadinessSour
     check('enabled', '执行器启用', definition.enabled, [], definition.enabled ? undefined : '执行器已停用', '核对执行器配置后启用或选择其他已分配环境');
     await original('manifest', '清单原件可读且摘要一致', definition.manifest_sha256);
     check('manifest_freshness', '清单时效', null, [], '没有足以判定过期的版本或期限依据；未连接目标核对当前清单');
-    const probes = definition.bed_state?.items ?? [];
-    if (!probes.length) check('baseline', '基线登记', null, [], '执行器没有声明待核对的基线探针');
-    for (const [index, probe] of probes.entries()) {
-      try {
-        const baseline = await sources.baseline(candidate.id, probe.id);
-        check('baseline.' + index, `基线登记（第 ${index + 1} 项）`, baseline !== null, [], baseline ? undefined : '该声明探针没有基线登记', '按声明探针登记基线后重读；本报告不进行现场比较');
-        if (baseline) row.baseline_registrations.push({ ordinal: index + 1, recorded_at: baseline.recorded_at });
-      } catch { check('baseline.' + index, `基线登记（第 ${index + 1} 项）`, null, [], '基线登记元数据未能读取'); }
-    }
+    // Owner decision: bed baseline registration is no longer required for dispatch readiness.
     const certificates = Object.values(definition.premises).filter(value => value !== undefined);
     if (!certificates.length) check('evidence', '认证证据原件', null, [], '没有声明认证证据；不表示当前目标已经认证');
     for (const [group, certificate] of certificates.entries()) for (const [index, reference] of certificate.evidence.entries()) {

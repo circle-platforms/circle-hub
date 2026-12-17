@@ -375,16 +375,20 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   const deriveCleanups = (entries: ReadonlyArray<{ id: string; object: string; line: string; method: string; refs?: string[]; ptr: string }>) => {
     const out: Array<{ id: string; object: string; method: string; line: string; refs?: string[] }> = [];
+    const coveredIds = new Set<string>();
     if (cleanupMode === 'manual') {
       for (const m of ir.manual_cleanup_blocks ?? []) {
         const call = sub(m.call, '/manual_cleanup_blocks');
-        out.push({ id: m.step_or_block_id, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs });
-        review_flags.push({ block_id: m.step_or_block_id, code: 'manual_inverse_unverified', status: '未确认', reason: m.reason });
+        const cleanId = m.step_or_block_id.startsWith('cleanup_') ? m.step_or_block_id : `cleanup_${m.step_or_block_id}`;
+        coveredIds.add(m.step_or_block_id);
+        coveredIds.add(m.step_or_block_id.replace(/^cleanup_/, ''));
+        out.push({ id: cleanId, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs });
+        review_flags.push({ block_id: cleanId, code: 'manual_inverse_unverified', status: '未确认', reason: m.reason });
       }
-      return out;
     }
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i]!;
+      if (coveredIds.has(e.id)) continue;
       if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line) === false) continue;
       const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
       if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }

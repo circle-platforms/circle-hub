@@ -22,13 +22,6 @@
   },
   {
     "check": "package-boundaries",
-    "path": "hub/dispatch/bed-lifecycle.ts",
-    "what": "pack-import: packs/workflow/test-bed/api.ts",
-    "reason": "Core dispatch bed-lifecycle imports pack workflow test-bed directly; queued for C6 pack-reference cleanup",
-    "removeWhen": "C6"
-  },
-  {
-    "check": "package-boundaries",
     "path": "hub/dispatch/service.ts",
     "what": "disallowed-dependency: hub/runs/engine/terminals.ts",
     "reason": "dispatch is not allowed to depend on runs (imports hub/runs/engine/terminals.ts); invert via hub/ports.ts in C4",
@@ -194,13 +187,6 @@
     "what": "write-agent-messages",
     "reason": "The owner requested the writing skill as a Hub default on 2026-12-03. The server instructions name this T01 bundled method so clients can discover it for relevant tasks.",
     "removeWhen": "when clients can discover the skill for this task without naming it in the server instructions"
-  },
-  {
-    "check": "core-names-no-pack",
-    "path": "hub/dispatch/bed-lifecycle.ts",
-    "what": "import packs/workflow/test-bed/api.ts",
-    "reason": "Core dispatch bed-lifecycle imports judgeBedSurface from workflow pack test-bed (line 6; tracked in C6)",
-    "removeWhen": "C6"
   },
   {
     "check": "core-names-no-pack",
