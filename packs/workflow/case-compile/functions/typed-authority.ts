@@ -27,8 +27,8 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  const blockGaps=blockRuntimeGaps(contract,profile,slots,catalog);
  const meta=blockMeta(slots);
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
- const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),...executionContextGaps(profile,slots.steps,executionContext)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
- const resolution=planCommands(contract,profile,slots,catalog);gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(identityOf):known===undefined?[]:null;
+ const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),...executionContextGaps(profile,slots.steps,executionContext,{bedServices:services,executionRequirements:slots.execution_requirements})];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
+ const resolution=planCommands(contract,profile,slots,catalog,executionContext);gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(identityOf):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
  const usage=new Map<string,{budget:number;count:number}>();
  const effectUse=(a:Authority,at:string)=>{for(const e of a.effects){const row=usage.get(e.id)??{budget:e.budget,count:0};row.count++;row.budget=Math.min(row.budget,e.budget);usage.set(e.id,row);if(row.count>row.budget)note(at,`效果 ${e.id} 的计划调用 ${row.count} 次超过声明预算 ${row.budget} 次`,'fail');}};

@@ -45,6 +45,8 @@ export const CommandPolicy=z.strictObject({
   parameter:z.number().int().min(0).max(255).describe('The zero-based position, in the signature, of the parameter that holds the secret'),
   source:PolicySource,
  })).max(128).optional().describe('Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated'),
+ global_only_prefixes:z.array(CommandPrefix).max(64).optional().describe('Command-tree prefixes that exist only in the global (non-segment) execution scope and are refused in a named segment session'),
+ global_only_sections:z.array(z.array(z.string().min(1).max(64)).min(1).max(16)).max(32).optional().describe('Documentation section-path prefixes whose commands exist only in the global (non-segment) execution scope and are refused in a named segment session'),
 }).superRefine((policy,ctx)=>{
  if(policy.configuration_access&&new Set(policy.configuration_access).size!==policy.configuration_access.length)ctx.addIssue({code:'custom',path:['configuration_access'],message:'a level is declared twice'});
  const secrets=new Set<string>();
@@ -52,6 +54,17 @@ export const CommandPolicy=z.strictObject({
   const key=`${row.command_prefix}\n${row.parameter}`;
   if(secrets.has(key))ctx.addIssue({code:'custom',path:['credentials',index],message:'this parameter of this command is declared twice'});
   secrets.add(key);
+ }
+ const globalPrefixes=new Set<string>();
+ for(const [index,prefix] of (policy.global_only_prefixes??[]).entries()){
+  if(globalPrefixes.has(prefix))ctx.addIssue({code:'custom',path:['global_only_prefixes',index],message:`${prefix} is declared twice`});
+  globalPrefixes.add(prefix);
+ }
+ const globalSections=new Set<string>();
+ for(const [index,section] of (policy.global_only_sections??[]).entries()){
+  const key=JSON.stringify(section.map(part=>part.normalize('NFC')));
+  if(globalSections.has(key))ctx.addIssue({code:'custom',path:['global_only_sections',index],message:'this section path is declared twice'});
+  globalSections.add(key);
  }
  for(const key of ['persistence_channels','forbidden_combinations'] as const){
   const seen=new Set<string>();

@@ -304,3 +304,183 @@ test('a later passing volume cannot cause an earlier overlapping workbook to be 
   assert.equal(result.cases[0].status,'unsettled');
   assert.equal(deliveryEvidence(result,original,[latest]).delivered,2);
 });
+
+function twoSeatManagedFixture(extraContexts: Array<Record<string, unknown>> = []) {
+  const { contractDoc, profileDoc } = documents();
+  const peerObj = 'widget-peer';
+  const peerGlobal = { id: 'peer-global', object: peerObj, method: session.method, segment: null, identity: 'admin' };
+  const peerSeg = { id: 'peer-seg-b', object: peerObj, method: session.method, segment: 'area-b', identity: 'observer' };
+  const extended = structuredClone(contractDoc);
+  extended.objects.push({ name: peerObj, status: 'enabled' });
+  extended.types.context.values.push(peerGlobal.id, peerSeg.id, ...extraContexts.map(c => String(c.id)));
+  extended.effects.effect_1.allowed_literals.push('echo 192.0.2.130');
+  const managedEntry = extended.entries.find(e => e.e === session.object && e.f === session.method)!;
+  const configureEntry = extended.entries.find(e => e.e === session.object && e.f === 'configure')!;
+  extended.entries.push(
+    { ...structuredClone(managedEntry), e: peerObj },
+    { ...structuredClone(configureEntry), e: peerObj },
+  );
+  const signed = signTypedRuntime(extended);
+  const managedAllowed = profileDoc.allowed.find(a => a.object === session.object && a.method === session.method)!;
+  const configureAllowed = profileDoc.allowed.find(a => a.object === session.object && a.method === 'configure')!;
+  const profDoc = {
+    ...structuredClone(profileDoc),
+    device_count: 2,
+    seats: [...profileDoc.seats, { object: peerObj, device: 'dut1', ordinal: 1 }],
+    allowed: [
+      ...profileDoc.allowed,
+      { ...structuredClone(managedAllowed), object: peerObj },
+      { ...structuredClone(configureAllowed), object: peerObj },
+    ],
+    execution_contexts: [...profileDoc.execution_contexts, peerGlobal, peerSeg, ...extraContexts],
+  };
+  const contract = contractOf(signed);
+  const parsed = parseProfile(profDoc, contract, bedsOf());
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  return { contractDoc: signed, profileDoc: profDoc, contract, profile: parsed.profile, peerObj, peerGlobal, peerSeg };
+}
+
+test('a provisioned_in_task responder on seat-1 may use seat-1 global session while seat-0 runs in a segment session', () => {
+  const { contractDoc, profileDoc, contract, profile, peerObj, peerGlobal } = twoSeatManagedFixture();
+  const responderService = {
+    name: 'tls-small', application: 'https', host: 'dut1', ip: '192.0.2.130', proto: 'tcp' as const, port: 443,
+    provisioned_in_task: true,
+  };
+  const responderSetup = { object: peerObj, method: session.method, args: ['widget health interval 60'], keywords: { context: peerGlobal.id } };
+  const dutStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } };
+  const responderCleanup = { ...responderSetup, cleanup: true };
+
+  // Authorized via executionRequirements referencing svc.name (criterion === name or startsWith name + '@').
+  assert.deepEqual(
+    executionContextGaps(profile, [responderSetup, dutStep, responderCleanup], required, {
+      bedServices: [responderService],
+      executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+    }),
+    [],
+  );
+
+  // Authorized via a plan step referencing svc.ip or temporary_tls_endpoint target_addresses.
+  const hostProbe = { object: 'widget-host', method: 'shell', args: ['echo 192.0.2.130'], keywords: {} };
+  assert.deepEqual(
+    executionContextGaps(profile, [responderSetup, dutStep, hostProbe], required, {
+      bedServices: [responderService],
+    }),
+    [],
+  );
+  assert.deepEqual(
+    executionContextGaps(profile, [responderSetup, dutStep, hostProbe], required, {
+      bedServices: [{
+        name: 'ephemeral-tls', application: 'https', host: 'dut1', ip: '192.0.2.131', proto: 'tcp', port: 443,
+        temporary_tls_endpoint: true, target_addresses: ['192.0.2.130'],
+      }],
+    }),
+    [],
+  );
+
+  // Responder steps alone never satisfy the required DUT execution invariant.
+  const responderOnly = executionContextGaps(profile, [responderSetup, { ...dutStep, cleanup: true }], required, {
+    bedServices: [responderService],
+    executionRequirements: [{ criterion: 'tls-small@1', after: 1 }],
+  });
+  assert.deepEqual(responderOnly.map(g => g.verdict), ['inconc']);
+
+  // An unmanaged method or unknown context on the responder seat is still rejected.
+  const unmanagedResponder = { object: peerObj, method: 'configure', args: ['widget health interval 60'], keywords: {} };
+  assert.ok(executionContextGaps(profile, [unmanagedResponder, dutStep], required, {
+    bedServices: [responderService],
+    executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+  }).some(g => g.verdict === 'fail'));
+  assert.ok(executionContextGaps(profile, [{ ...responderSetup, keywords: { context: 'unknown-ctx' } }, dutStep], required, {
+    bedServices: [responderService],
+    executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+  }).some(g => g.verdict === 'fail'));
+
+  // End-to-end wiring through typed-authority (checkCommandsKnown) and workbook (generateWorkbook + readWorkbook).
+  const base = fixture();
+  const slots = structuredClone(base.recipe.slots);
+  slots.steps = [responderSetup, dutStep, hostProbe];
+  slots.expects[0].after = 2;
+  const manifestDoc = structuredClone(MANIFEST_DOC);
+  manifestDoc.beds[0].services.push(responderService as any);
+  const input = {
+    subject: { ...base.input.subject, data: slots, bed_services: manifestDoc.beds[0].services, execution_context: required },
+    objects: base.input.objects,
+  };
+  const docs = withSubjectDocsForManaged(input, contractDoc, profileDoc, manifestDoc);
+  const known = checkCommandsKnown(docs);
+  assert.deepEqual(known.map(r => r.verdict), ['pass'], JSON.stringify(known));
+  const recipe = {
+    ...base.recipe, contract, profile, slots,
+    fields: { ...base.recipe.fields, execution_context: required, bed_services: manifestDoc.beds[0].services },
+  };
+  const bytes = generateWorkbook(recipe);
+  const read = readWorkbook(coreModel(bytes), recipe);
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.equal(read.execution_contexts?.[AUTOID]?.length, 2);
+});
+
+test('seat-1 as segment DUT or without an active provisioned_in_task responder strictly rejects global commands on seat-1', () => {
+  const { profile, peerObj, peerGlobal, peerSeg } = twoSeatManagedFixture([
+    { id: 'peer-seg-a', object: 'widget-peer', method: session.method, segment: required.segment, identity: required.identity },
+  ]);
+  const peerGlobalStep = { object: peerObj, method: session.method, args: ['widget health interval 60'], keywords: { context: peerGlobal.id } };
+  const seat0SegStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } };
+  const peerSegStep = { object: peerObj, method: session.method, args: ['widget health interval 60'], keywords: { context: peerSeg.id } };
+  const responderService = {
+    name: 'tls-small', application: 'https', host: 'dut1', ip: '192.0.2.130', proto: 'tcp', port: 443,
+    provisioned_in_task: true,
+  };
+
+  // Case 1: seat-1 IS the segment DUT (required = area-b on seat-1) — global command on seat-1 MUST be rejected even if a responder service names dut1.
+  const seat1AsDut = executionContextGaps(profile, [peerGlobalStep, peerSegStep], { segment: peerSeg.segment, identity: peerSeg.identity }, {
+    bedServices: [responderService],
+    executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+  });
+  assert.ok(seat1AsDut.some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'), JSON.stringify(seat1AsDut));
+
+  // Case 2: HA two-DUT case where BOTH seat-0 and seat-1 carry sessions matching required (dutDevices contains dut0 and dut1) — global on seat-1 MUST be rejected.
+  const haTwoDut = executionContextGaps(profile, [peerGlobalStep, seat0SegStep], required, {
+    bedServices: [responderService],
+    executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+  });
+  assert.ok(haTwoDut.some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'), JSON.stringify(haTwoDut));
+
+  // Case 3: seat-0 is sole segment DUT, but NO provisioned_in_task service is declared or active on seat-1 — global on seat-1 MUST be rejected.
+  const singleDut = twoSeatManagedFixture();
+  const noService = executionContextGaps(singleDut.profile, [peerGlobalStep, seat0SegStep], required);
+  assert.ok(noService.some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'), JSON.stringify(noService));
+  const staticService = executionContextGaps(singleDut.profile, [peerGlobalStep, seat0SegStep], required, {
+    bedServices: [{ name: 'tls-small', application: 'https', host: 'dut1', ip: '192.0.2.130', proto: 'tcp', port: 443 }],
+    executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+  });
+  assert.ok(staticService.some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'), JSON.stringify(staticService));
+  const unreferencedService = executionContextGaps(singleDut.profile, [peerGlobalStep, seat0SegStep], required, {
+    bedServices: [responderService],
+  });
+  assert.ok(unreferencedService.some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'), JSON.stringify(unreferencedService));
+  // IP boundary check: 192.0.2.13 must NOT match 192.0.2.130.
+  const prefixBoundary = executionContextGaps(singleDut.profile, [
+    peerGlobalStep,
+    seat0SegStep,
+    { object: 'widget-host', method: 'shell', args: ['echo 192.0.2.130'], keywords: {} },
+  ], required, {
+    bedServices: [{ ...responderService, ip: '192.0.2.13' }],
+  });
+  assert.ok(prefixBoundary.some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'), JSON.stringify(prefixBoundary));
+});
+
+function withSubjectDocsForManaged(
+  input: { subject: Record<string, any>; objects: Record<string, unknown> },
+  contract: unknown,
+  profile: unknown,
+  manifest: unknown,
+) {
+  const objects = { ...input.objects };
+  const subject = { ...input.subject };
+  for (const [key, doc] of [['contract', contract], ['profile', profile], ['manifest', manifest]] as const) {
+    const sha = digest(Buffer.from(JSON.stringify(doc)));
+    objects[sha] = doc;
+    subject[key] = `${key === 'manifest' ? 'inventory' : key}@${sha}`;
+  }
+  return { subject, objects };
+}

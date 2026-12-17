@@ -155,7 +155,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const contexts: Record<string, ContextProof[]> = Object.create(null);
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
-  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context)) issue('execution', gap.pointer, gap.message);
+  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements })) issue('execution', gap.pointer, gap.message);
   const captured = new Map<string,ReadExecution>();
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {

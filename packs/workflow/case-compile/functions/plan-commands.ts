@@ -7,10 +7,12 @@ import {cellInput} from './cell-selection.ts';
 import {commandTemplate,isCommandTemplate,resolvedKey,type CommandTemplate,type ResolvedCommand} from './cell-commands.ts';
 import {refusedAccess,runtimeMethod,type RuntimeContract} from './runtime-contract.ts';
 import {runtimeBlocks} from './block-runtime.ts';
+import type {ExecutionScope} from './execution-context.ts';
+import {managedSession} from './managed-sessions.ts';
 import type {RuntimeProfile} from './profile.ts';
-import type {PlanSlots} from './slots.ts';
+import type {PlanSlots,PlanStep} from './slots.ts';
 import {identityOf,identityKey} from './typed-contract.ts';
-import {readCommandPolicy,pathSegments,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {isGlobalOnlyCommand,readCommandPolicy,pathSegments,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {readValueDomainClaims,valueDomainRefusals,TEXT_PARAMETER_TYPES,type ValueDomainClaim} from './generated/skills/command-tools/command-check/value-domain.ts';
 import {clip} from './text.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
@@ -20,9 +22,9 @@ type CommandVerdict = Extract<Verdict, 'inconc' | 'fail'>;
 export interface CommandCatalog {policy?:unknown;authority_entries?:CatalogEntry[];root:string;complete:boolean;entries:CatalogEntry[];covered_lines?:string[];value_domains?:unknown[]}
 export interface CommandProblem {document:string;pointer:string;message:string;verdict:CommandVerdict}
 /** Device CLI values of the plan; `answers` are the indexes of confirmation answer steps, which are dialogue, not commands. */
-export function deviceCommandLines(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>=new Set()):Array<{line:string;pointer:string;object:string;method:string;input_register?:string}>{
- const lines:Array<{line:string;pointer:string;object:string;method:string}>=[];
- for(const [index,step]of slots.steps.entries()){if(answers.has(index))continue;const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);if(!entry||!allowed)continue;for(const value of bindArguments(entry,step,`/steps/${index}`).values)if(allowed.parameters[value.name]==='device_cli'&&typeof value.value==='string')lines.push({line:value.value,pointer:value.pointer,object:step.object,method:step.method,...(cellInput(step)&&value.pointer.endsWith('/args/0')?{input_register:step.input_register}:{})});}
+export function deviceCommandLines(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>=new Set()):Array<{line:string;pointer:string;object:string;method:string;input_register?:string;stepIndex:number}>{
+ const lines:Array<{line:string;pointer:string;object:string;method:string;input_register?:string;stepIndex:number}>=[];
+ for(const [index,step]of slots.steps.entries()){if(answers.has(index))continue;const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);if(!entry||!allowed)continue;for(const value of bindArguments(entry,step,`/steps/${index}`).values)if(allowed.parameters[value.name]==='device_cli'&&typeof value.value==='string')lines.push({line:value.value,pointer:value.pointer,object:step.object,method:step.method,stepIndex:index,...(cellInput(step)&&value.pointer.endsWith('/args/0')?{input_register:step.input_register}:{})});}
  return lines;
 }
 /** The product's declared confirmations (command-policy@1): a device command under a declared prefix must pass the declared
@@ -59,6 +61,43 @@ export function accessRefusal(contract:RuntimeContract,profile:RuntimeProfile,ca
  const others=profile.allowed.filter(call=>call.object===object&&call.method!==method&&Object.values(call.parameters).some(role=>role==='device_cli')&&!refusedAccess(contract,object,call.method).includes(level)).map(call=>call.method);
  return `命令“${entry!.words.join(' ')}”在锁定命令树里的级别是 ${level}，方法 ${method} 下发时所在的提示符不接受这一级别的命令（运行器合约 refused_access），设备会以语法错误拒绝；${others.length?`这台设备上可以下发它的方法：${others.join('、')}`:'这台设备上没有声明可以下发它的方法，缺的是运行器合约的方法声明，由合约维护者补'}`;
 }
+function entrySectionPaths(catalog:CommandCatalog,path:string):string[][]{
+ const out:string[][]=[],seen=new Set<string>();
+ const sources=[...(Array.isArray(catalog.entries)?catalog.entries:[]),...(Array.isArray(catalog.authority_entries)?catalog.authority_entries:[])];
+ for(const candidate of sources){
+  if(!isRecord(candidate)||!Array.isArray(candidate.words))continue;
+  if('/commands/'+candidate.words.map(encodeURIComponent).join('/')!==path)continue;
+  const raw=(candidate as Record<string,unknown>).section_paths;
+  if(!Array.isArray(raw))continue;
+  for(const sp of raw){
+   if(!Array.isArray(sp)||!sp.length||!sp.every((s):s is string=>typeof s==='string'&&s.length>0))continue;
+   const key=JSON.stringify(sp);
+   if(!seen.has(key)){seen.add(key);out.push(sp);}
+  }
+ }
+ return out;
+}
+function stepSegment(profile:RuntimeProfile,step:PlanStep|undefined,executionContext:ExecutionScope|null|undefined):string|null{
+ if(!step)return null;
+ const call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
+ if(call?.parameters.context==='execution_context'){
+  const session=managedSession(profile,step.object,step.method,step.keywords.context);
+  if(session)return session.segment;
+ }
+ if(!executionContext)return null;
+ if(Array.isArray(executionContext)){
+  const matched=executionContext.filter(part=>step.author_step_refs?.includes(part.atom_id));
+  const segments=[...new Set(matched.map(part=>part.segment))];
+  return segments.length===1?segments[0]!:null;
+ }
+ return executionContext.segment;
+}
+export function globalOnlyRefusal(policy:CommandPolicy|null,catalog:CommandCatalog,identity:Pick<ResolvedCommand,'path'>,line:string,segment:string):string|null{
+ const hit=isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path));
+ if(!hit)return null;
+ const matched=hit.kind==='prefix'?`global_only_prefixes（${hit.prefix}）`:`global_only_sections（${hit.section_path.join(' / ')}）`;
+ return `命令“${line}”在 segment=${segment} 会话中不允许执行：命中产品规则 ${matched}，仅允许在 segment=null 会话执行`;
+}
 export function deviceMethodRefusal(contract:RuntimeContract,profile:RuntimeProfile,object:string,method:string):string|null{
  const blocks=runtimeBlocks(contract),outputs=blocks&&Array.isArray(blocks.output_methods)?blocks.output_methods.filter(isRecord):[];
  const declared=[...new Set(outputs.filter(row=>row.object===object&&typeof row.method==='string').map(row=>row.method as string))];
@@ -74,8 +113,9 @@ export function valueDomainMessages(identity:Pick<ResolvedCommand,'path'|'parame
   return `命令“${command}”的参数 ${refusal.parameter} 的取值“${clip(refusal.value,80)}”不符合手册对这个参数的说明。状态未确认，判断错误。原因还没查清，${told}。下一步由编写模型改成符合手册说明的取值；认为手册解读有误时，请管理员核对。证据是上述手册原句，决定者是模型`;
  });
 }
-export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;problems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>}{
- const dialogue=confirmationSteps(contract,profile,slots,readCommandPolicy(isRecord(raw)?raw.policy:undefined));
+export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown,executionContext?:ExecutionScope|null):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;problems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>}{
+ const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
+ const dialogue=confirmationSteps(contract,profile,slots,policy);
  const lines=deviceCommandLines(contract,profile,slots,dialogue.answers),answers=dialogue.answers;
  const evidence=isRecord(raw)?{...(raw.policy!==undefined?{policy:raw.policy}:{}),...(Array.isArray(raw.authority_entries)?{authority_entries:raw.authority_entries}:Array.isArray(raw.entries)?{authority_entries:raw.entries}:{})}:{};
  const problems:CommandProblem[]=[...dialogue.problems],byLine=new Map<string,ResolvedCommand>(),allTemplates:CommandTemplate[]=[];const note=(pointer:string,message:string,verdict:CommandVerdict='inconc')=>problems.push({document:'catalog',pointer,message,verdict});
@@ -90,9 +130,9 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
   if(lines.some(({line})=>{const tokens=commandTokens(line);return tokens&&entry.words.every((word,index)=>tokens[index]?.value===word&&!tokens[index].quoted);}))candidates.add(entry as CatalogEntry);
  }
  const grammar=compileGrammar(definitions);
- for(const {line,pointer,object,method,input_register}of lines){if(catalog.covered_lines&&!catalog.covered_lines.includes(line)){note(pointer,'目录回执未覆盖这条完整计划命令；重新核验计划以取得锁定目录依据');continue;}const state=parseCommandState(grammar,line) as {status:CommandParseStatus;missing?:string},parsed=commandIdentity(grammar,line),identity=input_register?commandTemplate(definitions,line,input_register,contract.cellOutputType):parsed?identityOf(parsed):null;
+ for(const {line,pointer,object,method,input_register,stepIndex}of lines){if(catalog.covered_lines&&!catalog.covered_lines.includes(line)){note(pointer,'目录回执未覆盖这条完整计划命令；重新核验计划以取得锁定目录依据');continue;}const state=parseCommandState(grammar,line) as {status:CommandParseStatus;missing?:string},parsed=commandIdentity(grammar,line),identity=input_register?commandTemplate(definitions,line,input_register,contract.cellOutputType):parsed?identityOf(parsed):null;
   const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal,'fail');
-  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');else note(pointer,'不是锁定 /commands 完整语法可解析的命令；逐词、参数类型和完整消费均须满足',catalog.complete?'fail':'inconc');
+  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');const seg=stepSegment(profile,slots.steps[stepIndex],executionContext);if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');else note(pointer,'不是锁定 /commands 完整语法可解析的命令；逐词、参数类型和完整消费均须满足',catalog.complete?'fail':'inconc');
  }
  const identities=[...new Map([...byLine.values()].filter((identity):identity is CommandIdentity=>!isCommandTemplate(identity)).map(identity=>[identityKey(identity),identity])).values()],templates=[...new Map(allTemplates.map(template=>[resolvedKey(template),template])).values()];
  declarations(identities);

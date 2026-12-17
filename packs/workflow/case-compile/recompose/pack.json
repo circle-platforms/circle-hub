@@ -55,13 +55,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "e71751873d6ebbe31fbf253e27aa9de17b22815140b2cfb6b8a5fca9cd599863",
-      "size": 5218
+      "sha256": "50a7dd71ae7aed73e28e2a6549b6cef68c87076bdfe032e38cf18e044effa482",
+      "size": 7249
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "915f11876716194923761c55e7bb3b9aae3b4919eba9b1716aaec077f6e1e743",
-      "size": 12610
+      "sha256": "97888d98b56bee243bcbf0c495bf6c24519b94d800d606504a235a7099b2f951",
+      "size": 14434
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",

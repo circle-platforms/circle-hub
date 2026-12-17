@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { bindArguments } from './binding.ts';
 import { actorFromPlan, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext, type ExecutionScope, type AuthoredContext } from './execution-context.ts';
+import { addressKey } from './manifest.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { listed, shownValue } from './refusal-form.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
@@ -115,7 +116,59 @@ export function verifiedContext(authored: unknown, approved: unknown): AuthoredC
   return { execution_context: approved };
 }
 
-export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionScope | null | undefined): AuthorityGap[] {
+export interface ExecutionContextGapOptions {
+  bedServices?: unknown;
+  executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
+}
+
+function stepAddressKeys(steps: readonly PlanStep[]): { keys: Set<string>; texts: string[] } {
+  const keys = new Set<string>();
+  const texts: string[] = [];
+  const add = (candidate: string): void => {
+    const key = addressKey(candidate);
+    if (key !== null) keys.add(key);
+  };
+  for (const step of steps) {
+    for (const value of [...step.args, ...Object.values(step.keywords)]) {
+      if (typeof value !== 'string' || !value) continue;
+      texts.push(value);
+      for (const m of value.matchAll(/(?<![0-9.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9.])/g)) add(m[0]);
+      for (const m of value.matchAll(/\[([0-9a-fA-F:.]+)\]/g)) add(m[1]!);
+      for (const m of value.matchAll(/(?<![0-9a-fA-F:.])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F:.]*(?![0-9a-fA-F:.])/g)) add(m[0]);
+    }
+  }
+  return { keys, texts };
+}
+
+function activeResponderHostDevices(steps: readonly PlanStep[], options?: ExecutionContextGapOptions): Set<string> {
+  const hosts = new Set<string>();
+  if (!Array.isArray(options?.bedServices)) return hosts;
+  const requirements = Array.isArray(options.executionRequirements) ? options.executionRequirements : [];
+  const { keys, texts } = stepAddressKeys(steps);
+  const referencesTarget = (target: string): boolean => {
+    const trimmed = target.trim();
+    if (!trimmed) return false;
+    const key = addressKey(trimmed);
+    if (key !== null) return keys.has(key);
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`(?<![A-Za-z0-9._:-])${escaped}(?![A-Za-z0-9._:-])`);
+    return texts.some((text) => pattern.test(text));
+  };
+  for (const svc of options.bedServices) {
+    if (!isRecord(svc)) continue;
+    if (svc.provisioned_in_task !== true && svc.temporary_tls_endpoint !== true) continue;
+    if (typeof svc.host !== 'string' || !svc.host) continue;
+    const byRequirement = typeof svc.name === 'string' && svc.name.length > 0 &&
+      requirements.some((req) => req.criterion === svc.name || req.criterion.startsWith(svc.name + '@'));
+    const byIp = typeof svc.ip === 'string' && svc.ip.length > 0 && referencesTarget(svc.ip);
+    const byTargets = Array.isArray(svc.target_addresses) &&
+      svc.target_addresses.some((addr) => typeof addr === 'string' && referencesTarget(addr));
+    if (byRequirement || byIp || byTargets) hosts.add(svc.host);
+  }
+  return hosts;
+}
+
+export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
   if (Array.isArray(required)) {
     if (!validParts(required)) return missing('执行部分的身份或动作引用不完整');
@@ -137,23 +190,41 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
   if (required !== undefined && !validContext(required)) return missing('原始用例的执行上下文不完整或有冲突');
   const choices = required && profile.execution_contexts?.filter(row => sameContext(row, required));
   if (required && !choices?.length) return missing('运行环境没有声明与用例分区和身份一致的受管会话');
+  const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
+  const dutDevices = new Set((choices ?? []).map(c => seatDeviceOf(c.object)).filter((d): d is string => Boolean(d)));
+  const responderHostDevices = required ? activeResponderHostDevices(steps, options) : new Set<string>();
   const gaps: AuthorityGap[] = [];
-  let execution = false;
+  let dutExecution = false;
   for (const [i, step] of steps.entries()) {
     const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
     if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
-    if (!step.cleanup) execution = true;
     const managed = call.parameters.context === 'execution_context';
     if (!required && !managed && !profile.execution_contexts?.length) continue;
     if (!required) return missing('受管会话缺原始用例的执行上下文声明或已核对的重组依据');
     const context = managed ? step.keywords.context : undefined;
     const session = managed && managedSession(profile, step.object, step.method, context);
-    if (session && sameContext(session, required)) continue;
+    const stepDevice = seatDeviceOf(step.object);
+    if (session && sameContext(session, required)) {
+      if (!step.cleanup && (!stepDevice || dutDevices.has(stepDevice))) dutExecution = true;
+      continue;
+    }
+    if (stepDevice && responderHostDevices.has(stepDevice) && !dutDevices.has(stepDevice)) {
+      if (session) continue;
+      const allowedResponder = (profile.execution_contexts ?? [])
+        .filter(s => seatDeviceOf(s.object) === stepDevice)
+        .map(s => `${s.object}.${s.method} context=${s.id}`);
+      const allowed = allowedResponder.length
+        ? allowedResponder
+        : (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
+      gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
+        message: `执行上下文不符，收到 ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}，允许 ${listed(allowed)}` });
+      continue;
+    }
     const allowed = (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
     gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
       message: `执行上下文不符，收到 ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}，允许 ${listed(allowed)}` });
   }
-  if (required && !execution) return missing('计划没有在该执行上下文下执行的设备命令');
+  if (required && !dutExecution) return gaps.length ? gaps : missing('计划没有在该执行上下文下执行的设备命令');
   return gaps;
 }
 

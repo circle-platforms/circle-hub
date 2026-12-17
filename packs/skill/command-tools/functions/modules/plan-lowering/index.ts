@@ -7,7 +7,8 @@ export { BASE_IR_SCHEMA };
 export type AddressBindingRole = 'dut_interface' | 'backend_server' | 'client_host' | 'leased_ip' | 'custom';
 export type AddressFamily = 'ipv4' | 'ipv6';
 export type CleanupMode = 'auto' | 'none' | 'manual';
-export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string }
+export interface AddressServiceSelector { proto: 'tcp' | 'udp'; port: number; name?: string; application?: string }
+export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string; service?: AddressServiceSelector }
 export type QuoteLocator = { reference: string; line_range?: [number, number]; span?: [number, number] } | { atom_id: string; span?: [number, number] };
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number> }
 export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
@@ -24,7 +25,7 @@ export interface LoweringPolicy { read_only: string[]; inverse_rules: Array<{ so
 export interface LoweringRunnerCleanup { objects: string[]; rules: Array<{ prefixes: string[]; clears?: string[] }> }
 export interface LoweringIface { family: AddressFamily; address: string; value: bigint; prefix: number; subnet: string }
 export interface LoweringDevice { name: string; type: string; ipv4: LoweringIface[]; ipv6: LoweringIface[] }
-export interface LoweringBed { name: string; devices: LoweringDevice[]; services: Array<{ host: string; ip: string; proto: string; port: number }> }
+export interface LoweringBed { name: string; devices: LoweringDevice[]; services: Array<{ host: string; ip: string; proto: string; port: number; name?: string; application?: string }> }
 export interface LoweringLease { key: string; until: string | null; mine?: boolean }
 interface Session { id: string; object: string; method: string; segment: string | null; identity: string }
 export interface LoweringProfile { execution_contexts?: readonly Session[]; block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
@@ -213,6 +214,45 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
   return problems;
 }
 
+function ifaceContains(iface: LoweringIface, family: AddressFamily, value: bigint): boolean {
+  if (iface.family !== family) return false;
+  const width = family === 'ipv4' ? 32 : 128;
+  if (!Number.isInteger(iface.prefix) || iface.prefix < 0 || iface.prefix > width) return false;
+  const shift = BigInt(width - iface.prefix);
+  return (iface.value >> shift) === (value >> shift);
+}
+
+function resolveServiceEndpoint(
+  svc: LoweringBed['services'][number],
+  family: AddressFamily,
+  reqSubnet: string | null,
+  bed: LoweringBed,
+): { ip: string; subnet: string | null; value: bigint; key: string } | null {
+  const svcKey = addressKeyOf(svc.ip);
+  if (!svcKey || svcKey.family !== family) return null;
+  const hostDev = bed.devices.find((d) => d.name === svc.host);
+  if (hostDev) {
+    for (const iface of family === 'ipv4' ? hostDev.ipv4 : hostDev.ipv6) {
+      const ifaceKey = addressKeyOf(iface.address);
+      if (!ifaceKey || ifaceKey.key !== svcKey.key) continue;
+      if (reqSubnet !== null && iface.subnet !== reqSubnet) return null;
+      return { ip: iface.address, subnet: iface.subnet, value: ifaceKey.value, key: ifaceKey.key };
+    }
+  }
+  const containing: LoweringIface[] = [];
+  for (const dev of bed.devices) {
+    for (const iface of family === 'ipv4' ? dev.ipv4 : dev.ipv6) {
+      if (ifaceContains(iface, family, svcKey.value)) containing.push(iface);
+    }
+  }
+  if (reqSubnet !== null) {
+    const matched = containing.find((iface) => iface.subnet === reqSubnet);
+    return matched ? { ip: svc.ip, subnet: matched.subnet, value: svcKey.value, key: svcKey.key } : null;
+  }
+  containing.sort((a, b) => b.prefix - a.prefix || (a.subnet < b.subnet ? -1 : a.subnet > b.subnet ? 1 : 0));
+  return { ip: svc.ip, subnet: containing[0]?.subnet ?? null, value: svcKey.value, key: svcKey.key };
+}
+
 function pickAddressCandidate(spec: AddressBindingSpec, reqSubnet: string | null, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): { ip: string; subnet: string | null } | null {
   if (spec.role === 'custom') {
     const p = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
@@ -236,16 +276,85 @@ function pickAddressCandidate(spec: AddressBindingSpec, reqSubnet: string | null
     for (const iface of spec.family === 'ipv4' ? dev.ipv4 : dev.ipv6) if (!reqSubnet || iface.subnet === reqSubnet) cands.push({ ordinal: seatOrdinal.get(dev.name) ?? 9999, device: dev.name, value: iface.value, ip: iface.address, subnet: iface.subnet });
   }
   if (spec.role === 'backend_server') {
-    for (const svc of ctx.bed.services) {
-      if ((spec.device && svc.host !== spec.device) || excluded.has(svc.host)) continue;
-      const hostDev = ctx.bed.devices.find((d) => d.name === svc.host);
-      if (hostDev && hostDev.type !== 'server') continue;
-      const p = addressKeyOf(svc.ip);
-      if (p && p.family === spec.family) cands.push({ ordinal: 9999, device: svc.host, value: p.value, ip: svc.ip, subnet: reqSubnet });
-    }
+    const addServices = (nonServerOnly: boolean) => {
+      for (const svc of ctx.bed!.services) {
+        if (svc.proto === 'local') continue;
+        if ((spec.device && svc.host !== spec.device) || excluded.has(svc.host)) continue;
+        const hostDev = ctx.bed!.devices.find((d) => d.name === svc.host);
+        const isServerHost = !hostDev || hostDev.type === 'server';
+        if (nonServerOnly ? isServerHost : !isServerHost) continue;
+        const ep = resolveServiceEndpoint(svc, spec.family, reqSubnet, ctx.bed!);
+        if (ep) cands.push({ ordinal: seatOrdinal.get(svc.host) ?? 9999, device: svc.host, value: ep.value, ip: ep.ip, subnet: ep.subnet });
+      }
+    };
+    addServices(false);
+    if (spec.device !== undefined || cands.length === 0) addServices(true);
   }
   cands.sort((a, b) => a.ordinal - b.ordinal || (a.device < b.device ? -1 : a.device > b.device ? 1 : 0) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
   return cands[0] ? { ip: cands[0].ip, subnet: cands[0].subnet } : null;
+}
+
+function pickServiceAddress(
+  key: string,
+  spec: AddressBindingSpec,
+  reqSubnet: string | null,
+  ctx: PlanLoweringContext,
+): { ok: true; pick: { ip: string; subnet: string | null } } | { ok: false; problem: PlanLoweringProblem } {
+  const svcSpec = spec.service!;
+  const pointer = `/address_bindings/${key}/service`;
+  if (spec.role !== 'backend_server') {
+    return {
+      ok: false,
+      problem: {
+        code: 'address_binding_unresolved',
+        pointer,
+        message: `service 仅适用于 role 为 backend_server 的地址绑定（当前为 ${spec.role}）`,
+      },
+    };
+  }
+  const excluded = new Set(spec.exclude_seats ?? []);
+  const byKey = new Map<string, { ip: string; subnet: string | null; value: bigint }>();
+  for (const svc of ctx.bed?.services ?? []) {
+    if (svc.proto !== svcSpec.proto || svc.port !== svcSpec.port) continue;
+    if (svcSpec.name !== undefined && svc.name !== svcSpec.name) continue;
+    if (svcSpec.application !== undefined && svc.application !== svcSpec.application) continue;
+    if (excluded.has(svc.host) || (spec.device && svc.host !== spec.device)) continue;
+    const ep = ctx.bed ? resolveServiceEndpoint(svc, spec.family, reqSubnet, ctx.bed) : null;
+    if (!ep) continue;
+    const prev = byKey.get(ep.key);
+    if (!prev || (prev.subnet === null && ep.subnet !== null) || (prev.subnet === ep.subnet && ep.ip < prev.ip)) {
+      byKey.set(ep.key, { ip: ep.ip, subnet: ep.subnet, value: ep.value });
+    }
+  }
+  const distinct = [...byKey.values()].sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+  const qualifiers = [
+    ...(spec.device ? [`device=${spec.device}`] : []),
+    `${svcSpec.proto}/${svcSpec.port}`,
+    ...(svcSpec.name ? [`name=${svcSpec.name}`] : []),
+    ...(svcSpec.application ? [`application=${svcSpec.application}`] : []),
+  ].join(' ');
+  if (distinct.length === 0) {
+    return {
+      ok: false,
+      problem: {
+        code: 'address_binding_unresolved',
+        pointer,
+        message: `SOURCE_ABSENT：找不到满足 ${qualifiers}（${spec.family}${reqSubnet ? `，同网段 ${reqSubnet}` : ''}）的已登记服务地址`,
+      },
+    };
+  }
+  if (distinct.length >= 2) {
+    return {
+      ok: false,
+      problem: {
+        code: 'address_binding_unresolved',
+        pointer,
+        message: `存在多个满足 ${qualifiers} 的不同服务地址（${distinct.map((d) => d.ip).join('、')}），缺少唯一区分条件`,
+      },
+    };
+  }
+  const match = distinct[0]!;
+  return { ok: true, pick: { ip: match.ip, subnet: match.subnet } };
 }
 
 function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
@@ -259,13 +368,31 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
       if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `同网段引用 ${spec.same_subnet_as} 未声明或成环` });
       else {
-        const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null, pick = pickAddressCandidate(spec, reqSubnet, ctx, seatOrdinal);
-        if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
-        else {
+        const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
+        let pick: { ip: string; subnet: string | null } | null = null;
+        if (spec.service !== undefined) {
+          const svcRes = pickServiceAddress(key, spec, reqSubnet, ctx);
+          if (!svcRes.ok) problems.push(svcRes.problem);
+          else pick = svcRes.pick;
+        } else {
+          pick = pickAddressCandidate(spec, reqSubnet, ctx, seatOrdinal);
+          if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
+        }
+        if (pick) {
           resolved.set(key, pick);
           if (spec.author_case_literal) {
             const ak = addressKeyOf(spec.author_case_literal), bk = addressKeyOf(pick.ip);
-            if (ak && bk && ak.family === bk.family && !replacements.some((r) => r.case === spec.author_case_literal)) replacements.push({ case: spec.author_case_literal, bed: pick.ip });
+            if (ak && bk && ak.family === bk.family) {
+              const existing = replacements.find((r) => addressKeyOf(r.case)?.key === ak.key);
+              if (!existing) replacements.push({ case: spec.author_case_literal, bed: pick.ip });
+              else if (addressKeyOf(existing.bed)?.key !== bk.key) {
+                problems.push({
+                  code: 'address_binding_unresolved',
+                  pointer: `/address_bindings/${key}/author_case_literal`,
+                  message: `同一作者原地址 ${spec.author_case_literal} 不能同时映射到两个不同目标地址（${existing.bed} 与 ${pick.ip}）`,
+                });
+              }
+            }
           }
         }
       }
@@ -276,10 +403,15 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
   return { resolved, replacements, problems };
 }
 
-function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[]): T {
-  if (typeof value === 'string') return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => resolved.get(k)?.ip ?? (problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }), m)) as unknown as T;
-  if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, `${pointer}/${i}`, problems)) as unknown as T;
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, `${pointer}/${k}`, problems)])) as unknown as T;
+function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, declared: ReadonlySet<string>, pointer: string, problems: PlanLoweringProblem[]): T {
+  if (typeof value === 'string') return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => {
+    const hit = resolved.get(k);
+    if (hit) return hit.ip;
+    if (!declared.has(k)) problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` });
+    return m;
+  }) as unknown as T;
+  if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, declared, `${pointer}/${i}`, problems)) as unknown as T;
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, declared, `${pointer}/${k}`, problems)])) as unknown as T;
   return value;
 }
 
@@ -318,7 +450,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
   const addQuote = (q: { reference: string; text: string } | null) => { if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) quotes.push(q); };
-  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, p, problems);
+  const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
+  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => { if (!isRecord(obj[key])) return undefined; const q = resolveQuoteLocator(obj[key] as QuoteLocator, ctx, `${ptr}/${key}`, problems); addQuote(q); return q; };
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   // The frozen profile ties a session id to its own method. A different inverse method can have its own id for the same identity.

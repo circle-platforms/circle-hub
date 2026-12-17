@@ -37,6 +37,36 @@ export const lockedStatements = (bytes: Uint8Array, run: string, wanted: Readonl
 export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
   authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的原始用例', manualHint: '脚本编写时使用的手册和命令树' });
 
+const NEGATED_ERROR_ZH = /(?:无|没有|未|不|不得|不会|不应)(?:出现|产生|发生|返回|提示|被)?(?:任何)?(?:语法错误|命令错误|报错|错误提示|错误|拒绝|被拒|失败|异常)/gu;
+const NEGATED_ERROR_EN = /\b(?:no|without|not|never|zero)\s+(?:syntax\s+error|invalid|error|refus(?:al|ed)|reject(?:ed|ion)|denied|failure)\b/gi;
+const COMMAND_REFUSAL_ZH = /语法错误|命令错误|无效命令|非法命令|无法识别|不识别|未识别|命令不存在|解析失败|拒绝|被拒|不支持|不允许|禁止|无权限|权限不足|没有权限|无权|越权|未授权|不可执行|不能执行|不合法|无效参数|参数错误|格式错误|非法输入|非法参数|报错|提示错误|返回错误|错误提示|执行失败|配置失败|操作失败/u;
+const COMMAND_REFUSAL_EN = /\b(?:syntax\s+error|invalid|unrecognized|unknown\s+command|unsupported|not\s+supported|not\s+allowed|not\s+permitted|permission\s+denied|access\s+denied|unauthorized|forbidden|refus(?:e|ed|al)|reject(?:ed|ion)?|denied|disallowed|command\s+not\s+found|fail(?:s|ed)?\s+to\s+execute)\b/i;
+
+export function expectsCommandRefusal(authoredExpectations: readonly string[]): boolean {
+  for (const raw of authoredExpectations) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const stripped = raw.replace(NEGATED_ERROR_ZH, ' ').replace(NEGATED_ERROR_EN, ' ');
+    if (COMMAND_REFUSAL_ZH.test(stripped) || COMMAND_REFUSAL_EN.test(stripped)) return true;
+  }
+  return false;
+}
+
+export function unexpectedSyntaxRejections(
+  texts: readonly string[],
+  authoredExpectations: readonly string[],
+): SyntaxRejection[] {
+  if (expectsCommandRefusal(authoredExpectations)) return [];
+  const out: SyntaxRejection[] = [];
+  const seen = new Set<string>();
+  for (const text of texts) {
+    for (const rejection of syntaxRejections(text)) {
+      const key = JSON.stringify([rejection.command, rejection.token ?? null, rejection.prompt ?? null]);
+      if (!seen.has(key)) { seen.add(key); out.push(rejection); }
+    }
+  }
+  return out;
+}
+
 export const STATUS = { accepted: '交付', failed: '上机未通过', unsettled: '无结论', unrun: '没有上机' } as const;
 export type Status = keyof typeof STATUS;
 
@@ -265,7 +295,8 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
     const evaluate = (): CaseOutcome => {
       const conflict = notes.cases[outcome.autoid]?.author_conflict;
       if (conflict && (outcome.status === 'failed' || outcome.status === 'unsettled')) {
-        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, deviceTexts[outcome.autoid] ?? []);
+        const unexpected = unexpectedSyntaxRejections(deviceTexts[outcome.autoid] ?? [], authored[outcome.autoid] ?? []);
+        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, unexpected.length ? (deviceTexts[outcome.autoid] ?? []) : []);
         if (wrong.length) { problems.push(...wrong); return outcome; }
         return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'author_conflict' as const, conflict };
       }
@@ -273,7 +304,8 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
       const used = rounds[outcome.autoid] ?? 0;
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
-        const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
+        const unexpected = unexpectedSyntaxRejections(deviceTexts[outcome.autoid] ?? [], authored[outcome.autoid] ?? []);
+        const refused = unexpected.length ? syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS) : null;
         if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
         if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('期望不是原始用例的原句');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closeFailed, executionRefusals, syntaxRejections, type CaseOutcome } from './delivery.ts';
+import { closeFailed, executionRefusals, expectsCommandRefusal, syntaxRejections, unexpectedSyntaxRejections, type CaseOutcome } from './delivery.ts';
 import { sessionCommandCount } from './device-history.ts';
 
 const TYPED_AT_THE_WRONG_PROMPT = ['seat(config)#widget leave', '', 'seat#widget sync to peer-b', '', 'widget sync to peer-b ', '^', '', 'seat#widget sync rollback peer-b', '', 'widget sync rollback peer-b ', '^', 'seat#widget enter', ''].join('\n');
@@ -60,4 +60,41 @@ test('a prompt with the role beside the host name is a prompt: the command typed
   assert.equal(sessionCommandCount(session), 3, 'exit, the fetch and conf ter; the bare prompt at the end is no command');
   assert.equal(sessionCommandCount(session.replaceAll(ROLE, 'seat')), 3, 'the same session on a plain prompt counts the same');
   assert.deepEqual(executionRefusals('[RUNNER_READ_TIMEOUT] expected=\'#\' timeout=120\nFailed to execute the command\n', ['Failed to execute the command']), [], 'a bracketed marker of the runner followed by text is no prompt');
+});
+
+test('expectation-polarity check flags unexpected lone-caret rejections on positive cases and exempts negative refusal cases and regex carets', () => {
+  // Positive expectations + lone caret frame -> flagged.
+  assert.equal(expectsCommandRefusal(['对端同步成功']), false);
+  assert.equal(expectsCommandRefusal(['配置成功，无报错，无语法错误']), false);
+  assert.equal(expectsCommandRefusal(['command succeeds with no syntax error']), false);
+  assert.equal(expectsCommandRefusal([]), false);
+  const flagged = unexpectedSyntaxRejections([TYPED_AT_THE_WRONG_PROMPT], ['对端同步成功']);
+  assert.equal(flagged.length, 2);
+  assert.equal(flagged[0]!.command, 'widget sync to peer-b');
+
+  // Negative CLI syntax / RBAC refusal expectations + lone caret frame -> NOT flagged.
+  for (const expectation of ['提示语法错误', '命令被拒绝', '该参数不支持', 'returns invalid syntax', '无权限执行', 'permission denied']) {
+    assert.equal(expectsCommandRefusal([expectation]), true, expectation);
+    assert.deepEqual(unexpectedSyntaxRejections([TYPED_AT_THE_WRONG_PROMPT], [expectation]), [], expectation);
+  }
+
+  // Regex containing ^/api/ is NOT a lone caret rejection frame.
+  const regexSession = ['seat(config)#widget route match ^/api/', 'pattern saved: ^/api/', 'seat(config)#'].join('\n');
+  assert.deepEqual(syntaxRejections(regexSession), []);
+  assert.deepEqual(unexpectedSyntaxRejections([regexSession], ['路由规则配置成功']), []);
+
+  // In closeFailed, a negative refusal case with a lone caret is not blocked from closing as device_defect.
+  const failed = (autoid: string): CaseOutcome => ({ autoid, status: 'failed', history: [] } as unknown as CaseOutcome);
+  const negNotes = {
+    cases: {
+      neg1: {
+        judged: '合成判断',
+        remedy: '合成修法',
+        defect_candidate: { repro: '合成复现', expected: '提示语法错误', actual: 'widget sync to peer-b' },
+      },
+    },
+  };
+  const negClosed = closeFailed([failed('neg1')], negNotes, { neg1: 1 }, { neg1: ['提示语法错误'] }, { neg1: [TYPED_AT_THE_WRONG_PROMPT] });
+  assert.equal(negClosed.cases[0]!.closing, 'device_defect');
+  assert.equal(negClosed.cases[0]!.pending, undefined);
 });

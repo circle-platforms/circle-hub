@@ -31,6 +31,9 @@ export interface ManifestService {
   application?: string;
   auth_ref?: string;
   file?: {path:string; bytes:number; sha256:string};
+  provisioned_in_task?: boolean;
+  temporary_tls_endpoint?: boolean;
+  target_addresses?: string[];
   host: string;
   ip: string;
   proto: 'tcp' | 'udp' | 'local';
@@ -275,6 +278,11 @@ export function parseManifest(input: unknown): ParsedManifest {
               service.application = application;
               if (auth_ref !== undefined) service.auth_ref = auth_ref;
               if (file !== undefined) service.file = {path:file.path as string, bytes:file.bytes as number, sha256:file.sha256 as string};
+            }
+            if (rawService.provisioned_in_task === true) service.provisioned_in_task = true;
+            if (rawService.temporary_tls_endpoint === true) service.temporary_tls_endpoint = true;
+            if (Array.isArray(rawService.target_addresses) && rawService.target_addresses.length > 0 && rawService.target_addresses.every((addr) => typeof addr === 'string' && addr.length > 0)) {
+              service.target_addresses = [...(rawService.target_addresses as string[])];
             }
             services.push(service);
           }

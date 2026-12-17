@@ -109,3 +109,59 @@ test('selectedCatalog enforces identical bounds and wording as Hub selectCatalog
   assert.equal(typeof lockedTree(lines.slice(0, -1), { run: RUN, root: ROOT }), 'string');
   assert.equal(typeof lockedTree([lines[0], { ...lines[1], children: undefined }, ...lines.slice(2)], { run: RUN, root: ROOT }), 'string');
 });
+
+test('selectedCatalog and Hub selectCatalog collect, NFC-normalize, dedupe, sort, and union-merge section_paths from sibling entries with exact parity', async () => {
+  const secLines = treeLines([
+    entry(['widget', 'mode']),
+    entry(['widget', 'plain']),
+    entry(['café']),
+    entry(['café'], '2'),
+  ]);
+  const modeNode = secLines.find((r) => r.path === '/commands/widget/mode')!;
+  modeNode.entries.push(
+    { entry: sha('beh1'), kind: 'behaviour', statement: 'mode note 1', reference: `tree:${ROOT}/commands/widget/mode@${sha('beh1')}`, data: { form: 'text', section_path: ['租户管理', '运行模式'] } },
+    { entry: sha('beh2'), kind: 'behaviour', statement: 'mode note 2', reference: `tree:${ROOT}/commands/widget/mode@${sha('beh2')}`, data: { form: 'text', section_path: ['基础配置', 'cafe\u0301'] } },
+    { entry: sha('sig1'), kind: 'definition', statement: 'widget mode', reference: `tree:${ROOT}/commands/widget/mode@${sha('sig1')}`, data: { form: 'signature', words: ['widget', 'mode'], section_path: ['基础配置', 'café'] } },
+    { entry: sha('bad1'), kind: 'behaviour', statement: 'bad empty', reference: `tree:${ROOT}/commands/widget/mode@${sha('bad1')}`, data: { form: 'text', section_path: [] } },
+    { entry: sha('bad2'), kind: 'behaviour', statement: 'bad long', reference: `tree:${ROOT}/commands/widget/mode@${sha('bad2')}`, data: { form: 'text', section_path: ['x'.repeat(65)] } },
+  );
+  secLines.find((r) => r.path === pathOf(['commands', 'café']))!.entries.push(
+    { entry: sha('caf1'), kind: 'behaviour', statement: 'note b', reference: `tree:${ROOT}${pathOf(['commands', 'café'])}@${sha('caf1')}`, data: { form: 'text', section_path: ['章节B'] } },
+  );
+  secLines.find((r) => r.path === pathOf(['commands', 'café']))!.entries.push(
+    { entry: sha('caf2'), kind: 'behaviour', statement: 'note a', reference: `tree:${ROOT}${pathOf(['commands', 'café'])}@${sha('caf2')}`, data: { form: 'text', section_path: ['章节A'] } },
+  );
+  const secTree = treeFrom(secLines);
+  const selection = { base: '/commands', lines: ['widget mode', 'widget plain', 'café', 'café'] };
+  const local = selectedCatalog(secTree, selection);
+  const hub = await hubView(secLines, selection);
+  assert.deepEqual(local, hub);
+  if (!('entries' in local) || !Array.isArray(local.entries)) throw new Error(`expected entries: ${JSON.stringify(local)}`);
+  const entries: Row[] = local.entries;
+  assert.deepEqual(entries.find((e) => e.words.join(' ') === 'widget mode')?.section_paths, [['基础配置', 'café'], ['租户管理', '运行模式']]);
+  assert.equal(Object.hasOwn(entries.find((e) => e.words.join(' ') === 'widget plain')!, 'section_paths'), false);
+  assert.deepEqual(entries.find((e) => e.words.join(' ') === 'café')?.section_paths, [['章节A'], ['章节B']]);
+
+  // Also verify Hub selectCatalog fetches missing sibling entry contents via entries() in batches (inline composition rows without preloaded content).
+  const byPath = new Map<string, Row>(secLines.slice(1).map((r) => [String(r.path), r]));
+  const byDigest = new Map<string, Row>(secLines.slice(1).map((r) => [String(r.digest), r]));
+  const body = (node: Row) => ({ name: node.name, height: 0, level: node.level, children: node.children.map((c: Row) => ({ name: c.name, digest: c.digest })), entries: node.entries.map((e: Row) => e.entry) });
+  const fetchedBatches: number[] = [];
+  const fetchedView = await selectCatalog({
+    root: ROOT,
+    selection: { base: '/commands', lines: ['widget mode'] },
+    declaration: { id: 'commands@1', entry_kind: 'definition', producer: 'command-tree', complete: true, case_sensitive: true } as never,
+    nodeAt: async (segments: string[]) => { const n = byPath.get(segments.length ? pathOf(segments) : '/'); return n ? { digest: n.digest, node: body(n) as never } : null; },
+    node: async (digest: string) => { const n = byDigest.get(digest); return n ? (body(n) as never) : null; },
+    rowsAt: async (path: string) => new Map((byPath.get(path)?.entries ?? []).map((e: Row) => [e.entry, { path, entry: e.entry, kind: e.kind, producers: Array.isArray(e.data?.signatures) ? ['command-tree'] : ['manual'] } as never])),
+    entries: async (ids: string[]) => {
+      fetchedBatches.push(ids.length);
+      return new Map(ids.map((id) => {
+        for (const n of byPath.values()) for (const e of n.entries) if (e.entry === id) return [id, { kind: e.kind, statement: e.statement, data: e.data, applicability: null } as never] as const;
+        throw new Error('no such entry');
+      }));
+    },
+  });
+  assert.ok(fetchedBatches.length >= 1 && fetchedBatches.every((n) => n <= 128));
+  assert.deepEqual(fetchedView.entries()[0]?.section_paths, [['基础配置', 'café'], ['租户管理', '运行模式']]);
+});

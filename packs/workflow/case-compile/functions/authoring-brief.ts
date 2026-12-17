@@ -7,7 +7,7 @@ import type { BedFacts } from './bed.ts';
 import type { RunnerCleanup } from './runtime-contract.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
-import { within } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { isGlobalOnlyCommand, pathSegments, within, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
 import { VERDICT, labelOf, type Verdict } from './generated/vocabulary.ts';
@@ -26,7 +26,7 @@ import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
-export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; credentials?: Array<{ command_prefix: string; parameter: number; source: string }> }
+export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; credentials?: Array<{ command_prefix: string; parameter: number; source: string }>; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
@@ -103,7 +103,102 @@ export function policyOf(value: unknown): BriefPolicy | null {
   const levels = Array.isArray(value.configuration_access) ? value.configuration_access.filter((level): level is string => typeof level === 'string') : null;
   const secrets = (Array.isArray(value.credentials) ? value.credentials : []).filter(isRecord).filter((row) => typeof row.command_prefix === 'string' && typeof row.parameter === 'number' && typeof row.source === 'string')
     .map((row) => ({ command_prefix: row.command_prefix as string, parameter: row.parameter as number, source: row.source as string }));
-  return { inverse_rules: rules, inverse_alternatives: pairs, read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'), ...(levels?.length ? { configuration_access: levels } : {}), ...(secrets.length ? { credentials: secrets } : {}) };
+  const globalOnlyPrefixes = Array.isArray(value.global_only_prefixes)
+    ? value.global_only_prefixes.filter((prefix): prefix is string => typeof prefix === 'string' && Boolean(pathSegments(prefix)))
+    : [];
+  const globalOnlySections = Array.isArray(value.global_only_sections)
+    ? value.global_only_sections.filter((sp): sp is string[] => Array.isArray(sp) && sp.length >= 1 && sp.length <= 16 && sp.every((part) => typeof part === 'string' && part.length >= 1 && part.length <= 64 && !/[\r\n]/.test(part))).map((sp) => [...sp])
+    : [];
+  return {
+    inverse_rules: rules,
+    inverse_alternatives: pairs,
+    read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'),
+    ...(levels?.length ? { configuration_access: levels } : {}),
+    ...(secrets.length ? { credentials: secrets } : {}),
+    ...(globalOnlyPrefixes.length ? { global_only_prefixes: globalOnlyPrefixes } : {}),
+    ...(globalOnlySections.length ? { global_only_sections: globalOnlySections } : {}),
+  };
+}
+
+function nodeSectionPaths(node: BriefNode | undefined): string[][] {
+  if (!node) return [];
+  const out: string[][] = [];
+  const seen = new Set<string>();
+  const add = (candidate: unknown): void => {
+    if (!Array.isArray(candidate) || !candidate.length || !candidate.every((s): s is string => typeof s === 'string' && s.length > 0)) return;
+    const norm = candidate.map((s) => s.normalize('NFC'));
+    const key = JSON.stringify(norm);
+    if (!seen.has(key)) { seen.add(key); out.push(norm); }
+  };
+  for (const entry of node.entries) {
+    if (!isRecord(entry.data)) continue;
+    add(entry.data.section_path);
+    if (Array.isArray(entry.data.section_paths)) for (const sp of entry.data.section_paths) add(sp);
+  }
+  return out;
+}
+
+function policyForGlobalCheck(policy: BriefPolicy | null): CommandPolicy | null {
+  if (!policy || (!policy.global_only_prefixes?.length && !policy.global_only_sections?.length)) return null;
+  return {
+    schema: 'command-policy@1',
+    read_only: policy.read_only,
+    inverse_rules: policy.inverse_rules,
+    ...(policy.global_only_prefixes ? { global_only_prefixes: policy.global_only_prefixes } : {}),
+    ...(policy.global_only_sections ? { global_only_sections: policy.global_only_sections } : {}),
+  };
+}
+
+function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowledge, path: string): boolean {
+  const full = policyForGlobalCheck(policy);
+  if (!full) return false;
+  const canonical = canonicalPath(path);
+  return isGlobalOnlyCommand(full, canonical, nodeSectionPaths(knowledge.nodes.get(canonical))) !== null;
+}
+
+function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
+  if (!execution || authoredExecutionContext === null) return false;
+  const scope = execution.scope;
+  if (Array.isArray(scope)) return scope.length > 0 && scope.every((part) => part.segment !== null);
+  if (scope) return scope.segment !== null;
+  if (execution.claims.length > 0) {
+    return execution.claims.every((claim) => unnamedSegment(claim.segment) || (typeof claim.segment === 'string' && claim.segment.length > 0));
+  }
+  return false;
+}
+
+function candidateCommandPath(knowledge: BriefKnowledge, candidate: { command: string; path: string }): string | null {
+  if (candidate.path) {
+    const c = canonicalPath(candidate.path);
+    if (within(c, COMMANDS)) return c;
+  }
+  return commandPath(knowledge, candidate.command);
+}
+
+function filterGlobalOnlyPlumbCandidates(
+  plumb: PlumbBriefCandidates,
+  policy: BriefPolicy | null,
+  knowledge: BriefKnowledge,
+): PlumbBriefCandidates {
+  if (!policyForGlobalCheck(policy)) return plumb;
+  return {
+    ...plumb,
+    steps: plumb.steps.map((step) => {
+      const candidates = step.candidates.filter((c) => {
+        const p = candidateCommandPath(knowledge, c);
+        return !p || !isGlobalOnlyInBrief(policy, knowledge, p);
+      });
+      const selectedPath = step.selected ? candidateCommandPath(knowledge, step.selected) : null;
+      const selectedFiltered = Boolean(selectedPath && isGlobalOnlyInBrief(policy, knowledge, selectedPath));
+      const selected = selectedFiltered ? null : step.selected;
+      return {
+        ...step,
+        selected,
+        candidates,
+        ...(selectedFiltered ? { none_selected: candidates.length === 0 ? true : step.none_selected } : {}),
+      };
+    }),
+  };
 }
 
 /** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
@@ -286,6 +381,7 @@ export function buildNamedCommandEntry(
   knowledge: BriefKnowledge,
   policy: BriefPolicy | null,
   runnerCleanup: RunnerCleanup | null | undefined,
+  options: { excludeGlobalOnly?: boolean } = {},
 ): NamedCommandEntry {
   const node = knowledge.nodes.get(path)!, cmdWords = words(path);
   const parameters = [...(knowledge.parameters?.get(cmdWords) ?? [])];
@@ -329,7 +425,9 @@ export function buildNamedCommandEntry(
       }
       for (const prefix of policy.read_only) {
         const form = readOnlyForm(knowledge, canonicalPath(prefix), path);
-        if (form) readOnlyForms.push({ prefix, node_block: nodeBlock(form) });
+        if (form && !(options.excludeGlobalOnly && isGlobalOnlyInBrief(policy, knowledge, form.path))) {
+          readOnlyForms.push({ prefix, node_block: nodeBlock(form) });
+        }
       }
     }
   } else if (runnerHit) {
@@ -341,7 +439,7 @@ export function buildNamedCommandEntry(
   }
   const parent = knowledge.nodes.get(path.slice(0, path.lastIndexOf('/')));
   const siblings = (parent?.children ?? [])
-    .filter((child) => canonicalPath(child.path) !== path)
+    .filter((child) => canonicalPath(child.path) !== path && !(options.excludeGlobalOnly && isGlobalOnlyInBrief(policy, knowledge, canonicalPath(child.path))))
     .map((child) => knowledge.nodes.get(canonicalPath(child.path)))
     .filter((sibling): sibling is BriefNode => sibling !== undefined);
   return {
@@ -410,7 +508,14 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
 }
 
 function serviceLines(services: BedFacts['services']) {
-  return services?.length ? ['清单登记的服务与文件（可用性由预检核对）', ...services.map(row => JSON.stringify(row))] : [];
+  if (!services?.length) return [];
+  const hasAuth = services.some((row) => row.authentication);
+  return [
+    hasAuth
+      ? '清单登记的服务与文件（可用性由预检核对；authentication=true 的服务在目标匹配该服务精确地址与端口且命令未带 :password 时由执行器注入受管凭据，显式写出的 user:password 按原文发送）'
+      : '清单登记的服务与文件（可用性由预检核对）',
+    ...services.map((row) => JSON.stringify(row)),
+  ];
 }
 
 export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services']): AuthoringBrief | null {
@@ -418,7 +523,13 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
   if (!isRecord(item) || !fields || !record) return null;
-  const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, knowledge);
+  const execution = executionFacts(fields, recomposition, sessions, certification);
+  const segmentScoped = isSegmentScoped(execution, fields.execution_context);
+  const collected = collectKnowledgeSets(recomposition!, record, knowledge);
+  const commands = segmentScoped
+    ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, knowledge, path))
+    : collected.commands;
+  const { others, missing } = collected;
   const shown = new Set<string>();
   const dedup = (path: string, lines: string[]): string[] => { const c = canonicalPath(path); if (shown.has(c)) return [`（${path} 的条目已在上文）`]; shown.add(c); return lines; };
   const out: string[] = [
@@ -430,7 +541,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     '设备方法须保持原始用例的调用方式和执行身份。expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
   ];
-  out.push(...executionLines(executionFacts(fields,recomposition,sessions,certification)), ...serviceLines(services));
+  out.push(...executionLines(execution), ...serviceLines(services));
   if (policy) out.push(`产品声明的命令规则（run.json 的 command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${policy.inverse_alternatives.map((pair) => pair.join('/')).join('、') || '无'}。`
     + (policy.inverse_alternatives.length ? '核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。' : ''));
   else out.push('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。');
@@ -438,7 +549,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   out.push('', `## 重组记录点到的命令（${commands.length} 条）`);
   if (!commands.length) out.push('', '重组记录没有点到命令树里的命令；需要命令写法时调用 cmd-lookup.ts --heads \'<命令词前缀>\' 与 --param \'<命令词>\' 查询，不搜原始 knowledge/ 文件。');
   for (const path of commands) {
-    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
+    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup, { excludeGlobalOnly: segmentScoped });
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
     for (const secret of policy?.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`口令位：这条命令的第 ${secret.parameter + 1} 个参数是产品声明的口令位（依据：${secret.source}），带这个参数的命令不发到设备。`);
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
@@ -486,7 +597,7 @@ export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
 const priorVerdictLabel = (verdict: string): string => (VERDICT as readonly string[]).includes(verdict) ? `（${labelOf('verdict', verdict as Verdict)}）` : '';
 export const PREREQ_SCAN_REASON =
   '当前简报未从重组记录与产品目录提取到前置；这不证明没有其他前置。编写前仍须核对同构建预选摘录与 cmd-lookup.ts 查询到的前置及示例（禁止整文件读取或搜索原始 knowledge/*.txt）。';
-export const PREREQ_PARTIAL_RECOMPOSE_REASON = '已从用例重组记录（record.preconditions）提取如下已知前置；当前简报未提取产品目录前置，仍须按预选摘录与 cmd-lookup.ts 查询确认其他前置条件。';
+export const PREREQ_PARTIAL_RECOMPOSE_REASON = '已从用例重组记录（record.preconditions）提取如下已知前置（已由绑定执行上下文或清单登记服务满足的前提由运行环境提供，不为它们补无断言的探测命令）；当前简报未提取产品目录前置，仍须按预选摘录与 cmd-lookup.ts 查询确认其他前置条件。';
 export const PREREQ_STATES_UNREADABLE_REASON =
   '读不到重组记录的 preconditions（预期是数组）；不能据此断定没有前置。请核对重组返回的记录形状后再开编写。';
 export const RECOMPOSE_STATES_ORIGIN = 'record.preconditions' as const;
@@ -698,6 +809,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   if (!isRecord(input.item) || !fields || !record) return null;
 
   const execution = executionFacts(fields,recomposition,input.sessions ?? [],input.certification);
+  const segmentScoped = isSegmentScoped(execution, fields.execution_context);
   const round = input.round ?? 1;
   const attemptLimit = input.attemptLimit ?? MAX_ROUNDS;
   const mode: CompileBriefMode = input.mode ?? (round > 1 ? 'rework_device' : 'initial');
@@ -710,14 +822,21 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     unrecordedAttribution: unrecordedAttr,
   });
 
-  const extraCommands = (input.plumbCandidates?.steps ?? []).flatMap((s) => [
+  const policy = input.policy;
+  const filteredPlumbCandidates = segmentScoped && input.plumbCandidates
+    ? filterGlobalOnlyPlumbCandidates(input.plumbCandidates, policy, input.knowledge)
+    : input.plumbCandidates;
+  const extraCommands = (filteredPlumbCandidates?.steps ?? []).flatMap((s) => [
     ...(s.selected?.command ? [s.selected.command] : []),
     ...s.candidates.map((c) => c.command),
   ]);
-  const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
-  const policy = input.policy;
+  const collected = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
+  const commands = segmentScoped
+    ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, input.knowledge, path))
+    : collected.commands;
+  const { others, missing } = collected;
 
-  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup));
+  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup, { excludeGlobalOnly: segmentScoped }));
 
   let quotedCount = 0;
   const referencedOtherNodes = others.map((path) => {
@@ -876,7 +995,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         named_commands: namedCommands,
         referenced_other_nodes: referencedOtherNodes,
         missing_paths: missing.map((p) => decodeURI(p)),
-        ...(input.plumbCandidates ? { plumb_candidates: input.plumbCandidates } : {}),
+        ...(filteredPlumbCandidates ? { plumb_candidates: filteredPlumbCandidates } : {}),
       },
       prerequisites: prerequisitesBlock,
       bed_facts: {

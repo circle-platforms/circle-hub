@@ -5,7 +5,7 @@ export interface PolicyCommand {prefix:string;with_parameter?:number}
 export interface PersistenceChannel {id:string;commands:PolicyCommand[];source:string}
 export interface ForbiddenCombination {id:string;side_a:PolicyCommand[];side_b:PolicyCommand[];source:string}
 export interface Credential {command_prefix:string;parameter:number;source:string}
-export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[];credentials?:Credential[]}
+export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[];credentials?:Credential[];global_only_prefixes?:string[];global_only_sections?:string[][]}
 export function pathSegments(path:unknown):string[]|null {
  if(typeof path!=='string'||!path.startsWith('/'))return null;
  const parts=path.slice(1).split('/');if(parts[0]!=='commands'||parts.some(part=>!part||part==='.'||part==='..'||/[\u0000-\u0020]/.test(part)))return null;
@@ -60,7 +60,7 @@ export function inverseLines(policy:CommandPolicy|null,lines:readonly string[]):
 }
 const declaredCommands=(list:unknown)=>Array.isArray(list)&&list.length>=1&&list.length<=64&&list.every(row=>isRecord(row)&&Object.keys(row).every(name=>name==='prefix'||name==='with_parameter')&&!!pathSegments(row.prefix)&&(row.with_parameter===undefined||Number.isSafeInteger(row.with_parameter)&&Number(row.with_parameter)>=0&&Number(row.with_parameter)<=255));
 export function readCommandPolicy(value:unknown):CommandPolicy|null {
- if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
+ if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials','global_only_prefixes','global_only_sections'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
  for(const rule of value.inverse_rules)if(!isRecord(rule)||Object.keys(rule).some(key=>!['source_prefix','inverse_prefix','leading_parameters'].includes(key))||!pathSegments(rule.source_prefix)||!pathSegments(rule.inverse_prefix)||rule.leading_parameters!==undefined&&(!Number.isSafeInteger(rule.leading_parameters)||Number(rule.leading_parameters)<0||Number(rule.leading_parameters)>128))return null;
  if(value.inverse_alternatives!==undefined){
   if(!Array.isArray(value.inverse_alternatives)||value.inverse_alternatives.length>64)return null;
@@ -92,6 +92,19 @@ export function readCommandPolicy(value:unknown):CommandPolicy|null {
    seen.add(row.command_prefix+'\n'+row.parameter);
   }
  }
+ if(value.global_only_prefixes!==undefined){
+  if(!Array.isArray(value.global_only_prefixes)||value.global_only_prefixes.length>64||value.global_only_prefixes.some(path=>!pathSegments(path))||new Set(value.global_only_prefixes).size!==value.global_only_prefixes.length)return null;
+ }
+ if(value.global_only_sections!==undefined){
+  if(!Array.isArray(value.global_only_sections)||value.global_only_sections.length>32)return null;
+  const seen=new Set<string>();
+  for(const section of value.global_only_sections){
+   if(!Array.isArray(section)||section.length<1||section.length>16||section.some(part=>typeof part!=='string'||part.length<1||part.length>64))return null;
+   const key=JSON.stringify(section.map(part=>part.normalize('NFC')));
+   if(seen.has(key))return null;
+   seen.add(key);
+  }
+ }
  for(const key of ['persistence_channels','forbidden_combinations']as const){
   const rows=value[key];if(rows===undefined)continue;
   if(!Array.isArray(rows)||rows.length>16)return null;
@@ -114,6 +127,20 @@ export interface CaseProfile {
  * another secret (command_policy.credentials). Such a command is not sent to a device. Null when the command carries none. */
 export function credentialIn(policy:CommandPolicy|null,command:ParsedCommand):Credential|null {
  return policy?.credentials?.find(row=>within(command.path,row.command_prefix)&&command.parameters.some(parameter=>parameter.position===row.parameter))??null;
+}
+/** Whether a command belongs exclusively to the global execution scope by declared prefix or manual section-path prefix. */
+export function isGlobalOnlyCommand(policy:CommandPolicy|null|undefined,path:string,sectionPaths?:readonly (readonly string[])[]):{kind:'prefix';prefix:string}|{kind:'section';section_path:string[]}|null {
+ if(!policy)return null;
+ for(const prefix of policy.global_only_prefixes??[])if(within(path,prefix))return {kind:'prefix',prefix};
+ if(policy.global_only_sections?.length&&sectionPaths?.length){
+  const normalized=sectionPaths.map(sp=>sp.map(part=>part.normalize('NFC')));
+  for(const decl of policy.global_only_sections){
+   if(decl.length===0)continue;
+   const normDecl=decl.map(part=>part.normalize('NFC'));
+   if(normalized.some(sp=>normDecl.length<=sp.length&&normDecl.every((part,index)=>sp[index]===part)))return {kind:'section',section_path:[...decl]};
+  }
+ }
+ return null;
 }
 export function commandCounts(command:ParsedCommand,declared:PolicyCommand):boolean {
  return within(command.path,declared.prefix)&&(declared.with_parameter===undefined||command.parameters.some(parameter=>parameter.position===declared.with_parameter));

@@ -326,7 +326,8 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const s=subjectOf(input),missing=prerequisites(s);if(missing)return missing;const read=slotsOf(s);if(read.errors)return read.errors;
  const covered:RunnerCovered[]=[];
  const gaps=typedPrerequisites(s,read.slots,covered);if(gaps)return gaps;
- const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog);
+ const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps);
+ const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明','/data/command_identities'));
  const rows=planProblems(lineProfile(s.command_catalog,resolved.byLine));
@@ -334,7 +335,6 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
   const sent=deviceCommandLines(s.contract!,s.profile!,read.slots,resolved.answers),where=sent.find(row=>row.line===rows[0].b[0]);
   return [refute(s,'combination_forbidden',`${rows.map(planConflictText).join('；')}。${PLAN_CONFLICT_FIX}`,'/data'+(where?blockPointer(read.slots,where.pointer):'/steps'),{conflicts:rows})];
  }
- const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps);
  return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录核对；单格实际值在上机时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {

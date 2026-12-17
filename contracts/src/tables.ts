@@ -245,6 +245,11 @@ export const CatalogEntry = z
     signatures: z.array(CatalogSignature).describe('Overloads; an entry without signatures takes no arguments'),
     reference: ReferenceUri.describe('Tree reference of the node that holds the entry; references differ per root and are excluded when an impact view compares catalog members by syntax'),
     summary: z.string().optional().describe('Descriptive text; descriptive content is excluded when an impact view compares catalog members by syntax'),
+    section_paths: z
+      .array(z.array(z.string().min(1).max(64)).min(1).max(16))
+      .max(32)
+      .optional()
+      .describe('Documentation section paths attached to the node in the locked knowledge tree; excluded when an impact view compares catalog members by syntax'),
   })
   .meta({
     title: 'catalog-entry@1',

@@ -90,6 +90,35 @@ test('a command policy declares the parameters that hold a secret, each paramete
     assert.ok(!CommandPolicy.safeParse({ ...base, credentials: bad }).success, JSON.stringify(bad));
 });
 
+test('a command policy declares global-only prefixes and section paths, bounded and without duplicates', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const valid = {
+    ...base,
+    global_only_prefixes: ['/commands/widget', '/commands/no/widget', '/commands/show/widget'],
+    global_only_sections: [['租户管理', '运行模式']],
+  };
+  assert.deepEqual(CommandPolicy.parse(valid), valid);
+  for (const badPrefixes of [
+    ['/manual/widget'],
+    ['/commands//widget'],
+    ['/commands/widget', '/commands/widget'],
+    Array.from({ length: 65 }, (_, i) => `/commands/w${i}`),
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, global_only_prefixes: badPrefixes }).success, JSON.stringify(badPrefixes));
+  }
+  for (const badSections of [
+    [[]],
+    [['']],
+    [['a'.repeat(65)]],
+    [Array.from({ length: 17 }, (_, i) => `s${i}`)],
+    [['租户管理', '运行模式'], ['租户管理', '运行模式']],
+    [['café'], ['cafe\u0301']],
+    Array.from({ length: 33 }, (_, i) => [`sec${i}`]),
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, global_only_sections: badSections }).success, JSON.stringify(badSections));
+  }
+});
+
 test('a catalog may be limited to the entries of one declared producer', () => {
   const limited = { ...declaration, catalogs: [{ ...declaration.catalogs[0], producer: 'command-tree' }] };
   assert.ok(ProductDeclaration.safeParse(limited).success);

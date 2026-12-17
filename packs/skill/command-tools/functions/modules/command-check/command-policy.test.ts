@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLines, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLines, isGlobalOnlyCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -182,4 +182,58 @@ test('credentials names the parameters that hold a secret: a command written wit
   for (const bad of ['x', [{ ...declared, command_prefix: 'demo login' }], [{ ...declared, parameter: -1 }], [{ ...declared, parameter: 1.5 }], [{ ...declared, parameter: 256 }], [{ command_prefix: declared.command_prefix, parameter: 1 }], [{ ...declared, source: 'two\nlines' }], [{ ...declared, source: '' }], [{ ...declared, extra: true }], [declared, { ...declared, source: 'the same parameter again' }]])
     assert.equal(readCommandPolicy({ ...base, credentials: bad }), null, JSON.stringify(bad));
   assert.ok(readCommandPolicy({ ...base, credentials: [declared, { ...declared, parameter: 2 }] }), 'two parameters of one command');
+});
+
+test('global_only_prefixes and global_only_sections validate bounds and match commands by whole path segments or section prefixes', () => {
+  const scoped = readCommandPolicy({
+    ...base,
+    global_only_prefixes: ['/commands/widget', '/commands/no/widget', '/commands/show/widget'],
+    global_only_sections: [['租户管理', '运行模式']],
+  }) as CommandPolicy;
+  assert.ok(scoped);
+  assert.deepEqual(isGlobalOnlyCommand(scoped, '/commands/widget/enable'), { kind: 'prefix', prefix: '/commands/widget' });
+  assert.deepEqual(isGlobalOnlyCommand(scoped, '/commands/no/widget/mode'), { kind: 'prefix', prefix: '/commands/no/widget' });
+  assert.deepEqual(isGlobalOnlyCommand(scoped, '/commands/show/widget'), { kind: 'prefix', prefix: '/commands/show/widget' });
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/show/current/widget'), null, 'must match from prefix start, not substring');
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/widgetx/enable'), null, 'must match whole segments');
+  assert.deepEqual(
+    isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['租户管理', '运行模式']]),
+    { kind: 'section', section_path: ['租户管理', '运行模式'] },
+  );
+  assert.deepEqual(
+    isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['其他章节'], ['租户管理', '运行模式', '全局开关']]),
+    { kind: 'section', section_path: ['租户管理', '运行模式'] },
+  );
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['租户管理']]), null, 'shorter section path does not match deeper rule');
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['租户管理', '其他模式']]), null);
+  assert.equal(isGlobalOnlyCommand(null, '/commands/widget', [['租户管理', '运行模式']]), null);
+  assert.equal(isGlobalOnlyCommand(undefined, '/commands/widget', [['租户管理', '运行模式']]), null);
+
+  // NFC normalization on section matching.
+  const nfcPolicy = readCommandPolicy({ ...base, global_only_sections: [['café']] }) as CommandPolicy;
+  assert.deepEqual(isGlobalOnlyCommand(nfcPolicy, '/commands/demo/a', [['cafe\u0301', 'sub']]), { kind: 'section', section_path: ['café'] });
+
+  // Validation failures.
+  for (const badPrefixes of [
+    'not-array',
+    ['/manual/widget'],
+    ['/commands//widget'],
+    ['/commands/widget', '/commands/widget'],
+    Array.from({ length: 65 }, (_, i) => `/commands/w${i}`),
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, global_only_prefixes: badPrefixes }), null, JSON.stringify(badPrefixes));
+  }
+  for (const badSections of [
+    'not-array',
+    [[]],
+    [['']],
+    [['a'.repeat(65)]],
+    [[123]],
+    [Array.from({ length: 17 }, (_, i) => `s${i}`)],
+    [['租户管理', '运行模式'], ['租户管理', '运行模式']],
+    [['café'], ['cafe\u0301']],
+    Array.from({ length: 33 }, (_, i) => [`sec${i}`]),
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, global_only_sections: badSections }), null, JSON.stringify(badSections));
+  }
 });
