@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose-authority",
-  "version": "1.1.30",
+  "version": "1.1.31",
   "kind": "workflow",
   "title": "recompose-authority",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "bd2c92a350e57a65e9adad4bd68a5bc6e9337a6484d8d88a1866de1b119d9c62",
-      "size": 5410
+      "sha256": "51bc2b1c948e092a1321e21703cad39cd4ee84e9337f1d4a62cd113e5e5860a8",
+      "size": 5435
     },
     {
       "path": "functions/schema.ts",
