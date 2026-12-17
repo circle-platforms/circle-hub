@@ -105,7 +105,7 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   // Guarded manual mode succeeds only when rule cannot derive inverse, emitting review_flags status='未确认'.
   const manual = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', cleanup_mode: 'manual', steps: [{ id: 'custom1', object: 'seat0', method: 'command', args: ['widget custom-thing'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }], manual_cleanup_blocks: [{ step_or_block_id: 'custom1', call: { object: 'seat0', method: 'command', args: ['clear custom-thing'], keywords: {} }, reason: '无规则覆盖', rationale: '手工清除' }] }, ctx());
   assert.equal(manual.ok, true);
-  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'custom1', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖' }]);
+  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'cleanup_custom1', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖' }]);
   const cSvc = ctx();
   cSvc.bed!.services.unshift({ host: 'client0', ip: '192.0.2.80', proto: 'tcp', port: 9000 });
   const srvPick = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', address_bindings: { s: { role: 'backend_server', family: 'ipv4' } }, steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:s}'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }] }, cSvc);
@@ -474,4 +474,79 @@ test('expects[].op supports equals and preserves it through lowerPlanIr and BASE
   assert.equal(expects[0].op, 'equals');
   assert.equal(expects[0].text, '健康检查设置成功');
   assert.equal(expects[0].after, 1);
+});
+
+test('cleanup_mode manual prefixes cleanup_ without double prefixing and avoids block ID collisions', () => {
+  const ir = {
+    schema: 'plan-ir@1',
+    item: 'manual-id-prefix',
+    handling: 'handled',
+    text: 'manual cleanup id prefixing',
+    cleanup_mode: 'manual',
+    blocks: [
+      { id: 'b_custom_a', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget custom-a'], keywords: {} } },
+      { id: 'b_custom_b', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget custom-b'], keywords: {} } },
+    ],
+    manual_cleanup_blocks: [
+      { step_or_block_id: 'b_custom_a', call: { object: 'seat0', method: 'command', args: ['clear custom-a'], keywords: {} }, reason: '无规则覆盖A', rationale: '手工清理A' },
+      { step_or_block_id: 'cleanup_b_custom_b', call: { object: 'seat0', method: 'command', args: ['clear custom-b'], keywords: {} }, reason: '无规则覆盖B', rationale: '手工清理B' },
+    ],
+  };
+  const out = lowerPlanIr(ir, ctx());
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return;
+  const blocks = (out.payload.slots!.plan[0].data as any).blocks as Array<{ id: string; cleanup?: boolean; call: { args: string[] } }>;
+  const ids = blocks.map((b) => b.id);
+  assert.equal(new Set(ids).size, ids.length, `expected unique block IDs, got ${JSON.stringify(ids)}`);
+  assert.deepEqual(ids, ['b_custom_a', 'b_custom_b', 'cleanup_b_custom_a', 'cleanup_b_custom_b']);
+  assert.deepEqual(
+    blocks.filter((b) => b.cleanup).map((b) => [b.id, b.call.args[0]]),
+    [['cleanup_b_custom_a', 'clear custom-a'], ['cleanup_b_custom_b', 'clear custom-b']],
+  );
+  assert.deepEqual(out.review_flags, [
+    { block_id: 'cleanup_b_custom_a', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖A' },
+    { block_id: 'cleanup_b_custom_b', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖B' },
+  ]);
+});
+
+test('cleanup_mode manual preserves auto-derived inverse cleanups for uncovered mutating blocks without duplicating covered ones', () => {
+  const ir = {
+    schema: 'plan-ir@1',
+    item: 'manual-mixed-cleanup',
+    handling: 'handled',
+    text: 'manual plus auto inverse cleanup',
+    address_bindings: {
+      client: { role: 'client_host', family: 'ipv4' },
+      vip: { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'client' },
+    },
+    cleanup_mode: 'manual',
+    blocks: [
+      { id: 'b_pool', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget pool add p1'], keywords: {} } },
+      { id: 'b_health', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget health p1 5'], keywords: {} } },
+      { id: 'b_custom', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget custom-thing'], keywords: {} } },
+      { id: 'b_toggle', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget feature on ${addr:vip}'], keywords: {} } },
+      { id: 'b_show', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['show widget health'], keywords: {} } },
+    ],
+    manual_cleanup_blocks: [
+      { step_or_block_id: 'b_custom', call: { object: 'seat0', method: 'command', args: ['clear custom-thing'], keywords: {} }, reason: '无规则覆盖', rationale: '手工清理' },
+    ],
+  };
+  const out = lowerPlanIr(ir, ctx());
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return;
+  const blocks = (out.payload.slots!.plan[0].data as any).blocks as Array<{ id: string; cleanup?: boolean; call: { args: string[] } }>;
+  const ids = blocks.map((b) => b.id);
+  assert.equal(new Set(ids).size, ids.length, `expected unique block IDs, got ${JSON.stringify(ids)}`);
+  // Manual cleanup for b_custom + reverse-order auto-derived cleanups for uncovered b_toggle and b_health (b_pool is runner-covered, b_show is read-only).
+  assert.deepEqual(
+    blocks.filter((b) => b.cleanup).map((b) => [b.id, b.call.args[0]]),
+    [
+      ['cleanup_b_custom', 'clear custom-thing'],
+      ['cleanup_b_toggle', 'widget feature off 192.0.2.74'],
+      ['cleanup_b_health', 'no widget health p1'],
+    ],
+  );
+  assert.deepEqual(out.review_flags, [
+    { block_id: 'cleanup_b_custom', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖' },
+  ]);
 });
