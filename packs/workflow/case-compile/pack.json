@@ -863,11 +863,6 @@
       "size": 196522
     },
     {
-      "path": "samples/negative/typed-effect-budget.json",
-      "sha256": "c7178d30cfb1e076617ef2b8b53c7162b3a3d7826295c4a729153bf3deb98fb2",
-      "size": 33616
-    },
-    {
       "path": "samples/negative/typed-expected_sources.json",
       "sha256": "8a734652ec28d5ecfcb511234c3028b78b33003855dfef45443abc4eaad87625",
       "size": 23625
