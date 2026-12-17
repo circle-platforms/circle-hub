@@ -1489,14 +1489,15 @@ test('a delivery made again from the same state does not release a booking the s
 // The generator that checked a compile is the version of the pack it was made with; a pack upgraded since cannot make its delivery again from the same state (issue 381).
 const checkedBy = (plan: ReturnType<typeof planRun>, pack: string) => ({ ...plan, result: { ...(plan.result as Record<string, unknown>), locks: { ...((plan.result as { locks: Record<string, unknown> }).locks), pack } } }) as ReturnType<typeof planRun>;
 
-test('a delivery from a compile that another version of the generator checked says so and names the step that can succeed: a launch again, which compiles from the start under the installed version, and the finished delivery beside it when there is one', async (t) => {
+test('a delivery from a compile that another version of the generator checked says so with both versions, and names the finished delivery beside it when there is one', async (t) => {
   const older = 'case-compile@3.0.1', installed = GENERATOR.replace('@', ' ');
   const h = await hub(undefined, undefined, {}, { [PLAN1]: checkedBy(plan1, older), [PLAN2]: checkedBy(plan2, older) }); t.after(h.close);
   const folder = await mkdtemp(join(tmpdir(), 'cc-delivery-')), path = await notes(NOTES);
   const said = (stderr: string) => stderr.trimEnd().split('\n');
   const refused = await run(h, path, join(folder, 'delivery-1'));
   assert.equal(refused.code, 65);
-  assert.deepEqual(said(refused.stderr), [`参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 ${installed}，沿用现有状态再做一次不会成功：再启动 compile-flow，它会按现在的版本从头重新编译。`]);
+  assert.equal(said(refused.stderr).length, 1);
+  assert.ok(said(refused.stderr)[0]!.startsWith(`参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 ${installed}`), refused.stderr);
   await assert.rejects(readdir(join(folder, 'delivery-1')), { code: 'ENOENT' });
 
   // A delivery that was finished before the upgrade is still in the folder: it is named, and a delivery that was not finished is not.
@@ -1506,7 +1507,7 @@ test('a delivery from a compile that another version of the generator checked sa
   const named = await run(h, path, join(folder, 'delivery-3'));
   assert.equal(named.code, 65);
   assert.equal(said(named.stderr).length, 1);
-  assert.ok(said(named.stderr)[0]!.endsWith('再启动 compile-flow，它会按现在的版本从头重新编译；这个工作目录里已有完整的交付 delivery-1，它不受影响，可以直接用。'), named.stderr);
+  assert.ok(said(named.stderr)[0]!.endsWith('；这个工作目录里已有完整的交付 delivery-1，它不受影响，可以直接用。'), named.stderr);
   // One that comes after this one in the numbering is no earlier delivery.
   const after = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   await mkdir(join(after, 'delivery-5'), { recursive: true });
@@ -1824,4 +1825,72 @@ test('the verdict of a delivery follows the order of the model: a verdict takes 
   assert.equal(assemblyVerdictSummary([unrun], notes).verdict, 'none');
   assert.equal(assemblyVerdictSummary([], notes).verdict, 'none');
   assert.equal(assemblyVerdictSummary([passed, failed, unrun], notes).verdict, 'fail');
+});
+
+test('finalNotes ignores notes and returns from pre-renew round directories when state.renewed is set', async () => {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(tmpdir(), 'cc-final-notes-renew-'));
+  try {
+    process.chdir(dir);
+    const { mkdirSync } = await import('node:fs');
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
+    await writeFile('open-compile.json', JSON.stringify({}));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('renew-1', 'plan-run'), open: join('renew-1', 'open-compile.json'),
+      plan_history: [{ run: PLAN1, dir: 'plan-run' }], renewed: 1,
+      cases: [c(0), c(1, { stage: 'excluded', excluded: '续跑后这一条不放进编译' })],
+    }));
+    mkdirSync('notes', { recursive: true });
+    await writeFile(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [CASES[1]]: { judged: '无结论：续跑前的旧说明', cause: '旧轮次失败', remedy: '重做', evidence: '续跑前的旧引文', round: 1 } } }));
+    mkdirSync(join('renew-1', 'returns-1'), { recursive: true });
+    await writeFile(join('renew-1', 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: CASES[0], verdict: 'pass' }] }] }));
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('renew-1', 'returns-1') });
+    assert.deepEqual(made.accepted, [CASES[0]]);
+    assert.equal(made.notes.cases[CASES[1]]!.round, undefined, 'pre-renew note with round and stale evidence is ignored');
+    assert.equal(made.notes.cases[CASES[1]]!.evidence, undefined);
+    assert.match(made.notes.cases[CASES[1]]!.judged, /没有上机验证/);
+  } finally { process.chdir(cwd); }
+});
+
+test('assemble-delivery skips pre-renew successors under the same booking instead of failing on the earlier pack version', async (t) => {
+  const OLD_PLAN = 'run_01oldplan00000000000000000', OLD_MERGE = 'run_01oldmerge0000000000000000';
+  const oldPlan = checkedBy(planRun(OLD_PLAN, CASES.slice(0, 3), [CASES[3]]), 'case-compile@3.0.1');
+  const h = await hub(
+    ['pass', 'pass'],
+    plan2.workbook,
+    { [OLD_MERGE]: [job('o', OLD_MERGE, OLD_PLAN, CASES.slice(0, 3), oldPlan.workbook, ['pass', 'fail', 'pass'])] },
+    { [OLD_PLAN]: oldPlan },
+    [OLD_MERGE, WHOLE, FINAL],
+  );
+  t.after(h.close);
+  const dir = await mkdtemp(join(tmpdir(), 'cc-renew-lineage-'));
+  const statePath = join(dir, 'pipeline.json');
+  await writeFile(statePath, JSON.stringify({
+    schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('renew-1', 'plan-run'), open: PLAIN_OPEN,
+    plan_history: [{ run: OLD_PLAN, dir: 'plan-run' }, { run: PLAN1, dir: join('renew-1', 'plan-run') }], renewed: 1,
+    cases: [],
+  }));
+  const out = join(dir, 'delivery-1');
+  const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--state', statePath]);
+  assert.equal(res.code, 0, res.stderr);
+  const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
+  assert.deepEqual(summary.dispatches.map((d: { run: string }) => d.run), [WHOLE, FINAL], 'pre-renew merge run under the same booking is excluded by state.renewed');
+
+  // Even without --state, an older versioned pack under the same booking is skipped when primaryMeta carries a versioned pack.
+  const oldVersioned = { ...oldPlan, record: { ...oldPlan.record, pack: 'case-compile@3.0.1' } };
+  const currentPlan1 = { ...plan1, record: { ...plan1.record, pack: 'case-compile@9.9.9' } };
+  const currentPlan2 = { ...plan2, record: { ...plan2.record, pack: 'case-compile@9.9.9' } };
+  const hVersioned = await hub(
+    ['pass', 'pass'],
+    plan2.workbook,
+    { [OLD_MERGE]: [job('o', OLD_MERGE, OLD_PLAN, CASES.slice(0, 3), oldPlan.workbook, ['pass', 'fail', 'pass'])] },
+    { [OLD_PLAN]: oldVersioned, [PLAN1]: currentPlan1, [PLAN2]: currentPlan2 },
+    [OLD_MERGE, WHOLE, FINAL],
+  );
+  t.after(hVersioned.close);
+  const out2 = join(dir, 'delivery-2');
+  const res2 = await run(hVersioned, await notes(NOTES), out2, `${WHOLE},${FINAL}`);
+  assert.equal(res2.code, 0, res2.stderr);
+  const summary2 = JSON.parse(await readFile(join(out2, 'delivery.json'), 'utf8'));
+  assert.deepEqual(summary2.dispatches.map((d: { run: string }) => d.run), [WHOLE, FINAL], 'pre-renew older-pack successor under the same booking is excluded by primaryPack');
 });

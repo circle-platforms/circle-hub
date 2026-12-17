@@ -31,13 +31,12 @@ function modelCriterion(criterion:Record<string,any>,expect:PlanExpect):Record<s
   ...(criterion.literal!==undefined?{literal:criterion.literal}:{}),...(criterion.count!==undefined?{count:criterion.count}:{}),...(criterion.relation!==undefined?{relation:criterion.relation}:{}),
   quote:criterion.quote,rationale:criterion.rationale,reviewed:false,status:'未确认',decided_by:labelOf('producer_kind','model'),conditional_on_judgment:true};
 }
-export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknown,root:unknown,item:string):Outcome[]{
+export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknown,item:string):Outcome[]{
  const meta=blockMeta(slots);if(!meta)return [];
  const unknown=(missing:string,pointer='/data/obligations'):Outcome=>({verdict:'inconc',reason:'missing_input',missing,statement:missing,grounds:[],tier:'blocking',item,pointer});
  const bad=(message:string,pointer:string):Outcome=>({verdict:'fail',code:'case-compile.expect_not_in_quote',statement:message,grounds:[],tier:'blocking',item,pointer});
  if(!Array.isArray(nodes)||!nodes.length||nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [unknown('缺作者期望全集及稳定节点引用；下一步：按完整脑图原件重新投影，不用模型选中的子集替代')];
  if(!Array.isArray(slots.obligations))return [unknown('缺逐期望履约账；下一步：模型为全部期望逐条绑定断言，未实现写 unmet、缺事实和下一步')];
- if(typeof root!=='string')return [unknown('缺本轮锁定根，不能核对类型化判据适用范围；下一步：绑定产品构建与命令目录后重开运行')];
  const out:Outcome[]=[],reviews:Record<string,unknown>[]=[],judged:Record<string,unknown>[]=[],ids=new Set(slots.expects.map(expect=>expect.id));
  for(const node of nodes){
   const obligations=slots.obligations.filter(row=>row.expectation===node.reference);
@@ -64,7 +63,7 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
   const declared=slots.criteria?.filter(value=>value.id===expect.criterion)??[];
   if(declared.length!==1){out.push(unknown('期望未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，由上机验证裁定；不能把描述文字直接复制成断言',at+'/criterion'));continue;}
   const criterion=declared[0],kind=expect.register?'capture_relation':expect.count!==undefined?'count':'literal';
-  if(!TABLE.criterion_kinds.includes(criterion.kind)||criterion.kind!==kind||criterion.expectation!==expect.expectation||canonicalJson(criterion.quote)!==canonicalJson(expect.quote)||criterion.scope_root!==root||criterion.operator!==expect.operator||!expect.register&&criterion.literal!==expect.text||expect.count!==undefined&&criterion.count!==expect.count||expect.comparison&&criterion.relation!==expect.comparison){out.push(bad('类型化判据的来源、锁根、类型或取值不等于本断言声明，不能凭引文相同代替类型核对',at+'/criterion'));continue;}
+  if(!TABLE.criterion_kinds.includes(criterion.kind)||criterion.kind!==kind||criterion.expectation!==expect.expectation||canonicalJson(criterion.quote)!==canonicalJson(expect.quote)||criterion.operator!==expect.operator||!expect.register&&criterion.literal!==expect.text||expect.count!==undefined&&criterion.count!==expect.count||expect.comparison&&criterion.relation!==expect.comparison){out.push(bad('类型化判据的来源、类型或取值不等于本断言声明，不能凭引文相同代替类型核对',at+'/criterion'));continue;}
   if(!reviewBound(evidence)){judged.push(modelCriterion(criterion,expect));continue;}
   const reviewed=criterionReviewed(criterion,evidence);if(!reviewed.ok)out.push(unknown(reviewed.missing,at+'/criterion'));else reviews.push(reviewed.data);
  }

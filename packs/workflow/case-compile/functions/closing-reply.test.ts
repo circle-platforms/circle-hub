@@ -53,10 +53,12 @@ test('a compile of part of the mind map counts the whole document and the part',
   assert.equal(reply([passed('a')], {}, FILES, scope)[0], '原始脑图共 3 条用例，本次范围 1 条：生成成功 1 条，失败 0 条；其余 2 条不在本次范围内。');
 });
 
-test('the sentence of the cause is one line of at most 200 characters', () => {
+// Decision 260: the cause is not held to a length (a conclusion was refused for a sentence of more than 200 characters and the whole
+// analysis made again); it is shown on one line, so a line break in it is written as a space.
+test('the cause is kept as it was written, on one line', () => {
   const note = (cause: string) => ({ cases: { b: { judged: '合成说明', remedy: '合成下一步', cause } } });
   assert.equal(readNotes(note('设备拒绝了作者写的名字'), ['b']).cases.b.cause, '设备拒绝了作者写的名字');
-  assert.throws(() => readNotes(note('第一行\n第二行'), ['b']), /一句话原因要是一句话：不换行，不超过 200 字/);
-  assert.throws(() => readNotes(note('字'.repeat(201)), ['b']), /一句话原因要是一句话：不换行，不超过 200 字/);
+  assert.equal(readNotes(note('第一行\n第二行'), ['b']).cases.b.cause, '第一行 第二行');
+  assert.equal(readNotes(note('字'.repeat(201)), ['b']).cases.b.cause, '字'.repeat(201));
   assert.equal(readNotes({ cases: { b: { judged: '合成说明', remedy: '合成下一步' } } }, ['b']).cases.b.cause, undefined);
 });

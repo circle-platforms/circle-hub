@@ -40,6 +40,7 @@ function* boundObjects(name: string, args: Row): Generator<[string, unknown]> {
   if (name === 'get_nodes' || name === 'resolve_reference' || name === 'submit_result') yield ['run', args.run];
   if (name !== 'start_run') return;
   yield ['run', args.predecessor];
+  yield ['run', args.knowledge_of];
   if (!object(args.inputs)) return;
   for (const slot of Object.values(args.inputs)) {
     for (const binding of Array.isArray(slot) ? slot : [slot]) {
@@ -102,7 +103,7 @@ function identifier(tool: string, path: string[], value: string): boolean {
   }
   if (key === 'reference') return ReferenceUri.safeParse(value).success;
   if (key === 'external') return ExternalObjectId.safeParse(value).success;
-  return (key === 'run' || key === 'predecessor') && RunId.safeParse(value).success;
+  return (key === 'run' || key === 'predecessor' || key === 'knowledge_of') && RunId.safeParse(value).success;
 }
 
 function schemaBranches(schema: unknown, root: Row): Row[] {

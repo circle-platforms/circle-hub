@@ -25,6 +25,11 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
+    "renew": [
+      "%HUB_TOKEN%",
+      "%PLUMB_API_KEY%",
+      "%JEV_API_KEY%"
+    ],
     "position": [],
     "set-aside": [],
     "inputs": [
