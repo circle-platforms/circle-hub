@@ -3,6 +3,7 @@ import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attr
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +70,12 @@ export interface CaseState {
   jev_not_before?: number;
 }
 export interface PipelineState {
-  schema: 'compile-pipeline@1'; width: number; max_attempts: number; model: string;
+  schema: 'compile-pipeline@1';
+  /** How many subagents work at once: Circle's number when the state was last read (agentsAtOnce), or the one init was given. */
+  width: number;
+  /** Set only when init was given --width: that number stands instead of Circle's. */
+  width_given?: number;
+  max_attempts: number; model: string;
   recompose_run: string; plan_run: string; recompose_dir: string; plan_dir: string; records_dir: string;
   cases: CaseState[];
   open?: string;
@@ -203,7 +209,20 @@ const nodeOf = (item: Record<string, unknown>) => {
   return tail ? tail[1]! : '';
 };
 
-export async function initState(recomposeDir: string, planDir: string, open: Record<string, unknown>, model: string, width = 6, maxAttempts = 5): Promise<PipelineState> {
+/**
+ * How many subagents work at once. The compile has no number of its own (decision 265): it is the number of agents Circle runs at once for a
+ * workflow, its setting CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS (1 to 256) in the environment Circle starts this tool in, and where that is not
+ * set Circle's default, 16 or two fewer than the processors (maxWorkflowAgents in workflows.js of Circle 1.22.0, which does not tell a script
+ * the number). Until then every compile ran 6 at once whatever Circle was set to.
+ */
+export function agentsAtOnce(env: Record<string, string | undefined> = process.env, processors: number = availableParallelism()): number {
+  const set = Number((env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS ?? '').trim() || Number.NaN);
+  return Number.isInteger(set) && set > 0 && set <= 256 ? set : Math.min(16, Math.max(1, processors - 2));
+}
+/** A state as it is read: the number of subagents at once is Circle's now, not the one of the launch that wrote the file. */
+const withWidth = (state: PipelineState): PipelineState => { state.width = state.width_given ?? agentsAtOnce(); return state; };
+
+export async function initState(recomposeDir: string, planDir: string, open: Record<string, unknown>, model: string, width?: number, maxAttempts = 5): Promise<PipelineState> {
   const recompose = await itemFiles(recomposeDir), plan = await itemFiles(planDir);
   if (typeof open.recompose_run !== 'string' || typeof open.plan_run !== 'string') throw new Error('open-compile.json 里没有 recompose_run 和 plan_run；先跑 open-compile.ts');
   const cases: CaseState[] = [];
@@ -215,7 +234,7 @@ export async function initState(recomposeDir: string, planDir: string, open: Rec
   }
   for (const c of cases) { const batch = batchOfCase(open, c.autoid); if (batch !== null) c.batch = batch; }
   const reads = await deviceReadsOf(planDir, open);
-  return { schema: 'compile-pipeline@1', width, max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: 'records', cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}) };
+  return { schema: 'compile-pipeline@1', width: width ?? agentsAtOnce(), ...(width === undefined ? {} : { width_given: width }), max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: 'records', cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}) };
 }
 async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['device_reads']> {
   if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
@@ -1360,7 +1379,7 @@ interface ClosingDeps { retry?: RetryControl; release?: (run: string, inventory:
 
 async function readClosing(input: ClosingInput): Promise<Closing> {
   const origin = parseHubOrigin(input.hub);
-  const state = existsSync(input.statePath) ? ((await readJson(input.statePath)) as PipelineState) : null;
+  const state = existsSync(input.statePath) ? withWidth((await readJson(input.statePath)) as PipelineState) : null;
   const openFile = input.openPath ?? state?.open ?? 'open-compile.json';
   const openRecord = existsSync(openFile) ? await readJson(openFile).catch(() => null) : null;
   const cpPath = join(dirname(input.statePath), CHECKPOINT_FILE);
@@ -1540,7 +1559,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
   const serviceState = async (a: Record<string, string>) => {
     const [token, plumbKey, jevKey] = await readStdin();
     if (!token) throw new ExitFailure('permission_denied', STDIN_LINES, '从标准输入传入展开后的 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%', { exitCode: SYSEXITS.EX_CONFIG });
-    const state = (await readJson(a.state!)) as PipelineState;
+    const state = withWidth((await readJson(a.state!)) as PipelineState);
     needJudge(state, a.plumb, plumbKey, jevKey);
     return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now } };
   };
@@ -1554,8 +1573,8 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'init') {
       const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true, width: false }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
       if (existsSync(a.state)) throw new ExitFailure('occupied', `--state ${a.state} 已经存在，不覆盖`, '使用新文件名或从已有状态恢复', { exitCode: SYSEXITS.EX_TEMPFAIL });
-      const width = a.width === undefined ? 6 : Number(a.width);
-      if (!Number.isInteger(width) || width < 1 || width > 20) throw new ExitFailure('invalid_parameters', '--width 写 1 到 20 的整数', '修改 --width 为 1 到 20 的整数后重试', { exitCode: SYSEXITS.EX_USAGE });
+      const width = a.width === undefined ? undefined : Number(a.width);
+      if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 256)) throw new ExitFailure('invalid_parameters', `--width 写 1 到 256 的整数（看到 ${String(a.width).slice(0, 20)}）`, '修改 --width 为 1 到 256 的整数后重试，或不写它', { exitCode: SYSEXITS.EX_USAGE });
       const state = await initState(a['recompose-run'], a['plan-run'], (await readJson(a.open)) as Record<string, unknown>, a.model, width);
       state.open = a.open;
       const actions: Action[] = [];
@@ -1582,7 +1601,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     if (command === 'retry') {
       const a = parseCliOptions(rest, { state: true, case: true, note: true }, "pipeline.ts retry --state <文件> --case <序号> --note '<决定或退回的原话>'") as Record<string, string>;
-      const state = (await readJson(a.state)) as PipelineState;
+      const state = withWidth((await readJson(a.state)) as PipelineState);
       return reply(a.state, state, await retry(state, a.case, a.note, { run: tools }));
     }
     if (command === 'rework') {

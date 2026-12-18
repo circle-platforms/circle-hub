@@ -11,7 +11,7 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
-import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -48,6 +48,20 @@ async function runPipe(argv: string[], stdin: string[], run?: RunTool) {
   process.stderr.write = ((s: string | Uint8Array) => { err.push(String(s)); return true; }) as typeof process.stderr.write;
   try { return { code: await main(argv, async () => stdin, run), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = wOut; process.stderr.write = wErr; }
 }
+
+// The cases of this file are written for six subagents at once, said the way Circle is told (decision 265).
+process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
+
+test('decision 265: the number of subagents at once is the one Circle runs, its setting where it is set and its default where it is not, and none of the compile\'s own', async () => {
+  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '9' }, 4), 9);
+  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: ' 256 ' }, 4), 256);
+  assert.deepEqual([agentsAtOnce({}, 15), agentsAtOnce({}, 64), agentsAtOnce({}, 2)], [13, 16, 1], 'Circle\'s default: 16, or two fewer than the processors');
+  assert.deepEqual(['0', '257', '6.5', 'six', ''].map((value) => agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: value }, 8)), [6, 6, 6, 6, 6], 'a setting Circle does not take is not taken here either');
+  await world(3);
+  const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  assert.deepEqual([state.width, state.width_given], [6, undefined]);
+  assert.deepEqual([(await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model', 2)).width_given], [2], 'a width init is given stands');
+});
 
 test('init queues every case paired by node and starts six recomposers; the seventh waits', async () => {
   await world(8);

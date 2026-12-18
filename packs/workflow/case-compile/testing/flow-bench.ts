@@ -11,6 +11,8 @@ import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
 
+// The worlds made here are written for six subagents at once, said the way Circle is told (decision 265).
+process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
 export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
 export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'synthetic-jev-key'];
