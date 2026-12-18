@@ -3,11 +3,12 @@ import {ExecutorRegistry} from './executors.ts';
 // Prepare P11 inputs once; the actual boundary is checked again immediately before intent.
 import {RequirementsFile,type AllowedEffect} from '../../contracts/src/pack.ts';
 import type {CheckOutcome} from '../../contracts/src/tables.ts';
-import {labelOf} from '../../contracts/generated/vocabulary.ts';
+import {isEffectOutcome,labelOf} from '../../contracts/generated/vocabulary.ts';
 import type {Principal,RecordsKit,Transaction,ActionBody} from '../records/api.ts';
 import {canonicalize} from '../records/api.ts';
 import type {WorkflowStore,EffectCheckReplay,RunDetail} from '../ports.ts';
 import {at,type ExecutorDefinition} from './definition.ts';
+import {eventOf,isFrozen,type Event} from './journal.ts';
 import {inspectInput,type VerificationPort,type VerifiedInput} from './proof.ts';
 import {boundaryPolicy,policyAllows} from './policy.ts';
 import {checkEffectBoundary,deny,durationBudget,EffectBoundaryError,unconcluded,type BoundaryContext} from './boundary.ts';
@@ -26,6 +27,18 @@ function noConclusion(clause:2|7,id:string,outcomes:readonly CheckOutcome[]|unde
   :[`没有给出${verdict}：${count} 条结果是未知${first.reason?`（${labelOf('reason',first.reason)}）`:''}，缺 ${first.missing??first.statement}`,'补上“缺”的内容后重核同一参数对象；没写下一步的，请 Hub 管理员按管理员日志处理'];
  const publicCause=!first?'没有可采用的检查结果':first.data?.sandbox==='SANDBOX_UNAVAILABLE'?'沙箱未能运行检查':first.reason?labelOf('reason',first.reason):'尚缺核对前提';
  return new EffectBoundaryError({...unconcluded(clause,`${check} ${id} ${what}`,fix,row),member_missing_facts:[{fact:`核对项目 ${id} 尚未取得${verdict}（${publicCause}）`,next_action:'请管理员核对该检查的声明输入与执行记录，补齐前提后重新核对'}]});
+}
+/** Whether a recorded intent consumes the effect row's budget: in-flight, frozen, disposed, unknown or effective jobs do; attempts proven never to have executed (not_sent, target_rejected, proven_not_executed) do not. */
+export function intentConsumesBudget(intent:Pick<Event,'body'>,events:readonly Event[]):boolean{
+ const end=eventOf(events,'complete');
+ if(!end||isFrozen(events)||events.some(event=>event.body.detail.phase==='dispose'))return true;
+ const round=typeof intent.body.detail.round==='number'?intent.body.detail.round:undefined;
+ const roundEnd=round!==undefined?[...events].reverse().find(event=>event.body.detail.phase==='round'&&event.body.detail.round===round&&event.body.detail.not_started===true&&event.body.detail.outcome==='not_dispatched'):undefined;
+ const completion=roundEnd??end;
+ const outcome=completion.body.detail.outcome;
+ if(isEffectOutcome(outcome)&&(outcome==='target_rejected'||outcome==='proven_not_executed'))return false;
+ if(outcome==='not_dispatched'&&completion.body.detail.submit_invoked===false)return false;
+ return true;
 }
 export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationPort;workflows:Pick<WorkflowStore,'byDigest'>;recheck?:EffectCheckReplay;by:Principal;run:string;executor:string;definition:ExecutorDefinition;resolved_digest:string;now:()=>Date}){
  const detail=await o.runs.getRun(o.by,o.run);if(!detail)throw new Error('运行对当前账户不可用；请核对运行编号和读取权限');
@@ -52,7 +65,17 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
  };
  const budget=async(row:AllowedEffect,tx?:Transaction)=>{
    const intents=await o.records.store.findMany<ActionBody>({kind:'action',key:'dispatch.effect_row',values:[`${o.run}:${row.id}`]},tx);
-   return {count:intents.length,duration_ms:intents.reduce((sum,intent)=>sum+Number(intent.body.detail.effect_duration_ms),0)};
+   if(!intents.length)return {count:0,duration_ms:0};
+   const jobs=[...new Set(intents.map(intent=>intent.body.detail.job).filter((job):job is string=>typeof job==='string'))];
+   const byJob=new Map<string,Event[]>();
+   for(let at=0;at<jobs.length;at+=128){
+     for(const event of await o.records.store.findMany<ActionBody>({kind:'action',key:'dispatch.job',values:jobs.slice(at,at+128)},tx)){
+       const job=String(event.body.detail.job),list=byJob.get(job);
+       if(list)list.push(event);else byJob.set(job,[event]);
+     }
+   }
+   const spent=intents.filter(intent=>typeof intent.body.detail.job!=='string'||intentConsumesBudget(intent,byJob.get(intent.body.detail.job)??[]));
+   return {count:spent.length,duration_ms:spent.reduce((sum,intent)=>sum+Number(intent.body.detail.effect_duration_ms),0)};
  };
  const inspectRelease=async(row:AllowedEffect)=>{
    const proof=await inspectInput(o.by,o.run,d,o.records,o.runs,o.workflows,o.now());

@@ -97,6 +97,10 @@ export async function acceptedDispatch(records: Pick<RecordsKit, 'store' | 'prin
   const earlier = await Promise.all(jobs.map(job => jobNote(service, job, true, administrative)));
   const answer = (notes: DispatchNote[]) => capped([...earlier, ...notes],run);
   let attempt = open.get(run);
+  if (attempt?.settled && (attempt.reserved || (attempt.settled.started && jobs.some((job) => job.job === attempt!.settled!.status?.job)))) {
+    open.delete(run);
+    attempt = undefined;
+  }
   if (!attempt) { attempt = begin(service, run); open.set(run, attempt); }
   if (!attempt.settled && !attempt.reserved) {
     let timer: ReturnType<typeof setTimeout> | undefined;
