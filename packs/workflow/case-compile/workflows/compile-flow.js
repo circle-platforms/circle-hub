@@ -53,7 +53,6 @@ const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
-const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
 const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填；attribution 只写交回格式里列出的原因代码，拿不准就不写。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写进新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
@@ -93,9 +92,8 @@ function text(name, required = false, path = false) {
 }
 function parameters() {
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
-  const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb', answer = text('answer')
+  const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb'
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
-  if (answer !== undefined && !['wait', 'jev', 'model'].includes(answer)) throw failure(WORD.invalid, 'args.answer 收到 ' + clip(String(answer), 40) + '，可用的只有 wait、jev、model', '改成其中一个，或去掉 args.answer 后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
@@ -103,7 +101,7 @@ function parameters() {
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
-    judge: answer === 'jev' || answer === 'model' ? answer : judge, answer,
+    judge,
   }
 }
 let ctx
@@ -285,18 +283,6 @@ async function openCompile() {
   if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
     throw new Stop({ status: 'needs_decision', question: dec.question, options: dec.options, pass_back: dec.pass_back })
-  }
-  // Plumb not ready requires a user choice; returning needs_decision leaves no open-compile.json so re-entry re-runs cleanly.
-  if (judge === 'plumb' && ran.code !== EX.OK && line !== '' && line.split('；另：').every((p) => PLUMB_NOT_READY.test(p))) {
-    throw new Stop({
-      status: 'needs_decision', question: 'Plumb 判定服务现在没有就绪，这次编译还没有开始（工具的原话：' + clip(line, 500) + '）。这次怎么办？',
-      options: [
-        { answer: 'wait', label: '等 Plumb 就绪后再试：判断方式仍是 Plumb' },
-        { answer: 'jev', label: '这次改用 Jev 判断：原始用例的步骤、写出的命令和手册片段会发到 TypeSafe，Jev 的回答只作参考，未经确认' },
-        { answer: 'model', label: '这次不经 Plumb，改用通用大模型判断：命令核验只做命令树的程序核对，场景保真由独立盲审判断，独立性比 Plumb 弱' },
-      ],
-      pass_back: '把使用者的选择写成 answer（wait、jev 或 model），其余参数不变，再启动 compile-flow',
-    })
   }
   // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
   // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.

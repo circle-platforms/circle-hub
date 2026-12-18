@@ -18,7 +18,7 @@
 
 ### 判断方式（可选：`plumb` / `jev` / `model`）
 
-默认用 Plumb。选 `--judge jev` 或 `--judge model` 时由 `open-compile.ts` 冻结到 `open-compile.json` 和 `pipeline.json`，整批后续运行沿用；Plumb 没就绪由使用者在 `needs_decision` 决定，不自动改选。需要密钥的工具（`open-compile.ts`、`pipeline.ts` 的 `resume`/`next`/`rework`/`reopen`）从标准输入按声明读取三行（`%HUB_TOKEN%`、`%PLUMB_API_KEY%`、`%JEV_API_KEY%`）。`delivery_report.md` 开头与 `reply` 写明判断方式。
+默认用 Plumb。选 `--judge jev` 或 `--judge model` 时由 `open-compile.ts` 冻结到 `open-compile.json` 和 `pipeline.json`，整批后续运行沿用。需要密钥的工具（`open-compile.ts`、`pipeline.ts` 的 `resume`/`next`/`rework`/`reopen`）从标准输入按声明读取三行（`%HUB_TOKEN%`、`%PLUMB_API_KEY%`、`%JEV_API_KEY%`）。`delivery_report.md` 开头与 `reply` 写明判断方式。
 
 - **Jev**（`--judge jev`）：使用包内嵌 `judge-tools`（配 `run-tools/http-resilience`）直接请求 TypeSafe（`jev-noul@command-v1`、`jev-choice@fidelity-v1`），预算 `32768` 估算 token；所有结论均属未确认且落 `review` 区（场景保真另存 `*.jev-review.json` 交 `case-fidelity:fidelity-auditor` 盲审，答案摘要缓存在 `*.answers.jsonl` 避免重复计费，拒答记 `jev_no_opinion`）。`Jev` 连续 5 次未答（每次至少间隔 1 分钟）停下等待 `pipeline.ts retry`。
 - **model**（`--judge model`）：命令核验仅做命令树程序核对（`--tree-only`），未覆盖步骤标未知；场景保真直接经 `case-fidelity:fidelity-auditor` 盲审（独立性弱于 Plumb）。
@@ -27,7 +27,7 @@
 
 `workflows/compile-flow.js` 是确定性可恢复状态机（`runStateGraph` + `<工作目录>/compile-checkpoint.json` 幂等键 `<run_or_round>:<node>:<step>`，通过 `pipeline.ts checkpoint` 持久化），只用 `agent()`、`execute()`、`log()`、`phase()`，不手改文件、不泄漏密钥，工具统一按 `sysexits` 返回与分派。
 
-- **输入与返回**：`args` 传 `skill`、`subject`（`product`、`build`、`booking`、`model` 可选；`model` 默认沿用当前会话模型；另支持 `autoid`、`scope`、`exclude`、`judge`、`answer`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。只返回一个 JSON：`done`、`needs_decision`（Plumb 未就绪或有效 `booking`/产品多选）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
+- **输入与返回**：`args` 传 `skill`、`subject`（`product`、`build`、`booking`、`model` 可选；`model` 默认沿用当前会话模型；另支持 `autoid`、`scope`、`exclude`、`judge`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。只返回一个 JSON：`done`、`needs_decision`（有效 `booking` 或产品多选）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
 - **幂等与断点恢复**：每步通过 `pipeline.ts position` 读文件路由下一节点：缺 `scope.md` 立即 `stopped`；编写循环并发上限 6，模型出错自动重派、服务等待以 `--pause` 推进。
 - **合并限制**：同一 `plan_run` 尚未进入 `merge_run` 前 Hub 拒收的计划，随 Hub 原话 `retry` 退回重交；脚本合并运行已开出而被拒则取代旧运行：合并被拒、上机返工和排除停下的条目都新开脚本编写运行（`reopen`、`rework` + `functions/carry-plans.ts`），禁止把改过的计划直接交进 `merge_run`。拒绝合计最多 2 次。`open-merge.ts` 每段一步落盘 `merge-state.json`，中断后可在同一 `merge-<n>` 安全续跑。
 - **工具回答的长度（决定 246）**：客户端只把一条命令输出的前 80,000 字节交给工作流（Circle 1.22.0）。流水线各子命令和 `assemble-delivery.ts` 的回答由 `functions/answer.ts` 的 `answerLine` 打印：一行不超过 60,000 字节的照原样；更长的切成每段都不超过这个长度的几段，写进工作目录的 `tool-answers/<名字>.<段号>.json`，打印 `answer-parts@1`。工作流的 `whole` 认出它，用 `pipeline.ts answer --file tool-answers/<名字> --part <n>` 逐段读回再拼起来。同名的回答每次重写，不累积。故事的宿主（`tests/story/support/flow.ts`）按同一个 80,000 字节截断输出。

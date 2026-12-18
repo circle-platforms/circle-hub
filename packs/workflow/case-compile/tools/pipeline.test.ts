@@ -507,7 +507,7 @@ async function afterDevice(rows: (autoids: string[]) => unknown[], options: { or
           const items = project(params);
           opens++;
           return { failed: false, text: '', envelope: { run: { run: opens === 1 ? NEXT_PLAN : `run_01planplanplanplanplan0${opens}`, items } } };
-        }, root, async () => ({ status: 'ready', phase: 'ready', models_status: { judge: { step: 'ready', state: '可用', self_check_passed: true } } }));
+        }, root);
         return { code, stdout, stderr: '' };
       } finally {
         process.stdout.write = write;
