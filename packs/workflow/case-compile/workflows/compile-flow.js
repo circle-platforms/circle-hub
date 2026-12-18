@@ -53,7 +53,7 @@ const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
-const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填；attribution 只写交回格式里列出的原因代码，拿不准就不写。'
+const HAND_BACK = 'Hand the conclusion back as structured output: judged, cause, remedy and evidence are required. judged, cause and remedy are sentences in Chinese for the member\'s report. evidence names lines of an excerpt of the task file (or of one device output file it lists); do not copy the text. Give defect_candidate or author_conflict only when the task file allows it, and attribution only as one of the listed codes, left out when unsure.'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写进新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
 
@@ -345,7 +345,9 @@ const ANALYSIS = {
     judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two sentences, as the model judgment it is (not confirmed). Use the conclusion words the task file names.' },
     cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one sentence.' },
     remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
-    evidence: { type: 'string', description: 'One contiguous passage copied verbatim from ONE device output file of this round for this case (its log.txt or one session file). Do not paraphrase, join, shorten or take it from two files.' },
+    evidence: { type: 'object', additionalProperties: false, description: 'The passage that shows the failure, named and not copied: an excerpt of the task file by its id, or one device output file of this case by its path, with the first and last line (at most 30 lines). The program takes the text.', properties: { excerpt: { type: 'string', description: 'The id of an excerpt of the task file, such as E1 or S2.' }, file: { type: 'string', description: 'Instead of excerpt: the path of a device output file the task file lists.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
+    commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
+    read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
     defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string' }, expected: { type: 'string', description: 'Copied verbatim from the original case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
     author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the original case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the original case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
