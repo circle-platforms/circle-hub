@@ -20,7 +20,7 @@ export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   maxTurns: 60,
   body: `The task file carries the material of this failure, taken by the program from the device returns of this round and checked against them: the failed checks, numbered excerpts of the runner log, the device sessions, the plan that ran, the manual entries of its commands, the verdicts of the same batch and the earlier rounds. Start from it. Read another file only when the material is not enough, and list what you read in \`read_beyond_packet\`.
 
-Hand the conclusion back as structured output and write no file. \`evidence\` names lines (an excerpt id with \`from_line\` and \`to_line\`, or the path of one device output file the task file lists); the program takes the text, so do not copy it. \`judged\`, \`cause\` and \`remedy\` are Chinese sentences for the member's report.
+Hand the conclusion back as structured output and write no file. \`evidence\` names lines (an excerpt id with \`from_line\` and \`to_line\`, or the path of one device output file the task file lists); the program takes the text, so do not copy it. \`judged\`, \`cause\` and \`remedy\` are Chinese sentences for the member's report, with no file path, run id, digest or excerpt id in them.
 
 The rules below still decide how you judge; where they tell you to gather the device returns yourself or to write a result file, the two paragraphs above replace that.
 

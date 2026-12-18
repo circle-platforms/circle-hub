@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
 export const EXCERPT_RADIUS = 40;
 export const EXCERPT_MAX_LINES = 200;
+/** A runner log up to this length is given whole: the logs of real compiles run to a few hundred lines, and an analysis reads past any window. */
+export const LOG_WHOLE_MAX_LINES = 600;
 export const EVIDENCE_MAX_LINES = 30;
 export const COMMAND_ENTRY_MAX_LINES = 80;
 export const COMMAND_ENTRIES_MAX = 12;
@@ -94,7 +96,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     const total = linesOf(input.log.text).length, found = failedChecksOfLog(input.log.text);
     declared = found.declared;
     // No marked check (the runner ended before it judged, or the verdict came from elsewhere): the end of the log is what there is to read.
-    const ranges = found.checks.length ? windowsAround(found.checks.flatMap((c) => c.lines), total) : [{ from: Math.max(1, total - 2 * EXCERPT_RADIUS), to: total }];
+    const ranges = total <= LOG_WHOLE_MAX_LINES ? [{ from: 1, to: total }] : found.checks.length ? windowsAround(found.checks.flatMap((c) => c.lines), total) : [{ from: Math.max(1, total - 2 * EXCERPT_RADIUS), to: total }];
     ranges.forEach((r, n) => excerpts.push({ id: 'E' + (n + 1), kind: 'verbatim', source: sourceOf(input.log!), from_line: r.from, to_line: r.to, text: slice(input.log!.text, r.from, r.to) }));
     for (const c of found.checks) {
       const within = excerpts.filter((e) => c.lines.some((line) => line >= e.from_line && line <= e.to_line)).map((e) => e.id);
@@ -146,7 +148,7 @@ const numbered = (e: PacketExcerpt): string => linesOf(e.text).map((line, n) => 
 /** The packet as the sections of a task file. Model-facing, so English; excerpts, commands and manual text keep the words they have. */
 export function renderFailurePacket(packet: FailurePacket): string {
   const out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',
-    'Everything below was taken by the program from the files of this round and checked against them. Excerpts are verbatim, with their file and line numbers; the files themselves stay readable where an excerpt is not enough.',
+    'Everything below was taken by the program from the files of this round and checked against them. Excerpts are verbatim, with their file and line numbers. An excerpt whose lines run from 1 to the last line of its file is that file whole: there is nothing more in the file to read.',
     '', 'Verdict of the device: ' + packet.verdict.value + '. Failed checks marked in the log: ' + packet.checks.failed + (packet.checks.declared_failed === null ? '' : ' (the log declares ' + packet.checks.declared_failed + ')') + '.'];
   if (packet.failed_checks.length) out.push('', '### Failed checks', ...packet.failed_checks.map((f) => f.id + '  ' + (f.step === null ? '' : 'step ' + f.step + '  ') + 'kind: ' + f.check + (f.command ? '\n    command: ' + f.command : '') + '\n    marked at line' + (f.lines.length > 1 ? 's ' : ' ') + f.lines.join(', ') + (f.excerpts.length ? ' (excerpt ' + f.excerpts.join(', ') + ')' : ' (not located)') + ': ' + f.marker));
   if (packet.rejected.length) out.push('', '### Commands the device rejected or refused', ...packet.rejected.map((r) => '- ' + r.source + (r.session ? ' on ' + r.session : '') + ': ' + r.command + (r.reply?.length ? '\n    reply: ' + r.reply.join(' / ') : '')));
@@ -179,7 +181,7 @@ export function evidenceOf(packet: unknown, ref: unknown, read: (file: string) =
   }
   if (!whole(from) || !whole(to) || from < first || to > last || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + where, next: 'give from_line and to_line within ' + first + '-' + last };
   if (to - from + 1 > EVIDENCE_MAX_LINES) return { problem: '/evidence spans ' + (to - from + 1) + ' lines', next: 'name at most ' + EVIDENCE_MAX_LINES + ' lines: the ones that show the failure' };
-  return { text: lines.slice(from - first, to - first + 1).join('\n') };
+  return { text: lines.slice(from - first, to - first + 1).join('\n').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '') };
 }
 
 /** The command entries alone, as a section of a writer's task file. */
