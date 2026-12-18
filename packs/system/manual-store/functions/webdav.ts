@@ -3,7 +3,8 @@
 // (route `list`, parsed with xml@1 by the Hub); files are read with GET (route `file`) by their path below the listed folder:
 // the member's name from the listing, never the listing's link, so a link to another host or outside the folder is never
 // followed (it is skipped and named in a warning). Reads, with <type> the pack's own prefix:
-// - <type>:file:<path>          one file by its path below the base (percent-encoded where needed)
+// - <type>:file:<path>          one file by its path below the base (percent-encoded where needed); when the resource sets
+//                               settings.folders, only below one of those folders
 // - <type>:cli:<line>           the CLI manual of a version line: the subfolder of settings.cli_folder (default cli) whose
 //                               name ends in the line's numbers (rel_x_10_7_1 is line 10.7.1), file settings.cli_file.
 //                               A key that is a longer version, or a name ending in one (a build), is read under the
@@ -246,11 +247,28 @@ function kindOf(type: string): 'cli' | 'app' | null {
   return type === 'cli' || type === 'app' ? type : null;
 }
 
-/** Plan of <type>:file:<path>: one GET of the decoded path. */
+/**
+ * The top folders settings.folders lets a file read reach (relative paths below the base), or null when the setting is
+ * absent and every path below the base may be read.
+ */
+export function fileFolders(settings: Record<string, unknown>): string[] | null {
+  const given = settings.folders;
+  if (given === undefined) return null;
+  if (!Array.isArray(given) || given.length === 0 || given.length > 32 || given.some((v) => typeof v !== 'string')) throw new TypeError('folders 需要 1 到 32 个目录的列表；下一步资源管理员修正设置后重读');
+  return given.map((value: string) => {
+    const path = value.replace(/^\/+|\/+$/g, '');
+    if (path.length > 255 || !path.split('/').every((s) => SEGMENT.test(s))) throw new TypeError('folders 含无效目录；下一步资源管理员修正设置后重读');
+    return path;
+  });
+}
+
+/** Plan of <type>:file:<path>: one GET of the decoded path, inside settings.folders when the resource declares them. */
 export function filePlan(input: unknown): PlanOutput {
-  const { key } = partsOf(input);
+  const { key, settings } = partsOf(input);
   const path = decoded(key).replace(/^\/+/, '');
   if (path === '' || path.length > 2000 || path.split('/').some((s) => s === '' || s === '.' || s === '..')) return { requests: [], done: true };
+  const folders = fileFolders(settings);
+  if (folders !== null && !folders.some((folder) => path.startsWith(`${folder}/`))) return { requests: [], done: true };
   return { requests: [{ key: 'file', route: 'file', params: { path } }], done: true };
 }
 
