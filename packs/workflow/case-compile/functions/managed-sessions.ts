@@ -226,6 +226,7 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     );
     const responderHostDevices = activeResponderHostDevices(profile, steps, options);
     const covered = new Set<number>();
+    const partDevices = new Map<number, Set<string>>();
     for (const [index, step] of steps.entries()) {
       const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
       if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
@@ -234,7 +235,19 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
       const stepDevice = seatDeviceOf(step.object);
       if (session && required.some(part => sameContext(part, session) && (step.cleanup || step.author_step_refs?.includes(part.atom_id)))) {
         if (!step.cleanup) for (const [i, part] of required.entries()) {
-          if (sameContext(part, session) && step.author_step_refs?.includes(part.atom_id)) covered.add(i);
+          if (sameContext(part, session) && step.author_step_refs?.includes(part.atom_id)) {
+            covered.add(i);
+            if (stepDevice && responderHostDevices.size > 0 && dutDevices.size > 0) {
+              let seen = partDevices.get(i);
+              if (!seen) { seen = new Set<string>(); partDevices.set(i, seen); }
+              seen.add(stepDevice);
+              const hasPureResponder = [...seen].some(d => responderHostDevices.has(d) && !dutDevices.has(d));
+              const hasDut = [...seen].some(d => dutDevices.has(d));
+              if (hasPureResponder && hasDut) {
+                return [{ document: 'profile', pointer: '/steps/' + index, message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }];
+              }
+            }
+          }
         }
         continue;
       }

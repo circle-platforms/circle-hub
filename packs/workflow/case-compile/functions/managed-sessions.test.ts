@@ -631,40 +631,41 @@ test('authoringBrief and compile-brief disclose non-DUT task-provisioned respond
   assert.match(md, new RegExp(peerObj));
 });
 
-test('single-context segment case allows same-DUT global_only managed steps without satisfying DUT segment execution', () => {
+test('single-context segment case allows read-only same-DUT global_only managed steps without satisfying DUT segment execution, and refuses mutating global_only config', () => {
   const { contractDoc, profileDoc } = documents();
   const globalSess = { id: 'seat-global', object: session.object, method: session.method, segment: null, identity: 'admin' };
   const extended = structuredClone(contractDoc) as Record<string, any>;
   extended.types.context.values.push(globalSess.id);
   delete extended.effects.effect_0.commands;
-  extended.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget'];
+  extended.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/show'];
   const signed = signTypedRuntime(extended);
   const profDoc = { ...structuredClone(profileDoc), execution_contexts: [...profileDoc.execution_contexts, globalSess] };
   const contract = contractOf(signed);
   const parsed = parseProfile(profDoc, contract, bedsOf());
   assert.ok(parsed.ok, JSON.stringify(parsed));
 
-  const globalStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: globalSess.id } };
+  const readOnlyGlobalStep = { object: session.object, method: session.method, args: ['show widget global-info'], keywords: { context: globalSess.id } };
+  const mutatingGlobalStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: globalSess.id } };
   const segStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } };
-  const globalCleanup = { object: session.object, method: session.method, args: ['no widget global-setup enable'], keywords: { context: globalSess.id }, cleanup: true };
-  const unmanagedGlobal = { object: session.object, method: 'configure', args: ['widget global-setup enable'], keywords: {} };
+  const mutatingGlobalCleanup = { object: session.object, method: session.method, args: ['no widget global-setup enable'], keywords: { context: globalSess.id }, cleanup: true };
+  const unmanagedGlobal = { object: session.object, method: 'configure', args: ['show widget global-info'], keywords: {} };
 
   // Direct executionContextGaps: allowed when step index is in globalOnlyStepIndexes AND a non-cleanup segment step exists.
   assert.deepEqual(
-    executionContextGaps(parsed.profile, [globalStep, segStep, globalCleanup], required, {
-      globalOnlyStepIndexes: new Set([0, 2]),
+    executionContextGaps(parsed.profile, [readOnlyGlobalStep, segStep], required, {
+      globalOnlyStepIndexes: new Set([0]),
     }),
     [],
   );
 
   // Without globalOnlyStepIndexes, same-DUT global step is strictly rejected.
   assert.ok(
-    executionContextGaps(parsed.profile, [globalStep, segStep], required).some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'),
+    executionContextGaps(parsed.profile, [readOnlyGlobalStep, segStep], required).some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'),
   );
 
   // Global-only steps alone NEVER satisfy dutExecution (must still execute at least one non-cleanup segment step).
   assert.deepEqual(
-    executionContextGaps(parsed.profile, [globalStep, { ...segStep, cleanup: true }], required, {
+    executionContextGaps(parsed.profile, [readOnlyGlobalStep, { ...segStep, cleanup: true }], required, {
       globalOnlyStepIndexes: new Set([0]),
     }).map(g => g.verdict),
     ['inconc'],
@@ -683,7 +684,7 @@ test('single-context segment case allows same-DUT global_only managed steps with
   catalog.policy = {
     ...catalog.policy,
     read_only: ['/commands/widget/health', '/commands/show'],
-    global_only_prefixes: ['/commands/widget/global-setup', '/commands/no/widget/global-setup'],
+    global_only_prefixes: ['/commands/show/widget/global-info', '/commands/widget/global-setup', '/commands/no/widget/global-setup'],
     inverse_rules: [
       { source_prefix: '/commands/widget/global-setup', inverse_prefix: '/commands/no/widget/global-setup', leading_parameters: 1 },
       { source_prefix: '/commands/no/widget/global-setup', inverse_prefix: '/commands/widget/global-setup', leading_parameters: 1 },
@@ -691,6 +692,11 @@ test('single-context segment case allows same-DUT global_only managed steps with
   };
   catalog.entries = [
     ...catalog.entries,
+    {
+      words: ['show', 'widget', 'global-info'],
+      reference: `tree:${catalog.root}/commands/show/widget/global-info`,
+      signatures: [{ id: 'sgi1', reference: `src:${catalog.root}/xml@1/x/sgi/arguments`, params: [] }],
+    },
     {
       words: ['widget', 'global-setup'],
       reference: `tree:${catalog.root}/commands/widget/global-setup`,
@@ -702,9 +708,11 @@ test('single-context segment case allows same-DUT global_only managed steps with
       signatures: [{ id: 'ngs1', reference: `src:${catalog.root}/xml@1/x/ngs/arguments`, params: [{ name: 'mode', type: 'enum', values: ['enable'], native_type: { name: 'KW', declaration: `src:${catalog.root}/xml@1/x/ngs/m`, grammar: 'synthetic-tree@1' } }] }],
     },
   ];
+
+  // Read-only global_only command on same-DUT global session passes end-to-end.
   const slots = structuredClone(base.recipe.slots);
-  slots.steps = [globalStep, segStep, globalCleanup];
-  slots.expects[0].after = 2;
+  slots.steps = [readOnlyGlobalStep, segStep];
+  slots.expects[0].after = 1;
   const input = {
     subject: { ...base.input.subject, data: slots, command_catalog: catalog, command_identities: undefined, execution_context: required },
     objects: base.input.objects,
@@ -718,6 +726,21 @@ test('single-context segment case allows same-DUT global_only managed steps with
   };
   const read = readWorkbook(coreModel(generateWorkbook(recipe)), recipe);
   assert.ok(read.ok, JSON.stringify(read));
+
+  // Mutating global_only config command on same-DUT global session MUST be refused in a single-context segment case.
+  const mutatingSlots = structuredClone(slots);
+  mutatingSlots.steps = [mutatingGlobalStep, segStep, mutatingGlobalCleanup];
+  mutatingSlots.expects[0].after = 1;
+  const mutatingDocs = withSubjectDocsForManaged({ subject: { ...input.subject, data: mutatingSlots }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC);
+  assert.ok(checkContractShape(mutatingDocs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(mutatingDocs)));
+  const mutatingRecipe = { ...recipe, slots: mutatingSlots };
+  assert.throws(() => generateWorkbook(mutatingRecipe), /执行上下文不符/);
+
+  // Read-only global_only command inside a segment session MUST still fail globalOnlyRefusal.
+  const segGlobalQuerySlots = structuredClone(slots);
+  segGlobalQuerySlots.steps = [{ object: session.object, method: session.method, args: ['show widget global-info'], keywords: { context: session.id } }, segStep];
+  const segGlobalQueryDocs = withSubjectDocsForManaged({ subject: { ...input.subject, data: segGlobalQuerySlots }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC);
+  assert.ok(checkCommandsKnown(segGlobalQueryDocs).some(o => o.verdict === 'fail'), JSON.stringify(checkCommandsKnown(segGlobalQueryDocs)));
 
   // Non-global_only command on the same global session MUST still fail end-to-end.
   const badSlots = structuredClone(slots);
@@ -854,13 +877,116 @@ test('Fix A: plannedContexts ignores active responder host devices when non-resp
   assert.ok(read.ok, JSON.stringify(read));
 });
 
-test('Fix B: executionContextGaps execution_parts branch permits same-DUT global_only managed steps without counting them toward part coverage', () => {
-  const { contractDoc, profileDoc, contract, peerObj, peerGlobal } = twoSeatManagedFixture([
+test('execution_parts same-DUT global config + segment part with optional read-only global query passes end-to-end', () => {
+  const { contractDoc, profileDoc } = twoSeatManagedFixture([
     { id: 'dut0-global', object: session.object, method: session.method, segment: null, identity: 'admin' },
+    { id: 'dut0-eng', object: session.object, method: session.method, segment: null, identity: 'eng' },
   ]);
   const extended = structuredClone(contractDoc) as Record<string, any>;
   delete extended.effects.effect_0.commands;
-  extended.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget'];
+  extended.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/show'];
+  const signed = signTypedRuntime(extended);
+  const signedContract = contractOf(signed);
+  const parsed = parseProfile(profileDoc, signedContract, bedsOf());
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+
+  const recomposition = {
+    receipt: 'rec:synthetic-same-dut-parts',
+    record: {
+      test_case_identifier: { id: AUTOID },
+      execution_parts: [
+        { atom_id: 'a1', segment: null, identity: { from_plan: true }, depth: 0, quote: '全局配置' },
+        { atom_id: 'a2', segment: { named: false }, identity: { from_plan: true }, depth: 2, quote: '分区内测试' },
+      ],
+      expected_results: { slots: [] },
+      test_inputs: { actions: [] },
+    },
+  };
+  const globalSetupStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: 'dut0-global' }, author_step_refs: ['a1'] };
+  const dutSegStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id }, author_step_refs: ['a2'] };
+  const readOnlyGlobalStep = { object: session.object, method: session.method, args: ['show widget global-info'], keywords: { context: 'dut0-eng' } };
+  const globalCleanupStep = { object: session.object, method: session.method, args: ['no widget global-setup enable'], keywords: { context: 'dut0-global' }, cleanup: true };
+
+  const scope = requiredContext(undefined, recomposition, parsed.profile.execution_contexts, [globalSetupStep, dutSegStep, readOnlyGlobalStep, globalCleanupStep], {
+    profile: parsed.profile,
+    bedServices: MANIFEST_DOC.beds[0].services,
+  });
+  assert.deepEqual(scope, [
+    { atom_id: 'a1', segment: null, identity: 'admin' },
+    { atom_id: 'a2', segment: required.segment, identity: required.identity },
+  ]);
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [globalSetupStep, dutSegStep, readOnlyGlobalStep, globalCleanupStep], scope, {
+      bedServices: MANIFEST_DOC.beds[0].services,
+      globalOnlyStepIndexes: new Set([2]),
+    }),
+    [],
+  );
+
+  const base = fixture();
+  const catalog = structuredClone(base.input.subject.command_catalog) as Record<string, any>;
+  catalog.policy = {
+    ...catalog.policy,
+    read_only: ['/commands/widget/health', '/commands/show'],
+    global_only_prefixes: ['/commands/show/widget/global-info', '/commands/widget/global-setup', '/commands/no/widget/global-setup'],
+    inverse_rules: [
+      { source_prefix: '/commands/widget/global-setup', inverse_prefix: '/commands/no/widget/global-setup', leading_parameters: 1 },
+      { source_prefix: '/commands/no/widget/global-setup', inverse_prefix: '/commands/widget/global-setup', leading_parameters: 1 },
+    ],
+  };
+  catalog.entries = [
+    ...catalog.entries,
+    {
+      words: ['show', 'widget', 'global-info'],
+      reference: `tree:${catalog.root}/commands/show/widget/global-info`,
+      signatures: [{ id: 'sgi1', reference: `src:${catalog.root}/xml@1/x/sgi/arguments`, params: [] }],
+    },
+    {
+      words: ['widget', 'global-setup'],
+      reference: `tree:${catalog.root}/commands/widget/global-setup`,
+      signatures: [{ id: 'gs1', reference: `src:${catalog.root}/xml@1/x/gs/arguments`, params: [{ name: 'mode', type: 'enum', values: ['enable'], native_type: { name: 'KW', declaration: `src:${catalog.root}/xml@1/x/gs/m`, grammar: 'synthetic-tree@1' } }] }],
+    },
+    {
+      words: ['no', 'widget', 'global-setup'],
+      reference: `tree:${catalog.root}/commands/no/widget/global-setup`,
+      signatures: [{ id: 'ngs1', reference: `src:${catalog.root}/xml@1/x/ngs/arguments`, params: [{ name: 'mode', type: 'enum', values: ['enable'], native_type: { name: 'KW', declaration: `src:${catalog.root}/xml@1/x/ngs/m`, grammar: 'synthetic-tree@1' } }] }],
+    },
+  ];
+  const slots = structuredClone(base.recipe.slots);
+  slots.steps = [globalSetupStep, dutSegStep, readOnlyGlobalStep, globalCleanupStep];
+  slots.expects[0].after = 2;
+  slots.recomposition = { receipt: recomposition.receipt, case_id: AUTOID, slots: [], rebindings: [] };
+  const input = {
+    subject: {
+      ...base.input.subject,
+      data: slots,
+      command_catalog: catalog,
+      command_identities: undefined,
+      bed_services: MANIFEST_DOC.beds[0].services,
+      execution_context: undefined,
+      recomposition,
+    },
+    objects: base.input.objects,
+  };
+  const docs = withSubjectDocsForManaged(input, signed, profileDoc, MANIFEST_DOC);
+  assert.deepEqual(checkContractShape(docs).map(o => o.verdict), ['pass'], JSON.stringify(checkContractShape(docs)));
+  assert.deepEqual(checkCommandsKnown(docs).map(o => o.verdict), ['pass'], JSON.stringify(checkCommandsKnown(docs)));
+  const recipe = {
+    ...base.recipe, contract: signedContract, profile: parsed.profile, slots,
+    fields: { ...base.recipe.fields, execution_context: scope, command_catalog: catalog, command_identities: undefined, bed_services: MANIFEST_DOC.beds[0].services },
+  };
+  const read = readWorkbook(coreModel(generateWorkbook(recipe)), recipe);
+  assert.ok(read.ok, JSON.stringify(read));
+});
+
+test('execution_parts responder global part + DUT segment part allows read-only same-DUT global query and refuses mutating setup or cross-seat part piggybacking', () => {
+  const { contractDoc, profileDoc, peerObj, peerGlobal } = twoSeatManagedFixture([
+    { id: 'dut0-global', object: session.object, method: session.method, segment: null, identity: 'admin' },
+    { id: 'dut0-eng', object: session.object, method: session.method, segment: null, identity: 'eng' },
+  ]);
+  const extended = structuredClone(contractDoc) as Record<string, any>;
+  delete extended.effects.effect_0.commands;
+  extended.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/show'];
   const signed = signTypedRuntime(extended);
   const withResponderDoc = {
     ...structuredClone(profileDoc),
@@ -882,19 +1008,16 @@ test('Fix B: executionContextGaps execution_parts branch permits same-DUT global
       test_inputs: { actions: [] },
     },
   };
-  // Step 0: same-DUT global_only setup (e.g. segment nat) without author_step_refs: ['a2'] (carries ['a3'] or none).
-  const globalSetupStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: 'dut0-global' }, author_step_refs: ['a3'] };
-  // Step 1: responder configures a2 on dut1 (global admin).
+  const readOnlyGlobalStep = { object: session.object, method: session.method, args: ['show widget global-info'], keywords: { context: 'dut0-eng' }, author_step_refs: ['a3'] };
   const responderPartStep = { object: peerObj, method: session.method, args: ['widget health interval 60'], keywords: { context: peerGlobal.id }, author_step_refs: ['a2'] };
-  // Step 2: DUT runs a3 in segment session.
   const dutSegStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id }, author_step_refs: ['a3'] };
-  // Step 3: host probe referencing responder ip so responder is active.
   const hostProbe = { object: 'widget-host', method: 'shell', args: ['echo 192.0.2.130'], keywords: {} };
-  // Step 4: global_only cleanup on DUT.
+  const unboundMutatingStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: 'dut0-global' }, author_step_refs: ['a3'] };
+  const piggybackMutatingStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: 'dut0-global' }, author_step_refs: ['a2'] };
   const globalCleanupStep = { object: session.object, method: session.method, args: ['no widget global-setup enable'], keywords: { context: 'dut0-global' }, cleanup: true };
 
-  // Fix A fallback preserves part a2 even when a2 runs exclusively on responder dut1!
-  const scope = requiredContext(undefined, recomposition, parsed.profile.execution_contexts, [globalSetupStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep], {
+  // Fix A fallback preserves part a2 when a2 runs exclusively on responder dut1.
+  const scope = requiredContext(undefined, recomposition, parsed.profile.execution_contexts, [readOnlyGlobalStep, responderPartStep, dutSegStep, hostProbe], {
     profile: parsed.profile,
     bedServices: MANIFEST_DOC.beds[0].services,
   });
@@ -903,29 +1026,51 @@ test('Fix B: executionContextGaps execution_parts branch permits same-DUT global
     { atom_id: 'a3', segment: required.segment, identity: required.identity },
   ]);
 
-  // Fix B: Step 0 on DUT global session is allowed when step index 0 is in globalOnlyStepIndexes.
+  // Clean responder-global + DUT-segment plan passes with 0 gaps.
   assert.deepEqual(
-    executionContextGaps(parsed.profile, [globalSetupStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep], scope, {
+    executionContextGaps(parsed.profile, [responderPartStep, dutSegStep, hostProbe], scope, {
       bedServices: MANIFEST_DOC.beds[0].services,
-      globalOnlyStepIndexes: new Set([0, 4]),
     }),
     [],
   );
 
-  // Without globalOnlyStepIndexes (non-global_only unbound step on DUT global session), step 0 MUST fail.
+  // Read-only global_only query on same DUT is allowed when step index 0 is in globalOnlyStepIndexes.
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [readOnlyGlobalStep, responderPartStep, dutSegStep, hostProbe], scope, {
+      bedServices: MANIFEST_DOC.beds[0].services,
+      globalOnlyStepIndexes: new Set([0]),
+    }),
+    [],
+  );
+
+  // Without globalOnlyStepIndexes, unbound step on DUT global session fails.
   assert.ok(
-    executionContextGaps(parsed.profile, [globalSetupStep, responderPartStep, dutSegStep, hostProbe], scope, {
+    executionContextGaps(parsed.profile, [readOnlyGlobalStep, responderPartStep, dutSegStep, hostProbe], scope, {
       bedServices: MANIFEST_DOC.beds[0].services,
     }).some(g => g.verdict === 'fail' && g.pointer === '/steps/0'),
   );
 
-  // Global-only setup step NEVER satisfies coverage of part a2 on its own.
+  // Read-only global_only step NEVER satisfies coverage of part a2 on its own.
   assert.deepEqual(
-    executionContextGaps(parsed.profile, [globalSetupStep, dutSegStep, hostProbe], scope, {
+    executionContextGaps(parsed.profile, [readOnlyGlobalStep, dutSegStep, hostProbe], scope, {
       bedServices: MANIFEST_DOC.beds[0].services,
       globalOnlyStepIndexes: new Set([0]),
     }).map(g => g.verdict),
     ['inconc'],
+  );
+
+  // Piggybacking a DUT global step onto responder part a2 MUST be refused in either step order.
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [piggybackMutatingStep, responderPartStep, dutSegStep, hostProbe], scope, {
+      bedServices: MANIFEST_DOC.beds[0].services,
+    }),
+    [{ document: 'profile', pointer: '/steps/1', message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }],
+  );
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [responderPartStep, piggybackMutatingStep, dutSegStep, hostProbe], scope, {
+      bedServices: MANIFEST_DOC.beds[0].services,
+    }),
+    [{ document: 'profile', pointer: '/steps/1', message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }],
   );
 
   // End-to-end wiring via checkContractShape, checkCommandsKnown, generateWorkbook, readWorkbook!
@@ -934,7 +1079,7 @@ test('Fix B: executionContextGaps execution_parts branch permits same-DUT global
   catalog.policy = {
     ...catalog.policy,
     read_only: ['/commands/widget/health', '/commands/show'],
-    global_only_prefixes: ['/commands/widget/global-setup', '/commands/no/widget/global-setup'],
+    global_only_prefixes: ['/commands/show/widget/global-info', '/commands/widget/global-setup', '/commands/no/widget/global-setup'],
     inverse_rules: [
       { source_prefix: '/commands/widget/global-setup', inverse_prefix: '/commands/no/widget/global-setup', leading_parameters: 1 },
       { source_prefix: '/commands/no/widget/global-setup', inverse_prefix: '/commands/widget/global-setup', leading_parameters: 1 },
@@ -942,6 +1087,11 @@ test('Fix B: executionContextGaps execution_parts branch permits same-DUT global
   };
   catalog.entries = [
     ...catalog.entries,
+    {
+      words: ['show', 'widget', 'global-info'],
+      reference: `tree:${catalog.root}/commands/show/widget/global-info`,
+      signatures: [{ id: 'sgi1', reference: `src:${catalog.root}/xml@1/x/sgi/arguments`, params: [] }],
+    },
     {
       words: ['widget', 'global-setup'],
       reference: `tree:${catalog.root}/commands/widget/global-setup`,
@@ -953,29 +1103,43 @@ test('Fix B: executionContextGaps execution_parts branch permits same-DUT global
       signatures: [{ id: 'ngs1', reference: `src:${catalog.root}/xml@1/x/ngs/arguments`, params: [{ name: 'mode', type: 'enum', values: ['enable'], native_type: { name: 'KW', declaration: `src:${catalog.root}/xml@1/x/ngs/m`, grammar: 'synthetic-tree@1' } }] }],
     },
   ];
-  const slots = structuredClone(base.recipe.slots);
-  slots.steps = [globalSetupStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep];
-  slots.expects[0].after = 3;
-  slots.recomposition = { receipt: recomposition.receipt, case_id: AUTOID, slots: [], rebindings: [] };
-  const input = {
-    subject: {
-      ...base.input.subject,
-      data: slots,
-      command_catalog: catalog,
-      command_identities: undefined,
-      bed_services: MANIFEST_DOC.beds[0].services,
-      execution_context: undefined,
-      recomposition,
-    },
-    objects: base.input.objects,
+  const makeDocs = (steps: unknown[]) => {
+    const slots = structuredClone(base.recipe.slots);
+    slots.steps = steps as typeof slots.steps;
+    slots.expects[0].after = Math.min(2, steps.length - 1);
+    slots.recomposition = { receipt: recomposition.receipt, case_id: AUTOID, slots: [], rebindings: [] };
+    const input = {
+      subject: {
+        ...base.input.subject,
+        data: slots,
+        command_catalog: catalog,
+        command_identities: undefined,
+        bed_services: MANIFEST_DOC.beds[0].services,
+        execution_context: undefined,
+        recomposition,
+      },
+      objects: base.input.objects,
+    };
+    return { slots, docs: withSubjectDocsForManaged(input, signed, withResponderDoc, MANIFEST_DOC) };
   };
-  const docs = withSubjectDocsForManaged(input, signed, withResponderDoc, MANIFEST_DOC);
-  assert.deepEqual(checkContractShape(docs).map(o => o.verdict), ['pass'], JSON.stringify(checkContractShape(docs)));
-  assert.deepEqual(checkCommandsKnown(docs).map(o => o.verdict), ['pass'], JSON.stringify(checkCommandsKnown(docs)));
-  const recipe = {
-    ...base.recipe, contract: signedContract, profile: parsed.profile, slots,
+
+  // End-to-end 1: clean responder global + DUT segment + optional read-only global query passes.
+  const clean = makeDocs([readOnlyGlobalStep, responderPartStep, dutSegStep, hostProbe]);
+  assert.deepEqual(checkContractShape(clean.docs).map(o => o.verdict), ['pass'], JSON.stringify(checkContractShape(clean.docs)));
+  assert.deepEqual(checkCommandsKnown(clean.docs).map(o => o.verdict), ['pass'], JSON.stringify(checkCommandsKnown(clean.docs)));
+  const cleanRecipe = {
+    ...base.recipe, contract: signedContract, profile: parsed.profile, slots: clean.slots,
     fields: { ...base.recipe.fields, execution_context: scope, command_catalog: catalog, command_identities: undefined, bed_services: MANIFEST_DOC.beds[0].services },
   };
-  const read = readWorkbook(coreModel(generateWorkbook(recipe)), recipe);
-  assert.ok(read.ok, JSON.stringify(read));
+  assert.ok(readWorkbook(coreModel(generateWorkbook(cleanRecipe)), cleanRecipe).ok);
+
+  // End-to-end 2: unbound mutating global_only setup on DUT MUST fail (not in read_only).
+  const unboundMut = makeDocs([unboundMutatingStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep]);
+  assert.ok(checkContractShape(unboundMut.docs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(unboundMut.docs)));
+  assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: unboundMut.slots }), /设备调用没有绑定原始动作的执行身份/);
+
+  // End-to-end 3: piggybacking mutating DUT global setup onto responder part a2 MUST fail.
+  const piggyback = makeDocs([piggybackMutatingStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep]);
+  assert.ok(checkContractShape(piggyback.docs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(piggyback.docs)));
+  assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: piggyback.slots }), /设备调用没有绑定原始动作的执行身份/);
 });

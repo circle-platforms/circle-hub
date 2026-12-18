@@ -574,8 +574,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "0d2ae98a9fea04828039c9ed799341c56a8caa545b9c20e4883bdf7f40fa12fe",
-      "size": 21935
+      "sha256": "6879a7d2f1e5a15bbde1c1ce98476e29d7b7840342cf512f6ac289bbc0c10b32",
+      "size": 22682
     },
     {
       "path": "functions/manifest.ts",
@@ -599,8 +599,8 @@
     },
     {
       "path": "functions/plan-commands.ts",
-      "sha256": "62ae6f98e73b81a55c78ebbbd3b6312a4b32d0dbbada08f08e695f995226104c",
-      "size": 19521
+      "sha256": "30ef6f52b92c89302b76e804aa0b0ed653c11b7195f4e73863a9310586f557fd",
+      "size": 19590
     },
     {
       "path": "functions/plan-ir.ts",
