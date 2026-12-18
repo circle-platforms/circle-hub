@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { RecordsKit, Principal } from '../records/api.ts';
-import { activeDispatchJobsForUser, dispatchedRuns, readRunJobs, runReservations } from './read-runs.ts';
+import { activeDispatchJobsForUser, dispatchedRuns, readRunJobs, runReservations, slimReservationBinding, type ReservationBinding } from './read-runs.ts';
 const run='run_00000000000000000000000001',plan='run_00000000000000000000000002';
 const admin:Principal={id:'usr_00000000000000000000000001',name:'合成管理员',role:'admin'};
 test('run dispatch reads traverse all reservation pages, retain exact bindings and never write',async()=>{
@@ -126,4 +126,30 @@ test('activeDispatchJobsForUser detects unfinished and frozen user/key jobs whil
   } as unknown as Parameters<typeof activeDispatchJobsForUser>[0];
   assert.deepEqual(await activeDispatchJobsForUser(store, user, []), [unfinished, frozen].sort());
   assert.deepEqual(await activeDispatchJobsForUser(store, user, ['synthetic/env/k']), [unfinished, frozen, byKey].sort());
+});
+
+test('slimReservationBinding keeps job/run/executor/input fields, drops payload extras, and preserves malformed or unbound inputs', () => {
+  const executor = 'exe_0000000000000000000000000a';
+  const job = 'a'.repeat(64);
+  const sha = 'b'.repeat(64);
+  const valid = slimReservationBinding({
+    job,
+    executor,
+    context: { oversized: 'payload' },
+    input: { run, plan_run: plan, item: 'verification', items: ['case-a'], sha256: sha, judgments: [{ large: 'claim' }] },
+  } as ReservationBinding);
+  assert.deepEqual(valid, {
+    job,
+    executor,
+    input: { run, plan_run: plan, item: 'verification', items: ['case-a'], sha256: sha },
+  });
+
+  const malformed = slimReservationBinding({ job: 'not-a-digest', input: { run, plan_run: plan } });
+  assert.deepEqual(malformed, { job: 'not-a-digest', input: { run, plan_run: plan } });
+
+  const unboundOmitted = slimReservationBinding({ job, run });
+  assert.deepEqual(unboundOmitted, { job, run });
+
+  const unboundNull = slimReservationBinding({ job, run, input: null });
+  assert.deepEqual(unboundNull, { job, run, input: null });
 });

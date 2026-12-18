@@ -3,7 +3,7 @@ import type { UnknownExit } from '../../contracts/src/validation.ts';
 // Read-only journal projection for the run engine. The dispatch service rechecks the actual administrator per job.
 import { z } from 'zod';
 import { RunId, Sha256, UserId, IsoTime } from '../../contracts/src/common.ts';
-import { IntegrityError, sha256Hex, type ActionBody, type Page, type Principal, type RecordStore, type RecordsKit, type StoredRecord, type Transaction } from '../records/api.ts';
+import { IntegrityError, openAppendCursor, readAppended, sha256Hex, type ActionBody, type AppendCursor, type AppendedEntry, type Page, type Principal, type RecordStore, type RecordsKit, type StoredRecord, type Transaction } from '../records/api.ts';
 import { isDone, isFrozen } from './journal.ts';
 import type { DispatchService, JobStatus } from './service.ts';
 const Input=z.object({run:RunId,plan_run:RunId,item:z.string().min(1),items:z.array(z.string().min(1)),sha256:Sha256});
@@ -37,25 +37,169 @@ export async function dispatchedRuns(records:Pick<RecordsKit,'store'>,jobs:reado
   return runs;
 }
 /** A reservation's binding as written. It is checked when a run's jobs are read, so a bad record spoils its own run only. */
-interface ReservationBinding {job?:unknown;run?:unknown;executor?:unknown;input?:{run?:unknown;plan_run?:unknown}|null}
+export interface ReservationBinding {
+  job?: unknown;
+  run?: unknown;
+  executor?: unknown;
+  input?: { run?: unknown; plan_run?: unknown; item?: unknown; items?: unknown; sha256?: unknown } | null;
+}
 export type RunReservations=ReadonlyMap<string,readonly ReservationBinding[]>;
-/**
- * Every reservation by the runs it names. Reservations are indexed by phase, not by run, so one run's jobs cost a reading of
- * them all: a pass over many runs reads this once and hands it to readRunJobs. They are only appended, so an older reading
- * misses at most the newest, which the next pass sees.
- */
-export async function runReservations(records:{store:Pick<RecordStore,'find'>}, tx?: Transaction):Promise<RunReservations>{
-  const runs=new Map<string,ReservationBinding[]>();let cursor:string|null=null;
-  do{
-    const page:Page<StoredRecord<ActionBody>>=await records.store.find<ActionBody>({kind:'action',key:'dispatch.phase',value:'reservation',limit:500,cursor}, tx);
-    for(const record of page.items){
-      const binding=record.body.detail.binding as ReservationBinding|undefined;
-      if(!binding)continue;
-      for(const run of new Set(binding.input?[binding.input.run,binding.input.plan_run]:[binding.run]))if(typeof run==='string'){const named=runs.get(run);if(named)named.push(binding);else runs.set(run,[binding]);}
+
+/** Retains only the fields readRunJobs, activeDispatchRuns and run-history inspect, dropping large judgment payloads from memory. */
+export function slimReservationBinding(raw: ReservationBinding): ReservationBinding {
+  const rawInput = raw.input;
+  let input: ReservationBinding['input'];
+  if (rawInput && typeof rawInput === 'object') {
+    const parsed = Input.safeParse(rawInput);
+    input = parsed.success
+      ? { run: parsed.data.run, plan_run: parsed.data.plan_run, item: parsed.data.item, items: [...parsed.data.items], sha256: parsed.data.sha256 }
+      : { ...(rawInput.run !== undefined ? { run: rawInput.run } : {}), ...(rawInput.plan_run !== undefined ? { plan_run: rawInput.plan_run } : {}) };
+  } else {
+    input = rawInput;
+  }
+  return {
+    ...(raw.job !== undefined ? { job: raw.job } : {}),
+    ...(raw.run !== undefined ? { run: raw.run } : {}),
+    ...(raw.executor !== undefined ? { executor: raw.executor } : {}),
+    ...(raw.input !== undefined ? { input } : {}),
+  };
+}
+
+function pushBinding(runs: Map<string, ReservationBinding[]>, raw: unknown, copyOnWrite: boolean): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const binding = slimReservationBinding(raw as ReservationBinding);
+  let changed = false;
+  for (const run of new Set(binding.input ? [binding.input.run, binding.input.plan_run] : [binding.run])) {
+    if (typeof run === 'string') {
+      const named = runs.get(run);
+      if (!named) runs.set(run, [binding]);
+      else if (copyOnWrite) runs.set(run, [...named, binding]);
+      else named.push(binding);
+      changed = true;
     }
-    cursor=page.next;
-  }while(cursor!==null);
+  }
+  return changed;
+}
+
+async function scanReservations(
+  store: Pick<RecordStore, 'find'>,
+  tx?: Transaction,
+  seen?: Set<string>,
+): Promise<Map<string, ReservationBinding[]>> {
+  const runs = new Map<string, ReservationBinding[]>();
+  let cursor: string | null = null;
+  do {
+    const page: Page<StoredRecord<ActionBody>> = await store.find<ActionBody>(
+      { kind: 'action', key: 'dispatch.phase', value: 'reservation', limit: 500, cursor },
+      tx,
+    );
+    for (const record of page.items) {
+      if (typeof record.digest === 'string') seen?.add(record.digest);
+      pushBinding(runs, record.body.detail.binding, false);
+    }
+    cursor = page.next;
+  } while (cursor !== null);
   return runs;
+}
+
+type FollowableReservationStore = Pick<RecordStore, 'find'> & Required<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany'>>;
+function canFollowReservations(
+  store: Pick<RecordStore, 'find'> & Partial<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany'>>,
+): store is FollowableReservationStore {
+  return typeof store.appendHorizon === 'function' && typeof store.appended === 'function' && typeof store.getMany === 'function';
+}
+
+interface ReservationFollower {
+  cursor: AppendCursor | null;
+  arrived: AppendedEntry[];
+  seen: Set<string>;
+  runs: Map<string, ReservationBinding[]>;
+  snapshot: RunReservations;
+  tail: Promise<void>;
+}
+
+const reservationFollowers = new WeakMap<object, ReservationFollower>();
+const RESERVATION_WATCH = { keys: ['dispatch.phase'] as const };
+const RESERVATION_LOOKUP_BATCH = 128;
+
+async function stepFollower(store: FollowableReservationStore, follower: ReservationFollower): Promise<RunReservations> {
+  if (follower.cursor !== null) {
+    const fresh = await readAppended(store, follower.cursor, RESERVATION_WATCH);
+    if (follower.cursor.held.position < follower.cursor.settled) {
+      follower.cursor = null;
+      follower.arrived = [];
+      follower.seen.clear();
+      follower.runs = new Map();
+      follower.snapshot = new Map();
+    } else if (fresh.length > 0) {
+      follower.arrived.push(...fresh);
+    }
+  }
+  if (follower.cursor === null) {
+    const cursor = await openAppendCursor(store, { tries: 50, waitMs: 100 });
+    const horizon = await store.appendHorizon();
+    const seen = new Set<string>();
+    const runs = await scanReservations(store, undefined, seen);
+    if (horizon.oldest < cursor.held.next) return runs;
+    follower.cursor = cursor;
+    follower.arrived = [];
+    follower.seen = seen;
+    follower.runs = runs;
+    follower.snapshot = new Map(runs);
+    return follower.snapshot;
+  }
+  const orderedDigests: string[] = [];
+  const wanted = new Set<string>();
+  for (const row of follower.arrived) {
+    if (row.kind === 'action' && row.key === 'dispatch.phase' && row.value === 'reservation' && !follower.seen.has(row.digest) && !wanted.has(row.digest)) {
+      wanted.add(row.digest);
+      orderedDigests.push(row.digest);
+    }
+  }
+  if (orderedDigests.length === 0) {
+    follower.arrived = [];
+    return follower.snapshot;
+  }
+  const loaded = new Map<string, StoredRecord<ActionBody>>();
+  for (let at = 0; at < orderedDigests.length; at += RESERVATION_LOOKUP_BATCH) {
+    for (const [digest, record] of await store.getMany<ActionBody>(orderedDigests.slice(at, at + RESERVATION_LOOKUP_BATCH))) {
+      loaded.set(digest, record);
+    }
+  }
+  let changed = false;
+  for (const digest of orderedDigests) {
+    follower.seen.add(digest);
+    const record = loaded.get(digest);
+    if (!record || record.body.detail.phase !== 'reservation') continue;
+    if (pushBinding(follower.runs, record.body.detail.binding, true)) changed = true;
+  }
+  follower.arrived = [];
+  if (changed) follower.snapshot = new Map(follower.runs);
+  return follower.snapshot;
+}
+
+/**
+ * Every reservation by the runs it names. Reservations are indexed by phase, not by run, so outside a transaction a
+ * followable store scans them once and then follows only newly appended reservations via `readAppended`, keeping slimmed
+ * bindings in memory.
+ */
+export async function runReservations(
+  records: { store: Pick<RecordStore, 'find'> & Partial<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany'>> },
+  tx?: Transaction,
+): Promise<RunReservations> {
+  if (tx !== undefined || !canFollowReservations(records.store)) {
+    return scanReservations(records.store, tx);
+  }
+  const store = records.store;
+  let follower = reservationFollowers.get(store);
+  if (!follower) {
+    follower = { cursor: null, arrived: [], seen: new Set(), runs: new Map(), snapshot: new Map(), tail: Promise.resolve() };
+    reservationFollowers.set(store, follower);
+  }
+  const current = follower;
+  const run = current.tail.then(() => stepFollower(store, current));
+  current.tail = run.then(() => {}, () => {});
+  return run;
 }
 
 /** Runs whose bound dispatch jobs have not finished or still hold an open uncertain disposition request. */
