@@ -5,11 +5,12 @@ import {blockMeta,blockPointer} from './blocks.ts';
 import {cellInput} from './cell-selection.ts';
 import {CallFailure,isRecord} from './text.ts';
 import {isCommandTemplate} from './cell-commands.ts';
-import {blockGraphGaps} from './block-checks.ts';
+import {blockGraphGaps,captureLifecycleGaps} from './block-checks.ts';
 import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {prepareRestores} from './block-restore.ts';
 import {commandObligations,definitionKey,type RunnerCovered} from './command-obligations.ts';
 import {planCommands} from './plan-commands.ts';
+import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 // One authority boundary is shared by checks, generation, workbook verification and dispatch.
 import { destructiveHit, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import type { RuntimeProfile } from './profile.ts';
@@ -18,7 +19,7 @@ import {bindArguments,hostProgramLine} from './binding.ts';
 import {identityOf,identityKey,valueProblem,type Authority,type ValueType} from './typed-contract.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
-import {addressKey} from './manifest.ts';
+import {addressKey,addressValue} from './manifest.ts';
 export interface AuthorityGap { document: string; pointer: string; message: string; verdict?:Verdict;obligation?:Record<string,unknown>;requested?:CallBoundaryGap['requested'];allowed_calls?:CallBoundaryGap['allowed_calls'];allowed_seats?:string[];step_pointer?:string;requested_output?:string;allowed_output_ids?:string[];expected_output?:string }
 export function replacedIdentity(identity:CommandIdentity,slots:PlanSlots):CommandIdentity {
  const out=structuredClone(identity);for(const p of out.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const original=p.parsed.value.value;const replacement=slots.replacements.find(r=>addressKey(r.case)===addressKey(original));if(replacement){p.parsed.value.value=replacement.bed;p.raw=replacement.bed;}}return out;
@@ -27,8 +28,10 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  const blockGaps=blockRuntimeGaps(contract,profile,slots,catalog);
  const meta=blockMeta(slots);
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
- const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),...executionContextGaps(profile,slots.steps,executionContext,{bedServices:services,executionRequirements:slots.execution_requirements})];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
- const resolution=planCommands(contract,profile,slots,catalog,executionContext);gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(identityOf):known===undefined?[]:null;
+ const resolution=planCommands(contract,profile,slots,catalog,executionContext);
+ const lexer=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined)?.lexer;
+ const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),...executionContextGaps(profile,slots.steps,executionContext,{bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes}),...captureLifecycleGaps(contract,profile,slots)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
+ gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(item=>identityOf(item,lexer)):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
  const usage=new Map<string,{budget:number;count:number}>();
  const effectUse=(a:Authority,at:string)=>{for(const e of a.effects){const row=usage.get(e.id)??{budget:e.budget,count:0};row.count++;row.budget=Math.min(row.budget,e.budget);usage.set(e.id,row);if(row.count>row.budget)note(at,`效果 ${e.id} 的计划调用 ${row.count} 次超过声明预算 ${row.budget} 次`,'fail');}};
@@ -74,6 +77,19 @@ function commandRole(a:Authority,i:Pick<CommandIdentity,'signature'>,position:nu
  if(native&&a.roles[native]&&a.effects.some(e=>e.roles.includes(native)))declared.push(native);
  const roles=[...new Set(declared)];return roles.length===1?roles[0]:null;
 }
+function bpfAddresses(text:string):Array<{value:string;kind:'ipv4'|'ipv6'}>{
+ const found:Array<{index:number;end:number;value:string;kind:'ipv4'|'ipv6'}>=[];
+ for(const m of text.matchAll(/(?<![0-9a-fA-F:./])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F:.]*(?![0-9a-fA-F:./])/g)){
+  const raw=m[0];
+  if(addressValue('ipv6',raw)!==null)found.push({index:m.index,end:m.index+raw.length,value:raw,kind:'ipv6'});
+ }
+ for(const m of text.matchAll(/(?<![0-9./])\d{1,3}(?:\.\d{1,3}){3}(?![0-9./])/g)){
+  const start=m.index,end=start+m[0].length;
+  if(found.some(span=>start>=span.index&&end<=span.end))continue;
+  if(addressValue('ipv4',m[0])!==null)found.push({index:start,end,value:m[0],kind:'ipv4'});
+ }
+ return found.sort((a,b)=>a.index-b.index).map(({value,kind})=>({value,kind}));
+}
 export interface AddressUse {value:string|number|null;kind:string;bed_member:boolean|undefined;pointer:string;input_register?:string}
 /** Typed address positions; a command address whose position has no declared role is checked like an environment member, where the author's own addresses are kept and disclosed (decisions 114, 115). */
 export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog?:unknown):AddressUse[]{
@@ -99,6 +115,10 @@ export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile
     const line=hostProgramLine(effect.allowed_programs,String(v.value),input);
     for(const address of line?.addresses??[])uses.push({value:address,kind:address.includes(':')?'ipv6':'ipv4',bed_member:true,pointer:v.pointer});
     if(line?.unknown_addresses?.length)deferred('address',true,v.pointer,step.input_register!);
+   }
+   if(step.method==='capture_start'&&(param.role==='packet_filter'||v.name==='bpf')&&typeof v.value==='string'&&v.value){
+    const member=a.roles[param.role]?.bed_member??true;
+    for(const addr of bpfAddresses(v.value))uses.push({value:addr.value,kind:addr.kind,bed_member:member,pointer:v.pointer});
    }
    if(param.role==='device_cli'){
     const identity=resolved.byLine.get(String(v.value));if(!identity)continue;

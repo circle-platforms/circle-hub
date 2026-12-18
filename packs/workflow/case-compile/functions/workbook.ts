@@ -1,6 +1,8 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
+import { captureLifecycleGaps } from './block-checks.ts';
+import { planCommands } from './plan-commands.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks,blockRuntimeGaps} from './block-runtime.ts';
 import {blockMeta,identifier,sourcePlan} from './blocks.ts';
@@ -155,7 +157,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const contexts: Record<string, ContextProof[]> = Object.create(null);
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
-  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements })) issue('execution', gap.pointer, gap.message);
+  const resolved = planCommands(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context);
+  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
+  for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
   const captured = new Map<string,ReadExecution>();
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
@@ -210,7 +214,8 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
       const actual = executionByRow.get(row); const cells = grid(row);
       const target=assertionTarget(recipe.contract,profile,expect),expected=target?assertionCells(expect,target):null;
       if (certification && actual) used.push({ ...actual, autoid: recipe.fields.autoid, checkpoint: true, expectations: [], save_as: actual.h, input_register: actual.i });
-      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的期望或检查设备输出的写法与自动化用例不一致');
+      const rawOutput = Array.isArray(caps?.output_methods) && caps.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
+      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!rawOutput&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的期望或检查设备输出的写法与自动化用例不一致');
       row++;
     }
   }

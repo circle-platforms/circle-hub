@@ -18,6 +18,18 @@ const PolicyCommand=z.strictObject({
 });
 const PolicyId=z.string().regex(/^[a-z][a-z0-9_]{0,39}$/,'lowercase letters, digits and underscores');
 const PolicySource=z.string().min(1).max(400).regex(/^[^\r\n]+$/,'one line').describe('The statement of the product documentation the declaration rests on; the Hub quotes it when it refuses or reorders');
+const QuoteChar=z.enum(['"',"'"]);
+const CommandLexer=z.strictObject({
+ quote_chars:z.array(QuoteChar).min(1).max(2).describe('Quote characters that open and close quoted arguments in this product CLI'),
+ backslash_escape:z.boolean().describe('Whether backslash inside quotes escapes the following quote or backslash character'),
+ quoted_native_types:z.array(z.string().min(1).max(64)).max(32).optional().describe('Native parameter type names (native_type.name) that accept quoted arguments; absent permits quotes on any type'),
+ argtracking_native_types:z.array(z.string().min(1).max(64)).max(32).optional().describe('Native parameter type names whose presence in a signature enables CLI argument tracking'),
+ unquoted_native_patterns:z.record(z.string().min(1).max(64),z.strictObject({
+  global:z.string().min(1).max(256),
+  segment:z.string().min(1).max(256).optional(),
+ })).optional().describe('Per-native-type full-value regex patterns allowed for unquoted tokens in global and optional segment scopes'),
+ untracked_unquoted_forbid_patterns:z.record(z.string().min(1).max(64),z.array(z.string().min(1).max(256)).max(16)).optional().describe('Per-native-type regex patterns forbidden when unquoted in signatures without any argtracking_native_types parameter'),
+});
 export const CommandPolicy=z.strictObject({
  schema:z.literal('command-policy@1'),
  read_only:z.array(CommandPrefix).max(64),
@@ -47,6 +59,7 @@ export const CommandPolicy=z.strictObject({
  })).max(128).optional().describe('Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated'),
  global_only_prefixes:z.array(CommandPrefix).max(64).optional().describe('Command-tree prefixes that exist only in the global (non-segment) execution scope and are refused in a named segment session'),
  global_only_sections:z.array(z.array(z.string().min(1).max(64)).min(1).max(16)).max(32).optional().describe('Documentation section-path prefixes whose commands exist only in the global (non-segment) execution scope and are refused in a named segment session'),
+ lexer:CommandLexer.optional().describe('Product CLI lexical and quoting rules enforced on locked command-tree signatures'),
 }).superRefine((policy,ctx)=>{
  if(policy.configuration_access&&new Set(policy.configuration_access).size!==policy.configuration_access.length)ctx.addIssue({code:'custom',path:['configuration_access'],message:'a level is declared twice'});
  const secrets=new Set<string>();
@@ -71,6 +84,21 @@ export const CommandPolicy=z.strictObject({
   for(const [index,row] of (policy[key]??[]).entries()){
    if(seen.has(row.id))ctx.addIssue({code:'custom',path:[key,index,'id'],message:`${row.id} is declared twice`});
    seen.add(row.id);
+  }
+ }
+ if(policy.lexer){
+  if(new Set(policy.lexer.quote_chars).size!==policy.lexer.quote_chars.length)ctx.addIssue({code:'custom',path:['lexer','quote_chars'],message:'a quote character is declared twice'});
+  for(const listKey of ['quoted_native_types','argtracking_native_types'] as const){
+   const list=policy.lexer[listKey];
+   if(list&&new Set(list).size!==list.length)ctx.addIssue({code:'custom',path:['lexer',listKey],message:'a native type is declared twice'});
+  }
+  const checkRegex=(pattern:string,path:(string|number)[])=>{try{new RegExp(pattern,'u');}catch{ctx.addIssue({code:'custom',path,message:'invalid regular expression'});}};
+  for(const [name,spec] of Object.entries(policy.lexer.unquoted_native_patterns??{})){
+   checkRegex(spec.global,['lexer','unquoted_native_patterns',name,'global']);
+   if(spec.segment!==undefined)checkRegex(spec.segment,['lexer','unquoted_native_patterns',name,'segment']);
+  }
+  for(const [name,patterns] of Object.entries(policy.lexer.untracked_unquoted_forbid_patterns??{})){
+   for(const [index,pattern] of patterns.entries())checkRegex(pattern,['lexer','untracked_unquoted_forbid_patterns',name,index]);
   }
  }
 });

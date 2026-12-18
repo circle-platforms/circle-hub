@@ -384,3 +384,24 @@ test('a second execution part must cite its own original action and path', () =>
   parts[1].atom_id = 'another-action';
   assert.ok(outcomes(f).some(x => x.code === 'recompose.quote_not_verbatim'));
 });
+
+test('execution_parts accepts segment: null combined with unnamed segment on the same atom_id', () => {
+  const f = fixture(), path = ['root', '全局 admin 准备阶段', '分区内操作阶段'];
+  const atom_id = f.subject.fields.atoms.find(a => a.kind === 'action')!.id;
+  Object.assign(f.subject.fields, { path });
+  const parts = [
+    { atom_id, segment: null, identity: 'admin', depth: 1, quote: path[1] },
+    { atom_id, segment: { named: false }, identity: { from_plan: true }, depth: 2, quote: path[2] },
+  ];
+  Object.assign(f.record, { execution_parts: parts });
+  assert.deepEqual(outcomes(f).map(o => o.verdict), ['pass'], JSON.stringify(outcomes(f)));
+
+  // Also works when global part uses identity: { from_plan: true } without citing an actor name in path[1].
+  Object.assign(f.record, {
+    execution_parts: [
+      { atom_id, segment: null, identity: { from_plan: true }, depth: 1, quote: path[1] },
+      { atom_id, segment: { named: false }, identity: { from_plan: true }, depth: 2, quote: path[2] },
+    ],
+  });
+  assert.deepEqual(outcomes(f).map(o => o.verdict), ['pass'], JSON.stringify(outcomes(f)));
+});

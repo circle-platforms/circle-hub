@@ -2,7 +2,7 @@ import { coversOriginals, executionSheet, expectationsOf, observationFor, type U
 import { readTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import type { AuthoredContext } from './execution-context.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
-import {assertionTarget,assertionCells} from './block-runtime.ts';
+import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {blockMeta,sourcePlan} from './blocks.ts';
 import {authorTexts} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
@@ -10,7 +10,7 @@ import { typedAuthorityGaps, authorityRecovery } from './typed-authority.ts';
 // Client deterministic generator, also called solely for byte recomputation by the Hub verifier. Node built-ins only.
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.ts';
-import { CallFailure } from './text.ts';
+import { CallFailure, isRecord } from './text.ts';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import { readSlots, type PlanSlots } from './slots.ts';
 import { allowedCall, type RuntimeProfile } from './profile.ts';
@@ -167,7 +167,8 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
     let g: string; try { g = encodeG(step, gOptions(step.object, step.method, contract, profile)); } catch (e) { return reject(at(`/steps/${i}/G`), e instanceof Error ? e.message : 'G 无法往返'); }
     const assertions = [];
     for (const [k, expect] of slots.expects.entries()) if (expect.after === i + 1) {
-      if (!blockMeta(slots)&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell')) reject(at(`/expects/${k}/after`), '期望不能跟在等待或断言之后');
+      const rawOutput = Array.isArray(runtimeBlocks(contract)?.output_methods) && runtimeBlocks(contract)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
+      if (!blockMeta(slots)&&!rawOutput&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell')) reject(at(`/expects/${k}/after`), '期望不能跟在等待或断言之后');
       if (!expect.register&&!hasSingleLineValue(expect.text)) reject(at(`/expects/${k}/text`), '断言必须是有效单行原文，没有边缘空白、公式前缀或占位符');
       const target=assertionTarget(contract,profile,expect);if(!target)reject(at(`/expects/${k}`),'缺断言方法声明');
       const assertionSeat=profile.seats.find(value=>value.object===target!.call.object);

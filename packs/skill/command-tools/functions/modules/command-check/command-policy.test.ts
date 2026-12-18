@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLines, isGlobalOnlyCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLine, inverseLines, isGlobalOnlyCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -235,5 +235,44 @@ test('global_only_prefixes and global_only_sections validate bounds and match co
     Array.from({ length: 33 }, (_, i) => [`sec${i}`]),
   ]) {
     assert.equal(readCommandPolicy({ ...base, global_only_sections: badSections }), null, JSON.stringify(badSections));
+  }
+});
+
+test('command-policy lexer validates shapes and regexes and governs inverseLine tokenization', () => {
+  const lexer = {
+    quote_chars: ['"'] as Array<'"' | "'">,
+    backslash_escape: false,
+    quoted_native_types: ['STRING'],
+    argtracking_native_types: ['IPADDR', 'IPMASK', 'XSTRING'],
+    unquoted_native_patterns: {
+      STRING: { global: '^[A-Za-z0-9.:/_~@-]+$', segment: '^[A-Za-z0-9.:/_~-]+$' },
+      XSTRING: { global: '^[A-Za-z0-9_.:-]+$' },
+    },
+    untracked_unquoted_forbid_patterns: {
+      STRING: ['^[0-9]{1,10}$', '^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$'],
+    },
+  };
+  const parsed = readCommandPolicy({
+    ...base,
+    inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }],
+    lexer,
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.lexer, lexer);
+  assert.equal(inverseLine(parsed, 'demo regex "p1" "\\.jpg$"'), 'no demo regex "p1" "\\.jpg$"');
+  assert.equal(inverseLine(parsed, "demo regex 'p1'"), null);
+  for (const bad of [
+    'bad',
+    { quote_chars: [], backslash_escape: false },
+    { quote_chars: ['"', '"'], backslash_escape: false },
+    { quote_chars: ['`'], backslash_escape: false },
+    { quote_chars: ['"'] },
+    { quote_chars: ['"'], backslash_escape: false, unknown: 1 },
+    { quote_chars: ['"'], backslash_escape: false, quoted_native_types: ['STRING', 'STRING'] },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '[invalid' } } },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '^a$', extra: 'x' } } },
+    { quote_chars: ['"'], backslash_escape: false, untracked_unquoted_forbid_patterns: { STRING: ['[invalid'] } },
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, lexer: bad }), null, JSON.stringify(bad));
   }
 });

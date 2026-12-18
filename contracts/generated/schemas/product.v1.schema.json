@@ -756,6 +756,100 @@
               "maxLength": 64
             }
           }
+        },
+        "lexer": {
+          "description": "Product CLI lexical and quoting rules enforced on locked command-tree signatures",
+          "type": "object",
+          "properties": {
+            "quote_chars": {
+              "minItems": 1,
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "\"",
+                  "'"
+                ]
+              },
+              "description": "Quote characters that open and close quoted arguments in this product CLI"
+            },
+            "backslash_escape": {
+              "type": "boolean",
+              "description": "Whether backslash inside quotes escapes the following quote or backslash character"
+            },
+            "quoted_native_types": {
+              "description": "Native parameter type names (native_type.name) that accept quoted arguments; absent permits quotes on any type",
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "argtracking_native_types": {
+              "description": "Native parameter type names whose presence in a signature enables CLI argument tracking",
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "unquoted_native_patterns": {
+              "description": "Per-native-type full-value regex patterns allowed for unquoted tokens in global and optional segment scopes",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "global": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "segment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "global"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "untracked_unquoted_forbid_patterns": {
+              "description": "Per-native-type regex patterns forbidden when unquoted in signatures without any argtracking_native_types parameter",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "additionalProperties": {
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              }
+            }
+          },
+          "required": [
+            "quote_chars",
+            "backslash_escape"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

@@ -119,6 +119,38 @@ test('a command policy declares global-only prefixes and section paths, bounded 
   }
 });
 
+test('a command policy declares product lexical and quoting rules, validating quote chars and regex patterns', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const lexer = {
+    quote_chars: ['"'] as const,
+    backslash_escape: false,
+    quoted_native_types: ['STRING'],
+    argtracking_native_types: ['IPADDR', 'IPMASK', 'XSTRING'],
+    unquoted_native_patterns: {
+      STRING: { global: '^[A-Za-z0-9.:/_~@-]+$', segment: '^[A-Za-z0-9.:/_~-]+$' },
+      XSTRING: { global: '^[A-Za-z0-9_.:-]+$' },
+    },
+    untracked_unquoted_forbid_patterns: {
+      STRING: ['^[0-9]{1,10}$', '^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$'],
+    },
+  };
+  assert.deepEqual(CommandPolicy.parse({ ...base, lexer }).lexer, lexer);
+  for (const badLexer of [
+    { quote_chars: [], backslash_escape: false },
+    { quote_chars: ['"', '"'], backslash_escape: false },
+    { quote_chars: ['`'], backslash_escape: false },
+    { quote_chars: ['"'] },
+    { quote_chars: ['"'], backslash_escape: false, extra: true },
+    { quote_chars: ['"'], backslash_escape: false, quoted_native_types: ['STRING', 'STRING'] },
+    { quote_chars: ['"'], backslash_escape: false, argtracking_native_types: ['IPADDR', 'IPADDR'] },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '[unclosed' } } },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '^[a-z]+$', segment: '(bad' } } },
+    { quote_chars: ['"'], backslash_escape: false, untracked_unquoted_forbid_patterns: { STRING: ['[unclosed'] } },
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, lexer: badLexer }).success, JSON.stringify(badLexer));
+  }
+});
+
 test('a catalog may be limited to the entries of one declared producer', () => {
   const limited = { ...declaration, catalogs: [{ ...declaration.catalogs[0], producer: 'command-tree' }] };
   assert.ok(ProductDeclaration.safeParse(limited).success);

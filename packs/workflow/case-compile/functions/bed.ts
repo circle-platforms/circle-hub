@@ -54,9 +54,12 @@ export interface BedFacts {
 
 // Services sharing a socket or using a local path are distinct resources for the writer.
 function namedServices(bed: ManifestBed) {
-  return bed.services.flatMap(({ name, application, host, ip, proto, port, auth_ref, file }) =>
+  return bed.services.flatMap(({ name, application, host, ip, proto, port, auth_ref, file, provisioned_in_task, temporary_tls_endpoint, target_addresses }) =>
     name && application ? [{ name, application, host, ip, proto, port, authentication: auth_ref !== undefined,
-      ...(file ? { file: { path: file.path, bytes: file.bytes, sha256: file.sha256 } } : {}) }] : []);
+      ...(file ? { file: { path: file.path, bytes: file.bytes, sha256: file.sha256 } } : {}),
+      ...(provisioned_in_task === true ? { provisioned_in_task: true as const } : {}),
+      ...(temporary_tls_endpoint === true ? { temporary_tls_endpoint: true as const } : {}),
+      ...(target_addresses?.length ? { target_addresses: [...target_addresses] } : {}) }] : []);
 }
 
 function compareText(a: string, b: string): number {

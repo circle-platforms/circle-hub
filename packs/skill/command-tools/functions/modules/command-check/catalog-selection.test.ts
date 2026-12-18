@@ -72,7 +72,7 @@ lines.find((r) => r.path === '/commands/widget/health/probe')!.entries.push({ en
 const withManual = treeFrom(lines);
 
 test('selectedCatalog matches Hub selectCatalog entry for entry including NFC normalization and skips manual signatures', async () => {
-  for (const selected of [['widget health interval pool1 5'], ['widget pool add pool1', 'widget pool add pool1', 'show health pool1'], ['widget overload x', 'gadget'], ['widget health "interval" pool1', 'widget health probe pool1'], ['widget "health" interval pool1'], ['nothing here', 'widget', '', 'widget pool'], ['widget health interval \'pool1\' 5'], ['widget "unterminated'], ['widget pooling', 'widget pool'], ['café', 'café'], []]) {
+  for (const selected of [['widget health interval pool1 5'], ['widget pool add pool1', 'widget pool add pool1', 'show health pool1'], ['widget pool add "\\.jpg$"'], ['widget overload x', 'gadget'], ['widget health "interval" pool1', 'widget health probe pool1'], ['widget "health" interval pool1'], ['nothing here', 'widget', '', 'widget pool'], ['widget health interval \'pool1\' 5'], ['widget "unterminated'], ['widget pooling', 'widget pool'], ['café', 'café'], []]) {
     const selection = { base: '/commands', lines: selected };
     assert.deepEqual(selectedCatalog(withManual, selection), await hubView(lines, selection), JSON.stringify(selected));
   }

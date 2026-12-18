@@ -1,5 +1,6 @@
 import { addressKey, addressValue } from './manifest.ts';
 import { compileGrammar, commandIdentity } from './generated/skills/command-tools/command-check/grammar.ts';
+import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandDefinitions } from './command-obligations.ts';
 import { identityOf } from './typed-contract.ts';
 import { isRecord } from './text.ts';
@@ -54,13 +55,15 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
   const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
   const places: RecordPlace[] = [];
   let grammar: ReturnType<typeof compileGrammar> | undefined;
+  const lexer = readCommandPolicy(isRecord(catalog) ? catalog.policy : undefined)?.lexer;
+  const grammarOptions = lexer ? { lexer } : undefined;
   for (const [i, action] of actions.entries()) {
     const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
     if (!row || !Array.isArray(row.commands)) continue;
     for (const [j, line] of row.commands.entries()) {
       if (typeof line !== 'string') continue;
       grammar ??= compileGrammar(commandDefinitions(catalog));
-      const identity = identityOf(commandIdentity(grammar, line));
+      const identity = identityOf(commandIdentity(grammar, line, grammarOptions), lexer);
       const hit = identity?.parameters.find((p) => p.parsed.kind === 'address' && (p.parsed.value.kind === 'ipv4' || p.parsed.value.kind === 'ipv6') && addressKey(String(p.parsed.value.value)) === key);
       if (!hit) continue;
       const fixed = addressKey(bed) === null ? line : line.replace(token(hit.raw), bed);

@@ -1,4 +1,4 @@
-import {compileGrammar,commandIdentity,commandTokens,parseCommandState,type CommandDefinition} from './generated/skills/command-tools/command-check/grammar.ts';
+import {compileGrammar,commandIdentity,commandTokens,lexerParamRefusal,parseCommandState,type CommandDefinition,type CommandGrammarOptions} from './generated/skills/command-tools/command-check/grammar.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import {identityOf,identityKey} from './typed-contract.ts';
 import TYPE from '../tables/declared-type.schema.json' with {type:'json'};
@@ -17,8 +17,9 @@ export function resolvedKey(value:ResolvedCommand):string{
 export function resolvedLine(value:ResolvedCommand):string{
  return [...value.path.split('/').slice(2).map(decodeURIComponent),...[...value.parameters].sort((a,b)=>a.position-b.position).map(parameter=>parameter.raw)].join(' ');
 }
-export function commandTemplate(definitions:readonly CommandDefinition[],line:string,register:string,cellOutputType?:'ipv4'|'ipv6'):CommandTemplate|null{
- const tokens=commandTokens(line);if(!tokens)return null;
+export function commandTemplate(definitions:readonly CommandDefinition[],line:string,register:string,cellOutputType?:'ipv4'|'ipv6',options?:CommandGrammarOptions):CommandTemplate|null{
+ const tokens=commandTokens(line,options?.lexer);if(!tokens)return null;
+ const tokenOnlyOptions=options?.lexer?{lexer:{quote_chars:options.lexer.quote_chars,backslash_escape:options.lexer.backslash_escape}}:undefined;
  const candidates:CommandTemplate[]=[];
  for(const definition of definitions){
   if(!definition.words.every((word,index)=>tokens[index]?.value===word&&!tokens[index].quoted))continue;
@@ -32,7 +33,9 @@ export function commandTemplate(definitions:readonly CommandDefinition[],line:st
     const parameter=signature.params[position],argument=args[token];let result:Binding=null;
     if(argument){
      const dynamic=argument.value.includes('{}')||argument.value.includes('{0}');
-     const accepted=dynamic?(!cellOutputType || (argument.value!=='{}' && argument.value!=='{0}') || parameter.type===cellOutputType) && parameter.type!==undefined&&parameter.type!=='keyword'&&!parameter.unchecked_constraints?.length:parseCommandState(compileGrammar([{path:'/commands/value',words:['value'],signatures:[{...signature,params:[parameter]}]}]),'value '+argument.raw).status==='parsed';
+     const accepted=dynamic
+      ? (!cellOutputType || (argument.value!=='{}' && argument.value!=='{0}') || parameter.type===cellOutputType) && parameter.type!==undefined&&parameter.type!=='keyword'&&!parameter.unchecked_constraints?.length
+      : parseCommandState(compileGrammar([{path:'/commands/value',words:['value'],signatures:[{...signature,params:[parameter]}]}]),'value '+argument.raw,tokenOnlyOptions).status==='parsed' && (!options?.lexer || lexerParamRefusal(signature,parameter,argument,token,options)===null);
      if(accepted){
       const tail=bind(position+1,token+1);
       if(tail)result=tail==='ambiguous'?tail:[{position,token,dynamic},...tail];
@@ -51,7 +54,7 @@ export function commandTemplate(definitions:readonly CommandDefinition[],line:st
    const fixed=bound.filter(b=>!b.dynamic);
    const params=fixed.map(b=>({...signature.params[b.position],optional:false}));
    const literal=[...definition.words,...fixed.map(b=>args[b.token].raw)].join(' ');
-   const identity=identityOf(commandIdentity(compileGrammar([{...definition,signatures:[{...signature,params}]}]),literal));
+   const identity=identityOf(commandIdentity(compileGrammar([{...definition,signatures:[{...signature,params}]}]),literal,tokenOnlyOptions),options?.lexer);
    if(!identity||signature.params.some((p:Record<string,unknown>)=>!p.type||!p.native_type))continue;
    let index=0;
    const parameters=bound.map(({position,token,dynamic}):Parameter|CellParameter=>{
@@ -65,4 +68,25 @@ export function commandTemplate(definitions:readonly CommandDefinition[],line:st
  }
  const unique=[...new Map(candidates.map(candidate=>[resolvedKey(candidate),candidate])).values()];
  return unique.length===1?unique[0]:null;
+}
+export function templateLexerRefusal(definitions:readonly CommandDefinition[],line:string,register:string,cellOutputType?:'ipv4'|'ipv6',options?:CommandGrammarOptions):string|null{
+ if(!options?.lexer)return null;
+ const tokens=commandTokens(line,options.lexer);if(!tokens)return null;
+ const tokenOnlyOptions={lexer:{quote_chars:options.lexer.quote_chars,backslash_escape:options.lexer.backslash_escape}};
+ const base=commandTemplate(definitions,line,register,cellOutputType,tokenOnlyOptions);
+ if(!base)return null;
+ const definition=definitions.find(def=>def.path===base.path&&def.words.every((w,i)=>tokens[i]?.value===w&&!tokens[i]?.quoted));
+ const signature=definition?.signatures.find(sig=>sig.reference===base.signature);
+ if(!definition||!signature)return null;
+ const args=tokens.slice(definition.words.length);
+ const refusals:string[]=[];
+ for(let argIdx=0;argIdx<base.parameters.length;argIdx++){
+  const p=base.parameters[argIdx]!;
+  if(p.parsed.kind==='runtime_cell')continue;
+  const param=signature.params[p.position],tok=args[argIdx];
+  if(!param||!tok)continue;
+  const refusal=lexerParamRefusal(signature,param,tok,argIdx,options);
+  if(refusal)refusals.push(refusal);
+ }
+ return refusals.length?refusals.join('；'):null;
 }

@@ -61,11 +61,11 @@ export function commandDomainPrecheck(input: PrecheckInputs): CommandDomainRepor
   const parsed = planCommands(contract.contract, profile.profile, slots.slots, input.catalog);
   report.gaps.push(...parsed.problems.map(p => gap(p.pointer, p.message, '从原运行补齐明确的目录或计划材料，不猜测命令身份')));
   if (input.catalog.complete !== true) report.gaps.push(gap('/catalog/complete', '命令目录覆盖未声明完整', '补齐冻结目录；本报告只列出能解析的已知部分'));
-  const definitions = commandDefinitions(input.catalog), grammar = compileGrammar(definitions), policy = readCommandPolicy(input.catalog.policy);
+  const definitions = commandDefinitions(input.catalog), grammar = compileGrammar(definitions), policy = readCommandPolicy(input.catalog.policy), lexer = policy?.lexer, grammarOptions = lexer ? { lexer } : undefined;
   const cleanup = contract.contract.cleanup;
   const lines = deviceCommandLines(contract.contract, profile.profile, slots.slots, parsed.answers);
   for (const operation of lines) {
-    const identity = identityOf(commandIdentity(grammar, operation.line));
+    const identity = identityOf(commandIdentity(grammar, operation.line, grammarOptions), lexer);
     const row: PrecheckRow = { object: operation.object, operation: { pointer: operation.pointer, line: operation.line, identity }, rule: null, query: null, gaps: [] };
     report.rows.push(row);
     if (!identity) { row.gaps.push(gap(operation.pointer, '没有与冻结根绑定的完整且唯一类型化命令身份', '使用冻结命令树完整解析，不按命令文字猜测域')); continue; }
@@ -80,9 +80,10 @@ export function commandDomainPrecheck(input: PrecheckInputs): CommandDomainRepor
   return report;
 }
 function queryFor(probe: CommandDomainProbe, object: string, grammar: ReturnType<typeof compileGrammar>, definitions: readonly CatalogCommandDefinition[], policy: ReturnType<typeof readCommandPolicy>, contract: string, source: string, sha256: string, rule: number, gaps: DisclosureGap[]): ReadOnlyQuery | null {
-  const identity = identityOf(commandIdentity(grammar, probe.command));
+  const lexer = policy?.lexer, grammarOptions = lexer ? { lexer } : undefined;
+  const identity = identityOf(commandIdentity(grammar, probe.command, grammarOptions), lexer);
   const bound = definitions.filter(entry => entry.reference === probe.reference && entry.path === identity?.path);
-  const declaredIdentity = identityOf(commandIdentity(compileGrammar(bound), probe.command));
+  const declaredIdentity = identityOf(commandIdentity(compileGrammar(bound), probe.command, grammarOptions), lexer);
   if (!identity || !declaredIdentity || JSON.stringify(identity) !== JSON.stringify(declaredIdentity) || !policy?.read_only.some(path => within(identity.path, path))) {
     gaps.push(gap(`/cleanup/rules/${rule}/probe`, '探测命令引用、完整参数或只读策略未被同一冻结命令树核对', '补齐合法的完整查询及其只读声明；不执行当前探测')); return null;
   }

@@ -12,7 +12,61 @@ import {readCommandPolicy} from './generated/skills/command-tools/command-check/
 import {commandDefinitions,writesConfigurationOf} from './command-obligations.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 const MAX_LISTED=32;
+const CAPTURE_HANDLE_RE=/^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 const quoted=(value:unknown):string=>JSON.stringify(value)??String(value);
+/** Structurally validates paired capture_start / capture_stop steps across any object whose contract/profile enables them. */
+export function captureLifecycleGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots):AuthorityGap[]{
+ const gaps:AuthorityGap[]=[];
+ const active=new Map<string,{object:string;handle:string;stepIndex:number}>();
+ for(const [index,step] of slots.steps.entries()){
+  if(step.method!=='capture_start'&&step.method!=='capture_stop')continue;
+  if(!runtimeMethod(contract,step.object,step.method)||!profile.allowed.some(call=>call.object===step.object&&call.method===step.method))continue;
+  const rawHandle=step.args.length>0?step.args[0]:step.keywords.handle;
+  if(typeof rawHandle!=='string'||!CAPTURE_HANDLE_RE.test(rawHandle)){
+   gaps.push({
+    document:'contract',
+    pointer:step.args.length>0?`/steps/${index}/args/0`:`/steps/${index}`,
+    verdict:'fail',
+    message:`抓包方法 ${step.object}.${step.method} 的 handle 收到 ${shownValue(rawHandle)}，允许匹配 ^[A-Za-z][A-Za-z0-9_-]{0,31}$ 的标识符`,
+   });
+   continue;
+  }
+  const key=`${step.object}\u0000${rawHandle}`;
+  if(step.method==='capture_start'){
+   const prior=active.get(key);
+   if(prior){
+    gaps.push({
+     document:'contract',
+     pointer:`/steps/${index}`,
+     verdict:'fail',
+     message:`对象 ${step.object} 的抓包会话 handle=${shownValue(rawHandle)} 已在第 ${prior.stepIndex+1} 步（/steps/${prior.stepIndex}）开启且尚未关闭，不能重复调用 capture_start`,
+    });
+    continue;
+   }
+   active.set(key,{object:step.object,handle:rawHandle,stepIndex:index});
+  }else{
+   if(!active.has(key)){
+    gaps.push({
+     document:'contract',
+     pointer:`/steps/${index}`,
+     verdict:'fail',
+     message:`对象 ${step.object} 的抓包会话 handle=${shownValue(rawHandle)} 尚未通过 capture_start 开启（或已关闭），不能调用 capture_stop`,
+    });
+    continue;
+   }
+   active.delete(key);
+  }
+ }
+ for(const open of active.values()){
+  gaps.push({
+   document:'contract',
+   pointer:`/steps/${open.stepIndex}`,
+   verdict:'fail',
+   message:`对象 ${open.object} 在第 ${open.stepIndex+1} 步（/steps/${open.stepIndex}）开启的抓包会话 handle=${shownValue(open.handle)} 在计划结束前未调用 capture_stop 关闭`,
+  });
+ }
+ return gaps;
+}
 export const observationIds=(slots:PlanSlots):string[]=>slots.steps.flatMap(step=>step.output&&step.id!==undefined?[step.id]:[]);
 export function responderOutputGaps(slots:PlanSlots,seats:readonly string[]=[]):AuthorityGap[]{
  const meta=blockMeta(slots),rows=slots.block_context?.responders;if(!meta||!Array.isArray(rows))return [];

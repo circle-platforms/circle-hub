@@ -42,7 +42,7 @@ export async function selectCatalog(input:CatalogSelectionInput):Promise<Catalog
   let nodeBytes=start?Buffer.byteLength(JSON.stringify(start.node)):0;
   if(nodeBytes>8*1024*1024)throw new RangeError('目录路径节点超过 8 MiB；拆分目录或计划后重核');
   for(const line of new Set(selection.lines)){
-    const tokens=commandTokens(line);if(!tokens)continue;if(tokens.length>128)throw new RangeError('单条命令超过 128 个语法令牌；拆分计划后重核');
+    const tokens=commandTokens(line)??commandTokens(line,{quote_chars:['"',"'"],backslash_escape:false});if(!tokens)continue;if(tokens.length>128)throw new RangeError('单条命令超过 128 个语法令牌；拆分计划后重核');
     let current=start,segments=[...base];
     for(const token of tokens){
       if(!current||token.quoted)break;

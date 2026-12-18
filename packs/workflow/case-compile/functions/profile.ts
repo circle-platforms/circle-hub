@@ -5,10 +5,11 @@ import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' }
 import { isRecord } from './text.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry, type Problem } from './runtime-contract.ts';
 import { readAuthority } from './typed-contract.ts';
-import type { ManifestBed } from './manifest.ts';
+import { addressKey, type ManifestBed } from './manifest.ts';
 import { readManagedSessions, type ManagedSession } from './managed-sessions.ts';
 import { readTemplate, TemplateError } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 export interface AllowedCall { reviewed?:boolean; object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }
+export interface ResponderService { name: string; host: string; ip?: string; target_addresses?: string[]; temporary_tls_endpoint?: boolean }
 export interface RuntimeProfile {
   block_model?:boolean;
   synthetic: boolean;
@@ -24,6 +25,7 @@ export interface RuntimeProfile {
   hosts: Array<{ object: string; method: string; device: string; ordinal?:number }>;
   allowed: AllowedCall[];
   execution_contexts?: ManagedSession[];
+  responder_services?: ReadonlyArray<ResponderService>;
   denied?: { device: string[]; host: string[] };
   /** Calls the deployment declares to run once before the first case of every workbook (cleaning the devices): each an allowed
    *  device call on a seat, with the arguments as they are to be written. Absent means none. */
@@ -246,5 +248,48 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   if (isRecord(runtime.certification) && runtime.certification.initialization_sha256 !== undefined &&
       (!preparation.length || !contexts.length || initializationDigest(preparation) !== runtime.certification.initialization_sha256))
     issue('/runtime/certification/initialization_sha256', '工作簿初始化声明与受管环境的准备调用不符');
-  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
+  const responderServices: ResponderService[] = [];
+  if (value.responder_services !== undefined) {
+    if (!Array.isArray(value.responder_services) || value.responder_services.length > 64) {
+      issue('/responder_services', 'responder_services 必须是至多 64 项的列表');
+    } else {
+      const seenNames = new Set<string>();
+      for (const [i, raw] of value.responder_services.entries()) {
+        const at = `/responder_services/${i}`;
+        if (!isRecord(raw) || Object.keys(raw).some((key) => !['name', 'host', 'ip', 'target_addresses', 'temporary_tls_endpoint'].includes(key))) {
+          issue(at, 'responder_services 项只写 name、host 及可选的 ip、target_addresses、temporary_tls_endpoint');
+          continue;
+        }
+        if (typeof raw.name !== 'string' || !/^[a-z][a-z0-9_.-]{0,63}$/.test(raw.name) || seenNames.has(raw.name)) {
+          issue(`${at}/name`, '应答者服务名无效或重复');
+          continue;
+        }
+        if (typeof raw.host !== 'string' || !raw.host || (bed && !bed.devices.some((d) => d.name === raw.host))) {
+          issue(`${at}/host`, '应答者服务的 host 必须是该自动化测试环境清单里的设备名');
+          continue;
+        }
+        if (raw.ip !== undefined && (typeof raw.ip !== 'string' || addressKey(raw.ip) === null)) {
+          issue(`${at}/ip`, '应答者服务的 ip 必须是合法 IPv4 或 IPv6 地址');
+          continue;
+        }
+        if (raw.target_addresses !== undefined && (!Array.isArray(raw.target_addresses) || raw.target_addresses.length < 1 || raw.target_addresses.length > 32 || raw.target_addresses.some((addr) => !oneLine(addr)))) {
+          issue(`${at}/target_addresses`, '应答者服务的 target_addresses 必须是 1 至 32 项的非空单行文字列表');
+          continue;
+        }
+        if (raw.temporary_tls_endpoint !== undefined && typeof raw.temporary_tls_endpoint !== 'boolean') {
+          issue(`${at}/temporary_tls_endpoint`, '应答者服务的 temporary_tls_endpoint 必须是布尔值');
+          continue;
+        }
+        seenNames.add(raw.name);
+        responderServices.push({
+          name: raw.name,
+          host: raw.host,
+          ...(typeof raw.ip === 'string' ? { ip: raw.ip } : {}),
+          ...(Array.isArray(raw.target_addresses) ? { target_addresses: [...(raw.target_addresses as string[])] } : {}),
+          ...(typeof raw.temporary_tls_endpoint === 'boolean' ? { temporary_tls_endpoint: raw.temporary_tls_endpoint } : {}),
+        });
+      }
+    }
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

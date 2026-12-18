@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { coreModel, digest, workbookCheckInput } from '../testing/workbook-model.ts';
 import { AUTOID, bedsOf, contractOf, goodData, MANIFEST_DOC, MINDMAP_MODEL } from './test-support.ts';
 import { parseProfile } from './profile.ts';
+import { authoringBrief, buildCompileBrief, renderCompileBriefMd, type BriefKnowledge } from './authoring-brief.ts';
 import { executionContextGaps, executionContextProof, formatUnmatchedClaim, managedSession, requiredContext, unmatchedClaim, unmatchedClaimDetail, verifiedContext } from './managed-sessions.ts';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { generateWorkbook, generateWorkbookSet, executionVolumes } from './generate.ts';
@@ -484,3 +485,294 @@ function withSubjectDocsForManaged(
   }
   return { subject, objects };
 }
+
+test('parseProfile validates optional responder_services and activeResponderHostDevices accepts profile responder_services without modifying inventory.json', () => {
+  const { contractDoc, profileDoc, contract, peerObj, peerGlobal } = twoSeatManagedFixture();
+  const beds = bedsOf();
+
+  // Valid responder_services declaration on profile (e.g. executor-updated profile.json).
+  const withResponderDoc = {
+    ...structuredClone(profileDoc),
+    responder_services: [
+      { name: 'tls-small', host: 'dut1', ip: '192.0.2.130', temporary_tls_endpoint: true },
+      { name: 'ftps-small', host: 'dut1', target_addresses: ['192.0.2.131'] },
+    ],
+  };
+  const okProfile = parseProfile(withResponderDoc, contract, beds);
+  assert.ok(okProfile.ok, JSON.stringify(okProfile));
+  assert.equal(okProfile.profile.responder_services?.length, 2);
+
+  // Invalid responder_services shapes are rejected by parseProfile.
+  for (const bad of [
+    'not-an-array',
+    [{ name: '', host: 'dut1' }],
+    [{ name: 'tls-small', host: 'unknown-device' }],
+    [{ name: 'tls-small', host: 'dut1', ip: 'not-an-ip' }],
+    [{ name: 'tls-small', host: 'dut1', target_addresses: [''] }],
+    [{ name: 'tls-small', host: 'dut1', temporary_tls_endpoint: 'yes' }],
+    [{ name: 'tls-small', host: 'dut1', extra: 1 }],
+  ]) {
+    assert.equal(parseProfile({ ...profileDoc, responder_services: bad }, contract, beds).ok, false, JSON.stringify(bad));
+  }
+
+  const responderSetup = { object: peerObj, method: session.method, args: ['widget health interval 60'], keywords: { context: peerGlobal.id } };
+  const dutStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } };
+  const hostProbe = { object: 'widget-host', method: 'shell', args: ['echo 192.0.2.130'], keywords: {} };
+
+  // Active via profile.responder_services ip (inventory bedServices untouched!).
+  assert.deepEqual(
+    executionContextGaps(okProfile.profile, [responderSetup, dutStep, hostProbe], required),
+    [],
+  );
+
+  // Active via profile.responder_services inheriting ip by name from frozen inventory bedServices (without provisioned_in_task on inventory).
+  const nameOnlyDoc = {
+    ...structuredClone(profileDoc),
+    responder_services: [{ name: 'tls-small', host: 'dut1' }],
+  };
+  const nameOnlyProfile = parseProfile(nameOnlyDoc, contract, beds);
+  assert.ok(nameOnlyProfile.ok, JSON.stringify(nameOnlyProfile));
+  const frozenStaticService = { name: 'tls-small', application: 'https', host: 'dut1', ip: '192.0.2.130', proto: 'tcp' as const, port: 443 };
+  assert.deepEqual(
+    executionContextGaps(nameOnlyProfile.profile, [responderSetup, dutStep, hostProbe], required, {
+      bedServices: [frozenStaticService],
+    }),
+    [],
+  );
+
+  // Unreferenced profile.responder_services still rejects peer global step.
+  assert.ok(
+    executionContextGaps(okProfile.profile, [responderSetup, dutStep], required).some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'),
+  );
+
+  // Responder-only plan still fails required DUT execution invariant.
+  assert.deepEqual(
+    executionContextGaps(okProfile.profile, [responderSetup, hostProbe, { ...dutStep, cleanup: true }], required).map(g => g.verdict),
+    ['inconc'],
+  );
+
+  // End-to-end through checkCommandsKnown + generateWorkbook + readWorkbook with untouched MANIFEST_DOC.
+  const base = fixture();
+  const slots = structuredClone(base.recipe.slots);
+  slots.steps = [responderSetup, dutStep, hostProbe];
+  slots.expects[0].after = 2;
+  const input = {
+    subject: { ...base.input.subject, data: slots, bed_services: MANIFEST_DOC.beds[0].services, execution_context: required },
+    objects: base.input.objects,
+  };
+  const docs = withSubjectDocsForManaged(input, contractDoc, withResponderDoc, MANIFEST_DOC);
+  assert.deepEqual(checkCommandsKnown(docs).map(r => r.verdict), ['pass'], JSON.stringify(checkCommandsKnown(docs)));
+  const recipe = {
+    ...base.recipe, contract, profile: okProfile.profile, slots,
+    fields: { ...base.recipe.fields, execution_context: required, bed_services: MANIFEST_DOC.beds[0].services },
+  };
+  const read = readWorkbook(coreModel(generateWorkbook(recipe)), recipe);
+  assert.ok(read.ok, JSON.stringify(read));
+});
+
+test('authoringBrief and compile-brief disclose non-DUT task-provisioned responder seats and omit DUT-hosted services', () => {
+  const { profileDoc, contract, peerObj } = twoSeatManagedFixture();
+  const withResponders = parseProfile({
+    ...structuredClone(profileDoc),
+    responder_services: [
+      { name: 'ftps-small', host: 'dut1', ip: '192.0.2.130', temporary_tls_endpoint: true },
+      { name: 'dut-local', host: 'dut0', ip: '192.0.2.10' },
+    ],
+  }, contract, bedsOf());
+  assert.ok(withResponders.ok, JSON.stringify(withResponders));
+
+  const root = 'a'.repeat(64);
+  const knowledge: BriefKnowledge = { root, nodes: new Map(), lines: new Map() };
+  const item = {
+    id: 'item-responder',
+    fields: {
+      autoid: AUTOID,
+      title: '应答端分离用例',
+      path: ['文档', '应答端分离用例'],
+      execution_context: required,
+      recomposition: {
+        receipt: 'rec:synthetic',
+        record: {
+          test_case_identifier: { id: AUTOID },
+          traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '在应答端配置服务', quote_ref: `src:${root}/kityminder@1/n/1` }] },
+          test_inputs: { actions: [] },
+          expected_results: { slots: [] },
+          preconditions: [],
+          open_issues: [],
+        },
+      },
+      expected_nodes: [{ reference: `src:${root}/kityminder@1/n/2`, text: 'ok' }],
+    },
+  };
+
+  const text = authoringBrief(
+    item, '01', knowledge, null, null, null,
+    withResponders.profile.execution_contexts, undefined, undefined,
+    { responderServices: withResponders.profile.responder_services, seats: withResponders.profile.seats },
+  )?.text ?? '';
+  assert.match(text, /ftps-small/);
+  assert.match(text, new RegExp(peerObj));
+  assert.match(text, /dut1/);
+  assert.doesNotMatch(text, /dut-local/);
+
+  const brief = buildCompileBrief({
+    item, index: '01', round: 1, attemptLimit: 3, targetPlanPath: 'plans/case.json',
+    knowledge, policy: null,
+    sessions: withResponders.profile.execution_contexts,
+    responderServices: withResponders.profile.responder_services,
+    seats: withResponders.profile.seats,
+  });
+  assert.ok(brief);
+  assert.equal(brief.materials.bed_facts.responder_services?.length, 1);
+  assert.equal(brief.materials.bed_facts.responder_services?.[0]?.name, 'ftps-small');
+  assert.deepEqual(brief.materials.bed_facts.responder_services?.[0]?.seat_objects, [peerObj]);
+  const md = renderCompileBriefMd(brief);
+  assert.match(md, /ftps-small/);
+  assert.match(md, new RegExp(peerObj));
+});
+
+test('single-context segment case allows same-DUT global_only managed steps without satisfying DUT segment execution', () => {
+  const { contractDoc, profileDoc } = documents();
+  const globalSess = { id: 'seat-global', object: session.object, method: session.method, segment: null, identity: 'admin' };
+  const extended = structuredClone(contractDoc) as Record<string, any>;
+  extended.types.context.values.push(globalSess.id);
+  delete extended.effects.effect_0.commands;
+  extended.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget'];
+  const signed = signTypedRuntime(extended);
+  const profDoc = { ...structuredClone(profileDoc), execution_contexts: [...profileDoc.execution_contexts, globalSess] };
+  const contract = contractOf(signed);
+  const parsed = parseProfile(profDoc, contract, bedsOf());
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+
+  const globalStep = { object: session.object, method: session.method, args: ['widget global-setup enable'], keywords: { context: globalSess.id } };
+  const segStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } };
+  const globalCleanup = { object: session.object, method: session.method, args: ['no widget global-setup enable'], keywords: { context: globalSess.id }, cleanup: true };
+  const unmanagedGlobal = { object: session.object, method: 'configure', args: ['widget global-setup enable'], keywords: {} };
+
+  // Direct executionContextGaps: allowed when step index is in globalOnlyStepIndexes AND a non-cleanup segment step exists.
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [globalStep, segStep, globalCleanup], required, {
+      globalOnlyStepIndexes: new Set([0, 2]),
+    }),
+    [],
+  );
+
+  // Without globalOnlyStepIndexes, same-DUT global step is strictly rejected.
+  assert.ok(
+    executionContextGaps(parsed.profile, [globalStep, segStep], required).some(g => g.verdict === 'fail' && g.pointer === '/steps/0/keywords/context'),
+  );
+
+  // Global-only steps alone NEVER satisfy dutExecution (must still execute at least one non-cleanup segment step).
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [globalStep, { ...segStep, cleanup: true }], required, {
+      globalOnlyStepIndexes: new Set([0]),
+    }).map(g => g.verdict),
+    ['inconc'],
+  );
+
+  // Unmanaged method on same DUT is NOT exempted even if index is in globalOnlyStepIndexes.
+  assert.ok(
+    executionContextGaps(parsed.profile, [unmanagedGlobal, segStep], required, {
+      globalOnlyStepIndexes: new Set([0]),
+    }).some(g => g.verdict === 'fail' && g.pointer === '/steps/0/method'),
+  );
+
+  // End-to-end wiring via checkCommandsKnown -> checkContractShape -> generateWorkbook -> readWorkbook!
+  const base = fixture();
+  const catalog = structuredClone(base.input.subject.command_catalog) as Record<string, any>;
+  catalog.policy = {
+    ...catalog.policy,
+    read_only: ['/commands/widget/health', '/commands/show'],
+    global_only_prefixes: ['/commands/widget/global-setup', '/commands/no/widget/global-setup'],
+    inverse_rules: [
+      { source_prefix: '/commands/widget/global-setup', inverse_prefix: '/commands/no/widget/global-setup', leading_parameters: 1 },
+      { source_prefix: '/commands/no/widget/global-setup', inverse_prefix: '/commands/widget/global-setup', leading_parameters: 1 },
+    ],
+  };
+  catalog.entries = [
+    ...catalog.entries,
+    {
+      words: ['widget', 'global-setup'],
+      reference: `tree:${catalog.root}/commands/widget/global-setup`,
+      signatures: [{ id: 'gs1', reference: `src:${catalog.root}/xml@1/x/gs/arguments`, params: [{ name: 'mode', type: 'enum', values: ['enable'], native_type: { name: 'KW', declaration: `src:${catalog.root}/xml@1/x/gs/m`, grammar: 'synthetic-tree@1' } }] }],
+    },
+    {
+      words: ['no', 'widget', 'global-setup'],
+      reference: `tree:${catalog.root}/commands/no/widget/global-setup`,
+      signatures: [{ id: 'ngs1', reference: `src:${catalog.root}/xml@1/x/ngs/arguments`, params: [{ name: 'mode', type: 'enum', values: ['enable'], native_type: { name: 'KW', declaration: `src:${catalog.root}/xml@1/x/ngs/m`, grammar: 'synthetic-tree@1' } }] }],
+    },
+  ];
+  const slots = structuredClone(base.recipe.slots);
+  slots.steps = [globalStep, segStep, globalCleanup];
+  slots.expects[0].after = 2;
+  const input = {
+    subject: { ...base.input.subject, data: slots, command_catalog: catalog, command_identities: undefined, execution_context: required },
+    objects: base.input.objects,
+  };
+  const docs = withSubjectDocsForManaged(input, signed, profDoc, MANIFEST_DOC);
+  assert.deepEqual(checkContractShape(docs).map(o => o.verdict), ['pass'], JSON.stringify(checkContractShape(docs)));
+  assert.deepEqual(checkCommandsKnown(docs).map(o => o.verdict), ['pass'], JSON.stringify(checkCommandsKnown(docs)));
+  const recipe = {
+    ...base.recipe, contract, profile: parsed.profile, slots,
+    fields: { ...base.recipe.fields, execution_context: required, command_catalog: catalog, command_identities: undefined },
+  };
+  const read = readWorkbook(coreModel(generateWorkbook(recipe)), recipe);
+  assert.ok(read.ok, JSON.stringify(read));
+
+  // Non-global_only command on the same global session MUST still fail end-to-end.
+  const badSlots = structuredClone(slots);
+  badSlots.steps = [{ object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: globalSess.id } }, segStep];
+  const badDocs = withSubjectDocsForManaged({ subject: { ...input.subject, data: badSlots }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC);
+  assert.ok(checkContractShape(badDocs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(badDocs)));
+});
+
+test('multi-part execution_parts with segment: null and unnamed segment on the same atom_id resolves and verifies cleanly', () => {
+  const { contract, profile, peerObj, peerGlobal } = twoSeatManagedFixture([
+    { id: 'dut0-global', object: session.object, method: session.method, segment: null, identity: 'admin' },
+  ]);
+  const recomposition = {
+    record: {
+      execution_parts: [
+        { atom_id: 'a1', segment: null, identity: 'admin', depth: 1, quote: '全局准备' },
+        { atom_id: 'a1', segment: { named: false }, identity: { from_plan: true }, depth: 2, quote: '分区内验证' },
+      ],
+    },
+  };
+  const globalStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: 'dut0-global' }, author_step_refs: ['a1'] };
+  const segStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id }, author_step_refs: ['a1'] };
+  const peerStep = { object: peerObj, method: session.method, args: ['widget health interval 60'], keywords: { context: peerGlobal.id } };
+  const responderService = {
+    name: 'tls-small', application: 'https', host: 'dut1', ip: '192.0.2.130', proto: 'tcp' as const, port: 443,
+    provisioned_in_task: true,
+  };
+
+  const scope = requiredContext(undefined, recomposition, profile.execution_contexts, [globalStep, segStep]);
+  assert.deepEqual(scope, [
+    { atom_id: 'a1', segment: null, identity: 'admin' },
+    { atom_id: 'a1', segment: required.segment, identity: required.identity },
+  ]);
+
+  // Both parts satisfied on DUT, plus optional active non-DUT responder seat allowed without counting toward part coverage.
+  assert.deepEqual(
+    executionContextGaps(profile, [peerStep, globalStep, segStep], scope, {
+      bedServices: [responderService],
+      executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+    }),
+    [],
+  );
+
+  // Missing one of the two parts returns inconc.
+  assert.deepEqual(
+    executionContextGaps(profile, [globalStep], scope).map(g => g.verdict),
+    ['inconc'],
+  );
+  // Responder seat alone cannot satisfy either part.
+  assert.deepEqual(
+    executionContextGaps(profile, [peerStep, globalStep], scope, {
+      bedServices: [responderService],
+      executionRequirements: [{ criterion: 'tls-small@1', after: 2 }],
+    }).map(g => g.verdict),
+    ['inconc'],
+  );
+  assert.ok(contract);
+});

@@ -6,6 +6,8 @@ import {checkBlockExpected} from './block-expected.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
+import {runtimeBlocks} from './block-runtime.ts';
+import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {cellInput,cellSyntax} from './cell-selection.ts';
 import {labelOf} from './generated/vocabulary.ts';
 import {planCommands,deviceCommandLines} from './plan-commands.ts';
@@ -128,6 +130,7 @@ export function checkContractShape(input: unknown): Outcome[] {
   const read = slotsOf(s); if (read.errors) return read.errors;
   const covered: RunnerCovered[] = [];
   const unverified = typedPrerequisites(s, read.slots, covered); if (unverified) return unverified;
+  const catalogLexer = readCommandPolicy(isRecord(s.command_catalog) ? s.command_catalog.policy : undefined)?.lexer;
   const out: Outcome[] = [];
   for (const [i, step] of read.slots.steps.entries()) {
     const at = `/data/steps/${i}`; const beforeStep=out.length;
@@ -143,7 +146,7 @@ export function checkContractShape(input: unknown): Outcome[] {
       if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新开运行`, v.pointer)); continue; }
       if ((role === 'device_cli' || role === 'host_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', v.pointer)); continue; }
       if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', v.pointer));
-      if ((role === 'device_cli' || role === 'host_shell') && !hasBalancedCommandText(String(v.value)) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
+      if ((role === 'device_cli' || role === 'host_shell') && !hasBalancedCommandText(String(v.value), role === 'device_cli' ? catalogLexer : undefined) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
       if (role === 'host_shell' && hasShellDynamicSyntax(cellInput(step)&&v.pointer===at+'/args/0'?cellSyntax(String(v.value)):String(v.value))) out.push(refute(s, 'host_shell_dynamic', '主机命令含有扩展、分隔或重定向语法，不符合声明的静态 POSIX 子集语法；改为单一的显式命令', v.pointer));
     }
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,at+'/G')); else throw error; }
@@ -161,6 +164,7 @@ export function checkAddresses(input: unknown): Outcome[] {
   const out:Outcome[]=[];
   const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog);
   const sourceIdentities=Array.isArray(s.command_identities)?s.command_identities:[];
+  const catalogLexer=readCommandPolicy(isRecord(s.command_catalog)?s.command_catalog.policy:undefined)?.lexer;
   // The author's own addresses (decision 115, as SyntheticReference): parsed from the case's command lines by the locked tree.
   const authoredTexts=authoredAddressTexts(s.command_catalog,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const authored=new Set(authoredTexts.keys());
@@ -170,10 +174,10 @@ export function checkAddresses(input: unknown): Outcome[] {
   const authorWrote=(value:string):boolean=>{const key=addressKey(value);return key!==null&&(authored.has(key)||written.has(key));};
   // Decision 228: an author's address the recomposition licensed for rebinding may be replaced too, wherever the command carries it.
   const licensedTexts=licensedAddressTexts(isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
-  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
+  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw,catalogLexer);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
   const allowedSources=():string[]=>{
     const texts=new Map<string,string>();
-    for(const raw of sourceIdentities){const i=identityOf(raw);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
+    for(const raw of sourceIdentities){const i=identityOf(raw,catalogLexer);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
     for(const [key,written] of authoredTexts)if(!texts.has(key))texts.set(key,written);
     for(const [key,written] of licensedTexts)if(!texts.has(key))texts.set(key,written);
     return [...texts.values()];
@@ -306,7 +310,8 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     }
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
-    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell')) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行或主机 shell 步骤，不能指向等待或断言步骤', `${pointer}/after`));
+    const rawOutput = step && Array.isArray(runtimeBlocks(s.contract!)?.output_methods) && runtimeBlocks(s.contract!)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
+    if (!allowed || (!rawOutput && !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell'))) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行、主机 shell 或已声明原文输出方法步骤，不能指向等待或断言步骤', `${pointer}/after`));
   }
   out.push(...assertionsInCommand(s, slots));
   if (out.length) return out;

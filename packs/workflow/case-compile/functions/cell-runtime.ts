@@ -62,14 +62,15 @@ const fill = (template: string, value: string) => template.split('{}').join(valu
 function commandGuard(recipe: GenerationInput, row: ReadExecution, template: string, register: string) {
   const { contract, profile } = recipe, catalog = recipe.fields.command_catalog as CommandCatalog;
   const policy = readCommandPolicy(catalog?.policy);
+  const lexer = policy?.lexer, grammarOptions = lexer ? { lexer } : undefined;
   const definitions = commandDefinitions(catalog);
-  const expected = commandTemplate(definitions, template, register, contract.cellOutputType);
+  const expected = commandTemplate(definitions, template, register, contract.cellOutputType, grammarOptions);
   if (!policy || !expected || credentialIn(policy, expected)) return null;
   const grammar = compileGrammar(definitions), claims = readValueDomainClaims(catalog.value_domains);
   const authority = runtimeMethod(contract, row.object, row.method)?.authority;
   if (!authority) return null;
   return (value: string, rendered: string) => {
-    const actual = identityOf(commandIdentity(grammar, rendered));
+    const actual = identityOf(commandIdentity(grammar, rendered, grammarOptions), lexer);
     if (!actual || credentialIn(policy, actual) || definitionKey(actual) !== definitionKey(expected) ||
         actual.parameters.length !== expected.parameters.length || accessRefusal(contract, profile, catalog, actual, row.object, row.method) ||
         valueDomainMessages(actual, claims).length) return false;

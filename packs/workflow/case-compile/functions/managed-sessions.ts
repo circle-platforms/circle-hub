@@ -119,6 +119,7 @@ export function verifiedContext(authored: unknown, approved: unknown): AuthoredC
 export interface ExecutionContextGapOptions {
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
+  globalOnlyStepIndexes?: ReadonlySet<number>;
 }
 
 function stepAddressKeys(steps: readonly PlanStep[]): { keys: Set<string>; texts: string[] } {
@@ -140,10 +141,12 @@ function stepAddressKeys(steps: readonly PlanStep[]): { keys: Set<string>; texts
   return { keys, texts };
 }
 
-function activeResponderHostDevices(steps: readonly PlanStep[], options?: ExecutionContextGapOptions): Set<string> {
+function activeResponderHostDevices(profile: RuntimeProfile, steps: readonly PlanStep[], options?: ExecutionContextGapOptions): Set<string> {
   const hosts = new Set<string>();
-  if (!Array.isArray(options?.bedServices)) return hosts;
-  const requirements = Array.isArray(options.executionRequirements) ? options.executionRequirements : [];
+  const bedList = Array.isArray(options?.bedServices) ? options.bedServices.filter(isRecord) : [];
+  const profileResponders = Array.isArray(profile.responder_services) ? profile.responder_services : [];
+  if (!bedList.length && !profileResponders.length) return hosts;
+  const requirements = Array.isArray(options?.executionRequirements) ? options.executionRequirements : [];
   const { keys, texts } = stepAddressKeys(steps);
   const referencesTarget = (target: string): boolean => {
     const trimmed = target.trim();
@@ -154,45 +157,69 @@ function activeResponderHostDevices(steps: readonly PlanStep[], options?: Execut
     const pattern = new RegExp(`(?<![A-Za-z0-9._:-])${escaped}(?![A-Za-z0-9._:-])`);
     return texts.some((text) => pattern.test(text));
   };
-  for (const svc of options.bedServices) {
-    if (!isRecord(svc)) continue;
-    if (svc.provisioned_in_task !== true && svc.temporary_tls_endpoint !== true) continue;
-    if (typeof svc.host !== 'string' || !svc.host) continue;
+  const checkCandidate = (svc: { name?: unknown; host?: unknown; ip?: unknown; target_addresses?: unknown }): void => {
+    if (typeof svc.host !== 'string' || !svc.host) return;
     const byRequirement = typeof svc.name === 'string' && svc.name.length > 0 &&
       requirements.some((req) => req.criterion === svc.name || req.criterion.startsWith(svc.name + '@'));
     const byIp = typeof svc.ip === 'string' && svc.ip.length > 0 && referencesTarget(svc.ip);
     const byTargets = Array.isArray(svc.target_addresses) &&
       svc.target_addresses.some((addr) => typeof addr === 'string' && referencesTarget(addr));
     if (byRequirement || byIp || byTargets) hosts.add(svc.host);
+  };
+  for (const svc of bedList) {
+    if (svc.provisioned_in_task !== true && svc.temporary_tls_endpoint !== true) continue;
+    checkCandidate(svc);
+  }
+  for (const svc of profileResponders) {
+    const matchedBed = svc.ip === undefined ? bedList.find((row) => row.name === svc.name) : undefined;
+    checkCandidate({
+      name: svc.name,
+      host: svc.host,
+      ip: svc.ip ?? (typeof matchedBed?.ip === 'string' ? matchedBed.ip : undefined),
+      target_addresses: svc.target_addresses ?? (Array.isArray(matchedBed?.target_addresses) ? matchedBed.target_addresses : undefined),
+    });
   }
   return hosts;
 }
 
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
+  const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
   if (Array.isArray(required)) {
     if (!validParts(required)) return missing('执行部分的身份或动作引用不完整');
+    const dutParts = required.some(part => part.segment !== null)
+      ? required.filter(part => part.segment !== null)
+      : required;
+    const dutDevices = new Set(
+      (profile.execution_contexts ?? [])
+        .filter(row => dutParts.some(part => sameContext(part, row)))
+        .map(row => seatDeviceOf(row.object))
+        .filter((d): d is string => Boolean(d)),
+    );
+    const responderHostDevices = activeResponderHostDevices(profile, steps, options);
     const covered = new Set<number>();
     for (const [index, step] of steps.entries()) {
       const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
       if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
       const session = call.parameters.context === 'execution_context' &&
         managedSession(profile, step.object, step.method, step.keywords.context);
-      if (!session || !required.some(part => sameContext(part, session) && (step.cleanup || step.author_step_refs?.includes(part.atom_id)))) {
-        return [{ document: 'profile', pointer: '/steps/' + index, message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }];
+      const stepDevice = seatDeviceOf(step.object);
+      if (session && required.some(part => sameContext(part, session) && (step.cleanup || step.author_step_refs?.includes(part.atom_id)))) {
+        if (!step.cleanup) for (const [i, part] of required.entries()) {
+          if (sameContext(part, session) && step.author_step_refs?.includes(part.atom_id)) covered.add(i);
+        }
+        continue;
       }
-      if (!step.cleanup) for (const [i, part] of required.entries()) {
-        if (sameContext(part, session) && step.author_step_refs?.includes(part.atom_id)) covered.add(i);
-      }
+      if (session && stepDevice && responderHostDevices.has(stepDevice) && !dutDevices.has(stepDevice)) continue;
+      return [{ document: 'profile', pointer: '/steps/' + index, message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }];
     }
     return covered.size === required.length ? [] : missing('原始动作的执行部分没有逐项绑定到设备调用');
   }
   if (required !== undefined && !validContext(required)) return missing('原始用例的执行上下文不完整或有冲突');
   const choices = required && profile.execution_contexts?.filter(row => sameContext(row, required));
   if (required && !choices?.length) return missing('运行环境没有声明与用例分区和身份一致的受管会话');
-  const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
   const dutDevices = new Set((choices ?? []).map(c => seatDeviceOf(c.object)).filter((d): d is string => Boolean(d)));
-  const responderHostDevices = required ? activeResponderHostDevices(steps, options) : new Set<string>();
+  const responderHostDevices = required ? activeResponderHostDevices(profile, steps, options) : new Set<string>();
   const gaps: AuthorityGap[] = [];
   let dutExecution = false;
   for (const [i, step] of steps.entries()) {
@@ -206,6 +233,16 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     const stepDevice = seatDeviceOf(step.object);
     if (session && sameContext(session, required)) {
       if (!step.cleanup && (!stepDevice || dutDevices.has(stepDevice))) dutExecution = true;
+      continue;
+    }
+    if (
+      required.segment !== null &&
+      session &&
+      session.segment === null &&
+      stepDevice &&
+      dutDevices.has(stepDevice) &&
+      options?.globalOnlyStepIndexes?.has(i) === true
+    ) {
       continue;
     }
     if (stepDevice && responderHostDevices.has(stepDevice) && !dutDevices.has(stepDevice)) {

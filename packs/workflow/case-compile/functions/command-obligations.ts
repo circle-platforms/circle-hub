@@ -57,8 +57,9 @@ export function authoredAddresses(raw:unknown,sourceTexts:readonly string[]):Set
 export function authoredAddressTexts(raw:unknown,sourceTexts:readonly string[]):Map<string,string>{
  const out=new Map<string,string>();
  if(!isRecord(raw)||typeof raw.root!=='string'||!sourceTexts.length)return out;
+ const policy=readCommandPolicy(raw.policy),lexer=policy?.lexer,grammarOptions=lexer?{lexer}:undefined;
  const grammar=compileGrammar(definitions(raw));
- for(const text of sourceTexts)for(const line of commandLines(text)){const identity=identityOf(commandIdentity(grammar,line.text));if(!identity)continue;for(const p of identity.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!out.has(key))out.set(key,written);}}
+ for(const text of sourceTexts)for(const line of commandLines(text)){const identity=identityOf(commandIdentity(grammar,line.text,grammarOptions),lexer);if(!identity)continue;for(const p of identity.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!out.has(key))out.set(key,written);}}
  return out;
 }
 /**
@@ -111,8 +112,8 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
  const gaps:AuthorityGap[]=[];
  const note=(pointer:string,message:string,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,verdict,...(obligation?{obligation}:{})});
  if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法核对作者命令义务','inconc');return gaps;}
- const native=definitions(raw),grammar=compileGrammar(native);
- const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register,cellOutputType):identityOf(commandIdentity(grammar,line));
+ const native=definitions(raw),grammar=compileGrammar(native),lexer=policy?.lexer,grammarOptions=lexer?{lexer}:undefined;
+ const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register,cellOutputType,grammarOptions):identityOf(commandIdentity(grammar,line,grammarOptions),lexer);
  const parsed=operations.map(operation=>({...operation,identity:parseOperation(operation.line,operation.input_register)}));
  if(parsed.some(operation=>!operation.identity)){
   for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,null);
@@ -124,7 +125,7 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
  const authored=new Map<string,{identity:CommandIdentity;count:number}>(),planned=new Map<string,number>();
  const named=new Map<string,{words:string;count:number}>();
  for(const text of sourceTexts)for(const line of commandLines(text)){
-  const identity=identityOf(commandIdentity(grammar,line.text));
+  const identity=identityOf(commandIdentity(grammar,line.text,grammarOptions),lexer);
   if(identity){const key=definitionKey(identity),row=authored.get(key)??{identity,count:0};row.count++;authored.set(key,row);continue;}
   const head=namedCommand(grammar,line.text);
   if(head){const row=named.get(head.path)??{words:head.words,count:0};row.count++;named.set(head.path,row);}
@@ -169,8 +170,8 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
    if(!pair||declared.some(param=>JSON.stringify(param)!==JSON.stringify(declared[0]))){unrepresentable=true;continue;}
    const swapped=pair[0]===value?pair[1]:pair[0];
    const supplied=received?.parameters.find(p=>p.position===parameter.position);
-   const tokens=commandTokens(swapped);
-   const quoted='\"'+swapped.replaceAll('\\','\\\\').replaceAll('\"','\\\"')+'\"';
+   const tokens=commandTokens(swapped,lexer);
+   const quoted='"'+(lexer?.backslash_escape===false?swapped:swapped.replaceAll('\\','\\\\').replaceAll('"','\\"'))+'"';
    const raw=supplied?.parsed.kind==='text'&&supplied.parsed.value===swapped?supplied.raw:tokens?.length===1&&tokens[0].value===swapped?swapped:quoted;
    const words=identity.path.split('/').slice(2).map(decodeURIComponent);
    const line=[...words,...identity.parameters.map(other=>{if(other===parameter)return raw;const same=received?.parameters.find(p=>p.position===other.position&&JSON.stringify(p.parsed)===JSON.stringify(other.parsed));return same?.raw??other.raw;})].join(' ');
@@ -199,7 +200,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
  const prefixInverses=(identity:ResolvedCommand,path:string,rule:Rule,received?:ResolvedCommand)=>{
   const parameters=[...identity.parameters].sort((a,b)=>a.position-b.position);
   const counts=rule.leading_parameters!==undefined?[rule.leading_parameters]:[...new Set(native.filter(definition=>definition.path===path).flatMap(definition=>definition.signatures.flatMap(signature=>Array.from({length:Math.min(signature.params.length,parameters.length)+1},(_,count)=>count))))];
-  const copied=parameters.map((parameter,position)=>{const proposed=received?.parameters.find(value=>value.position===position);return proposed&&commandTokens(parameter.raw)?.[0]?.value===commandTokens(proposed.raw)?.[0]?.value?proposed.raw:parameter.raw;});
+  const copied=parameters.map((parameter,position)=>{const proposed=received?.parameters.find(value=>value.position===position);return proposed&&commandTokens(parameter.raw,lexer)?.[0]?.value===commandTokens(proposed.raw,lexer)?.[0]?.value?proposed.raw:parameter.raw;});
   const inverses=new Map<string,ResolvedCommand>();
   for(const count of counts){if(count>parameters.length)continue;const line=[...path.split('/').slice(2).map(decodeURIComponent),...copied.slice(0,count)].join(' ');const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined);if(inverse&&inverse.path===path&&inverse.parameters.length===count)inverses.set(resolvedKey(inverse),inverse);if(inverses.size>1)break;}
   return inverses;
@@ -237,7 +238,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
  // match is undone; anything not exactly the declared inverse stays live and needs its own cleanup.
  const literalValues=(identity:ResolvedCommand)=>identity.parameters.flatMap(parameter=>{
   if(parameter.parsed.kind!=='text'||!TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??''))return [];
-  const tokens=commandTokens(parameter.raw);return tokens?.length===1?[tokens[0].value]:[];
+  const tokens=commandTokens(parameter.raw,lexer);return tokens?.length===1?[tokens[0].value]:[];
  });
  const replay=(operations:typeof parsed,collect=false)=>{
   const live:typeof main=[],removed:Array<{proof:UndoneConfiguration;inverse:typeof main[number]}>=[];

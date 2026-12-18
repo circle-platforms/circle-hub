@@ -22,7 +22,7 @@ import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory,
 import { parseManifest } from '../functions/manifest.ts';
 import type { Certification } from '../functions/runner-version.ts';
 import type { ManagedSession } from '../functions/managed-sessions.ts';
-import { parseProfile } from '../functions/profile.ts';
+import { parseProfile, type AllowedCall, type ResponderService, type RuntimeProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import type { RunnerCleanup } from '../functions/runtime-contract.ts';
@@ -113,9 +113,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const { runnerCleanup, sessions, certification, bedFactsData } = await loadOptionalBoundSources(directory, bed);
+  const { runnerCleanup, sessions, certification, bedFactsData, allowedCalls, responderServices, seats } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services);
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats });
     if (!brief) { report.without_record++; continue; }
     await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
@@ -212,6 +212,9 @@ export interface RunStructuredContext {
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
+  allowedCalls?: readonly AllowedCall[];
+  responderServices?: readonly ResponderService[];
+  seats?: RuntimeProfile['seats'];
   late?: RunLate | null;
 }
 
@@ -235,6 +238,9 @@ async function loadOptionalBoundSources(
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
+  allowedCalls?: readonly AllowedCall[];
+  responderServices?: readonly ResponderService[];
+  seats?: RuntimeProfile['seats'];
 }> {
   let rawSources: unknown;
   try {
@@ -288,6 +294,9 @@ async function loadOptionalBoundSources(
     runnerCleanup: contract?.cleanup ?? null,
     sessions: profile?.execution_contexts,
     certification: profile?.certification,
+    allowedCalls: profile?.allowed,
+    responderServices: profile?.responder_services,
+    seats: profile?.seats,
   };
 }
 
@@ -302,7 +311,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -326,7 +335,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     bedFactsData,
     triggerTypes,
     failureMarkers,
-    runnerCleanup, sessions, certification,
+    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats,
   };
 }
 
@@ -426,6 +435,7 @@ export function buildSingleCaseStructuredBrief(params: {
     ...(params.scopeText === undefined ? {} : {scopeRulings: extractScopeUserRulings(params.scopeText, ids, target)}),
     runnerCleanup: params.ctx.runnerCleanup,
     sessions: params.ctx.sessions, certification: params.ctx.certification,
+    allowedCalls: params.ctx.allowedCalls, responderServices: params.ctx.responderServices, seats: params.ctx.seats,
     round: params.round,
     mode,
     ...(params.targetPlanPath !== undefined ? { targetPlanPath: params.targetPlanPath } : {}),

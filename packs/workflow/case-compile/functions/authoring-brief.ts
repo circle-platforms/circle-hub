@@ -1,6 +1,7 @@
 import type { Certification } from './runner-version.ts';
 import { actorFromPlan, sameContext, unnamedSegment } from './execution-context.ts';
 import { matchesClaim, requiredContext, type ManagedSession } from './managed-sessions.ts';
+import type { ResponderService, RuntimeProfile } from './profile.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
 import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
@@ -507,6 +508,109 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
   return lines;
 }
 
+export interface ResponderBriefFact {
+  name: string;
+  host: string;
+  seat_objects: string[];
+  ip?: string;
+  target_addresses?: string[];
+  temporary_tls_endpoint?: boolean;
+  calls?: Array<{ object: string; method: string; keywords: { context: string }; segment: string | null; identity: string }>;
+}
+
+export function captureObjectsOf(allowed?: ReadonlyArray<{ object: string; method: string }>): string[] {
+  if (!allowed?.length) return [];
+  const methods = new Map<string, Set<string>>();
+  for (const call of allowed) {
+    const set = methods.get(call.object) ?? new Set<string>();
+    set.add(call.method);
+    methods.set(call.object, set);
+  }
+  return [...methods.entries()]
+    .filter(([, set]) => set.has('capture_start') && set.has('capture_stop'))
+    .map(([object]) => object)
+    .sort();
+}
+
+function captureLines(captureObjects?: readonly string[]): string[] {
+  if (!captureObjects?.length) return [];
+  return [
+    `抓包方法（对象 ${captureObjects.join('、')} 已放行成对的 capture_start / capture_stop）：发流前调用 capture_start(handle, interface, bpf='', *, count=..., timeout=..., flags='') 开启抓包，发流后调用 capture_stop(handle, *, wait=0) 结束并返回抓包原文（可写入 H 列寄存器，经 check_point 断言或取格）；不要通过 cmd_enable 发送交互式抓包 CLI 命令。`,
+  ];
+}
+
+function responderServiceFacts(params: {
+  services?: BedFacts['services'];
+  responderServices?: ReadonlyArray<ResponderService>;
+  seats?: RuntimeProfile['seats'];
+  sessions?: readonly ManagedSession[];
+  execution?: ReturnType<typeof executionFacts>;
+}): ResponderBriefFact[] {
+  const byName = new Map<string, { name: string; host: string; ip?: string; target_addresses?: string[]; temporary_tls_endpoint?: boolean }>();
+  for (const svc of params.services ?? []) {
+    if (svc.provisioned_in_task !== true && svc.temporary_tls_endpoint !== true) continue;
+    byName.set(svc.name, {
+      name: svc.name,
+      host: svc.host,
+      ...(svc.ip ? { ip: svc.ip } : {}),
+      ...(svc.target_addresses?.length ? { target_addresses: [...svc.target_addresses] } : {}),
+      ...(svc.temporary_tls_endpoint ? { temporary_tls_endpoint: true } : {}),
+    });
+  }
+  for (const svc of params.responderServices ?? []) {
+    const existing = byName.get(svc.name);
+    const bedMatch = (params.services ?? []).find((row) => row.name === svc.name);
+    const ip = svc.ip ?? existing?.ip ?? bedMatch?.ip;
+    const targetAddresses = svc.target_addresses ?? existing?.target_addresses ?? bedMatch?.target_addresses;
+    const tempTls = svc.temporary_tls_endpoint ?? existing?.temporary_tls_endpoint;
+    byName.set(svc.name, {
+      name: svc.name,
+      host: svc.host,
+      ...(ip ? { ip } : {}),
+      ...(targetAddresses?.length ? { target_addresses: [...targetAddresses] } : {}),
+      ...(tempTls !== undefined ? { temporary_tls_endpoint: tempTls } : {}),
+    });
+  }
+  if (!byName.size) return [];
+  const seats = params.seats ?? [];
+  const seatDeviceOf = (object: string): string | undefined => seats.find((s) => s.object === object)?.device;
+  const dutDevices = new Set<string>(
+    (params.execution?.calls ?? []).map((call) => seatDeviceOf(call.object)).filter((d): d is string => Boolean(d)),
+  );
+  const out: ResponderBriefFact[] = [];
+  for (const svc of [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (dutDevices.has(svc.host)) continue;
+    const seatObjects = [...new Set(seats.filter((s) => s.device === svc.host).map((s) => s.object))].sort();
+    const calls = (params.sessions ?? [])
+      .filter((s) => seatObjects.includes(s.object))
+      .map((s) => ({ object: s.object, method: s.method, keywords: { context: s.id }, segment: s.segment, identity: s.identity }));
+    out.push({
+      name: svc.name,
+      host: svc.host,
+      seat_objects: seatObjects,
+      ...(svc.ip ? { ip: svc.ip } : {}),
+      ...(svc.target_addresses?.length ? { target_addresses: svc.target_addresses } : {}),
+      ...(svc.temporary_tls_endpoint !== undefined ? { temporary_tls_endpoint: svc.temporary_tls_endpoint } : {}),
+      ...(calls.length ? { calls } : {}),
+    });
+  }
+  return out;
+}
+
+function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
+  if (!responders?.length) return [];
+  return [
+    '任务内应答者服务（托管在非被测主座位上；涉及这些服务及其代理/TLS/证书配置时，应在对应应答者座位的受管会话上配置，不要配在被测主座位上）：',
+    ...responders.map((row) => {
+      const seatText = row.seat_objects.length ? `座位 ${row.seat_objects.join('、')}` : '未映射座位对象';
+      const addrs = [...(row.ip ? [row.ip] : []), ...(row.target_addresses ?? [])];
+      const addrText = addrs.length ? `；地址 ${[...new Set(addrs)].join('、')}` : '';
+      const callsText = row.calls?.length ? `；受管调用 ${row.calls.map((c) => `${c.object}.${c.method}(context=${c.keywords.context})`).join('、')}` : '';
+      return `  · 服务 ${row.name}：托管设备 ${row.host}（${seatText}${addrText}${callsText}）`;
+    }),
+  ];
+}
+
 function serviceLines(services: BedFacts['services']) {
   if (!services?.length) return [];
   const hasAuth = services.some((row) => row.authentication);
@@ -518,12 +622,14 @@ function serviceLines(services: BedFacts['services']) {
   ];
 }
 
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services']): AuthoringBrief | null {
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats'] }): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
   if (!isRecord(item) || !fields || !record) return null;
   const execution = executionFacts(fields, recomposition, sessions, certification);
+  const captureObjects = captureObjectsOf(options?.allowedCalls);
+  const responders = responderServiceFacts({ services, responderServices: options?.responderServices, seats: options?.seats, sessions, execution });
   const segmentScoped = isSegmentScoped(execution, fields.execution_context);
   const collected = collectKnowledgeSets(recomposition!, record, knowledge);
   const commands = segmentScoped
@@ -541,7 +647,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     '设备方法须保持原始用例的调用方式和执行身份。expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
   ];
-  out.push(...executionLines(execution), ...serviceLines(services));
+  out.push(...executionLines(execution), ...serviceLines(services), ...responderServiceLines(responders), ...captureLines(captureObjects));
   if (policy) out.push(`产品声明的命令规则（run.json 的 command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${policy.inverse_alternatives.map((pair) => pair.join('/')).join('、') || '无'}。`
     + (policy.inverse_alternatives.length ? '核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。' : ''));
   else out.push('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。');
@@ -658,6 +764,8 @@ export interface CompileBriefV1 {
     prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: Array<{ atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN }>; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
       services?: BedFacts['services'];
+      responder_services?: ResponderBriefFact[];
+      capture_objects?: string[];
       execution_failure_markers: string[];
       plan_envelope: Record<string, unknown> | null;
     };
@@ -758,6 +866,9 @@ export interface BuildCompileBriefInput {
   runnerCleanup?: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
+  allowedCalls?: ReadonlyArray<{ object: string; method: string }>;
+  responderServices?: ReadonlyArray<ResponderService>;
+  seats?: RuntimeProfile['seats'];
   round?: number;
   attemptLimit?: number;
   mode?: CompileBriefMode;
@@ -809,6 +920,14 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   if (!isRecord(input.item) || !fields || !record) return null;
 
   const execution = executionFacts(fields,recomposition,input.sessions ?? [],input.certification);
+  const captureObjects = captureObjectsOf(input.allowedCalls);
+  const responderBriefServices = responderServiceFacts({
+    services: input.bedFacts?.services,
+    responderServices: input.responderServices,
+    seats: input.seats,
+    sessions: input.sessions,
+    execution,
+  });
   const segmentScoped = isSegmentScoped(execution, fields.execution_context);
   const round = input.round ?? 1;
   const attemptLimit = input.attemptLimit ?? MAX_ROUNDS;
@@ -1006,6 +1125,8 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         blind: input.bedFacts?.blind ?? [],
         backends: input.bedFacts?.backends ?? [],
         ...(input.bedFacts?.services ? { services: input.bedFacts.services } : {}),
+        ...(responderBriefServices.length ? { responder_services: responderBriefServices } : {}),
+        ...(captureObjects.length ? { capture_objects: captureObjects } : {}),
         unknowns: input.bedFacts?.unknowns ?? [],
         trigger_types: [...(input.triggerTypes ?? [])],
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
@@ -1260,6 +1381,7 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
     if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · 未知接口设备（unknowns）：', bf.unknowns.map((u) => `${u.device}（${u.reason}）`).join('；')));
   }
   if (bf.facts_status === 'extracted_from_frozen_manifest') out.push(...serviceLines(bf.services));
+  out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects));
   if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · 可用触发设备类型（trigger_types）：', bf.trigger_types.join('、')));
   if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · 禁止组合（forbidden_combinations）：', bf.forbidden_combinations.join('；')));
   if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · 声明的执行失败标志原话：', bf.execution_failure_markers.join(' | ')));

@@ -72,7 +72,7 @@ export function selectedCatalog(tree: LockedTree, selection: unknown, options: S
     || selection.lines.some((line) => typeof line !== 'string' || Buffer.byteLength(line) > 8192)) return { missing: SELECTION_LIMIT };
   const start = tree.nodes.get(selection.base), visited = new Set<string>(), passed = new Set<string>();
   for (const line of new Set(selection.lines as string[])) {
-    const tokens = commandTokens(line);
+    const tokens = commandTokens(line) ?? commandTokens(line, { quote_chars: ['"', "'"], backslash_escape: false });
     if (!tokens) continue;
     if (tokens.length > 128) return { missing: TOO_MANY_WORDS };
     let current = start;
