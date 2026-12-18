@@ -186,6 +186,15 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
 
 const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + accepted + ' 条，失败 ' + (cases - accepted) + ' 条。', message: '交付目录已组好', cases: [] }) });
 
+test('decision 264: the places go stage by stage: with eight cases and six places every case is given its recomposer before any case is given a writer, and six are at work at most', async () => {
+  const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
+  assert.equal(result.status, 'done', JSON.stringify(result));
+  const firstWriter = world.started.findIndex((label) => label.startsWith('编写 '));
+  assert.deepEqual(world.started.slice(0, firstWriter).sort(), Array.from({ length: 8 }, (_, n) => '重组 0' + n));
+  assert.equal(world.started.filter((label) => label.startsWith('编写 ')).length, 8);
+  assert.equal(world.most(), 6);
+});
+
 test('max device rounds, delivery volume exclusion, and single-case --autoid forwarding work accurately', async () => {
   const maxWorld = await makeWorld({ verdict: () => 'fail', assemble: () => assembled(1, 0) }), rMax = await maxWorld.run(startArgs());
   assert.deepEqual([maxWorld.deviceRuns.n, rMax.status, (maxWorld.delivered[0]!.notes.cases as any)[autoidOf(0)].round], [MAX_ROUNDS, 'done', MAX_ROUNDS]);

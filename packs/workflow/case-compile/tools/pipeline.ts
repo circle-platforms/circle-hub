@@ -61,6 +61,8 @@ export interface CaseState {
   pending?: string;
   ready_sha256?: string;
   audits?: number;
+  /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
+  audit_waits?: boolean;
   /** Jev only: how many times in a row its gates were left unanswered (暂时不可用); a pass of both gates that got its answers starts the count over. */
   jev_unanswered?: number;
   /** Jev only: the earliest time the case is asked again after an unanswered ask (milliseconds, by the pipeline's clock). */
@@ -517,7 +519,9 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   if (!status.satisfied) return again(`Hub 核对这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`);
   c.record_accepted = true; delete c.pending;
   await keepAccepted(state, c);
-  return toWriter(state, c, g);
+  // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
+  c.stage = 'accepted';
+  return null;
 }
 
 async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Action | null> {
@@ -601,7 +605,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     const overBudget = overJevBudget(audited);
     if (overBudget) noteOnce(c, `场景保真：第 ${c.attempts.write} 版计划的题面约 ${overBudget.largest} 个估算 token，超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS}），没有问 Jev；这条用例整个交独立盲审给出结论`);
     if (audited.code !== 0) {
-      if ((await pendingBriefs(audits)).length) return dispatchAudit(c, g);
+      if ((await pendingBriefs(audits)).length) return auditDue(c);
       if (/^参数无效/.test(words(audited))) return again(`场景保真审计做不了：${words(audited)}`);
       stop(c, `场景保真审计没有做完（Jev）：${words(audited)}`); return null;
     }
@@ -614,7 +618,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const audited = await plumbGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits, '--base-url', g.plumb, '--key-stdin']);
   if (unavailable(audited)) return wait(c, `场景保真审计暂时做不了：${words(audited)}`);
   if (audited.code !== 0) {
-    if ((await pendingBriefs(audits)).length) return dispatchAudit(c, g);
+    if ((await pendingBriefs(audits)).length) return auditDue(c);
     if (/^参数无效/.test(words(audited))) return again(`场景保真审计做不了：${words(audited)}`);
     stop(c, `场景保真审计没有做完（Plumb）：${words(audited)}`); return null;
   }
@@ -626,9 +630,13 @@ async function pendingBriefs(audits: string): Promise<string[]> {
   return names.filter((n) => n.endsWith('.brief.json') && !names.includes(n.replace(/\.brief\.json$/, '.verdict.json'))).sort();
 }
 
+/** The case is due a blind audit. It waits for a place (decision 264): fill hands the audit out when no case waits for a recomposition or for a writer. */
+function auditDue(c: CaseState): null { c.stage = 'auditing'; c.audit_waits = true; delete c.pending; return null; }
+const auditWaits = (c: CaseState) => c.stage === 'auditing' && c.audit_waits === true;
+
 async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Action> {
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
-  c.stage = 'auditing'; c.audits = (c.audits ?? 0) + 1; delete c.pending;
+  c.stage = 'auditing'; c.audits = (c.audits ?? 0) + 1; delete c.pending; delete c.audit_waits;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${c.audits}.md`);
   const made = await g.run('case-compile', 'task-brief.ts', ['--role', '保真核对', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(c.decision ? ['--note', c.decision] : [])]);
   if (made.code !== 0) throw new Error(`生成保真盲审任务失败（${c.autoid}）：${words(made)}`);
@@ -659,9 +667,9 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   const again = async (reason: string) => c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`);
   if ((await pendingBriefs(audits)).length) {
-    if (!afterAudit) return dispatchAudit(c, g);
+    if (!afterAudit) return auditDue(c);
     if ((c.audits ?? 0) >= state.max_attempts) { stop(c, `保真盲审 ${c.audits} 次都没有写出判断`); return null; }
-    return dispatchAudit(c, g);
+    return auditDue(c);
   }
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
   if (applied.code !== 0) return again(`场景保真审计没有通过：${words(applied)}`);
@@ -672,7 +680,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       const kept = (name: string) => join(audits, name.replace(/\.verdict\.json$/, reviewSuffix(state)));
       for (const name of unsure) await rename(join(audits, name), kept(name));
       (c.review ??= []).push(reviewNote(state, c, kept(unsure[0]!)));
-      return dispatchAudit(c, g);
+      return auditDue(c);
     }
     // Decision 218: a plan that changed what the original case demands goes back to its writer; the flow does not stop to ask a person.
     return again(`场景保真审计没有通过：${refused}。落实作者前置状态句的每条前置命令都要带 precondition_source（手册逐字引文）并挂在那条作者步骤上，保真核对才按有来源的前置豁免`);
@@ -697,8 +705,14 @@ async function retryWaiting(state: PipelineState, current: CaseState | null, g: 
   }
 }
 
+// The places are given stage by stage (decision 264): while a case waits for its recomposition a free place goes to it, then to a case that waits for a
+// writer, then to one whose blind audit is due. Until then a place a recomposition left went to that case's own writer, so the cases went through in groups of the width.
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
-  const running = () => state.cases.filter((c) => RUNNING.includes(c.stage)).length;
+  const running = () => state.cases.filter((c) => RUNNING.includes(c.stage) && !auditWaits(c)).length;
+  for (const c of state.cases) {
+    if (running() >= state.width) break;
+    if (c.stage === 'queued') actions.push(await dispatchRecompose(state, c, g));
+  }
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'accepted') continue;
@@ -710,17 +724,17 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
   }
   for (const c of state.cases) {
     if (running() >= state.width) break;
-    if (c.stage === 'queued') actions.push(await dispatchRecompose(state, c, g));
+    if (auditWaits(c)) actions.push(await dispatchAudit(c, g));
   }
 }
 
 const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`);
 
 export function summary(state: PipelineState, actions: Action[]): Step {
-  const running = state.cases.filter((c) => RUNNING.includes(c.stage)).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
+  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !auditWaits(c)).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
   const ready = state.cases.filter((c) => c.stage === 'ready').map((c) => c.k);
   const stopped = state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.stopped ?? '', ...(c.retried === state.plan_run ? { retried: true as const } : {}) }));
-  const queued = state.cases.filter((c) => c.stage === 'queued' || c.stage === 'accepted').length;
+  const queued = state.cases.filter((c) => c.stage === 'queued' || c.stage === 'accepted' || auditWaits(c)).length;
   const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.excluded ?? '' }));
   const allDone = !running.length && !queued && !actions.length;
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
@@ -771,7 +785,7 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   await retryWaiting(state, null, g, fresh);
   for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
   await fill(state, g, fresh);
-  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending);
+  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending && !auditWaits(c));
   const lost = running.filter((c) => c.action?.label !== labelOf(c));
   if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务：不能接着派，从 init 重新开始`, '用 pipeline.ts init 重新建状态文件后重试');
   return summary(state, running.map((c) => c.action!));

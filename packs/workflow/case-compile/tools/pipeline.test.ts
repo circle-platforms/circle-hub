@@ -78,7 +78,7 @@ test('init queues every case paired by node and starts six recomposers; the seve
 });
 
 test('resume lists the task of every running case, the one a gate just dispatched among them, and refuses a state that kept no tasks', async () => {
-  await world(7);
+  await world(6);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);
   const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   const started = await resume(state, gates(t.run));
@@ -114,29 +114,22 @@ test('init pairs the cases of a compile run that binds its recomposition after t
   assert.equal((await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model')).cases[1]!.recompose.item, `n/${'c'.repeat(10)}01`);
 });
 
-test('a recomposed case is checked, submitted alone and, once the Hub accepts it, goes to a writer in the slot its recomposer left', async () => {
-  await world(7);
+test('a recomposed case is checked before it is submitted, alone, with the token on standard input only', async () => {
+  await world(6);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);
   const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  for (const c of state.cases.slice(0, 6)) { c.stage = 'recomposing'; c.attempts.recompose = 1; }
+  for (const c of state.cases) { c.stage = 'recomposing'; c.attempts.recompose = 1; }
   await writeFile(join('records', '00.json'), '{}');
-  const step = await next(state, '重组 00', gates(t.run));
-  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['编写 00', 'case-compile:compile-writer']]);
-  assert.equal(step.running.length, 6, 'still six at once');
+  await next(state, '重组 00', gates(t.run));
   const submit = t.calls.find((c) => c.tool === 'recompose/submit-records.ts')!;
   assert.deepEqual(submit.args.slice(-2), ['--partial', 'yes']);
   assert.equal(submit.stdin, 'synthetic-token-1234\n', 'the token goes on standard input only');
   assert.ok(t.calls.findIndex((c) => c.tool === 'recompose/check-record.ts') < t.calls.findIndex((c) => c.tool === 'recompose/submit-records.ts'), 'checked before it is submitted');
-  assert.equal(state.cases[0]!.stage, 'writing');
-  await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const after = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual(after.actions.map((a) => a.label), ['重组 06']);
-  assert.deepEqual(after.ready, ['00']);
 });
 
 const READ_BRIEF = ['产品声明的命令规则（run.json 的 command_policy）：只读前缀 /commands/show；互逆取值 on/off。', '', '### widget name', '# /commands/widget/name', 'widget name <name:string>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/name', 'show widget name', '', '### widget size', '# /commands/widget/size', 'widget size <n:int>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/size', 'show widget size [<unit:string>]'].join('\n');
 async function readWorld(onStart: (line: string, out: string) => void) {
-  await world(7);
+  await world(6);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
   await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
   const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
@@ -224,7 +217,7 @@ test('a Hub answer longer than submit-records prints is read from the file it na
   state.cases[0]!.stage = 'recomposing'; state.cases[0]!.attempts.recompose = 1;
   await writeFile(join('records', '00.json'), '{}');
   const step = await next(state, '重组 00', gates(t.run));
-  assert.deepEqual(step.actions.map((a) => a.label), ['编写 00', '重组 01']);
+  assert.deepEqual(step.actions.map((a) => a.label), ['重组 01', '编写 00']);
   assert.equal(state.cases[0]!.attempts.recompose, 1, 'no second recomposer for a record the Hub accepted');
 });
 
