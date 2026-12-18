@@ -1,3 +1,5 @@
+import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
+import { renderCommandEntries } from '../functions/failure-packet.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { readSourceManifest } from '../functions/source-materials.ts';
@@ -510,6 +512,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   outPath: string;
   scopeRelative: string;
   skillDir: string;
+  packet: FailurePacketBuilt | null;
 }> {
   const role = resolveSubagentRole(options.role);
   if (!role) {
@@ -689,6 +692,23 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       brief += '\n\n## 本次已核验的来源文件\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\n运行记录 ${join(sourceDir.relative, 'run.json')} 有 ${sizeWords(record.bytes)}（Hub 冻结的全文，程序核对用）；本条用得到的内容在本文件列出的输入文件和查询工具的输出里。`);
     } else brief += '\n\n## 来源文件清单缺口\nsources.json 不存在；不能据来源槽名猜测本地文件名。主代理需补齐本次下载的来源清单。';
   }
+  // Decision 263. The failure analysis is handed its material: what the program can establish from the device returns of this round is in the
+  // task file, checked against the files. The writer of a rework is handed the entries of the commands the plan that ran sends, and of
+  // those the analysis asked to be looked at, so that it looks up only what is new.
+  let packet: FailurePacketBuilt | null = null;
+  const packName = 'case-compile@' + String(JSON.parse(await readFile(join(packReal, 'pack.json'), 'utf8').catch(() => '{}')).version ?? '');
+  if (role.key === 'attribute') {
+    const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: briefPath, outPath, caseIds, round, pack: packName, knowledge: runCtx?.knowledge ?? null, priorRounds: priorRounds ?? [] });
+    if ('skipped' in made) brief += '\n\n## Material of this failure\nNot attached: ' + made.skipped + '. Read the device returns named above.';
+    else { packet = made; brief += '\n\n' + made.rendered; }
+  }
+  if (role.key === 'plan' && options.priorReturns !== undefined && options.priorReturns.trim() !== '') {
+    const lastReturns = options.priorReturns.split(',').map((p) => p.trim()).filter(Boolean).at(-1)!, lastNotes = options.priorNotes?.split(',').map((p) => p.trim()).filter(Boolean).at(-1);
+    const hints = lastNotes === undefined ? null : await readFile(join(cwd.canonical, dirname(lastNotes), 'analysis', basename(outPath, '.json') + '.hints.json'), 'utf8').then((t) => JSON.parse(t) as { commands_to_check?: unknown }).catch(() => null);
+    const asked = Array.isArray(hints?.commands_to_check) ? hints.commands_to_check.filter((c): c is string => typeof c === 'string') : [];
+    const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: lastReturns, outPath, caseIds, round: round - 1, pack: packName, knowledge: runCtx?.knowledge ?? null, extraCommands: asked });
+    if (!('skipped' in made) && made.packet.commands.length) brief += '\n\n' + renderCommandEntries(made.packet.commands, made.packet.unknown.filter((u) => u.includes('command tree')));
+  }
   return {
     brief,
     cwd,
@@ -699,6 +719,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     outPath,
     scopeRelative: scopeResolved.relative,
     skillDir: packReal,
+    packet,
   };
 }
 
@@ -792,6 +813,7 @@ export function renderTaskDispatchPrompt(params: {
   lineCount: number;
   longLineCount: number;
   skillDir?: string;
+  handBack?: boolean;
 }): string {
   const longHint = params.longLineCount > 0
     ? `；含 ${params.longLineCount} 行超 ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} 字符逐字行，见文件开头行号提示`
@@ -799,14 +821,14 @@ export function renderTaskDispatchPrompt(params: {
   return [
     `请以 \`subagent_type="${params.subagentType}"\` 执行 \`${params.caseRef}\` 第 ${params.round} 轮${params.roleStageLabel}。`,
     `- 任务文件：${params.taskFile}（共 ${params.lineCount} 行${longHint}）`,
-    `- 目标输出：${params.outPath}`,
-    `用 \`read_file\` 完整读完 \`${params.taskFile}\` 后按要求只写 \`${params.outPath}\`，完工简复路径。`,
+    ...(params.handBack ? [`Read \`${params.taskFile}\` in full, then hand back the structured conclusion. Write no file.`] : [`- 目标输出：${params.outPath}`, `用 \`read_file\` 完整读完 \`${params.taskFile}\` 后按要求只写 \`${params.outPath}\`，完工简复路径。`]),
   ].join('\n');
 }
 
 async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
   canonical: string;
   bytes: Buffer;
+  packet: { canonical: string; bytes: Buffer } | null;
   result: WriteTaskBriefResult;
 }> {
   const meta = await buildTaskBriefWithMeta(options);
@@ -829,10 +851,12 @@ async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
     lineCount: formatted.lineCount,
     longLineCount: formatted.longLines.length,
     skillDir: meta.skillDir,
+    handBack: meta.packet !== null,
   });
   return {
     canonical: taskResolved.canonical,
     bytes,
+    packet: meta.packet === null ? null : { canonical: join(meta.cwd.canonical, meta.packet.file), bytes: Buffer.from(JSON.stringify(meta.packet.packet, null, 1) + '\n', 'utf8') },
     result: {
       taskFile: taskResolved.relative,
       lineCount: formatted.lineCount,
@@ -848,6 +872,7 @@ export async function writeTaskBrief(options: WriteTaskBriefOptions): Promise<Wr
   const staged = await stageTaskBrief(options);
   await mkdir(dirname(staged.canonical), { recursive: true });
   await writeFile(staged.canonical, staged.bytes);
+  if (staged.packet) { await mkdir(dirname(staged.packet.canonical), { recursive: true }); await writeFile(staged.packet.canonical, staged.packet.bytes); }
   return staged.result;
 }
 

@@ -1,6 +1,7 @@
+import { evidenceOf } from '../functions/failure-packet.ts';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1328,13 +1329,28 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
   if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次上机验证是这条用例的第几轮');
   if (!isRecord(input.result)) throw new CallFailure('invalid_parameters', '失败分析的结论不是一个对象', '按交付说明的字段交回：judged、remedy，可带 cause、evidence、attribution、defect_candidate、author_conflict');
-  const note = readNotes({ cases: { [input.autoid]: { ...input.result, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
+  // Decision 263. The conclusion names its evidence (lines of an excerpt of the task file, or of a device output file of the case) and the program
+  // takes the text from the material packet of this analysis, so what is kept is the device's own words. Two fields are not part of the note:
+  // the commands the next writing round should be given, and what was read besides the task file; they are kept beside the packet.
+  const { commands_to_check: commandsToCheck, read_beyond_packet: readBeyond, ...given } = input.result;
+  if (isRecord(given.evidence)) {
+    const packet: unknown = await readFile(join(dirname(input.dir), 'analysis', `${input.index}.packet.json`), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
+    const got = evidenceOf(packet, given.evidence, (file) => { try { return readFileSync(file, 'utf8'); } catch { return null; } });
+    if ('problem' in got) throw new CallFailure('invalid_parameters', got.problem, got.next);
+    given.evidence = got.text;
+  }
+  const note = readNotes({ cases: { [input.autoid]: { ...given, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
   if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不写进去');
   if (input.returns !== undefined) {
     const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(input.returns, input.autoid) });
     if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
   }
   await mkdir(input.dir, { recursive: true });
+  if (Array.isArray(commandsToCheck) || Array.isArray(readBeyond)) {
+    const hints = join(dirname(input.dir), 'analysis', `${input.index}.hints.json`);
+    await mkdir(dirname(hints), { recursive: true });
+    await writeFile(hints, JSON.stringify({ commands_to_check: Array.isArray(commandsToCheck) ? commandsToCheck.filter((c) => typeof c === 'string') : [], read_beyond_packet: Array.isArray(readBeyond) ? readBeyond.filter((f) => typeof f === 'string') : [] }, null, 1) + '\n', { mode: 0o600 });
+  }
   const file = join(input.dir, `${input.index}.json`);
   await writeFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n', { mode: 0o600 });
   return { file, note };
