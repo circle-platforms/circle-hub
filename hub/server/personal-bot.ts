@@ -614,7 +614,7 @@ async function readJsonBody(
 }
 
 const botDisabledBody = () =>
-  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试');
+  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台“Bot 管理”页配置模型并启用当前用户后重试');
 
 /**
  * The copies the Hub keeps of the secrets this member saved in his own Circle, sealed: what the host is handed with each frame for
@@ -744,7 +744,7 @@ export async function handleBot(
       return sendBotJson(
         res,
         400,
-        botError('BOT_INVALID_REQUEST', '请求字段无效', '请核对操作类型与必填字段后重试'),
+        botError('BOT_INVALID_REQUEST', '请求字段无效', '请检查操作类型与必填字段后重试'),
       );
     }
     const renewed = await authenticateAccessOnly(deps.records.principals, req.headers.authorization ?? null);
@@ -765,7 +765,7 @@ export async function handleBot(
       return sendBotJson(
         res,
         400,
-        botError('BOT_INVALID_REQUEST', '成员已保存秘密的密钥请求头格式无效', '请将 Circle 更新到与当前 Hub 兼容的版本后重试'),
+        botError('BOT_INVALID_REQUEST', '用户已保存秘密的密钥请求头格式无效', '请将 Circle 更新到与当前 Hub 兼容的版本后重试'),
       );
     }
     const memberSecretKey = keyHeader;
@@ -1046,7 +1046,7 @@ async function handleChannelFile(
     return sendBotJson(
       res,
       403,
-      botError('BOT_CLIENT_FORBIDDEN', '缺少有效的通道成员身份头', '请在请求头中提供有效的 Bot-Member-Subject 后重试'),
+      botError('BOT_CLIENT_FORBIDDEN', '缺少有效的通道用户身份头', '请在请求头中提供有效的 Bot-Member-Subject 后重试'),
     );
   }
   const issuer = channelIssuer(await readIdentity(deps.records.vault), channel);
@@ -1058,7 +1058,7 @@ async function handleChannelFile(
     return sendBotJson(
       res,
       403,
-      botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台个人设置里绑定外部身份并确认账号启用后重试'),
+      botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效用户', '请用户在控制台个人设置里绑定外部身份并确认账号启用后重试'),
     );
   }
   const stillActive = async () => {
@@ -1111,7 +1111,7 @@ async function handleChannelFile(
     return sendBotJson(
       res,
       403,
-      botError('BOT_CLIENT_FORBIDDEN', '未找到匹配当前成员与投递意图的附件', '请核对投递回执、成员身份及附件摘要是否一致'),
+      botError('BOT_CLIENT_FORBIDDEN', '未找到匹配当前用户与投递意图的附件', '请检查投递回执、用户身份及附件摘要是否一致'),
     );
   }
   return transferBotFile(req, res, deps.config.dataDir, member.id, sha, stillActive, { ...clockOpt, scope: 'files' });
@@ -1126,7 +1126,7 @@ async function handleChannelReceipt(
   const intent = await deps.records.store.getByKey('action', 'chat-intent:' + op.receipt);
   const declared = MemberNotificationIntent.safeParse(intent?.body);
   if (!intent || !declared.success || declared.data.channel !== channelId) {
-    return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '未找到对应的投递意图记录', '请核对回执编号与所属通道后重试'));
+    return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '未找到对应的投递意图记录', '请检查回执编号与所属通道后重试'));
   }
 
   const missingReasons: string[] = [];
@@ -1160,7 +1160,7 @@ async function handleChannelReceipt(
         : null,
     next:
       effectiveOutcome === EffectOutcomeSchema.enum.unknown
-        ? (op.next ?? '核对目标侧记录，不自动重发')
+        ? (op.next ?? '检查目标侧记录，不自动重发')
         : null,
   });
 
@@ -1224,7 +1224,7 @@ async function handleChannelReceipt(
   });
 
   if (!outcome.ok) {
-    return sendBotJson(res, 409, botError('BOT_CONFLICT', outcome.message, '请核对已记录的投递回执状态，勿对终态回执重复提交不同结果'));
+    return sendBotJson(res, 409, botError('BOT_CONFLICT', outcome.message, '请检查已记录的投递回执状态，勿对终态回执重复提交不同结果'));
   }
   const effective = outcome.effective;
 
@@ -1292,7 +1292,7 @@ async function handleChannelNext(
     return sendBotJson(
       res,
       409,
-      botError('BOT_CONFLICT', '待投递的附件与当前本地文件状态冲突', '已向宿主回写未发出状态，请核对附件后重新发起发送'),
+      botError('BOT_CONFLICT', '待投递的附件与当前本地文件状态冲突', '已向宿主回写未发出状态，请检查附件后重新发起发送'),
     );
   }
   const intentPayload = computeIntentPayload(item.text, item.file);
@@ -1395,7 +1395,7 @@ async function handleChannelInbound(
       return sendBotJson(
         res,
         404,
-        botError('BOT_NOT_FOUND', '无法确定答案对应的会话，答案没有送给机器人', '请带上会话编号重新发送，或在 Circle 的「我的机器人」里回答'),
+        botError('BOT_NOT_FOUND', '无法确定答案对应的会话，答案没有送给机器人', '请带上会话编号重新发送，或在 Circle 的“我的机器人”里回答'),
       );
     }
     answeredIn = found[0]!;
@@ -1450,7 +1450,7 @@ async function handleChannelInbound(
       return sendBotJson(
         res,
         409,
-        botError('BOT_CONFLICT', '入站消息请求与既有记录不一致', '请核对平台消息编号与内容，勿用同一消息编号提交不同载荷'),
+        botError('BOT_CONFLICT', '入站消息请求与既有记录不一致', '请检查平台消息编号与内容，勿用同一消息编号提交不同载荷'),
       );
     }
     const healed = await commitChannelStagedFiles(deps.config.dataDir, member.id, files, { now: () => nowMs });
@@ -1483,7 +1483,7 @@ async function handleChannelInbound(
         return sendBotJson(
           res,
           409,
-          botError('BOT_CONFLICT', '入站消息请求与既有记录不一致', '请核对平台消息编号与内容，勿用同一消息编号提交不同载荷'),
+          botError('BOT_CONFLICT', '入站消息请求与既有记录不一致', '请检查平台消息编号与内容，勿用同一消息编号提交不同载荷'),
         );
       }
       const committed = await commitChannelStagedFiles(deps.config.dataDir, member.id, files, {
@@ -1630,7 +1630,7 @@ export async function handleBotChannel(
     return sendBotJson(
       res,
       401,
-      botError('BOT_UNAUTHENTICATED', '通道凭证无效或已停用', '请核对当前启用的私聊通道令牌后重试'),
+      botError('BOT_UNAUTHENTICATED', '通道凭证无效或已停用', '请检查当前启用的私聊通道令牌后重试'),
     );
   }
   if (sha !== undefined) return handleChannelFile(req, res, deps, channel, sha);
@@ -1643,7 +1643,7 @@ export async function handleBotChannel(
       return sendBotJson(
         res,
         400,
-        botError('BOT_INVALID_REQUEST', '通道请求字段无效', '请核对通道操作类型与必填字段后重试'),
+        botError('BOT_INVALID_REQUEST', '通道请求字段无效', '请检查通道操作类型与必填字段后重试'),
       );
     }
     const issuer = channelIssuer(await readIdentity(deps.records.vault), channel);
@@ -1659,7 +1659,7 @@ export async function handleBotChannel(
       return sendBotJson(
         res,
         403,
-        botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台个人设置里绑定外部身份并确认账号启用后重试'),
+        botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效用户', '请用户在控制台个人设置里绑定外部身份并确认账号启用后重试'),
       );
     }
     if (op.action === 'authorize') return sendBotJson(res, 200, { bound: true });

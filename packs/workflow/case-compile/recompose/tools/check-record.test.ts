@@ -106,7 +106,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     );
     const rFull = await runCli(['--file', fullSchema]);
     assert.equal(rFull.code, 1);
-    assert.match(rFull.out, /不得使用完整的 recompose-record@2 结构/);
+    assert.match(rFull.out, /不能使用完整的 recompose-record@2 结构/);
 
     const noItem = join(root, 'no-item.json');
     await writeFile(noItem, JSON.stringify({ method: { kind: 'declared' } }), 'utf8');
@@ -139,7 +139,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     await writeFile(join(oneDir, '01.json'), JSON.stringify(lite(frozen.items[0])), 'utf8');
     const rMissingCase = await runCli(['--file', oneDir, '--run', runDir]);
     assert.equal(rMissingCase.code, 1);
-    assert.match(rMissingCase.out, /还有 1 条原始用例没有重组后的用例/);
+    assert.match(rMissingCase.out, /还有 1 条测试用例没有重组后的用例/);
 
     const rMissing = await runCli(['--file', join(root, 'does-not-exist.json')]);
     assert.equal(rMissing.code, 1);

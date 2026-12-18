@@ -1,5 +1,5 @@
 {
-  "version": 107,
+  "version": 108,
   "elements": [
     {
       "id": "B01",
@@ -966,6 +966,9 @@
       ],
       "changes97": [
         "按 T21 将判定词表统一收敛为 TTCN-3 五元闭集（none / pass / inconc / fail / error）及偏序覆盖规则，取消旧 support/refute/unknown/abstain 取值（来源：briefs/agy-1126-brief.md T21；scratch/design-t5-t21-standards.md §2.1）。"
+      ],
+      "changes108": [
+        "术语整改（决定 262，来源：2026-12-18 所有者审定术语与模型文案整改计划）：修订 8 项词表标签与界面用语（permission_role.user 界面用语改为“用户”、producer_kind.human 界面用语改为“用户”、attribution.author_input 界面用语改为“测试用例的问题”、environment_state 轴标签改为“测试环境状态”、verdict.none 界面用语改为“未执行”、verdict.inconc 界面用语改为“没有得出结论”、disposition.reconcile 与 exit_action.reconcile 标签改为“检查”、pack_kind.skill 界面用语改为“通用 skill”），不改任何协议代码、记录种类或数据库迁移。"
       ]
     },
     {
@@ -4289,7 +4292,7 @@
       ]
     },
     {
-      "rule": "控制台用界面用语：词表的取值或轴带界面用语（ui）时，控制台只显示界面用语，其余显示模型标签；返回给模型的文字仍用模型标签。任务的执行进度（run_phase：awaiting/held/completed/abandoned）、交付处置（delivery_disposition：accepted/rejected/quarantined/pending）与校验结果（TTCN-3 verdict + 非遮蔽 VerdictSummary：pass/fail/inconc/error/none 与 confirmed）分栏派生：有条目 quarantined 时交付处置为派发结果未确认，否则有 pending 时为未完成，否则有 rejected 时为已拒收，全入 accepted 时按 VerdictSummary 与确认状态显示“通过 / 未通过 / 无结论 / 没有上机”及“已确认 / 未确认 / 未知”，未知与未确认判断绝不显示为已确认通过。",
+      "rule": "控制台用界面用语：词表的取值或轴带界面用语（ui）时，控制台只显示界面用语，其余显示模型标签；返回给模型的文字仍用模型标签。任务的执行进度（run_phase：awaiting/held/completed/abandoned）、交付处置（delivery_disposition：accepted/rejected/quarantined/pending）与校验结果（TTCN-3 verdict + 非遮蔽 VerdictSummary：pass/fail/inconc/error/none 与 confirmed）分栏派生：有条目 quarantined 时交付处置为派发结果未确认，否则有 pending 时为未完成，否则有 rejected 时为已拒收，全入 accepted 时按 VerdictSummary 与确认状态显示“通过 / 未通过 / 没有得出结论 / 未执行”及“已确认 / 未确认 / 未知”，未知与未确认判断绝不显示为已确认通过。",
       "tracedTo": [
         "决定（所有者，10-31，简化提案决策第 3 项）",
         "T21"
@@ -9761,7 +9764,7 @@
         {
           "code": "none",
           "label": "未触发",
-          "ui": "未运行"
+          "ui": "未执行"
         },
         {
           "code": "pass",
@@ -9770,7 +9773,7 @@
         {
           "code": "inconc",
           "label": "未知",
-          "ui": "无结论"
+          "ui": "没有得出结论"
         },
         {
           "code": "fail",
@@ -9875,7 +9878,7 @@
         {
           "code": "author_input",
           "label": "作者输入",
-          "ui": "原始用例的问题"
+          "ui": "测试用例的问题"
         },
         {
           "code": "producer_error",
@@ -9951,7 +9954,7 @@
     },
     {
       "axis": "environment_state",
-      "label": "自动化测试环境状态",
+      "label": "测试环境状态",
       "owner": "D07",
       "values": [
         {
@@ -10454,7 +10457,7 @@
       "values": [
         {
           "code": "reconcile",
-          "label": "核对"
+          "label": "检查"
         },
         {
           "code": "keep_unknown",
@@ -10739,7 +10742,7 @@
         {
           "code": "human",
           "label": "人",
-          "ui": "使用者"
+          "ui": "用户"
         }
       ],
       "ui": "生产者类型"
@@ -10824,7 +10827,7 @@
         {
           "code": "skill",
           "label": "通用技能包",
-          "ui": "通用技能"
+          "ui": "通用 skill"
         }
       ]
     },
@@ -10881,8 +10884,7 @@
       "values": [
         {
           "code": "user",
-          "label": "用户",
-          "ui": "成员"
+          "label": "用户"
         },
         {
           "code": "admin",
@@ -11349,7 +11351,7 @@
         },
         {
           "code": "reconcile",
-          "label": "核对"
+          "label": "检查"
         },
         {
           "code": "observe",
@@ -12521,5 +12523,5 @@
     }
   ],
   "kernelMappingNote": "B08 调用日志是 10-21 新增的诊断记录，不进内核。A 组、V01–V04、V06、V07 是主张与结果的字段和词表；P、I 组，C01–C03、C08，T03、T04，K03–K06，D02–D06，R 组是规则、组件与边界，不是新对象。四个对象就是 C01 的四个家；五要素对照见“五要素对照”，五要素留作设计检查单和记录页布局、不作存储分区，按已定的决定表第 11 行执行。",
-  "decisionNote": "10-21 夜用户看过决定表：决定表第 1 行选 (a) 持久部署，第 2 行选 (b)，其余按推荐；通用模型 19 项按推荐。"
+  "decisionNote": "10-21 夜用户看过决定表：决定表第 1 行选 (a) 持久部署，第 2 行选 (b)，其余按推荐；通用模型 19 项按推荐。第 108 版按决定 262（来源：2026-12-18 所有者审定术语与模型文案整改计划）更新 8 项词表标签与界面用语。"
 }

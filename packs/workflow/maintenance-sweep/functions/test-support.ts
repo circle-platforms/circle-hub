@@ -241,7 +241,7 @@ export interface FacetOptions {
 }
 
 /** The note the knowledge views write for cases with steps that are not complete commands (synthetic count). */
-export const unknownNote = (count: number): string => `${count} 个用例缺完整命令身份，未计入命令分面；下一步核对锁定命令树或补完整命令后重读，不把未知当作没有命令`;
+export const unknownNote = (count: number): string => `${count} 个用例缺完整命令身份，未计入命令分面；下一步检查锁定命令树或补完整命令后重读，不把未知当作没有命令`;
 
 // Bind the required synthetic disclosure input for existing projection scenarios. Without options the view is complete
 // and exactly what the earlier versions of this helper built.

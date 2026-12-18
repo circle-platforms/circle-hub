@@ -76,7 +76,7 @@ function item(node: string, label: string, findings: Record<string, unknown>[]) 
 }
 
 function draftResult(changes: Record<string, unknown> = {}) {
-  const finding = judgment('findings', { text: '期望结果不可验证', code: 'coverage_gap', rank: 'major' }, [
+  const finding = judgment('findings', { text: '预期结果不可验证', code: 'coverage_gap', rank: 'major' }, [
     { pointer: '/items/0/slots/findings/0/location', text: loc('c1'), resolution: 'resolved', references: [loc('c1')] },
     { pointer: '/items/0/slots/findings/0/quotes/0', text: '设置探测间隔', resolution: 'resolved', references: [`${loc('c1')}:0-18`] },
     { pointer: '/items/0/slots/findings/0/commands/0', text: 'widget health interval pool1 5', resolution: 'resolved', references: [`tree:${'d'.repeat(64)}/commands/widget/health/interval`] },
@@ -143,7 +143,7 @@ describe('projection of the draft result onto the target', () => {
         reference: `rec:${RECORD}#/partitions/accepted/1/requirements/1/claims/0`,
         code: 'coverage_gap',
         rank: 'major',
-        text: '期望结果不可验证',
+        text: '预期结果不可验证',
         location: loc('c1'),
         quotes: [{ reference: `${loc('c1')}:0-18`, text: '设置探测间隔' }],
         commands: ['widget health interval pool1 5'],

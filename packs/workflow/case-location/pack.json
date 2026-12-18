@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-location",
-  "version": "1.4.15",
+  "version": "1.4.16",
   "kind": "workflow",
   "dependencies": [
     {
@@ -9,16 +9,16 @@
     }
   ],
   "title": "用例定位",
-  "description": "按敏捷测试平台的目录树定出每份测试脑图或每个用例的产品线、版本、版本线、发布火车和模块，给出定位到的版本线在两个名称族的构建候选（别名解析到它所依据的构建）并核对目录和标题里写出的构建名，以及作者显式声明的需求与缺陷编号字段（famx-id-fields@1，不从标题散文抽取）；只含事实要求项，开始运行时由 Hub 直接算出结果",
+  "description": "按敏捷测试平台的目录树定出每份测试脑图或每个用例的产品线、版本、版本线、发布火车和模块，给出定位到的版本线在两个名称族的构建候选（别名解析到它所依据的构建）并检查目录和标题里写出的构建名，以及作者显式声明的需求与缺陷编号字段（famx-id-fields@1，不从标题散文抽取）；只含事实要求，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "9a630a14404426a5e51833db4e2a49aec1910349cfa711f57708ce78a2eef307",
-      "size": 6347
+      "sha256": "4d14c4c84ca14eacc68aae074f7f3ce85c9ea0a0498905255f7e4e92d387bc64",
+      "size": 6596
     },
     {
       "path": "checks.json",
-      "sha256": "0249260526d81ea81a72da84a527a45af8cba630c55da914e5dbbdb2007142de",
+      "sha256": "947d6418802338ee60e12fa6cecf0675e807252917b5d91490eb99272c343759",
       "size": 580
     },
     {
@@ -48,7 +48,7 @@
     },
     {
       "path": "functions/locate.ts",
-      "sha256": "39830cc84605a9c0a3f587ce6b859b52a3476656e7df9a8e4fa5e5af3d908b75",
+      "sha256": "d07b3d91911b97621e0c902fd044289c6d7cd9bc3f4eef186ccbcd238da92268",
       "size": 37682
     },
     {
@@ -78,7 +78,7 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "18122078c640f1836deabbb47451d713523a2c32ec3d9e3afc344476fe42281e",
+      "sha256": "bdaa6a8d4eaaa1f1434578e0b3526f68213102a59186019f92c8dc18894a73b0",
       "size": 1753
     },
     {
@@ -88,22 +88,22 @@
     },
     {
       "path": "samples/negative/candidates-other-line-and-unknown.json",
-      "sha256": "b51725e5d18fa42692447ea0a4fa520afc8de6fa89e654c5f4162ec5365d3539",
+      "sha256": "fd9981800c19966bf01038ab98291d024599d512d41395721e9d9dbfc1d58d8e",
       "size": 3604
     },
     {
       "path": "samples/negative/declared-line-conflict.json",
-      "sha256": "ccad665b821e54667ceca393c19c4133a93fcbe7b75e4c891d5c31acf45bb504",
+      "sha256": "8d1322385474620a17145754e2915e87177ec99ffae7676b8f728f80dbeac2c7",
       "size": 2323
     },
     {
       "path": "samples/negative/declared-product-conflict.json",
-      "sha256": "bbad18a63384a8a3a9ce19257f0254cb19decc47c951981c7b48ca86e1910007",
+      "sha256": "83ff6cf3e0b4b2e86030895baac937d9af47e696b3b01574739c0009dfcfd6ff",
       "size": 2464
     },
     {
       "path": "samples/negative/trees-that-are-no-facts.json",
-      "sha256": "67400158ddb6e45185dccc6483f00c3670da3be087385e13c898ad6ea6fe086e",
+      "sha256": "b15d62ca76a7a04507ef6441230c40f6d9db4bb4fa5c5be336a5ca7b4dadcc87",
       "size": 5235
     },
     {
@@ -133,12 +133,12 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "d22d16e16b7607ef43c1c71ad24ee3875af9a81203ad52a1256b1da47a353c1b",
+      "sha256": "3640c6b83ae1770bab73b83eb16e26eb859ef72a7acf2452f7522628737c1e34",
       "size": 6107
     },
     {
       "path": "workflow.json",
-      "sha256": "353034fa40173051882e80cfc24cfcab1f778b3e4bcee3c017b16c0001688676",
+      "sha256": "8346ca3c138bb7cece910c02b5c33a95408ea5bc8f5e753c7b1353225773eb2e",
       "size": 3122
     }
   ]

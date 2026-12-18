@@ -47,18 +47,18 @@ async function privateText(path: string): Promise<string> {
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
 async function envelope(context: PlatformContext, id: string, authorizationContext?: string): Promise<Envelope> {
   const value = JSON.parse(await privateText(paths(context, id).request)) as Envelope;
-  if (value.operationId !== id || !Number.isFinite(value.ackDeadline)) throw new PlatformError('初始化请求无法核对');
+  if (value.operationId !== id || !Number.isFinite(value.ackDeadline)) throw new PlatformError('初始化请求无法验证');
   auth(value.authorizationContext);
   if (authorizationContext !== undefined && value.authorizationContext !== authorizationContext) throw new PlatformError('对象不存在或无权读取');
   return { ...value, request: parseResetRequest(value.request) };
 }
 async function status(context: PlatformContext, id: string): Promise<PrivateStatus> {
   const value = JSON.parse(await privateText(paths(context, id).status)) as PrivateStatus;
-  if (value.operationId !== id || typeof value.completed !== 'boolean' || typeof value.running !== 'boolean' || typeof value.acknowledged !== 'boolean') throw new PlatformError('初始化状态无法核对');
+  if (value.operationId !== id || typeof value.completed !== 'boolean' || typeof value.running !== 'boolean' || typeof value.acknowledged !== 'boolean') throw new PlatformError('初始化状态无法验证');
   if (!value.completed) {
     let error: ResetWorkerStatus['error'];
     if (value.workerPid !== undefined) {
-      if (!Number.isSafeInteger(value.workerPid) || value.workerPid < 1) throw new PlatformError('初始化进程编号无法核对');
+      if (!Number.isSafeInteger(value.workerPid) || value.workerPid < 1) throw new PlatformError('初始化进程编号无法验证');
       try { process.kill(value.workerPid, 0); }
       catch (cause) {
         const code = (cause as NodeJS.ErrnoException).code;

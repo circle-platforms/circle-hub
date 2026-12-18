@@ -40,7 +40,7 @@ function expandOne(placeholder: string, kind: string, length: number, prefix: st
   const labels = literal.split('.').map((label) => label.length);
   if (labels.some((n) => n === 0)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分有空的一段（连续的点或首尾的点）`, "移除固定域名前后缀中的连续点和会形成空段的首尾点后重试");
   if (labels.some((n) => n > MAX_LABEL)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分有一段超过 ${MAX_LABEL} 字符；要一段超长时写 {{name:N}}`, "缩短固定域名每段至 63 字符以内；需要超长单段的用例明确使用 {{name:N}}");
-  if (literal.length !== length) throw new CallFailure("temporarily_unavailable", `占位 ${placeholder} 展开后是 ${literal.length} 字符，不是 ${length}`, "停止使用本次展开结果；请维护者核对长度占位生成器，再用相同占位重新生成");
+  if (literal.length !== length) throw new CallFailure("temporarily_unavailable", `占位 ${placeholder} 展开后是 ${literal.length} 字符，不是 ${length}`, "停止使用本次展开结果；请维护者检查长度占位生成器，再用相同占位重新生成");
   return { placeholder, literal, length, labels };
 }
 

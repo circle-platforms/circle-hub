@@ -82,7 +82,7 @@ export function totalsOutcome(subject: unknown): CheckOutcome {
     };
   }
   let statement = '合计：'+summaryOf(counts,quality)+`。看板覆盖已索引文档的每一个用例（${COMMANDLESS_CASES}按 commands 空组计数，也计入合计）；未判断不当明确或含糊，含糊率仅描述已受理判断的子集，以模型判断为前提；没有读到的来源不在其中，所以它描述的是已索引的用例，不是整套测试`;
-  if (facts.types) statement += '；只按标签观察六种测试类型，其余 18 个模板类别需要路径、标题、步骤和期望原文，这些视图看不到，另用模板查缺读取原文';
+  if (facts.types) statement += '；只按标签观察六种测试类型，其余 18 个模板类别需要路径、标题、步骤和预期结果原文，这些视图看不到，另用模板查缺读取原文';
   if (facts.placement) statement += `；${COMMANDLESS_CASES} ${facts.placement.unplaced} 个，计入合计` + (facts.placement.skipped > 0 ? `；${COMMANDLESS_CASES}计数只覆盖已索引的来源，另有 ${facts.placement.skipped} 份来源未读，下一步同步这些来源后重跑` : '');
   if (view.skipped > 0) statement += `；有 ${view.skipped} 份列出的来源没有读取，其中的用例不在计数里`;
   if (view.truncated) statement += '；视图被截断，合计只覆盖列出的部分';

@@ -34,6 +34,7 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['workflow/knowledge-contribution/SKILL.md', 'knowledge-contribution'],
   ['workflow/knowledge-contribution/tools/jev/SKILL.md', 'jev'],
   ['workflow/knowledge-contribution/tools/operation-capture/SKILL.md', 'operation-capture'],
+  ['workflow/knowledge-flow/SKILL.md', 'knowledge-flow'],
   ['workflow/maintenance-sweep/SKILL.md', 'maintenance-sweep'],
   ['workflow/quality-board/SKILL.md', 'quality-board'],
   ['workflow/regression-scope/SKILL.md', 'regression-scope'],
@@ -44,16 +45,29 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['workflow/traceability/SKILL.md', 'traceability'],
 ];
 
-test('every skill a client loads names itself and says in Chinese when it applies', () => {
+function unwrapYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return JSON.parse(trimmed) as string;
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replaceAll("''", "'");
+  }
+  return trimmed;
+}
+
+test('every skill a client loads names itself and gives a bilingual English-purpose + Chinese-trigger description', () => {
   for (const [path, name] of SKILLS) {
     const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     const head = /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
     assert.ok(head, `${path}: frontmatter`);
-    assert.equal(head![1], name, path);
-    const description = head![2]!;
-    assert.match(description, /\p{Script=Han}/u, path);
-    assert.match(description, /时使用|内嵌使用|用于/, `${path}: when it applies`);
-    assert.doesNotMatch(description, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, `${path}: no English sentence`);
-    assert.ok(description.length <= 1024, path);
+    assert.equal(unwrapYamlScalar(head![1]!), name, path);
+    const description = unwrapYamlScalar(head![2]!);
+    assert.match(description, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, `${path}: English purpose/trigger sentence`);
+    assert.match(description, /\p{Script=Han}/u, `${path}: Chinese trigger phrases`);
+    assert.doesNotMatch(description, /[「」]/, `${path}: use “” instead of 「」`);
+    assert.ok(description.length <= 1024, `${path}: description length <= 1024 (got ${description.length})`);
+    assert.ok(text.split('\n').length < 500, `${path}: < 500 lines`);
+    assert.doesNotMatch(text, /(?<!\\)\$[0-9]/, `${path}: escape literal $<digit>`);
   }
 });

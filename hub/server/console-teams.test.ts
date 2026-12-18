@@ -207,7 +207,7 @@ test('teamDetailPage lists executor assignments under 测试环境 with target n
   const body = String(page.body);
   assert.match(body, /合成实验室/);
   assert.match(body, /测试环境分配/);
-  assert.match(body, /测试环境的分配只决定成员的「我能做的事」列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。/);
+  assert.match(body, /测试环境的分配只决定用户的“我能做的事”列出哪些测试环境；谁能预订和测试执行按工作流的分配和预订规则判断。/);
   assert.match(body, /<dt>业务系统<\/dt><dd>1<\/dd>/);
   assert.match(body, /<dt>测试环境<\/dt><dd>1<\/dd>/);
   assert.match(body, /name="resources" value="res_unassigned"/);

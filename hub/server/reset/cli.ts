@@ -33,7 +33,7 @@ export async function resetCommand(args: readonly string[], context: PlatformCon
   if (parsed.worker) return runResetWorker(context, parsed.worker, request => resetData(context, request, ports));
   try {
     const report = await resetData(context, parsed.request!, ports);
-    io.stdout(`重建已完成；原数据库归档：${report.archive}；已核对备份：${report.backup}`);
+    io.stdout(`重建已完成；原数据库归档：${report.archive}；已验证备份：${report.backup}`);
     if (report.botRuntime === 'cleaned') io.stdout('已清理 <数据目录>/bot-runtime 下的机器人私聊附件与通道暂存；keys/ 与 vault/ 保留不变');
     else if (report.botRuntime === 'retained') io.stdout('保留 <数据目录>/bot-runtime 下的机器人私聊附件与通道暂存（仅清空配置的 config/all 重置会清理）');
     for (const count of report.counts) io.stdout(`${RESET_SCOPE_LABEL[count.scope]}：保留 ${count.retained}；${count.cleared === null ? '未按业务形状分类，数量见归档表计数' : `清除 ${count.cleared}`}`);
@@ -44,7 +44,7 @@ export async function resetCommand(args: readonly string[], context: PlatformCon
     if (error instanceof ResetBlocked) for (const problem of error.problems) { io.stderr(problem.reason); io.stderr('下一步：'); io.stderr(problem.nextAction); }
     else if (error instanceof RecoveryConflictError) io.stderr(error.message);
     else if (error instanceof ResetFailure) io.stderr(error.message);
-    else io.stderr('重建未完成：执行条件未能核对；检查私有备份和恢复状态后重试，未输出原始异常');
+    else io.stderr('重建未完成：执行条件未能验证；检查私有备份和恢复状态后重试，未输出原始异常');
     return 1;
   }
 }

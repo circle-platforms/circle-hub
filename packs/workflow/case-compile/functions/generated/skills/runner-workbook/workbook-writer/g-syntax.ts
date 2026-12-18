@@ -67,7 +67,7 @@ function quote(fragment: string): string {
 const equalArguments = (a: GArguments, b: GArguments): boolean => JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(Object.entries(a.keywords).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0)) === JSON.stringify(Object.entries(b.keywords).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0));
 export function encodeG(input: GArguments, options: GOptions = {}): string {
   if (options.literalAssertion) {
-    if (input.args.length !== 1 || Object.keys(input.keywords).length || !input.args[0]) fail('assertion_literal', '字面断言只收一个非空原样期望');
+    if (input.args.length !== 1 || Object.keys(input.keywords).length || !input.args[0]) fail('assertion_literal', '字面断言只收一个非空原样预期结果');
     return input.args[0];
   }
   if (!input.args.length && !Object.keys(input.keywords).length) fail('empty_cell', '空 G 会传入文字 None，不能表示零个参数');

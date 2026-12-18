@@ -711,7 +711,7 @@ error. A source reference without the authorized run continues to use the reader
 
 `ingest` 仍在异步工作前复制输入。新增的内部 SDK 方法 `ingestTransferred` 明确消费完整可转移缓冲区：调用方及其全部别名会被分离；池化切片等不可转移输入仍复制快照。其余来源、权限、凭据扫描、受理与入库规则共用原路径。调用方不可再次使用被消费的输入。
 
-`getTexts` 按有界窗口批量读取并核对每个记录摘要，返回的是文本而非已校验业务对象，消费者仍须核对 JSON 和对应业务合约。`findFirstMany` 保留逐值查询的最早记录选择，单次 SQL 内按索引查询；规范编码和摘要以固定块避免整份中间字符串。当前改进由集成者接收；合成冷读不再断言进程峰值 RSS，改为断言流式读取同时持有的分段和大答复的转移（见知识包 README）；原三分之一目标保留为后续项。这里只证明合成路径，不代表持久部署或发布验证。
+`getTexts` 按有界窗口批量读取并验证每个记录摘要，返回的是文本而非已校验业务对象，消费者仍须检查 JSON 和对应业务合约。`findFirstMany` 保留逐值查询的最早记录选择，单次 SQL 内按索引查询；规范编码和摘要以固定块避免整份中间字符串。当前改进由集成者接收；合成冷读不再断言进程峰值 RSS，改为断言流式读取同时持有的分段和大答复的转移（见知识包 README）；原三分之一目标保留为后续项。这里只证明合成路径，不代表持久部署或发布验证。
 
 合成测量、预算和后续项见[视图性能任务页](../../docs/hub-r4-tasks/hub-view-perf.md)。
 
@@ -725,7 +725,7 @@ error. A source reference without the authorized run continues to use the reader
 
 决定 125 当时追加三处可变存储。迁移合并成一份基线以后，它们按 `migrations.ts` 现在的编号落在：`oauth_clients` 和 `tokens.client_id` 在基线（迁移 1）里，`invitations` 也在基线里、由迁移 7 `drop_invitations` 删除，`tokens.scope` 由迁移 3 `token_scope` 加上。已应用迁移的 SQL 不变（`migrations.snapshot.test.ts` 固定每一条的名字和摘要，以及 `migrations.ts` 的文件摘要）：
 
-- `oauth_clients`：客户端自己登记的名字（1–100 字，无控制字符）和 1–10 个回调地址；`registerClient` 在 10 分钟窗口内最多接受 100 次登记，超出抛 `LimitError`（按 `CLIENT_LOCK` 串行，并发时也不超），并顺带删除一天内没换到令牌的客户端（每次至多 100 个）。`client(id)` 查找。
+- `oauth_clients`：客户端自己登记的名字（1–100 字，无控制字符）和 1–10 个回调地址；`registerClient` 在 10 分钟窗口内最多接受 100 次登记，超出抛 `LimitError`（按 `CLIENT_LOCK` 串行，并发时也不超），并顺带删除一天内没换到令牌的客户端（每次最多 100 个）。`client(id)` 查找。
 - `invitations`：邀请码随决定 212（所有者 2026-12-02）停用，迁移 7 删除这张表，`invite`、`checkInvitation`、`takeInvitation` 和 `invitations` 不再存在；标准授权的账号是浏览器登录控制台的账号。
 - `tokens.client_id`、`tokens.scope`：`issueToken(by, userId, label, client, scope)` 签发的令牌属于哪个已登记的客户端与 `token_scope`（迁移 3 `token_scope` 新增 `scope text[] NOT NULL DEFAULT '{}'`，只允许 `'bot'`；模型第 95 版起经 OAuth 签发的令牌不带范围，列和词表留着，让此前签出的令牌照常读出），`TokenInfo.client`、`TokenInfo.scope` 读出；不存在的客户端或未注册的 scope 拒签。`revokeTokenValue(token)` 按令牌值吊销（RFC 7009：持有者可吊销），吊销人记为令牌所属账号。
 
@@ -733,7 +733,7 @@ error. A source reference without the authorized run continues to use the reader
 
 `RecordStore.countIndexed`（决定 126）：一条 SQL 统计一组 (key, value) 索引项下的不同记录，按记录类型和 `created_at >= since` 过滤，有上限；不读记录正文。控制台用它统计知识条目近 30 天被引用的次数。
 
-`RecordStore.addIndex`（决定 127）：给一条已存的记录追加索引项。索引是派生的、只追加的（`record_index` 的触发器不许修改和删除），记录本身和摘要不变；已有的项保留、不重复，一条记录合计至多 200 项，不存在的记录不加，返回加了几项。运行引擎用它给索引之前受理的提交补上所引知识的索引。测试：`add-index.test.ts`。
+`RecordStore.addIndex`（决定 127）：给一条已存的记录追加索引项。索引是派生的、只追加的（`record_index` 的触发器不许修改和删除），记录本身和摘要不变；已有的项保留、不重复，一条记录合计最多 200 项，不存在的记录不加，返回加了几项。运行引擎用它给索引之前受理的提交补上所引知识的索引。测试：`add-index.test.ts`。
 
 The second knowledge-space review adds `Artifacts.recordUploadRefusal` for a trusted caller after its enclosing transaction
 has rolled back. It appends safe scan/digest/uploader metadata only and never stores original bytes. Ordinary upload
@@ -1200,7 +1200,7 @@ The integrator, as contracts owner, approved the model change on 2026-11-04. Mod
 `token_issuance` (`token-issuance@1`, `contracts/src/tokens.ts`), and one R01 vocabulary axis, `token_action`
 (签发 `issue`, 使用 `use`, 吊销 `revoke`); R01 R[12] states the rule. One kind with an action field follows the
 precedent of `knowledge_space_grant` with `knowledge_grant_action`, and keeps the record name the console interface
-document had asked for (「令牌签发」). The subject is told apart by which id the body carries (`token` or `invitation`),
+document had asked for (“令牌签发”). The subject is told apart by which id the body carries (`token` or `invitation`),
 so no second axis is needed. The body is a closed union of four shapes; since decision 212 (2026-12-02) retired
 invitation codes nothing writes the two invitation shapes, and the records written before stay as they are:
 
@@ -1314,7 +1314,7 @@ configuration or administrator bypass is introduced. Separate per-team knowledge
 
 集成者当日 14:57 重新裁定：原 M2/C2 显式预检、文件和摘要应用的方案不进入今晚版本。今晚继续只使用版本 1 基线，已有库不需要运行额外迁移命令；原工作流授权、预订、血缘与互斥规则继续执行。原候选源码与合成验证留在独立设计分支，不作为今晚启动或自动升级保证。
 
-下一版设计须满足：安装和重启的一步自动升级、需要决定时运行维护页面、保留正在进行的运行和预订、普通分配中显示保留权限、改数据前说明实际回退限制，以及不要求管理员处理内部编号。读取旧数据和保留相同授权语义是两件事；旧严格程序拒绝新增迁移，忽略新限制的旧程序也不是安全的权限回退目标。跨重启远端上机验证的保活与恢复仍需专门实现，不能用清场替代这项保证。
+下一版设计须满足：安装和重启的一步自动升级、需要决定时运行维护页面、保留正在进行的运行和预订、普通分配中显示保留权限、改数据前说明实际回退限制，以及不要求管理员处理内部编号。读取旧数据和保留相同授权语义是两件事；旧严格程序拒绝新增迁移，忽略新限制的旧程序也不是安全的权限回退目标。跨重启远端测试执行的保活与恢复仍需专门实现，不能用清场替代这项保证。
 
 ## Call-log session filter (decision 180)
 

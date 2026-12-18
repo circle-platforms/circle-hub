@@ -61,7 +61,7 @@ export function standardDocument(): ToyDocument {
       {
         id: 'g2oddsaaaaaa',
         text: '异常',
-        cases: [{ id: 'c4dddddddddd', title: '没有期望结果的用例', tags: ['function'], expected: [] }],
+        cases: [{ id: 'c4dddddddddd', title: '没有预期结果的用例', tags: ['function'], expected: [] }],
       },
     ],
   };

@@ -452,7 +452,7 @@ test('F6: recoverPendingReset throws explicit conflict error naming path when bo
       assert.ok(error instanceof Error);
       assert.match(error.message, /^上次重建的原库或原文件恢复冲突（/);
       assert.ok(error.message.includes(botRuntimeFilesPath), error.message);
-      assert.match(error.message, /请核对后清理或移走冲突目录再重试，全部归档和恢复记录已保留$/);
+      assert.match(error.message, /请检查后清理或移走冲突目录再重试，全部归档和恢复记录已保留$/);
       return true;
     },
   );
@@ -471,7 +471,7 @@ test('F6: recoverPendingReset throws explicit conflict error naming path when bo
       assert.match(error.message, /^上次重建的原库或原文件恢复冲突（/);
       assert.ok(error.message.includes(conflictingFilePath), error.message);
       assert.match(error.message, /同名文件内容不一致/);
-      assert.match(error.message, /请核对后清理或移走冲突目录再重试，全部归档和恢复记录已保留$/);
+      assert.match(error.message, /请检查后清理或移走冲突目录再重试，全部归档和恢复记录已保留$/);
       return true;
     },
   );
@@ -565,7 +565,7 @@ test('M1: resetCommand surfaces RecoveryConflictError with path, reason, remedia
   assert.ok(errText.includes(conflictingFilePath), errText);
   assert.ok(errText.includes('同名文件内容不一致'), errText);
   assert.ok(errText.includes('服务当前已停止且没有重新启动'), errText);
-  assert.ok(errText.includes('请核对后清理或移走冲突目录再重试，全部归档和恢复记录已保留'), errText);
+  assert.ok(errText.includes('请检查后清理或移走冲突目录再重试，全部归档和恢复记录已保留'), errText);
   assert.ok(!errText.includes('尚未尝试停止服务'), errText);
   assert.equal(RecoveryConflictError.name, 'RecoveryConflictError');
 
@@ -586,7 +586,7 @@ const minuteOf = (iso: string): string => {
   const two = (n: number): string => String(n).padStart(2, '0');
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
 };
-const WHILE_RUNNING = '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。';
+const WHILE_RUNNING = '请等任务结束后再试；用户自己可以停止他的任务，停止后就可以重置。';
 
 /** A host on its private socket under the data root, which answers the question who has a request queued or running as the test says. */
 async function standInHost(root: string, working: () => { status?: number; body: unknown }) {
@@ -646,7 +646,7 @@ test('a reset is refused while a member\'s bot works, whatever the scope, before
   const admin = await accountOf(f);
   const stand = await standInHost(f.layout.root, () => ({ body: { members: [admin], since: { [admin]: STARTED } } }));
   t.after(() => stand.close());
-  const reason = `已被占用：成员 合成重建管理员 的机器人正在运行任务，它从 ${minuteOf(STARTED)} 开始运行，这次重置会先停掉 Hub，它用的凭据随之失效。`;
+  const reason = `已被占用：用户 合成重建管理员 的机器人正在运行任务，它从 ${minuteOf(STARTED)} 开始运行，这次重置会先停掉 Hub，它用的凭据随之失效。`;
   for (const scopes of [['history'], ['knowledge'], ['packs'], ['config'], 'all'] satisfies Array<ResetDataScope[] | 'all'>) {
     const preview = await previewReset(f.context, { scopes, keepConfig: false });
     assert.deepEqual(preview.blocked, [{ reason, nextAction: WHILE_RUNNING }], JSON.stringify(scopes));
@@ -669,7 +669,7 @@ test('a reset dates the task by what the Hub recorded when the host does not say
   const admin = await accountOf(f);
   const stand = await standInHost(f.layout.root, () => ({ body: { members: [admin] } }));
   t.after(() => stand.close());
-  const said = (when: string): string => `已被占用：成员 合成重建管理员 的机器人正在运行任务，${when}，这次重置会先停掉 Hub，它用的凭据随之失效。`;
+  const said = (when: string): string => `已被占用：用户 合成重建管理员 的机器人正在运行任务，${when}，这次重置会先停掉 Hub，它用的凭据随之失效。`;
   assert.deepEqual((await previewReset(f.context, { scopes: ['history'], keepConfig: false })).blocked.map((problem) => problem.reason), [said('Hub 没有记下它是什么时候开始运行的')]);
   const recorded = '2026-11-29T10:41:10.000Z';
   await withSession(f.postgres.connector, f.postgres.target.database, async (session) => {
@@ -693,7 +693,7 @@ test('a bot that starts working while the backup is made holds the reset back be
         stop: async () => { stops += 1; await inner.stop(); },
       }),
     }),
-    (error: unknown) => error instanceof ResetBlocked && error.problems.length === 1 && /^已被占用：成员 合成重建管理员 的机器人正在运行任务/.test(error.problems[0]!.reason),
+    (error: unknown) => error instanceof ResetBlocked && error.problems.length === 1 && /^已被占用：用户 合成重建管理员 的机器人正在运行任务/.test(error.problems[0]!.reason),
   );
   assert.equal(stand.host.asked, 2, 'asked before the backup and again after it');
   const [archives] = await withSession(f.postgres.connector, 'postgres', (session) => session.query("SELECT count(*)::int AS n FROM pg_database WHERE datname LIKE '%_archive_%'"));
@@ -710,9 +710,9 @@ test('a host that is there and gives no usable answer holds a reset back too, an
   const code = await resetCommand(['--scope', 'knowledge'], f.context, { cwd: f.layout.root, env: {}, stdout: () => {}, stderr: line => err.push(line) });
   assert.equal(code, 1);
   assert.deepEqual(err, [
-    '暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道有没有成员的机器人正在运行任务，所以没有重置。',
+    '暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道有没有用户的机器人正在运行任务，所以没有重置。',
     '下一步：',
-    '请管理员检查机器人宿主（「Bot 管理」页上的运行状态），宿主回答以后再试。',
+    '请管理员检查机器人宿主（“Bot 管理”页上的运行状态），宿主回答以后再试。',
   ]);
   await untouched(f);
 });

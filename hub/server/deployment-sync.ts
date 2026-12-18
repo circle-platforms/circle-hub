@@ -193,7 +193,7 @@ export async function queueDeploymentSync(session: Session, input: readonly Depl
 export function deploymentSyncReportCoversLine(report: Pick<SyncReport,'builds'>, line: string | null): boolean {
   return line === null || report.builds.some(build => build.line === line);
 }
-const uncoveredLine = { reason:'本次报告未确认请求的版本线',nextAction:'核对产品计划是否按请求的版本线返回构建，再重新提交' };
+const uncoveredLine = { reason:'本次报告未确认请求的版本线',nextAction:'检查产品计划是否按请求的版本线返回构建，再重新提交' };
 
 export function unchangedDeploymentProbe(report: SyncReport, line: string | null): boolean {
   if (!deploymentSyncReportCoversLine(report,line)) return false;
@@ -258,7 +258,7 @@ async function executeDeploymentSyncWorker(config: HubConfig, id: string, env: N
     await save(config,{...state,running:false,completed:true,synchronized:true});
     return 0;
   } catch {
-    await save(config,{...state,running:false,completed:true,error:failure??{reason:'同步未完成或数据库身份已改变',nextAction:'初始化结束后核对数据库、管理员和来源，再重新提交'}});
+    await save(config,{...state,running:false,completed:true,error:failure??{reason:'同步未完成或数据库身份已改变',nextAction:'初始化结束后检查数据库、管理员和来源，再重新提交'}});
     return 1;
   } finally {
     finished.abort(); await observing;
@@ -286,7 +286,7 @@ export async function runDeploymentSyncWorker(config: HubConfig, id: string, env
     } catch {
       if (!entered && await occupied()) { await delay(250); continue; }
       await save(config,{id,product:request.product,line:request.line,running:false,completed:true,probing:false,synchronized:false,current:false,
-        error:{reason:'同步执行条件或初始化互斥未能核对',nextAction:'初始化结束后重新提交同步'}});
+        error:{reason:'同步执行条件或初始化互斥未能验证',nextAction:'初始化结束后重新提交同步'}});
       return 1;
     }
   }

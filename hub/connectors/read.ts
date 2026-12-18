@@ -487,7 +487,7 @@ export class ReadEngine {
     };
     const send = async (planned: PlannedRequest, round: number): Promise<void> => {
       const compiled = runtime.routes.find((route) => route.declaration.id === planned.route);
-      if(compiled===undefined && planned.against && responses.get(planned.against)?.view.error?.code==='SOURCE_REDIRECT_REFUSED')throw new ConnectorError('SOURCE_REDIRECT_REFUSED','已观察的 Location 没有对应的已声明读取路由；由资源管理员核对路由',{layer:'transport'});
+      if(compiled===undefined && planned.against && responses.get(planned.against)?.view.error?.code==='SOURCE_REDIRECT_REFUSED')throw new ConnectorError('SOURCE_REDIRECT_REFUSED','已观察的 Location 没有对应的已声明读取路由；由资源管理员检查路由',{layer:'transport'});
       if (compiled === undefined) throw new ConnectorError('ROUTE_REFUSED', `系统包没有路由 ${planned.route}；请求在发出前被拒绝`, { layer: 'transport', detail: { route: planned.route } });
       const route = compiled.declaration;
       let path: string;
@@ -501,7 +501,7 @@ export class ReadEngine {
         let resolved;
         try {resolved=runtime.http.resolveHref(route.role,planned.href,against);}
         catch(error) {
-          if(planned.against && responses.get(planned.against)?.view.error?.code==='SOURCE_REDIRECT_REFUSED')throw new ConnectorError('SOURCE_REDIRECT_REFUSED','已观察的 Location 不在允许的同源根路径内；由资源管理员核对来源与路由',{layer:'transport',cause:error});
+          if(planned.against && responses.get(planned.against)?.view.error?.code==='SOURCE_REDIRECT_REFUSED')throw new ConnectorError('SOURCE_REDIRECT_REFUSED','已观察的 Location 不在允许的同源根路径内；由资源管理员检查来源与路由',{layer:'transport',cause:error});
           throw error;
         }
         path = resolved.path;
@@ -519,12 +519,12 @@ export class ReadEngine {
         const inherited=redirectChains.get(planned.against);
         const limit=Math.min(inherited?.limit??Infinity,sourceRoute?.redirects?.max_hops??0);
         const hops=(inherited?.hops??0)+1;
-        if(!sourceRoute?.redirects || hops>limit || !previous.view.location || planned.href!==previous.view.location || Object.keys(planned.query??{}).length>0 || new URL(previous.view.location,previous.url!).origin!==new URL(previous.url!).origin)throw new ConnectorError('SOURCE_REDIRECT_REFUSED','缺少允许此同源跳转的声明或已到跳转上限；由资源管理员核对 Location 与路由',{layer:'transport'});
+        if(!sourceRoute?.redirects || hops>limit || !previous.view.location || planned.href!==previous.view.location || Object.keys(planned.query??{}).length>0 || new URL(previous.view.location,previous.url!).origin!==new URL(previous.url!).origin)throw new ConnectorError('SOURCE_REDIRECT_REFUSED','缺少允许此同源跳转的声明或已到跳转上限；由资源管理员检查 Location 与路由',{layer:'transport'});
         // resolveHref has already checked the same origin and the role base path; check() below checks the allow list.
         redirectChains.set(planned.key,{hops,limit});followed.set(planned.against,planned.key);
       } else {
         const pages=(routePages.get(route.id)??0)+1;routePages.set(route.id,pages);
-        if(route.pagination && pages>route.pagination.max_pages)throw new ConnectorError('READ_LIMIT',`路由 ${route.id} 的分页超过声明的 ${route.pagination.max_pages} 页；缺少余下页面，请管理员核对分页上限后重新完整读取`,{layer:'plugin'});
+        if(route.pagination && pages>route.pagination.max_pages)throw new ConnectorError('READ_LIMIT',`路由 ${route.id} 的分页超过声明的 ${route.pagination.max_pages} 页；缺少余下页面，请管理员检查分页上限后重新完整读取`,{layer:'plugin'});
       }
 
       const auth = runtime.profile.auth;
@@ -565,7 +565,7 @@ export class ReadEngine {
       } catch (error) {
         const failed = asConnectorError(error, 'ROUTE_REFUSED', 'transport');
         entries.push(refusedEntry(failed.code, false));
-        if(planned.against && responses.get(planned.against)?.view.error?.code==='SOURCE_REDIRECT_REFUSED')throw new ConnectorError('SOURCE_REDIRECT_REFUSED','已观察的 Location 不符合目标读取路由；由资源管理员核对路由声明',{layer:'transport',cause:failed});
+        if(planned.against && responses.get(planned.against)?.view.error?.code==='SOURCE_REDIRECT_REFUSED')throw new ConnectorError('SOURCE_REDIRECT_REFUSED','已观察的 Location 不符合目标读取路由；由资源管理员检查路由声明',{layer:'transport',cause:failed});
         throw failed;
       }
       let attempts=0,retries=0,waited=0;
@@ -868,7 +868,7 @@ export class ReadEngine {
           names.add(derived.name);
           if (derived.response !== undefined) {
             const state = responses.get(derived.response);
-            if(state?.artifact && echoedArtifacts.has(state.artifact.body.sha256))throw new ConnectorError('SOURCE_CREDENTIAL','投影不得引用 Hub 凭据回显原件');
+            if(state?.artifact && echoedArtifacts.has(state.artifact.body.sha256))throw new ConnectorError('SOURCE_CREDENTIAL','投影不能引用 Hub 凭据回显原件');
             if (state?.artifact == null) throw new ConnectorError('PROJECTION_FAILED', `派生件 ${derived.name} 指向没有保存的应答 ${derived.response}`, { layer: 'plugin' });
             artifacts.push({ name: derived.name, artifact: state.artifact });
             // A stored answer named as content or meta gives nested readers its value, unless no function may read it.
@@ -944,7 +944,7 @@ export class ReadEngine {
     // Interpreting a held envelope can itself produce an error containing its text. That text belongs only in
     // the protected original, never in the manifest, diagnostic message or a public protocol error.
     if(failure && !disclosable && (failure.code!=='SOURCE_CREDENTIAL' || echoedArtifacts.size>0)) {
-      failure=new ConnectorError(failure.code,`${CONNECTOR_ERRORS[failure.code]}；原件按保留档位处理，请管理员核对受理与读取档位后重读`,{layer:failure.layer,cause:failure,detail:{...(typeof failure.detail.retry_at==='string'?{retry_at:failure.detail.retry_at,attempts:failure.detail.attempts}:{})}});
+      failure=new ConnectorError(failure.code,`${CONNECTOR_ERRORS[failure.code]}；原件按保留档位处理，请管理员检查受理与读取档位后重读`,{layer:failure.layer,cause:failure,detail:{...(typeof failure.detail.retry_at==='string'?{retry_at:failure.detail.retry_at,attempts:failure.detail.attempts}:{})}});
     }
 
     entries.sort((a, b) => a.round - b.round || order.indexOf(a.key) - order.indexOf(b.key) || Number(a.after_login) - Number(b.after_login));

@@ -1,8 +1,22 @@
 ---
 name: judge-tools
-description: 用于统一调用 Plumb、Jev 或模型判断器、强制执行未标定题型只作参考规则，以及按设备输出只读统计精确率、召回率、F1 与 Cohen's κ 时使用。
+description: Run Plumb, Jev, or model judgment providers on the client with uncalibrated-advisory enforcement, and compute read-only precision, recall, F1, and Cohen's kappa calibration stats from observed device outcomes. Triggers on Chinese phrases like “统一判断”, “标定统计”, “计算精确率召回率”, or “未标定只作参考”.
 ---
 
-# 统一判断与标定统计（judgment）
-只跑客户端侧，不代 Hub 调用模型。未标定题型（`calibrated !== true`）强制输出 `advisory_only: true` 与 `gate.action: "review"`；统计工具排除 `truncated`/`none`/`inconc`/`error` 等未观测条目后再计算指标：
-`node '<技能目录>/tools/judgment.ts' calibrate --input '<记录JSON>'`
+# Unified judgment and calibration stats (`judge-tools`)
+
+## Terms
+- **Uncalibrated question type**: a `(provider, question_type, task)` combination where `calibration.calibrated !== true`.
+- **Unobserved outcome**: a record whose `actual_outcome` is `truncated`, `none`, `inconc`, or `error`, or has `excluded: true`.
+
+## Client-side boundary
+All provider calls and calibration computations run on the client side; this skill does not call a model on behalf of the Hub. Every judgment emitted by `evaluateJudgments` carries a normalized `{ status: "unconfirmed", decided_by: "model", model_version }` disclosure (accepting both English and Chinese wire markers from gateways) and forces `advisory_only: true` with `gate.action: "review"` whenever `calibration.calibrated !== true`.
+
+## Computing calibration stats
+To compute precision, recall, F1, macro-F1, confusion matrices, and Cohen's kappa after excluding unobserved outcomes:
+
+```sh
+node '<skill_dir>/tools/judgment.ts' calibrate --input '<records_json>'
+```
+
+Add `--out '<stats_json>'` to write the report to a new `0600` file in addition to stdout. Pass value-bearing options separated by a space rather than `=`.

@@ -1,7 +1,7 @@
 {
   "schema": "case-review.codes@1",
   "origin": "决定：case-review 工作流包的包内码（docs/hub-r4-architecture.md 第 5 节：包码写在包名下，发布任务包时登记）；发现码、严重程度和等级取自同一文档第 6 节的评审方法（不另加评审维度、发现名称或等级）；函数的输出只用这里列出的码",
-  "description": "refusals：函数拒绝整个输入时的码（error.code）；checks：包内检查函数给出的反驳码（要求项的错误处理表按它们送回修复）；warnings：不影响结果的提示（warnings[].code）；findings：findings 要求项的发现码，就是复核时查找遗漏的七类问题（槽位里写不带包名的码，Hub 记成陈述时原样保留）；ranks：每条发现的严重程度和它对应的等级段；levels：level 要求项对整个被判对象的等级排序 P0-P7",
+  "description": "refusals：函数拒绝整个输入时的码（error.code）；checks：包内检查函数给出的反驳码（要求的错误处理表按它们送回修复）；warnings：不影响结果的提示（warnings[].code）；findings：findings 要求的发现码，就是复核时查找遗漏的七类问题（槽位里写不带包名的码，Hub 记成陈述时原样保留）；ranks：每条发现的严重程度和它对应的等级段；levels：level 要求对整个被判对象的等级排序 P0-P7",
   "refusals": [
     {
       "code": "case-review.invalid_input",
@@ -36,12 +36,12 @@
     {
       "code": "case-review.too_many_cases",
       "when": "文档（或指定的子树）的用例超过一次运行最多 100 个条目",
-      "fix": "按修正说明分块，每块单独开始一次评审运行：参数 block（按分组，优先）或 slice（按用例顺序分段，每段至多 100 个，总能覆盖全部用例）；各块独立初评、独立复核，整体结论取各块中最差的"
+      "fix": "按修正说明分块，每块单独开始一次评审运行：参数 block（按分组，优先）或 slice（按用例顺序分段，每段最多 100 个，总能覆盖全部用例）；各块独立初评、独立复核，整体结论取各块中最差的"
     },
     {
       "code": "case-review.slice_invalid",
       "when": "参数 slice 不是 {\"from\": 起, \"to\": 止}、起止颠倒、一段超过 100 个用例，或从最后一个用例之后开始",
-      "fix": "slice 写 {\"from\": 起, \"to\": 止}，1 ≤ 起 ≤ 止，一段至多 100 个，起点不超过这一块的用例数"
+      "fix": "slice 写 {\"from\": 起, \"to\": 止}，1 ≤ 起 ≤ 止，一段最多 100 个，起点不超过这一块的用例数"
     },
     {
       "code": "case-review.internal_error",
@@ -62,7 +62,7 @@
     },
     {
       "code": "case-review.nested_case",
-      "when": "一个用例在另一个用例下面；它按单独的用例投影，不算外层用例的期望结果",
+      "when": "一个用例在另一个用例下面；它按单独的用例投影，不算外层用例的预期结果",
       "fix": "把内层用例移到分组节点下，或去掉它的标签"
     },
     {
@@ -92,12 +92,12 @@
     },
     {
       "code": "case-review.text_clipped",
-      "when": "节点文字超过长度上限，条目字段里已截断（引用仍按原文核对）",
+      "when": "节点文字超过长度上限，条目字段里已截断（引用仍按原文验证）",
       "fix": "把过长的说明移到备注或附件里"
     },
     {
       "code": "case-review.list_clipped",
-      "when": "一个用例的标签、期望结果、步骤或前置条件超过条数上限，字段里只列出前面的；计数仍按全部",
+      "when": "一个用例的标签、预期结果、步骤或前置条件超过条数上限，字段里只列出前面的；计数仍按全部",
       "fix": "把过大的用例拆开"
     },
     {
@@ -164,8 +164,8 @@
     },
     {
       "code": "case-review.severity_missing",
-      "when": "发现缺少有效的 critical、major 或 minor 严重程度，无法核对最重发现与等级区间",
-      "fix": "为每条发现写有效 rank 后重交；不要由脚本猜严重程度"
+      "when": "发现缺少有效的 critical、major 或 minor 严重程度，无法检查最重发现与等级区间",
+      "fix": "为每条发现写有效 rank 后重新提交；不要由脚本猜严重程度"
     },
     {
       "code": "case-review.level_severity_mismatch",

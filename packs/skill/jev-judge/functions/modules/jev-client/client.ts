@@ -63,8 +63,8 @@ function namesTokenLimit(body: string): boolean {
 function statusError(status: number, body: string, attempts: number): JevCallError {
   const later = '请稍后再试';
   const retried = attempts > 1 ? '，按服务要求等待后重试了一次，仍被拒绝' : '';
-  if (status === 401) return new JevCallError({ category: '无权限', code: 'unauthorized', status, attempts, fact: 'Jev 服务拒绝了 API 密钥（HTTP 401）', nextAction: '请核对 API 密钥是否有效、是否有权调用 Jev' });
-  if (status === 403) return new JevCallError({ category: '无权限', code: 'forbidden', status, attempts, fact: 'Jev 服务不许这把 API 密钥这样调用（HTTP 403）', nextAction: '请核对 API 密钥是否有效、是否有权调用 Jev' });
+  if (status === 401) return new JevCallError({ category: '无权限', code: 'unauthorized', status, attempts, fact: 'Jev 服务拒绝了 API 密钥（HTTP 401）', nextAction: '请检查 API 密钥是否有效、是否有权调用 Jev' });
+  if (status === 403) return new JevCallError({ category: '无权限', code: 'forbidden', status, attempts, fact: 'Jev 服务不许这把 API 密钥这样调用（HTTP 403）', nextAction: '请检查 API 密钥是否有效、是否有权调用 Jev' });
   if (status === 413) return new JevCallError({ category: '参数无效', code: 'request_too_large', status, attempts, fact: '请求体超过 Jev 服务的上限（HTTP 413）', nextAction: '请缩小 state，或拆成几次请求' });
   if (status === 400 || status === 422) {
     if (namesTokenLimit(body)) {
@@ -76,7 +76,7 @@ function statusError(status: number, body: string, attempts: number): JevCallErr
       status,
       attempts,
       fact: `Jev 服务拒绝了请求（HTTP ${status}）；服务的应答可能回显请求内容，这里不显示`,
-      nextAction: '请核对题型、criteria 和 state，缩小请求后重试',
+      nextAction: '请检查题型、criteria 和 state，缩小请求后重试',
     });
   }
   if (status === 429) return new JevCallError({ category: '暂时不可用', code: 'rate_limited', status, attempts, retryable: true, fact: `Jev 服务限流（HTTP 429）${retried}`, nextAction: later });
@@ -85,7 +85,7 @@ function statusError(status: number, body: string, attempts: number): JevCallErr
     return new JevCallError({ category: '暂时不可用', code: 'service_error', status, attempts, fact: `Jev 服务出错（HTTP ${status}），服务可能已经处理了请求`, nextAction: '没有重发这个请求；请先确认是否要再问一次，反复出现请联系服务方' });
   }
   if (status >= 300 && status <= 399) {
-    return new JevCallError({ category: '暂时不可用', code: 'unexpected_status', status, attempts, fact: `Jev 服务要求重定向（HTTP ${status}），没有跟随`, nextAction: '这个客户端的服务地址是固定的；请核对客户端版本' });
+    return new JevCallError({ category: '暂时不可用', code: 'unexpected_status', status, attempts, fact: `Jev 服务要求重定向（HTTP ${status}），没有跟随`, nextAction: '这个客户端的服务地址是固定的；请检查客户端版本' });
   }
   return new JevCallError({ category: '暂时不可用', code: 'unexpected_status', status, attempts, fact: `Jev 服务返回了意外的状态（HTTP ${status}）`, nextAction: '请稍后再试，反复出现请联系服务方' });
 }

@@ -50,11 +50,11 @@ test('T1b #36 complete prerequisite bytes survive the task history budget', () =
   const last = '最后一条合成前置必须保留';
   const output = task(makeBrief([...Array.from({ length: 30 }, (_, i) => `前置${i}：${'合成事实'.repeat(300)}`), last]), 2048);
   assert.ok(output.includes(last));
-  assert.ok(output.includes('本轮测试范围'));
+  assert.ok(output.includes('Test scope (verbatim from user)'));
   assert.ok(output.includes(process.platform === 'win32' ? '--file "plans/00.json"' : "--file 'plans/00.json'"));
   assert.ok(output.length > 2048);
   assert.ok(output.endsWith('\n'));
-  assert.ok(!output.includes('\\n（任务文件'));
+  assert.ok(!output.includes('\\n(Task file'));
 });
 test('T1b #36 an older explanatory sentence cannot override the extracted prerequisite list', () => {
   const brief = makeBrief();

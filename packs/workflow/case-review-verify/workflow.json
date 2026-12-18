@@ -50,7 +50,7 @@
     },
     {
       "name": "bare_ids",
-      "description": "没有标明类型的编号怎么读：both（默认，需求和缺陷都读；两种分开编号，都存在时其中一种可能与文档无关，引用前先核对记录的标题）、story、bug、skip，和初评运行用的一样",
+      "description": "没有标明类型的编号怎么读：both（默认，需求和缺陷都读；两种分开编号，都存在时其中一种可能与文档无关，引用前先检查记录的标题）、story、bug、skip，和初评运行用的一样",
       "required": false,
       "schema": { "enum": ["both", "story", "bug", "skip"] }
     },
@@ -105,7 +105,7 @@
   ],
   "product": { "catalogs": ["commands@1"] },
   "subject": "target",
-  "item_label": "原始用例",
+  "item_label": "测试用例",
   "projection": { "module": "functions/projection.ts" },
   "expected_sources": { "module": "functions/expected.ts" }
 }

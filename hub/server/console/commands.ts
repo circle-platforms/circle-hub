@@ -29,13 +29,13 @@ const cmd = (operation: string, object: string, title: string, text: string, com
 
 export const commands = {
   memberPack: (user: string, pack: string, assigned: boolean): CommandDialog =>
-    cmd(`member-pack-${user}`, pack, '调整工作流使用范围', '调整后对该成员的新任务生效；已有任务的记录保留。', command('pack', assigned ? 'unassign' : 'assign', user, pack)),
+    cmd(`member-pack-${user}`, pack, '调整工作流使用范围', '调整后对该用户的新任务生效；已有任务的记录保留。', command('pack', assigned ? 'unassign' : 'assign', user, pack)),
   memberPublish: (user: string, granted: boolean): CommandDialog =>
-    cmd('member-publish', user, '调整发布权', '在职成员持发布权可发布和更新自己的包，管理员持发布权可覆盖更新任何团队包。', command('pack', granted ? 'revoke-publish' : 'grant-publish', user)),
+    cmd('member-publish', user, '调整发布权', '在职用户持发布权可发布和更新自己的包，管理员持发布权可覆盖更新任何团队包。', command('pack', granted ? 'revoke-publish' : 'grant-publish', user)),
   userDisable: (user: { id: string; name: string }): CommandDialog =>
-    cmd('user-disable', user.id, `停用成员 ${user.name}`, '停用后，该成员无法访问 Hub，私人空间冻结，已分享的私人内容暂停访问。团队已取得的内容保留。重新启用后恢复仍有效的分享；不会清除内容或停止远程客户端。', command('user', 'disable', user.id)),
+    cmd('user-disable', user.id, `停用用户 ${user.name}`, '停用后，该用户无法访问 Hub，私人空间冻结，已分享的私人内容暂停访问。团队已取得的内容保留。重新启用后恢复仍有效的分享；不会清除内容或停止远程客户端。', command('user', 'disable', user.id)),
   userEnable: (user: { id: string; name: string }): CommandDialog =>
-    cmd('user-enable', user.id, `启用成员 ${user.name}`, '启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。未吊销且未过期的客户端访问令牌恢复可用；已关闭的控制台会话需要重新登录。', command('user', 'enable', user.id)),
+    cmd('user-enable', user.id, `启用用户 ${user.name}`, '启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。未吊销且未过期的客户端访问令牌恢复可用；已关闭的控制台会话需要重新登录。', command('user', 'enable', user.id)),
   tokenRevoke: (token: { id: string; label: string }, owner: string): CommandDialog =>
     cmd('token-revoke', token.id, `断开 ${owner} 的客户端`, `吊销令牌 ${token.id}${token.label ? `（${token.label}）` : ''}：使用该令牌的客户端与控制台会话立即断开，其他令牌不受影响。`, command('token', 'revoke', token.id)),
   tokenIssue: (user: { id: string; name: string }): CommandDialog =>
@@ -54,9 +54,9 @@ export const commands = {
   resourceResetLogin: (resource: { id: string; name: string }): CommandDialog =>
     cmd('resource-reset-login', resource.id, `重新认证业务系统 ${resource.name}`, '清除该系统已保存的登录状态，下次读取时重新登录。', command('resource', 'reset-login', resource.id)),
   packAssign: (pack: string): CommandDialog =>
-    cmd('pack-assign', pack, `调整 ${pack} 的使用范围`, '把成员加入使用范围用 assign，移出用 unassign；成员以编号或名称指定。', `${command('pack', 'assign', '成员编号', pack)}\n${command('pack', 'unassign', '成员编号', pack)}`),
+    cmd('pack-assign', pack, `调整 ${pack} 的使用范围`, '把用户加入使用范围用 assign，移出用 unassign；用户以编号或名称指定。', `${command('pack', 'assign', '用户编号', pack)}\n${command('pack', 'unassign', '用户编号', pack)}`),
   packMaintainer: (pack: string): CommandDialog =>
-    cmd('pack-maintainer', pack, '调整维护人', `维护人可发布新版本；任意启用管理员也可更新 ${pack} 并成为当前所有者，或显式转移所有者。`, `${command('pack', 'grant-publish', '成员编号')}\n${command('pack', 'revoke-publish', '成员编号')}\n${command('pack', 'transfer', pack, '成员编号')}`),
+    cmd('pack-maintainer', pack, '调整维护人', `维护人可发布新版本；任意启用管理员也可更新 ${pack} 并成为当前所有者，或显式转移所有者。`, `${command('pack', 'grant-publish', '用户编号')}\n${command('pack', 'revoke-publish', '用户编号')}\n${command('pack', 'transfer', pack, '用户编号')}`),
   packActivate: (pack: string, active: boolean): CommandDialog =>
     cmd(active ? 'pack-deactivate' : 'pack-activate', pack, `${active ? '停用' : '启用'}产品知识来源 ${pack}`, active ? '停用后该产品线的知识不再对全 Hub 生效。' : '启用后该产品线的知识对全 Hub 生效。', command('pack', active ? 'deactivate' : 'activate', pack)),
   executorDisable: (executor: { id: string; target: string }): CommandDialog =>
@@ -64,9 +64,9 @@ export const commands = {
   bedHoldClear: (executor: { id: string; target: string }): CommandDialog =>
     cmd('bed-hold-clear', executor.id, `确认运行环境 ${executor.target} 已恢复`, '核实运行环境已恢复原状（例如设备已重启、执行留下的配置已清除）后再执行；执行后该运行环境恢复接受执行，原记录保留。', command('bed', 'hold', 'clear', executor.id, REASON)),
   executorUnassignConsequence:
-    '撤回后成员的「我能做的事」不再列出这个测试环境；谁能预订和上机按工作流的分配和预订规则判断。预订仍留在持有人名下，正在进行的执行会跑完。',
+    '撤回后用户的“我能做的事”不再列出这个测试环境；谁能预订和测试执行按工作流的分配和预订规则判断。预订仍留在持有人名下，正在进行的执行会跑完。',
   jobDispose: (job: string): CommandDialog =>
-    cmd('job-dispose', job, `处置执行 ${job.slice(0, 12)} 的结果`, '先查看执行状态与处置请求，再按核对结论执行 circle-hub job dispose（核对、保持未知、标记失败三选一）；处置前该运行环境不接受新的执行。', command('job', 'status', job)),
+    cmd('job-dispose', job, `处置执行 ${job.slice(0, 12)} 的结果`, '先查看执行状态与处置请求，再按检查结论执行 circle-hub job dispose（检查、保持未知、标记失败三选一）；处置前该运行环境不接受新的执行。', command('job', 'status', job)),
   tlsIssue: (): CommandDialog =>
     cmd('tls-issue', 'cert', '重新签发服务器证书', '由本 Hub 的证书颁发机构重新签发服务器证书；重启 Hub 后生效。颁发机构不变，已信任的浏览器与客户端无需重新配置。', command('tls', 'issue')),
   backup: (): CommandDialog =>

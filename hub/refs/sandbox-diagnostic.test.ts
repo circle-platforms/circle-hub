@@ -41,7 +41,7 @@ test('a document too large for its parse is answered with a smaller original, an
     assert.equal(answer.admin, admin);
   }
   for (const error of [new SandboxError('SANDBOX_VIOLATION', { reason: 'symbolic_link' }), new SandboxError('SANDBOX_TIMEOUT'), new SandboxError('FUNCTION_THREW')]) {
-    assert.equal(sandboxReadDiagnostic(error).fix, '管理员核对通用技能和沙箱状态，恢复后重新读取', error.code);
+    assert.equal(sandboxReadDiagnostic(error).fix, '管理员检查通用 skill 和沙箱状态，恢复后重新读取', error.code);
   }
 });
 
@@ -49,7 +49,7 @@ test('unsafe declaration details and arbitrary exception text never enter diagno
   const error=new SandboxError('FUNCTION_THREW',{message:'synthetic private content'}, {stdout:'synthetic output'},'synthetic exception');
   withParserSite(error,{...site,module:'/synthetic/private/location'});
   const result=sandboxReadDiagnostic(error);
-  assert.equal(result.admin,'通用技能函数失败：FUNCTION_THREW');
+  assert.equal(result.admin,'通用 skill 函数失败：FUNCTION_THREW');
   assert.ok(!JSON.stringify(result).includes('synthetic private'));
   assert.ok(!JSON.stringify(result).includes('/synthetic/private'));
 });

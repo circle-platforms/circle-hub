@@ -142,7 +142,7 @@ export async function produceSeedling(context: KnowledgeContext, knowledge: Know
   const parentRoot = pointer?.target ?? null;
   const parent = parentRoot === null ? null : await seedlingOfRoot(context, productId, parentRoot);
   if (parentRoot !== null && parent === null) {
-    return fail(`当前树苗指针指着 ${parentRoot}，不是 seedling@1 的树；先由管理员核对`, build.name, null, null);
+    return fail(`当前树苗指针指着 ${parentRoot}，不是 seedling@1 的树；先由管理员检查`, build.name, null, null);
   }
 
   // The production: the ordinary per-build pipeline over the released build, with only the three named producers.

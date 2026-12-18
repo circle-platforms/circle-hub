@@ -24,13 +24,13 @@ function workflowDirectories(directory = ROOT): string[] {
 
 const DECLARED: Readonly<Record<string, string>> = {
   // An item is one case of the mind map the workflow works on.
-  'case-compile': '原始用例',
-  'case-compile/recompose': '原始用例',
-  'case-review': '原始用例',
-  'case-review-verify': '原始用例',
+  'case-compile': '测试用例',
+  'case-compile/recompose': '测试用例',
+  'case-review': '测试用例',
+  'case-review-verify': '测试用例',
   // An item is one case in the regression scope between two builds, or one case the sweep found to need maintenance.
-  'maintenance-sweep': '原始用例',
-  'regression-scope': '原始用例',
+  'maintenance-sweep': '测试用例',
+  'regression-scope': '测试用例',
   // An item is one test environment, or one booking of it (what the bed inventory names).
   'test-bed': '测试环境',
 };

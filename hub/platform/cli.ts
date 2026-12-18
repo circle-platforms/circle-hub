@@ -224,7 +224,7 @@ const tls: Handler = async (args, context, io) => {
   if (result.createdAuthority) {
     io.stdout(`已建立证书颁发机构：${result.paths.authorityCert}`);
     io.stdout(`SHA-256 指纹：${result.authorityFingerprint}`);
-    io.stdout('连接内置 HTTPS 前请核对上面的 SHA-256 指纹；浏览器和 Circle 各自在首次打开或首次连接时确认一次即可，不需要手动导入证书或重启');
+    io.stdout('连接内置 HTTPS 前请检查上面的 SHA-256 指纹；浏览器和 Circle 各自在首次打开或首次连接时确认一次即可，不需要手动导入证书或重启');
   } else {
     io.stdout(`沿用已有的证书颁发机构：${result.paths.authorityCert}（指纹 ${result.authorityFingerprint}）`);
   }
@@ -280,8 +280,8 @@ const db: Handler = async (args, context, io) => {
 const KEY_INIT_REFUSALS = {
   vault_not_empty: {message:'密钥库非空，不新建主密钥',hint:'已有主密钥时不需要 key init，用 circle-hub key status 查看；只有主密钥丢失且找不回时，才停服务，运行 circle-hub key init --set-aside-vault，将 vault/ 移到 set-aside/<时间>-key-loss/vault 后建立新密钥；操作令牌也丢失时先运行 circle-hub operator-token reissue；然后 circle-hub secret import，最后起服务'},
   service_loaded: {message:'Hub 服务已加载，不移开密钥库或初始化主密钥',hint:'先运行 circle-hub service stop，确认服务停止后再运行 key init --set-aside-vault'},
-  port_busy: {message:'配置端口仍有进程应答，不移开密钥库或新建主密钥',hint:'先核对并停妥占用该数据根配置端口的进程，再重试 key init --set-aside-vault'},
-  key_present: {message:'主密钥已存在，不移开密钥库且不覆盖密钥',hint:'用 circle-hub key status 核对现有主密钥，保留当前密钥库'},
+  port_busy: {message:'配置端口仍有进程应答，不移开密钥库或新建主密钥',hint:'先检查并停妥占用该数据根配置端口的进程，再重试 key init --set-aside-vault'},
+  key_present: {message:'主密钥已存在，不移开密钥库且不覆盖密钥',hint:'用 circle-hub key status 检查现有主密钥，保留当前密钥库'},
 } as const;
 class KeyInitRefusal extends PlatformError {
   readonly reason: keyof typeof KEY_INIT_REFUSALS;
@@ -410,7 +410,7 @@ const backup: Handler = async (args, context, io) => {
       const rows = manifest.database.tables.reduce((sum, table) => sum + table.rows, 0);
       io.stdout(`备份完成：${dir}`);
       io.stdout(`数据库 ${manifest.database.tables.length} 张表 ${rows} 行；文件 ${manifest.files.length - 1} 个；清单含每个文件的 SHA-256`);
-      if (reused > 0) io.stdout(`其中 ${reused} 个对象与上一份备份相同，用硬链接共用一份（SHA-256 已重新核对）`);
+      if (reused > 0) io.stdout(`其中 ${reused} 个对象与上一份备份相同，用硬链接共用一份（SHA-256 已重新验证）`);
       if (skipped.length > 0) io.stdout(`备份期间消失、没有备份的文件 ${skipped.length} 个：${skipped.slice(0, 5).join('、')}${skipped.length > 5 ? ' 等' : ''}`);
       io.stdout('注意：备份不含 bot-runtime（机器人私聊附件、通道暂存与运行套接字）；如需保留机器人私聊附件，请另行归档 <数据目录>/bot-runtime/files');
       const removed = await pruneBackups(context.layout, keep, await protectedBackups(context));
@@ -506,13 +506,13 @@ const rollbackCommand: Handler = async (args, context, io) => {
 const rehearseCommand: Handler = async (args, context, io) => {
   const { values, positionals } = parse(args, { keep: { type: 'boolean' } });
   noArguments(positionals);
-  io.stdout('在临时数据根里演练：初始化、写入合成记录、对象与解包目录、备份、销毁、恢复、核对');
+  io.stdout('在临时数据根里演练：初始化、写入合成记录、对象与解包目录、备份、销毁、恢复、验证');
   const report = await rehearse({ runner: context.runner, libpqBin: context.libpqBin, binariesRoot: context.codeRoot, keep: values.keep === true, now: context.now });
   io.stdout(`演练数据根：${report.root}${report.kept ? '（保留；解包目录是只读的，删除前先 chmod -R u+w）' : '（已删除）'}`);
   io.stdout(`写入：${report.tables} 张表 ${report.rows} 行，${report.objects} 个对象，${report.vaultFiles} 个密钥库文件，${report.packFiles} 个解包文件（派生数据，不进备份）`);
   io.stdout(`密钥丢失：${report.keyLoss.items} 个密钥文件；备份命中 ${report.keyLoss.backupHits}；丢失后找到 ${report.keyLoss.remaining} 个；移开密钥库 ${report.keyLoss.setAsideFiles} 个文件`);
   io.stdout(`应用角色 ${report.role}：恢复后 ${report.privileges} 项权限，删改历史或表结构的 ${report.refused} 条语句被拒绝`);
-  if (report.ok) io.stdout('恢复后核对：行数、表摘要、文件摘要与应用角色的权限全部一致，应用角色不拥有任何对象；解包目录不在备份里，恢复后原样保留');
+  if (report.ok) io.stdout('恢复后验证：行数、表摘要、文件摘要与应用角色的权限全部一致，应用角色不拥有任何对象；解包目录不在备份里，恢复后原样保留');
   else for (const line of report.differences) io.stderr(`不一致：${line}`);
   io.stdout(`用时 ${report.seconds.toFixed(1)} 秒`);
   return report.ok ? 0 : 1;

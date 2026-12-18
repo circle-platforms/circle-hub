@@ -33,5 +33,5 @@ export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: stri
   if (!reads.length && !coming.length) return undefined;
   const read = reads.map((row) => `“${row.line}”在 ${row.file}${row.lines === undefined ? '' : `（${row.lines} 行）`}`);
   const asked = coming.map((row) => `“${row.line}”读到后在 ${row.file}`);
-  return `供参考：设备 ${device} 对本条简报里这些只读命令的输出，${[...read, ...asked].join('，')}${asked.length ? '；刚发出读取的，稍后没有这个文件就是没读成' : ''}。读的时候设备上没有用例的配置；这些输出只说明写法和排版，不是期望值的依据`;
+  return `供参考：设备 ${device} 对本条简报里这些只读命令的输出，${[...read, ...asked].join('，')}${asked.length ? '；刚发出读取的，稍后没有这个文件就是没读成' : ''}。读的时候设备上没有用例的配置；这些输出只说明写法和排版，不是预期结果值的依据`;
 }

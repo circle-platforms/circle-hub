@@ -20,20 +20,20 @@ test('deletion preview is administrator-only and read-only; tombstone pages expo
   // Issue 236: the consequences come in labelled groups, in the order of who or what they touch, and none is dropped.
   assert.match(visible,/data-deletion-effects/);
   assert.deepEqual([...visible.matchAll(/<section class="ch-section"><h3>([^<]+)<\/h3><ul class="ch-feed">/g)].map(m=>m[1]),['将清除','将转移','将保留','引用和分享的影响','账户和登录','不可撤销']);
-  for(const phrase of ['现有私人分享失效','分享不随之转移','团队已取得的独立内容保留','任务引用过的私人知识原文一并清除','旧密码、令牌、会话和同步请求均不能恢复该账户','该成员客户端设备上的本地副本不受影响','此操作不可撤销'])assert.ok(visible.includes(phrase),phrase);
+  for(const phrase of ['现有私人分享失效','分享不随之转移','团队已取得的独立内容保留','任务引用过的私人知识原文一并清除','旧密码、令牌、会话和同步请求均不能恢复该账户','该用户客户端设备上的本地副本不受影响','此操作不可撤销'])assert.ok(visible.includes(phrase),phrase);
   assert.doesNotMatch(visible,/本机副本/);
   // Owner ruling 4 (issue 141): the dialog names the receiving administrator for private workflows and skills.
-  assert.deepEqual(prepared.preview.handover,{to:hub.admin.principal.id,items:[]});assert.match(visible,/data-deletion-handover/);assert.match(visible,new RegExp('接收人：'+hub.admin.principal.name+'（执行删除的管理员）'));assert.match(visible,/该成员没有私人工作流或技能。/);
+  assert.deepEqual(prepared.preview.handover,{to:hub.admin.principal.id,items:[]});assert.match(visible,/data-deletion-handover/);assert.match(visible,new RegExp('接收人：'+hub.admin.principal.name+'（执行删除的管理员）'));assert.match(visible,/该用户没有私人工作流或 skill。/);
   assert.doesNotMatch(visible,/<dt>(记录|载荷|原件|归档登记|私人版本)<\/dt>/);assert.match(page.body,/在运行 Hub 的服务器上执行下列命令完成删除；内容变化后须重新检查。/);assert.doesNotMatch(page.body,/确认后，在管理员/);assert.match(page.body,/<summary>查看清除清单摘要<\/summary>[\s\S]*<dt>载荷<\/dt>/);assert.equal(await hub.records.store.watermark!(),mark);
   assert.equal((await manager.post('/console/api/members/'+member.user.id+'/deletion',{})).status,405);assert.equal((await manager.post('/console/api/commands',{operation:'user-delete',object:member.user.id})).status,405);
   const call=await hub.records.callLog.append({traceId:'4bf92f3577b34da6a3ce929d0e0e4736',sessionId:null,runId:null,userId:member.user.id,tool:'get_nodes',arguments:{},callResult:'ok',durationMs:1});const auditBefore=await hub.records.store.get(call.digest);
   const intent=await hub.records.memberDeletions!.prepare(hub.admin.principal,{...prepared.preview,operation_id:prepared.operation_id});const pending=await manager.get(url);assert.equal(pending.status,200);assert.match(pending.body,/等待清除中/);
-  assert.ok(pending.body.includes('<div class="ch-actions"><span class="ch-tag">成员</span><span class="ch-badge ch-badge--pending">'));assert.ok(pending.body.includes('已删除</span></div><h2 class="ch-panel-title">已删除的成员</h2>'));assert.doesNotMatch(withoutTechnical(pending.body),/<dt>(记录|载荷|原件|私人版本)<\/dt>/);assert.deepEqual(wordingProblems(pending.body),[]);
+  assert.ok(pending.body.includes('<div class="ch-actions"><span class="ch-tag">用户</span><span class="ch-badge ch-badge--pending">'));assert.ok(pending.body.includes('已删除</span></div><h2 class="ch-panel-title">已删除的成员</h2>'));assert.doesNotMatch(withoutTechnical(pending.body),/<dt>(记录|载荷|原件|私人版本)<\/dt>/);assert.deepEqual(wordingProblems(pending.body),[]);
   const finished=await deleteMember(hub.records,hub.admin.principal,member.user.id,intent.operation_id);assert.ok(finished.record);const done=await manager.get(url);assert.equal(done.status,200);assert.match(done.body,/私人内容已清除/);assert.doesNotMatch(done.body,/重置密码|启用…|调整发布权…|签发 Circle 访问令牌/);assert.doesNotMatch(withoutTechnical(done.body),/<dt>(记录|载荷|原件|私人版本)<\/dt>/);assert.deepEqual(wordingProblems(done.body),[]);
   const teamList=await manager.get('/console/team?tab=members');assert.match(teamList.body,/已删除的成员/);assert.match(teamList.body,/>已删除<\/span>/);
   const records=await manager.get('/console/records?user='+member.user.id);assert.equal(records.status,200);assert.match(records.body,/已删除的成员/);assert.ok(!records.body.includes(member.user.name));assert.deepEqual(await hub.records.store.get(call.digest),auditBefore);
   const fresh=await hub.createUser(member.user.name),search=await manager.get('/console/search?q='+encodeURIComponent(member.user.name));assert.equal(search.status,200,search.body);assert.match(search.body,new RegExp('href="/console/team/'+fresh.user.id+'"'));assert.doesNotMatch(search.body,new RegExp('href="/console/team/'+member.user.id+'"'));assert.equal((await hub.records.principals.findByName(member.user.name))?.id,fresh.user.id);
-  assert.ok(!teamList.body.includes('>'+member.user.name+'</a></td><td>成员</td><td>已停用'));
+  assert.ok(!teamList.body.includes('>'+member.user.name+'</a></td><td>用户</td><td>已停用'));
   await assert.rejects(hub.hub.knowledge.spaces!.setCapacity(hub.admin.principal,member.user.id,1),{code:'SOURCE_UNAVAILABLE'});
  }finally{await hub.close();}
 });

@@ -85,7 +85,7 @@ test('buildCommandIndex and recallCommandCandidates cap results at 40 and rank C
   assert.ok(recalled.length <= CMD_RECALL_LIMIT);
   assert.ok(recalled.length >= 2);
   assert.equal(recalled[0]!.candidate.command, 'ip address');
-  assert.ok(recalled[0]!.candidate.definition.includes('参数说明: ip:'));
+  assert.ok(recalled[0]!.candidate.definition.includes('Parameters: ip:'));
 
   const deleteRecall = recallCommandCandidates(index, '删除 接口 ip');
   assert.equal(deleteRecall[0]!.candidate.command, 'no ip address');
@@ -160,7 +160,7 @@ test('truncateCmdVerifyState drops oldest executed steps without cutting current
   assert.equal(rendered.overBudget, false);
   assert.ok(rendered.estTokensAfter <= 1800);
   assert.ok(rendered.state.includes(current));
-  assert.ok(rendered.state.includes('已省略'));
+  assert.ok(rendered.state.includes('earlier step(s) omitted'));
   assert.ok(!rendered.state.includes('step-0:'));
 
   const huge = truncateCmdVerifyState({

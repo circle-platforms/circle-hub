@@ -86,7 +86,7 @@ export async function deploymentDefinitions(kit: RecordsKit, tx?: Transaction): 
 export async function unchangedDefinitions(kit: RecordsKit, definitions: readonly DeploymentDefinition[], tx: Transaction): Promise<void> {
     const current = await configurationRows(kit, tx);
     if (current.size !== definitions.length || definitions.some(def => current.get(def.key)?.digest !== def.decision))
-        throw new CliError('部署定义在核对期间已改变；请按当前定义重跑命令，没有写入决定');
+        throw new CliError('部署定义在检查期间已改变；请按当前定义重跑命令，没有写入决定');
 }
 function nameInput(input: unknown, index: number, kind: VariableKind): string {
     const parsed = VariableName.safeParse(input);
@@ -106,12 +106,12 @@ function parse(argv: readonly string[], options: Record<string, any>): {
         return parseArgs({ args: [...argv], options, allowPositionals: true, strict: true });
     }
     catch {
-        throw new UsageError('参数写法无效；请核对旗标和值，敏感值只从标准输入读');
+        throw new UsageError('参数写法无效；请检查旗标和值，敏感值只从标准输入读');
     }
 }
 function reasonInput(value: unknown): string {
     if (typeof value !== 'string' || !value.trim() || [...value].length > 500 || scanForCredentials(Buffer.from(value)).findings.length)
-        throw new UsageError('理由必填、至多 500 字符且不能含凭据；请重写 --reason');
+        throw new UsageError('理由必填、最多 500 字符且不能含凭据；请重写 --reason');
     return value;
 }
 /** An exact JSON grammar supplies error positions without inspecting native human error strings. */
@@ -206,7 +206,7 @@ async function variableText(s: VariableCommandSession, file: unknown): Promise<s
             bytes = await readFile(resolvePath(s.ctx.io.cwd, String(file)));
         }
         catch {
-            throw new CliError('变量值文件不可读；请核对指定文件与权限后重跑');
+            throw new CliError('变量值文件不可读；请检查指定文件与权限后重跑');
         }
         if (bytes.length > 65536)
             throw new UsageError('变量输入超过 64 KiB；请缩小值后重跑');
@@ -279,7 +279,7 @@ async function checkPlainExposure(kit: RecordsKit, by: Principal, _definitions: 
                 body = parseStrictJson(Buffer.from(bytes).toString());
             }
             catch {
-                throw new CliError('部署定义历史原件不可核对；请管理员从可信备份恢复后重跑');
+                throw new CliError('部署定义历史原件不可验证；请管理员从可信备份恢复后重跑');
             }
             definitions.push({ id: kind === 'executor' ? row.body.object.slice(9) : row.body.object, decision: row.digest, body });
         }
@@ -357,11 +357,11 @@ export async function variableCommand(s: VariableCommandSession, args: readonly 
             const result = await kit.variables.setVariable(by, name!, value, reason, { notSecret: v['not-secret'] === true, names, validate: async (tx) => {
                     await unchangedDefinitions(kit, definitions, tx);
                     const current=await registry.variableDeclarations(tx);
-                    if(canonicalize(current.filter(p=>p.product.variables?.some(v=>v.name===name)))!==canonicalize(productUsers))throw new CliError('产品声明在核对期间改变；请重跑 var set，没有写入决定');
+                    if(canonicalize(current.filter(p=>p.product.variables?.some(v=>v.name===name)))!==canonicalize(productUsers))throw new CliError('产品声明在检查期间改变；请重跑 var set，没有写入决定');
                     for (const n of names.filter(n => n !== name)) {
                         const page = await kit.store.find({ key: 'authz.key', value: `resource_config|${WHOLE_HUB}|var:${n}`, kind: 'authorization', newestFirst: true, limit: 1 }, tx);
                         if ((page.items[0]?.body as any)?.revoked ? snapshot.has(n) : page.items[0]?.digest !== snapshot.get(n))
-                            throw new CliError('另一引用变量在核对期间改变；请重跑，没有写入决定');
+                            throw new CliError('另一引用变量在检查期间改变；请重跑，没有写入决定');
                     }
                 } });
             s.out(result.created ? `已设置变量 ${name}；第 ${result.value.version} 版` : `${name} 和第 ${result.value.version} 版相同`);
@@ -408,7 +408,7 @@ export async function variableCommand(s: VariableCommandSession, args: readonly 
                 if (!isSha256(v.root))
                     throw new UsageError('根摘要不合式');
                 const roots=await variableUsesOfRoot(kit.store,v.root);
-                if(!roots.length)throw new CliError('找不到该根或组成记录；请核对同步回执里的摘要');
+                if(!roots.length)throw new CliError('找不到该根或组成记录；请检查同步回执里的摘要');
                 uses.push(...roots.flatMap(root=>root.variables.map(use=>({...use,composition:root.composition}))));
             }
             for (const use of new Map(uses.map(use => [(use.composition ?? '') + '|' + use.at + '|' + (use.kind === 'var' ? use.decision : 'secret:' + use.version), use])).values()) {
@@ -446,7 +446,7 @@ export async function variableCommand(s: VariableCommandSession, args: readonly 
             const problems=productVariableProblems({ readPackDirectory, packSchema },owner.product,candidate,undefined,name);
             if(problems.length)notes.push(...problems.map(p=>`值不合包 ${owner.pack}：${p}；真实同步会拒绝`));
           }
-          s.out(versionsLine(item)+'；'+(used.length||owners.length?'使用者 '+[...used,...notes].join('、'):'设置了，没有使用者'));
+          s.out(versionsLine(item)+'；'+(used.length||owners.length?'使用方 '+[...used,...notes].join('、'):'设置了，没有使用方'));
         }
         return 0;
     }
@@ -463,7 +463,7 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
     const v = parsed.values;
     const allowed: Record<string, readonly string[]> = { set: ['name', 'digest', 'short', 'reason'], unset: ['name', 'reason'], show: ['name', 'history'], list: [], import: ['env-file', 'key', 'basic', 'digest', 'short', 'reason', 'dry-run'] };
     if (allowed[sub ?? ''] && Object.keys(v).some(key => !allowed[sub!].includes(key)))
-        throw new UsageError('旗标不能用于这个密钥子命令；请核对用法');
+        throw new UsageError('旗标不能用于这个密钥子命令；请检查用法');
     if (parsed.positionals.length)
         throw new UsageError('密钥只从标准输入读；旧写法先 resource update <资源> --credential <凭据项>=<密钥名> 迁移，再用 secret set --name <名字>');
     if (!['set', 'unset', 'list', 'show', 'import'].includes(sub ?? ''))
@@ -476,7 +476,7 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
             if (names && names.length !== 1) throw new UsageError('secret show 须有一个 --name');
             if (names) {
                 const history = await kit.variables.secretHistory(by, names[0]);
-                if (!history.length) throw new CliError('密钥名字不存在；请核对名字或先 secret set');
+                if (!history.length) throw new CliError('密钥名字不存在；请检查名字或先 secret set');
                 for (const item of v.history ? history : history.slice(0, 1)) s.out(secretVersionLine(item));
             } else for (const item of await kit.variables.listSecrets(by)) s.out(secretVersionLine(item));
             return 0;
@@ -503,7 +503,7 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
             for (const [index, name] of (v.name ?? []).entries())
                 mappings.push({ name: nameInput(name, index, 'secret'), keys: [], basic: false });
         if (!mappings.length || new Set(mappings.map(v => v.name)).size !== mappings.length || sub === 'unset' && mappings.length !== 1)
-            throw new UsageError('密钥名字缺少、重复或数量不合子命令；请逐项核对 --name');
+            throw new UsageError('密钥名字缺少、重复或数量不合子命令；请逐项检查 --name');
         const reason = reasonInput(v.reason);
         if (sub === 'unset') {
             await kit.variables.unsetSecret(by, mappings[0].name, reason);
@@ -515,7 +515,7 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
         const registry=(await s.hub(false)).registry;
         const checkProductNames=async(tx?:Transaction)=>{
           const declarations=await registry.variableDeclarations(tx);
-          if(declarations.some(p=>p.product.variables?.some(v=>mappings.some(m=>m.name===v.name))))throw new CliError('名字不可用；换一个密钥名字并 update 使用者定义后重跑');
+          if(declarations.some(p=>p.product.variables?.some(v=>mappings.some(m=>m.name===v.name))))throw new CliError('名字不可用；换一个密钥名字并 update 使用方定义后重跑');
         };
         await checkProductNames();
         const digests = new Map<string, DigestRule>(), short = new Set<string>();
@@ -544,7 +544,7 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
                 bad ||= value === undefined || value === '';
             }
             if (bad)
-                throw new CliError('未写入任何密钥；请补齐点名键后先 --dry-run 核对');
+                throw new CliError('未写入任何密钥；请补齐点名键后先 --dry-run 检查');
             sourceSecrets = [...env.values()];
             values = mappings.map(mapping => {
                 if (!mapping.basic)
@@ -573,14 +573,14 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
         await checkPlainExposure(kit, by, [], [...values.map(value => ({ value })), ...basicPasswords.map(value => ({ value })), ...derivedValues.map(value => ({ value, derived: true }))]);
         if (v['dry-run']) {
             for (const input of inputs) {
-                s.out(`${input.name}：核对完成，未写入`);
+                s.out(`${input.name}：检查完成，未写入`);
             }
             return 0;
         }
         const result = await kit.variables.setSecrets(by, inputs, reason, async tx => {await checkProductNames(tx);});
         for (const row of result) {
             s.out(secretVersionLine(row));
-            if (row.archive) s.out(`归档后重新设置：原条目 ${row.archive.entries.length} 个已保留于 ${row.archive.directory}；旧版本${row.archive.previous_version === null ? '无法核对，新序数从1开始' : '已核对'}，本次以新cipher身份记录`);
+            if (row.archive) s.out(`归档后重新设置：原条目 ${row.archive.entries.length} 个已保留于 ${row.archive.directory}；旧版本${row.archive.previous_version === null ? '无法验证，新序数从1开始' : '已验证'}，本次以新cipher身份记录`);
             if (short.has(row.name))
                 s.out(`${row.name} 使用短值；这样的值脱敏器遮不住、也找不出回显`);
         }
@@ -591,7 +591,7 @@ export async function namedSecretCommand(s: VariableCommandSession, args: readon
         if (error instanceof CliError || error instanceof UsageError || error instanceof AssemblyError) throw error;
         if (error instanceof VaultReadinessError) throw new CliError(error.adminMessage);
         if (error instanceof VariableError || error instanceof VaultError) throw new CliError(error.message);
-        throw new CliError('密钥库操作未完成；主密钥、封存文件或完整元数据不可核对');
+        throw new CliError('密钥库操作未完成；主密钥、封存文件或完整元数据不可验证');
     }
 }
 function validateSecretInput(input: SecretWrite) {

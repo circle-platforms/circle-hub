@@ -36,7 +36,7 @@ test('a quote the entry it cites holds passes, and the plan check says it ran th
 
 test('the quotes the claim itself carries are the Hub\'s own step when it takes a submission: the plan check says it does not run it, and says nothing when the claim has none',()=>{
  const withQuotes=check([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH}]);
- assert.match(withQuotes.disclosure!,/计划记录自己写的 quotes（1 条）由 Hub 受理提交时另外逐条核对，原文不在所引片段里会整份不受理；这里没有核这一步，以提交回执为准/);
+ assert.match(withQuotes.disclosure!,/计划记录自己写的 quotes（1 条）由 Hub 受理提交时另外逐条检查，原文不在所引片段里会整份不受理；这里没有检查这一步，以提交回执为准/);
  const plan=planOf([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH}]);delete (plan.slots.plan[0] as Record<string,unknown>).quotes;
  const without=checkPlanObject('plan.json',plan,run(),lockedTreeOf(CATALOG),undefined,undefined,cg.objects);
  assert.equal(without.ok,true);assert.ok(!without.disclosure!.includes('计划记录自己写的 quotes'),without.disclosure);
@@ -123,7 +123,7 @@ test('from a run download the refusal says which lines of knowledge/manual.txt t
   const quotes=report.problems.filter(row=>row.code==='QUOTE_MISMATCH');assert.equal(quotes.length,2,JSON.stringify(report.problems));
   const text=Buffer.from(files.find(file=>file.name===join('knowledge','manual.txt'))!.bytes).toString('utf8').split('\n');
   for(const [problem,statement] of [[quotes[0]!,PUBLISH],[quotes[1]!,HOST_SIGNED]] as const){
-   const at=text.findIndex(line=>line.startsWith(`· 引用 ${ref(CHAPTER,statement)}`))+1;assert.ok(at>1,statement);
+   const at=text.findIndex(line=>line.startsWith(`· Ref ${ref(CHAPTER,statement)}`))+1;assert.ok(at>1,statement);
    assert.equal(text[at],statement,'the statement is the line under the heading');
    assert.ok(problem.message.includes(`${ref(CHAPTER,statement)}（knowledge/manual.txt 第 ${at}-${at+1} 行）；把 reference 改成它`),problem.message);
   }

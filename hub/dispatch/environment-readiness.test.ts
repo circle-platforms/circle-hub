@@ -6,7 +6,7 @@ import type { ExecutorRegistry, RegisteredExecutor } from './executors.ts';
 import { definition } from './testing/definition.ts';
 import { readEnvironmentReadiness, createEnvironmentReadiness, type EnvironmentReadinessSources } from './environment-readiness.ts';
 
-const member: Principal = { id: 'usr_' + '0'.repeat(26), role: 'user', name: '合成成员' };
+const member: Principal = { id: 'usr_' + '0'.repeat(26), role: 'user', name: '合成用户' };
 const instant = '2026-11-14T00:00:00.000Z';
 const bytes = Buffer.from('synthetic-local-evidence'), hash = sha256Hex(bytes);
 function fixture() {

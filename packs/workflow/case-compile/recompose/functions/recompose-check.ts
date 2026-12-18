@@ -46,7 +46,7 @@ function describeParamType(param: any): string {
     const t = typeof param?.type === 'string' && param.type ? param.type : '签名声明的类型';
     if (t === 'keyword') {
         const kw = param.keyword ?? param.name;
-        return kw ? `关键字「${kw}」` : '关键字';
+        return kw ? `关键字“${kw}”` : '关键字';
     }
     if (t === 'enum' && Array.isArray(param.values) && param.values.length > 0)
         return `枚举值（${param.values.join('|')}）`;
@@ -197,7 +197,7 @@ function diagnoseSignatureMismatch(
             failedTokenIndex: failIdx,
             failedToken: failTok,
             ...(expectedTypes.length ? { expectedTypes } : {}),
-            why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令「${line}」在已匹配命令 ${matchedPath} 后缺少必需参数（止于「${failTok}」）${expectedClause}（见已匹配命令 ${matchedPath} 的签名）`,
+            why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”在已匹配命令 ${matchedPath} 后缺少必需参数（止于“${failTok}”）${expectedClause}（见已匹配命令 ${matchedPath} 的签名）`,
         };
     }
     const failIdx = matchedWordCount + bestT;
@@ -211,16 +211,16 @@ function diagnoseSignatureMismatch(
         failedTokenIndex: failIdx,
         failedToken: failTok,
         ...(expectedTypes.length ? { expectedTypes } : {}),
-        why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令「${line}」在已匹配命令 ${matchedPath} 后参数或数量不合法（词元 #${failIdx}：「${failTok}」），${requirementText}（见已匹配命令 ${matchedPath} 的签名）`,
+        why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”在已匹配命令 ${matchedPath} 后参数或数量不合法（词元 #${failIdx}：“${failTok}”），${requirementText}（见已匹配命令 ${matchedPath} 的签名）`,
     };
 }
-const RECORD_FIX = '由模型改正重组记录后重交';
+const RECORD_FIX = '由模型改正重组记录后重新提交';
 function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, catalogComplete: boolean, atomId: string, cmdIdx: number, line: string): AdaptedCommandDiagnosis {
     if (entriesCount === 0)
         return { kind: 'unknown', missing: '改写后的命令没有锁定目录的完整语法身份', owner: '产品包作者' };
     const tokens = commandTokens(line);
     if (!tokens?.length)
-        return { kind: 'syntax', reasonKind: 'lexical_error', matchedPath: null, failedTokenIndex: 0, failedToken: line, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令「${line}」词法不完整或含非法字符（词元 #0：「${line}」）` };
+        return { kind: 'syntax', reasonKind: 'lexical_error', matchedPath: null, failedTokenIndex: 0, failedToken: line, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”词法不完整或含非法字符（词元 #0：“${line}”）` };
     let node = grammar.root, matchedPath: string | null = null, matchedNode: typeof node | null = null, matchedWordCount = 0, walkAt = 0;
     while (walkAt < tokens.length && !tokens[walkAt].quoted) {
         const next = node.children.get(tokens[walkAt].value);
@@ -236,7 +236,7 @@ function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, c
     }
     const placeholder = templatePlaceholderToken(tokens);
     if (placeholder)
-        return { kind: 'syntax', reasonKind: 'template_placeholder', matchedPath, placeholder: placeholder.raw, failedTokenIndex: placeholder.index, failedToken: placeholder.raw, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令「${line}」含未替换占位符 ${placeholder.raw}${matchedPath ? `（已匹配命令前缀 ${matchedPath}）` : ''}` };
+        return { kind: 'syntax', reasonKind: 'template_placeholder', matchedPath, placeholder: placeholder.raw, failedTokenIndex: placeholder.index, failedToken: placeholder.raw, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”含未替换占位符 ${placeholder.raw}${matchedPath ? `（已匹配命令前缀 ${matchedPath}）` : ''}` };
     const state = parseCommandState(grammar, line);
     if (state.status === 'parameters_unchecked')
         return { kind: 'unknown', missing: state.missing ?? '改写后的命令没有锁定目录的完整语法身份', owner: '产品包作者' };
@@ -247,7 +247,7 @@ function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, c
             return { kind: 'unknown', missing: '改写后的命令没有锁定目录的完整语法身份', owner: '产品包作者' };
         const failIdx = walkAt < tokens.length ? walkAt : 0;
         const failTok = tokens[failIdx]?.raw ?? line;
-        return { kind: 'syntax', reasonKind: 'unknown_command_head', matchedPath: null, failedTokenIndex: failIdx, failedToken: failTok, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令「${line}」未命中锁定目录的已知命令前缀（词元 #${failIdx}：「${failTok}」）` };
+        return { kind: 'syntax', reasonKind: 'unknown_command_head', matchedPath: null, failedTokenIndex: failIdx, failedToken: failTok, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”未命中锁定目录的已知命令前缀（词元 #${failIdx}：“${failTok}”）` };
     }
     return { kind: 'ok' };
 }
@@ -258,7 +258,7 @@ export function checkRecomposition(input: any): any[] {
     const bad = (key: string, why: string, at: any = '/record', data: any = {}) => { if (typeof at !== 'string') {
         data = { ...at, ...data };
         at = '/record';
-    } const row = CODES.violations.find(r => r.code === 'recompose.' + key); out.push(recomposeOut('fail', why + '；' + (row?.fix ?? '重组者按声明形状修正后重交'), { ...(row ? { code: row.code } : {}), pointer: at, ...(data.conditional_on_judgment ? { judgment_sources: ['/record/0'] } : {}), data: { ...data, missing_fact: why, next_action: row?.fix ?? '重组者修正后重交', owner: data.owner ?? '重组者/产品包作者', due: '重新提交之前' } })); };
+    } const row = CODES.violations.find(r => r.code === 'recompose.' + key); out.push(recomposeOut('fail', why + '；' + (row?.fix ?? '重组者按声明形状修正后重新提交'), { ...(row ? { code: row.code } : {}), pointer: at, ...(data.conditional_on_judgment ? { judgment_sources: ['/record/0'] } : {}), data: { ...data, missing_fact: why, next_action: row?.fix ?? '重组者修正后重新提交', owner: data.owner ?? '重组者/产品包作者', due: '重新提交之前' } })); };
     if (!object(record)) {
         inconc('缺独立 recompose-record@2 产物', '重组模型');
         return out;
@@ -320,21 +320,21 @@ export function checkRecomposition(input: any): any[] {
         bad('atom_dropped', '覆盖分母和分子必须逐项对应实际的用例原句，不能自报覆盖率');
     const slotIds = slots.map((v: any) => v.slot_id);
     if (new Set(slotIds).size !== slotIds.length)
-        bad('atom_dropped', '期望的判断依据有重复的编号');
+        bad('atom_dropped', '预期结果的判断依据有重复的编号');
     for (const [id, targets] of Object.entries(mapped))
         if (!Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length || targets.some(t => !slotIds.includes(t)))
-            bad('atom_dropped', '用例原句 ' + id + ' 没有对应的期望判断依据');
+            bad('atom_dropped', '用例原句 ' + id + ' 没有对应的预期结果判断依据');
     for (const id of unmapped)
         if (atoms.find(a => a.id === id)?.kind === 'expectation')
-            bad('atom_dropped', '作者期望 ' + id + ' 没有对应的判断依据');
+            bad('atom_dropped', '作者预期结果 ' + id + ' 没有对应的判断依据');
     for (const atom of atoms.filter(a => a.kind === 'expectation'))
         if (!slots.some((v: any) => v.atom_id === atom.id))
-            bad('atom_dropped', '作者期望 ' + atom.id + ' 没有对应的判断依据');
+            bad('atom_dropped', '作者预期结果 ' + atom.id + ' 没有对应的判断依据');
     for (const slot of slots) {
         if (!T.knowledge_locations.includes(slot.knowledge_location))
-            bad('', '期望知识位置不在三值闭集');
+            bad('', '预期结果知识位置不在三值闭集');
         if (slot.knowledge_location === 'recomposable_from_elsewhere' && !slot.evidence_refs?.length)
-            bad('missing_without_exit', '期望的判断依据 ' + slot.slot_id + ' 说可以从别处找到，却没有写来源');
+            bad('missing_without_exit', '预期结果的判断依据 ' + slot.slot_id + ' 说可以从别处找到，却没有写来源');
         if (slot.knowledge_location === 'genuinely_missing' && !slot.proposal && !record.open_issues?.some(issueOk))
             bad('missing_without_exit', '真实欠缺没有提议或出口');
     }
@@ -358,7 +358,7 @@ export function checkRecomposition(input: any): any[] {
     for (const used of [...method?.sources ?? [], ...slots.flatMap((v: any) => v.evidence_refs ?? [])])
         if (!govRefs.includes(used) && !atoms.some(a => a.reference === used) && !(authority?.declarations.some((d: any) => d.role === 'verification_method' && d.ref === used))) {
             if (candidateRefs.includes(used) || authority)
-                bad('candidate_signed', '候选或未声明来源被当作方法/期望的签发依据');
+                bad('candidate_signed', '候选或未声明来源被当作方法/预期结果的签发依据');
         }
     const usedAt: Array<{ ref: string; at: string; place: string }> = [];
     const lean = (refs: any, at: string, place: string) => (Array.isArray(refs) ? refs : []).forEach((ref: any, i: number) => usedAt.push({ ref, at: `${at}/${i}`, place: `${place} 第 ${i + 1} 项` }));
@@ -375,18 +375,18 @@ export function checkRecomposition(input: any): any[] {
     for (const ref of new Set(usedAt.map(u => u.ref)))
         if (!atoms.some(a => a.reference === ref) && !(typeof ctx.root === 'string' && ref.startsWith('tree:' + ctx.root + '/')) && !(s.evidence ?? []).some((e: any) => e.reference === ref && e.resolved === true && typeof e.text === 'string')) {
             const places = usedAt.filter(u => u.ref === ref);
-            const full = `${places.map(u => u.place).join('、')} 的值「${ref}」不是本轮可读的引用；这里只能写本用例原句的引用（原始用例条目 fields.atoms[].reference，形如 src:<摘要>/…）或锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，原句文字不是引用；把它改成其中一种后重新提交`;
+            const full = `${places.map(u => u.place).join('、')} 的值“${ref}”不是本轮可读的引用；这里只能写本用例原句的引用（测试用例条目 fields.atoms[].reference，形如 src:<摘要>/…）或锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，原句文字不是引用；把它改成其中一种后重新提交`;
             out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句的引用或锁定知识树的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at) } }));
         }
     const preconditions: any[] = Array.isArray(record.preconditions) ? record.preconditions : [];
     const atomRows = preconditions.filter((p: any) => typeof p.atom_id === 'string');
     if (atomRows.length !== ids.length || preconditions.some((p: any) => p.atom_id !== undefined && !ids.includes(p.atom_id)))
-        bad('atom_dropped', '前置与裁定状态必须与用例原句全集一一对应');
+        bad('atom_dropped', '预置条件与裁定状态必须与用例原句全集一一对应');
     const reviews: any[] = [], sourceRun = ctx.predecessor ?? ctx.run ?? null;
     for (const atom of atoms) {
         const rows = atomRows.filter((v: any) => v.atom_id === atom.id);
         if (rows.length !== 1) {
-            bad('atom_dropped', '每条用例原句必须有唯一前置/来源状态');
+            bad('atom_dropped', '每条用例原句必须有唯一预置条件/来源状态');
             continue;
         }
         const row = rows[0];
@@ -397,9 +397,9 @@ export function checkRecomposition(input: any): any[] {
         }
         const review = reviewedAtom(record, atom.id, s.review_run, s.review_result, sourceRun, ctx);
         if (adjState === 'conflict' && (row.source_refs?.length || review?.state === 'missing_prerequisite'))
-            bad('prerequisite_as_conflict', '缺前置不能记成冲突');
+            bad('prerequisite_as_conflict', '缺预置条件不能记成冲突');
         if (!exitOk(row.exit))
-            bad('missing_without_exit', '前置/来源状态缺完整 action/object/owner/due 出口');
+            bad('missing_without_exit', '预置条件/来源状态缺完整 action/object/owner/due 出口');
         if (adjState === 'settled') {
             if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
                 if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
@@ -422,17 +422,17 @@ export function checkRecomposition(input: any): any[] {
                     bad('', '两份规范来源的适用性冲突，不能由本模型择一', '/record', { status: 'fail', exit: row.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
             }
             else
-                inconc('冲突来源的实际签发权尚未核对', '产品包作者');
+                inconc('冲突来源的实际签发权尚未检查', '产品包作者');
         }
     }
     const fromBed = (ref: any) => typeof ref === 'string' && (s.bed_sources ?? []).some((base: string) => ref === base || ref.startsWith(base + '/'));
     for (const a of actions) {
         const ad = a.adaptation;
         if (ad && [ad.source_of_value, ad.authority].some(fromBed))
-            bad('bound_to_bed', '重组改写引用了本轮已解析的物理自动化测试环境来源');
+            bad('bound_to_bed', '重组改写引用了本轮已解析的物理测试环境来源');
         for (const pb of a.parameter_bindings ?? []) {
             if ([pb.source_of_value, pb.authority, pb.value_ref].some(fromBed))
-                bad('bound_to_bed', '重组参数绑定引用了本轮已解析的物理自动化测试环境来源');
+                bad('bound_to_bed', '重组参数绑定引用了本轮已解析的物理测试环境来源');
             if (pb.kind !== 'seat_address' && pb.value !== undefined && isRfc3849(String(pb.value)))
                 bad('bound_to_bed', '重组参数绑定禁止注入 RFC 3849 占位地址，请使用 kind="seat_address" 声明座位与地址族');
         }
@@ -441,7 +441,7 @@ export function checkRecomposition(input: any): any[] {
     for (const atom of atoms) {
         const state = parseCommandState(grammar, atom.content);
         if (state.status === 'parameters_unchecked')
-            inconc(state.missing ?? '作者命令的类型未核对', '命令树维护者');
+            inconc(state.missing ?? '作者命令的类型未检查', '命令树维护者');
     }
     if (raw.complete === false || raw.missing)
         inconc(raw.missing ?? '锁定目录范围未完整', '产品包作者');
@@ -533,7 +533,7 @@ export function checkRecomposition(input: any): any[] {
                 if (!text(pb.seat) || (pb.address_family !== 'ipv4' && pb.address_family !== 'ipv6'))
                     bad('bound_to_bed', '座位地址绑定 ' + pb.slot + ' 必须声明 seat 与 address_family');
                 if (pb.value !== undefined)
-                    bad('bound_to_bed', '座位地址绑定 ' + pb.slot + ' 不得提前填具体 IP');
+                    bad('bound_to_bed', '座位地址绑定 ' + pb.slot + ' 不能提前填具体 IP');
                 continue;
             }
             if (!text(pb.source_of_value)) {
@@ -586,6 +586,6 @@ export function checkRecomposition(input: any): any[] {
         return out;
     }
     if (record.status !== 'pass')
-        return [recomposeOut('fail', '实际覆盖、来源与原文、输入改写、期望与后置条件均完整，状态应为 pass；重组者重新提交前修正状态', { code: 'recompose.atom_dropped', data: { status: 'pass' } })];
-    return [recomposeOut('pass', '重组结构、原文溯源、输入动作、期望判断与后置条件已核对；前置状态与缺口是模型判断，交给脚本编写', { data: { schema: T.record, status: 'pass', coverage: { total: ids.length, mapped: ids.length, unmapped: [] }, reviews }, judgment_sources: ['/record/0'] })];
+        return [recomposeOut('fail', '实际覆盖、来源与原文、输入改写、预期结果与后置条件均完整，状态应为 pass；重组者重新提交前修正状态', { code: 'recompose.atom_dropped', data: { status: 'pass' } })];
+    return [recomposeOut('pass', '重组结构、原文溯源、输入动作、预期结果判断与后置条件已检查；预置条件状态与缺口是模型判断，交给脚本编写', { data: { schema: T.record, status: 'pass', coverage: { total: ids.length, mapped: ids.length, unmapped: [] }, reviews }, judgment_sources: ['/record/0'] })];
 }

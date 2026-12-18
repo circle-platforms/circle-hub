@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-export const ENTRY_HEADING = '· 引用 ';
+export const ENTRY_HEADING = '· Ref ';
 export interface EntryText { reference: string; statement: string; applicability?: unknown; fragments?: unknown }
 export interface BlockPosition { file: string; line: number }
 export interface RunKnowledge { root: string; composition: string | null; nodes: number; entries: number; sha256: string; files: string[] }
@@ -27,8 +27,8 @@ export function inSourceOrder<T extends EntryText>(entries: readonly T[]): T[] {
 
 export function entryLines(entry: EntryText): string[] {
   const at = sourceLines(entry);
-  const source = at === null ? '' : `  源 ${at.source.slice(0, 12)} 行 ${at.from === at.to ? at.from : `${at.from}-${at.to}`}`;
-  const cond = typeof entry.applicability === 'string' && entry.applicability ? `  适用 ${entry.applicability.replace(/\s*[\r\n]+\s*/g, ' ')}` : '';
+  const source = at === null ? '' : `  src ${at.source.slice(0, 12)} line ${at.from === at.to ? at.from : `${at.from}-${at.to}`}`;
+  const cond = typeof entry.applicability === 'string' && entry.applicability ? `  when ${entry.applicability.replace(/\s*[\r\n]+\s*/g, ' ')}` : '';
   return [`${ENTRY_HEADING}${entry.reference}${source}${cond}`, entry.statement];
 }
 

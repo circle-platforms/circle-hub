@@ -33,11 +33,11 @@ test('the projection keeps every row as given, counts them and says what the lis
     assert.equal(content.count, 2);
     assert.deepEqual(content.bugs[0], { id: 910001, title: '合成缺陷一', status: 'active', severity: 3, assignedTo: 'synthetic.user', deleted: '0' }, 'scalar fields only, nothing renamed');
     assert.equal(content.bugs[1].deleted, '1', 'a deleted row is shown, not dropped: which rows count is the reader\'s call');
-    assert.match(out.note, /这次应答共 2 行；查询服务的列表接口不分页（2026-10-12 观察），Hub 没有核对服务端是否另有行数上限/);
+    assert.match(out.note, /这次应答共 2 行；查询服务的列表接口不分页（2026-10-12 观察），Hub 没有检查服务端是否另有行数上限/);
     assert.match(out.note, /空列表只说明读取时刻按这些条件没有匹配，不说明没有/);
   }
   const empty = bugListProject({ ...external('assignedTo=nobody'), responses: { list: { ok: true, json: { code: 1000, data: [] } } }, original: 'list' }) as { artifacts: Array<{ name: string; json: any }> };
   assert.equal(empty.artifacts[0]!.json.count, 0);
-  assert.deepEqual(bugListProject({ ...external('assignedTo=a'), responses: { list: { ok: true, json: { code: 401, msg: 'Token不存在.' } } }, original: 'list' }), { error: { code: 'plm.no_records', message: '缺陷列表不是数组：应答既不是数组也没有数组形的 data；核对原始应答后重读' } });
+  assert.deepEqual(bugListProject({ ...external('assignedTo=a'), responses: { list: { ok: true, json: { code: 401, msg: 'Token不存在.' } } }, original: 'list' }), { error: { code: 'plm.no_records', message: '缺陷列表不是数组：应答既不是数组也没有数组形的 data；检查原始应答后重读' } });
   assert.equal((bugListProject({ ...external('page=1'), responses: {}, original: 'list' }) as { error: { code: string } }).error.code, 'plm.invalid_key');
 });

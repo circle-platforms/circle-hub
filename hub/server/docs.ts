@@ -209,8 +209,8 @@ export function createDocs(deps: DocsDeps): Docs {
       const written = /^doc:doc:([^@]*)(?:@([\s\S]*))?$/.exec(id);
       const name = written?.[1], revision = written?.[2];
       const message = written === null ? `${clipped(id)} 不是命名文档的标识`
-        : !DOC_NAME.test(name!) ? `命名文档的名字「${clipped(name!)}」不合法：要写成小写字母开头的字母、数字或连字符，1 到 64 个字符${name === '' ? '' : await readable(name!.toLowerCase())}`
-          : `「@${clipped(revision!)}」不是命名文档的摘要：@ 后面要写 64 位十六进制摘要，只读当前版本就不写 @ 和后面的部分${await records.pointers.get(docPointerName(name!)) === null ? await readable(name!) : ''}`;
+        : !DOC_NAME.test(name!) ? `命名文档的名字“${clipped(name!)}”不合法：要写成小写字母开头的字母、数字或连字符，1 到 64 个字符${name === '' ? '' : await readable(name!.toLowerCase())}`
+          : `“@${clipped(revision!)}”不是命名文档的摘要：@ 后面要写 64 位十六进制摘要，只读当前版本就不写 @ 和后面的部分${await records.pointers.get(docPointerName(name!)) === null ? await readable(name!) : ''}`;
       return { ok: false, id: bare, reason: message, inputError: { code: 'SUBMISSION_SCHEMA_VIOLATION', message, fix: '照 doc:doc:<名字> 或 doc:doc:<名字>@<64 位摘要> 写' } };
     }
     // Not found or no permission (D05 R[3], decision 112): whether the document exists is checked first; the reason is
@@ -218,7 +218,7 @@ export function createDocs(deps: DocsDeps): Docs {
     const neutral = `账号 ${context.principal.id} 读命名文档 ${parsed.name}`;
     const record = await storedRun();
     if (record?.pack_space && record.pack_space !== 'team') return { ok: false, id: bare, reason: `个人工作流不能读取命名文档；${neutral}` };
-    const absent = async (message: string, fix = '核对文档名；该填的名字写在这个工作流的输入说明里（list_task_packs 带 pack_id 读）；命名文档由管理员发布（circle-hub doc put）'): Promise<ExternalRead> => {
+    const absent = async (message: string, fix = '检查文档名；该填的名字写在这个工作流的输入说明里（list_task_packs 带 pack_id 读）；命名文档由管理员发布（circle-hub doc put）'): Promise<ExternalRead> => {
       const { options, complete } = await readableOptions();
       const total = options.length;
       return { ok: false, id: bare, reason: `${message}；${neutral}`, inputError: {

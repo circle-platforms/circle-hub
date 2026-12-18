@@ -627,7 +627,7 @@ const FAMILY_MANUAL_THROWING = `
 export default function familyManual(input) {
   if (input.params.root === null) return { entries: [], warnings: [] };
   // This producer always refuses the group it is handed, with its own structured error shape.
-  const e = new Error('需要目录里的全部 adoc，不能拆批、漏文件或混入其他目录；下一步：核对本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步');
+  const e = new Error('需要目录里的全部 adoc，不能拆批、漏文件或混入其他目录；下一步：检查本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步');
   e.code = 'famx.adoc.incomplete_group';
   throw e;
 }
@@ -636,10 +636,10 @@ const FAMILY_MANUAL_SUCCEEDING = `
 export default function familyManual(input) {
   if (input.params.root === null) return { entries: [], warnings: [] };
   const meta = input.slots.meta;
-  if (!meta || meta.parser !== 'json@1') { const e = new Error('缺少固定修订号的目录清单；下一步：核对 SVN 资源和 ADOC_ROOT 后重跑同步'); e.code = 'famx.adoc.directory_unreadable'; throw e; }
+  if (!meta || meta.parser !== 'json@1') { const e = new Error('缺少固定修订号的目录清单；下一步：检查 SVN 资源和 ADOC_ROOT 后重跑同步'); e.code = 'famx.adoc.directory_unreadable'; throw e; }
   const given = input.lists?.files ?? [];
   const members = (meta.model?.members ?? []).filter((m) => m.directory !== true);
-  if (given.length !== members.length) { const e = new Error('需要目录里的全部 adoc，不能拆批、漏文件或混入其他目录；下一步：核对本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步'); e.code = 'famx.adoc.incomplete_group'; throw e; }
+  if (given.length !== members.length) { const e = new Error('需要目录里的全部 adoc，不能拆批、漏文件或混入其他目录；下一步：检查本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步'); e.code = 'famx.adoc.incomplete_group'; throw e; }
   return { entries: given.map((file, index) => ({ kind: 'definition', path: '/manual/files/n' + index, statement: file.model.raw_utf8, data: {}, fragments: [{ slot: 'files', source: file.sha256, parser: 'text@1', selector: 'l/1' }], applicability: null })), warnings: [] };
 }
 `;
@@ -727,7 +727,7 @@ test('a producer refusing the group surfaces its own code, message and next acti
   assert.equal(dry.ok, false, dryText);
   assert.match(dryText, /生产器 manual-famy 运行失败 \[famx\.adoc\.incomplete_group\]/);
   assert.match(dryText, /不能拆批、漏文件或混入其他目录/);
-  assert.match(dryText, /核对本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步/);
+  assert.match(dryText, /检查本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步/);
   assert.match(dryText, /试运行不写树苗/);
   const seeded = await knowledgeSeed(loop.w.knowledge, loop.w.packs, loop.w.admin, parseKnowledgeSeedArgs(args), loop.resources);
   const seededText = formatSeedReport(seeded);

@@ -11,7 +11,7 @@ import {createParserRegistry,ParseError,ParseLimitError,ParseSyntaxError,ParseEn
 import {withParserSite} from './sandbox-diagnostic.ts';
 
 const object=(v:unknown):v is Record<string,unknown>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
-const missing=(message:string)=>new ConflictError(message,{fix:'管理员安装或恢复所需通用技能包后重试'});
+const missing=(message:string)=>new ConflictError(message,{fix:'管理员安装或恢复所需通用 skill 包后重试'});
 const readRun=async(records:RecordsKit,run:string)=>(await records.store.find<RunRecord>({kind:'run',key:'runs.id',value:run,limit:1})).items[0]??null;
 export interface SkillParserOptions {registry:PackRegistry;records:RecordsKit;sandbox?:SandboxOptions;now?:()=>Date;/** Optional output-size instrumentation; never receives package data. */onWireOutput?:(bytes:number)=>void}
 
@@ -28,7 +28,7 @@ function failPack(parser:string,value:Record<string,unknown>,limits?:ParseLimits
   // A pack is untrusted and can put original bytes, paths or credentials in any message.
   const e=value.error as Record<string,unknown>,message=e.crc_mismatch===true
     ? '解析器报告 ZIP CRC 校验不一致；下一步：重新获取完整原件后重读'
-    : '技能包不能解析原件；下一步：管理员核对技能包和原件格式，修正后重读';
+    : 'skill 包不能解析原件；下一步：管理员检查 skill 包和原件格式，修正后重读';
   if(typeof e.limit==='string'&&['maxBytes','maxDepth','maxNodes','maxAttributes','maxSelectorChars'].includes(e.limit)){
     const limit=e.limit as keyof ParseLimits,max=limits?.[limit];
     if(typeof max==='number')throw new ParseLimitError(parser,limit,max,message);
@@ -38,42 +38,42 @@ function failPack(parser:string,value:Record<string,unknown>,limits?:ParseLimits
 }
 
 function readWireFragment(parser:string,f:unknown):{lookup:string;fragment:Fragment} {
-  if(!object(f)||typeof f.lookup!=='string'||typeof f.selector!=='string'||typeof f.text!=='string'||f.byteRange!==null&&(!Array.isArray(f.byteRange)||f.byteRange.length!==2||f.byteRange.some(n=>typeof n!=='number'||!Number.isSafeInteger(n)||n<0)))throw new ParseError(parser,'技能包片段结构无效');
+  if(!object(f)||typeof f.lookup!=='string'||typeof f.selector!=='string'||typeof f.text!=='string'||f.byteRange!==null&&(!Array.isArray(f.byteRange)||f.byteRange.length!==2||f.byteRange.some(n=>typeof n!=='number'||!Number.isSafeInteger(n)||n<0)))throw new ParseError(parser,'skill 包片段结构无效');
   return {lookup:f.lookup,fragment:{selector:f.selector,text:f.text,byteRange:f.byteRange as Fragment['byteRange'],data:f.data as Fragment['data']}};
 }
 
 // New compact arrays are additive: historic published skills still use literal strings.
 function stringList(parser:string,value:unknown,maxChars:number):string[] {
   if(Array.isArray(value)&&value.every(s=>typeof s==='string')){
-    if(value.reduce((n,s)=>n+(s as string).length,0)>maxChars)throw new ParseLimitError(parser,'maxSelectorChars',maxChars,'技能包选择器超过声明的总长度；拆分原件后重读');
+    if(value.reduce((n,s)=>n+(s as string).length,0)>maxChars)throw new ParseLimitError(parser,'maxSelectorChars',maxChars,'skill 包选择器超过声明的总长度；拆分原件后重读');
     return value as string[];
   }
-  if(!object(value)||value.encoding!=='prefix-delta@1'||!Array.isArray(value.entries))throw new ParseError(parser,'技能包文档结构不完整；修正技能包后重读');
+  if(!object(value)||value.encoding!=='prefix-delta@1'||!Array.isArray(value.entries))throw new ParseError(parser,'skill 包文档结构不完整；修正 skill 包后重读');
   const out:string[]=[];let previous='',total=0;
   for(const entry of value.entries){
-    if(!Array.isArray(entry)||entry.length!==2||!Number.isSafeInteger(entry[0])||entry[0]<0||entry[0]>previous.length||typeof entry[1]!=='string')throw new ParseError(parser,'技能包选择器压缩结构无效；修正技能包后重读');
+    if(!Array.isArray(entry)||entry.length!==2||!Number.isSafeInteger(entry[0])||entry[0]<0||entry[0]>previous.length||typeof entry[1]!=='string')throw new ParseError(parser,'skill 包选择器压缩结构无效；修正 skill 包后重读');
     total+=entry[0]+entry[1].length;
-    if(total>maxChars)throw new ParseLimitError(parser,'maxSelectorChars',maxChars,'技能包选择器超过声明的总长度；拆分原件后重读');
+    if(total>maxChars)throw new ParseLimitError(parser,'maxSelectorChars',maxChars,'skill 包选择器超过声明的总长度；拆分原件后重读');
     previous=previous.slice(0,entry[0])+entry[1];out.push(previous);
   }
   return out;
 }
 
 function checkQuotation(parser:string,quotation:unknown,selectors:string[],properties:string[],sharedSelector:WeakSet<object>,sharedText:WeakSet<object>):void {
-  if(!object(quotation))throw new ParseError(parser,'技能包没有返回逐字引文单元');
+  if(!object(quotation))throw new ParseError(parser,'skill 包没有返回逐字引文单元');
   for(const [field,list] of [['plain',selectors],['properties',properties]] as const){
     const q=quotation[field];
-    if(!object(q)||typeof q.stream!=='string'||!Array.isArray(q.units))throw new ParseError(parser,'技能包引文单元结构无效');
+    if(!object(q)||typeof q.stream!=='string'||!Array.isArray(q.units))throw new ParseError(parser,'skill 包引文单元结构无效');
     for(const [index,u] of q.units.entries()){
-      if(!object(u)||!Number.isInteger(u.parent)||Number(u.parent)<-1||Number(u.parent)>=index||!Number.isInteger(u.start)||!Number.isInteger(u.end)||Number(u.start)<-1)throw new ParseError(parser,'技能包引文单元边界或原文不一致');
+      if(!object(u)||!Number.isInteger(u.parent)||Number(u.parent)<-1||Number(u.parent)>=index||!Number.isInteger(u.start)||!Number.isInteger(u.end)||Number(u.start)<-1)throw new ParseError(parser,'skill 包引文单元边界或原文不一致');
       if(u.selector===undefined&&Number.isSafeInteger(u.selector_index)&&Number(u.selector_index)>=0&&Number(u.selector_index)<list.length){u.selector=list[Number(u.selector_index)];sharedSelector.add(u);}
-      if(typeof u.selector!=='string')throw new ParseError(parser,'技能包引文单元选择器无效');
+      if(typeof u.selector!=='string')throw new ParseError(parser,'skill 包引文单元选择器无效');
       if(Number(u.start)>=0){
-        if(Number(u.end)<Number(u.start)||Number(u.end)>q.stream.length)throw new ParseError(parser,'技能包引文单元边界或原文不一致');
+        if(Number(u.end)<Number(u.start)||Number(u.end)>q.stream.length)throw new ParseError(parser,'skill 包引文单元边界或原文不一致');
         const expected=q.stream.slice(Number(u.start),Number(u.end));
         if(u.text===undefined){u.text=expected;sharedText.add(u);}
-        else if(typeof u.text!=='string'||u.text!==expected)throw new ParseError(parser,'技能包引文单元边界或原文不一致');
-      }else if(typeof u.text!=='string')throw new ParseError(parser,'技能包引文单元缺少原文');
+        else if(typeof u.text!=='string'||u.text!==expected)throw new ParseError(parser,'skill 包引文单元边界或原文不一致');
+      }else if(typeof u.text!=='string')throw new ParseError(parser,'skill 包引文单元缺少原文');
       delete u.selector_index;
     }
   }
@@ -90,25 +90,25 @@ function estimate(value:unknown,sharedSelector?:WeakSet<object>,sharedText?:Weak
 
 const LOCATE_DEADLINE_MS=120_000;
 function hydrate(value:unknown,parser:string,fetchFragments?:(selectors:string[])=>Promise<unknown>,sourceBytes=0,limits?:ParseLimits):ParsedDocument {
-  if(!object(value))throw new ParseError(parser,'技能包没有返回文档结构；请包作者修正后发布新版本');
+  if(!object(value))throw new ParseError(parser,'skill 包没有返回文档结构；请包作者修正后发布新版本');
   if(object(value.error))failPack(parser,value,limits);
   const d=value.document;
-  if(!object(d)||d.parser!==parser||!object(d.summary))throw new ParseError(parser,'技能包文档结构不完整；修正技能包后重读');
+  if(!object(d)||d.parser!==parser||!object(d.summary))throw new ParseError(parser,'skill 包文档结构不完整；修正 skill 包后重读');
   const maxSelectorChars=limits?.maxSelectorChars??DEFAULT_MAX_SELECTOR_CHARS;
   const selectors=stringList(parser,d.selectors,maxSelectorChars),properties=stringList(parser,d.properties,maxSelectorChars);
   d.selectors=selectors;d.properties=properties;
   const declared=new Set([...selectors,...properties]);
   const eager=Object.hasOwn(d,'fragments');
-  if(eager&&!Array.isArray(d.fragments))throw new ParseError(parser,'技能包文档结构不完整；修正技能包后重读');
-  if(!eager&&!fetchFragments)throw new ParseError(parser,'按需文档缺少 locate 声明；技能包作者在 skill.json 写上 locate 后重读');
+  if(eager&&!Array.isArray(d.fragments))throw new ParseError(parser,'skill 包文档结构不完整；修正 skill 包后重读');
+  if(!eager&&!fetchFragments)throw new ParseError(parser,'按需文档缺少 locate 声明；skill 包作者在 skill.json 写上 locate 后重读');
   const fragments=new Map<string,Fragment>();
   if(eager){
     for(const raw of d.fragments as unknown[]){
       const row=readWireFragment(parser,raw);
-      if(fragments.has(row.lookup))throw new ParseError(parser,'技能包返回重复片段选择器');
+      if(fragments.has(row.lookup))throw new ParseError(parser,'skill 包返回重复片段选择器');
       fragments.set(row.lookup,row.fragment);
     }
-    if([selectors,properties].some(list=>list.some(s=>!fragments.has(s))))throw new ParseError(parser,'技能包选择器不对应已返回片段');
+    if([selectors,properties].some(list=>list.some(s=>!fragments.has(s))))throw new ParseError(parser,'skill 包选择器不对应已返回片段');
   }
   const sharedSelector=new WeakSet<object>(),sharedText=new WeakSet<object>();
   checkQuotation(parser,d.quotation,selectors,properties,sharedSelector,sharedText);
@@ -141,17 +141,17 @@ function hydrate(value:unknown,parser:string,fetchFragments?:(selectors:string[]
       if(error instanceof SandboxError&&error.code==='SANDBOX_OUTPUT_TOO_LARGE')throw new SandboxError('SANDBOX_OUTPUT_TOO_LARGE',{reason:'single_fragment'});
       throw error;
     }
-    if(!object(output))throw new ParseError(parser,'技能包 locate 没有返回片段');
+    if(!object(output))throw new ParseError(parser,'skill 包 locate 没有返回片段');
     if(object(output.error))failPack(parser,output,limits);
-    if(!Array.isArray(output.fragments))throw new ParseError(parser,'技能包 locate 没有返回片段');
+    if(!Array.isArray(output.fragments))throw new ParseError(parser,'skill 包 locate 没有返回片段');
     const rows=new Map<string,Fragment>(),wanted=new Set(batch);
     for(const raw of output.fragments){
       const row=readWireFragment(parser,raw);
-      if(!wanted.has(row.lookup))throw new ParseError(parser,'技能包返回了未请求的片段');
-      if(rows.has(row.lookup))throw new ParseError(parser,'技能包返回重复片段选择器');
+      if(!wanted.has(row.lookup))throw new ParseError(parser,'skill 包返回了未请求的片段');
+      if(rows.has(row.lookup))throw new ParseError(parser,'skill 包返回重复片段选择器');
       rows.set(row.lookup,row.fragment);
     }
-    for(const selector of batch)if(!rows.has(selector)&&declared.has(selector))throw new ParseError(parser,'技能包未返回清单中声明的片段；下一步：技能包作者修正 locate 后发布新版本并重读');
+    for(const selector of batch)if(!rows.has(selector)&&declared.has(selector))throw new ParseError(parser,'skill 包未返回清单中声明的片段；下一步：skill 包作者修正 locate 后发布新版本并重读');
     return rows;
   };
   const load=async(inputs:string[]):Promise<void>=>{
@@ -208,13 +208,13 @@ function hydrate(value:unknown,parser:string,fetchFragments?:(selectors:string[]
 function parserOf(opened:OpenedPack,row:SkillDeclaration['parsers'][number],options:SkillParserOptions):Parser{
   const split=row.parser.lastIndexOf('@'),id=row.parser.slice(0,split),version=Number(row.parser.slice(split+1));
   return {id,version,mediaTypes:row.media_types,limits:row.limits,skill_digest:opened.info.digest,
-    parse(){throw new ParseError(row.parser,'技能包解析必须经平台异步沙箱调用');},
+    parse(){throw new ParseError(row.parser,'skill 包解析必须经平台异步沙箱调用');},
     async parseAsync(bytes,parseOptions={}){
       const limits={...row.limits};
       for(const key of Object.keys(row.limits) as (keyof ParseLimits)[]){const requested=parseOptions[key];if(requested!==undefined){if(!Number.isSafeInteger(requested)||requested<=0)throw new ParseError(row.parser,'解析限额必须是正整数');limits[key]=Math.min(row.limits[key]!,requested);}}
-      if(bytes.length>limits.maxBytes)throw new ParseLimitError(row.parser,'maxBytes',limits.maxBytes,'原件超过技能包声明的字节限额');
+      if(bytes.length>limits.maxBytes)throw new ParseLimitError(row.parser,'maxBytes',limits.maxBytes,'原件超过 skill 包声明的字节限额');
       const verified=await (opened.info.space&&opened.info.space!=='team'?options.registry.personal?.open(opened.info.space,opened.info.digest):options.registry.open(opened.info.digest));
-      if(!verified||verified.declarations.kind!=='skill')throw new IntegrityError('冻结技能包缺失或被改变');
+      if(!verified||verified.declarations.kind!=='skill')throw new IntegrityError('冻结 skill 包缺失或被改变');
       try{
         const input={bytes:Buffer.from(bytes).toString('base64'),options:{...parseOptions,...limits}};
         const site=(phase:'parse'|'locate',fn:{module:string;export?:string})=>({parser:row.parser,pack:`${opened.info.id}@${opened.info.version}`,module:fn.module,export:fn.export??'default',phase});
@@ -223,12 +223,12 @@ function parserOf(opened:OpenedPack,row:SkillDeclaration['parsers'][number],opti
         const locate=row.locate;
         const fetchFragments=locate?async(selectors:string[])=>{
           const again=await (opened.info.space&&opened.info.space!=='team'?options.registry.personal?.open(opened.info.space,opened.info.digest):options.registry.open(opened.info.digest));
-          if(!again||again.declarations.kind!=='skill')throw new IntegrityError('冻结技能包缺失或被改变');
+          if(!again||again.declarations.kind!=='skill')throw new IntegrityError('冻结 skill 包缺失或被改变');
           const located=await callPackFunction({packDir:again.handle.directory,module:locate.module,export:locate.export},{...input,selectors},PARSE_SANDBOX_LIMITS,options.sandbox).catch(error=>{throw withParserSite(error,site('locate',locate));});
           return located.output;
         }:undefined;
         return hydrate(out.output,row.parser,fetchFragments,input.bytes.length,limits);
-      }catch(error){if(error instanceof ParseError||error instanceof IntegrityError||error instanceof SandboxError)throw error;throw new ParseError(row.parser,'技能包解析未完成；请管理员核对沙箱及该技能包，修正后重读');}
+      }catch(error){if(error instanceof ParseError||error instanceof IntegrityError||error instanceof SandboxError)throw error;throw new ParseError(row.parser,'skill 包解析未完成；请管理员检查沙箱及该 skill 包，修正后重读');}
     }};
 }
 
@@ -237,14 +237,14 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
   const load=async(locks:readonly SkillLock[]):Promise<ParserRegistry>=>{
     SkillLocks.parse(locks);const parsed:Parser[]=[];
     for(const lock of locks){const opened=await (lock.space?registry.personal?.open(lock.space,lock.digest):registry.open(lock.digest));
-      if(!opened||opened.info.id!==lock.pack||opened.info.version!==lock.version||opened.declarations.kind!=='skill')throw missing(`冻结技能包 ${lock.pack}@${lock.version}（摘要 ${lock.digest}）不可读取`);
+      if(!opened||opened.info.id!==lock.pack||opened.info.version!==lock.version||opened.declarations.kind!=='skill')throw missing(`冻结 skill 包 ${lock.pack}@${lock.version}（摘要 ${lock.digest}）不可读取`);
       for(const row of opened.declarations.skill.parsers)parsed.push(parserOf(opened,row,options));
     }
     // Installed format parsers precede the generic transitional JSON parser. Duplicate parser@version is refused.
     const out=createParserRegistry([...parsed,...createDefaultRegistry().list()]);
     out.skills=locks.map(lock=>({...lock}));
-    out.unavailable=key=>`缺少解析器 ${key} 的已安装或冻结通用技能包`;
-    out.unavailableFix=()=>'请管理员安装所需通用技能包后重读，或改用已锁定该技能包摘要的运行重试';
+    out.unavailable=key=>`缺少解析器 ${key} 的已安装或冻结通用 skill 包`;
+    out.unavailableFix=()=>'请管理员安装所需通用 skill 包后重读，或改用已锁定该 skill 包摘要的运行重试';
     return out;
   };
   const freeze=async(dependencies:readonly SkillDependency[],context?:{principal:Principal;space?:string})=>{
@@ -258,17 +258,17 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
       if(scope&&context&&registry.personal){
         const found=await registry.personal.resolve(context.principal,scope,dep.pack+(dep.version?'@'+dep.version:''));
         if(found?.kind==='skill')chosen={pack:found.id,version:found.version,digest:found.digest,space:scope};
-        else if(dep.space)throw missing('个人通用技能不可读取；由所有者授权后重新开始');
+        else if(dep.space)throw missing('个人通用 skill 不可读取；由所有者授权后重新开始');
       }
       if(!chosen){const team=available.find(pack=>pack.info.id===dep.pack&&(dep.version===undefined||dep.version===pack.info.version));
         if(team)chosen={pack:team.info.id,version:team.info.version,digest:team.info.digest};
       }
-      if(!chosen)throw missing(`${scope?'缺少可读取的通用技能':'缺少已安装技能包'} ${dep.pack}${dep.version?'@'+dep.version:''}；新运行没有开始`);
+      if(!chosen)throw missing(`${scope?'缺少可读取的通用 skill':'缺少已安装 skill 包'} ${dep.pack}${dep.version?'@'+dep.version:''}；新运行没有开始`);
       const key=(chosen.space??'team')+'/'+chosen.pack,prior=skills.find(lock=>(lock.space??'team')+'/'+lock.pack===key);
-      if(prior&&prior.digest!==chosen.digest)throw missing('同一技能空间存在冲突的依赖版本，不能开始运行');
+      if(prior&&prior.digest!==chosen.digest)throw missing('同一 skill 空间存在冲突的依赖版本，不能开始运行');
       if(chosen.space){const team=skills.findIndex(lock=>lock.pack===chosen!.pack&&!lock.space);if(team>=0)skills.splice(team,1);}
       if(!prior)skills.push(chosen);
-      if(skills.length>64)throw missing('冻结的通用技能超过 64 个，不能开始运行');
+      if(skills.length>64)throw missing('冻结的通用 skill 超过 64 个，不能开始运行');
       if(resolved.has(key))continue;resolved.add(key);
       const opened=chosen.space?await registry.personal?.open(chosen.space,chosen.digest):await registry.open(chosen.digest);
       for(const nested of opened?.info.manifest.dependencies??[])pending.push({dep:nested,scope:chosen.space});
@@ -278,7 +278,7 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
       for(const dep of opened?.info.manifest.dependencies??[]){
         const scope=dep.space??lock.space;
         const match=skills.some(value=>value.pack===dep.pack&&(value.space===scope||!dep.space&&!value.space)&&(dep.version===undefined||dep.version===value.version));
-        if(!match)throw missing(`通用技能 ${lock.pack} 缺少已锁定依赖 ${dep.pack}`);
+        if(!match)throw missing(`通用 skill ${lock.pack} 缺少已锁定依赖 ${dep.pack}`);
       }
     }
     return {skills,parsers:await load(skills)};
@@ -296,7 +296,7 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
         const account=await records.principals.get(reader.user);
         if(account&&!account.disabled){
           const matches=(await registry.personal.skills(account)).filter(pack=>pack.declarations.kind==='skill'&&pack.declarations.skill.parsers.some(row=>row.parser===parser));
-          if(matches.length>1)throw missing('多份个人技能声明了同一解析器；提供锁定技能空间的运行号后重读');
+          if(matches.length>1)throw missing('多份个人 skill 声明了同一解析器；提供锁定 skill 空间的运行号后重读');
           if(matches.length){const info=matches[0].info;return (await freeze([{pack:info.id,version:info.version,space:info.space!}],{principal:account,space:info.space})).parsers;}
         }
       }
@@ -307,16 +307,16 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
       const authorize=async(locks:readonly SkillLock[])=>{
         for(const lock of locks)if(lock.space){
           const ids=new Set([stored.body.runner,...(reader?.user?[reader.user]:[])]);
-          for(const id of ids){const account=id?await records.principals.get(id):null;if(!account||account.disabled||!await registry.personal?.mayUse(account,lock.space,lock.pack))throw missing('冻结通用技能的使用授权已收回或不可读取；由所有者补齐授权后重读');}
+          for(const id of ids){const account=id?await records.principals.get(id):null;if(!account||account.disabled||!await registry.personal?.mayUse(account,lock.space,lock.pack))throw missing('冻结通用 skill 的使用授权已收回或不可读取；由所有者补齐授权后重读');}
         }
       };
       await authorize(stored.body.skills??[]);const out=await load(stored.body.skills??[]);if(stored.body.skills===undefined)delete out.skills;
       out.unavailable=key=>stored.body.skills===undefined
-        ?`运行 ${run} 没有锁定解析器 ${key} 所需的通用技能包摘要`
-        :`运行 ${run} 没有纳入解析器 ${key} 所需的通用技能包`;
+        ?`运行 ${run} 没有锁定解析器 ${key} 所需的通用 skill 包摘要`
+        :`运行 ${run} 没有纳入解析器 ${key} 所需的通用 skill 包`;
       out.unavailableFix=key=>stored.body.skills===undefined
-        ?'改用已锁定该技能包摘要的运行重读，或由管理员确认安装所需通用技能包后重开一次运行重试'
-        :`改用包含解析器 ${key} 的运行重读，或由管理员安装所需通用技能包后重开一次运行重试`;
+        ?'改用已锁定该 skill 包摘要的运行重读，或由管理员确认安装所需通用 skill 包后重开一次运行重试'
+        :`改用包含解析器 ${key} 的运行重读，或由管理员安装所需通用 skill 包后重开一次运行重试`;
       return out;
     }};
   return facade;

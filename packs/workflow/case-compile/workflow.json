@@ -15,7 +15,7 @@
     {
       "slot": "contract",
       "role": "expected",
-      "description": "运行器原格式函数合约命名文档（doc:doc），按完整原文重算身份并与 runtime-profile 的期望身份核对；不转换格式、不补参数类型或默认值。按测试环境预订绑定。",
+      "description": "执行器原格式函数合约命名文档（doc:doc），按完整原文重算身份并与 runtime-profile 的预期身份比较；不转换格式、不补参数类型或默认值。按测试环境预订绑定。",
       "accepts": [
         "doc:doc"
       ],
@@ -26,7 +26,7 @@
     {
       "slot": "inventory",
       "role": "expected",
-      "description": "自动化测试环境清单命名文档（doc:doc:<名字>，json@1 解析，形状 test-bed-manifest@1，与 test-bed 包同一份）：设备、类型、接口地址、服务、保留段。按测试环境预订绑定。",
+      "description": "测试环境清单命名文档（doc:doc:<名字>，json@1 解析，形状 test-bed-manifest@1，与 test-bed 包同一份）：设备、类型、接口地址、服务、保留段。按测试环境预订绑定。",
       "accepts": [
         "doc:doc"
       ],
@@ -36,7 +36,7 @@
     {
       "slot": "profile",
       "role": "expected",
-      "description": "发布的 runtime-profile@1 命名文档（doc:doc）：期望运行时和合约身份、工作簿字面格式、座位和主机映射、本轮允许组合及参数角色、设备和主机拒绝表、synthetic 声明。按测试环境预订绑定。",
+      "description": "发布的 runtime-profile@1 命名文档（doc:doc）：预期运行时和合约身份、工作簿字面格式、座位和主机映射、本轮允许组合及参数角色、设备和主机拒绝表、synthetic 声明。按测试环境预订绑定。",
       "accepts": [
         "doc:doc"
       ],
@@ -47,7 +47,7 @@
     {
       "slot": "workbook",
       "role": "artifact_under_verification",
-      "description": "客户端从已满足计划生成并上传的工作簿（本运行全部用例的一份），xlsx@1 解析；缺少时只核计划，工作簿要求项保持缺输入并由客户端继续生成上传",
+      "description": "客户端从已满足计划生成并上传的工作簿（本运行全部用例的一份），xlsx@1 解析；缺少时只查计划，工作簿要求保持缺输入并由客户端继续生成上传",
       "accepts": [
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       ],
@@ -70,7 +70,7 @@
     {
       "slot": "case_index",
       "role": "expected",
-      "description": "同一锁定根的可选用例身份声明；存在声明时与计划命令的锁定目录解析结果共同核对，作者未声明命令不阻止按目录解析计划命令",
+      "description": "同一锁定根的可选用例身份声明；存在声明时与计划命令的锁定目录解析结果共同检查，作者未声明命令不阻止按目录解析计划命令",
       "accepts": [
         "knowledge:index"
       ],
@@ -80,7 +80,7 @@
     {
       "slot": "criteria_review",
       "role": "expected",
-      "description": "可选。类型化判据复核的已受理 Hub 结果，仅真实 record meta 有效；不绑定时，模型自写的类型化判据按模型判断处理（状态未确认），由上机验证裁定",
+      "description": "可选。类型化判据复核的已受理 Hub 结果，仅真实 record meta 有效；不绑定时，模型自写的类型化判据按模型判断处理（状态未确认），由测试执行裁定",
       "accepts": [
         "application/json"
       ],
@@ -113,7 +113,7 @@
     {
       "slot": "recomposition_result",
       "role": "expected",
-      "description": "写重组运行号；开运行只认运行，每次核对取它最近一次受理的结果。整份脑图的每个用例按来源和节点取自己的记录；某条用例还没受理时它的计划先不核对，等它单条提交并被受理后原样重交",
+      "description": "写重组运行号；创建运行只认运行，每次检查取它最近一次受理的结果。整份脑图的每个用例按来源和节点取自己的记录；某条用例还没受理时它的计划先不检查，等它单条提交并被受理后原样重新提交",
       "accepts": [
         "application/json"
       ],
@@ -165,7 +165,7 @@
     },
     {
       "name": "scope",
-      "description": "按范围编译时必传，开运行时冻结进运行记录（不可与 autoid 同用；与 exclude 同用时，本次运行编译 scope.cases 里没有被 exclude 排除的用例，scope 仍写完整的范围）：{\"words\":\"<范围原话>\",\"cases\":[\"<autoid>\",...]}。脚本编写运行与脚本合并运行须传相同 scope，有 exclude 时也要相同；组交付时只从 Hub 读取并逐运行核对一致，未纳入用例按原句披露、不阻塞其余用例；中途改范围须用 start_run 重开运行",
+      "description": "按范围编译时必传，创建运行时冻结进运行记录（不可与 autoid 同用；与 exclude 同用时，本次运行编译 scope.cases 里没有被 exclude 排除的用例，scope 仍写完整的范围）：{\"words\":\"<范围原话>\",\"cases\":[\"<autoid>\",...]}。脚本编写运行与脚本合并运行须传相同 scope，有 exclude 时也要相同；组交付时只从 Hub 读取并逐运行检查一致，未纳入用例按原句披露、不阻塞其余用例；中途改范围须用 start_run 重新创建运行",
       "required": false,
       "schema": {
         "type": "object",
@@ -195,7 +195,7 @@
     },
     {
       "name": "plan_run",
-      "description": "绑定 workbook 时必填：已满足的计划运行号，作为说明行来源；同时作 predecessor，二者一致由派发核对",
+      "description": "绑定 workbook 时必填：已满足的计划运行号，作为说明行来源；同时作 predecessor，二者一致由派发检查",
       "required": false,
       "schema": {
         "type": "string",
@@ -234,7 +234,7 @@
     "leases"
   ],
   "subject": "subject",
-  "item_label": "原始用例",
+  "item_label": "测试用例",
   "projection": {
     "module": "functions/project.ts"
   },

@@ -437,34 +437,34 @@ function claimProblems(claim: unknown, path: string, key: string, declaration: S
   const out: Problem[] = [];
   if (declaration.codes) {
     const codes = declaration.codes.map((v) => v.code);
-    if (c.code === undefined) out.push(violation(`${path}/code`, `要求项 ${key} 的每条陈述都要带码（${codes.join('、')}）`, extra));
-    else if (!codes.includes(c.code)) out.push(violation(`${path}/code`, `码 ${c.code} 不在要求项 ${key} 声明的封闭集合里（${codes.join('、')}）`, extra));
-  } else if (c.code !== undefined) out.push(violation(`${path}/code`, `要求项 ${key} 的陈述不带码`, extra));
+    if (c.code === undefined) out.push(violation(`${path}/code`, `要求 ${key} 的每条陈述都要带码（${codes.join('、')}）`, extra));
+    else if (!codes.includes(c.code)) out.push(violation(`${path}/code`, `码 ${c.code} 不在要求 ${key} 声明的封闭集合里（${codes.join('、')}）`, extra));
+  } else if (c.code !== undefined) out.push(violation(`${path}/code`, `要求 ${key} 的陈述不带码`, extra));
   if (declaration.ranks) {
     const ranks = declaration.ranks.map((v) => v.code);
-    if (c.rank === undefined) out.push(violation(`${path}/rank`, `要求项 ${key} 的每条陈述都要带等级（${ranks.join('、')}）`, extra));
-    else if (!ranks.includes(c.rank)) out.push(violation(`${path}/rank`, `等级 ${c.rank} 不在要求项 ${key} 声明的封闭集合里（${ranks.join('、')}）`, extra));
-  } else if (c.rank !== undefined) out.push(violation(`${path}/rank`, `要求项 ${key} 的陈述不带等级`, extra));
+    if (c.rank === undefined) out.push(violation(`${path}/rank`, `要求 ${key} 的每条陈述都要带等级（${ranks.join('、')}）`, extra));
+    else if (!ranks.includes(c.rank)) out.push(violation(`${path}/rank`, `等级 ${c.rank} 不在要求 ${key} 声明的封闭集合里（${ranks.join('、')}）`, extra));
+  } else if (c.rank !== undefined) out.push(violation(`${path}/rank`, `要求 ${key} 的陈述不带等级`, extra));
   if (declaration.data !== undefined) {
     const compiled = packSchema(declaration.data);
     if (!compiled.ok) {
       // Fail closed: data the pack's schema cannot check is not accepted (start_run refuses such packs; this is the backstop).
-      out.push({ ...violation(`${path}/data`, `任务包为要求项 ${key} 的 data 声明的模式不能在 Hub 里执行，这条陈述无法核对`, extra), fix: '请联系任务包作者' });
+      out.push({ ...violation(`${path}/data`, `任务包为要求 ${key} 的 data 声明的模式不能在 Hub 里执行，这条陈述无法验证`, extra), fix: '请联系任务包作者' });
     } else {
       const checked = compiled.schema.safeParse(c.data ?? {});
-      if (!checked.success) out.push(...issuesOf(checked.error, `${path}/data`, declaration.data).map((p) => ({ ...p, ...extra, message: `data 不符合要求项 ${key} 声明的模式：${p.message}` })));
+      if (!checked.success) out.push(...issuesOf(checked.error, `${path}/data`, declaration.data).map((p) => ({ ...p, ...extra, message: `data 不符合要求 ${key} 声明的模式：${p.message}` })));
     }
   }
   if (declaration.evidence === true && (c.grounds ?? []).length === 0 && (c.quotes ?? []).length === 0) {
-    out.push(violation(path, `要求项 ${key} 的每条陈述都要带自己的根据（grounds）或引文（quotes）`, extra));
+    out.push(violation(path, `要求 ${key} 的每条陈述都要带自己的根据（grounds）或引文（quotes）`, extra));
   }
   return out;
 }
 
 function countProblems(count: number, path: string, key: string, declaration: SlotDeclaration, extra: { item?: string; requirement?: string }): Problem[] {
   const min = declaration.min ?? 0;
-  if (count < min) return [violation(path, `要求项 ${key} 至少要有 ${min} 条陈述，现在 ${count} 条`, extra)];
-  if (declaration.max !== undefined && count > declaration.max) return [violation(path, `要求项 ${key} 最多 ${declaration.max} 条陈述，现在 ${count} 条`, extra)];
+  if (count < min) return [violation(path, `要求 ${key} 至少要有 ${min} 条陈述，现在 ${count} 条`, extra)];
+  if (declaration.max !== undefined && count > declaration.max) return [violation(path, `要求 ${key} 最多 ${declaration.max} 条陈述，现在 ${count} 条`, extra)];
   return [];
 }
 
@@ -525,9 +525,9 @@ export function slotProblems(workflow: LoadedWorkflow, items: readonly ItemProje
       const template = templates.get(key);
       const message =
         template?.accepted_producer === 'fact'
-          ? `要求项 ${key} 是事实，由 Hub 计算，不能在槽位里填`
+          ? `要求 ${key} 是事实，由 Hub 计算，不能在槽位里填`
           : template?.target === 'run'
-            ? `要求项 ${key} 是对整个目标的判断，写在 cross_item 里`
+            ? `要求 ${key} 是对整个目标的判断，写在 cross_item 里`
             : `槽位里没有 ${key}（可填：${declaredKeys.join('、') || '无'}）`;
       out.push(violation(`${at}/slots${pointerOf(key)}`, message, { item: entry.item }));
     }
@@ -535,11 +535,11 @@ export function slotProblems(workflow: LoadedWorkflow, items: readonly ItemProje
       const value = slots[key];
       const keyAt = `${at}/slots${pointerOf(key)}`;
       if (value === undefined) {
-        out.push(violation(`${at}/slots`, `缺少要求项 ${key} 的槽位；没有要报告的就写空列表 []`, { item: entry.item, requirement: key }));
+        out.push(violation(`${at}/slots`, `缺少要求 ${key} 的槽位；没有要报告的就写空列表 []`, { item: entry.item, requirement: key }));
         continue;
       }
       if (!Array.isArray(value)) {
-        out.push(violation(keyAt, `要求项 ${key} 的槽位是陈述的列表`, { item: entry.item, requirement: key }));
+        out.push(violation(keyAt, `要求 ${key} 的槽位是陈述的列表`, { item: entry.item, requirement: key }));
         continue;
       }
       out.push(...countProblems(value.length, keyAt, key, itemSlots[key], { item: entry.item, requirement: key }));
@@ -550,22 +550,22 @@ export function slotProblems(workflow: LoadedWorkflow, items: readonly ItemProje
   (submission.cross_item ?? []).forEach((entry, j) => {
     const at = pointerOf('cross_item', j);
     if (entry.code === undefined) {
-      if (entry.rank !== undefined) out.push(violation(`${at}/rank`, '不带码的跨条目主张不属于任何要求项，不能带等级'));
+      if (entry.rank !== undefined) out.push(violation(`${at}/rank`, '不带码的跨条目主张不属于任何要求，不能带等级'));
       return;
     }
     const key = runRequirementOf(workflow.slots, entry.code);
     if (key === null) {
       const codes = Object.values(workflow.slots.run).flatMap((d) => (d.codes ?? []).map((c) => c.code));
-      out.push(violation(`${at}/code`, `码 ${entry.code} 不属于任何对整个目标的要求项（可用：${codes.join('、') || '无'}）`));
+      out.push(violation(`${at}/code`, `码 ${entry.code} 不属于任何对整个目标的要求（可用：${codes.join('、') || '无'}）`));
       return;
     }
     counts.set(key, (counts.get(key) ?? 0) + 1);
     const declaration = workflow.slots.run[key];
     if (declaration.ranks) {
       const ranks = declaration.ranks.map((r) => r.code);
-      if (entry.rank === undefined) out.push(violation(`${at}/rank`, `要求项 ${key} 的跨条目主张要带等级（${ranks.join('、')}）`, { requirement: key }));
-      else if (!ranks.includes(entry.rank)) out.push(violation(`${at}/rank`, `等级 ${entry.rank} 不在要求项 ${key} 声明的封闭集合里（${ranks.join('、')}）`, { requirement: key }));
-    } else if (entry.rank !== undefined) out.push(violation(`${at}/rank`, `要求项 ${key} 的跨条目主张不带等级`, { requirement: key }));
+      if (entry.rank === undefined) out.push(violation(`${at}/rank`, `要求 ${key} 的跨条目主张要带等级（${ranks.join('、')}）`, { requirement: key }));
+      else if (!ranks.includes(entry.rank)) out.push(violation(`${at}/rank`, `等级 ${entry.rank} 不在要求 ${key} 声明的封闭集合里（${ranks.join('、')}）`, { requirement: key }));
+    } else if (entry.rank !== undefined) out.push(violation(`${at}/rank`, `要求 ${key} 的跨条目主张不带等级`, { requirement: key }));
   });
   for (const [key, declaration] of Object.entries(workflow.slots.run)) {
     out.push(...countProblems(counts.get(key) ?? 0, '/cross_item', key, declaration, { requirement: key }));

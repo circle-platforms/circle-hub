@@ -82,7 +82,7 @@ test('the parameter gate and the policy rerun refuse with their own clause and t
   const parameter=await refusal(g.context.parameterPolicy(parameterRow)),policy=await refusal(g.context.policies(row({policy_checks:['first']})));
   assert.deepEqual([parameter.clause,parameter.code,policy.clause,policy.code],[2,'PACK_POLICY_DENIED',7,'PACK_POLICY_DENIED']);
   assert.match(parameter.message,/^参数政策检查 first 没有给出任何结果，未取得参数范围结论；/);assert.match(policy.message,/^政策检查 first 没有给出任何结果，未取得政策结论；/);
-  assert.match(parameter.fix,/核对冻结包里该检查的声明和输出/);
+  assert.match(parameter.fix,/检查冻结包里该检查的声明和输出/);
  }
 });
 test('an unknown outcome that names no reason or missing fact is worded without printing an absent value',async()=>{

@@ -31,7 +31,7 @@ export const REMOVE_ITEM = '运行 circle-hub operator-token remove --confirm-on
 export const DEAD_ITEM = `${REMOVE_ITEM}，再运行 ${REISSUE}（有几位管理员时加 --as <管理员>）`;
 
 export const ONE_COMMAND_TOKEN = `只给这一条命令一个令牌：${OPERATOR_TOKEN_VARIABLE}="$T" circle-hub <命令>（先用 read -rs T 读入，令牌不进命令历史）；不要 export ${OPERATOR_TOKEN_VARIABLE}：serve 见到它会拒绝启动，留在 shell 里的令牌也会传给这个 shell 启动的每个程序`;
-export const RUNNING_HUB_LOGIN = '正在运行的 Hub 下一次读取会核对密钥版本及重置代数，旧令牌、停止和冷却不再沿用，用当前版本登录一次；不用重启 Hub';
+export const RUNNING_HUB_LOGIN = '正在运行的 Hub 下一次读取会检查密钥版本及重置代数，旧令牌、停止和冷却不再沿用，用当前版本登录一次；不用重启 Hub';
 
 export interface OperatorAct {
   admin: Principal;

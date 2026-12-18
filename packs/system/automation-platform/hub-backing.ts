@@ -42,16 +42,16 @@ function nameProblem(bed: StoredBedRecord): string | null {
   const bedId = bed.inventory.bed_id;
   const clip = (text: string): string => (text.length > 40 ? text.slice(0, 40) + '…' : text);
   const wrong: string[] = [];
-  if (!ENVIRONMENT_NAME.test(bedId)) wrong.push(`环境编号「${clip(bedId)}」`);
+  if (!ENVIRONMENT_NAME.test(bedId)) wrong.push(`环境编号“${clip(bedId)}”`);
   const seen = new Set<string>();
   for (const device of bed.inventory.devices) {
-    if (!DEVICE_NAME.test(device.name)) wrong.push(`设备名「${clip(device.name)}」`);
-    else if (seen.has(device.name)) wrong.push(`设备名「${clip(device.name)}」写了两次`);
+    if (!DEVICE_NAME.test(device.name)) wrong.push(`设备名“${clip(device.name)}”`);
+    else if (seen.has(device.name)) wrong.push(`设备名“${clip(device.name)}”写了两次`);
     seen.add(device.name);
   }
   return wrong.length === 0
     ? null
-    : `参数无效：${wrong.join('、')}不合要求。环境编号只用小写字母、数字和连字符，至多 40 个字符；设备名以小写字母或数字开头，只用小写字母、数字、下划线和连字符，至多 64 个字符，不重复。请改名后重新登记环境 ${clip(bedId)}。`;
+    : `参数无效：${wrong.join('、')}不合要求。环境编号只用小写字母、数字和连字符，最多 40 个字符；设备名以小写字母或数字开头，只用小写字母、数字、下划线和连字符，最多 64 个字符，不重复。请改名后重新登记环境 ${clip(bedId)}。`;
 }
 
 /** The identity of an authenticated principal as the component works with it: the account, its name, its teams and whether it administers. */
@@ -172,7 +172,7 @@ export function createHubAutomationBacking(deps: {
     if (bed.known !== undefined) {
       // An environment an administrator registered is booked from the document its executors bind, which is not the Hub's to write.
       return bed.known.document === null
-        ? { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 的清单文档在 Hub 里找不到（执行器绑定的那一份没有发布，或已被换掉）。请管理员核对后再试。` }
+        ? { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 的清单文档在 Hub 里找不到（执行器绑定的那一份没有发布，或已被换掉）。请管理员检查后再试。` }
         : { ok: true, document: bed.known.document, need: built.need };
     }
     if (deps.environments === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的文档服务，做不出这套环境的清单文档。' };
@@ -190,7 +190,7 @@ export function createHubAutomationBacking(deps: {
    */
   const bindToProgram = async (bed: StoredBedRecord, owner: { id: string; name: string }, inventorySha256: string, origin?: string): Promise<BedVerification> => {
     const environment = bed.inventory.bed_id;
-    if (deps.environments === undefined) return { bound: false, said: `环境 ${environment} 已登记。现在还不能上机验证：这里没有接到 Hub 的执行器登记。缺的是把组件接到 Hub 上（装好的 Hub 自带），要管理员来做。` };
+    if (deps.environments === undefined) return { bound: false, said: `环境 ${environment} 已登记。现在还不能测试执行：这里没有接到 Hub 的执行器登记。缺的是把组件接到 Hub 上（装好的 Hub 自带），要管理员来做。` };
     const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
     if (!registered.ok) {
       // Only when no program is registered for the environment at all is an installation offered: a program that is there and cannot
@@ -198,10 +198,10 @@ export function createHubAutomationBacking(deps: {
       if (registered.unregistered !== true || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
       const offered = await deps.environments.prepareProgram({ owner, environment, host: bed.inventory.jump_host, devices: installationDevices(bed), origin });
       // What an administrator can do is said as before, and why the member cannot install it himself is said after it.
-      if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said} 成员自己安装现在也做不了：${offered.said}` };
+      if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said} 用户自己安装现在也做不了：${offered.said}` };
       return {
         bound: false,
-        said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳板机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt，Hub 核对后自己登记验证程序并绑定这套环境。命令停在 STOP 或“停止”时，按那一行写的原因改正后重新执行。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
+        said: `环境 ${environment} 已登记。现在还不能测试执行：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳板机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt，Hub 验证后自己登记验证程序并绑定这套环境。命令停在 STOP 或“停止”时，按那一行写的原因改正后重新执行。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
         install: { command: offered.command, expires_at: offered.expires_at },
       };
     }
@@ -210,7 +210,7 @@ export function createHubAutomationBacking(deps: {
     if (!adapted.ok) return { bound: false, said: `环境 ${environment} 已登记。${adapted.said}` };
     const bound = await deps.environments.bind({ owner, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
     if (!bound.ok) return { bound: false, said: `环境 ${environment} 已登记。${bound.said}` };
-    const said = `环境 ${environment} 已登记，并绑定了验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}`;
+    const said = `环境 ${environment} 已登记，并绑定了验证程序，测试执行可以做了${bound.check === null ? '' : `；${bound.check}`}。${await bookedBeforeBinding(environment)}`;
     const reinstall = registered.program.reinstall;
     if (reinstall === undefined || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: true, said };
     // The program the member installed was registered from another content of the kit than the Hub holds now, or before the Hub kept
@@ -256,7 +256,7 @@ export function createHubAutomationBacking(deps: {
     if (held === undefined || held.user === undefined) return '';
     const holder = await principalOf(held.user);
     if (holder === null || await deps.runs.getRun(holder, held.run) !== null) return '';
-    return ` 注意：这套环境现在的预订 ${held.run} 是绑定之前做的，它只占着设备，编译和上机验证用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。`;
+    return ` 注意：这套环境现在的预订 ${held.run} 是绑定之前做的，它只占着设备，编译和测试执行用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。`;
   };
 
   /** What a run the engine refused says to the member, in the words of the category it belongs to. */
@@ -267,7 +267,7 @@ export function createHubAutomationBacking(deps: {
       case 'LEASE_UNAVAILABLE': {
         // The member is told who holds it, as the component always told him.
         const holding = (await activeBedEntries(bedId))[0];
-        const holder = holding === undefined ? null : await nameOf(holding.user, '另一位成员');
+        const holder = holding === undefined ? null : await nameOf(holding.user, '另一位用户');
         return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功${holder === null ? '' : `：刚被 ${holder} 自 ${localMinute(holding!.since)} 起占用`}（${said}）。请重新查看谁占着，不排队。` };
       }
       case 'SOURCE_NOT_PERMITTED': return { ok: false, code: 'permission_denied', message: `无权限：${said}` };
@@ -305,7 +305,7 @@ export function createHubAutomationBacking(deps: {
         ...(registered === undefined && knownOwner !== undefined && isId('usr', knownOwner) ? { unregistered: true as const } : {}),
         occupancy: first === undefined ? null : {
           holder_id: first.user ?? 'usr_unknown',
-          holder_display: await nameOf(first.user, '占用成员', names),
+          holder_display: await nameOf(first.user, '占用用户', names),
           since: first.since,
           booking_id: first.run,
         },
@@ -381,27 +381,27 @@ export function createHubAutomationBacking(deps: {
 
     async resolveTarget({ caller, kind, text }) {
       const words = text.trim();
-      if (words === '') return { ok: false, code: 'invalid_parameters', message: '参数无效：要分享给谁没有写。请写成员或团队的名字。' };
+      if (words === '') return { ok: false, code: 'invalid_parameters', message: '参数无效：要分享给谁没有写。请写用户或团队的名字。' };
       const asker = await principalOf(caller.user_id);
       const users = kind === 'team' ? [] : (await deps.records.principals.list()).filter((user) => !user.disabled && !user.deleted_at && (user.id === words || user.name === words));
       const teamMatch = kind === 'user' || asker === null || deps.records.teams.findForShare === undefined ? ({ status: 'not_found' } as const) : await deps.records.teams.findForShare(asker, words);
-      if (users.length > 1) return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${users.length} 位成员都叫 ${words.slice(0, 40)}，不能确定是哪一位。请写他的账号编号。` };
+      if (users.length > 1) return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${users.length} 位用户都叫 ${words.slice(0, 40)}，不能确定是哪一位。请写他的账号编号。` };
       if (users.length === 1 && teamMatch.status === 'found') {
-        return { ok: false, code: 'invalid_parameters', message: `参数无效：${words.slice(0, 40)} 既是一位成员，又是一个团队。请写明是分享给成员还是分享给团队（target_kind 写 user 或 team）。` };
+        return { ok: false, code: 'invalid_parameters', message: `参数无效：${words.slice(0, 40)} 既是一位用户，又是一个团队。请写明是分享给用户还是分享给团队（target_kind 写 user 或 team）。` };
       }
       if (users.length === 1) return { ok: true, kind: 'user', id: users[0]!.id, name: users[0]!.name };
       if (teamMatch.status === 'found') return { ok: true, kind: 'team', id: teamMatch.team.id, name: teamMatch.team.name };
       if (teamMatch.status === 'ambiguous') return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${teamMatch.count} 个团队都叫 ${words.slice(0, 40)}，不能确定是哪一个。请写团队的编号。` };
       // Nothing of the kind asked for: say what there is of the other kind, and never answer as if it were granted.
       const other = kind === 'user' ? await (async () => (asker === null || deps.records.teams.findForShare === undefined ? 'not_found' : (await deps.records.teams.findForShare(asker, words)).status))() : (await deps.records.principals.list()).some((user) => !user.disabled && !user.deleted_at && (user.id === words || user.name === words)) ? 'found' : 'not_found';
-      const hint = other === 'found' ? (kind === 'user' ? '有一个团队叫这个名字；要分享给团队，请把 target_kind 写成 team。' : '有一位成员叫这个名字；要分享给成员，请把 target_kind 写成 user。') : '请核对名字，或写账号编号、团队编号。';
-      return { ok: false, code: 'not_found', message: `不存在：没有叫 ${words.slice(0, 40)} 的${kind === 'user' ? '成员' : kind === 'team' ? '团队' : '成员或团队'}，没有分享给任何人。${hint}` };
+      const hint = other === 'found' ? (kind === 'user' ? '有一个团队叫这个名字；要分享给团队，请把 target_kind 写成 team。' : '有一位用户叫这个名字；要分享给用户，请把 target_kind 写成 user。') : '请检查名字，或写账号编号、团队编号。';
+      return { ok: false, code: 'not_found', message: `不存在：没有叫 ${words.slice(0, 40)} 的${kind === 'user' ? '用户' : kind === 'team' ? '团队' : '用户或团队'}，没有分享给任何人。${hint}` };
     },
 
     async onShare({ bed, caller, id, op }): Promise<{ ok: true; note?: string } | { ok: false; code?: CallErrorCategory; message: string }> {
       const covering = coveredBy(await knownNow(), bed.inventory.bed_id);
       if (!isBound(covering)) {
-        return { ok: true, note: op === 'grant' ? '这套环境还没有绑定上机验证（没有管理员登记的验证程序覆盖它），所以这次分享只在本组件里生效：被分享的人可以经组件占用它，不能经测试环境工作流预订它，也不能用它编译。' : undefined };
+        return { ok: true, note: op === 'grant' ? '这套环境还没有绑定测试执行（没有管理员登记的验证程序覆盖它），所以这次分享只在本组件里生效：被分享的人可以经组件占用它，不能经测试环境工作流预订它，也不能用它编译。' : undefined };
       }
       const by = await principalOf(caller.user_id);
       if (by === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能分享环境' };
@@ -453,8 +453,8 @@ export function createHubAutomationBacking(deps: {
         // An environment somebody else registered stops here, saying whose it is (an administrator's takeover is the lease service's).
         const taken = existing.find((r) => r.prefix === prefix);
         if (taken !== undefined && !owner.is_admin) {
-          const who = await nameOf(taken.owner, '另一位成员');
-          return { ok: false, message: `环境 ${bed.inventory.bed_id} 已经登记在 ${who} 名下，不是你的：请联系他分享，或请管理员核对归属` };
+          const who = await nameOf(taken.owner, '另一位用户');
+          return { ok: false, message: `环境 ${bed.inventory.bed_id} 已经登记在 ${who} 名下，不是你的：请联系他分享，或请管理员检查归属` };
         }
         const res = await deps.leases.register({
           prefix,
@@ -476,7 +476,7 @@ export function createHubAutomationBacking(deps: {
 
     async onProgram({ bed, endpoint, certificateSha256 }) {
       const environment = bed.inventory.bed_id;
-      if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序。请管理员核对组件是否由 Hub 托管。' };
+      if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序。请管理员检查组件是否由 Hub 托管。' };
       // The environment's own owner is the member named, whoever hands the receipt in (an administrator may, for him).
       const named = { id: bed.owner.user_id, name: bed.owner.display_name };
       const attached = await deps.environments.attachProgram({ owner: named, environment, host: bed.inventory.jump_host, endpoint, certificateSha256 });
@@ -497,7 +497,7 @@ export function createHubAutomationBacking(deps: {
         ok: true,
         bound: verification.bound,
         endpoint: attached.endpoint,
-        said: verification.bound ? `${checked}，环境已绑定它，上机验证可以做了。${await bookedBeforeBinding(environment)}` : `${checked}，但环境还没有绑上：${verification.said}`,
+        said: verification.bound ? `${checked}，环境已绑定它，测试执行可以做了。${await bookedBeforeBinding(environment)}` : `${checked}，但环境还没有绑上：${verification.said}`,
       };
     },
 
@@ -505,8 +505,8 @@ export function createHubAutomationBacking(deps: {
       const existing = await activeBedEntries(bed.inventory.bed_id);
       if (existing.length > 0) {
         const first = existing[0]!;
-        const holder = await nameOf(first.user, '另一位成员');
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${localMinute(first.since)} 起占用，未设排队。请等待其释放，或经使用者确认后用 bed/force_release。` };
+        const holder = await nameOf(first.user, '另一位用户');
+        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${localMinute(first.since)} 起占用，未设排队。请等待其释放，或经用户确认后用 bed/force_release。` };
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) {
@@ -516,7 +516,7 @@ export function createHubAutomationBacking(deps: {
         const keys = deviceKeysOf(bed);
         const outcome = await deps.leases.acquire({ keys: keys.length > 0 ? keys : [`bed/${bed.inventory.bed_id}`], prefix: 'bed/', holder: { user: caller.user_id, run: bookingId } });
         if (!outcome.ok) {
-          const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, '另一位成员');
+          const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, '另一位用户');
           return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 刚被别人占用${holder === null ? '' : `（${holder} 自 ${localMinute(outcome.holder!.acquired_at)} 起）`}，没有预订成功。请重新查看谁占着，不排队。` };
         }
         return { ok: true, bookingId };
@@ -571,8 +571,8 @@ export function createHubAutomationBacking(deps: {
       if (!isId('usr', caller.user_id)) return { ok: true };
       const others = active.filter((entry) => entry.user !== undefined && entry.user !== caller.user_id);
       if (others.length > 0) {
-        const holder = await nameOf(others[0]!.user, '另一位成员');
-        return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的预订由 ${holder} 持有，释放只能由持有人做。确要接管，请用 bed/force_release：先向使用者说明谁占着、占了多久，取得确认后再释放。` };
+        const holder = await nameOf(others[0]!.user, '另一位用户');
+        return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的预订由 ${holder} 持有，释放只能由持有人做。确要接管，请用 bed/force_release：先向用户说明谁占着、占了多久，取得确认后再释放。` };
       }
       const releaseKeys = active.filter((entry) => entry.run === bookingId).map((entry) => entry.key);
       if (releaseKeys.length === 0) return { ok: true };
@@ -639,7 +639,7 @@ export function createHubAutomationBacking(deps: {
       // The leases are asked now, before anything is changed: what the store read at the start of the call may be a moment old.
       const held = (await activeBedEntries(environment))[0];
       if (held !== undefined) {
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${environment} 现在由 ${await nameOf(held.user, '另一位成员')} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。` };
+        return { ok: false, code: 'occupied', message: `已被占用：环境 ${environment} 现在由 ${await nameOf(held.user, '另一位用户')} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。` };
       }
       // What the Hub made to verify on its devices goes first. Were the name let go first and this then failed, an enabled executor
       // would be left for a name nobody owns, and only an administrator could end that; this way round, a failure below leaves an
@@ -664,8 +664,8 @@ export function createHubAutomationBacking(deps: {
           if (!withdrawn.ok && (await registered())) {
             const taken = (await activeBedEntries(environment))[0];
             return taken !== undefined
-              ? stopped('occupied', `已被占用：环境 ${environment} 刚被 ${await nameOf(taken.user, '另一位成员')} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`)
-              : stopped('permission_denied', `无权限：环境 ${environment} 的登记没有撤掉（${withdrawn.message}）。${note}请用 bed/list 核对它现在登记在谁名下。`);
+              ? stopped('occupied', `已被占用：环境 ${environment} 刚被 ${await nameOf(taken.user, '另一位用户')} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`)
+              : stopped('permission_denied', `无权限：环境 ${environment} 的登记没有撤掉（${withdrawn.message}）。${note}请用 bed/list 检查它现在登记在谁名下。`);
           }
         }
       } catch (error) {

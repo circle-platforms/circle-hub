@@ -14,7 +14,11 @@ test('the skill uses available Hub tools and requests the command-tree identity'
 
 test('the skill says when it applies and names only what the installed packs have: shipped tables, and tools with the options they declare', () => {
   const text = readFileSync(new URL('./SKILL.md', import.meta.url), 'utf8');
-  assert.match(text, /^---\nname: template-gap\ndescription: [^\n]*时使用[^\n]*\n---\n/);
+  const head = /^---\nname: template-gap\ndescription: ([^\n]+)\n---\n/.exec(text);
+  assert.ok(head, 'frontmatter');
+  assert.match(head[1]!, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, 'English purpose sentence');
+  assert.match(head[1]!, /\p{Script=Han}/u, 'Chinese trigger phrases');
+  assert.ok(head[1]!.length <= 1024, 'description <= 1024');
   assert.ok(!text.includes('README'), 'the README is not installed with the pack');
   for (const table of text.match(/tables\/[\w.-]+\.json/g) ?? []) assert.ok(existsSync(new URL(`./${table}`, import.meta.url)) || existsSync(new URL(`../knowledge-contribution/${table}`, import.meta.url)), table);
   assert.ok(text.includes('`tables/template-v3-coverage.json`'));

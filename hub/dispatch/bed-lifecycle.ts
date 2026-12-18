@@ -10,7 +10,7 @@ import { adoptBaseline } from './baselines.ts';
 import { BOUND_PROGRAM } from './environment-binding.ts';
 
 /** The reason a baseline adopted at the first dispatch to a member's environment is recorded with. */
-export const FIRST_STATE_BASELINE = '成员登记的环境第一次上机验证：没有登记过基线，以派发前读到的设备状态为基线';
+export const FIRST_STATE_BASELINE = '用户登记的环境第一次测试执行：没有登记过基线，以派发前读到的设备状态为基线';
 
 interface BedContext extends Pick<DispatchService, 'options' | 'journal' | 'registry' | 'getBaseline' | 'now'> {
   latestExecutorHold(executor: string): Promise<{ job: string; bed: string; state: string } | null>;
@@ -123,14 +123,14 @@ export async function clearBedHold(this: BedContext, by: Principal, executor: st
   }
 
 function unrestoredMember(ids: readonly string[]): { fact: string; next_action: string } {
-  return { fact: `测试环境的配置或残留不符合本次核对依据，这次没有发出（来源探针 ${[...new Set(ids)].join('、')}）`, next_action: '由测试环境管理员按已声明的清理流程处理并确认恢复后，原样重交原提交' };
+  return { fact: `测试环境的配置或残留不符合本次检查依据，这次没有发出（来源探针 ${[...new Set(ids)].join('、')}）`, next_action: '由测试环境管理员按已声明的清理流程处理并确认恢复后，原样重新提交原提交' };
 }
 export async function gateBed(this: BedContext, binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string, unknown>): Promise<void> {
     const spec = d.bed_state;
     if (!spec) return;
     const bed = spec.bed ? await this.frozenValue(binding, d, spec.bed) : undefined;
     const name = spec.bed ? bedName(bed) : binding.executor;
-    if (spec.bed && !name) throw new PrecheckFactError('冻结清单里没有声明的自动化测试环境对象或自动化测试环境名', '管理员核对床面指针和已发布的自动化测试环境清单，补齐自动化测试环境名后再派发；尚未提交');
+    if (spec.bed && !name) throw new PrecheckFactError('冻结清单里没有声明的测试环境对象或测试环境名', '管理员检查床面指针和已发布的测试环境清单，补齐测试环境名后再派发；尚未提交');
     const bedNameOrExecutor = name ?? binding.executor;
     const reads = await this.readBed(binding, d, client, context, 'pre');
 
@@ -175,7 +175,7 @@ export async function gateBed(this: BedContext, binding: JobBinding, d: Executor
         }
         if (compared.outcome === 'no_baseline') {
           await this.noteBed(binding, 'pre', bedNameOrExecutor, reads, compared.differences);
-          throw new PrecheckFactError(withNote(holdMissingBaselineFact(compared.missingBaseline), compared.ignored), unregisteredBaselineNext(binding.executor, compared.missingBaseline), {fact:'本次测试环境尚未登记所需基线',next_action:'联系管理员登记本次环境所需基线，完成后重新核对本次环境'});
+          throw new PrecheckFactError(withNote(holdMissingBaselineFact(compared.missingBaseline), compared.ignored), unregisteredBaselineNext(binding.executor, compared.missingBaseline), {fact:'本次测试环境尚未登记所需基线',next_action:'联系管理员登记本次环境所需基线，完成后重新检查本次环境'});
         }
         if (compared.outcome === 'unrestored') {
           await this.noteBed(binding, 'pre', bedNameOrExecutor, reads, compared.differences);
@@ -210,7 +210,7 @@ export async function gateBed(this: BedContext, binding: JobBinding, d: Executor
         }
         if (missingBaseline.length) {
           await this.noteBed(binding, 'pre', bedNameOrExecutor, reads, outstanding);
-          throw new PrecheckFactError(withNote(holdMissingBaselineFact(missingBaseline), ignored), unregisteredBaselineNext(binding.executor, missingBaseline), {fact:'本次测试环境尚未登记所需基线',next_action:'联系管理员登记本次环境所需基线，完成后重新核对本次环境'});
+          throw new PrecheckFactError(withNote(holdMissingBaselineFact(missingBaseline), ignored), unregisteredBaselineNext(binding.executor, missingBaseline), {fact:'本次测试环境尚未登记所需基线',next_action:'联系管理员登记本次环境所需基线，完成后重新检查本次环境'});
         }
         if (outstanding.length) {
           await this.noteBed(binding, 'pre', bedNameOrExecutor, reads, outstanding);
@@ -251,7 +251,7 @@ export async function gateBed(this: BedContext, binding: JobBinding, d: Executor
         throw new PrecheckFactError(
           unregisteredBaselineFact(unregistered),
           unregisteredBaselineNext(binding.executor, unregistered),
-          {fact:'本次测试环境尚未登记所需基线',next_action:'联系管理员登记本次环境所需基线，完成后重新核对本次环境'}
+          {fact:'本次测试环境尚未登记所需基线',next_action:'联系管理员登记本次环境所需基线，完成后重新检查本次环境'}
         );
       }
 

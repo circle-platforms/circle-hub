@@ -16,7 +16,7 @@ export function locateCandidates(raw: string, parsed: unknown, candidates: reado
 
 async function main() {
   const { values } = parseArgs({ options: { source: { type: 'string' }, model: { type: 'string' }, candidates: { type: 'string' }, out: { type: 'string' } }, strict: true });
-  if (!values.source || !values.model || !values.candidates || !values.out) throw new Error('用法：locate-quotes.ts --source <原件> --model <脑图模型> --candidates <候选.json> --out <结果.json>');
+  if (!values.source || !values.model || !values.candidates || !values.out) throw new Error('用法：locate-quotes.ts --source <source_file> --model <model_json> --candidates <candidates_json> --out <result_json>');
   const raw = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(values.source));
   const parsed: unknown = JSON.parse(await readFile(values.model, 'utf8'));
   const candidates: unknown = JSON.parse(await readFile(values.candidates, 'utf8'));
@@ -26,4 +26,4 @@ async function main() {
   console.log(`候选 ${results.length} 条；唯一 ${results.filter(row => row.quotes.length === 1).length} 条；未找到 ${results.filter(row => row.quotes.length === 0).length} 条；多处 ${results.filter(row => row.quotes.length > 1).length} 条`);
 }
 
-if (import.meta.main) main().catch(() => { console.error('引文定位未完成；核对输入、来源摘要和本地文件后重试'); process.exitCode = 1; });
+if (import.meta.main) main().catch(() => { console.error('引文定位未完成；检查输入、来源摘要和本地文件后重试'); process.exitCode = 1; });

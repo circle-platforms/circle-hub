@@ -53,7 +53,7 @@ export function bookingProblem(value: unknown, leases: unknown): Problem | null 
   if (!booked.length || !isRecord(value) || typeof value.bed !== 'string' || booked.includes(value.bed)) return null;
   return {
     pointer: '/bed',
-    message: `运行环境配置属于自动化测试环境 ${value.bed}，本谱系预订的是 ${booked.join('、')}`,
+    message: `运行环境配置属于测试环境 ${value.bed}，本谱系预订的是 ${booked.join('、')}`,
     fix: `绑定属于 ${booked.join('、')} 的运行环境配置命名文档；请按本次预订的执行器登记重新开编译`,
   };
 }
@@ -70,7 +70,7 @@ export function templateProblem(value: unknown): Problem | null {
 }
 export function parseProfile(value: unknown, contract: RuntimeContract, beds: readonly ManifestBed[]): ParsedProfile {
   const problems: Problem[] = [];
-  const issue = (pointer: string, message: string) => problems.push({ pointer, message, fix: '管理员按 runtime-profile@1 形状核对配置、启用合约及自动化测试环境清单，重新发布后开始新运行' });
+  const issue = (pointer: string, message: string) => problems.push({ pointer, message, fix: '管理员按 runtime-profile@1 形状检查配置、启用合约及测试环境清单，重新发布后开始新运行' });
   if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '运行环境配置不是对象', fix: '绑定发布的 runtime-profile@1 文档' }] };
   if (value.schema !== FORMAT.profile_schema) issue('/schema', '不是 runtime-profile@1');
   if (typeof value.synthetic !== 'boolean') issue('/synthetic', '没有明确的 synthetic 布尔声明');
@@ -82,7 +82,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   for (const key of Object.keys(runtime)) if (key !== 'minimum_version') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version');
   if (!Number.isSafeInteger(value.device_count) || (value.device_count as number) < 1) issue('/device_count', '缺少只读预检的正整数设备数');
   const bed = beds.find((v) => v.name === value.bed);
-  if (!bed) issue('/bed', '配置的自动化测试环境不在清单里');
+  if (!bed) issue('/bed', '配置的测试环境不在清单里');
   const workbook = isRecord(value.workbook) ? value.workbook : {};
   for (const key of ['sheet', 'identity_marker', 'range_name', 'autoid_pattern']) if (!oneLine(workbook[key])) issue(`/workbook/${key}`, '工作簿格式字面量不是合式的单行文字');
   const header = Array.isArray(workbook.header) ? workbook.header : [];
@@ -92,7 +92,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   if(closing[2]!==''&&(typeof closing[2]!=='string'||!/^[0-9]+$/.test(closing[2])||!Number.isSafeInteger(Number(closing[2]))||Number(closing[2])===1))problems.push({pointer:'/workbook/closing_row',message:'收尾行的 C 只能为空或不等于 1 的安全非负整数',fix:'管理员按 runtime-profile@1 修正收尾行后重新发布'});
   if(workbook.template!==undefined&&(!isRecord(workbook.template)||typeof workbook.template.sha256!=='string'||!/^[a-f0-9]{64}$/.test(workbook.template.sha256)||typeof workbook.template.xlsx_base64!=='string'||!workbook.template.xlsx_base64))issue('/workbook/template','运行器模板要写成 {sha256, xlsx_base64}');
   if (typeof workbook.autoid_pattern === 'string') {
-    try { if (!workbook.autoid_pattern.startsWith('^') || !workbook.autoid_pattern.endsWith('$') || workbook.autoid_pattern.length > 200) throw new Error(); new RegExp(workbook.autoid_pattern, 'u'); } catch { issue('/workbook/autoid_pattern', '用例号形状必须是有首尾锚点的正则表达式，至多 200 字符'); }
+    try { if (!workbook.autoid_pattern.startsWith('^') || !workbook.autoid_pattern.endsWith('$') || workbook.autoid_pattern.length > 200) throw new Error(); new RegExp(workbook.autoid_pattern, 'u'); } catch { issue('/workbook/autoid_pattern', '用例号形状必须是有首尾锚点的正则表达式，最多 200 字符'); }
   }
   const seats: RuntimeProfile['seats'] = [];
   const objects = new Set<string>(); const devices = new Set<string>(); const ordinals = new Set<number>();
@@ -101,11 +101,11 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     const at = `/seats/${i}`;
     if (!isRecord(raw)) { issue(at, '座位不是对象'); continue; }
     if (typeof raw.object !== 'string' || !contract.objects.includes(raw.object) || objects.has(raw.object)) issue(`${at}/object`, '座位对象不存在或重复');
-    if (typeof raw.device !== 'string' || !bed?.devices.some((d) => d.name === raw.device && d.type === 'load-balancer') || devices.has(raw.device)) issue(`${at}/device`, '座位设备不是自动化测试环境里的被测设备或重复');
+    if (typeof raw.device !== 'string' || !bed?.devices.some((d) => d.name === raw.device && d.type === 'load-balancer') || devices.has(raw.device)) issue(`${at}/device`, '座位设备不是测试环境里的被测设备或重复');
     if (!Number.isSafeInteger(raw.ordinal) || (raw.ordinal as number) < 0 || ordinals.has(raw.ordinal as number)) issue(`${at}/ordinal`, '网关序号不是非负整数或重复');
     const type=bed?.devices.find(device=>device.name===raw.device)?.type;
     const capacity=Math.min(bed?.devices.filter(device=>device.type===(type??'load-balancer')).length??0,Number(value.device_count));
-    if(bed&&Number.isSafeInteger(value.device_count)&&Number(value.device_count)>0&&Number.isSafeInteger(raw.ordinal)&&Number(raw.ordinal)>=capacity)problems.push({pointer:`${at}/ordinal`,message:`框架取不到那台设备，这份自动化用例 Excel 不会上机验证：对象 ${String(raw.object)} 的零基序号 ${String(raw.ordinal)} 超出 ${type??'load-balancer'} 容量 ${capacity}`,fix:'按冻结自动化测试环境清单与预检设备数量修正对象映射后重新编译整份自动化用例 Excel',capacityExceeded:true});
+    if(bed&&Number.isSafeInteger(value.device_count)&&Number(value.device_count)>0&&Number.isSafeInteger(raw.ordinal)&&Number(raw.ordinal)>=capacity)problems.push({pointer:`${at}/ordinal`,message:`框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象 ${String(raw.object)} 的零基序号 ${String(raw.ordinal)} 超出 ${type??'load-balancer'} 容量 ${capacity}`,fix:'按冻结测试环境清单与预检设备数量修正对象映射后重新编译整份自动化用例 Excel',capacityExceeded:true});
     objects.add(String(raw.object)); devices.add(String(raw.device)); ordinals.add(raw.ordinal as number);
     seats.push({ object: String(raw.object), device: String(raw.device), ordinal: raw.ordinal as number });
   }
@@ -117,11 +117,11 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     if (!isRecord(raw)) { issue(at, '主机方法不是对象'); continue; }
     if (typeof raw.object !== 'string' || typeof raw.method !== 'string' || !runtimeMethod(contract, raw.object, raw.method)) issue(at, '主机方法不是合约启用组合');
     const pair = JSON.stringify([raw.object, raw.method]); if (hostPairs.has(pair)) issue(at, '主机方法重复'); hostPairs.add(pair);
-    if (typeof raw.device !== 'string' || !bed?.devices.some((d) => d.name === raw.device && d.type !== 'load-balancer' && d.type !== 'console')) issue(`${at}/device`, '主机方法没有指向自动化测试环境的测试主机');
+    if (typeof raw.device !== 'string' || !bed?.devices.some((d) => d.name === raw.device && d.type !== 'load-balancer' && d.type !== 'console')) issue(`${at}/device`, '主机方法没有指向测试环境的测试主机');
     const device=bed?.devices.find(device=>device.name===raw.device);
     if(raw.ordinal!==undefined){
       if(!Number.isSafeInteger(raw.ordinal)||Number(raw.ordinal)<0)issue(at+'/ordinal','对象序号必须是显式安全非负整数');
-      else if(device&&Number(raw.ordinal)>=bed!.devices.filter(member=>member.type===device.type).length)problems.push({pointer:at+'/ordinal',message:`框架取不到那台设备，这份自动化用例 Excel 不会上机验证：对象 ${String(raw.object)} 的零基序号 ${raw.ordinal} 超出 ${device.type} 容量`,fix:'按冻结自动化测试环境同类型设备数量修正序号后重新编译整份自动化用例 Excel',capacityExceeded:true});
+      else if(device&&Number(raw.ordinal)>=bed!.devices.filter(member=>member.type===device.type).length)problems.push({pointer:at+'/ordinal',message:`框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象 ${String(raw.object)} 的零基序号 ${raw.ordinal} 超出 ${device.type} 容量`,fix:'按冻结测试环境同类型设备数量修正序号后重新编译整份自动化用例 Excel',capacityExceeded:true});
     }
     hosts.push({ object: String(raw.object), method: String(raw.method), device: String(raw.device),...(typeof raw.ordinal==='number'?{ordinal:raw.ordinal}:{}) });
   }
@@ -142,8 +142,8 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       const rawEntry=document&&Array.isArray(document.entries)?document.entries.find(item=>isRecord(item)&&item.e===method.object&&item.f===method.method):null;
       if(isRecord(rawEntry)&&document)method.authority=readAuthority(document,rawEntry,method.parameters.map(param=>param.name),omitted.names);
     }
-    const roleIssue=(pointer:string)=>problems.push({pointer,message:declared?.roles.length?'该派发方式不支持配置的参数角色；不能冒充其他角色':declared?.missing??'派发方式缺少可核验角色声明',fix:declared?.roles.length?'集成者按派发角色声明表修正配置或保持未开，重新发布后新开运行':declared?.next??'按包格式表补齐派发角色及检查，另写一页后重新发布'});
-    if(method&&!method.authority&&(declared?.requires_method_review||method.parameters.length===0)&&raw[FORMAT.method_review_field]!==true)problems.push({pointer:at+'/'+FORMAT.method_review_field,message:declared?.requires_method_review?declared.missing!:'零参数方法内部动作没有被参数角色和拒绝表核验',fix:declared?.requires_method_review?declared.next!:'集成者逐个只读审阅后在 allowed 项显式写 reviewed:true 决定开；否则保持未开，重新发布后新开运行'});
+    const roleIssue=(pointer:string)=>problems.push({pointer,message:declared?.roles.length?'该派发方式不支持配置的参数角色；不能冒充其他角色':declared?.missing??'派发方式缺少可验证角色声明',fix:declared?.roles.length?'集成者按派发角色声明表修正配置或保持未开，重新发布后新建运行':declared?.next??'按包格式表补齐派发角色及检查，另写一页后重新发布'});
+    if(method&&!method.authority&&(declared?.requires_method_review||method.parameters.length===0)&&raw[FORMAT.method_review_field]!==true)problems.push({pointer:at+'/'+FORMAT.method_review_field,message:declared?.requires_method_review?declared.missing!:'零参数方法内部动作没有被参数角色和拒绝表验证',fix:declared?.requires_method_review?declared.next!:'集成者逐个只读审阅后在 allowed 项显式写 reviewed:true 决定开；否则保持未开，重新发布后新建运行'});
     if(!method?.authority&&(!declared||!declared.roles.length))roleIssue(at);
     const pair = JSON.stringify([raw.object, raw.method]); if (pairs.has(pair)) issue(at, '允许组合重复'); pairs.add(pair);
     if (!isRecord(raw.parameters)) issue(`${at}/parameters`, '没有参数角色映射对象');
@@ -170,7 +170,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     const method = runtimeMethod(contract, call.object, call.method);
     // A required parameter filled by the executor (the previous step's return, e.g. the `result` of the two-argument
     // checkpoints) is not the model's to write: only such parameters may be required besides the expectation.
-    if (names.length !== 1 || method?.parameters.some((p) => p.required && p.name !== names[0] && call.parameters[p.name] !== 'executor_return'&&!(value.block_model===true&&call.parameters[p.name]==='checkpoint_count'))) issue('/allowed', '字面断言只能有一个期望参数，其他必填参数只能是由执行器提供上一步返回的参数');
+    if (names.length !== 1 || method?.parameters.some((p) => p.required && p.name !== names[0] && call.parameters[p.name] !== 'executor_return'&&!(value.block_model===true&&call.parameters[p.name]==='checkpoint_count'))) issue('/allowed', '字面断言只能有一个预期结果参数，其他必填参数只能是由执行器提供上一步返回的参数');
   }
   const fold_newlines: RuntimeProfile['fold_newlines'] = [];
   if (value.fold_newlines !== undefined && !Array.isArray(value.fold_newlines)) issue('/fold_newlines', '折叠换行名单必须是对象和方法组合列表');
@@ -184,13 +184,13 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   if (hasWait && (!Number.isSafeInteger(value.max_wait_seconds) || (value.max_wait_seconds as number) < 1)) issue('/max_wait_seconds', '等待角色必须配置明确的正整数秒数上限');
   if(value.denied!==undefined)issue('/denied','拒绝词表已退役；删除该字段，按 runtime-contract@2 的闭集角色、完整命令与效果授权重发');
   const preparation: NonNullable<RuntimeProfile['preparation']> = [];
-  if (value.preparation !== undefined && (!Array.isArray(value.preparation) || value.preparation.length < 1 || value.preparation.length > FORMAT.max_preparation_calls)) issue('/preparation', `上机前的调用必须是 1 至 ${FORMAT.max_preparation_calls} 项的列表；没有就不写这个字段`);
+  if (value.preparation !== undefined && (!Array.isArray(value.preparation) || value.preparation.length < 1 || value.preparation.length > FORMAT.max_preparation_calls)) issue('/preparation', `测试执行前的调用必须是 1 至 ${FORMAT.max_preparation_calls} 项的列表；没有就不写这个字段`);
   for (const [i, raw] of (Array.isArray(value.preparation) ? value.preparation : []).entries()) {
     const at = `/preparation/${i}`;
     const call = isRecord(raw) ? allowed.find((v) => v.object === raw.object && v.method === raw.method) : undefined;
-    if (!isRecord(raw) || Object.keys(raw).some((key) => !['object', 'method', 'args', 'keywords'].includes(key)) || !call || !seats.some((seat) => seat.object === raw.object) || !Object.values(call.parameters).includes('device_cli')) { issue(at, '上机前的调用只写 object、method、args 和 keywords，必须是座位对象上带设备命令参数的允许组合'); continue; }
+    if (!isRecord(raw) || Object.keys(raw).some((key) => !['object', 'method', 'args', 'keywords'].includes(key)) || !call || !seats.some((seat) => seat.object === raw.object) || !Object.values(call.parameters).includes('device_cli')) { issue(at, '测试执行前的调用只写 object、method、args 和 keywords，必须是座位对象上带设备命令参数的允许组合'); continue; }
     const keywords = raw.keywords === undefined ? {} : raw.keywords;
-    if (!Array.isArray(raw.args) || !raw.args.length || raw.args.some((item) => !oneLine(item)) || !isRecord(keywords) || Object.values(keywords).some((item) => typeof item === 'number' ? !Number.isSafeInteger(item) : !oneLine(item))) { issue(at, '上机前的调用的 args 必须是非空的单行文字列表，keywords 的值必须是单行文字或整数'); continue; }
+    if (!Array.isArray(raw.args) || !raw.args.length || raw.args.some((item) => !oneLine(item)) || !isRecord(keywords) || Object.values(keywords).some((item) => typeof item === 'number' ? !Number.isSafeInteger(item) : !oneLine(item))) { issue(at, '测试执行前的调用的 args 必须是非空的单行文字列表，keywords 的值必须是单行文字或整数'); continue; }
     preparation.push({ object: String(raw.object), method: String(raw.method), args: raw.args as string[], keywords: keywords as Record<string, string | number> });
   }
   return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };

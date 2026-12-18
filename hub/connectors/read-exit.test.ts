@@ -6,7 +6,7 @@ import { adminCommand, READ_EXITS, systemCredentialCallerExit } from './read-exi
 
 const HOST = /\b(?:\d{1,3}\.){3}\d{1,3}\b|:[0-9a-f]{0,4}:/i;
 const SECRET = /password|token|bearer|secret|authorization|密钥库/i;
-const STEP = /重读|重新开始|修复|核对|调整|恢复|补上|修正|启用/;
+const STEP = /重读|重新开始|修复|检查|调整|恢复|补上|修正|启用/;
 const PRIVATE = new Set<ConnectorErrorCode>(['ACCESS_DENIED', 'READER_INVALID', 'SOURCE_CREDENTIAL']);
 
 for (const code of Object.keys(CONNECTOR_ERRORS) as ConnectorErrorCode[]) {
@@ -16,7 +16,7 @@ for (const code of Object.keys(CONNECTOR_ERRORS) as ConnectorErrorCode[]) {
     assert.equal(HOST.test(command), false, command);
     if (exit.caller === null) {
       assert.equal(PRIVATE.has(code), true);
-      if (code === 'ACCESS_DENIED' || code === 'READER_INVALID') assert.match(command, /核对账号是否启用/);
+      if (code === 'ACCESS_DENIED' || code === 'READER_INVALID') assert.match(command, /检查账号是否启用/);
       else assert.match(command, /circle-hub /);
       return;
     }
@@ -46,7 +46,7 @@ for (const code of Object.keys(CONNECTOR_ERRORS) as ConnectorErrorCode[]) {
 
 test('unreachable and timeout tell Circle to retry and the administrator to show the resource', () => {
   for (const code of ['SOURCE_UNREACHABLE', 'SOURCE_TIMEOUT'] as const) {
-    assert.equal(READ_EXITS[code].caller?.fix, '稍后用同样参数重新开始；仍失败请管理员核对资源地址与网络');
+    assert.equal(READ_EXITS[code].caller?.fix, '稍后用同样参数重新开始；仍失败请管理员检查资源地址与网络');
     assert.equal(adminCommand(READ_EXITS[code].admin, 'res_synthetic'), 'circle-hub resource show res_synthetic');
   }
 });

@@ -252,8 +252,8 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
     const r2Check = await checkBriefTarget({ file: 'run1/briefs', item: 'run1/items/00.json', cwd: workDir });
     assert.equal(r2Check.ok, true, JSON.stringify(r2Check));
     const md2 = await readFile(r2.md_files[0], 'utf8');
-    assert.ok(md2.includes('这一步的设备输出不在保留的末尾 12,000 个字符内'));
-    assert.ok(md2.includes('取不到证据的步骤不要当作正确，也不要当作无关。'));
+    assert.ok(md2.includes('device output for this step falls outside the retained trailing 12,000 chars'));
+    assert.ok(md2.includes("Don't treat steps without located evidence as passing or irrelevant."));
 
     const r3 = await writeStructuredBriefs({
       runDir: 'run1',
@@ -265,7 +265,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
       returns: 'returns-r1',
     });
     const md3 = await readFile(r3.md_files[0], 'utf8');
-    assert.ok(md3.includes('最后一次机会'));
+    assert.ok(md3.includes('final attempt'));
     assert.ok(!md3.includes('FINAL attempt'));
 
     const r1Again = await writeStructuredBriefs({ runDir: 'run1', cwd: workDir, round: 1, mode: 'initial' });
@@ -316,7 +316,7 @@ test('validateCompileBrief rejects tampered SHA, mutated atoms, missing hypothes
 
     await assert.rejects(
       checkBriefTarget({ file: 'missing-brief.json' }),
-      (error: unknown) => error instanceof CallFailure && error.category === 'not_found' && /missing-brief\.json/.test(error.fact) && /核对当前工作目录/.test(error.next_action),
+      (error: unknown) => error instanceof CallFailure && error.category === 'not_found' && /missing-brief\.json/.test(error.fact) && /检查当前工作目录/.test(error.next_action),
     );
   } finally {
     await rm(workDir, { recursive: true, force: true });
@@ -390,10 +390,10 @@ test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for r
     assert.equal(compiled.materials.commands_and_manual.runner_cleanup?.objects[0], 'widget-seat');
     const cmd = compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'demo save');
     assert.equal(cmd?.inverse.kind, 'runner_cleanup');
-    assert.match(cmd!.inverse.detail, /禁止把运行器收尾清理或保存命令放入 cleanup:true/);
+    assert.match(cmd!.inverse.detail, /don't put executor tail cleanup or save commands in cleanup:true/);
     const md = renderCompileBriefMd(compiled);
-    assert.match(md, /执行器自动清理（lib\/demo\/clear\.py@dddddddddddd）/);
-    assert.match(md, /逆操作（runner_cleanup：/);
+    assert.match(md, /Executor auto-cleanup \(lib\/demo\/clear\.py@dddddddddddd\)/);
+    assert.match(md, /Undo \(runner_cleanup:/);
 
     const baselineSha = compiled.brief_sha256;
     await mkdir(join(workDir, 'plumb', 'cmd_candidates'), { recursive: true });
@@ -425,10 +425,10 @@ test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for r
     assert.ok(pc);
     const withPlumb = buildSingleCaseStructuredBrief({ ctx, item, index: '00', round: 1, plumbCandidates: pc })!;
     assert.equal(validateCompileBrief(withPlumb, item).ok, true);
-    assert.equal(withPlumb.materials.commands_and_manual.plumb_candidates?.status, '未确认');
-    assert.equal(withPlumb.materials.commands_and_manual.plumb_candidates?.decided_by, '模型');
+    assert.equal(withPlumb.materials.commands_and_manual.plumb_candidates?.status, 'unconfirmed');
+    assert.equal(withPlumb.materials.commands_and_manual.plumb_candidates?.decided_by, 'model');
     assert.notEqual(withPlumb.brief_sha256, baselineSha);
-    assert.match(renderCompileBriefMd(withPlumb), /Plumb 预筛命令候选（状态：未确认，决定者：模型/);
+    assert.match(renderCompileBriefMd(withPlumb), /Plumb pre-selected command candidates \(status: unconfirmed, decided_by: model/);
 
     const badPlumb = structuredClone(withPlumb) as Record<string, any>;
     badPlumb.materials.commands_and_manual.plumb_candidates.decided_by = '程序';

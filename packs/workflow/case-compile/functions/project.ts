@@ -61,14 +61,14 @@ export function projectItems(input: unknown): unknown {
   }
   const inventorySlot = slotOf(inputs, 'inventory');
   if (inventorySlot === undefined || inventorySlot.model === null || inventorySlot.model === undefined) {
-    return refusal('no_inventory', '没有自动化测试环境清单', '在 inputs.inventory 里写命名文档 {"external": "doc:doc:bed-topology"}（管理员用 circle-hub doc put 发布）', [], '/inputs/inventory');
+    return refusal('no_inventory', '没有测试环境清单', '在 inputs.inventory 里写命名文档 {"external": "doc:doc:bed-topology"}（管理员用 circle-hub doc put 发布）', [], '/inputs/inventory');
   }
   const manifestRead = parseManifest(inventorySlot.model);
   if (!manifestRead.ok) {
     const first = manifestRead.problems[0];
     return refusal(
       'manifest_invalid',
-      `自动化测试环境清单有 ${manifestRead.problems.length} 个问题，整份拒绝`,
+      `测试环境清单有 ${manifestRead.problems.length} 个问题，整份拒绝`,
       first === undefined ? '按清单的形状（test-bed-manifest@1）改正后重新发布' : `${first.pointer === '' ? '整份' : first.pointer}：${first.fix}`,
       problemWarnings('case-compile.manifest_problem', manifestRead.problems),
       '/inputs/inventory',
@@ -107,7 +107,7 @@ export function projectItems(input: unknown): unknown {
   const checkAutoidList = (raw: unknown, msg: string, pointer: string) => {
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_COMPILE_CASES || raw.some((v) => typeof v !== 'string' || !autoidShape.test(v)) || new Set(raw).size !== raw.length) return refusal('invalid_parameter', msg, '写成 ["<autoid>", ...]，从用例原文复制 autoid', [], pointer);
     const unknown = (raw as string[]).filter((v) => !numbered.has(v));
-    return unknown.length ? refusal('autoid_not_found', `${pointer.includes('scope') ? 'scope.cases' : 'exclude'} 里的 ${unknown.slice(0, 5).join('、')} 在按规则取到的用例里找不到`, '核对文档、case_rule 和 autoid 原文后重新开始运行', [], pointer) : null;
+    return unknown.length ? refusal('autoid_not_found', `${pointer.includes('scope') ? 'scope.cases' : 'exclude'} 里的 ${unknown.slice(0, 5).join('、')} 在按规则取到的用例里找不到`, '检查文档、case_rule 和 autoid 原文后重新开始运行', [], pointer) : null;
   };
   const excludeAsked = parameters.exclude;
   if (excludeAsked !== undefined) {
@@ -151,7 +151,7 @@ export function projectItems(input: unknown): unknown {
   });
   if (selected.length === 0 && excluded.size > 0) return refusal('invalid_parameter', 'exclude 排除了本次能编译的全部用例', 'exclude 至少留下一条要编译的用例，改正后重新开始运行', [], '/parameters/exclude');
   if (selected.length === 0 && dupSkippedCases.length > 0) return refusal('autoid_ambiguous', '整份文档里有重复的 autoid，工作簿和派发结果无法一一对应用例', '作者修正重复编号并重新上传文档，再开始新运行');
-  if (selected.length === 0) return whole ? refusal('autoid_not_found', `整份文档里按规则取不到带文字 autoid 的自动化用例（${read.unnumbered_autoids.length} 个用例没有 autoid）`, '核对用例文档和 case_rule：自动化用例要有文字 autoid 且没有声明不自动化') : refusal('autoid_not_found', '指定 autoid 在按规则抽取的用例里找不到', '核对用例文档和 case_rule，取得该用例原始 autoid 文字后重新开始运行');
+  if (selected.length === 0) return whole ? refusal('autoid_not_found', `整份文档里按规则取不到带文字 autoid 的自动化用例（${read.unnumbered_autoids.length} 个用例没有 autoid）`, '检查用例文档和 case_rule：自动化用例要有文字 autoid 且没有声明不自动化') : refusal('autoid_not_found', '指定 autoid 在按规则抽取的用例里找不到', '检查用例文档和 case_rule，取得该用例原始 autoid 文字后重新开始运行');
   if (new Set(selected.map((value) => value.autoid)).size !== selected.length) return refusal('autoid_ambiguous', whole ? '整份文档里有重复的 autoid，工作簿和派发结果无法一一对应用例' : '指定 autoid 在用例文档里重复，无法确定一个用例', '作者修正重复编号并重新上传文档，再开始新运行');
   if (parameters.batch !== undefined) {
     if (typeof parameters.batch !== 'number' || !Number.isInteger(parameters.batch) || parameters.batch < 1 || parameters.batch > 64) {
@@ -171,7 +171,7 @@ export function projectItems(input: unknown): unknown {
     if (!batchesMeta.some((row) => row.batch === requestedBatch)) return refusal('invalid_parameter', `parameters.batch=${requestedBatch}：这一批的用例都在 exclude 里，这次没有这一批`, `请传这些批号之一：${batchesMeta.map((row) => row.batch).join('、')}`, [], '/parameters/batch');
     selected.splice(0, selected.length, ...selected.filter((c) => batchOf.get(c) === requestedBatch));
   }
-  if (workbook && selected.length > DISPATCH.max_items) return refusal('too_many_cases', `文档选出 ${selected.length} 个自动化用例，超过一次派发最多 ${DISPATCH.max_items} 个（派发政策 max_items）`, `把脑图拆成几份、每份至多 ${DISPATCH.max_items} 个自动化用例，分别上传并各开一次运行；或填 parameters.autoid 一次只编一条；或按 batches 传 parameters.batch 分批`);
+  if (workbook && selected.length > DISPATCH.max_items) return refusal('too_many_cases', `文档选出 ${selected.length} 个自动化用例，超过一次派发最多 ${DISPATCH.max_items} 个（派发政策 max_items）`, `把脑图拆成几份、每份最多 ${DISPATCH.max_items} 个自动化用例，分别上传并各开一次运行；或填 parameters.autoid 一次只编一条；或按 batches 传 parameters.batch 分批`);
   const documentId = read.document_id;
   const warnings: PackWarning[] = [];
   if (read.cases.length === 0) warnings.push({ code: 'case-compile.no_cases', message: `文档 ${documentId} 里按规则取不到用例（${read.rule_summary}）` });
@@ -243,7 +243,7 @@ export function projectItems(input: unknown): unknown {
   const items = selected.map((found, idx) => ({
     id: `${documentId}:${found.duplicate_node_id && found.selector ? found.selector : found.id}`,
     label: found.title.slice(0, MAX_TITLE),
-    summary: `${found.steps.length} 步；${found.expected.length + found.steps.reduce((n, step) => n + step.expected.length, 0)} 个期望结果${found.negative ? '；反向用例' : ''}${found.projection_unknowns?.length ? `；未判定：${found.projection_unknowns[0]}` : ''}${lateResult ? '；重组待受理' : ''}`,
+    summary: `${found.steps.length} 步；${found.expected.length + found.steps.reduce((n, step) => n + step.expected.length, 0)} 个预期结果${found.negative ? '；反向用例' : ''}${found.projection_unknowns?.length ? `；未判定：${found.projection_unknowns[0]}` : ''}${lateResult ? '；重组待受理' : ''}`,
     location: { slot: 'subject', source: sha256, parser: 'kityminder@1', selector: found.selector ?? '' },
     fields: {
       command_identities:(()=>{const source=slotOf(inputs,'case_index'),context=isRecord(params.context)?params.context:{};const view=source?.model;
@@ -256,8 +256,8 @@ export function projectItems(input: unknown): unknown {
       ...(recompositionRequested ? {
         pipeline: 'recomposed',
         pipeline_note: lateResult
-          ? '本条重组记录由 Hub 每次核对时取；下载后读运行目录 records/ 下与本条同序号的文件，late.json 是全部条目的合集'
-          : '读本条 recomposition：record.expected_results 与 test_objective 是目标期望与验证方法，record.test_inputs.actions 含改写与 parameter_bindings，record.preconditions 与 record.open_issues 是要编写阶段补的缺口',
+          ? '本条重组记录由 Hub 每次检查时取；下载后读运行目录 records/ 下与本条同序号的文件，late.json 是全部条目的合集'
+          : '读本条 recomposition：record.expected_results 与 test_objective 是目标预期结果与验证方法，record.test_inputs.actions 含改写与 parameter_bindings，record.preconditions 与 record.open_issues 是要编写阶段补的缺口',
       } : {}),
       recomposition:proofOf(found.selector)??undefined,
       recomposition_problem:recompositionRequested&&!lateResult&&!proofOf(found.selector)?recompositionProblem(recompositionRun,recompositionResult,context,'src:'+sha256,found.selector??''):undefined,
@@ -289,20 +289,20 @@ export function projectItems(input: unknown): unknown {
       const requirement = (key: string) => { const row = delivered.length === 1 && isRecord(delivered[0]) && Array.isArray(delivered[0].requirements) ? (delivered[0].requirements as unknown[]).find((value) => isRecord(value) && value.requirement === key) : undefined; return isRecord(row) && row.status === 'satisfied' && Array.isArray(row.claims) ? row.claims.filter((claim: unknown) => isRecord(claim) && isRecord(claim.statement)) : []; };
       const plans = requirement('plan').filter((claim: any) => isRecord(claim.statement.data) && claim.statement.verdict === undefined);
       const catalogs = requirement('commands_known').filter((claim: any) => claim.statement.verdict === 'pass' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'command_catalog'));
-      if (plans.length !== 1 || catalogs.length !== 1) return refusal('workbook_context', `计划运行没有受理用例 ${item.fields.autoid} 的唯一计划和命令目录回执`, '先在计划运行里让每个用例的计划要求项都满足并被受理，再在 inputs.plan_result 填 {"run":"<该运行号>"}', [], '/inputs/plan_result');
+      if (plans.length !== 1 || catalogs.length !== 1) return refusal('workbook_context', `计划运行没有受理用例 ${item.fields.autoid} 的唯一计划和命令目录回执`, '先在计划运行里让每个用例的计划要求都满足并被受理，再在 inputs.plan_result 填 {"run":"<该运行号>"}', [], '/inputs/plan_result');
       const data = (catalogs[0] as any).statement.data;
       planSet.push({ item: item.id, fields: { autoid: item.fields.autoid, title: item.fields.title, path: item.fields.path, priority: item.fields.priority, steps: item.fields.steps.map((step: { text: string }) => ({ text: step.text })), source_atoms: item.fields.source_atoms, expected_nodes: item.fields.expected_nodes }, plan: (plans[0] as any).statement.data, command_catalog: data.command_catalog ?? null, ...(item.fields.command_identities !== undefined ? { command_identities: item.fields.command_identities } : {}) });
     }
     if (frozenScope && (accepted.partitions.accepted as unknown[]).length !== items.length) {
-      return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所核对的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
+      return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所检查的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
     }
   }
   const batchSize = DISPATCH.max_items;
   const batches = batchesMeta;
   const estimatedMinutes = Math.max(1, Math.ceil(fullSelectedCount * 0.5));
-  const batchNote = batches.length > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${batches.length} 批（每批至多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
-  const scopeNote = frozenScope ? `（按开运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
-  const message = `文档 ${documentId} 选出 ${items.length} 个用例（${read.rule_summary}）${scopeNote}${skipped}${batchNote}。配置声明决定核对依据：${profileRead.profile.synthetic ? '按合成合约核对' : '按发布的运行器合约核对'}，身份 ${contractRead.contract.pinned.identity.slice(0, 12)}；不证明在真实设备上跑得通。`;
+  const batchNote = batches.length > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${batches.length} 批（每批最多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
+  const scopeNote = frozenScope ? `（按创建运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
+  const message = `文档 ${documentId} 选出 ${items.length} 个用例（${read.rule_summary}）${scopeNote}${skipped}${batchNote}。配置声明决定检查依据：${profileRead.profile.synthetic ? '按合成合约检查' : '按发布的执行器合约检查'}，身份 ${contractRead.contract.pinned.identity.slice(0, 12)}；不证明在真实设备上跑得通。`;
   const docRef = (slot: Slot, fallback: string): string => {
     const ext = typeof slot.external === 'string' ? slot.external.replace(/^doc:doc:/, '').replace(/@[0-9a-f]{64}$/, '') : '';
     const name = (ext || fallback).replaceAll('@', '_').replace(/\s+/g, '_');

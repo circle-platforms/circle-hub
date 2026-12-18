@@ -24,12 +24,12 @@ function shown(answer: string): Shown[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.startsWith('# /')) node = line.slice(2).split('  ')[0]!;
-    if (!line.startsWith('· 引用 ')) continue;
-    const h = /^· 引用 (tree:\S+?)(?:  源 ([0-9a-f]{12}) 行 (\d+(?:-\d+)?))?(?:  适用 .*)?$/.exec(line);
+    if (!line.startsWith('· Ref ')) continue;
+    const h = /^· Ref (tree:\S+?)(?:  src ([0-9a-f]{12}) line (\d+(?:-\d+)?))?(?:  when .*)?$/.exec(line);
     assert.ok(h, `heading line: ${line}`);
     const body: string[] = [];
     let j = i + 1;
-    for (; j < lines.length && !lines[j]!.startsWith('· 引用 ') && !lines[j]!.startsWith('# '); j++) body.push(lines[j]!);
+    for (; j < lines.length && !lines[j]!.startsWith('· Ref ') && !lines[j]!.startsWith('# '); j++) body.push(lines[j]!);
     found.push({ reference: h[1]!, statement: body.join('\n'), source: h[2] ?? null, lines: h[3] ?? null, node, partial: (lines[j] ?? '').startsWith('# （上一条共') });
   }
   return found;
@@ -102,7 +102,7 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
   assert.equal(repWin.length, LOOKUP_BOUNDS.windowEntries); assert.equal(repWin.at(-1)!.lines, '340');
   assert.match(rep, new RegExp(`共 ${REPORT_ENTRIES} 条，显示前 40 条`)); noLine(rep, '另一个章节里恰好落在');
   const next = fixture.reference('/manual/cli-orbit/报告管理', '第 41 条说明。');
-  assert.ok(manual[Number(/没有显示的 10 条从 knowledge\/manual\.txt 第 (\d+) 行起/.exec(rep)![1]) - 1]!.startsWith(`· 引用 ${next}`));
+  assert.ok(manual[Number(/没有显示的 10 条从 knowledge\/manual\.txt 第 (\d+) 行起/.exec(rep)![1]) - 1]!.startsWith(`· Ref ${next}`));
 
   const long = lookupFixture();
   const node = long.rows.find((r) => r.path === '/manual/cli-orbit/信标管理')!;
@@ -116,9 +116,9 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
 });
 
 test('param shows inverse policy, read-only, confirmations, misses, case sensitivity, branches, drift, fidelity, determinism and errors', () => {
-  assert.match(lookupParam(source, 'orbit beacon add'), /^# 逆操作（产品规则：no orbit beacon add）/m);
-  assert.match(lookupParam(source, 'orbit link on'), /^# 逆操作（产品声明的互逆取值 on\/off：同级的另一条命令 orbit link off）/m);
-  assert.match(lookupParam(source, 'no orbit beacon add'), /^# 逆操作（产品规则：orbit beacon add）/m);
+  assert.match(lookupParam(source, 'orbit beacon add'), /^# 撤销命令（产品规则：no orbit beacon add）/m);
+  assert.match(lookupParam(source, 'orbit link on'), /^# 撤销命令（产品声明的互逆取值 on\/off：同级的另一条命令 orbit link off）/m);
+  assert.match(lookupParam(source, 'no orbit beacon add'), /^# 撤销命令（产品规则：orbit beacon add）/m);
   assert.match(lookupParam(source, 'show orbit beacon'), /^# 这条命令在产品声明的只读前缀 \/commands\/show 下/m);
   assert.match(lookupParam(source, 'orbit probe run x'), /^# 确认提示（产品声明）：提示符 proceed:，应答 YES/m);
   assert.match(lookupParam(sourceOf(fixture, { policy: null }), 'orbit beacon add'), /^# run\.json 里没有产品声明的命令规则（command_policy）/m);
@@ -178,7 +178,7 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
   const qa = lookupCommandQa(source, { mode: 'param', query: 'orbit beacon add' });
   const domainParam = lookupParam(withDomain, 'orbit beacon add');
   assert.match(domainParam, /^# 参数取值范围：arg1\(string: 长度 1\.\.40\)/m);
-  assert.match(domainParam, /^# 参数取值限制（value_domains，共 1 条）：\n# · 参数 arg1：禁用字符 !\n· 引用 tree:/m);
+  assert.match(domainParam, /^# 参数取值限制（value_domains，共 1 条）：\n# · 参数 arg1：禁用字符 !\n· Ref tree:/m);
   assert.ok(domainParam.includes('| name | 禁用 ! |'));
   const domainQa = lookupCommandQa(withDomain, { mode: 'param', query: 'orbit beacon add' });
   assert.ok(domainQa.references.some((r) => r.reference === claimRef && r.kind === 'value_domain'));
@@ -199,11 +199,11 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
 test('08-7 dual-track answers strip inline provenance tags for members and disclose zero-hit searches explicitly', () => {
   const srcRef = `src:${'a'.repeat(64)}/doc@1/n/1`;
   const treeRef = `tree:${'b'.repeat(64)}/manual/section@${'c'.repeat(64)}`;
-  const cleaned = stripInlineProvenanceTags(`设置命令如下 [src:${'a'.repeat(64)}/doc@1]：\n· 引用 ${treeRef}\norbit link on [${'rec'.padEnd(3)}:${'d'.repeat(64)}]\n# 核对正确：orbit link on\n  路径：/commands/orbit/link/on；只读无需逆操作；引用：${treeRef}\n`);
+  const cleaned = stripInlineProvenanceTags(`设置命令如下 [src:${'a'.repeat(64)}/doc@1]：\n· Ref ${treeRef}\norbit link on [${'rec'.padEnd(3)}:${'d'.repeat(64)}]\n# 检查通过：orbit link on\n  路径：/commands/orbit/link/on；只读无需撤销命令；引用：${treeRef}\n`);
   assert.ok(!cleaned.includes('src:'), cleaned);
   assert.ok(!cleaned.includes('tree:'), cleaned);
   assert.ok(!cleaned.includes('rec:'), cleaned);
-  assert.ok(!cleaned.includes('· 引用'), cleaned);
+  assert.ok(!cleaned.includes('· Ref'), cleaned);
   assert.ok(cleaned.includes('orbit link on'), cleaned);
 
   const dualFound = buildDualTrackAnswer({
@@ -218,8 +218,8 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
 
   const hit = lookupCommandQa(source, { mode: 'param', query: 'orbit beacon add' });
   assert.equal(hit.evidence_status, 'found');
-  assert.ok(!hit.member_text.includes('tree:') && !hit.member_text.includes('src:') && !hit.member_text.includes('· 引用'));
-  assert.ok(hit.provenance_refs.length > 0 && hit.text.includes('· 引用 '));
+  assert.ok(!hit.member_text.includes('tree:') && !hit.member_text.includes('src:') && !hit.member_text.includes('· Ref'));
+  assert.ok(hit.provenance_refs.length > 0 && hit.text.includes('· Ref '));
 
   const versionedSource: LookupSource = { ...source, run: { ...source.run, product: 'APV', version: 'v10.2.3' } };
   const miss = lookupCommandQa(versionedSource, { mode: 'param', query: 'orbit becon add' });
@@ -227,7 +227,7 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   assert.equal(miss.evidence_status, 'not_in_manual');
   assert.equal(miss.searched_scope.complete_manual_searched, true);
   assert.ok(miss.disclosure_rule?.includes('APV v10.2.3 的现有手册和命令树里没有写这个问题'), miss.disclosure_rule);
-  assert.ok(miss.disclosure_rule?.includes('禁止凭经验猜测或编造'), miss.disclosure_rule);
+  assert.ok(miss.disclosure_rule?.includes('不能凭经验猜测或编造'), miss.disclosure_rule);
   assert.ok(miss.member_text.includes('APV v10.2.3 的现有手册和命令树里没有写这个问题'));
 
   const partial = lookupCommandQa(versionedSource, { mode: 'heads', query: 'unknown-prefix', searched_scope: { complete_manual_searched: false, sources: ['命令树(/commands)'] } });

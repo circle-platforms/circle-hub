@@ -59,7 +59,7 @@ type Doubt = { text: string; brief: string; missing?: string; next?: string };
 function missingVersionNext(declaredLine: string | null): string {
   return declaredLine === null
     ? '缺少目录里的版本层；下一步由整理敏捷平台目录的人补齐版本层，或开始运行时用参数 line 声明（结论标为声明）。'
-    : '缺少目录里的版本层；下一步由整理敏捷平台目录的人把文档放到声明的版本线下；版本线已经声明，整理目录后才能核对。';
+    : '缺少目录里的版本层；下一步由整理敏捷平台目录的人把文档放到声明的版本线下；版本线已经声明，整理目录后才能验证。';
 }
 
 function note(notes: Notes, text: string): void {
@@ -321,7 +321,7 @@ export function locateItem(input: LocateInput): { answer: LocateAnswer; judgment
       productName = declaredName ?? shown(declared.product, LIMITS.maxText);
       productLine = declaredName !== undefined && productId !== null ? productId : null;
       filled.push('product_name', ...(productLine !== null ? ['product_line'] : []));
-      note(notes, `产品取自调用方声明（参数 product）${productName}，未经目录树核对`);
+      note(notes, `产品取自调用方声明（参数 product）${productName}，未经目录树验证`);
     } else if (productLine !== null) {
       if (declaredName !== undefined) note(notes, `调用方声明的产品 ${declared.product} 与目录树的根同属产品线 ${productLine}`);
       else conflicts.push({ field: 'product', declared: declared.product, tree: productName! });
@@ -331,10 +331,10 @@ export function locateItem(input: LocateInput): { answer: LocateAnswer; judgment
   }
   if (productLine === null) {
     if (!bound) productDoubts.push({ text: '产品线定不出（运行没有绑定产品线）', brief: '运行没有绑定产品线', missing: '运行绑定的产品线', next: '下一步开始这次运行时绑定这条产品线。' });
-    else if (root === null && declared.product !== null) productDoubts.push({ text: `产品线定不出（没有目录树的根，调用方声明的产品${quoted(declared.product)}不是这条产品线的名称）`, brief: `声明的产品${quoted(declared.product)}不是产品名称`, missing: '目录树的根', next: '下一步把文档放到产品的根目录下，目录才能核对声明的产品。' });
+    else if (root === null && declared.product !== null) productDoubts.push({ text: `产品线定不出（没有目录树的根，调用方声明的产品${quoted(declared.product)}不是这条产品线的名称）`, brief: `声明的产品${quoted(declared.product)}不是产品名称`, missing: '目录树的根', next: '下一步把文档放到产品的根目录下，目录才能验证声明的产品。' });
     else if (root === null) productDoubts.push({ text: '产品线定不出（没有目录树的根）', brief: '没有目录树的根', missing: '目录树的根', next: '下一步把文档放到产品的根目录下。' });
     else productDoubts.push({ text: `产品线定不出（目录树的根${quoted(root)}不是产品线的名称）`, brief: `根${quoted(root)}不是产品名称`, missing: '作为产品线名称的根目录', next: '下一步把文档放到产品的根目录下。' });
-  } else if (filled.includes('product_line')) productDoubts.push({ text: '产品线来自调用方声明，未经目录树核对', brief: '产品线是声明的', missing: '目录树对产品线的核对', next: '下一步把文档放到产品的根目录下，才能核对声明的产品。' });
+  } else if (filled.includes('product_line')) productDoubts.push({ text: '产品线来自调用方声明，未经目录树验证', brief: '产品线是声明的', missing: '目录树对产品线的验证', next: '下一步把文档放到产品的根目录下，才能验证声明的产品。' });
 
   let line = conv.line ?? labels.slice(0, level.end + 1).flatMap(label => buildVersionsOf(label, names))[0]?.version ?? null;
   if (declared.line !== null) {
@@ -356,11 +356,11 @@ export function locateItem(input: LocateInput): { answer: LocateAnswer; judgment
         confidence = 'low';
         filled.push('version');
       } else if (!versionsAgree(version, declared.line)) note(notes, `参考版本 ${version} 与调用方声明的版本线 ${declared.line} 不一致`);
-      note(notes, `版本线取自调用方声明（参数 line）${declared.line}，未经目录树核对`);
+      note(notes, `版本线取自调用方声明（参数 line）${declared.line}，未经目录树验证`);
     }
   }
   if (versionSource === 'title') versionDoubts.push({ text: `版本只在标题里（参考版本 ${version}）`, brief: '版本只在标题里', missing: '目录里的版本层', next: missingVersionNext(declared.line) });
-  else if (versionSource === 'parameter') versionDoubts.push({ text: '版本来自调用方声明，未经目录树核对', brief: '版本是声明的', missing: '目录里的版本层', next: missingVersionNext(declared.line) });
+  else if (versionSource === 'parameter') versionDoubts.push({ text: '版本来自调用方声明，未经目录树验证', brief: '版本是声明的', missing: '目录里的版本层', next: missingVersionNext(declared.line) });
   else if (versionSource === 'none') versionDoubts.push({ text: '目录里没有版本层，版本未知', brief: '没有版本层', missing: '目录里的版本层', next: missingVersionNext(declared.line) });
 
   if (conv.train === null) versionDoubts.push({text:'缺少声明语法的发布火车层',brief:'发布火车层未知',missing:'famx-directory@1 的发布火车层身份',next:'下一步由包作者补目录语法或作者调整目录层级后重产。'});
@@ -436,7 +436,7 @@ function judgmentOf(answer: LocateAnswer, doubts: readonly Doubt[], fromTree: bo
     const productBrief = productConflicts.map((conflict) => `声明的产品${quoted(conflict.declared)}与根${quoted(conflict.tree)}矛盾`).join('，');
     const step = declaredLine === null
       ? '下一步由整理敏捷平台目录的人把文档放到一条版本线下，或开始运行时用参数 line 声明（标为声明）。'
-      : '下一步由整理敏捷平台目录的人把文档放到一条版本线下；版本线已经声明，整理目录后才能核对。';
+      : '下一步由整理敏捷平台目录的人把文档放到一条版本线下；版本线已经声明，整理目录后才能验证。';
     return { verdict: 'fail', code: 'case-location.version_conflict', statement: `目录版本层自相矛盾：${why?.text ?? answer.version_values.map(v => v.version).join('、')}。${declaration}${declaration ? '；' : ''}${productText === '' ? '' : `${productText}；`}${step}已知${basis}：${described(answer)}`, brief: [why?.brief ?? '版本层自相矛盾', productBrief].filter((part) => part !== '').join('，') };
   }
   if (answer.conflicts.length > 0) {

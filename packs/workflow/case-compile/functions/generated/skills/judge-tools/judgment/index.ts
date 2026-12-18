@@ -101,14 +101,17 @@ async function writeVersionPinnedCache(path: string, requestSha: string, calibra
   catch (err) { if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err; }
 }
 
+const isUnconfirmedStatus = (v: unknown): boolean => v === 'unconfirmed' || v === '未确认';
+const isModelActor = (v: unknown): boolean => v === 'model' || v === '模型';
+
 function enforceCalibrationAndDisclosure(outcome: JudgmentOutcome, input: JudgeBatchInput): JudgmentOutcome {
   const calibrated = input.calibration.calibrated === true, results: JudgmentOutcome['results'] = {};
   for (const [id, item] of Object.entries(outcome.results)) {
-    if (item.disclosure.status !== '未确认' || item.disclosure.decided_by !== '模型' || !item.disclosure.model_version.trim()) {
-      throw new Error(formatJudgmentCallError('temporarily_unavailable', `题目 ${id} 缺少模型未确认披露字段或模型版本`, '严禁消费未携带完整披露字段的判断结果'));
+    if (!isUnconfirmedStatus(item.disclosure.status) || !isModelActor(item.disclosure.decided_by) || !item.disclosure.model_version.trim()) {
+      throw new Error(formatJudgmentCallError('temporarily_unavailable', `题目 ${id} 缺少模型未确认披露字段或模型版本`, '不能消费未携带完整披露字段的判断结果'));
     }
     const gate = calibrated ? item.gate : { action: 'review' as const, advisory_only: true, reason: UNCALIBRATED_ADVISORY_REASON };
-    results[id] = { ...item, answer: normalizeAnswer(item.answer), gate, disclosure: { ...item.disclosure } };
+    results[id] = { ...item, answer: normalizeAnswer(item.answer), gate, disclosure: { status: 'unconfirmed', decided_by: 'model', model_version: item.disclosure.model_version } };
   }
   return { provider: outcome.provider, model_version: outcome.model_version, advisory_only: calibrated ? outcome.advisory_only : true, ...(outcome.request_id ? { request_id: outcome.request_id } : {}), results, unanswered: { ...outcome.unanswered } };
 }

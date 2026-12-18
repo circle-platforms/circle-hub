@@ -96,8 +96,8 @@ const LATE_REASONS: readonly Reason[] = [...CHECK_REASONS, ...ReasonSchema.extra
 function outcomeProblems(outcomes: CheckOutcome[], pack: string, reasons: readonly Reason[] = CHECK_REASONS): string | undefined {
   for (const [i, o] of outcomes.entries()) {
     const at = `第 ${i + 1} 项`;
-    if (o.verdict === 'fail' && o.code === undefined) return `${at}是不通过却没有码`;
-    if (o.verdict !== 'fail' && o.code !== undefined) return `${at}不是不通过却带了码 ${o.code}`;
+    if (o.verdict === 'fail' && o.code === undefined) return `${at}是${labelOf('verdict', 'fail')}却没有码`;
+    if (o.verdict !== 'fail' && o.code !== undefined) return `${at}不是${labelOf('verdict', 'fail')}却带了码 ${o.code}`;
     const isOpen = o.verdict === 'inconc' || o.verdict === 'error';
     if (isOpen && (typeof o.missing !== 'string' || !o.missing.trim())) return `${at}是${labelOf('verdict', o.verdict)}却没有顶层 missing`;
     if (isOpen && o.reason === undefined) return `${at}是${labelOf('verdict', o.verdict)}却没有原因`;
@@ -200,7 +200,7 @@ export async function runCheck(declaration: CheckDeclaration, bindings: CheckBin
   const fn = declaration.function as { module: string; export?: string };
   const pack = bindings.context.pack;
   // Fail closed: without the pack's name its codes cannot be checked against its namespace.
-  if (typeof pack !== 'string' || pack === '') return [unresolved(base, 'missing_input', `检查 ${name} 是包内函数，但没有给出包名（context.pack），无法核对它给出的码`)];
+  if (typeof pack !== 'string' || pack === '') return [unresolved(base, 'missing_input', `检查 ${name} 是包内函数，但没有给出包名（context.pack），无法检查它给出的码`)];
   if (bindings.packDir === undefined) return [unresolved(base, 'missing_input', `检查 ${name} 是包内函数，但没有给出解包后的包目录`)];
   const report = (error: unknown): void => {
     try {

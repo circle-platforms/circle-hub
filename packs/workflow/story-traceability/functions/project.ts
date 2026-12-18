@@ -68,11 +68,11 @@ export function projectItems(input: unknown): unknown {
     const buildId = normalizeId(params.build_id.trim());
     if (!validId(buildId)) return fail('构建编号无效', '明确给出 build_id 正整数编号');
     const model = isRecord(source.model) ? source.model : {};
-    if (Object.hasOwn(model, 'product_resolution') && model.product_resolution !== 'resolved') return fail('PLM 产品尚未唯一解析，未取得可核验的产品构建列表', '核对产品名单，调整 plm:builds 的名字集合或明确产品编号后重读；不把未读取当作构建编号不存在');
+    if (Object.hasOwn(model, 'product_resolution') && model.product_resolution !== 'resolved') return fail('PLM 产品尚未唯一解析，未取得可核验的产品构建列表', '检查产品名单，调整 plm:builds 的名字集合或明确产品编号后重读；不把未读取当作构建编号不存在');
     if (!Array.isArray(model.builds)) return fail('PLM 构建列表没有 builds 数组', '重新绑定有效的 PLM 构建列表原件，或向用户索取需求编号');
     const builds = model.builds;
     const matches = builds.flatMap((b, at) => isRecord(b) && normalizeId(String(b.id).trim()) === buildId ? [at] : []);
-    if (matches.length > 1) return fail(`PLM 构建编号 ${buildId} 对应多条记录，不能确定所选记录`, '请核对 PLM 构建原件并重新读取唯一记录，或直接给出需求编号');
+    if (matches.length > 1) return fail(`PLM 构建编号 ${buildId} 对应多条记录，不能确定所选记录`, '请检查 PLM 构建原件并重新读取唯一记录，或直接给出需求编号');
     const at = matches[0] ?? -1;
     const build = builds[at];
     if (!isRecord(build)) return fail(`PLM 构建列表未包含规范化编号 ${buildId}`, '请用户确认构建编号，或直接提供需求编号');
@@ -81,13 +81,13 @@ export function projectItems(input: unknown): unknown {
     if (!sameBuild(build.name, view, input.context)) return fail(`PLM 构建记录 ${buildId} 的 name ${build.name} 未证明与用例视图构建 ${view.build}、知识根 ${view.root} 相同`, '下一步重新绑定与所选 PLM 原始 name 同名的 cases 用例视图，再重开运行；当前没有只读别名查询接口，不猜跨名称族对应关系');
     selectedBuild = { id: buildId, name: build.name, reference: `src:${source.sha256}/json@1/p/builds/${at}`, case_build: view.build, case_root: view.root };
 
-    if (!Array.isArray(build.stories)) return fail(`构建记录 ${buildId} 未提供可用的需求编号数组；${typeof build.scope_note === 'string' ? build.scope_note : '当前投影未说明原始字段名或配置'}`, '请管理员核对 settings.build_story_field 和构建记录原件，或向用户索取需求编号');
-    if (build.stories.length === 0) return fail(`构建记录 ${buildId} 的需求编号数组为空`, '请用户提供要核对的需求编号，或请管理员确认该构建的需求范围；不把空数组解释成字段缺失');
+    if (!Array.isArray(build.stories)) return fail(`构建记录 ${buildId} 未提供可用的需求编号数组；${typeof build.scope_note === 'string' ? build.scope_note : '当前投影未说明原始字段名或配置'}`, '请管理员检查 settings.build_story_field 和构建记录原件，或向用户索取需求编号');
+    if (build.stories.length === 0) return fail(`构建记录 ${buildId} 的需求编号数组为空`, '请用户提供要检查的需求编号，或请管理员确认该构建的需求范围；不把空数组解释成字段缺失');
     for (const id of build.stories) add(String(id), null, source, `p/builds/${at}`);
   }
   if (rows.size === 0) return fail('需求范围为空', '提供非空需求编号列表后重新绑定');
   if (rows.size > 8000) return selectedBuild
-    ? fail(`PLM 构建记录 ${selectedBuild.id} 的需求范围有 ${rows.size} 条，超过每运行 8000 条上限`, '请任务包维护人提供保留同一构建来源的分块核对，或由用户明确给出需求编号后按声明范围另开分批运行；不要重复绑定整份构建范围')
+    ? fail(`PLM 构建记录 ${selectedBuild.id} 的需求范围有 ${rows.size} 条，超过每运行 8000 条上限`, '请任务包维护人提供保留同一构建来源的分块检查，或由用户明确给出需求编号后按声明范围另开分批运行；不要重复绑定整份构建范围')
     : fail(`用户声明的需求范围有 ${rows.size} 条，超过每运行 8000 条上限`, '把用户明确给出的需求编号列表分批，每批最多 8000 条后运行');
   const byId = new Map<string, Map<string, Case>>();
   const digestsById = new Map<string, Set<string>>();
@@ -123,7 +123,7 @@ export function projectItems(input: unknown): unknown {
     if (digests.size === 0 && !absenceComplete(row.id)) undetermined.push(row.id);
   }
   if (undetermined.length) return fail(`缺少需求 ${undetermined.join('、')} 的完整规范化编号检索：知识根 ${view.root}，键 ${Object.keys(view.keys).length}/${view.total_keys}，正文 ${Object.keys(view.entries).length}/${view.total_entries}，未读来源 ${view.skipped}；来源说明：${view.notes.join('；') || '请读取该根的来源清单定位未读来源'}；不能据此判断没有条目`,
-    `可先去掉无法确定的编号 ${undetermined.join('、')} 后重新运行其余编号；先核对这些编号在索引中的原始键写法，或绑定 only=<这些编号> 的视图：Hub 按规范化编号匹配，only_complete=true 时未命中即为该视图内的确定事实；视图仍有未完成的用例投影时按说明里的原件和下一步重读后再运行；来源确实缺失时由管理员恢复来源并运行知识同步`);
+    `可先去掉无法确定的编号 ${undetermined.join('、')} 后重新运行其余编号；先检查这些编号在索引中的原始键写法，或绑定 only=<这些编号> 的视图：Hub 按规范化编号匹配，only_complete=true 时未命中即为该视图内的确定事实；视图仍有未完成的用例投影时按说明里的原件和下一步重读后再运行；来源确实缺失时由管理员恢复来源并运行知识同步`);
   const items: ProjectedItem[] = [...rows.values()].sort((a, b) => Number(a.id) - Number(b.id)).map(row => {
     row.cases = [...(byId.get(row.id)?.values() ?? [])].sort((a, b) => a.case < b.case ? -1 : a.case > b.case ? 1 : (a.reference < b.reference ? -1 : a.reference > b.reference ? 1 : 0));
     const loc = locations.get(row.id)!;
@@ -135,7 +135,7 @@ export function projectItems(input: unknown): unknown {
     cut_keys: view.cut_keys, only: view.only, ...(view.key_space_complete!==null?{key_space_complete:view.key_space_complete}:{}), ...(view.only_complete!==null?{only_complete:view.only_complete}:{}), ...(view.scope_complete!==null?{scope_complete:view.scope_complete}:{}), total_keys: view.total_keys, total_entries: view.total_entries, listed_keys: Object.keys(view.keys).length, listed_entries: Object.keys(view.entries).length } };
   const result = { items, groups: [facts], warnings: read.warnings };
   if (utf8Length(JSON.stringify(result)) > 5 * 1024 * 1024) return selectedBuild
-    ? fail(`PLM 构建记录 ${selectedBuild.id} 的需求范围投影超过 5 MiB`, '请任务包维护人提供保留同一构建来源的分块核对，或由用户明确给出需求编号后按声明范围另开分批运行；不要重复绑定整份构建范围')
+    ? fail(`PLM 构建记录 ${selectedBuild.id} 的需求范围投影超过 5 MiB`, '请任务包维护人提供保留同一构建来源的分块检查，或由用户明确给出需求编号后按声明范围另开分批运行；不要重复绑定整份构建范围')
     : fail('投影结果超过 5 MiB', '把需求编号列表分成更小的批次');
   return result;
 }

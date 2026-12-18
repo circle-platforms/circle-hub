@@ -12,11 +12,11 @@ export async function fetchLate(origin: string, bearer: string, run: string, ret
     if (error instanceof HubReplyError && error.status === 404) return null;
     throw error;
   }
-  if (reply.digest !== null && sha256(reply.bytes) !== reply.digest) failCall('invalid_parameters', '晚绑定导出的字节与 Hub 给的摘要不符，什么都没有写入', '稍后用同一命令重取；仍不符时请维护者核对 Hub 的晚绑定导出');
+  if (reply.digest !== null && sha256(reply.bytes) !== reply.digest) failCall('invalid_parameters', '晚绑定导出的字节与 Hub 给的摘要不符，什么都没有写入', '稍后用同一命令重取；仍不符时请维护者检查 Hub 的晚绑定导出');
   let value: unknown;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reply.bytes)); } catch { failCall('invalid_parameters', 'Hub 的晚绑定导出不是完整的 UTF-8 JSON，什么都没有写入', '稍后用同一命令重取；仍不完整时请维护者核对 Hub 的晚绑定导出'); }
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reply.bytes)); } catch { failCall('invalid_parameters', 'Hub 的晚绑定导出不是完整的 UTF-8 JSON，什么都没有写入', '稍后用同一命令重取；仍不完整时请维护者检查 Hub 的晚绑定导出'); }
   const late = readLate(value, run);
-  if (typeof late === 'string') failCall('invalid_parameters', `Hub 的晚绑定导出不是运行 ${run} 的 run-late@1 答复（${late}），什么都没有写入`, '核对 --run 是本次脚本编写的运行号；仍不符时请维护者核对 Hub 的晚绑定导出');
+  if (typeof late === 'string') failCall('invalid_parameters', `Hub 的晚绑定导出不是运行 ${run} 的 run-late@1 答复（${late}），什么都没有写入`, '检查 --run 是本次脚本编写的运行号；仍不符时请维护者检查 Hub 的晚绑定导出');
   return late;
 }
 
@@ -99,7 +99,7 @@ export async function refreshLateDir(
   const before = readLateFile(directory, input.run), source = input.from ?? input.run;
   const exported = await fetchLate(input.origin, input.bearer, source, retry);
   if (!exported) {
-    return { run: input.run, dir: input.dir, late: false, note: `Hub 说运行 ${source} 没有开运行后再绑定的输入（晚绑定导出答 404），${LATE_FILE} 不写；条目的重组记录都冻结在 items/<序号>.json` };
+    return { run: input.run, dir: input.dir, late: false, note: `Hub 说运行 ${source} 没有创建运行后再绑定的输入（晚绑定导出答 404），${LATE_FILE} 不写；条目的重组记录都冻结在 items/<序号>.json` };
   }
   const late = mergeLate(before, input.run, exported);
   await replaceLateFile(directory, late);
@@ -111,5 +111,5 @@ export async function refreshLateDir(
   if (targetIndices.length > 0) {
     try { briefs = (await (input.brief ?? writeBriefs)(directory, { indices: targetIndices })).briefs; } catch (error) { note = `编写简报没有写成：${error instanceof Error ? error.message : '原因还没查清'}；${LATE_FILE} 已更新，写手可直接读它和 items/<序号>.json`; }
   }
-  return { run: input.run, dir: input.dir, resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: summary.accepted.length, newly_accepted: summary.newly_accepted, ...(summary.changed.length ? { changed: summary.changed, changed_note: '这些用例的重组记录在上次取之后又被受理了一份不同的记录（record_sha256 变了）；已写的简报和计划要按新记录核对' } : {}), waiting: summary.waiting, briefs, ...(note ? { briefs_note: note } : {}) };
+  return { run: input.run, dir: input.dir, resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: summary.accepted.length, newly_accepted: summary.newly_accepted, ...(summary.changed.length ? { changed: summary.changed, changed_note: '这些用例的重组记录在上次取之后又被受理了一份不同的记录（record_sha256 变了）；已写的简报和计划要按新记录检查' } : {}), waiting: summary.waiting, briefs, ...(note ? { briefs_note: note } : {}) };
 }

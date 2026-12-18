@@ -13,7 +13,7 @@ function job(extra: Record<string, unknown> = {}): RunJob {
 
 test('member diagnostics preserve three distinct producer-authored missing facts without administrative details', () => {
   const facts = ['本次测试环境尚未登记基线', '认证所需的证据文件当前不可读取', '本次绑定清单的摘要与可取得原件不一致'];
-  const answers = facts.map(fact => statusDiagnostics(job({ missing_fact: 'private administrator detail usr_synthetic', next_action: 'circle-hub executor update exe_synthetic', member_missing_facts: [{ fact, next_action: '联系管理员补齐该事实后重新核对本次环境' }] }), false));
+  const answers = facts.map(fact => statusDiagnostics(job({ missing_fact: 'private administrator detail usr_synthetic', next_action: 'circle-hub executor update exe_synthetic', member_missing_facts: [{ fact, next_action: '联系管理员补齐该事实后重新检查本次环境' }] }), false));
   for (const [index, answer] of answers.entries()) {
     assert.equal(answer.missing_facts[0]?.fact, facts[index]);
     assert.doesNotMatch(JSON.stringify(answer), /usr_synthetic|exe_synthetic|circle-hub/);
@@ -22,7 +22,7 @@ test('member diagnostics preserve three distinct producer-authored missing facts
 });
 
 test('administrator diagnostics retain the actual corrective action while members do not receive it', () => {
-  const source = job({ missing_fact: '缺基线（管理员详情）', next_action: 'circle-hub job baseline list', member_missing_facts: [{ fact: '本次环境缺少登记基线', next_action: '联系管理员登记基线后重新核对' }] });
+  const source = job({ missing_fact: '缺基线（管理员详情）', next_action: 'circle-hub job baseline list', member_missing_facts: [{ fact: '本次环境缺少登记基线', next_action: '联系管理员登记基线后重新检查' }] });
   assert.equal(statusDiagnostics(source, true).missing_facts[0].next_action, 'circle-hub job baseline list');
   assert.doesNotMatch(JSON.stringify(statusDiagnostics(source, false)), /管理员详情|circle-hub/);
 });
@@ -31,7 +31,7 @@ test('an unresolved send never becomes not_sent and has no blind retry action', 
   const source = job({ outcome: 'unknown', frozen: true, request_id: 'private-request', reason: 'private-host' }); source.ended = 'unknown';
   const note = runnerNote(source);
   assert.equal(note.outcome, 'unknown'); assert.equal(note.not_sent, undefined);
-  assert.match(note.next_action!, /不要重交/);
+  assert.match(note.next_action!, /不要重新提交/);
   assert.doesNotMatch(JSON.stringify(note), /usr_private|private-request|private-host|circle-hub/);
 });
 
@@ -65,7 +65,7 @@ test('unknown send evidence takes precedence over an older booking diagnosis',()
   const source=job({outcome:'unknown',frozen:true,booking:{target:'synthetic-bed',coverage_complete:false,required_resources:2,missing_resources:2,declared_device_count:2}});
   source.ended='unknown';
   const note=statusDiagnostics(source,false);
-  assert.match(note.next_action,/不要重交/);
+  assert.match(note.next_action,/不要重新提交/);
   assert.doesNotMatch(note.next_action,/先预订|开始新的运行/);
 });
 
@@ -82,10 +82,10 @@ test('member text omits internal phases and job digests while administrators ret
 test('historical read-only condition facts retain the item name without disclosing admin expected values',()=>{
   const source=job({not_sent:true,failed_conditions:[{pointer:'/seats',operator:'at_least'}],missing_fact:'private expected values',next_action:'circle-hub job inspect private'});
   const member=runnerNote(source);
-  assert.match(member.text,/核对项目 \/seats.*至少数量/);assert.match(member.text,/请管理员/);
+  assert.match(member.text,/检查项目 \/seats.*至少数量/);assert.match(member.text,/请管理员/);
   assert.doesNotMatch(member.text,/private expected values|circle-hub|private/);
   const retried=runnerNote(source,true);
-  assert.match(retried.text,/请管理员/);assert.match(retried.text,/这次重交 Hub 已再试/);
+  assert.match(retried.text,/请管理员/);assert.match(retried.text,/这次重新提交 Hub 已再试/);
   assert.ok(retried.text.includes('/seats'));
 });
 
@@ -100,7 +100,7 @@ test('SOURCE_UNAVAILABLE is not forced into a five-category diagnosis by an olde
 
 
 test('the shared classification does not infer occupancy from LEASE_UNAVAILABLE alone',()=>{
-  const source=job({error_code:'LEASE_UNAVAILABLE',member_missing_facts:[{fact:'没有可采用的租约事实',next_action:'请管理员只读核对'}]});
+  const source=job({error_code:'LEASE_UNAVAILABLE',member_missing_facts:[{fact:'没有可采用的租约事实',next_action:'请管理员只读检查'}]});
   assert.doesNotMatch(runnerNote(source).text,/^已被占用：/);
 });
 
@@ -117,25 +117,25 @@ test('a member refused at a release check reads the next step of that check, not
   const identity={condition:'proof.executor_identity',label:'核验目标与清单等于执行器声明',satisfied:false,fields:[]};
   const unchecked={condition:'release.parameters.keys',label:'派发参数字段集合与核验事实一致',satisfied:null,fields:[]};
   const [mismatch,waiting]=releaseMissingFacts([identity,unchecked,{...identity,condition:'result.errors',label:'核验结果没有未消除错误',satisfied:true}]);
-  assert.equal(mismatch.fact,'核对项目“核验目标与清单等于执行器声明”：本次核验的目标或清单摘要与当前执行器声明不一致');
+  assert.equal(mismatch.fact,'检查项目“核验目标与清单等于执行器声明”：本次核验的目标或清单摘要与当前执行器声明不一致');
   assert.match(mismatch.next_action,/^先确认预订的是哪个测试环境，用它对应的运行环境配置重新开始运行并重新核验/);
-  assert.equal(waiting.fact,'核对项目“派发参数字段集合与核验事实一致”缺少前置事实，尚未核对');
+  assert.equal(waiting.fact,'检查项目“派发参数字段集合与核验事实一致”缺少前置事实，尚未检查');
   assert.match(waiting.next_action,/^请管理员补齐缺失事实/);
   const shown=statusDiagnostics(job({admin_release:[identity]}),false);
   assert.deepEqual(shown.missing_facts,[mismatch]);
-  assert.doesNotMatch(JSON.stringify(shown),/联系管理员核对当前环境的清单绑定|circle-hub|脚本合并|脚本编写/);
+  assert.doesNotMatch(JSON.stringify(shown),/联系管理员检查当前环境的清单绑定|circle-hub|脚本合并|脚本编写/);
 });
 
 test('a member refused because the executor names another version of the verification function is told which side is behind',()=>{
   const warrant=(expected:string,actual:string,plain=true)=>({condition:'proof.claims.warrant_id',label:'核验函数身份等于执行器指定身份',satisfied:false,fields:[releaseField('proof.claims.0.warrant.id',expected,actual,false,plain?{expected,actual}:undefined)]});
   const [behind]=releaseMissingFacts([warrant('synthetic-flow.sheet_verified@3.20.4','synthetic-flow.sheet_verified@3.26.8')]);
-  assert.equal(behind.fact,'核对项目“核验函数身份等于执行器指定身份”：这次核验所用的工作流版本和执行器指定的不一致');
-  assert.match(behind.next_action,/^请管理员把这个测试环境的执行器更新到这次核验所用的版本；更新后再发起上机验证，自动化用例不用改$/);
+  assert.equal(behind.fact,'检查项目“核验函数身份等于执行器指定身份”：这次核验所用的工作流版本和执行器指定的不一致');
+  assert.match(behind.next_action,/^请管理员把这个测试环境的执行器更新到这次核验所用的版本；更新后再发起测试执行，自动化用例不用改$/);
   const [stale]=releaseMissingFacts([warrant('synthetic-flow.sheet_verified@3.26.8','synthetic-flow.sheet_verified@3.20.4')]);
-  assert.match(stale.next_action,/^重新开始运行并重新核验，再发起上机验证；重新开始后仍然这样被拒，请管理员核对这个测试环境的执行器指定的版本$/);
+  assert.match(stale.next_action,/^重新开始运行并重新核验，再发起测试执行；重新开始后仍然这样被拒，请管理员检查这个测试环境的执行器指定的版本$/);
   const [other]=releaseMissingFacts([warrant('synthetic-flow.sheet_verified@3.26.8','private-source-marker@1',false)]);
-  assert.equal(other.fact,'核对项目“核验函数身份等于执行器指定身份”尚未满足');
-  assert.match(other.next_action,/^请管理员核对这个测试环境的执行器指定的核验函数/);
+  assert.equal(other.fact,'检查项目“核验函数身份等于执行器指定身份”尚未满足');
+  assert.match(other.next_action,/^请管理员检查这个测试环境的执行器指定的核验函数/);
   assert.doesNotMatch(JSON.stringify([behind,stale,other]),/circle-hub|private-source-marker|exe_/);
 });
 

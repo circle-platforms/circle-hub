@@ -288,5 +288,5 @@ test('product variable acceptance covers publication, sync, composition and admi
  const collision=await hub.hub.registry.publish(hub.admin.principal,second);assert.equal(collision.ok,false);if(!collision.ok)assert.equal(collision.problems[0].message,'名字不可用');
  await hub.records.variables.setVariable(hub.admin.principal,'DEMO_UNUSED_VALUE',1,'合成无使用者');
  await hub.records.variables.setVariable(hub.admin.principal,'DEMO_PRODUCT_ITEMS',1,'合成旧值不合模式');
- lines.length=0;await variableCommand(session,['list']);assert.match(lines.join('\n'),/DEMO_UNUSED_VALUE.*设置了，没有使用者/);assert.match(lines.join('\n'),/DEMO_PRODUCT_ITEMS.*不合.*demo-vars-product/);
+ lines.length=0;await variableCommand(session,['list']);assert.match(lines.join('\n'),/DEMO_UNUSED_VALUE.*设置了，没有使用方/);assert.match(lines.join('\n'),/DEMO_PRODUCT_ITEMS.*不合.*demo-vars-product/);
 });

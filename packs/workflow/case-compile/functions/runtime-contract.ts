@@ -184,7 +184,7 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
   // final release replay is the dispatch of a workbook that uses it (decision 104, as SyntheticReference's promoted release replay).
   const promotions = new Map<string, { index: number; status_authority: string }>();
   if (value.promotions !== undefined) {
-    if (value.schema !== 'runtime-contract@2' || !Array.isArray(value.promotions) || value.promotions.length > 64) issue('/promotions', '认证候选推广只能是 runtime-contract@2 里至多 64 条的列表');
+    if (value.schema !== 'runtime-contract@2' || !Array.isArray(value.promotions) || value.promotions.length > 64) issue('/promotions', '认证候选推广只能是 runtime-contract@2 里最多 64 条的列表');
     else for (const [k, row] of value.promotions.entries()) {
       const at = `/promotions/${k}`;
       if (!isRecord(row) || Object.keys(row).some((key) => !['object', 'method', 'status_authority', 'reason'].includes(key)) || !nonempty(row.object) || !nonempty(row.method) || typeof row.status_authority !== 'string' || !row.status_authority.startsWith(FORMAT.receipt_authority_prefix) || !SHA.test(row.status_authority.slice(FORMAT.receipt_authority_prefix.length)) || !nonempty(row.reason) || String(row.reason).length > 400) { issue(at, '推广须写对象、方法、该条目的设备回执集认证依据和理由'); continue; }
@@ -256,7 +256,7 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
     const line = (v: unknown): boolean => typeof v === 'string' && v.length > 0 && v.length <= 200 && v === v.trim() && !/[\r\n]/.test(v);
     if (value.schema !== 'runtime-contract@2' || !isRecord(m) || Object.keys(m).some((key) => !['source', 'sha256', 'lines'].includes(key)) || !nonempty(m.source) || typeof m.sha256 !== 'string' || !SHA.test(m.sha256)
       || !Array.isArray(m.lines) || m.lines.length === 0 || m.lines.length > 32 || !m.lines.every(line) || new Set(m.lines).size !== m.lines.length) {
-      issue('/exec_failure_markers', '执行失败标记只能是 runtime-contract@2 里的 source、sha256 和 lines（1–32 条不重复的单行文字，每条至多 200 字，首尾无空白）');
+      issue('/exec_failure_markers', '执行失败标记只能是 runtime-contract@2 里的 source、sha256 和 lines（1–32 条不重复的单行文字，每条最多 200 字，首尾无空白）');
     } else failureMarkers = { source: String(m.source), sha256: m.sha256 as string, lines: [...m.lines as string[]] };
   }
   let refused: RefusedAccess | undefined;
@@ -341,7 +341,7 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
       }
     }
   }
-  if (expected && (expected.digest !== pinned.identity || expected.runtimeVersion !== runtime.minimum_version)) issue('/runtime', '合约身份与运行环境配置的期望值不一致');
+  if (expected && (expected.digest !== pinned.identity || expected.runtimeVersion !== runtime.minimum_version)) issue('/runtime', '合约身份与运行环境配置的预期值不一致');
   for (const [k, row] of (refused?.rows ?? []).entries()) if (!enabled.some((entry) => entry.object === row.object && entry.method === row.method)) issue(`/refused_access/rows/${k}`, '这一行写的对象方法不是合约启用的组合');
   if (problems.length) return { ok: false, problems };
   const contract: RuntimeContract = { digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };

@@ -493,7 +493,7 @@ async function collectAlerts(ctx: PageContext, summary: HealthSummary | null, ba
     if (sync !== undefined) {
       const age = now.getTime() - Date.parse(sync.last_at);
       if (Number.isFinite(age) && age > BACKUP_STALE_MS) {
-        hits.push({ id: 'A8', text: `知识同步上次运行已超过 7 天（${when(sync.last_at)}）`, next: '到「后台任务」页核对 sync-knowledge；成员也可在知识库看同步条。' });
+        hits.push({ id: 'A8', text: `知识同步上次运行已超过 7 天（${when(sync.last_at)}）`, next: '到“后台任务”页检查 sync-knowledge；用户也可在知识库看同步条。' });
       }
     }
   }
@@ -509,7 +509,7 @@ async function collectAlerts(ctx: PageContext, summary: HealthSummary | null, ba
         hits.push({
           id: 'A1',
           text: `租约 ${entry.key} 自 ${when(entry.since)} 被持有且没有到期时间（持有人 ${who}）`,
-          next: '核对占用运行是否仍需要；结束后释放租约。本地释放不能代替远端停止执行。',
+          next: '检查占用运行是否仍需要；结束后释放租约。本地释放不能代替远端停止执行。',
         });
       }
     } catch { }

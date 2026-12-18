@@ -63,7 +63,7 @@ test('a plan that turns a switch on and never off is refused by the Hub\'s check
 
 test('the inverse is owed on the device that configured it, before the runner\'s clear, and an inverse before the clear is accepted',async()=>{
  const late=await decide(['demo switch on','clear demo all',cleanup('demo switch off')],withClear);
- assert.ok(says(late.hubProblems,'先执行同设备的产品声明逆操作'),JSON.stringify(late.hubProblems));
+ assert.ok(says(late.hubProblems,'先执行同设备的产品声明撤销命令'),JSON.stringify(late.hubProblems));
  assert.deepEqual(canonical(late.localProblems),canonical(late.hubProblems));
  const early=await decide(['demo switch on','demo switch off','clear demo all'],withClear);
  assert.deepEqual(early.hubProblems,[],JSON.stringify(early.hubProblems));assert.deepEqual(early.localProblems,[]);

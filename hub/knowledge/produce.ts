@@ -359,7 +359,7 @@ async function verifyOutput(context: KnowledgeContext, producer: string, output:
   const verify = (fragment: ProducerOutput['entries'][number]['fragments'][number]) => prefetched.get(fragment) ?? verifyFragment(fragment, sources, loader);
   for(const row of output.inventory??[]){
     const listed=await verify(row.listed),complete=await verify(row.complete);
-    if(!listed.ok||!complete.ok||listed.value.sha256!==complete.value.sha256||row.selected!==0||(sources.list?.elements.size??0)!==0){out.inventoryError='空范围的清单来源或选中数不符；下一步核对生产器清单证明后重产';continue;}
+    if(!listed.ok||!complete.ok||listed.value.sha256!==complete.value.sha256||row.selected!==0||(sources.list?.elements.size??0)!==0){out.inventoryError='空范围的清单来源或选中数不符；下一步检查生产器清单证明后重产';continue;}
     const source=sources.single.get(listed.value.slot);
     try{
       if(!source||row.listed.parser!=='json@1'||row.complete.parser!=='json@1')throw Error('invalid inventory');
@@ -749,7 +749,7 @@ export async function produceTree(context: KnowledgeContext, input: ProduceInput
   const emptyScope:TreeRootBody['empty_scope']=empty&&build===null&&problems.refusedCount===0&&problems.skippedCount===0&&!missing.some(source=>source.external!==null)&&inventoryErrors.length===0&&product.product.producers.every(producer=>inventory.some(row=>row.producer===producer.id))?{complete:true,sources:inventory}:undefined;
   if (empty && !emptyScope) {
     if(build===null&&problems.refusedCount===0)return fail(inventoryErrors[0]??(problems.skippedCount>0?`空范围仍略去 ${problems.skippedCount} 份来源；下一步补齐来源后重产`:missing.some(source=>source.external!==null)?'空范围仍有来源读取失败；下一步恢复读取后重产':'空范围缺少清单完整且选中 0 份的逐生产器证明；下一步补齐清单证明后重产'));
-    return fail(problems.refusedCount > 0 ? `生产器的 ${problems.refusedCount} 个条目都没有通过核对，没有可以挂树的内容` : '生产器没有产出任何条目');
+    return fail(problems.refusedCount > 0 ? `生产器的 ${problems.refusedCount} 个条目都没有通过检查，没有可以挂树的内容` : '生产器没有产出任何条目');
   }
 
   // Code placement; the Hub calls no model, so what code cannot place stays unplaced at the root (a producer may
@@ -916,10 +916,10 @@ export async function produceTree(context: KnowledgeContext, input: ProduceInput
       const kinds=new Map(nodes.map(node=>[node.path,relationNode(node.entries.map(id=>({kind:contents.get(id)!.kind,producers:ownership.get(node.path+"\0"+id)??[]})))]));
       const sources=[...composition.map(row=>({path:row.path,entry:row.entry,content:contents.get(row.entry)!,producers:row.producers})),...unplacedRows.map(row=>({path:'/',entry:row.entry,content:contents.get(row.entry)!,producers:row.producers,unplaced:true}))];
       const facts=relationFacts(root.digest,links,kinds,sources);
-      for(const diagnostic of facts.rule_diagnostics)problems.warn(diagnostic.message+'；待核对候选字面 '+diagnostic.unchecked_literals+' 个；下一步：'+diagnostic.next_action);
+      for(const diagnostic of facts.rule_diagnostics)problems.warn(diagnostic.message+'；待检查候选字面 '+diagnostic.unchecked_literals+' 个；下一步：'+diagnostic.next_action);
       for(const diagnostic of facts.diagnostics)problems.warn(diagnostic.message+"；"+diagnostic.reference+"；下一步："+diagnostic.next_action);
       for(const rule of links){const groups=facts.drift.filter(group=>group.rule===rule.id);if(groups.length)problems.warn(`链接声明 ${rule.id}：有 ${groups.length} 个字面在此根没有可匹配目标（漂移事实）：${literalWarningDetails(groups.map(g=>g.literal))}`);}
-    }catch(error){return fail(`链接声明无法核对：${describeError(error)}`);}
+    }catch(error){return fail(`链接声明无法验证：${describeError(error)}`);}
   }
 
   const catalogs = rootCatalogs(product, composition, unplacedRows, problems.refusedOf, problems.skippedOf, contents, incompleteGrammars);
@@ -1199,7 +1199,7 @@ async function produceList(context: KnowledgeContext, input: ListInput): Promise
     read.push(...batch.read);
     for (const item of batch.skipped) {
       skip(item);
-      if(item.cause==='producer')await requestKnowledgeFact(context,{kind:'repair',attribution:'producer_error',reason:item.reason_code??'check_error',subject:`${input.product.id}@${input.product.version}/${producer.id}`,missing:`生产器处理单份来源失败（producer_error；${item.reason_code??'check_error'}）：${item.external}`,action:'联系该版本包作者核对这份来源，修复生产器并发布新版本后重新同步',inputs:[]});
+      if(item.cause==='producer')await requestKnowledgeFact(context,{kind:'repair',attribution:'producer_error',reason:item.reason_code??'check_error',subject:`${input.product.id}@${input.product.version}/${producer.id}`,missing:`生产器处理单份来源失败（producer_error；${item.reason_code??'check_error'}）：${item.external}`,action:'联系该版本包作者检查这份来源，修复生产器并发布新版本后重新同步',inputs:[]});
     }
   }
   // A document is blamed only when the producer is shown to work on documents in this production.
@@ -1211,7 +1211,7 @@ async function produceList(context: KnowledgeContext, input: ListInput): Promise
     const parts = (
       [
         ['read', '读不到'],
-        ['check', '没有通过核对或解析不了'],
+        ['check', '没有通过检查或解析不了'],
         ['size', '超过字节上限'],
         ['producer', '生产器处理不了'],
       ] as const
@@ -1385,10 +1385,10 @@ function rootCatalogs(
     }
     const reasons: string[] = [];
     const grammars=[...incompleteGrammars].filter(producer=>ours([producer])).sort(compareText);
-    if(grammars.length)reasons.push(`生产器 ${grammars.join('、')} 的声明语法未完整核对，缺失事实与出口见生产诊断`);
+    if(grammars.length)reasons.push(`生产器 ${grammars.join('、')} 的声明语法未完整检查，缺失事实与出口见生产诊断`);
     if (invalid > 0) reasons.push(`${invalid} 个条目没有可用的目录数据`);
     if (lost > 0) reasons.push(`${lost} 个条目没能挂树`);
-    if (refusedHere > 0) reasons.push(`${refusedHere} 个条目没有通过核对`);
+    if (refusedHere > 0) reasons.push(`${refusedHere} 个条目没有通过检查`);
     if (skippedHere > 0) reasons.push(`${skippedHere} 份列出的来源没有用上（生产器 ${skippers.join('、')}）`);
     const complete = catalog.complete && reasons.length === 0;
     return {

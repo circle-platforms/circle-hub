@@ -106,7 +106,7 @@ test('handover targets earliest active admin by default, honors explicit admin o
  assert.equal(previewByB.handover_source,'earliest');
  assert.deepEqual(previewByB.handover_assets?.team_packs,['synthetic-team-handover']);
  await assert.rejects(w.deletions.preview(adminB,w.member.id,{handoverTo:adminDisabled.id}),/启用中的管理员/);
- await assert.rejects(w.deletions.preview(adminB,w.member.id,{handoverTo:w.member.id}),/成员自己/);
+ await assert.rejects(w.deletions.preview(adminB,w.member.id,{handoverTo:w.member.id}),/用户自己/);
  const explicitPreview=await w.deletions.preview(adminB,w.member.id,{handoverTo:adminB.id});
  assert.equal(explicitPreview.handover_to,adminB.id);
  assert.equal(explicitPreview.handover_source,'explicit');

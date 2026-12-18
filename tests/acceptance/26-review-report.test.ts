@@ -163,7 +163,7 @@ const readReportTable=async(reference:string):Promise<{text:string;pages:string[
 };
 
 const assertReportedCounts=(text:string,total:{cases:number;affectedCases:number;findings:number}):void=>{
-  assert.ok(text.includes(`已核对 ${total.cases} 条原始用例，其中 ${total.affectedCases} 条有问题，共 ${total.findings} 处问题`),text.slice(0,500));
+  assert.ok(text.includes(`已检查 ${total.cases} 条测试用例，其中 ${total.affectedCases} 条有问题，共 ${total.findings} 处问题`),text.slice(0,500));
 };
 
 /** The report item of a started run. */
@@ -490,7 +490,7 @@ test('IPv4 subitem tables preserve original cells, dispositions, suggestions and
   const descendantText=(node:Node):string[]=>caseIds.has(node.data.id)?[]:[node.data.text,...(node.children??[]).flatMap(descendantText)];
   for(const child of raw.children??[]){
     if(caseIds.has(child.data.id))continue;
-    if(!child.children?.length)expected+='；'+((child.data as Record<string,unknown>).priority===3?'前置：':'期望：')+child.data.text;
+    if(!child.children?.length)expected+='；'+((child.data as Record<string,unknown>).priority===3?'前置：':'预期结果：')+child.data.text;
     else expected+='；步骤 '+(++step)+'：'+descendantText(child).join(' → ');
   }
   assert.equal(decode(cells[1]),expected);

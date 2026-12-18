@@ -7,7 +7,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<重组后的用例目录>",
+      "placeholder": "<recomposed dir>",
       "type": "path"
     },
     {
@@ -15,7 +15,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<运行目录>",
+      "placeholder": "<run dir>",
       "type": "path"
     }
   ],
@@ -25,12 +25,12 @@
       "pairs": [
         {
           "name": "file",
-          "placeholder": "<重组后的用例目录>",
+          "placeholder": "<recomposed dir>",
           "optional": false
         },
         {
           "name": "run",
-          "placeholder": "<运行目录>",
+          "placeholder": "<run dir>",
           "optional": true
         }
       ]
@@ -40,12 +40,12 @@
       "pairs": [
         {
           "name": "file",
-          "placeholder": "<重组记录JSON或目录>",
+          "placeholder": "<recompose record json or dir>",
           "optional": false
         },
         {
           "name": "run",
-          "placeholder": "<运行目录>",
+          "placeholder": "<run dir>",
           "optional": true
         }
       ]

@@ -174,7 +174,7 @@ describe('command entries from the command tree', () => {
     assert.equal(data('/commands/demo/pool/description').summary, 'Type "text" to describe the pool');
     assert.equal(result.warnings.filter(warning=>warning.includes('limit 写法不认识')).length,2);
     assert.deepEqual(result.warnings.filter(warning=>!warning.includes('limit 写法不认识')), [
-      '参数类型 MACADDR 不在类型表里（1 处），类型未声明、参数未核对；下一步：命令树维护者或包作者在下一次生产前补结构化类型声明后重产',
+      '参数类型 MACADDR 不在类型表里（1 处），类型未声明、参数未检查；下一步：命令树维护者或包作者在下一次生产前补结构化类型声明后重产',
     ]);
     // An unknown type is no longer guessed as string: the parameter carries its undeclared status and the recovery.
     const [,station] = data('/commands/demo/log').signatures[0].params;

@@ -4,8 +4,8 @@ import { isRecord, literalLengths, type AuthorStep, type FidelityBrief } from '.
 export const FIDELITY_MAX_EST_TOKENS = 2_400;
 const CJK_PATTERN = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/gu;
 const LONG_LITERAL_CHARS = 32;
-const LITERAL_TABLE_TAG = '[长字面量对照]';
-const LITERAL_TABLE_NOTE = '下面每个名字，在上文和命令块里都代表一个逐字相同的长字面量，原文只在这里写一次：';
+const LITERAL_TABLE_TAG = '[Long literal legend]';
+const LITERAL_TABLE_NOTE = 'Each placeholder below stands for the exact long literal shown once here:';
 
 export function estimateTokens(text: string): number {
   if (!text) return 0;
@@ -83,7 +83,7 @@ export function shortenRepeatedLiterals(segments: readonly string[]): { segments
     if (count < 2) continue;
     while (segments.some((s) => s.includes(`«L${next}»`))) next += 1;
     const name = `«L${next}»`, [facts] = literalLengths([literal]);
-    const line = `${name} = ${literal}（共 ${facts!.length} 个字符${facts!.labels ? `；各段 ${facts!.labels.join('、')}` : ''}）`;
+    const line = `${name} = ${literal} (${facts!.length} chars${facts!.labels ? `; labels ${facts!.labels.join(', ')}` : ''})`;
     if (estimateTokens(literal) * count <= estimateTokens(name) * count + estimateTokens(line)) continue;
     chosen.set(literal, { name, line, count, facts: facts! });
     next += 1;
@@ -100,19 +100,19 @@ export function shortenRepeatedLiterals(segments: readonly string[]): { segments
 }
 
 export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number, partitioned: PartitionedFidelityBlocks, maxEstTokens = FIDELITY_MAX_EST_TOKENS): RenderedFidelityState {
-  const cur = brief.author_steps[stepIndex]!, priorSteps = brief.author_steps.slice(0, stepIndex), headerSec = brief.intent.trim() ? `[用例意图]\n${brief.intent.trim()}` : '';
-  const curLines = [`[当前作者步骤 ${cur.n}]`, cur.text];
-  if (cur.author_text && cur.author_text !== cur.text) curLines.push(`作者原话: ${cur.author_text}`);
-  if (cur.adapted_commands?.length) curLines.push(`适配命令: ${cur.adapted_commands.join(' ; ')}`);
-  if (brief.expectations.length) curLines.push(`期望参考: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
-  const currentSec = curLines.join('\n'), blockHead = `[候选命令块]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
-  const exemptionSec = `[前置豁免规则]\n${brief.rules[2]}\n\n[mechanical.exemptions 原始依据，相关性及反向场景由模型核对]\n${JSON.stringify(brief.mechanical.exemptions)}`;
+  const cur = brief.author_steps[stepIndex]!, priorSteps = brief.author_steps.slice(0, stepIndex), headerSec = brief.intent.trim() ? `[Case intent]\n${brief.intent.trim()}` : '';
+  const curLines = [`[Current author step ${cur.n}]`, cur.text];
+  if (cur.author_text && cur.author_text !== cur.text) curLines.push(`Original author wording: ${cur.author_text}`);
+  if (cur.adapted_commands?.length) curLines.push(`Adapted commands: ${cur.adapted_commands.join(' ; ')}`);
+  if (brief.expectations.length) curLines.push(`Expectations: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
+  const currentSec = curLines.join('\n'), blockHead = `[Candidate command blocks]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
+  const exemptionSec = `[Precondition exemption rule]\n${brief.rules[2]}\n\n[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.mechanical.exemptions)}`;
   const join = (xs: readonly string[]) => xs.filter((p) => p.length > 0).join('\n\n');
   const rungs: Array<{ header: string; prior: string }> = [
-    { header: headerSec, prior: priorSteps.length ? `[前序步骤]\n${priorSteps.map((s) => `${s.n}. ${s.text}`).join('\n')}` : '' },
+    { header: headerSec, prior: priorSteps.length ? `[Prior steps]\n${priorSteps.map((s) => `${s.n}. ${s.text}`).join('\n')}` : '' },
     ...Array.from({ length: Math.max(0, priorSteps.length - 1) }, (_, idx) => ({
       header: headerSec,
-      prior: `[前序步骤]\n（前面 ${idx + 1} 步已省略）\n${priorSteps.slice(idx + 1).map((s) => `${s.n}. ${s.text}`).join('\n')}`,
+      prior: `[Prior steps]\n(${idx + 1} earlier steps omitted)\n${priorSteps.slice(idx + 1).map((s) => `${s.n}. ${s.text}`).join('\n')}`,
     })),
     { header: headerSec, prior: '' }, { header: '', prior: '' },
   ];

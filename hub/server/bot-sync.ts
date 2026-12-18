@@ -101,7 +101,7 @@ export async function handleBotSessions(
     if (req.method === 'GET' && shareId !== null) {
       req.resume();
       const share = await botStore.getShare(principal.id, shareId);
-      if (!share) return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '没有找到可读取的分享快照', '请核对分享编号与访问权限'));
+      if (!share) return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '没有找到可读取的分享快照', '请检查分享编号与访问权限'));
       return sendBotJson(res, 200, { share });
     }
     if (req.method === 'DELETE' && shareId !== null) {
@@ -117,11 +117,11 @@ export async function handleBotSessions(
         if (input === undefined) return;
         const parsed = CreateShareInput.safeParse(input);
         if (!parsed.success) {
-          return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '分享快照格式无效', '请核对分享对象与脱敏消息字段后重试'));
+          return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '分享快照格式无效', '请检查分享对象与脱敏消息字段后重试'));
         }
         const rawText = JSON.stringify({ title: parsed.data.title, messages: parsed.data.messages });
         if ((await maskVaultSecrets(deps.records.vault, rawText)) !== rawText) {
-          return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '分享内容不得包含系统密钥', '请先脱敏移除凭据片段后再分享'));
+          return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '分享内容不能包含系统密钥', '请先脱敏移除凭据片段后再分享'));
         }
         const now = (deps.now?.() ?? new Date()).toISOString();
         const candidate = SharedSessionSnapshot.safeParse({
@@ -138,14 +138,14 @@ export async function handleBotSessions(
           createdAt: now,
         });
         if (!candidate.success) {
-          return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '分享目标成员或结构无效', '团队分享不填 recipient，指定成员分享须填写有效成员编号'));
+          return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '分享目标用户或结构无效', '团队分享不填 recipient，指定用户分享须填写有效用户编号'));
         }
         try {
           const share = await botStore.createShare(principal.id, candidate.data);
           return sendBotJson(res, 200, { share });
         } catch (error) {
           if (error instanceof ConflictError) {
-            return sendBotJson(res, 409, botError('BOT_CONFLICT', error.message, '请核对分享编号或接收成员状态后重试'));
+            return sendBotJson(res, 409, botError('BOT_CONFLICT', error.message, '请检查分享编号或接收用户状态后重试'));
           }
           throw error;
         }
@@ -189,7 +189,7 @@ export async function handleBotSessions(
   if (req.method === 'GET' && sessionId !== null) {
     req.resume();
     const session = await botStore.getSession(principal.id, sessionId);
-    if (!session) return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '没有找到该同步会话', '请确认当前成员拥有该会话后再试'));
+    if (!session) return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '没有找到该同步会话', '请确认当前用户拥有该会话后再试'));
     return sendBotJson(res, 200, { session });
   }
   if (req.method === 'DELETE' && sessionId !== null) {
@@ -207,7 +207,7 @@ export async function handleBotSessions(
       const merged = bodyObj && sessionId && bodyObj.sessionId === undefined ? { ...bodyObj, sessionId } : bodyObj;
       const parsed = BotSessionSyncEntry.safeParse(merged);
       if (!parsed.success || (sessionId && parsed.data.sessionId !== sessionId)) {
-        return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '加密会话载荷格式无效', '请核对 encrypted-blob@1 密文信封与必填字段后重试'));
+        return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '加密会话载荷格式无效', '请检查 encrypted-blob@1 密文信封与必填字段后重试'));
       }
       try {
         const saved = await botStore.putSession(principal.id, parsed.data);
@@ -238,7 +238,7 @@ export async function handleBotMemberSecrets(
   const botStore = deps.records.bot;
   if (!botStore) {
     req.resume();
-    return sendBotJson(res, 503, botError('BOT_UPSTREAM_UNAVAILABLE', '成员秘密存储未初始化', '请管理员完成数据库迁移后重试'));
+    return sendBotJson(res, 503, botError('BOT_UPSTREAM_UNAVAILABLE', '用户秘密存储未初始化', '请管理员完成数据库迁移后重试'));
   }
   const rest = url.pathname.slice(botMemberSecretsPath.length);
   const name = rest === '' || rest === '/' ? null : decodeURIComponent(rest.slice(1));
@@ -253,14 +253,14 @@ export async function handleBotMemberSecrets(
       return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '秘密名称格式无效', '仅支持大写字母、数字与下划线'));
     }
     const deleted = await botStore.deleteSecret(principal.id, name);
-    if (!deleted) return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '没有找到该成员加密秘密', '请核对秘密名称后重试'));
+    if (!deleted) return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '没有找到该用户加密秘密', '请检查秘密名称后重试'));
     return sendBotJson(res, 200, { deleted: true, name });
   }
   if (req.method === 'PUT') {
     // The copies are for his bot: a member for whom the bot is not enabled keeps none here (he can still list and remove what he kept)
     if (!(await isBotEnabledForPrincipal(deps, principal.id))) {
       req.resume();
-      return sendBotJson(res, 503, botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试'));
+      return sendBotJson(res, 503, botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台“Bot 管理”页配置模型并启用当前用户后重试'));
     }
     const hold = budget.hold();
     try {
@@ -270,7 +270,7 @@ export async function handleBotMemberSecrets(
       const merged = bodyObj && name && bodyObj.name === undefined ? { ...bodyObj, name } : bodyObj;
       const parsed = MemberSecretEnvelope.safeParse(merged);
       if (!parsed.success || (name && parsed.data.name !== name)) {
-        return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '成员秘密密文信封格式无效', '秘密名称须为大写标识符并携带 encrypted-blob@1 密文信封'));
+        return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '用户秘密密文信封格式无效', '秘密名称须为大写标识符并携带 encrypted-blob@1 密文信封'));
       }
       // What he keeps after this one, the copy of the same name replaced: bounded in number and in size
       const others = (await botStore.listSecrets(principal.id)).filter((one) => one.name !== parsed.data.name);
@@ -281,7 +281,7 @@ export async function handleBotMemberSecrets(
           413,
           botError(
             'BOT_INVALID_REQUEST',
-            `成员秘密的密文副本超过上限（最多 ${MAX_MEMBER_SECRETS} 份，合计 ${MAX_MEMBER_SECRETS_BYTES / 1024} KiB）`,
+            `用户秘密的密文副本超过上限（最多 ${MAX_MEMBER_SECRETS} 份，合计 ${MAX_MEMBER_SECRETS_BYTES / 1024} KiB）`,
             '请删除不再使用的密文副本，或缩短过长的秘密后重试',
           ),
         );
@@ -293,7 +293,7 @@ export async function handleBotMemberSecrets(
     }
   }
   req.resume();
-  return sendBotJson(res, 405, botError('BOT_INVALID_REQUEST', '不支持的成员秘密请求方法', '请使用 GET、PUT 或 DELETE'));
+  return sendBotJson(res, 405, botError('BOT_INVALID_REQUEST', '不支持的用户秘密请求方法', '请使用 GET、PUT 或 DELETE'));
 }
 
 export { CONSOLE_SESSION_REFUSED };

@@ -37,7 +37,7 @@ export function lockedBuildBase(run:RunDetail['run']):string|undefined {
     const data=c.statement.data;
     return at(data,'/field')==='build' && at(data,'/value')===run.build && c.validity.status==='valid' && typeof at(data,'/base')==='string' ? [String(at(data,'/base'))] : [];
   }));
-  if(bases.size>1)throw new InputVerificationError('运行锁定的构建依据不一致；请核对原始构建选择记录');
+  if(bases.size>1)throw new InputVerificationError('运行锁定的构建依据不一致；请检查原始构建选择记录');
   return bases.values().next().value;
 }
 /** Inspect exactly the predicates used by dispatch; missing dependencies remain unchecked, never guessed. */
@@ -60,7 +60,7 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
  add('run.items','核验运行有明确的目标条目',detail?projected!.length>=1:null,[f('run.items.length','at_least_one',projected?.length,detail?projected!.length>=1:null)]);
  add('result.coverage','交付结果覆盖投影条目',result&&projected?canonicalize(projected)===canonicalize(result.partitions.accepted.map(item=>item.item).sort()):null,[f('result.partitions.accepted.items',projected,result?.partitions.accepted.map(item=>item.item).sort(),result&&projected?canonicalize(projected)===canonicalize(result.partitions.accepted.map(item=>item.item).sort()):null)]);
  const required=workflow?.requirements.filter(requirement=>requirement.required)??[];
- if(!workflow)add('requirements.available','必需要求项声明可读取',null);
+ if(!workflow)add('requirements.available','必需的要求声明可读取',null);
  // Several items share one job (decision 104). A dispatch-observed dynamic layer is projected onto the verification item, so
  // until a declared item map exists such a workflow stays one item per verification run.
  if(detail&&projected!.length>1){
@@ -77,10 +77,10 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
   }else if(result)for(const claim of result.cross_item.filter(claim=>claim.requirement===requirement.key)){
    const position=result.cross_item.indexOf(claim);fields.push(f('result.cross_item.'+position+'.validity','valid_support',claim.validity,validClaim(claim,now)));
   }
-  add('requirements.'+index,requirement.target==='item'?'条目必需要求项满足':'运行必需要求项有有效通过主张',result?pass:null,fields);
+  add('requirements.'+index,requirement.target==='item'?'条目必需的要求满足':'运行必需的要求有有效通过主张',result?pass:null,fields);
  }
  const proofRequirement=required.find(requirement=>requirement.key===d.proof.requirement);
- add('proof.requirement','派发要求项是必需事实要求项',workflow?!!proofRequirement&&proofRequirement.accepted_producer==='fact':null,[f('proof.requirement',d.proof.requirement,proofRequirement?.key,workflow?!!proofRequirement:null),f('proof.requirement.accepted_producer','fact',proofRequirement?.accepted_producer,workflow?proofRequirement?.accepted_producer==='fact':null)]);
+ add('proof.requirement','派发要求是必需事实要求',workflow?!!proofRequirement&&proofRequirement.accepted_producer==='fact':null,[f('proof.requirement',d.proof.requirement,proofRequirement?.key,workflow?!!proofRequirement:null),f('proof.requirement.accepted_producer','fact',proofRequirement?.accepted_producer,workflow?proofRequirement?.accepted_producer==='fact':null)]);
  const all=result?[...result.cross_item,...result.partitions.accepted.flatMap(item=>item.requirements.filter(row=>row.requirement===d.proof.requirement).flatMap(row=>row.claims))].filter(claim=>claim.requirement===d.proof.requirement):[];
  const facts=all.filter(claim=>claim.qualifier.epistemic==='verified'),functions=facts.filter(claim=>claim.warrant.producer==='function'),designated=functions.filter(claim=>claim.warrant.id===d.proof.warrant_id),claims=designated.filter(claim=>validClaim(claim,now));
  add('proof.claims.epistemic','存在已确认的核验主张',result?facts.length>0:null,all.map((claim,index)=>f('proof.claims.'+index+'.qualifier.epistemic','verified',claim.qualifier.epistemic,claim.qualifier.epistemic==='verified')));
@@ -144,6 +144,6 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
 }
 export async function verifyInput(by:Principal,id:string,d:ExecutorDefinition,records:RecordsKit,runs:VerificationPort,workflows:Pick<WorkflowStore,'byDigest'>,now:Date):Promise<VerifiedInput>{
  const report=await inspectInput(by,id,d,records,runs,workflows,now);
- if(!report.input)throw new InputVerificationError('派发前提核对未完成；请管理员查看放行条件诊断后重新核验',report.checks);
+ if(!report.input)throw new InputVerificationError('派发前提检查未完成；请管理员查看放行条件诊断后重新核验',report.checks);
  return report.input;
 }

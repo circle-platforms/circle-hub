@@ -90,7 +90,7 @@ function documentOf(document: ReturnType<typeof htmlParser.parse>, fragments: Wi
 export function locate(input: { bytes: string; options?: ParseOptions; selectors?: unknown }) {
   try {
     if (!Array.isArray(input.selectors) || input.selectors.length > 256 || input.selectors.some((selector) => typeof selector !== 'string')) {
-      return { error: { name: 'ParseError', message: 'locate 一次最多接受 256 个选择器', offset: null, fix: '把选择器分成至多 256 个的一批后重试' } };
+      return { error: { name: 'ParseError', message: 'locate 一次最多接受 256 个选择器', offset: null, fix: '把选择器分成最多 256 个的一批后重试' } };
     }
     const document = opened(input);
     const fragments: Wire[] = [];

@@ -132,7 +132,7 @@ function extractNodeDefinitionAndSummary(node: BriefNode, command: string, knowl
   const paramRows = knowledge.parameters?.get(command) ?? [];
   const paramSummary = paramRows.map((p) => `${p.name}: ${cleanLine(p.statement)}`).join('; ');
   const fullDefinition = clipChars(
-    paramSummary ? `${rawDefinition}\n参数说明: ${paramSummary}` : rawDefinition,
+    paramSummary ? `${rawDefinition}\nParameters: ${paramSummary}` : rawDefinition,
     MAX_DEFINITION_CHARS,
   );
 
@@ -142,7 +142,7 @@ function extractNodeDefinitionAndSummary(node: BriefNode, command: string, knowl
     .filter(Boolean);
   const syntaxLine = firstStmtLines[0] ?? command;
   const descLines = firstStmtLines.slice(1).join(' ');
-  const appLine = primary[0]?.applicability ? `适用:${primary[0].applicability}` : '';
+  const appLine = primary[0]?.applicability ? `when: ${primary[0].applicability}` : '';
   const summaryBody = [descLines, appLine, paramSummary].filter(Boolean).join(' | ');
   const summary = clipChars(summaryBody ? `${syntaxLine} — ${summaryBody}` : syntaxLine, MAX_SUMMARY_CHARS);
 
@@ -364,15 +364,15 @@ export function truncateCmdVerifyState(input: {
 }): RenderedCmdVerifyState {
   const maxEstTokens = input.maxEstTokens ?? CMD_VERIFY_MAX_EST_TOKENS;
   const overheadTokens = input.overheadText ? estimateTokens(input.overheadText) : 0;
-  const headerSec = input.caseTitle && cleanLine(input.caseTitle) ? `[用例]\n${cleanLine(input.caseTitle)}` : '';
+  const headerSec = input.caseTitle && cleanLine(input.caseTitle) ? `[Case]\n${cleanLine(input.caseTitle)}` : '';
   const currentSec = input.currentStepSection.trim();
   const prior = input.executedSteps.map((s, idx) => `${idx + 1}. ${cleanLine(s)}`).filter(Boolean);
 
   const joinParts = (parts: readonly string[]) => parts.filter(Boolean).join('\n\n');
   const priorBlock = (lines: readonly string[], dropped: number): string => {
     if (lines.length === 0) return '';
-    const prefix = dropped > 0 ? `（前面 ${dropped} 步已省略）\n` : '';
-    return `[已执行的步骤]\n${prefix}${lines.join('\n')}`;
+    const prefix = dropped > 0 ? `(${dropped} earlier step(s) omitted)\n` : '';
+    return `[Executed steps]\n${prefix}${lines.join('\n')}`;
   };
 
   const fits = (state: string, est: number): boolean => est <= maxEstTokens && (input.maxChars === undefined || state.length <= input.maxChars);

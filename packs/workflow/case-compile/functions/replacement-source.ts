@@ -78,7 +78,7 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
   }
   const states = Array.isArray(record.preconditions) ? record.preconditions : [];
   for (const [k, row] of states.entries())
-    if (isRecord(row) && Array.isArray(row.source_refs)) for (const [m, text] of row.source_refs.entries()) if (typeof text === 'string') sentences.push({ at: `/preconditions/${k}/source_refs/${m}`, label: `${typeof row.atom_id === 'string' ? row.atom_id : `第 ${k + 1} 条`} 的前置`, text });
+    if (isRecord(row) && Array.isArray(row.source_refs)) for (const [m, text] of row.source_refs.entries()) if (typeof text === 'string') sentences.push({ at: `/preconditions/${k}/source_refs/${m}`, label: `${typeof row.atom_id === 'string' ? row.atom_id : `第 ${k + 1} 条`} 的预置条件`, text });
   const written = token(source.trim());
   for (const sentence of sentences) {
     written.lastIndex = 0;
@@ -95,19 +95,19 @@ export function replacementSourceText(input: { replacement: { case: string; bed:
   const documentation = isDocumentationAddress(source);
   const also = [`替换表只收锁定命令树从作者原文命令里解析出的地址参数（这里解析出 ${allowed.length} 个），不按外形从散文里找地址`];
   if (commands.length) {
-    const shown = commands.slice(0, 2).map((place) => `作者动作 ${place.atom ?? '（记录没标）'} 的改写命令「${place.text}」（${place.at}）`);
+    const shown = commands.slice(0, 2).map((place) => `作者动作 ${place.atom ?? '（记录没标）'} 的改写命令“${place.text}”（${place.at}）`);
     also.push(`${source} 出自重组记录：${shown.join('；')}${commands.length > 2 ? `；另有 ${commands.length - 2} 处` : ''}${documentation ? '；重组按规则在命令语法必填 IP 而原句没定值时写文档保留地址占位，待脚本编写按测试环境替换' : ''}`);
   }
   if (sentences.length) {
     const place = sentences[0]!;
-    also.push(commands.length ? `重组记录的文字里也写了它：${place.label}（${place.at}）写着「${place.text}」` : `${source} 出自重组记录：${place.label}（${place.at}）写着「${place.text}」，只在文字里，不在任何改写命令里`);
+    also.push(commands.length ? `重组记录的文字里也写了它：${place.label}（${place.at}）写着“${place.text}”` : `${source} 出自重组记录：${place.label}（${place.at}）写着“${place.text}”，只在文字里，不在任何改写命令里`);
   }
   const bedText = addressKey(bed) === null ? '把测试环境清单里的地址' : `把测试环境清单里的地址 ${bed} `;
   const next = commands.length
-    ? `删掉这一行；${bedText}直接写进计划里原来写 ${source} 的步骤命令${commands[0]!.fixed !== undefined ? `（该改写命令在计划里写成「${commands[0]!.fixed}」）` : ''}；replacements 只留作者原文命令里的地址，没有就写 []`
+    ? `删掉这一行；${bedText}直接写入计划里原来写 ${source} 的步骤命令${commands[0]!.fixed !== undefined ? `（该改写命令在计划里写成“${commands[0]!.fixed}”）` : ''}；replacements 只留作者原文命令里的地址，没有就写 []`
     : sentences.length
-      ? `删掉这一行；${bedText}直接写进计划里用到这个地址的步骤命令的地址参数；replacements 只留作者原文命令里的地址，没有就写 []`
-      : '删掉这一行；计划里要用的测试环境地址直接写进步骤命令；replacements 只留作者原文命令里的地址（上面「允许」里的），没有就写 []';
+      ? `删掉这一行；${bedText}直接写入计划里用到这个地址的步骤命令的地址参数；replacements 只留作者原文命令里的地址，没有就写 []`
+      : '删掉这一行；计划里要用的测试环境地址直接写入步骤命令；replacements 只留作者原文命令里的地址（上面“允许”里的），没有就写 []';
   return refusalText({
     what: `替换的来源 ${source} 不是作者命令里的地址${places.length ? `，是重组记录里${documentation ? '暂用的文档保留地址' : '写到的地址'}` : ''}`,
     place: `${PLAN_DATA}/replacements/${index}`,

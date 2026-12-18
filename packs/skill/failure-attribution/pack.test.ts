@@ -9,7 +9,7 @@ import { PackManifest } from '../../../contracts/src/pack.ts';
 import { scanSkillPack } from '../../../scripts/real/skill-script-safety.ts';
 import { verifyCliInvocations } from '../../../scripts/real/verify-tool-cli.ts';
 import { manifestProblems, readManifest, stagePack } from '../../workflow/case-review/packaging.ts';
-import { FAILURE_ATTRIBUTOR_ROLE } from './functions/modules/attribution/agent.ts';
+import { FAILURE_ATTRIBUTOR_ROLE, renderAttributorAgentDefinition } from './functions/modules/attribution/agent.ts';
 import { runFailureAttributionCli } from './tools/attribute-failure.ts';
 
 const DIR = fileURLToPath(new URL('./', import.meta.url));
@@ -29,7 +29,7 @@ test('failure-attribution manifest, schemas, role spec, and caller-agnostic CLI 
     assert.doesNotMatch(readFileSync(join(DIR, path), 'utf8'), FORBIDDEN_CALLER_WORDS, `${path} must stay caller-agnostic`);
   }
   const agentMd = readFileSync(join(DIR, 'agents/failure-attributor.md'), 'utf8');
-  assert.ok(agentMd.startsWith(`---\nname: ${FAILURE_ATTRIBUTOR_ROLE.agentName}\n`) && agentMd.includes(FAILURE_ATTRIBUTOR_ROLE.body));
+  assert.equal(agentMd, renderAttributorAgentDefinition(FAILURE_ATTRIBUTOR_ROLE));
 
   const temp = await mkdtemp(join(tmpdir(), 'failure-attr-stage-'));
   try {

@@ -53,7 +53,7 @@ test('unassign confirmation lists 测试环境, since, and force_release checkbo
     holderId: 'usr_a',
     holderName: '合成成员甲',
   }])}`.text;
-  assert.match(held, /测试环境「合成实验室」/);
+  assert.match(held, /测试环境“合成实验室”/);
   assert.match(held, /合成成员甲/);
   assert.match(held, /force_release/);
   assert.match(held, /synthetic\/zone\/a/);

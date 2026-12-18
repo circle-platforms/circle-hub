@@ -2,7 +2,7 @@
   "id": "quotes_verbatim",
   "source": "author",
   "check": "grounded_quotes",
-  "note": "期望结果逐字引文完全存在于所引来源中",
+  "note": "预期结果逐字引文完全存在于所引来源中",
   "subject": {
     "item": "74001",
     "quotes": [

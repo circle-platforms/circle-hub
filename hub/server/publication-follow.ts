@@ -63,21 +63,21 @@ export async function followSkill(registry: Pick<PackRegistry, 'installedSkills'
   const installed = (await registry.installedSkills()).find((pack) => pack.info.id === version.id);
   if (installed === undefined) {
     const needed = await dependents(registry, version.id);
-    if (needed.length === 0) return [`通用技能 ${version.id} 没有安装：成员的客户端装不到它。发布依赖它的工作流时它会随之安装；单独给成员用就执行 circle-hub pack install ${ref}`];
+    if (needed.length === 0) return [`通用 skill ${version.id} 没有安装：用户的客户端装不到它。发布依赖它的工作流时它会随之安装；单独给用户用就执行 circle-hub pack install ${ref}`];
     try {
       await registry.install(by, ref, `发布 ${ref} 时安装：工作流 ${needed.join('、')} 依赖它`);
-      return [`通用技能 ${version.id} 没有安装，工作流 ${needed.join('、')} 依赖它，已安装 ${ref}`];
+      return [`通用 skill ${version.id} 没有安装，工作流 ${needed.join('、')} 依赖它，已安装 ${ref}`];
     } catch (error) {
-      return [`通用技能 ${version.id} 没有安装，工作流 ${needed.join('、')} 依赖它，这次也没有装上：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`];
+      return [`通用 skill ${version.id} 没有安装，工作流 ${needed.join('、')} 依赖它，这次也没有装上：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`];
     }
   }
   if (installed.info.digest === version.digest) return [];
-  if (versionOrder(installed.info.version, version.version) > 0) return [`通用技能 ${version.id} 已安装的是更高的版本 ${installed.info.version}，没有换成 ${version.version}`];
+  if (versionOrder(installed.info.version, version.version) > 0) return [`通用 skill ${version.id} 已安装的是更高的版本 ${installed.info.version}，没有换成 ${version.version}`];
   try {
     await registry.install(by, ref, `发布 ${ref} 时随版本更换已安装的版本`);
-    return [`通用技能 ${version.id} 已安装的版本由 ${installed.info.version} 换成 ${version.version}`];
+    return [`通用 skill ${version.id} 已安装的版本由 ${installed.info.version} 换成 ${version.version}`];
   } catch (error) {
-    return [`通用技能 ${version.id} 已安装的仍是 ${installed.info.version}，没有换成 ${version.version}：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`];
+    return [`通用 skill ${version.id} 已安装的仍是 ${installed.info.version}，没有换成 ${version.version}：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`];
   }
 }
 
@@ -93,16 +93,16 @@ export async function followDependencies(registry: Pick<PackRegistry, 'installed
     if (dep.space !== undefined || installed.has(dep.pack)) continue;
     const wanted = dep.version === undefined ? await registry.latestVersion(dep.pack) : await registry.getVersion(dep.pack, dep.version);
     if (wanted === null || wanted.kind !== 'skill') {
-      lines.push(`${who} 依赖的通用技能 ${dep.pack}${dep.version === undefined ? '' : `@${dep.version}`} 在这个 Hub 上没有发布，用这个工作流的运行开始不了。请先发布它，再把这个版本重新发布一次`);
+      lines.push(`${who} 依赖的通用 skill ${dep.pack}${dep.version === undefined ? '' : `@${dep.version}`} 在这个 Hub 上没有发布，用这个工作流的运行开始不了。请先发布它，再把这个版本重新发布一次`);
       continue;
     }
     const ref = `${wanted.id}@${wanted.version}`;
     try {
-      await registry.install(by, ref, `发布 ${opened.info.id}@${opened.info.version} 时安装它依赖的通用技能`);
+      await registry.install(by, ref, `发布 ${opened.info.id}@${opened.info.version} 时安装它依赖的通用 skill`);
       installed.add(dep.pack);
-      lines.push(`${who} 依赖的通用技能 ${dep.pack} 没有安装，已安装 ${ref}`);
+      lines.push(`${who} 依赖的通用 skill ${dep.pack} 没有安装，已安装 ${ref}`);
     } catch (error) {
-      lines.push(`${who} 依赖的通用技能 ${dep.pack} 没有安装，这次也没有装上：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`);
+      lines.push(`${who} 依赖的通用 skill ${dep.pack} 没有安装，这次也没有装上：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`);
     }
   }
   return lines;
@@ -130,11 +130,11 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
     try { target = (await executors.get(entry.id))?.definition.target ?? target; } catch { /* a variable without a value: the line goes without the test environment */ }
     const named = typeof target === 'string' && target !== '' && !target.includes('${') ? target : '';
     const head = program ? `验证程序 ${entry.id}${named === '' ? '' : `（${named}）`}` : `${named === '' ? '' : `测试环境 ${named} 的`}执行器 ${entry.id}`;
-    const blocked = `${version} 核验的结果在这个执行器上不放行上机验证`;
+    const blocked = `${version} 核验的结果在这个执行器上不放行测试执行`;
     if (follow.kind === 'left') {
       lines.push(follow.why === 'check_gone'
         ? `${head}：指定的核验函数是 ${follow.named}，${ref} 里没有检查 ${follow.check}，登记没有改；${blocked}。更新：按 ${version} 的检查名执行 circle-hub executor warrant ${entry.id} ${id}.<检查名>@${version}`
-        : `${head}：指定的核验函数是 ${follow.named}，${ref} 要求执行器登记输入槽 ${follow.slots.join('、')} 用的命名文档，这台执行器的登记里没有，登记没有改；${blocked}。更新：先执行 circle-hub executor warrant ${entry.id} ${follow.to}，再执行 circle-hub executor documents ${entry.id} ${follow.slots.map((slot) => `${slot}=<文档名>`).join(' ')}。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本核对`);
+        : `${head}：指定的核验函数是 ${follow.named}，${ref} 要求执行器登记输入槽 ${follow.slots.join('、')} 用的命名文档，这台执行器的登记里没有，登记没有改；${blocked}。更新：先执行 circle-hub executor warrant ${entry.id} ${follow.to}，再执行 circle-hub executor documents ${entry.id} ${follow.slots.map((slot) => `${slot}=<文档名>`).join(' ')}。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本检查`);
       continue;
     }
     try {

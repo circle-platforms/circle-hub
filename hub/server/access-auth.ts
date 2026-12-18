@@ -22,7 +22,7 @@ export function sendBotInsufficientScope(response: ServerResponse): void {
     botError(
       'BOT_DISABLED',
       '机器人尚未启用',
-      '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试',
+      '请管理员在控制台“Bot 管理”页配置模型并启用当前用户后重试',
     ),
   );
 }
@@ -60,7 +60,7 @@ export const CONSOLE_SESSION_REFUSED = formatCallError(
  * files they name; every other route, the interfaces of the member himself (bot, sync) first of all, takes his own token only.
  */
 export const MODEL_TOKEN_FACT = '发给模型的短期令牌只用于一次运行的工具和本地工具，不能用于此入口';
-export const MODEL_TOKEN_NEXT = '请使用成员自己的访问令牌';
+export const MODEL_TOKEN_NEXT = '请使用用户自己的访问令牌';
 export const MODEL_TOKEN_REFUSED = formatCallError(callErrorCategory('BOT_CLIENT_FORBIDDEN')!, MODEL_TOKEN_FACT, MODEL_TOKEN_NEXT);
 
 export type AccessAuthResult =

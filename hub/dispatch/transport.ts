@@ -15,7 +15,7 @@ export class SubmissionNotSentError extends Error {readonly source:string;constr
 export class InvocationDefinitionError extends Error {constructor(){super('调用参数名、必需字段或字节预算不符合目标公开声明；请修正执行器调用模板，尚未调用工具');}}
 export class ToolReplyError extends Error {
   readonly value:unknown;readonly source:string;
-  constructor(value:unknown,source:string){super('目标明确拒绝只读调用；原件已保存，先核对权限、凭据或参数');this.value=value;this.source=source;}
+  constructor(value:unknown,source:string){super('目标明确拒绝只读调用；原件已保存，先检查权限、凭据或参数');this.value=value;this.source=source;}
 }
 export class HttpReplyError extends Error {
   readonly status:number;
@@ -111,7 +111,7 @@ export class RpcClient {
   }
   async precheckRead(index: number, context: Readonly<Record<string, unknown>>): Promise<Exchange> {
     const declaration = this.definition.precheck_reads[index];
-    if (!declaration) throw new Error('只读核对没有登记');
+    if (!declaration) throw new Error('只读检查没有登记');
     return this.invoke(declaration, context, `precheck.${index + 1}`, declaration.timeout_ms);
   }
   async declaredRead(declaration: NonNullable<ExecutorDefinition['probes']>['call'], context: Readonly<Record<string,unknown>>, operation: string): Promise<Exchange> {

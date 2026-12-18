@@ -8,4 +8,6 @@ test('escapeRegExp and detectCaseHeadingMarkers extract case markers from scope 
   assert.deepEqual(detectCaseHeadingMarkers('doc-1:c-4 / item_abc-1').sort(), ['doc-1:c-4', 'item_abc-1']);
   assert.deepEqual(detectCaseHeadingMarkers('case:orbit-01'), ['orbit-01']);
   assert.deepEqual(detectCaseHeadingMarkers('用例 102：配置检查'), ['102']);
+  assert.deepEqual(detectCaseHeadingMarkers('Case 102: config check'), ['102']);
+  assert.deepEqual(detectCaseHeadingMarkers('Case doc:c1'), ['doc:c1']);
 });

@@ -2,7 +2,7 @@
   "id": "install_support_unlocked",
   "source": "author",
   "check": "install",
-  "note": "合成正例：运行没有锁定构建，派发前不比设备现在装的构建，照样核对通过",
+  "note": "合成正例：运行没有锁定构建，派发前不比设备现在装的构建，照样检查通过",
   "subject": {
     "item": {
       "id": "syn-upgrade-0",

@@ -31,6 +31,9 @@ export function buildCacheKey(params: {
   );
 }
 
+const isWireUnconfirmed = (value: unknown): boolean => value === 'unconfirmed' || value === '未确认';
+const isWireModel = (value: unknown): boolean => value === 'model' || value === '模型';
+
 function isValidCachedJudge(value: unknown, expectedModel: string): value is CacheEnvelope {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
@@ -38,9 +41,25 @@ function isValidCachedJudge(value: unknown, expectedModel: string): value is Cac
   if (typeof record.requested_model !== 'string' || record.requested_model !== expectedModel) return false;
   if (typeof record.response !== 'object' || record.response === null || Array.isArray(record.response)) return false;
   const response = record.response as Record<string, unknown>;
-  if (response.status !== '未确认' || response.decided_by !== '模型') return false;
+  if (!isWireUnconfirmed(response.status) || !isWireModel(response.decided_by)) return false;
   if (typeof response.model_version !== 'string' || response.model_version.trim() === '') return false;
   return true;
+}
+
+function normalizeCachedResponse(response: PlumbAnyJudgeResponse): PlumbAnyJudgeResponse {
+  if ('answers' in response && typeof response.answers === 'object' && response.answers !== null) {
+    const normalizedAnswers: typeof response.answers = {};
+    for (const [qid, item] of Object.entries(response.answers)) {
+      normalizedAnswers[qid] = {
+        ...item,
+        status: 'unconfirmed',
+        decided_by: 'model',
+        model_version: item.model_version ?? response.model_version,
+      };
+    }
+    return { ...response, status: 'unconfirmed', decided_by: 'model', answers: normalizedAnswers, cache_hit: true };
+  }
+  return { ...response, status: 'unconfirmed', decided_by: 'model', cache_hit: true };
 }
 
 export class PlumbDiskCache {
@@ -67,7 +86,7 @@ export class PlumbDiskCache {
       const text = await handle.readFile({ encoding: 'utf8' });
       const parsed = JSON.parse(text) as unknown;
       if (!isValidCachedJudge(parsed, expectedModel)) return null;
-      return { ...parsed.response, cache_hit: true };
+      return normalizeCachedResponse(parsed.response);
     } catch {
       return null;
     } finally {

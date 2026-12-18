@@ -5,8 +5,8 @@ export interface LockedTree { root: string; complete: boolean; nodes: ReadonlyMa
 export type SelectedCatalog = { entries: Row[] } | { missing: string };
 export interface SelectCatalogOptions { allowMissingSignatures?: boolean }
 
-export const SELECTION_LIMIT = '目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核';
-export const UNREADABLE_PATH = '缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替';
+export const SELECTION_LIMIT = '目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核';
+export const UNREADABLE_PATH = '缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替';
 const TOO_MANY_WORDS = '单条命令超过 128 个语法令牌；拆分计划后重核';
 const TOO_MANY_NODES = '目录路径超过 4096 个节点；拆分计划后重核';
 const TOO_MANY_ENTRIES = '所选路径超过 512 个目录条目；拆分计划后重核';

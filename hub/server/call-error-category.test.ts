@@ -32,7 +32,7 @@ test('pack next steps use the exact path and never extract the pack name from th
   const member=renderCallError({code:'SOURCE_NOT_PERMITTED',message,path:'/pack'},'user',undefined)!;
   assert.match(member,/请联系管理员/);assert.match(member,/list_task_packs/);
   const admin=renderCallError({code:'SOURCE_NOT_PERMITTED',message,path:'/pack'},'admin',undefined)!;
-  assert.match(admin,/控制台「团队」页/);assert.doesNotMatch(admin,/pack assign .*synthetic-hidden-name/);assertCommandsRegistered(admin);
+  assert.match(admin,/控制台“团队”页/);assert.doesNotMatch(admin,/pack assign .*synthetic-hidden-name/);assertCommandsRegistered(admin);
 });
 test('root and unknown object kinds are determined by structured paths only',()=>{
   const poison='知识树根 分享读取权限 resource assign';

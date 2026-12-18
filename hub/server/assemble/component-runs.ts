@@ -27,7 +27,7 @@ function refused(what: string): RecordsError {
 export function createComponentRuns(engine: EngineRuns | undefined, grant: RunGrant | undefined): HostedRuns {
   return {
     async startRun(user: Principal, input) {
-      if (engine === undefined || grant === undefined) throw refused('这个组件没有声明可以代成员开始的运行');
+      if (engine === undefined || grant === undefined) throw refused('这个组件没有声明可以代用户开始的运行');
       if (packIdOf(input.pack) !== grant.pack) throw refused(`它只能开始工作流 ${grant.pack}`);
       if (input.pack_space !== undefined && input.pack_space !== 'team') throw refused('它只能开始公共空间的工作流');
       const value = input.parameters?.[grant.parameter];

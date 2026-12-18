@@ -53,7 +53,7 @@
     "catalogs": []
   },
   "subject": "impact",
-  "item_label": "原始用例",
+  "item_label": "测试用例",
   "projection": {
     "module": "functions/project.ts"
   }

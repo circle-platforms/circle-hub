@@ -668,7 +668,7 @@ export function parseXmindBytes(
     }
     sheets = rawSheets.map((sheet, index) => {
       if (!isRecord(sheet) || !isRecord(sheet.rootTopic)) {
-        throw new MindmapCallError('invalid_parameters', `XMind 第 ${index + 1} 张画布缺少 rootTopic`, '请核对 XMind 文件结构后重试');
+        throw new MindmapCallError('invalid_parameters', `XMind 第 ${index + 1} 张画布缺少 rootTopic`, '请检查 XMind 文件结构后重试');
       }
       const converted = convertZenTopic(sheet.rootTopic);
       return {

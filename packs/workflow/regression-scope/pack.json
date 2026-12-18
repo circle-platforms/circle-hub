@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "regression-scope",
-  "version": "1.8.15",
+  "version": "1.8.16",
   "kind": "workflow",
   "title": "回归范围",
-  "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1；瘦身：attached_fields=document,node,title,priority,negative）先按路径列出整个命令差（变更种类、后一构建用例数），再列出后一构建里放在新增或修改路径上的用例；没有用例的变更路径记为未知而不是失败。一次最多 4,000 条。只含事实要求项，开始运行时由 Hub 直接算出结果",
+  "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1；瘦身：attached_fields=document,node,title,priority,negative）先按路径列出整个命令差（变更种类、后一构建用例数），再列出后一构建里放在新增或修改路径上的用例；没有用例的变更路径记为未知而不是失败。一次最多 4,000 条。只含事实要求，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "986db9d8c3979d059ec1c7d73732d9a8b143233f845490d68447737af22290b5",
-      "size": 7162
+      "sha256": "41fb9d061e74e736a55650f8aab601d6e81f1ca493892f12adc4912275c906a3",
+      "size": 7252
     },
     {
       "path": "checks.json",
@@ -18,7 +18,7 @@
     },
     {
       "path": "examples/scope.json",
-      "sha256": "04d01f6936ee3f6a74181a212939af8429fcf6e4ff649317eeba044d701d2854",
+      "sha256": "09b33376dfca0f9429178bd36973f0a22e9d657926d76c7d9c08f616480fe7fc",
       "size": 1091
     },
     {
@@ -63,7 +63,7 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "2e62b4b1a266c273d4bd3495d25b1ed7b975053b9c679c25da288df40f0fd491",
+      "sha256": "030ffbb69f4b15d5f0b756191e884d27c00519adde0c0af8ba826f3e45fed85f",
       "size": 1508
     },
     {
@@ -93,12 +93,12 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "ebf7db305a0c3ee09b6c8b0f3e8d0fb11926c3fe2b1d2e7fe3ad27986f075488",
+      "sha256": "cf17881385dfca4ad9beb5e27eaa3bfe01a66076e274b5732ca814b64bf3eb3c",
       "size": 5455
     },
     {
       "path": "workflow.json",
-      "sha256": "03bd3b4c3e2edf0bcbfe61c73c83745809ec07471716209cccc4bb6e591d6f4b",
+      "sha256": "502a0242e1a60205c634812d2a5ba4e38c348143d9fefeb05998378311b400bc",
       "size": 2469
     }
   ]

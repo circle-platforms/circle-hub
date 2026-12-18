@@ -22,9 +22,9 @@ test('observation procedure and pitfall submissions use the actual B3 contracts 
     schema: 'operation-integration@1',
     session: SESSION,
     items: [
-      { capture: observation, kind: 'observation', path: '/commands/system/show', statement: '核对 ORBIT 合成状态', action: '执行合成状态检查', quote: { line: 1, text: 'ORBIT synthetic status: ready' } },
+      { capture: observation, kind: 'observation', path: '/commands/system/show', statement: '检查 ORBIT 合成状态', action: '执行合成状态检查', quote: { line: 1, text: 'ORBIT synthetic status: ready' } },
       { capture: procedure, kind: 'procedure', path: '/commands/system/show', statement: 'ORBIT 合成检查步骤', goal: '记录合成状态', steps: [{ text: '先检查', quote: { line: 1, text: 'step one: check ORBIT' } }, { text: '再记录', quote: { line: 2, text: 'step two: record ready' } }] },
-      { capture: pitfall, kind: 'pitfall', path: '/commands/system/show', statement: 'COMET 合成空显示先检查输入', phenomenon: '合成显示为空', suggestion: '先核对合成输入', quote: { line: 1, text: 'COMET synthetic display empty' } },
+      { capture: pitfall, kind: 'pitfall', path: '/commands/system/show', statement: 'COMET 合成空显示先检查输入', phenomenon: '合成显示为空', suggestion: '先检查合成输入', quote: { line: 1, text: 'COMET synthetic display empty' } },
     ],
   };
   const proposals = join(local.home, 'proposals.json');
@@ -39,7 +39,7 @@ test('observation procedure and pitfall submissions use the actual B3 contracts 
   assert.equal(hub.submissions.length, 1);
   const submission = Submission.parse(hub.submissions[0]);
   assert.equal(submission.items.length, 3);
-  assert.equal(submission.model, `integration-synthetic@1（Circle 技能 operation-capture，knowledge-contribution@${PACK_DIGEST}）`);
+  assert.equal(submission.model, `integration-synthetic@1（Circle skill operation-capture，knowledge-contribution@${PACK_DIGEST}）`);
   const schemas: string[] = [];
   for (const item of submission.items) {
     assert.equal(item.handling, 'handled');
@@ -66,7 +66,7 @@ test('a changed quote a fourth kind or a model supplied version is refused befor
   assert.equal((await enable(local, hub.url)).code, 0);
   assert.equal((await hook(local, 'ORBIT synthetic status: ready\n')).code, 0);
   const capture = [...hub.uploads.keys()][0]!;
-  const base = { capture, kind: 'observation', path: '/commands/system/show', statement: '核对合成状态', action: '执行合成检查', quote: { line: 1, text: 'ORBIT synthetic status: readyX' } };
+  const base = { capture, kind: 'observation', path: '/commands/system/show', statement: '检查合成状态', action: '执行合成检查', quote: { line: 1, text: 'ORBIT synthetic status: readyX' } };
   const proposals = join(local.home, 'proposals.json');
   for (const [item, code] of [
     [base, 'quote_mismatch'],
@@ -91,7 +91,7 @@ test('device declarations reuse capture targets and conflicting proposals stop b
   assert.equal((await hook(local, 'COMET synthetic status: ready\n', { bed: 'bench-b', device_id: 'edge-b' })).code, 0);
   const [first, second] = [...hub.uploads.keys()];
   const proposals = join(local.home, 'proposals.json');
-  const base = { capture: first, kind: 'observation', path: '/commands/system/show', statement: '核对合成状态', action: '执行合成检查', quote: { line: 1, text: 'ORBIT synthetic status: ready' } };
+  const base = { capture: first, kind: 'observation', path: '/commands/system/show', statement: '检查合成状态', action: '执行合成检查', quote: { line: 1, text: 'ORBIT synthetic status: ready' } };
   const submit = async (item: Record<string, unknown>) => {
     await writeFile(proposals, JSON.stringify({ schema: 'operation-integration@1', session: SESSION, items: [item] }));
     return skill(local, ['submit', '--session', SESSION, '--proposals', proposals, '--product', 'ORBIT', '--model', 'integration-synthetic@1']);

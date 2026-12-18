@@ -59,7 +59,7 @@ test('default search and facts tell who holds a device and since when only where
     assert.equal(text.includes('自 2026-10-24 08:00（UTC）起'),assigned,'since when, to the minute and with its zone');
     assert.equal(text.includes('client 上有 1 个作业还没有终态'),assigned,'a job that still runs');
     assert.ok(text.includes('client：Hub 记录里被'),'the device is told to be taken either way');
-    assert.equal(text.includes('谁占用、自何时起，只对分配了这套环境的成员说明'),!assigned,'a member who may not know is told why the rest is left out');
+    assert.equal(text.includes('谁占用、自何时起，只对分配了这套环境的用户说明'),!assigned,'a member who may not know is told why the rest is left out');
     assert.ok(!text.includes('ttl_seconds'));
     assert.equal(bedOutcomes(subject(out))[0]!.verdict,'pass');
   }
@@ -77,7 +77,7 @@ test('the lines of a bed that is taken: a holder is told in full, a device witho
     'client：Hub 记录里被 合成持有人 占用，自 2026-10-24 07:05（UTC）起（未排除本地操作）',
     'console：Hub 记录里空闲（未排除本地操作）',
     'server：Hub 记录里被占用（未排除本地操作）',
-    '谁占用、自何时起，只对分配了这套环境的成员说明',
+    '谁占用、自何时起，只对分配了这套环境的用户说明',
   ]);
   assert.equal(bedOutcomes(subject(out))[0]!.verdict,'pass');
 });
@@ -85,7 +85,7 @@ test('the lines of a bed that is taken: a holder is told in full, a device witho
 test('a holder whose start the Hub did not record is told so, and what is written does not depend on the zone of the machine that writes it',()=>{
   const leases=view();delete leases.entries[0]!.since;
   const out=run({action:'facts'},leases) as any;
-  assert.ok(out.items[0].fields.occupancy.includes('client：Hub 记录里被 合成持有人 占用，起始时刻历史记录未提供，需重开运行读取（未排除本地操作）'),JSON.stringify(out.items[0].fields.occupancy));
+  assert.ok(out.items[0].fields.occupancy.includes('client：Hub 记录里被 合成持有人 占用，起始时刻历史记录未提供，需重新创建运行读取（未排除本地操作）'),JSON.stringify(out.items[0].fields.occupancy));
   // The pack function runs with TZ fixed to UTC and its conclusion is checked again later: the minute is the UTC minute whatever zone the process has.
   const zone=process.env.TZ;
   try{

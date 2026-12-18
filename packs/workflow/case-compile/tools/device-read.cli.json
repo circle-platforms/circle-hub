@@ -17,7 +17,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<test-bed 预订号>",
+      "placeholder": "<test-bed booking id>",
       "type": "run"
     },
     {
@@ -25,7 +25,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<设备名>",
+      "placeholder": "<device name>",
       "type": "text"
     },
     {
@@ -33,7 +33,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<只读命令>",
+      "placeholder": "<read-only command>",
       "type": "text"
     },
     {
@@ -41,7 +41,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新文件>",
+      "placeholder": "<new file>",
       "type": "path"
     },
     {
@@ -49,7 +49,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<测试环境名>",
+      "placeholder": "<bed name>",
       "type": "text"
     },
     {
@@ -57,7 +57,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<doc:doc:名字>",
+      "placeholder": "<doc:doc:name>",
       "type": "text"
     }
   ],
@@ -72,32 +72,32 @@
         },
         {
           "name": "booking",
-          "placeholder": "<test-bed 预订号>",
+          "placeholder": "<test-bed booking id>",
           "optional": false
         },
         {
           "name": "device",
-          "placeholder": "<设备名>",
+          "placeholder": "<device name>",
           "optional": false
         },
         {
           "name": "line",
-          "placeholder": "<只读命令>",
+          "placeholder": "<read-only command>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<新文件>",
+          "placeholder": "<new file>",
           "optional": false
         },
         {
           "name": "bed",
-          "placeholder": "<测试环境名>",
+          "placeholder": "<bed name>",
           "optional": true
         },
         {
           "name": "inventory",
-          "placeholder": "<doc:doc:名字>",
+          "placeholder": "<doc:doc:name>",
           "optional": false
         }
       ]

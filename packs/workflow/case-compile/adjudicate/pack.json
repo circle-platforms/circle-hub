@@ -1,10 +1,10 @@
 {
   "schema": "pack@1",
   "id": "recompose-adjudication",
-  "version": "1.1.27",
+  "version": "1.1.28",
   "kind": "workflow",
-  "title": "recompose-adjudication",
-  "description": "独立重组工作阶段，非平台默认能力",
+  "title": "重组分歧裁定",
+  "description": "由独立账号依据冻结原件与 Hub 记录裁定用例重组中的分歧或未知项，检查裁定结构与逐字引文，不猜测替代答案",
   "dependencies": [
     {
       "pack": "mindmap-format"
@@ -13,17 +13,17 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "bcfbcde891f3fa956df7ea5e2beb93656f2a881464deea1f85500b4d8c45db65",
-      "size": 354
+      "sha256": "f16b0e8585edd746805e22286422b3a50ea2d93e4b5cdbf6bd6d35f0d2dcbc76",
+      "size": 552
     },
     {
       "path": "checks.json",
-      "sha256": "ffefb2ef85e8dfadb8f9b03aab77008bdb264b1b9a9f1941675b826ff6172a3b",
-      "size": 689
+      "sha256": "342e653c7a33772dcde1baaae1a1612826b66bbcc6de2d07e3b1642eacec9477",
+      "size": 708
     },
     {
       "path": "functions/canonical-json.ts",
-      "sha256": "7b6ed816a84b9cc987dec0523309eb7348e0d172c78e33f6cfa9bcfee07d9e9c",
+      "sha256": "edab9acc07e0bf0829d711a1812e8ad198b759607a95830fa2bee99d65da05ea",
       "size": 1489
     },
     {
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9a24717143086c4eff3aa5b8c33f90053aabea219afc777d500ae36da271c71a",
-      "size": 5343
+      "sha256": "332d047462fd4939828fa6579a77d45c403c535a9bcc02d411bed70e5d62b28a",
+      "size": 5361
     },
     {
       "path": "functions/schema.ts",
@@ -53,13 +53,13 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "bdffdb7d353090e6b6a9f2d4208bba548c97ad63c28404aa943cdf64faf9bc7e",
-      "size": 10787
+      "sha256": "c3dc9bcf5641a5be57c3589034adbf892ead4896801e8adaeccaf9d27456f642",
+      "size": 11221
     },
     {
       "path": "requirements.json",
-      "sha256": "5dd3f89ceffaefd7ff236a3d48a9207459fa2c96051147c6388522342f4275c0",
-      "size": 551
+      "sha256": "21e032863a2d2480da3b23f26852b37681ad6869dd39d55bf54542a7be387de9",
+      "size": 588
     },
     {
       "path": "samples/negative/form.json",
@@ -98,8 +98,8 @@
     },
     {
       "path": "tables/quotes.json",
-      "sha256": "784e2a5cb5e252bdb5f7785509ec9111e93a235f2dfcec27a5948ffaa9650581",
-      "size": 655
+      "sha256": "d1b1ade026f691e4761e4a84b71642d9ff1f42b4f687156bb64d18b44710c979",
+      "size": 658
     },
     {
       "path": "workflow.json",

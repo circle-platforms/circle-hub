@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "traceability",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "kind": "workflow",
   "title": "追溯矩阵",
-  "description": "构建的缺陷到用例的追溯矩阵：release notes 列出的缺陷条目和瘦身（fields=document,node,title）的用例索引，每个缺陷有没有已索引的用例携带它的编号；没有已索引用例的记未知（用例索引按构造不完整，不等于没有），从不记为不通过；不绑定产品线（输入的外部标识写明产品和构建）；只含事实要求项，开始运行时由 Hub 直接算出结果",
+  "description": "构建的缺陷到用例的追溯矩阵：release notes 列出的缺陷条目和瘦身（fields=document,node,title）的用例索引，每个缺陷有没有已索引的用例携带它的编号；没有已索引用例的记未知（用例索引按构造不完整，不等于没有），从不记为未通过；不绑定产品线（输入的外部标识写明产品和构建）；只含事实要求，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "aa48e0b9b6b99c242cf2e452d4b1b3ac678cdf0541cbc6a5495e2f954f4bde98",
-      "size": 5685
+      "sha256": "aee422a175364df35415c9a521103e8e65fe8da24c27f87589a1b91c9818b5ec",
+      "size": 5851
     },
     {
       "path": "checks.json",
@@ -58,7 +58,7 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "06a4304db2a8f7c6360c7b04496b9980f5165eeb44b19ade341aa4d8c44440eb",
+      "sha256": "12fac29f2ea0d27af0449ad3725dc3fd3fe22084565ba50c19efa30247c6d1df",
       "size": 8333
     },
     {
@@ -83,7 +83,7 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "8a2d45cb1d4bfc6354aa3febc6c4723fbd3ee1b071db4bd9f966b4af106edffd",
+      "sha256": "755babb3544469cc1de042243d3dad1ce2556fec70e6f23754e6700681677051",
       "size": 1490
     },
     {
@@ -128,7 +128,7 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "90b67c45952a54a400950df6a9bf34c0ba5e75a9c30ca18a647929430e9149d0",
+      "sha256": "3a0e5ead9316f31be28a3631da2b01cd2d8e5845c4ab75613057f3f10f9a92c3",
       "size": 3735
     },
     {

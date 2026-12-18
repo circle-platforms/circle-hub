@@ -226,7 +226,7 @@
       "max_bytes": 16777216,
       "timeout_ms": 60000,
       "read": true,
-      "description": "按条件列出缺陷：只收产品、状态、严重程度、经办人、创建人和最后修改时间段几个条件（至少一个、各值的精确格式由读法函数核对；列表接口不分页）"
+      "description": "按条件列出缺陷：只收产品、状态、严重程度、经办人、创建人和最后修改时间段几个条件（至少一个、各值的精确格式由读法函数检查；列表接口不分页）"
     },
     {
       "id": "story-detail",
@@ -291,7 +291,7 @@
     {
       "name": "bugs",
       "external": "plm:bugs",
-      "description": "多个缺陷的详情列表（编号用 + 连接，至多 50 个）：每个编号的 {id, status, title}，未读到的列为未知",
+      "description": "多个缺陷的详情列表（编号用 + 连接，最多 50 个）：每个编号的 {id, status, title}，未读到的列为未知",
       "plan": {
         "module": "functions/plm.ts",
         "export": "bugsPlan"
@@ -305,7 +305,7 @@
     {
       "name": "bug-list",
       "external": "plm:bug-list",
-      "description": "按条件列出的缺陷（plm:bug-list:<条件>，条件写成 名=值、用 & 连接、值做 URI 编码；名取 product、status、severity、assignedTo、openedBy、lastEditedDate_start、lastEditedDate_end，每个最多一次，至少一个）：应答的每一行原样给出（只取标量字段），带过滤条件和行数；列表接口不分页，Hub 没有核对服务端行数上限，空列表不说明没有",
+      "description": "按条件列出的缺陷（plm:bug-list:<条件>，条件写成 名=值、用 & 连接、值做 URI 编码；名取 product、status、severity、assignedTo、openedBy、lastEditedDate_start、lastEditedDate_end，每个最多一次，至少一个）：应答的每一行原样给出（只取标量字段），带过滤条件和行数；列表接口不分页，Hub 没有检查服务端行数上限，空列表不说明没有",
       "plan": {
         "module": "functions/plm.ts",
         "export": "bugListPlan"
@@ -337,7 +337,7 @@
     {
       "name": "stories",
       "external": "plm:stories",
-      "description": "多个需求的详情列表（编号用 + 连接，至多 50 个）：标量状态与阶段原样保留；非单个值置 null 并列入 fields_nonscalar，原值在原件；缺字段列入 fields_absent；标题保留；应答未包含的编号列入 unread",
+      "description": "多个需求的详情列表（编号用 + 连接，最多 50 个）：标量状态与阶段原样保留；非单个值置 null 并列入 fields_nonscalar，原值在原件；缺字段列入 fields_absent；标题保留；应答未包含的编号列入 unread",
       "plan": {
         "module": "functions/plm.ts",
         "export": "storiesPlan"
@@ -360,7 +360,7 @@
     {
       "name": "builds",
       "external": "plm:builds",
-      "description": "一个产品的构建列表：数字键直接读取；名字键将各名字分别 URI 编码后以 + 连接，产品名整串先 NFKC 再按 / 切开，各段 trim、String.prototype.toLowerCase 后精确匹配；请求的每族名字规范化后不能含 /，唯一匹配才读构建。settings.build_story_field 指定构建需求字段，不猜字段名；产品未唯一解析时 builds 为 null（未读），列出按编号去重的候选、缺口与下一步，覆盖不完整；数字键只读一次，产品编号取自读取键，没有对照产品列表核对，构建列表为空不证明产品存在",
+      "description": "一个产品的构建列表：数字键直接读取；名字键将各名字分别 URI 编码后以 + 连接，产品名整串先 NFKC 再按 / 切开，各段 trim、String.prototype.toLowerCase 后精确匹配；请求的每族名字规范化后不能含 /，唯一匹配才读构建。settings.build_story_field 指定构建需求字段，不猜字段名；产品未唯一解析时 builds 为 null（未读），列出按编号去重的候选、缺口与下一步，覆盖不完整；数字键只读一次，产品编号取自读取键，没有对照产品列表检查，构建列表为空不证明产品存在",
       "max_requests": 2,
       "project": {
         "module": "functions/plm.ts",

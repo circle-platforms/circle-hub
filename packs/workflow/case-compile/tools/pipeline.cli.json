@@ -72,7 +72,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<模型>",
+      "placeholder": "<model>",
       "type": "text"
     },
     {
@@ -96,7 +96,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<标签>",
+      "placeholder": "<tag>",
       "type": "text"
     },
     {
@@ -128,7 +128,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<序号>",
+      "placeholder": "<index>",
       "type": "text"
     },
     {
@@ -136,7 +136,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<使用者的决定>",
+      "placeholder": "<user decision>",
       "type": "text"
     },
     {
@@ -144,7 +144,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<回传目录>",
+      "placeholder": "<returns dir>",
       "type": "path"
     },
     {
@@ -160,7 +160,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<合并工具写的 refused.json>",
+      "placeholder": "<merge refused.json>",
       "type": "path"
     },
     {
@@ -240,7 +240,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<test-bed 预订号>",
+      "placeholder": "<test-bed booking id>",
       "type": "run"
     },
     {
@@ -264,7 +264,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<范围文件>",
+      "placeholder": "<scope file>",
       "type": "path"
     },
     {
@@ -280,7 +280,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "tool-answers/<名字>",
+      "placeholder": "tool-answers/<name>",
       "type": "path"
     },
     {

@@ -12,7 +12,7 @@ const OPTIONS: Record<'run' | 'param' | 'heads' | 'check' | 'commands-file' | 'j
   check: { required: false }, 'commands-file': { required: false }, json: { required: false, boolean: true },
 };
 const FORMS = ['param', 'heads', 'check', 'commands-file'] as const;
-const USAGE = "node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' 加 --param '<命令词>'、--heads '<命令词前缀>'、--check '<待核验命令>' 或 --commands-file '<命令列表JSON>' 之一";
+const USAGE = "node '<skill目录>/tools/cmd-lookup.ts' --run '<运行目录>' 加 --param '<命令词>'、--heads '<命令词前缀>'、--check '<待检查命令>' 或 --commands-file '<命令列表JSON>' 之一";
 export interface LookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 
 async function knowledgeFile(directory: string, name: string): Promise<Buffer | null> {

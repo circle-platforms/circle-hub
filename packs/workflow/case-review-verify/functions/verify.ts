@@ -124,7 +124,7 @@ export function verdict(input: unknown): CheckOutcome[] {
   const anchor = typeof (handled[0] ?? items[0])?.id === 'string' ? ((handled[0] ?? items[0]).id as string) : undefined;
   const own = anchor !== undefined ? { item: anchor } : {};
   const finalIndex = cross.findIndex((c) => (VERDICTS as readonly unknown[]).includes(c.code));
-  if (finalIndex < 0) return [{ verdict: 'fail', code: CODES.verdictMissing, statement: '提交里没有结论：请在 cross_item 补一条 PASS、PARTIAL 或 FAIL，并写等级后重交', grounds: [], tier: TIER, ...own, pointer:'/cross_item' }];
+  if (finalIndex < 0) return [{ verdict: 'fail', code: CODES.verdictMissing, statement: '提交里没有结论：请在 cross_item 补一条 PASS、PARTIAL 或 FAIL，并写等级后重新提交', grounds: [], tier: TIER, ...own, pointer:'/cross_item' }];
   const final = cross[finalIndex];
   const pointer = `/cross_item/${finalIndex}`;
   const claims = handled.flatMap((it) => records((it.slots as Record<string, unknown>)[SLOT]).map((claim) => ({ claim, item: it })));
@@ -141,7 +141,7 @@ export function verdict(input: unknown): CheckOutcome[] {
     return null;
   })();
   const finalLevel = typeof final.rank === 'string' ? final.rank : null;
-  if (!draftLevel?.trim() || !finalLevel?.trim()) return [{verdict:'fail',code:CODES.levelMissing,statement:!draftLevel?.trim()?'初评没有等级，请先补齐初评等级并重交初评，再重开复核':'复核结论没有等级，请在结论主张 rank 写最终等级后重交',grounds:[],tier:TIER,...own,pointer}];
+  if (!draftLevel?.trim() || !finalLevel?.trim()) return [{verdict:'fail',code:CODES.levelMissing,statement:!draftLevel?.trim()?'初评没有等级，请先补齐初评等级并重新提交初评，再重开复核':'复核结论没有等级，请在结论主张 rank 写最终等级后重新提交',grounds:[],tier:TIER,...own,pointer}];
   const levelChanged = draftLevel !== finalLevel;
   const firstFields = isRecord(items[0]?.fields) ? (items[0].fields as Record<string, unknown>) : {};
   const case_rule = (firstFields.case_rule === 'tagged' ? 'tagged' : 'marked') as 'tagged' | 'marked';
@@ -153,7 +153,7 @@ export function verdict(input: unknown): CheckOutcome[] {
     out.push({ verdict: 'fail', code, statement, grounds: [], tier: TIER, ...own, pointer, data });
   };
   const numericLevel = levelNumber(finalLevel);
-  if (numericLevel === null) add(CODES.levelMissing, `复核结论等级 ${finalLevel} 不在 P0–P7；先写有效等级再核对结论`);
+  if (numericLevel === null) add(CODES.levelMissing, `复核结论等级 ${finalLevel} 不在 P0–P7；先写有效等级再检查结论`);
   const worst = worstSeverity(remaining.map(({ claim }) => claim.rank));
   if (worst !== null && 'invalid' in worst) {
     add(CODES.severityMissing, '仍成立、部分修正或新增的发现都应有 critical、major 或 minor 的严重程度；先补齐再核最终等级');
@@ -168,7 +168,7 @@ export function verdict(input: unknown): CheckOutcome[] {
     // Every draft finding of the run needs a disposition in a handled slot record (a skipped item disposes of none).
     const disposed = new Set(claims.flatMap(({ claim }) => (isDisposition(claim.code) && typeof dataOf(claim).finding === 'string' ? [dataOf(claim).finding as string] : [])));
     const unverified = items.flatMap((it) => [...draftFindings(it.fields).keys()].filter((reference) => !disposed.has(reference)));
-    if (unverified.length > 0) add(CODES.passUnverified, `结论 PASS，但有 ${unverified.length} 条初评发现没有处置（它们所在的条目跳过了、没有提交，或者没有写处置）：PASS 之前要逐条核对每一条初评发现`);
+    if (unverified.length > 0) add(CODES.passUnverified, `结论 PASS，但有 ${unverified.length} 条初评发现没有处置（它们所在的条目跳过了、没有提交，或者没有写处置）：PASS 之前要逐条验证每一条初评发现`);
     // A quotation of the verifier's own into the target, other than the draft's own quotations.
     const digest = targetDigest(items);
     const draftQuotes = new Set(items.flatMap((it) => [...draftFindings(it.fields).values()].flatMap((f) => f.quotes.flatMap((q) => (typeof q.reference === 'string' && typeof q.text === 'string' ? [quoteKey(q.reference, q.text)] : [])))));
@@ -176,7 +176,7 @@ export function verdict(input: unknown): CheckOutcome[] {
       records(claim.quotes).some((q) => typeof q.reference === 'string' && typeof q.text === 'string' && digest !== null && q.reference.startsWith(`src:${digest}`) && !draftQuotes.has(quoteKey(q.reference, q.text))),
     );
     if (!ownQuote) {
-      add(CODES.passWithoutEvidence, '结论 PASS，但复核方没有一段自己从被复核脑图里逐字引用的原文：位置和根据只是引用，照抄初评的引文也不算；PASS 至少要有一段自己核对过的被复核对象的引文');
+      add(CODES.passWithoutEvidence, '结论 PASS，但复核方没有一段自己从被复核脑图里逐字引用的原文：位置和根据只是引用，照抄初评的引文也不算；PASS 至少要有一段自己验证过的被复核对象的引文');
     }
   } else if (final.code === 'FAIL') {
     const major = refuted.filter(({ claim, item }) => {

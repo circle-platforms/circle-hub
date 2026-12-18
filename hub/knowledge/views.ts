@@ -90,8 +90,8 @@ const VIEW_WRITING = '照该输入槽说明里的写法逐字填视图标识：k
 /** A build the Hub does not have, or one without a knowledge root yet, with who can change that. */
 interface ViewAbsence { absent: string; fix: string }
 const absentRead = (id: string, why: ViewAbsence): ExternalRead => ({ ok: false, id, reason: why.absent, inputError: { code: 'SOURCE_ABSENT', message: why.absent, fix: why.fix } });
-const productAbsent = (product: string) => ({ code: 'SOURCE_ABSENT' as const, message: `Hub 里没有产品 ${cutText(product, 80)}`, fix: '核对产品名（产品 id 或任一名字）后重读' });
-const productForbidden = (product: string) => ({ code: 'SOURCE_NOT_PERMITTED' as const, message: `产品 ${product} 的知识存在，当前账户没有读取权限`, fix: '请联系管理员为该账户分配一个绑定这条产品线的工作流或技能后重读' });
+const productAbsent = (product: string) => ({ code: 'SOURCE_ABSENT' as const, message: `Hub 里没有产品 ${cutText(product, 80)}`, fix: '检查产品名（产品 id 或任一名字）后重读' });
+const productForbidden = (product: string) => ({ code: 'SOURCE_NOT_PERMITTED' as const, message: `产品 ${product} 的知识存在，当前账户没有读取权限`, fix: '请联系管理员为该账户分配一个绑定这条产品线的工作流或 skill 后重读' });
 
 /** The query keys each view takes, and which of them it needs. */
 const QUERY = {
@@ -1048,8 +1048,8 @@ export class KnowledgeViews {
       if (from.root === to.root) notes.push(`两个构建用的是同一个根 ${to.root}，没有版本差`);
       for (const [side, fed] of [[from, fedFrom], [to, fedTo]] as const) {
         if (fed === null) continue;
-        if (fed.unattributed > 0) notes.push(`构建 ${side.build} 的喂入用例有 ${fed.unattributed} 个缺完整的命令身份（有步骤没解析成命令），不知道它们用没用到有变化的命令，没有列在任何变化路径上；这是未知，不是没有。下一步：核对锁定命令树或补完整命令后重读`);
-        if (fed.conflicting > 0) notes.push(`构建 ${side.build} 的喂入用例有 ${fed.conflicting} 个的文档写了不止一条版本线，版本层有冲突，没有列在任何变化路径上；下一步由来源维护者核对目录后重读`);
+        if (fed.unattributed > 0) notes.push(`构建 ${side.build} 的喂入用例有 ${fed.unattributed} 个缺完整的命令身份（有步骤没解析成命令），不知道它们用没用到有变化的命令，没有列在任何变化路径上；这是未知，不是没有。下一步：检查锁定命令树或补完整命令后重读`);
+        if (fed.conflicting > 0) notes.push(`构建 ${side.build} 的喂入用例有 ${fed.conflicting} 个的文档写了不止一条版本线，版本层有冲突，没有列在任何变化路径上；下一步由来源维护者检查目录后重读`);
       }
       for (const side of [from, to]) if (side.seedlingNote && !notes.includes(side.seedlingNote)) notes.push(side.seedlingNote);
       const missingAttachedOverall: EntryKind[] = [];
@@ -1227,9 +1227,9 @@ export class KnowledgeViews {
     const skipped = skippedNote(at, composition);
     if (skipped !== null) notes.push(skipped);
     if (at.seedlingNote) notes.push(at.seedlingNote);
-    if(feedingConflicts)notes.push(`${feedingConflicts} 个喂入对象的多个来源在请求字段上不一致，未计入本页；缺少一致的来源事实，下一步由来源维护者核对后重新读取`);
-    if(feedingUnknown)notes.push(`${feedingUnknown} 个用例缺期望节点的结构判定，未计入本页；下一步用新版产品包按锁定树苗重读原件`);
-    if(feedingCommandsUnknown)notes.push(`${feedingCommandsUnknown} 个用例缺完整命令身份，未计入命令分面；下一步核对锁定命令树或补完整命令后重读，不把未知当作没有命令`);
+    if(feedingConflicts)notes.push(`${feedingConflicts} 个喂入对象的多个来源在请求字段上不一致，未计入本页；缺少一致的来源事实，下一步由来源维护者检查后重新读取`);
+    if(feedingUnknown)notes.push(`${feedingUnknown} 个用例缺预期结果节点的结构判定，未计入本页；下一步用新版产品包按锁定树苗重读原件`);
+    if(feedingCommandsUnknown)notes.push(`${feedingCommandsUnknown} 个用例缺完整命令身份，未计入命令分面；下一步检查锁定命令树或补完整命令后重读，不把未知当作没有命令`);
     if(rootless&&unrooted)notes.push(`${rootlessNote(rootless,kind,at.root,product,at.build,'本页')}；不把未核命令当作没有命令`);
     if(rootless?.elsewhere)notes.push(elsewhereNote(rootless.elsewhere,kind,at.root,product,'本页'));
     // truncated says something is not in the lists; unknown_entries and unknown_only say whether that is all there is to it.
@@ -1464,8 +1464,8 @@ export class KnowledgeViews {
       if (ofKind === 0) { out.push(`构建 ${at.build} 的根里没有${labelOf('entry_kind', kind)}种类的条目`); out.push(...feedingNotes); }
       else if (keys.size === 0) out.push(`${feedingCommandsUnknown||feedingConflicts||unrooted?'当前没有可列出的':'没有'}${labelOf('entry_kind', kind)}条目在数据字段 ${key} 上有${only === null ? '取值' : '所列的取值'}`);
       if(feedingRecords)out.push(`喂入索引列出 ${feedingRecords} 条来源记录、${feedingObjects.size} 个内容身份；同一内容的多个出处分别引用记录，data.object 是共享身份`);
-      if(feedingConflicts)out.push(`${feedingConflicts} 条用例来源的版本层有冲突，未计入本索引；下一步由来源维护者核对目录后重读`);
-      if(feedingCommandsUnknown)out.push(`${feedingCommandsUnknown} 条用例来源缺完整命令身份，不能认为命令集合为空；下一步核对锁定命令树或补完整命令后重读`);
+      if(feedingConflicts)out.push(`${feedingConflicts} 条用例来源的版本层有冲突，未计入本索引；下一步由来源维护者检查目录后重读`);
+      if(feedingCommandsUnknown)out.push(`${feedingCommandsUnknown} 条用例来源缺完整命令身份，不能认为命令集合为空；下一步检查锁定命令树或补完整命令后重读`);
       if(keyFactsUnknown)out.push(`${keyFactsUnknown} 个用例缺少索引字段 ${key} 的结构事实，不能据此判断键不存在；下一步由作者补声明或用新版生产器重读原件`);
       if(unrooted)out.push(rootless?rootlessNote(rootless,kind,at.root,product,at.build,'本索引'):`${unrooted} 个${labelOf('entry_kind', kind)}缺所查树苗的投影，未计入本索引；下一步用绑定树苗的运行重读原件`);
       if(rootless?.elsewhere)out.push(elsewhereNote(rootless.elsewhere,kind,at.root,product,'本索引'));
@@ -1615,7 +1615,7 @@ export class KnowledgeViews {
     if(!composition){
       if(chosen)composition=chosen.info.composition;
       else if(named!==null){const namedRoot=await this.#builds.rootOfBuild(handle.product.id,named.name);if(!namedRoot)return {ok:false,id:bare,reason:'这个命名构建没有已生产的组成；先生产其基础构建再读'};composition=namedRoot.composition;}
-      else {const current=await this.#builds.currentRoot(handle.product.id,request.build);if(!current)return {ok:false,id:bare,reason:'没有这个构建或版本线的当前组成；先核对名称并生产后再读'};composition=current.composition;}
+      else {const current=await this.#builds.currentRoot(handle.product.id,request.build);if(!current)return {ok:false,id:bare,reason:'没有这个构建或版本线的当前组成；先检查名称并生产后再读'};composition=current.composition;}
     }
     const fromResolver=!supplied&&chosen?.info.composition===composition;
     const body=await this.#context.store.composition(composition);
@@ -1626,7 +1626,7 @@ export class KnowledgeViews {
       const base=fold(body.build?.name ?? ''),graph=new Map<string,Set<string>>();
       for(const row of await history()){const key=fold(row.body.build.name),values=graph.get(key)??new Set<string>();values.add(fold(row.body.build.base));graph.set(key,values);}
       const seen=new Set<string>(),belongs=(name:string):boolean=>{const key=fold(name);if(key===base)return true;if(seen.has(key))return false;seen.add(key);return [...(graph.get(key)??[])].some(belongs);};
-      if(!belongs(named.name))return {ok:false,id:bare,reason:'组成不属于这个命名构建或它已记录的基础构建；核对 composition 后重读'};
+      if(!belongs(named.name))return {ok:false,id:bare,reason:'组成不属于这个命名构建或它已记录的基础构建；检查 composition 后重读'};
     }
     const revision=scopeRoot===null?composition:sha256Hex(canonicalize({composition,scope:scopeRoot}));
     if(request.revision!==null&&request.revision!==revision)return {ok:false,id:bare,reason:'要求的修订与锁定组成不同，请按锁定组成重读'};
@@ -1668,7 +1668,7 @@ export class KnowledgeViews {
     if(scope)inputs.push(`tree:${scope.body.root}/`,`rec:${scope.record}`);
     const derivedCoverage=await this.#context.records.artifacts.prepareDerived({origin,author:{user:null},derivedSources:[...sources]});
     const artifact=await this.#context.records.artifacts.ingest({bytes:canonicalBytes(view),mediaType:'application/json',origin,derivedCoverage,author:{user:null},provenanceType:'projected',visibility:{readers:[context.principal.id],admins:true,packs:[],shareable:false},name:'links-view.json'});
-    if(artifact.body.read_tier!=='model_readable')return {ok:false,id:bare,reason:'链接视图存下后不可读，需管理员核对后重读'};
+    if(artifact.body.read_tier!=='model_readable')return {ok:false,id:bare,reason:'链接视图存下后不可读，需管理员检查后重读'};
     const manifest=await this.#context.store.putAction({action:ACTION.generate,run:RunId.safeParse(context.run).success?context.run!:null,item:null,inputs,component:COMPONENTS.views,lease:null,started_at:startedAt,ended_at:this.#context.now().toISOString(),result:'completed',error_code:null,acceptance:null,codes:[],detail:{external:bare,view:'links',product:body.product,roots:[body.root,...(scopeRoot?[scopeRoot.root]:[])],composition,revision,artifact:artifact.digest,sha256:artifact.body.sha256,size:artifact.body.size,reader:context.principal.id,purpose:cutText(context.purpose,200)}},[]);
     return {ok:true,id:bare,revision,artifacts:[{name:'original',artifact}],manifest:manifest.digest};
   }
@@ -1695,7 +1695,7 @@ export class KnowledgeViews {
       if (named === null) {
         const candidates = await this.#builds.candidates(product,name);
         if(candidates.length>1)throw new BuildNameRefusal(`构建名字的大小写有歧义，候选：${candidates.map(build=>build.name).join('、')}；请使用候选的完整原样构建名重读`);
-        return { absent: `Hub 里没有产品 ${product} 的构建 ${cutText(name,80)}`, fix: '核对构建名（名字或别名不分大小写逐字相等才算）；构建清单里没有它时，由管理员同步这条产品线的构建（circle-hub knowledge sync）后重读' };
+        return { absent: `Hub 里没有产品 ${product} 的构建 ${cutText(name,80)}`, fix: '检查构建名（名字或别名不分大小写逐字相等才算）；构建清单里没有它时，由管理员同步这条产品线的构建（circle-hub knowledge sync）后重读' };
       }
       const chosen = this.#readRoot ? await this.#readRoot(product, { build: name }) : null;
       const root = chosen?.info ?? (this.#readRoot ? null : await this.#builds.rootOfBuild(product, name));
@@ -1810,9 +1810,9 @@ export class KnowledgeViews {
       const storePage=async(page:ScopedDocument[]):Promise<void>=>{
         const artifact=await this.#context.records.artifacts.ingest({bytes:canonicalBytes(page),mediaType:'application/json',origin,derivedCoverage:coverage,author:{user:null},provenanceType:'projected',visibility,name:'knowledge-scope.json'});
         if(artifact.body.read_tier!=='model_readable'){
-          const action='管理员核对范围清单的来源标识并修正源头，确认可公开后重新读取';
-          const question=await requestKnowledgeFact(this.#context,{kind:'clarification',subject:`范围清单核对 ${artifact.body.sha256}`,missing:'范围清单仍有未受理凭据，未交付清单内容',action,inputs:[...inputs,`src:${artifact.body.sha256}`]});
-          throw new ImpactRefusal(`范围清单被排除，引用 src:${artifact.body.sha256}；管理员 ${question.audience_user} 的核对请求 ${question.reference}，期限 ${question.deadline}；${action}`);
+          const action='管理员检查范围清单的来源标识并修正源头，确认可公开后重新读取';
+          const question=await requestKnowledgeFact(this.#context,{kind:'clarification',subject:`范围清单检查 ${artifact.body.sha256}`,missing:'范围清单仍有未受理凭据，未交付清单内容',action,inputs:[...inputs,`src:${artifact.body.sha256}`]});
+          throw new ImpactRefusal(`范围清单被排除，引用 src:${artifact.body.sha256}；管理员 ${question.audience_user} 的检查请求 ${question.reference}，期限 ${question.deadline}；${action}`);
         }
         parts.push({reference:`src:${artifact.body.sha256}`,sha256:artifact.body.sha256,rows:page.length});
       };
@@ -1821,11 +1821,11 @@ export class KnowledgeViews {
       if(page.length>0)await storePage(page);
       return {total:rows.length,parts};
     };
-    const scoped:KnowledgeViewScope={note:'清单是这些根生产时使用或列出的来源观察，依生产器与槽位区分用途；仅核对列明范围，不代表系统内全部文档。不分版本根的条目按本次锁定范围合并，并分别标注来源',roots:rawScope.roots,additional_roots:rawScope.additional_roots,additional_roots_declared:rawScope.additional_roots_declared,complete:rawScope.pending.length===0,
+    const scoped:KnowledgeViewScope={note:'清单是这些根生产时使用或列出的来源观察，依生产器与槽位区分用途；仅检查列明范围，不代表系统内全部文档。不分版本根的条目按本次锁定范围合并，并分别标注来源',roots:rawScope.roots,additional_roots:rawScope.additional_roots,additional_roots_declared:rawScope.additional_roots_declared,complete:rawScope.pending.length===0,
       not_in_roots:await scopeCollection(rawScope.not_in_roots),listed_documents:await scopeCollection(rawScope.listed),elsewhere_documents:await scopeCollection(rawScope.elsewhere),omitted_documents:rawScope.omitted===null?null:await scopeCollection(rawScope.omitted),pending_documents:await scopeCollection(rawScope.pending),missing_optional_sources:await scopeCollection(rawScope.optional),unplaced_entries:rawScope.unplaced_entries,...(rawScope.unplaced_cases?{unplaced_cases:rawScope.unplaced_cases}:{})};
     if(rawScope.pending.length>0){
       const action='管理员配置本产品额外根及其组成清单，确认这些来源是否已在其他范围；配置后重读，下一轮同步仍会重试来源';
-      const question=await requestKnowledgeFact(this.#context,{kind:'clarification',subject:`知识范围核对 ${sha256Hex(canonicalize(rawScope.roots))}`,missing:'缺少额外根覆盖清单，不能确定这些未入当前根的来源是否已由其他根覆盖',action,inputs});
+      const question=await requestKnowledgeFact(this.#context,{kind:'clarification',subject:`知识范围检查 ${sha256Hex(canonicalize(rawScope.roots))}`,missing:'缺少额外根覆盖清单，不能确定这些未入当前根的来源是否已由其他根覆盖',action,inputs});
       scoped.request={...question,action};
     }
     if(caseAt&&feeding?.cut){
@@ -1841,9 +1841,9 @@ export class KnowledgeViews {
     const credentialRefusal=async(held:SourceArtifact,references:string[]):Promise<ExternalRead>=>{
       const excluded=[...new Set([...inputs,...references])];
       const refs=await keepProblemRows(this.#context,excluded,inputs);
-      const action='管理员按完整引用清单核对来源，修正源头或显式受理已确认的示例后重读视图';
-      const request=await requestKnowledgeFact(this.#context,{kind:'clarification',subject:`视图凭据核对 ${held.body.sha256}`,missing:'视图最后一步仍有未受理凭据命中，未交付这份视图',action,inputs:refs.map(ref=>`rec:${ref.record}`)});
-      return {ok:false,id:bare,reason:`视图 ${held.body.sha256} 有未受理凭据命中，不交给任务包。被排除引用前 ${Math.min(10,excluded.length)} 个：${excluded.slice(0,10).join('、')}；共 ${excluded.length} 个，完整清单：${refs.map(ref=>`rec:${ref.record}`).join('、')}。管理员 ${request.audience_user} 的核对请求 ${request.reference}，期限 ${request.deadline}；${action}`};
+      const action='管理员按完整引用清单检查来源，修正源头或显式受理已确认的示例后重读视图';
+      const request=await requestKnowledgeFact(this.#context,{kind:'clarification',subject:`视图凭据检查 ${held.body.sha256}`,missing:'视图最后一步仍有未受理凭据命中，未交付这份视图',action,inputs:refs.map(ref=>`rec:${ref.record}`)});
+      return {ok:false,id:bare,reason:`视图 ${held.body.sha256} 有未受理凭据命中，不交给任务包。被排除引用前 ${Math.min(10,excluded.length)} 个：${excluded.slice(0,10).join('、')}；共 ${excluded.length} 个，完整清单：${refs.map(ref=>`rec:${ref.record}`).join('、')}。管理员 ${request.audience_user} 的检查请求 ${request.reference}，期限 ${request.deadline}；${action}`};
     };
     const tooLarge = (bytes: Uint8Array): string | null => (bytes.byteLength > this.#context.limits.maxViewBytes ? `视图有 ${bytes.byteLength} 字节，超过 ${this.#context.limits.maxViewBytes} 字节` : null);
     const cached = this.#cache.get(key);
@@ -1880,7 +1880,7 @@ export class KnowledgeViews {
     }
     const annotate = (value: ImpactView | FacetView | IndexView, covered: number, limited: number, fallback = 0): void => {
       const unit = value.schema === 'facet-view@1' ? '计数行' : '条目';
-      if (covered > 0) value.notes.push(`有 ${covered} 个${unit}的凭据命中由来源的受理覆盖；每次读取重新核对受理仍有效`);
+      if (covered > 0) value.notes.push(`有 ${covered} 个${unit}的凭据命中由来源的受理覆盖；每次读取重新验证受理仍有效`);
       if (limited > 0) value.notes.push(`有 ${limited} 个${unit}因整份扫描的命中上限没有留下；截断扫描不能被覆盖`);
       if (fallback > 0) value.notes.push(`有 ${fallback} 个${unit}原已由来源的受理覆盖，因整份入库扫描仍被截断，在回退时剔掉`);
     };

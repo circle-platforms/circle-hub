@@ -59,8 +59,8 @@ export function parseSpecBindings(text: string): SpecBinding[] {
     if (!isRecord(row)) throw new NotReady(`${at}不是对象`, SYSEXITS.EX_USAGE);
     for (const key of ['file', 'requirement', 'spec_quote', 'subject_quote'] as const) if (typeof row[key] !== 'string' || !(row[key] as string).trim()) throw new NotReady(`${at}的 ${key} 要写成非空文字（带引号），收到 ${row[key] === undefined ? '没有这一项' : JSON.stringify(row[key]).slice(0, 60)}`, SYSEXITS.EX_USAGE);
     const binding = { file: (row.file as string).trim(), requirement: (row.requirement as string).trim(), spec_quote: row.spec_quote as string, subject_quote: row.subject_quote as string };
-    if (!SPEC_FILE.test(binding.file)) throw new NotReady(`${at} file「${binding.file.slice(0, 200)}」不是 manual:file:<路径> 或 openkm:file:<路径>`, SYSEXITS.EX_USAGE);
-    if (!/^[0-9]{1,12}$/u.test(binding.requirement)) throw new NotReady(`${at} requirement「${binding.requirement.slice(0, 40)}」不是 1 到 12 位数字`, SYSEXITS.EX_USAGE);
+    if (!SPEC_FILE.test(binding.file)) throw new NotReady(`${at} file“${binding.file.slice(0, 200)}”不是 manual:file:<路径> 或 openkm:file:<路径>`, SYSEXITS.EX_USAGE);
+    if (!/^[0-9]{1,12}$/u.test(binding.requirement)) throw new NotReady(`${at} requirement“${binding.requirement.slice(0, 40)}”不是 1 到 12 位数字`, SYSEXITS.EX_USAGE);
     return binding;
   });
 }
@@ -76,7 +76,7 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
     return false;
   };
   const check = (quote: string, text: string | null, field: string, source: string) => {
-    if (text === null) out.push(`${at}的${source}读不到原文，${field} 无从核对`);
+    if (text === null) out.push(`${at}的${source}读不到原文，${field} 无从检查`);
     else if (!text.includes(quote)) out.push(`${at}的 ${field} 不在${source}原文里，要逐字复制`);
     else if (!holds(quote, text)) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
   };
@@ -102,7 +102,7 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
   return async (name, args) => {
     let reply: Response, body: string;
     try { reply = await fetch(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), signal: AbortSignal.timeout(timeoutMs) }); body = await reply.text(); }
-    catch (error) { throw new NotReady(error instanceof Error && error.name === 'TimeoutError' ? `Hub ${timeoutMs / 1000} 秒内没有答复 ${name}；读运行列表确认有没有开出运行，再重跑本工具` : `Hub 不可达（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）；核对 --hub 和网络后重跑本工具`); }
+    catch (error) { throw new NotReady(error instanceof Error && error.name === 'TimeoutError' ? `Hub ${timeoutMs / 1000} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具` : `Hub 不可达（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）；检查 --hub 和网络后重跑本工具`); }
     if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status));
     let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE); }
     if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR);
@@ -128,7 +128,7 @@ export function buildReadNow(answer: Record<string, unknown> | null): string | u
   const now = isRecord(answer?.devices) && Array.isArray(answer.devices.now) ? answer.devices.now.filter(isRecord) : [];
   if (!now.length || now.some((row) => typeof row.build !== 'string' || !row.build)) return undefined;
   const distinct = [...new Set(now.map((row) => String(row.build)))];
-  if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${now.map((row) => `${String(row.label)}=${String(row.build)}`).join('、')}）`, '先在 test-bed 核对或统一设备版本，或在确认后显式指定 build 重试');
+  if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${now.map((row) => `${String(row.label)}=${String(row.build)}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试');
   return distinct[0]!;
 }
 export function hubRunReader(origin: string, bearer: string): ReadRun {
@@ -145,7 +145,7 @@ export function refusalWords(answer: ToolAnswer): string {
   return errors.length ? errors.map((e) => `${String(e.message ?? e.code ?? '未说明')}${typeof e.path === 'string' && e.path ? `（位置 ${e.path}）` : ''}${typeof e.fix === 'string' && e.fix ? `；下一步：${e.fix}` : ''}`).join('；另：') : answer.text.split('\n')[0]!.slice(0, 600);
 }
 // What the client adds to its own words when the Hub does not answer: it tells to run the opening tool again, which is not what a release needs.
-export const CLIENT_ADVICE = /；(?:读运行列表确认有没有开出运行，再重跑本工具|核对 --hub 和网络后重跑本工具)$/u;
+export const CLIENT_ADVICE = /；(?:读运行列表确认有没有创建运行，再重跑本工具|检查 --hub 和网络后重跑本工具)$/u;
 export interface OpenedBooking { run: string; acquired: boolean; inventory: unknown }
 /** The booking the open record names and whether this compile took it itself; a record that names no booking says nothing about one. */
 export function openedBooking(record: unknown): OpenedBooking | null {
@@ -220,13 +220,13 @@ export async function readStdinByPosition(): Promise<string[]> { const lines = a
 export function plumbStatusVia(skillsRoot: string): PlumbStatus {
   return (url, key) => new Promise((done, fail) => {
     const tool = join(skillsRoot, 'plumb', 'tools', 'plumb.ts');
-    if (!existsSync(tool)) { fail(new NotReady(`本机没有装 plumb 技能（${tool}）；下一步：装上 plumb 技能再开编译`)); return; }
+    if (!existsSync(tool)) { fail(new NotReady(`本机没有装 plumb skill（${tool}）；下一步：装上 plumb skill 再开编译`)); return; }
     const child = spawn(process.execPath, [tool, 'status', '--base-url', url, '--key-stdin'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 });
     let out = '', err = '';
     child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
     child.on('error', (error) => fail(new NotReady(`问不到 Plumb 状态（${error.message.slice(0, 120)}）`)));
     child.on('close', (code) => {
-      if (code !== 0) { fail(new NotReady(`问不到 Plumb 状态：${(err || out).trim().split('\n')[0]!.slice(0, 300)}；下一步：核对 Plumb 地址和密钥，或请管理员唤醒 Plumb 后重跑`)); return; }
+      if (code !== 0) { fail(new NotReady(`问不到 Plumb 状态：${(err || out).trim().split('\n')[0]!.slice(0, 300)}；下一步：检查 Plumb 地址和密钥，或请管理员唤醒 Plumb 后重跑`)); return; }
       try { done(JSON.parse(out)); } catch { fail(new NotReady('Plumb 状态答复不是 JSON')); }
     });
     child.stdin.end(`${key}\n`);
@@ -249,7 +249,7 @@ const runOf = (answer: ToolAnswer) => (isRecord(answer.envelope?.run) && typeof 
 const parseBedDevice = (key: string) => { const p = key.split('/'); return p.length === 3 && p[0] === 'bed' && p[1] && p[2] ? { bed: p[1], device: p[2], label: `${p[1]}/${p[2]}` } : null; };
 const listFailure = (answer: ToolAnswer) => {
   const err = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.find(isRecord) : undefined;
-  return new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请核对预订编号和工作流分配'));
+  return new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配'));
 };
 // Jev requires only its key on stdin line 3: calls run through case-compile, never standalone jev-judge, and Jev exposes no free status probe.
 export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ["标准输入第三行没有 Jev 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后重跑"] : []);
@@ -259,12 +259,12 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
     const pub = packs.find((row) => row.id === pack);
     if (!pub) { workflow.push(`当前账户没有分配 ${pack} 工作流；下一步：请管理员为该账户或所在团队分配 ${pack}（Hub 上还没有发布时先发布）`); continue; }
     const local = installedVersion(skillsRoot, pack);
-    if (local === null) workflow.push(`本机没有装 ${pack} 技能（${join(skillsRoot, pack)}）；下一步：使用者用客户端的技能安装从 Hub 装上 ${pack} 技能 ${String(pub.version)}（Hub 发布的版本），再开编译`);
-    else if (local !== pub.version) workflow.push(`本机 ${pack} 技能是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);
+    if (local === null) workflow.push(`本机没有装 ${pack} skill（${join(skillsRoot, pack)}）；下一步：用户用客户端的 skill 安装从 Hub 装上 ${pack} skill ${String(pub.version)}（Hub 发布的版本），再开编译`);
+    else if (local !== pub.version) workflow.push(`本机 ${pack} skill 是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);
   }
   if (plumb) {
     const tool = plumbToolPath(skillsRoot), installed = existsSync(tool), keyed = plumb.key !== '' && !PLUMB_KEY_PLACEHOLDER.test(plumb.key);
-    if (!installed) plumbCheck.push(`本机没有装 plumb 技能（${tool}），它是 Hub 发布的通用技能；下一步：使用者用客户端的技能安装从 Hub 装上 plumb 技能再开编译；Hub 上没有它时，请管理员先在 Hub 上执行 circle-hub pack install plumb@<版本>`);
+    if (!installed) plumbCheck.push(`本机没有装 plumb skill（${tool}），它是 Hub 发布的通用 skill；下一步：用户用客户端的 skill 安装从 Hub 装上 plumb skill 再开编译；Hub 上没有它时，请管理员先在 Hub 上执行 circle-hub pack install plumb@<版本>`);
     if (!keyed) plumbCheck.push("标准输入第二行没有 Plumb 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Plumb 密钥时向管理员申请，保存为客户端密钥 PLUMB_API_KEY 后重跑");
     if (installed && keyed) { try { const p = plumbProblem(await plumb.status(plumb.url, plumb.key)); if (p) plumbCheck.push(p); } catch (e) { if (!(e instanceof NotReady)) throw e; plumbCheck.push(e.message); } }
   }
@@ -287,16 +287,16 @@ function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Rec
       profile: options.profile ?? DEFAULT_DOCS.profile,
     };
   }
-  if (!Array.isArray(value) || !value.length) throw new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员核对执行器登记');
-  if (value.length !== 1) throw new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员核对这些登记后再开编译');
+  if (!Array.isArray(value) || !value.length) throw new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员检查执行器登记');
+  if (value.length !== 1) throw new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员检查这些登记后再开编译');
   const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '运行环境配置' };
   // A member's model cannot register the documents of an executor: the refusal names the environment and says who does what where, in the words of the command the administrator runs.
   const unregistered = (['contract', 'profile'] as const).filter((slot) => typeof row?.inputs?.[slot] !== 'string');
-  if (unregistered.length) throw new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译');
+  if (unregistered.length) throw new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的“连接”页填写，再开编译');
   const bookedInv = Array.isArray(bookingRun?.sources) ? bookingRun.sources.find((s) => isRecord(s) && s.slot === 'inventory' && typeof s.external === 'string')?.external : undefined;
   const read = (slot: keyof CompileDocuments): string => {
     const ref = slot === 'inventory' ? (row?.manifest ?? row?.inputs?.inventory ?? (typeof bookedInv === 'string' ? bookedInv : undefined)) : row?.inputs?.[slot];
-    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应', '请管理员核对清单登记，再用相应清单预订');
+    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应', '请管理员检查清单登记，再用相应清单预订');
     const [name, revision] = ref.split('@');
     if (!revision) throw new BookingRefusal('not_found', `${labels[slot]}文档 ${name} 没有已发布的修订`, `请管理员发布 ${name} 后再开编译`);
     const requested = options[slot];
@@ -346,7 +346,7 @@ function resolveBookedBuild(booking: string, listed: Record<string, unknown> | n
   for (const l of labels) if (!perDevice.has(l) && obs.has(l)) perDevice.set(l, obs.get(l)!);
   const distinct = [...new Set([...perDevice.values()].map((v) => v.build))];
   if (!distinct.length) throw new BookingRefusal('temporarily_unavailable', '当前预订下的设备还没有上报在装构建版本', '先用 test-bed 对该预订做一次设备版本探测，或确认设备可达后重试');
-  if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${[...perDevice.entries()].map(([l, v]) => `${l}=${v.build}${v.at ? `（${v.at}）` : ''}`).join('、')}）`, '先在 test-bed 核对或统一设备版本，或在确认后显式指定 build 重试');
+  if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${[...perDevice.entries()].map(([l, v]) => `${l}=${v.build}${v.at ? `（${v.at}）` : ''}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试');
   return distinct[0]!;
 }
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
@@ -355,7 +355,7 @@ async function readSubjectBinding(call: CallTool, subject: string, packs: Array<
   const labels: string[] = []; let boundProduct: string | undefined, version: string | undefined;
   const inspectNode = async (reference: string) => {
     const got = await call('get_nodes', { reference });
-    if (got.failed) { const err = Array.isArray(got.envelope?.errors) ? got.envelope.errors.find(isRecord) : undefined; if (err?.code === 'SOURCE_NOT_PERMITTED') throw new BookingRefusal('permission_denied', String(err.message ?? '当前账户无权读取该脑图来源'), String(err.fix ?? '请核对脑图来源权限后重试')); return; }
+    if (got.failed) { const err = Array.isArray(got.envelope?.errors) ? got.envelope.errors.find(isRecord) : undefined; if (err?.code === 'SOURCE_NOT_PERMITTED') throw new BookingRefusal('permission_denied', String(err.message ?? '当前账户无权读取该脑图来源'), String(err.fix ?? '请检查脑图来源权限后重试')); return; }
     const c = isRecord(got.envelope?.content) ? got.envelope.content : null, st = isRecord(c?.structure) ? c.structure : null;
     const doc = typeof c?.text === 'string' && c.text.trim().startsWith('{') ? (() => { try { const v = JSON.parse(c.text); return isRecord(v) ? v : null; } catch { return null; } })() : null;
     const rd = isRecord(doc?.root) && isRecord(doc.root.data) ? doc.root.data : null;
@@ -398,7 +398,7 @@ async function resolveProductAndVersion(call: CallTool, packs: Array<Record<stri
   return { product: candidates[0]!, version };
 }
 /** The question for the user when neither the source nor the Hub settles the product line of a compile. */
-const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', '当前账户在工作流下可用多个产品线，脑图来源和这次的构建都确定不了是哪一条，请选择这次编译属于哪一个产品', candidates.map((p) => ({ product: p, label: p })), '把使用者选的产品写成 product，其余参数不变，再启动 compile-flow');
+const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', '当前账户在工作流下可用多个产品线，脑图来源和这次的构建都确定不了是哪一条，请选择这次编译属于哪一个产品', candidates.map((p) => ({ product: p, label: p })), '把用户选的产品写成 product，其余参数不变，再启动 compile-flow');
 /** The Hub's answer that the product line of a run is not settled: start_run's refusal at /product. */
 const lineUnsettled = (answer: ToolAnswer): boolean => Boolean(answer.failed) && Array.isArray(answer.envelope?.errors) && answer.envelope.errors.some((error) => isRecord(error) && error.path === '/product');
 export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[] }> {
@@ -407,7 +407,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     if (overview.failed) throw listFailure(overview);
     const active = activeBookingsOf(overview.envelope);
     if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot); throw new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号'); }
-    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', '当前账户同时持有多个有效测试环境预订，请选择这次编译用哪一个', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))]; return { booking: run, label: `环境 ${g.beds.size ? [...g.beds].join('、') : run}（${g.devices.size ? `${g.devices.size} 台设备（${[...g.devices].join('、')}）` : '已持有预订'}${builds.length ? `；构建 ${builds.join('、')}` : ''}）— ${run}` }; }), '把使用者选的预订编号写成 booking，其余参数不变，再启动 compile-flow'); }
+    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', '当前账户同时持有多个有效测试环境预订，请选择这次编译用哪一个', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))]; return { booking: run, label: `环境 ${g.beds.size ? [...g.beds].join('、') : run}（${g.devices.size ? `${g.devices.size} 台设备（${[...g.devices].join('、')}）` : '已持有预订'}${builds.length ? `；构建 ${builds.join('、')}` : ''}）— ${run}` }; }), '把用户选的预订编号写成 booking，其余参数不变，再启动 compile-flow'); }
     return [...active.keys()][0]!;
   };
   let booking = options.booking;
@@ -499,7 +499,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   // Not known yet when the tool could not tell the line: the first run the Hub opens names it, and the later calls use that.
   let product = context.product;
   const top = () => compact({ product, build, version });
-  const recomposeParameters = options.autoid !== undefined ? { scope: { words: `单条原始用例 ${options.autoid}`, cases: [options.autoid] } } : (options.scope ? { scope: options.scope } : {});
+  const recomposeParameters = options.autoid !== undefined ? { scope: { words: `单条测试用例 ${options.autoid}`, cases: [options.autoid] } } : (options.scope ? { scope: options.scope } : {});
   const parameters = compact({ autoid: options.autoid, scope: options.scope });
   let recomposeRun: Record<string, unknown>, recomposeRecord: string;
   if (options.reuse && options.spec?.length) throw new NotReady('--spec 只在开新的用例重组时绑定；沿用已有重组（--recompose-run）时不写 --spec', SYSEXITS.EX_USAGE);
@@ -556,12 +556,12 @@ function scopeFrom(path: string | undefined): OpenOptions['scope'] {
 function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: string; booking?: string; out: string; autoid?: string; scope?: unknown; exclude?: string[]; reuse?: { run: string; record: string } }): { origin: string; judge: 'plumb' | 'jev' | 'model'; autoid?: string } {
   const judge = input.judge ?? 'plumb';
   if (judge !== 'plumb' && judge !== 'jev' && judge !== 'model') throw new NotReady('--judge 只能写 plumb、jev 或 model；不写就是 plumb', SYSEXITS.EX_USAGE);
-  if (judge === 'plumb' && !input.plumbUrl) throw new NotReady('缺 --plumb <Plumb地址>；只有使用者明确说这次不经 Plumb 时才写 --judge model 或 --judge jev', SYSEXITS.EX_USAGE);
+  if (judge === 'plumb' && !input.plumbUrl) throw new NotReady('缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev', SYSEXITS.EX_USAGE);
   if (input.booking !== undefined && !RUN_ID.test(input.booking)) throw new NotReady('--booking 不是运行编号；写 test-bed 预订运行的编号（run_ 开头）', SYSEXITS.EX_USAGE);
   if (input.reuse !== undefined && (!RUN_ID.test(input.reuse.run) || !/^rec:[0-9a-f]{64}$/.test(input.reuse.record))) throw new NotReady('--recompose-run 或 --recompose-record 格式不对', SYSEXITS.EX_USAGE);
   if (existsSync(resolve(input.out))) throw new NotReady(`--out ${input.out} 已经存在，不覆盖；另给一个新文件名`, SYSEXITS.EX_TEMPFAIL);
   const autoid = input.autoid === undefined ? undefined : input.autoid.trim();
-  if (autoid !== undefined && !autoid) throw new NotReady('--autoid 不能为空；填要单条编译的原始用例 autoid', SYSEXITS.EX_USAGE);
+  if (autoid !== undefined && !autoid) throw new NotReady('--autoid 不能为空；填要单条编译的测试用例 autoid', SYSEXITS.EX_USAGE);
   if (autoid !== undefined && (input.scope !== undefined || input.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
@@ -571,7 +571,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined }) as OpenOptions;
   const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
-  if (connect === hubTools && !opened.batchesRead) throw new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，开运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE);
+  if (connect === hubTools && !opened.batchesRead) throw new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE);
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
@@ -698,7 +698,7 @@ export async function preflightAutomationEnvironment(
     return {
       ready: false,
       reason: 'no_authorized_environments',
-      message: '未找到当前账号可用的自动化测试环境（09-1）：可选择接入现成指定地址环境（11-1）、查阅 hub-doc references/env-build-guide.md 从头搭建，或请管理员分配已有环境。',
+      message: '未找到当前账号可用的测试环境（09-1）：可选择接入现成指定地址环境（11-1）、查阅 hub-doc references/env-build-guide.md 从头搭建，或请管理员分配已有环境。',
     };
   }
 
@@ -708,7 +708,7 @@ export async function preflightAutomationEnvironment(
       ready: false,
       reason: 'several_own_bookings',
       own_bookings: fitting,
-      message: `当前账户同时预订着 ${fitting.length} 套符合这次需求的测试环境：${fitting.map((own) => `${own.bed_id}（自 ${minuteOf(own.since)} 起）`).join('、')}。请使用者选这次用哪一套，不替他选；选定后把那一套的预订号写进启动参数 booking。`,
+      message: `当前账户同时预订着 ${fitting.length} 套符合这次需求的测试环境：${fitting.map((own) => `${own.bed_id}（自 ${minuteOf(own.since)} 起）`).join('、')}。请用户选这次用哪一套，不替他选；选定后把那一套的预订号写入启动参数 booking。`,
     };
   }
   const own = fitting[0];
@@ -779,7 +779,7 @@ export async function preflightAutomationEnvironment(
     ready: true,
     selected_bed_id: selectedBedId,
     ...(own !== undefined
-      ? { selection_mode: 'own_booking' as const, booking_id: own.booking_id, message: `当前账户已预订着符合需求的环境 ${selectedBedId}（自 ${minuteOf(own.since)} 起）：沿用这份预订，不再订别的环境，也不用问使用者；已通过开编前核验` }
+      ? { selection_mode: 'own_booking' as const, booking_id: own.booking_id, message: `当前账户已预订着符合需求的环境 ${selectedBedId}（自 ${minuteOf(own.since)} 起）：沿用这份预订，不再订别的环境，也不用问用户；已通过开编前核验` }
       : { selection_mode: 'model_auto_select' as const, message: `已自动选定空闲环境 ${selectedBedId} 并通过开编前核验` }),
     ...(precheck ? { precheck } : {}),
     ...(recheck ? { recheck } : {}),
@@ -789,9 +789,9 @@ export async function preflightAutomationEnvironment(
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
   try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'booking-acquired': false, 'booking-fallback': false, out: true, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, spec: false }, USAGE) as Record<string, string>; }
-  catch (error) { process.stdout.write(`无法编译：开运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`); return SYSEXITS.EX_USAGE; }
+  catch (error) { process.stdout.write(`无法编译：创建运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`); return SYSEXITS.EX_USAGE; }
   try {
-    if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用使用者已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
+    if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用用户已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
     if (args['booking-fallback'] !== undefined && args['booking-fallback'] !== 'yes') throw new NotReady(`--booking-fallback 只能写 yes，收到 ${args['booking-fallback'].slice(0, 40)}`, SYSEXITS.EX_USAGE);
     if ((args['recompose-run'] === undefined) !== (args['recompose-record'] === undefined)) throw new NotReady('--recompose-run 和 --recompose-record 要一起写（沿用已有重组时），或都不写', SYSEXITS.EX_USAGE);
     const exclude = args.exclude ? args.exclude.split(',').map((v) => v.trim()).filter(Boolean) : undefined, reuse = args['recompose-run'] ? { run: args['recompose-run'], record: args['recompose-record']! } : undefined;
@@ -800,13 +800,13 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, plumbStatus, readRun, wait);
     const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
-    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
+    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序检查，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
     if (error instanceof OpenDecision) { process.stdout.write(`${formatCallError(new CallFailure('invalid_parameters', error.payload.question, error.payload.pass_back))}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
     // The Hub is still reading: the first line is the one the flow reads and the payload is the last, as for a decision. Nothing was written to --out, so the same command can be run again.
     if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
-    const words = error instanceof NotReady ? error.message : `开运行工具出错：${error instanceof Error ? error.message : String(error)}`;
+    const words = error instanceof NotReady ? error.message : `创建运行工具出错：${error instanceof Error ? error.message : String(error)}`;
     process.stdout.write(`${error instanceof BookingRefusal ? formatCallError(error) : '无法编译：' + words}\n`);
     return error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
   }

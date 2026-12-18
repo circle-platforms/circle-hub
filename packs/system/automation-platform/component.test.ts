@@ -796,7 +796,7 @@ describe('a member whose environment has no verification program installs one hi
     for (const answer of answers) {
       assert.equal(answer.isError, false, answer.text);
       assert.equal(verificationOf(answer).bound, true);
-      assert.match(answer.text, /^环境 bed-[abc] 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，上机验证可以做了。$/);
+      assert.match(answer.text, /^环境 bed-[abc] 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，测试执行可以做了。$/);
     }
     // What the Hub was asked to register: the program at the address of the receipt, for the member who owns the environment, on his jump host.
     assert.deepEqual(kit.attached, [
@@ -938,15 +938,15 @@ describe('a member whose environment has no verification program installs one hi
     assert.equal(verificationOf(registered).bound, false);
     assert.equal(verificationOf(registered).install, undefined);
     assert.match(registered.text, /点名了环境 bed-a 里没有的设备：ghost0/);
-    assert.doesNotMatch(registered.text, /bed\/program|RECEIPT|成员自己安装/);
+    assert.doesNotMatch(registered.text, /bed\/program|RECEIPT|用户自己安装/);
     assert.equal(kit.prepared.length, 0, 'the Hub was not asked for a command');
     // A program that is registered and bound to another environment is the administrator's to sort out: it is said as it is.
-    kit.behaviour.program = { ok: false, said: '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
+    kit.behaviour.program = { ok: false, said: '现在还不能测试执行：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
     const taken = await ask(component, hub.owner, 'bed/register', { inventory: { ...inventory('bed-c'), gateway_endpoint: 'http://192.0.2.52:8443/mcp' } }, { origin: ORIGIN });
     assert.equal(taken.isError, false, taken.text);
     assert.equal(verificationOf(taken).install, undefined);
-    assert.ok(taken.text.endsWith('环境 bed-c 已登记。现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。'), taken.text);
-    assert.doesNotMatch(taken.text, /bed\/program|RECEIPT|成员自己安装/);
+    assert.ok(taken.text.endsWith('环境 bed-c 已登记。现在还不能测试执行：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。'), taken.text);
+    assert.doesNotMatch(taken.text, /bed\/program|RECEIPT|用户自己安装/);
     assert.equal(kit.prepared.length, 0, 'nor was it asked for this one');
     kit.behaviour.program = null;
     // An environment whose program is no program anywhere is offered one.

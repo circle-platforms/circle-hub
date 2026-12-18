@@ -312,7 +312,7 @@ export class KnowledgeFlows {
   async #activeAdmin(principal: Principal): Promise<void> {
     const account = await this.#context.records.principals.get(principal.id);
     if (account === null || account.disabled || account.deleted_at || !isAdmin(account)) {
-      throw refuse('permission_denied', 'SOURCE_NOT_PERMITTED', '只有管理员能看成员建了哪些知识库、决定谁能用', '请管理员来做，或换管理员账户重试');
+      throw refuse('permission_denied', 'SOURCE_NOT_PERMITTED', '只有管理员能看用户建了哪些知识库、决定谁能用', '请管理员来做，或换管理员账户重试');
     }
   }
 
@@ -430,7 +430,7 @@ export class KnowledgeFlows {
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const reason = issue ? `${issue.path.join('/')} ${issue.message}` : '结构校验未通过';
-      throw refuse('invalid_parameters', 'SUBMISSION_SCHEMA_VIOLATION', `${KNOWLEDGE_FLOW_SCHEMA} 定义格式不合法（${reason}）`, '核对来源与字段配置后重试');
+      throw refuse('invalid_parameters', 'SUBMISSION_SCHEMA_VIOLATION', `${KNOWLEDGE_FLOW_SCHEMA} 定义格式不合法（${reason}）`, '检查来源与字段配置后重试');
     }
     const def = parsed.data;
     if (def.maintainer !== caller.id) {
@@ -520,7 +520,7 @@ export class KnowledgeFlows {
   async setVisibility(admin: Principal, flowId: string, visibility: FlowVisibility, reason?: string): Promise<FlowVisibilityResult> {
     await this.#activeAdmin(admin);
     const state = await this.#state(flowId);
-    if (state === null) throw refuse('not_found', 'SOURCE_ABSENT', `没有知识库 ${cut(flowId, 80)}`, '用 circle-hub knowledge flows 看成员建了哪些知识库');
+    if (state === null) throw refuse('not_found', 'SOURCE_ABSENT', `没有知识库 ${cut(flowId, 80)}`, '用 circle-hub knowledge flows 看用户建了哪些知识库');
     const note = reason?.trim();
     const decision = KnowledgeFlowVisibilityDecision.parse({
       schema: KNOWLEDGE_FLOW_VISIBILITY_SCHEMA,
@@ -824,7 +824,7 @@ export class KnowledgeFlows {
     const result: FlowSearchResult = { matches: [], warnings: [] };
     if (scope === 'shared' || words.trim() === '') return result;
     const warn = (row: FlowRecordResult, message: string, fix: string): void => {
-      result.warnings.push({ code: 'SOURCE_UNAVAILABLE', path: `/${row.flow.id}`, message: `知识库「${cut(row.flow.title, 60)}」：${message}；未检索该知识库`, fix });
+      result.warnings.push({ code: 'SOURCE_UNAVAILABLE', path: `/${row.flow.id}`, message: `知识库“${cut(row.flow.title, 60)}”：${message}；未检索该知识库`, fix });
     };
     const found: Array<FlowSearchHit & { score: number }> = [];
     let budget = FLOW_SEARCH_BYTES;
@@ -839,7 +839,7 @@ export class KnowledgeFlows {
       }
       const maintainer = await this.#activeMaintainer(flow, seen);
       if (maintainer === null) {
-        warn(row, '维护人的账户现在不可用', '请管理员核对维护人的账户');
+        warn(row, '维护人的账户现在不可用', '请管理员检查维护人的账户');
         continue;
       }
       const space = row.visibility === 'public' ? 'team' : flow.maintainer;
@@ -902,7 +902,7 @@ export class KnowledgeFlows {
           for (const span of splitUtf8Paragraphs(read.bytes)) consider(sha, span.text);
         }
       }
-      if (unread.size > 0) warn(row, `有 ${unread.size} 份原件现在读不出（或这次检索已读到字节上限）`, '请建库的人核对这些原件；原件丢失的，管理员从备份恢复');
+      if (unread.size > 0) warn(row, `有 ${unread.size} 份原件现在读不出（或这次检索已读到字节上限）`, '请建库的人检查这些原件；原件丢失的，管理员从备份恢复');
     }
     found.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.entry.localeCompare(b.entry));
     result.matches = found.slice(0, limit).map(({ score: _score, ...hit }) => hit);
@@ -1010,16 +1010,16 @@ export function describeFlowOutcome(outcome: FlowManifestOutcome): string[] {
   switch (outcome.kind) {
     case 'definition': {
       const flow = outcome.flow;
-      const lines = [`知识库「${flow.title}」（标识 ${flow.id}）已建好：来源是${flowKindLabel(flow.source.kind)}，维护人是你。`];
+      const lines = [`知识库“${flow.title}”（标识 ${flow.id}）已建好：来源是${flowKindLabel(flow.source.kind)}，维护人是你。`];
       lines.push(outcome.visibility === 'public' ? '管理员已把它设成通用：大家都读得到、问得到。' : '现在只有你自己读得到、问得到；设成通用要由管理员决定。');
       if (flow.visibility === 'public' && outcome.visibility !== 'public') lines.push('你在定义里写了通用，这只是申请：管理员设成通用以后，别人才读得到。');
-      if (flow.source.kind === 'rag') lines.push('RAG 知识库要先有切片和向量：由你这一边（Circle 或机器人）切块、向量化，再用同一个工作流写进来；Hub 不调用任何模型，只核对每一段在原件里的位置和摘要。');
+      if (flow.source.kind === 'rag') lines.push('RAG 知识库要先有切片和向量：由你这一边（Circle 或机器人）切块、向量化，再用同一个工作流写进来；Hub 不调用任何模型，只验证每一段在原件里的位置和摘要。');
       if (flow.source.kind === 'mcp_platform' || flow.source.kind === 'external_kb') lines.push('内容不存进 Hub：每次用到时，按读的人自己的权限从来源读取。');
       if (flow.product_scope !== undefined) lines.push(`它挂在产品 ${flow.product_scope}${flow.version_line === undefined ? '' : `、版本线 ${flow.version_line}`}的知识上，只有你读这个版本的知识时才带着它；它是你自己设的补充来源，不是正式发布的手册。`);
       return lines;
     }
     case 'vectors':
-      return [`已写入知识库 ${outcome.flow_id} 的 ${outcome.chunks} 段切片和向量（${outcome.embedding_model}，${outcome.dimensions} 维）：Hub 核对过每一段在原件里的位置和摘要，没有调用任何模型。`];
+      return [`已写入知识库 ${outcome.flow_id} 的 ${outcome.chunks} 段切片和向量（${outcome.embedding_model}，${outcome.dimensions} 维）：Hub 验证过每一段在原件里的位置和摘要，没有调用任何模型。`];
     case 'fallback': {
       const chosen = outcome.decision.decision;
       return [chosen === 'force_continue_with_declared_sources' ? '已记下你的选择：强行继续，用你挂上的补充来源，不是正式发布的手册。' : chosen === 'wait_for_docs' ? '已记下你的选择：等文档发布。' : '已记下：还没有选，等文档发布，还是强行继续，由你定。'];

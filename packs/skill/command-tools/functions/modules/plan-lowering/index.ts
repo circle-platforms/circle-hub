@@ -35,7 +35,7 @@ export interface PlanLoweringContext {
   configures?: (line: string) => boolean;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
-export interface PlanReviewFlag { block_id: string; code: string; status: '未确认'; reason: string }
+export interface PlanReviewFlag { block_id: string; code: string; status: 'unconfirmed'; reason: string }
 export interface LoweredPlanPayload { item: string; handling: string; reason?: string; slots?: { plan: Array<{ text: string; quotes: Array<{ reference: string; text: string }>; data: Record<string, unknown> }> } }
 
 const FORBIDDEN_ROOT_KEYS = ['bucket', 'recomposition', 'scope_root', 'slots', 'replacements', 'fidelity'] as const;
@@ -173,7 +173,7 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
       const t = isRecord(m) && typeof m.step_or_block_id === 'string' ? targets.get(m.step_or_block_id) : undefined;
       if (!t?.line) return;
       if (isReadOnlyCommand(t.line, options.policy) || deriveInverseCommand(t.line, options.policy, options.catalogPaths) !== null || isRunnerCovered(options.runnerCleanup, t.object, t.line)) {
-        push('manual_cleanup_not_allowed', `/manual_cleanup_blocks/${idx}`, `${m.step_or_block_id} 已有规则可推导逆操作或运行器清理，禁止使用 manual cleanup`);
+        push('manual_cleanup_not_allowed', `/manual_cleanup_blocks/${idx}`, `${m.step_or_block_id} 已有规则可推导撤销命令或执行器清理，不能使用 manual cleanup`);
       }
     });
   }
@@ -294,7 +294,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       for (const m of ir.manual_cleanup_blocks ?? []) {
         const call = sub(m.call, '/manual_cleanup_blocks');
         out.push({ id: m.step_or_block_id, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs });
-        review_flags.push({ block_id: m.step_or_block_id, code: 'manual_inverse_unverified', status: '未确认', reason: m.reason });
+        review_flags.push({ block_id: m.step_or_block_id, code: 'manual_inverse_unverified', status: 'unconfirmed', reason: m.reason });
       }
       return out;
     }
@@ -304,7 +304,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
       if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
       if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs });
-      else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id}（${e.line}）缺声明逆操作且未被运行器清理覆盖；请在产品规则声明或改用 cleanup_mode: "manual"` });
+      else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id}（${e.line}）缺声明撤销命令且未被执行器清理覆盖；请在产品规则声明或改用 cleanup_mode: "manual"` });
     }
     return out;
   };

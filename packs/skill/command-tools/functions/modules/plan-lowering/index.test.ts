@@ -102,10 +102,10 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   assert.equal(noV6.ok, false);
   assert.equal(noV6.problems[0]?.code, 'address_binding_unresolved');
 
-  // Guarded manual mode succeeds only when rule cannot derive inverse, emitting review_flags status='未确认'.
+  // Guarded manual mode succeeds only when rule cannot derive inverse, emitting review_flags status='unconfirmed'.
   const manual = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', cleanup_mode: 'manual', steps: [{ id: 'custom1', object: 'seat0', method: 'command', args: ['widget custom-thing'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }], manual_cleanup_blocks: [{ step_or_block_id: 'custom1', call: { object: 'seat0', method: 'command', args: ['clear custom-thing'], keywords: {} }, reason: '无规则覆盖', rationale: '手工清除' }] }, ctx());
   assert.equal(manual.ok, true);
-  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'custom1', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖' }]);
+  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'custom1', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' }]);
   const cSvc = ctx();
   cSvc.bed!.services.unshift({ host: 'client0', ip: '192.0.2.80', proto: 'tcp', port: 9000 });
   const srvPick = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', address_bindings: { s: { role: 'backend_server', family: 'ipv4' } }, steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:s}'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }] }, cSvc);

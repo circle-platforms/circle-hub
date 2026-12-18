@@ -62,7 +62,7 @@ test('an explicit inverse of a runner-covered configuration stands anywhere on i
 
 test('within one device the later configuration is still cleaned first, and a step left over is named with what it undoes', () => {
   refused(twoDevices([on(A, 'demo pool add one 10'), on(A, 'demo relay enable'), undo(A, 'no demo pool add one'), undo(A, 'demo relay disable')]), '缺同设备、逆序的清理操作');
-  const result = refused(twoDevices([on(A, 'demo relay enable'), on(B, 'demo pool add two 20'), undo(A, 'demo lamp dim'), undo(A, 'demo relay disable')]), '清理步骤是第 1 步配置“demo relay enable”的逆操作，但不在同一设备的逆序位置');
+  const result = refused(twoDevices([on(A, 'demo relay enable'), on(B, 'demo pool add two 20'), undo(A, 'demo lamp dim'), undo(A, 'demo relay disable')]), '清理步骤是第 1 步配置“demo relay enable”的撤销命令，但不在同一设备的逆序位置');
   assert.ok(!result.some((row) => row.statement.includes('清理段含没有对应执行命令的额外配置操作')), JSON.stringify(result));
 });
 

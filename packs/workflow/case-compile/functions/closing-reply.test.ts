@@ -30,16 +30,16 @@ test('a case that did not succeed has one line: what happened and why, the model
     `自动化用例 Excel：${join('/out', 'case.xlsx')}`,
     '',
     '失败的 1 条：',
-    '- 原始用例 b 合成乙：上机 3 次、写过 3 版自动化用例，都没有通过。原因（模型的分析）：设备拒绝了作者写的名字。',
+    '- 测试用例 b 合成乙：测试执行 3 次、写过 3 版自动化用例，都未通过。原因（模型的分析）：设备拒绝了作者写的名字。',
     '',
     `失败用例的详细说明：${join('/out', 'unsuccessful_cases.md')}`,
-    `失败用例的 Excel（这份 Excel 没有上机验证）：${join('/out', 'unsuccessful_cases.xlsx')}`,
+    `失败用例的 Excel（这份 Excel 没有测试执行）：${join('/out', 'unsuccessful_cases.xlsx')}`,
     `交付报告：${join('/out', 'delivery_report.md')}`,
   ]);
   const long = '合成说明'.repeat(60);
   const fallen = reply([passed('a'), thrice], { b: { judged: long, remedy: '合成下一步' } })[4];
-  assert.equal(fallen, `- 原始用例 b 合成乙：上机 3 次、写过 3 版自动化用例，都没有通过。原因（模型的分析）：${long.slice(0, 160)}…。`);
-  assert.match(reply([passed('a'), thrice], { b: { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true } })[4], /都没有通过。原因：还没查清。$/);
+  assert.equal(fallen, `- 测试用例 b 合成乙：测试执行 3 次、写过 3 版自动化用例，都未通过。原因（模型的分析）：${long.slice(0, 160)}…。`);
+  assert.match(reply([passed('a'), thrice], { b: { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true } })[4], /都未通过。原因：还没查清。$/);
 });
 
 test('nothing succeeded: the reply says there is no workbook', () => {

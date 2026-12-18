@@ -173,7 +173,7 @@ export function errorLine(e: ProtocolError): string {
   if (e.fix) parts.push(`修正：${oneLine(e.fix)}`);
   if (e.path !== undefined) parts.push(`位置 ${e.path === '' ? '（整份）' : oneLine(e.path)}`);
   if (e.item !== undefined) parts.push(`条目 ${oneLine(e.item)}`);
-  if (e.requirement !== undefined) parts.push(`要求项 ${oneLine(e.requirement)}`);
+  if (e.requirement !== undefined) parts.push(`要求 ${oneLine(e.requirement)}`);
   if (e.rounds_left !== undefined) parts.push(`剩余修复轮数 ${e.rounds_left}`);
   const options = optionsPart(e, oneLine);
   if (options !== null) parts.push(options);
@@ -249,11 +249,11 @@ interface CallErrorParts { category: string; fact: string; next: string; rounds:
 function callErrorParts(category: string, message: string, fix: string | undefined, roundsLeft?: number): CallErrorParts {
   const factBody = message.replace(CATEGORY_HEAD, '').trim();
   const fact = asSentence(factBody);
-  const nextRaw = fix && fix.trim().length > 0 ? fix.trim() : '由使用者核对输入资料';
+  const nextRaw = fix && fix.trim().length > 0 ? fix.trim() : '由用户检查输入资料';
   const nextSentence = asSentence(nextRaw);
   const factHasNext = nextRaw.length > 0 && (factBody.includes(nextRaw) || fact.includes(nextSentence));
   const next = factHasNext ? '' : nextSentence;
-  const rounds = roundsLeft === undefined ? '' : asSentence(`还可以重交 ${roundsLeft} 次`);
+  const rounds = roundsLeft === undefined ? '' : asSentence(`还可以重新提交 ${roundsLeft} 次`);
   return { category, fact, next, rounds };
 }
 
@@ -293,8 +293,8 @@ function conclusionErrorLine(error: ProtocolError, message: string, fix: string 
       '当前账户读不到这份资料',
       '状态未知',
       '原因缺资料',
-      '下一步由使用者联系管理员核对',
-      withRounds && error.rounds_left !== undefined ? `还可以重交 ${error.rounds_left} 次` : null,
+      '下一步由用户联系管理员检查',
+      withRounds && error.rounds_left !== undefined ? `还可以重新提交 ${error.rounds_left} 次` : null,
       '决定者程序',
     ].filter((part) => part !== null).join('；');
   }
@@ -303,7 +303,7 @@ function conclusionErrorLine(error: ProtocolError, message: string, fix: string 
   return [
     message, ...status,
     `下一步${next.replace(/^下一步/, '')}`,
-    withRounds && error.rounds_left !== undefined ? `还可以重交 ${error.rounds_left} 次` : null,
+    withRounds && error.rounds_left !== undefined ? `还可以重新提交 ${error.rounds_left} 次` : null,
     unknownError(error) ? '决定者程序' : null,
   ].filter((part) => part !== null).join('；');
 }
@@ -323,7 +323,7 @@ function submitErrorBlocks(
     if (error.item !== undefined && represented.has(error.item)) continue;
     const original = context.items?.find((item) => item.id === error.item);
     const missingRecord = error.code === 'SOURCE_RETRYABLE' && error.path === '/result';
-    const message = missingRecord ? '核对结果的读取资料尚未取回' : error.message;
+    const message = missingRecord ? '检查结果的读取资料尚未取回' : error.message;
     const escalated = isEscalatedError(error);
     const fix = missingRecord
       ? proseByRole(role, 'missing_result_record')
@@ -384,7 +384,7 @@ function submitErrorBlocks(
       const nextSteps = [...new Set(group.rows.map(row => row.fix?.trim()).filter((fix): fix is string => Boolean(fix)))];
       if (nextSteps.length === 0) nextSteps.push('缺少来源声明的下一步处理资料');
       for (const next of nextSteps) lines.push(asSentence(next.startsWith('下一步') ? next : `下一步${next}`));
-      if (roundsLeft !== undefined) lines.push(asSentence(`还可以重交 ${roundsLeft} 次`));
+      if (roundsLeft !== undefined) lines.push(asSentence(`还可以重新提交 ${roundsLeft} 次`));
       const conclusions = group.rows.filter(row => row.category === null);
       if (conclusions.length > 0 && conclusions.every(row => unknownError(row.error))) lines.push('决定者程序。');
       continue;
@@ -395,7 +395,7 @@ function submitErrorBlocks(
       if (row.category !== null) {
         const next = row.escalated
           ? row.fix
-          : (row.fix ?? '由使用者核对输入资料');
+          : (row.fix ?? '由用户检查输入资料');
         lines.push(callErrorParts(row.category, `${row.fact}${mark}`, next, roundsLeft));
       } else {
         lines.push(conclusionErrorLine(row.error, `${row.fact}${mark}`, row.fix, { rounds: true }));
@@ -429,7 +429,7 @@ function errorText(v: { errors: ProtocolError[]; trace: string }, context: TextC
         ? fix
         : D3_FACT_REWRITE.has(error.code)
           ? said(callErrorNext(error.code, role, fix, error.message, account, error.path))
-          : (fix ?? '由使用者核对输入资料');
+          : (fix ?? '由用户检查输入资料');
       return callErrorParts(category, fact, next, error.rounds_left);
     }
     return conclusionErrorLine(error, voice.say(error.message), fix);
@@ -505,7 +505,7 @@ function listText(v: ListOut, context: TextContext): string {
   const skillLookup = context.packList?.kind === 'skill' || context.packList?.packId !== undefined;
   let head: string;
   if (skillLookup && index.length > 0 && index.every(pack => pack.kind === 'skill')) {
-    head = `本次查询找到 ${index.length} 个可用技能。`;
+    head = `本次查询找到 ${index.length} 个可用 skill。`;
   } else {
     const assigned = capabilities?.workflows?.length === 0 && capabilities.skills?.length === 0 ? 0 : index.length;
     head = typeof unassigned === 'number' && unassigned > 0
@@ -533,8 +533,8 @@ function listText(v: ListOut, context: TextContext): string {
 function uploadText(v: UploadOut, context: TextContext): string {
   if (v.call_result === 'error') return errorText(v, context);
   if (v.memory_write) return '记忆已保存。';
-  if (v.memory_share) return '记忆共享已核对。';
-  if (v.share) return '共享已核对，个人资料保留。';
+  if (v.memory_share) return '记忆共享已检查。';
+  if (v.share) return '共享已检查，个人资料保留。';
   if (v.withdrawn_reference) return '资料已撤回。';
   if (v.personal_entry) return '个人资料已保存。';
   return `资料已上传${v.size === undefined ? '' : `，共 ${v.size} 字节`}。`;
@@ -647,8 +647,8 @@ const visibly = (line: string): string => line.replace(/[\u0000-\u0008\u000b\u00
 
 function itemSummary(item: ItemProjection): string {
   const counts = recordsOf(recordsOf(item.fields.review_counts).total);
-  if (typeof counts.cases === 'number' && typeof counts.affectedCases === 'number' && typeof counts.findings === 'number') return `已核对 ${counts.cases} 条原始用例，其中 ${counts.affectedCases} 条有问题，共 ${counts.findings} 处问题${typeof counts.suggestions === 'number' ? `、${counts.suggestions} 条建议` : ''}`;
-  return item.summary || '等待核对';
+  if (typeof counts.cases === 'number' && typeof counts.affectedCases === 'number' && typeof counts.findings === 'number') return `已检查 ${counts.cases} 条测试用例，其中 ${counts.affectedCases} 条有问题，共 ${counts.findings} 处问题${typeof counts.suggestions === 'number' ? `、${counts.suggestions} 条建议` : ''}`;
+  return item.summary || '等待检查';
 }
 
 /** How an answer names one item: what its workflow calls items, then the case number and title when it has them, else its label. */
@@ -694,17 +694,17 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
     ? conclusionStatements([
       ...wrong.map((requirement) => messageOf(requirement)).filter((text): text is string => Boolean(text)),
       ...gapFacts,
-    ]).join('；') || '核对发现错误'
+    ]).join('；') || '检查发现错误'
     : inFlight
-      ? '上机验证还在进行，还没有设备输出'
+      ? '测试执行还在进行，还没有设备输出'
       : unknown
         ? (gapFacts.length > 0 ? gapFacts.join('；') : '还没有确认结论')
-        : conclusionStatements(claims.map(claim => claim.statement.text)).join('；') || '已按要求核对');
+        : conclusionStatements(claims.map(claim => claim.statement.text)).join('；') || '已按要求检查');
   const statedNext = statement.includes('下一步');
   const parts = [`${caseName(original, item.label, voice)}：${statement}`, `状态${status}`];
   if (judgment !== null) parts.push(`判断${judgment}`);
   if (inFlight) {
-    parts.push('下一步由模型在上机验证结束后读取设备输出');
+    parts.push('下一步由模型在测试执行结束后读取设备输出');
   } else if (determined) {
     parts.push(`原因${[...new Set(layers.map(userReason))].join('、') || USER_REASON.unattributed}`);
     if (!statedNext) parts.push('下一步由模型改正');
@@ -713,7 +713,7 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
     if (!statedNext) {
       const exits = layers.filter((layer) => layer.exit !== undefined).map((layer) => userNextStep(layer, word));
       const next = exits.length > 0 ? exits : [
-        partial ? '使用者补齐资料后重新交给 Hub 检查' : userNextStep({}, word),
+        partial ? '用户补齐资料后重新交给 Hub 检查' : userNextStep({}, word),
       ];
       parts.push(`下一步${conclusionStatements(next).join('；')}`);
     }
@@ -728,7 +728,7 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
 function resultConclusions(result: ValidationResult, originals: readonly ItemProjection[], voice: Voice, dispatchRunning = false): string[] {
   const items = new Map(originals.map(item => [item.id, item]));
   const conclusions = itemsOf(result.partitions).map(({ item }) => itemConclusion(item, items.get(item.item), voice, dispatchRunning));
-  return result.acceptance === 'accepted' && conclusions.length === 0 ? [`没有需要核对的${voice.word}。`] : conclusions;
+  return result.acceptance === 'accepted' && conclusions.length === 0 ? [`没有需要检查的${voice.word}。`] : conclusions;
 }
 
 function startText(v: StartOut, context: TextContext): string {
@@ -737,15 +737,15 @@ function startText(v: StartOut, context: TextContext): string {
   if (context.done !== undefined && context.done.length > 0) return context.done.map(voice.say).join('\n');
   const run = v.run;
   const word = voice.word;
-  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`, ...(context.notices ?? []).map(voice.say)];
+  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次检查采用构建 ${run.build}。`, ...(context.notices ?? []).map(voice.say)];
   if (context.production !== undefined && context.production !== null) lines.push(...resultConclusions(context.production, run.items, voice), ...context.production.cross_item.map(claim => claimFor(claim, voice)));
-  else lines.push(...run.items.map(item => `${caseName(item, item.label, voice)}，${voice.say(itemSummary(item))}；状态未知；原因缺资料；下一步由模型按说明核对${word}；决定者程序`));
-  for (const source of run.sources) if (source.coverage?.complete === false) lines.push(`${word}或资料尚未读全；状态未知；原因缺资料；下一步由使用者补齐资料。`);
-  for (const gap of context.unavailable ?? []) lines.push(`状态未知；原因缺资料；下一步由使用者提供可读取的${gap.role === 'subject' ? word : '资料'}。`);
+  else lines.push(...run.items.map(item => `${caseName(item, item.label, voice)}，${voice.say(itemSummary(item))}；状态未知；原因缺资料；下一步由模型按说明检查${word}；决定者程序`));
+  for (const source of run.sources) if (source.coverage?.complete === false) lines.push(`${word}或资料尚未读全；状态未知；原因缺资料；下一步由用户补齐资料。`);
+  for (const gap of context.unavailable ?? []) lines.push(`状态未知；原因缺资料；下一步由用户提供可读取的${gap.role === 'subject' ? word : '资料'}。`);
   for (const change of run.criterion_changes ?? []) {
     const item = run.items.find(item => item.id === change.item);
     const state = change.superseded_by ? '已有新的修改意见' : change.accepted === true ? '修改意见已确认' : change.accepted === false ? `修改意见未确认，${change.reason}` : change.expired ? '修改意见已过期' : '修改意见尚未确认';
-    lines.push(`${caseName(item, item?.label ?? '', voice)}，${change.assertion}；${state}；状态${change.accepted === true ? '已确认' : '未确认'}；下一步${change.next_action}；决定者使用者`);
+    lines.push(`${caseName(item, item?.label ?? '', voice)}，${change.assertion}；${state}；状态${change.accepted === true ? '已确认' : '未确认'}；下一步${change.next_action}；决定者${USER_DECIDER.human}`);
   }
   for (const observation of run.device_observations ?? []) {
     const data = observation.statement.data;
@@ -758,7 +758,7 @@ function startText(v: StartOut, context: TextContext): string {
       lines.push(claimFor({ ...observation, statement: { ...observation.statement, text } }, voice));
     } else lines.push(claimFor(observation, voice));
   }
-  if (run.device_help?.length || run.device_reads?.length) lines.push('设备输出仅供参考，不能作为原始用例的期望依据。');
+  if (run.device_help?.length || run.device_reads?.length) lines.push('设备输出仅供参考，不能作为测试用例的预期结果依据。');
   for (const claim of run.device_help ?? []) {
     lines.push(claimFor(claim, voice));
     const words = claim.statement.data?.help;
@@ -780,7 +780,7 @@ function nodeEntry(node: KnowledgeNode, _root: string, role: CallerRole): Entry 
   for (const view of node.contributions ?? []) {
     const contribution = view.contribution;
     if (contribution === undefined) {
-      lines.push('相关资料尚未读全；状态未知；原因缺资料；下一步由使用者继续读取完整资料。');
+      lines.push('相关资料尚未读全；状态未知；原因缺资料；下一步由用户继续读取完整资料。');
       continue;
     }
     if (!('statement' in contribution)) {
@@ -789,28 +789,28 @@ function nodeEntry(node: KnowledgeNode, _root: string, role: CallerRole): Entry 
       continue;
     }
     const changed = view.status !== 'valid';
-    lines.push(`${contribution.statement}；状态${changed ? '未知' : '未确认'}${changed ? '；原因缺资料；下一步由使用者重新核对原句' : ''}；决定者模型`);
+    lines.push(`${contribution.statement}；状态${changed ? '未知' : '未确认'}${changed ? '；原因缺资料；下一步由用户重新检查原句' : ''}；决定者模型`);
     if (view.status === 'grounds_withdrawn') lines.push('资料或证据已撤回，历史原句保留。');
     if (view.status === 'cited_fragment_changed') lines.push('被引用的原句已经改变。');
     lines.push(`证据${contribution.source.quote}`);
     const feeding = contribution.feeding;
     if (feeding && 'device' in feeding && feeding.device) lines.push(`测试环境 ${feeding.device}${'bed' in feeding && feeding.bed ? `，${feeding.bed}` : ''}`);
     const conflict = contribution.relation?.kind === 'contradicts' || feeding && 'relations' in feeding && feeding.relations?.some(relation => relation.kind === 'contradicts');
-    if (conflict) lines.push('两份资料的说法有冲突；状态未知；原因还没查清；下一步由使用者核对两边原句。');
+    if (conflict) lines.push('两份资料的说法有冲突；状态未知；原因还没查清；下一步由用户比较两边原句。');
   }
   lines.push(...node.children.map(child => child.name));
   if (node.backlinks) {
     lines.push(`相关资料共 ${node.backlinks.total ?? node.backlinks.entries.length} 份。`);
     lines.push(...node.backlinks.entries.map(link => link.summary));
-    if (node.backlinks.total !== null && node.backlinks.entries.length < node.backlinks.total) lines.push('还有相关资料未列出；状态未知；原因缺资料；下一步由使用者继续读取相关资料。');
+    if (node.backlinks.total !== null && node.backlinks.entries.length < node.backlinks.total) lines.push('还有相关资料未列出；状态未知；原因缺资料；下一步由用户继续读取相关资料。');
   }
   return lines;
 }
 
-const MEMORY_NOTE = '记忆只供参考，不作为核对原始用例的资料或证据。';
+const MEMORY_NOTE = '记忆只供参考，不作为检查测试用例的资料或证据。';
 const ENTRY_QUALIFICATION = {
   verified: '', unverified: '',
-  withdrawn: '资料或证据已撤回，当前结论状态未知；原因缺资料；下一步由使用者重新核对当前资料。以下是当时保存的原文。\n',
+  withdrawn: '资料或证据已撤回，当前结论状态未知；原因缺资料；下一步由用户重新检查当前资料。以下是当时保存的原文。\n',
   superseded: '资料已有新版本，以下是当时保存的原文。\n',
 } as const satisfies Record<KnowledgeEntryStatus, string>;
 
@@ -824,7 +824,7 @@ function observationText(result: NonNullable<NodesOut['observability']>): string
     ].join('\n');
   }
   const detail = result.trace;
-  if (!detail) return '没有读到这次调用的步骤；状态未知；原因缺资料；下一步由使用者核对这次调用是否属于当前账户、是否还在保留期内，或稍后重读。';
+  if (!detail) return '没有读到这次调用的步骤；状态未知；原因缺资料；下一步由用户检查这次调用是否属于当前账户、是否还在保留期内，或稍后重读。';
   type Step = (typeof detail.roots)[number];
   const lines: string[] = [];
   const append = (node: Step, depth: number): void => {
@@ -841,13 +841,13 @@ function observationText(result: NonNullable<NodesOut['observability']>): string
 function supplementLines(supplements: NonNullable<NodesOut['supplements']>): string[] {
   const lines: string[] = [];
   for (const supplement of supplements) {
-    if (supplement.sources.length === 0) lines.push(`补充来源「${supplement.title}」是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由使用者核对这个知识库的来源。`);
+    if (supplement.sources.length === 0) lines.push(`补充来源“${supplement.title}”是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由用户检查这个知识库的来源。`);
     for (const source of supplement.sources) {
       if (source.text === null) {
-        lines.push(`补充来源「${supplement.title}」里的 ${source.label} 现在读不出：${source.unread ?? '原因没有查清'}；状态未知；原因缺资料；下一步由使用者核对这个来源。`);
+        lines.push(`补充来源“${supplement.title}”里的 ${source.label} 现在读不出：${source.unread ?? '原因没有查清'}；状态未知；原因缺资料；下一步由用户检查这个来源。`);
         continue;
       }
-      lines.push(`补充来源「${supplement.title}」（${source.label}）：你自己设的，没有经过正式发布的核对，不是手册。`, source.text);
+      lines.push(`补充来源“${supplement.title}”（${source.label}）：你自己设的，没有经过正式发布的检查，不是手册。`, source.text);
       if (source.truncated) lines.push('这份补充来源很长，只列出了开头；完整内容按它的引用读。');
     }
   }
@@ -867,9 +867,9 @@ function nodesText(v: NodesOut, context: TextContext): string {
         : context.searchQuery?.scope === 'shared' ? '共享空间'
           : '公共空间、个人空间及共享空间';
     const head = context.searchQuery
-      ? `用关键词「${context.searchQuery.search}」检索过${scopeLabel}，找到 ${v.matches.length} 份相关资料，仅作参考。`
+      ? `用关键词“${context.searchQuery.search}”检索过${scopeLabel}，找到 ${v.matches.length} 份相关资料，仅作参考。`
       : `找到 ${v.matches.length} 份相关资料，仅作参考。`;
-    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => voice.say(`${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`))].join('\n');
+    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => voice.say(`${warning.message}；下一步${warning.fix ?? '用户检查资料'}`))].join('\n');
   }
   if (v.call_status) {
     const status = v.call_status;
@@ -880,7 +880,7 @@ function nodesText(v: NodesOut, context: TextContext): string {
     const entryQualification = isKnowledgeEntryStatus(status) ? ENTRY_QUALIFICATION[status] : '';
     const withdrawn = content.structure?.grounds_withdrawn, hidden = content.structure?.grounds_withdrawn_hidden_count;
     const groundsWithdrawn = Array.isArray(withdrawn) && withdrawn.length > 0 || typeof hidden === 'number' && hidden > 0;
-    const groundsQualification = groundsWithdrawn && status !== 'withdrawn' ? '证据已撤回，当前结论状态未知；原因缺资料；下一步由使用者重新核对当前资料。以下是当时保存的结论。\n' : '';
+    const groundsQualification = groundsWithdrawn && status !== 'withdrawn' ? '证据已撤回，当前结论状态未知；原因缺资料；下一步由用户重新检查当前资料。以下是当时保存的结论。\n' : '';
     return entryQualification + groundsQualification + contentText(content, v.trace, context);
   }
   const nodes = v.nodes ?? [];
@@ -935,11 +935,11 @@ function resolveText(v: ResolveOut, context: TextContext): string {
   if (v.call_result === 'error' || v.resolution === undefined) return errorText(v, context);
   if (v.resolution === 'unresolved' && v.command_check?.evidence_status === 'not_in_manual') {
     const versionPrefix = v.command_check.version ? `版本 ${v.command_check.version} 的` : '';
-    return `在${versionPrefix}命令树中没有找到命令「${v.command_check.command}」。`;
+    return `在${versionPrefix}命令树中没有找到命令“${v.command_check.command}”。`;
   }
   const state = v.resolution === 'resolved' ? '已确认' : '未知';
-  const lines = [`原句核对状态${state}。`, ...v.references.map(reference => reference.text)];
-  if (state === '未知') lines.push('原因还没查清；下一步由使用者给出更完整的原句。');
+  const lines = [`原句检查状态${state}。`, ...v.references.map(reference => reference.text)];
+  if (state === '未知') lines.push('原因还没查清；下一步由用户给出更完整的原句。');
   return lines.join('\n');
 }
 
@@ -973,13 +973,13 @@ export function dispatchNoteLine(note: DispatchNote): string {
     && note.booking?.coverage_complete === false
   ) {
     const count = note.booking.declared_device_count;
-    const devices = typeof count === 'number' && Number.isInteger(count) && count >= 0 ? `共 ${count} 台设备` : '设备数量尚未核对';
+    const devices = typeof count === 'number' && Number.isInteger(count) && count >= 0 ? `共 ${count} 台设备` : '设备数量尚未检查';
     const next = noteNext(note);
-    return `核验正确（已确认）；本次没有上机验证，因为这次运行没有带着测试环境的预订；测试环境：${note.booking.target}（${devices}）${next ? `；下一步：${next}` : ''}。`;
+    return `核验正确（已确认）；本次没有测试执行，因为这次运行没有带着测试环境的预订；测试环境：${note.booking.target}（${devices}）${next ? `；下一步：${next}` : ''}。`;
   }
   const notRun = note.outcome === 'not_dispatched' || note.outcome === 'target_rejected' || note.outcome === 'proven_not_executed';
   if (note.result !== undefined && !notRun) {
-    return '设备输出已取回；状态未知；原因还没查清；下一步由模型核对设备输出。';
+    return '设备输出已取回；状态未知；原因还没查清；下一步由模型检查设备输出。';
   }
 
   if (callError) {
@@ -1000,18 +1000,18 @@ export function dispatchNoteLine(note: DispatchNote): string {
     const unjudged = '未取得用例在设备上的判断，状态未知；决定者程序仅披露派发记录';
     if (!note.missing_facts?.length) return `${message.replace(/[。；]?$/u, '')}；${unjudged}`;
     const fact = [...new Set(note.missing_facts.map((row) => row.fact))].join('；');
-    return `上机验证${labelOf('effect_outcome', note.outcome!)}：${fact}。下一步：${noteNext(note)}；${unjudged}`;
+    return `测试执行${labelOf('effect_outcome', note.outcome!)}：${fact}。下一步：${noteNext(note)}；${unjudged}`;
   }
-  return `${message}；状态未知；原因还没查清；下一步由使用者继续读取设备输出；决定者程序`;
+  return `${message}；状态未知；原因还没查清；下一步由用户继续读取设备输出；决定者程序`;
 }
 
 function submitLead(v: Pick<SubmitOut, 'acceptance' | 'step_name' | 'errors'>): string {
   const name = typeof v.step_name === 'string' ? v.step_name.trim() : '';
   const labeled = name.length > 0 ? name : null;
-  if (v.acceptance === 'accepted') return labeled ? `${labeled}已核对。` : '核对已完成。';
+  if (v.acceptance === 'accepted') return labeled ? `${labeled}已检查。` : '检查已完成。';
   // A check the Hub could not finish found nothing wrong: the reader is not sent to change a submission nobody has judged.
-  if ((v.errors?.length ?? 0) > 0 && v.errors!.every((error) => error.code === 'check_error')) return labeled ? `${labeled}没有核对完。` : '核对没有做完。';
-  return labeled ? `${labeled}有错误。` : '核对有错误。';
+  if ((v.errors?.length ?? 0) > 0 && v.errors!.every((error) => error.code === 'check_error')) return labeled ? `${labeled}没有检查完。` : '检查没有做完。';
+  return labeled ? `${labeled}有错误。` : '检查有错误。';
 }
 
 function submitText(v: SubmitOut, context: TextContext): string {
@@ -1028,7 +1028,7 @@ function submitText(v: SubmitOut, context: TextContext): string {
     lines.push(`资料已保存 ${saved.stored.length} 条，未保存 ${saved.not_stored.length} 条。`);
     for (const rejected of saved.not_stored) {
       const original = context.items?.find(item => item.id === rejected.item);
-      lines.push(`${original ? caseName(original, original.label, voice) : '资料未保存'}，${voice.say(rejected.reason)}；状态已确认；判断错误；原因缺资料；下一步由使用者补齐资料。`);
+      lines.push(`${original ? caseName(original, original.label, voice) : '资料未保存'}，${voice.say(rejected.reason)}；状态已确认；判断错误；原因缺资料；下一步由用户补齐资料。`);
     }
   }
   lines.push(...sayOnce(notes.map((note) => voice.say(dispatchNoteLine(note)))));

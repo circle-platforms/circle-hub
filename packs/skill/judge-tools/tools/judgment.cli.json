@@ -10,7 +10,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<记录JSON>",
+      "placeholder": "<records_json>",
       "type": "path"
     },
     {
@@ -18,7 +18,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<统计JSON>",
+      "placeholder": "<stats_json>",
       "type": "path"
     }
   ],

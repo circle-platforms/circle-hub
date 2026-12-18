@@ -11,7 +11,7 @@ import { planSubject } from '../functions/subject.ts';
 import { lockedTreeOf } from '../testing/locked-tree.ts';
 import { offlineValidation, type OfflineSubmissionItem } from '../testing/offline-hub.ts';
 import { fidelityBrief } from '../functions/fidelity.ts';
-import { main, planItems } from './submit-plans.ts';
+import { formatFidelityForRunPack, main, parseRunPackVersion, planItems, type HeldRunItem } from './submit-plans.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'synthetic-token-1234';
@@ -47,6 +47,7 @@ async function plans(files: Record<string, unknown>) {
 let RUN_ITEMS = ['doc:a', 'doc:b'];
 let RUN_RECOMPOSITION: Record<string, unknown> | undefined;
 let RUN_LATE: Record<string, unknown> | undefined;
+let RUN_PACK: string | undefined;
 const servers = new Set<ReturnType<typeof createServer>>();
 function withoutLate(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse): boolean {
   if (RUN_LATE !== undefined || request.method !== 'GET' || request.url !== `/run-export/${RUN}/late`) return false;
@@ -57,7 +58,7 @@ async function hub(answer: unknown, status = 200) {
   const seen: Array<{ url?: string; authorization?: string; body: any }> = [];
   const server = createServer((request, response) => {
     if (withoutLate(request, response)) return;
-    if (request.method === 'GET' && request.url === `/run-export/${RUN}/run`) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, items: RUN_ITEMS.map((id, index) => ({ id, fields: { autoid: `99000000000000010${index + 1}`, title: `合成用例 ${index + 1}`, ...(RUN_RECOMPOSITION ? { recomposition: { record: RUN_RECOMPOSITION } } : {}) } })) } })); return; }
+    if (request.method === 'GET' && request.url === `/run-export/${RUN}/run`) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, ...(RUN_PACK ? { pack: RUN_PACK } : {}), items: RUN_ITEMS.map((id, index) => ({ id, fields: { autoid: `99000000000000010${index + 1}`, title: `合成用例 ${index + 1}`, ...(RUN_RECOMPOSITION ? { recomposition: { record: RUN_RECOMPOSITION } } : {}) } })) } })); return; }
     if (request.method === 'GET' && request.url === `/run-export/${RUN}/late`) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(RUN_LATE)); return; }
     let body = '';
     request.on('data', (chunk) => { body += chunk; });
@@ -113,7 +114,7 @@ test('a case handed in as skipped is answered with the closing rule after the Hu
   assert.equal(result.code, 0);
   assert.deepEqual(stub.seen[0].body.params.arguments.items, [item('doc:a'), skipped], 'the skip reaches the Hub as written');
   assert.deepEqual(checkSent(stub.seen[0].body.params.arguments, RUN_ITEMS), [{ item: 'doc:a', ran: planChecks, problems: [] }]);
-  assert.match(result.out, /未完成 1（修复轮数用完 1）\n全文在 .+\n原始用例 990000000000000102 合成用例 2，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按原始用例继续编写；声明跳过不是已核验的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。\n$/);
+  assert.match(result.out, /未完成 1（修复轮数用完 1）\n全文在 .+\n测试用例 990000000000000102 合成用例 2，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。\n$/);
   const plain = await hub(said('受理'));
   assert.doesNotMatch((await run(plain.url, await plans({ '01.json': item('doc:a') }))).out, /还没有完成脚本编写/);
   await plain.close();
@@ -151,7 +152,7 @@ test('an HTTP failure and a protocol error say what happened', async () => {
   assert.match((await run(down.url, await plans({ '01.json': item('doc:a') }))).err, /Hub 答复 503/);
   await down.close();
   const refused = await hub({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: '合成错误' } });
-  assert.match((await run(refused.url, await plans({ '01.json': item('doc:a') }))).err, /JSON-RPC code -32603.*请核对原调用/);
+  assert.match((await run(refused.url, await plans({ '01.json': item('doc:a') }))).err, /JSON-RPC code -32603.*请检查原调用/);
   await refused.close();
 });
 
@@ -216,7 +217,7 @@ test('a final verification takes the same plan directory: files of items the run
     await stub2.close();
     assert.equal(none.code, 65);
     assert.equal(stub2.seen.length, 0);
-    assert.match(none.err, /--plans 目录里没有本次脚本编写的自动化用例，本次共有 1 条原始用例/);
+    assert.match(none.err, /--plans 目录里没有本次脚本编写的自动化用例，本次共有 1 条测试用例/);
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; }
 });
 
@@ -432,7 +433,7 @@ test('a malformed Hub address is a parameter failure before reading files or a t
   const reply = await run('not a URL', 'not-an-existing-plan-directory');
   assert.equal(reply.code, 64);
   assert.match(reply.err, /^参数无效：--hub/);
-  assert.match(reply.err, /HTTP\(S\).*核对 Hub 地址/);
+  assert.match(reply.err, /HTTP\(S\).*检查 Hub 地址/);
 });
 
 test('a record bound after the run started is the one the Hub resolves now: the local fidelity precheck reads it from the late export', async () => {
@@ -520,4 +521,129 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   assert.equal((sentItem.slots as any).plan[0].data.bucket, PROFILE_DOC.bed);
   assert.match((sentItem.slots as any).plan[0].data.steps[0].args[0], /^widget health interval 192\.0\.2\./);
   assert.equal(JSON.parse(await readFile(join(dir, '01.json'), 'utf8')).schema, 'plan-ir@1');
+});
+
+test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case-compile@3.30.33 and passes through for 3.31.0', async () => {
+  assert.equal(parseRunPackVersion('case-compile@3.30.33'), '3.30.33');
+  assert.equal(parseRunPackVersion('case-compile@3.31.0'), '3.31.0');
+  assert.equal(parseRunPackVersion(undefined), null);
+
+  const record = {
+    schema: 'recompose-record@2',
+    test_case_identifier: { id: 'doc:a' },
+    test_objective: { text: 'Configure interval', verbatim: true },
+    traceability: {
+      source_atoms: [
+        { id: 'A1', kind: 'action', text: 'Configure interval 60' },
+        { id: 'E1', kind: 'expectation', text: 'Interval is 60' },
+      ],
+    },
+    preconditions: [],
+    test_inputs: { actions: [{ atom_id: 'A1', text: 'Configure interval 60', parameter_bindings: [] }] },
+    expected_results: { statement: { text: 'Interval is 60', verbatim: true }, method: null, slots: [] },
+    open_issues: [],
+  };
+  const plan = {
+    bucket: 'bed-0',
+    blocks: [],
+    steps: [{ object: 'Device_0', method: 'cli', args: ['interval 60'], keywords: {} }],
+    expects: [{ text: '60', quote: { text: 'Interval is 60', reference: 'doc:a#1' }, after: 1 }],
+    replacements: [],
+  };
+  const v3Digest = '3'.repeat(64);
+  const v2Digest = '2'.repeat(64);
+  const outboundInput = [{
+    item: 'doc:a',
+    handling: 'handled',
+    slots: {
+      plan: [{
+        text: 'p',
+        quotes: [],
+        data: {
+          ...plan,
+          fidelity: {
+            brief_sha256: v3Digest,
+            steps: [{
+              n: 'A1',
+              verdict: 'preserved',
+              step_indices: [1],
+              rationale: '第 1 步实现',
+              model_judgment: {
+                status: 'unconfirmed',
+                decided_by: 'model',
+                model_version: 'plumb-v1',
+                task: 'choice',
+                choice: 'preserved',
+                confidence: 0.9,
+              },
+            }],
+            disclosure: '已保留',
+            model_disclosure: {
+              status: 'unconfirmed',
+              decided_by: 'model',
+              model_version: 'plumb-v1',
+            },
+          },
+        },
+      }],
+    },
+  }];
+  const held = new Map<string, HeldRunItem>([['doc:a', { label: '990000000000000101 合成用例 1', recomposition: record }]]);
+
+  const for330 = formatFidelityForRunPack(outboundInput, held, parseRunPackVersion('case-compile@3.30.33'), () => v2Digest);
+  assert.notEqual(for330, outboundInput);
+  const f330 = (for330[0]!.slots as any).plan[0].data.fidelity;
+  assert.equal(f330.brief_sha256, v2Digest);
+  assert.equal(f330.model_disclosure.status, '未确认');
+  assert.equal(f330.model_disclosure.decided_by, '模型');
+  assert.equal(f330.steps[0].model_judgment.status, '未确认');
+  assert.equal(f330.steps[0].model_judgment.decided_by, '模型');
+
+  // Original input must remain untouched.
+  const fOrig = (outboundInput[0]!.slots as any).plan[0].data.fidelity;
+  assert.equal(fOrig.brief_sha256, v3Digest);
+  assert.equal(fOrig.model_disclosure.status, 'unconfirmed');
+  assert.equal(fOrig.model_disclosure.decided_by, 'model');
+
+  const for331 = formatFidelityForRunPack(outboundInput, held, parseRunPackVersion('case-compile@3.31.0'), () => v2Digest);
+  assert.equal(for331, outboundInput);
+  assert.equal((for331[0]!.slots as any).plan[0].data.fidelity.brief_sha256, v3Digest);
+  assert.equal((for331[0]!.slots as any).plan[0].data.fidelity.model_disclosure.status, 'unconfirmed');
+
+  const forUnknown = formatFidelityForRunPack(outboundInput, held, null, () => v2Digest);
+  assert.equal(forUnknown, outboundInput);
+
+  // End-to-end submission against run-export pack version 3.30.33 and 3.31.0.
+  const brief = fidelityBrief('doc:a', record, plan)!;
+  const validPlan = {
+    ...plan,
+    fidelity: {
+      brief_sha256: brief.brief_sha256,
+      steps: [{ n: 'A1', verdict: 'preserved', step_indices: [1], rationale: '第 1 步实现' }],
+      disclosure: '已保留',
+    },
+  };
+  RUN_ITEMS = ['doc:a'];
+  RUN_RECOMPOSITION = record;
+  try {
+    const dir = await plans({ '01.json': { item: 'doc:a', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: validPlan }] } } });
+    RUN_PACK = 'case-compile@3.30.33';
+    const stub330 = await hub(said('受理'));
+    const res330 = await run(stub330.url, dir);
+    await stub330.close();
+    assert.equal(res330.code, 0, res330.err);
+    assert.equal(stub330.seen.length, 1);
+
+    RUN_PACK = 'case-compile@3.31.0';
+    const stub331 = await hub(said('受理'));
+    const res331 = await run(stub331.url, dir);
+    await stub331.close();
+    assert.equal(res331.code, 0, res331.err);
+    assert.equal(stub331.seen.length, 1);
+    assert.equal(stub331.seen[0]!.body.params.arguments.items[0].slots.plan[0].data.fidelity.brief_sha256, brief.brief_sha256);
+  } finally {
+    RUN_ITEMS = ['doc:a', 'doc:b'];
+    RUN_RECOMPOSITION = undefined;
+    RUN_PACK = undefined;
+  }
 });

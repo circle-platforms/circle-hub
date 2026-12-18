@@ -18,7 +18,7 @@ test('request references inherit run visibility in both readers without broadeni
   const run=RunRecord.parse({...runRecord,runner:alice.id,version:'10.6',build:'rel_demo_10_6_1',started_at:'2026-10-24T00:00:00.000Z',submission_due:'2026-10-26T00:00:00.000Z'});
   const stored=await putRun(kit.store,run,run.started_at);
   const requests=createRequestService(kit);
-  const fields={kind:'repair' as const,audience:alice.id,due:'2026-10-26T00:00:00.000Z',missing:'合成缺口',next_action:'原样重交',source:stored.digest,code:'missing_input'};
+  const fields={kind:'repair' as const,audience:alice.id,due:'2026-10-26T00:00:00.000Z',missing:'合成缺口',next_action:'原样重新提交',source:stored.digest,code:'missing_input'};
   const question=await requests.write({...fields,run:run.run});
   const pack=await requests.write({...fields,pack_digest:'a'.repeat(64)});
   const hypothesis=await kit.store.put({kind:'claim',schema:'hypothesis-set@1',provenance:'projected',body:{run:run.run,hypotheses:[],residual:{status:'open'},next_request:'rec:'+question.digest}});

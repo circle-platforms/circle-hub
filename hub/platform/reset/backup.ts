@@ -73,7 +73,7 @@ export async function nativeResetBackup(context: PlatformContext, postgres: Post
     return { directory, tables };
   } catch {
     await source.query('ROLLBACK').catch(() => {});
-    throw new Error('重建前备份或试恢复未能核对；原数据库和服务未改，检查备份工具与私有目录后重试');
+    throw new Error('重建前备份或试恢复未能验证；原数据库和服务未改，检查备份工具与私有目录后重试');
   } finally {
     await source.close();
     if (verificationCreated) await withSession(postgres.connector, 'postgres', async session => {

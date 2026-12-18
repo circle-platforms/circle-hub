@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "template-gap",
-  "version": "1.2.26",
+  "version": "1.2.27",
   "kind": "workflow",
   "title": "模板缺口检查",
   "description": "文档级核验模板 v3 全部 24 类，并从锁定构建的用例索引核验每个已解析命令的 9 类覆盖；缺输入写明补齐动作、对象和期限",
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f0b97b01763ccddd4b1a438f4c14788d8b27942e33c9119a98990438bf148417",
-      "size": 8846
+      "sha256": "8b33437bd814d855bb0f588ca9acc07fb2909ccc43ed35d3cf041476b62858bb",
+      "size": 9055
     },
     {
       "path": "checks.json",
@@ -38,12 +38,12 @@
     },
     {
       "path": "examples/command_unknown_commands.json",
-      "sha256": "756168550b48cc359ecc6480562058c9df3b035514740e5cf41fd86497c37178",
+      "sha256": "bd5f55fe03e27594a05adff6c4ea971db9f4eadfdd723b44c6648c27edceb703",
       "size": 94895
     },
     {
       "path": "examples/command_unknown_entries.json",
-      "sha256": "00a18dc180093ae01b61f43765b86b7666e0cbb3083031cd0e9c5c724cc64618",
+      "sha256": "4d1a318807de5be0cb4cb0ce2078c73ce4e3cda986c76cc99d873633efd67956",
       "size": 96997
     },
     {
@@ -118,12 +118,12 @@
     },
     {
       "path": "functions/index.ts",
-      "sha256": "656cf9754c6626604e4a1495b9e27e08ba5a4a0b5061a0dc5257f300e5eac755",
+      "sha256": "e96e64046bdb8327c07b5e7ad7eff582dffd0c165420ec8aa56b0cc73b93b344",
       "size": 10378
     },
     {
       "path": "functions/project.ts",
-      "sha256": "cc9217050d2ca31497911389cd809970cde7439e1d8120d20f7f24e72174e59f",
+      "sha256": "90aa2cfe4450610034adb085c159c4415713bae96c2625889dec0231bc749d9a",
       "size": 26942
     },
     {
@@ -163,7 +163,7 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "c69a55f46082b6f898266567c93b3e85c9979f813a0be8d0621aec078bb6b342",
+      "sha256": "ac0f63ecd1d6f15e50b1ee8ae6494c5bdb752e8d7c041def4afb0880b7c1ab80",
       "size": 1713
     },
     {
@@ -283,7 +283,7 @@
     },
     {
       "path": "tools/prepare-claims.ts",
-      "sha256": "edf78552c3be69f6cdb966cb281ca22b0955045bdd47d2dc3a04d3b7122f8793",
+      "sha256": "55161cee3bf67db59b5e6e0e10d2e19ce47970b9231bdf46ca19372f0620ed4b",
       "size": 4584
     },
     {

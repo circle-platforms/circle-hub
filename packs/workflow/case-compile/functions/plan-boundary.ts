@@ -15,7 +15,7 @@ const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':check
 const LOCAL_INTERPRETER='quote@1';
 const PLACES_OF:Record<string,string>={quoteSubject:'quotePlaces'};
 export const LATER_STAGE:Readonly<Record<string,string>>={
- scenario_fidelity:'场景保真审计在计划写完后由流水线内部计算简报、审计并把判断写进 data.fidelity；submit-plans 发送前用同一个 fidelityProblems 函数复核',
+ scenario_fidelity:'场景保真审计在计划写完后由流水线内部计算简报、审计并把判断写入 data.fidelity；submit-plans 发送前用同一个 fidelityProblems 函数复核',
 };
 export interface HubCheckCoverage {
  check:string;requirements:string[];ran:boolean;
@@ -42,7 +42,7 @@ export function notRunReason(check:typeof CHECKS.checks[number]):string|null{
   return null;
  }
  if(fn===undefined||subject===undefined)return '这条检查没有声明包内函数或条目取材函数';
- if(subject.export==='workbookSubject')return '这条检查核对上传的工作簿；计划阶段还没有工作簿';
+ if(subject.export==='workbookSubject')return '这条检查验证上传的工作簿；计划阶段还没有工作簿';
  if(MODULES[fn.module]?.[fn.export??'default']===undefined||MODULES[subject.module]?.[subject.export]===undefined)return `本地没有载入 ${fn.module}（${fn.export??'default'}）`;
  if('catalog' in check&&selectionOf(check)===undefined)return '这条检查读命令目录但没有声明目录选择函数；Hub 读整棵目录，本地不重放这种读法';
  return null;
@@ -87,8 +87,8 @@ export function problemsOf(outcome:Outcome):BoundaryProblem[]{
 }
 
 function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'>}{
- if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:`前置检查 contract_shape 驳回了这份计划（${listed(found.blocked.map(row=>`${row.pointer}（${row.code}）`),3)}），Hub 在这些驳回改好前不核引文；先改前置`}};
- if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`前置检查还缺「${String(found.missing)}」，Hub 在补齐前不核引文`}};
+ if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:`运行前提检查 contract_shape 驳回了这份计划（${listed(found.blocked.map(row=>`${row.pointer}（${row.code}）`),3)}），Hub 在这些驳回改好前不检查引文；先改运行前提`}};
+ if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`运行前提检查还缺“${String(found.missing)}”，Hub 在补齐前不检查引文`}};
  if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'计划槽位、冻结的合约或清单读不出，没有可核的引文；先改结构，或重新下载本次运行'}};
  const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree));
  const rows=done.outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);

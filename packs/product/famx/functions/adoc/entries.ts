@@ -88,7 +88,7 @@ export function produceAdocEntries(mapped: Mapped, options: AdocEntryOptions): P
   const fragmentOf = (fragment: { selector: string; range?: [number, number];applicability?:FragmentRef['applicability'] }, where: string): FragmentRef | null => {
     const cite = citationFor(mapped.model, fragment.selector, fragment.range);
     if (cite === null || cite.sha256 === '') {
-      unresolved.push(`${where} 的片段 ${fragment.selector}${fragment.range === undefined ? '' : ` 范围 [${fragment.range[0]}, ${fragment.range[1]})`} 没有已核对的原文行`);
+      unresolved.push(`${where} 的片段 ${fragment.selector}${fragment.range === undefined ? '' : ` 范围 [${fragment.range[0]}, ${fragment.range[1]})`} 没有已验证的原文行`);
       return null;
     }
     return {
@@ -170,14 +170,14 @@ export function produceAdocEntries(mapped: Mapped, options: AdocEntryOptions): P
     const unresolved=nodes.some(node=>node===null);
     const missing=signature.words.filter((_,index)=>nodes[index]===null&&signature.drift_slots[index]).map(words=>words.join(' '));
     const existing=byBlock.get(block);
-    if(missing.length&&existing){existing.data={...existing.data,form:'signature_drift',signature_literals:[{primary:missing[0],alternatives:missing}],drift:{missing,next_action:'手册与命令树维护者核对这条完整定义后重产'}};structuralWarnings.push(`${block.cite.file}:${block.cite.selector}：结构签名漂移：${missing.join('、')}；下一步核对手册与锁定树后重产`);}
+    if(missing.length&&existing){existing.data={...existing.data,form:'signature_drift',signature_literals:[{primary:missing[0],alternatives:missing}],drift:{missing,next_action:'手册与命令树维护者检查这条完整定义后重产'}};structuralWarnings.push(`${block.cite.file}:${block.cite.selector}：结构签名漂移：${missing.join('、')}；下一步检查手册与锁定树后重产`);}
     const chapter=byBlock.get(block);
     if(chapter&&!unresolved){for(const part of block.sourceGroup===undefined?[block]:groups.get(block.sourceGroup)??[block]){const entry=byBlock.get(part);if(entry)removed.add(entry);}}
     const inherited={...(chapter?.data??{})};delete inherited.command_literals;delete inherited.command_mentions;delete inherited.drift;
     for(let index=0;index<nodes.length;index++){
       const node=nodes[index];if(!node)continue;const problem=parameterProblem(signature,node.signatures);
       if(problem)structuralWarnings.push(`${block.cite.file}:${block.cite.selector}：${signature.command}：${problem}`);
-      add({kind:'definition',path:node.path,statement:signature.command+(signature.parameters?' '+signature.parameters:''),data:{...inherited,form:'signature',words:signature.words[index],signature:signature.command,params:signature.params,parameter_authorities:node.signatures.map(row=>({reference:row.reference??null,params:row.params})),signature_literals:[{primary:signature.words[index]!.join(' '),alternatives:[signature.words[index]!.join(' ')]}],signature_structure:'famx-adoc-signature-structure@1',parameters_verified:!problem,...(problem?{missing:problem,next_action:'核对锁定命令树的参数声明和手册原件后重产'}:{})},fragments:chapter?.fragments??[fragment],applicability:chapter?.applicability??null},undefined,[bySelector.get(block.selector!)!.index,index+1]);
+      add({kind:'definition',path:node.path,statement:signature.command+(signature.parameters?' '+signature.parameters:''),data:{...inherited,form:'signature',words:signature.words[index],signature:signature.command,params:signature.params,parameter_authorities:node.signatures.map(row=>({reference:row.reference??null,params:row.params})),signature_literals:[{primary:signature.words[index]!.join(' '),alternatives:[signature.words[index]!.join(' ')]}],signature_structure:'famx-adoc-signature-structure@1',parameters_verified:!problem,...(problem?{missing:problem,next_action:'检查锁定命令树的参数声明和手册原件后重产'}:{})},fragments:chapter?.fragments??[fragment],applicability:chapter?.applicability??null},undefined,[bySelector.get(block.selector!)!.index,index+1]);
     }
   }
   const unplaced: Unplaced[] = [];
@@ -192,7 +192,7 @@ export function produceAdocEntries(mapped: Mapped, options: AdocEntryOptions): P
         code: 'famx.adoc.fragment_not_cited',
         message: `有 ${unresolved.length} 个片段翻不成 text@1 引用，整组没有产出：${unresolved.slice(0, 5).join('；')}${unresolved.length > 5 ? ' 等' : ''}`,
         next_action:
-          '这些片段的选择器不是本映射发出的引用键，或者它指的块、表格行没有已核对的原文行；核对映射（尤其表格行的引用）后按同一修订号重跑。失败结果不能替换旧知识根。',
+          '这些片段的选择器不是本映射发出的引用键，或者它指的块、表格行没有已验证的原文行；检查映射（尤其表格行的引用）后按同一修订号重跑。失败结果不能替换旧知识根。',
       },
     };
   }
@@ -203,7 +203,7 @@ export function produceAdocEntries(mapped: Mapped, options: AdocEntryOptions): P
   if (reference.length > 0) {
     warnings.push(
       `有 ${reference.length} 条标为参考（data.reference_only）的条目带命令字面，共 ${new Set(reference.flatMap(literalsOf)).size} 个。` +
-        '示例不参与命令关系判定：字面保留在 data.reference，不写入共用关系核验器读取的顶层字段。读时视图、评审与回归核对原文时仍要按 data.reference_only 分流参考条目；本包不改 K1。',
+        '示例不参与命令关系判定：字面保留在 data.reference，不写入共用关系核验器读取的顶层字段。读时视图、评审与回归检查原文时仍要按 data.reference_only 分流参考条目；本包不改 K1。',
     );
   }
   return { ok: true, entries:entries.filter(entry=>!removed.has(entry)).sort((a,b)=>order.get(a)![0]-order.get(b)![0]||order.get(a)![1]-order.get(b)![1]), unplaced, warnings };

@@ -70,7 +70,7 @@ test('an unreachable read names the missing fact and the next step, and the call
   assert.equal(result.retry?.code,'SOURCE_UNREACHABLE');
   assert.equal(result.inputError?.code,'SOURCE_RETRYABLE');
   assert.match(result.inputError?.message??'',/连不上来源/);
-  assert.equal(result.inputError?.fix,'稍后用同样参数重新开始；仍失败请管理员核对资源地址与网络');
+  assert.equal(result.inputError?.fix,'稍后用同样参数重新开始；仍失败请管理员检查资源地址与网络');
   assert.match(result.reason,/circle-hub resource show /);
   const shown=`${result.inputError?.message??''} ${result.inputError?.fix??''}`;
   assert.equal(shown.includes('192.0.2.1'),false);

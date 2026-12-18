@@ -50,7 +50,7 @@ function discloseGeneric(fields: readonly ReleaseField[], callerIsAdmin: boolean
   const mismatched = fields.filter((row) => row.matches === false);
   if (mismatched.length === 0) return '程序已判定为错误';
   if (!callerIsAdmin) return '这次核验的值与放行所需不一致';
-  return mismatched.map((row) => `${row.field} 执行器或放行所需摘要 ${digest12(row.expected_sha256)}，这次核对摘要 ${digest12(row.actual_sha256)}`).join('；');
+  return mismatched.map((row) => `${row.field} 执行器或放行所需摘要 ${digest12(row.expected_sha256)}，这次检查摘要 ${digest12(row.actual_sha256)}`).join('；');
 }
 
 /**
@@ -82,9 +82,9 @@ function withExplain(input: NextInput, body: string): string {
 
 function nextIdentity(input: NextInput): string {
   if (input.callerIsAdmin) {
-    return withExplain(input, '按执行器声明的测试环境和清单重新开始运行并重新核验，再发起上机验证；或者登记一个和这次核验一致的执行器');
+    return withExplain(input, '按执行器声明的测试环境和清单重新开始运行并重新核验，再发起测试执行；或者登记一个和这次核验一致的执行器');
   }
-  return '先确认预订的是哪个测试环境，用它对应的运行环境配置重新开始运行并重新核验，再发起上机验证；预订和配置都没错时，请管理员核对执行器的声明';
+  return '先确认预订的是哪个测试环境，用它对应的运行环境配置重新开始运行并重新核验，再发起测试执行；预订和配置都没错时，请管理员检查执行器的声明';
 }
 
 function nextWarrant(input: NextInput): string {
@@ -93,30 +93,30 @@ function nextWarrant(input: NextInput): string {
   const executor = input.executor ?? '<执行器>';
   if (!versions) {
     return input.callerIsAdmin
-      ? withExplain(input, `核对执行器指定的核验函数和这次核验所用的是不是同一个；不是就用 circle-hub executor warrant ${executor} <核验函数@版本> 改成这次核验所用的，再发起上机验证`)
-      : '请管理员核对这个测试环境的执行器指定的核验函数；当前账户先不要再发起这次上机验证';
+      ? withExplain(input, `检查执行器指定的核验函数和这次核验所用的是不是同一个；不是就用 circle-hub executor warrant ${executor} <核验函数@版本> 改成这次核验所用的，再发起测试执行`)
+      : '请管理员检查这个测试环境的执行器指定的核验函数；当前账户先不要再发起这次测试执行';
   }
   if (versions.newer) {
     return input.callerIsAdmin
-      ? withExplain(input, `工作流发布了新版本，执行器指定的还是旧版本：先用 circle-hub executor warrant ${executor} ${versions.actual} 把指定的核验函数改成这次核验所用的版本，再用 circle-hub executor show ${executor} 核对输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents ${executor} <槽位>=<文档名> 登记，然后发起上机验证`)
-      : '请管理员把这个测试环境的执行器更新到这次核验所用的版本；更新后再发起上机验证，自动化用例不用改';
+      ? withExplain(input, `工作流发布了新版本，执行器指定的还是旧版本：先用 circle-hub executor warrant ${executor} ${versions.actual} 把指定的核验函数改成这次核验所用的版本，再用 circle-hub executor show ${executor} 检查输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents ${executor} <槽位>=<文档名> 登记，然后发起测试执行`)
+      : '请管理员把这个测试环境的执行器更新到这次核验所用的版本；更新后再发起测试执行，自动化用例不用改';
   }
   // The run's version is the earlier one. Which of the two is in use is not known here: a run started before the newer version
   // was published is started again; an executor changed ahead of the publication is the administrator's to put right.
   return input.callerIsAdmin
     ? withExplain(input, `这次核验用的版本比执行器指定的早。工作流现行的版本已经是执行器指定的那个时，重新开始运行并重新核验；现行的还是这次核验所用的那个时，是执行器改早了，发布新版本或用 circle-hub executor warrant ${executor} ${versions.actual} 把执行器改回（现行版本用 circle-hub pack list 看）`)
-    : '重新开始运行并重新核验，再发起上机验证；重新开始后仍然这样被拒，请管理员核对这个测试环境的执行器指定的版本';
+    : '重新开始运行并重新核验，再发起测试执行；重新开始后仍然这样被拒，请管理员检查这个测试环境的执行器指定的版本';
 }
 
 function nextResultErrors(input: NextInput): string {
-  return withExplain(input, '按核验返回的错误逐条改正，核验正确后再发起上机验证');
+  return withExplain(input, '按核验返回的错误逐条改正，核验正确后再发起测试执行');
 }
 
 function nextGeneric(input: NextInput): string {
   if (input.callerIsAdmin) {
-    return withExplain(input, '按上面的错误补齐后，再发起上机验证');
+    return withExplain(input, '按上面的错误补齐后，再发起测试执行');
   }
-  return '能在产物或预订上改的，改正后再发起上机验证；其余请管理员按放行条件逐条对照处理';
+  return '能在产物或预订上改的，改正后再发起测试执行；其余请管理员按放行条件逐条对照处理';
 }
 
 export const REFUSAL_CONDITIONS: readonly RefusalConditionSpec[] = [
@@ -169,7 +169,7 @@ export function hasSupersededManifest(check?: RefusedCheck): boolean {
 }
 
 export const REOPEN_WITH_DECLARED_DOCUMENTS = '按测试环境声明的文档重新开始运行';
-export const DECLARE_INPUT_DOCUMENT = '请管理员给这个测试环境的执行器补上文档声明，再发起上机验证';
+export const DECLARE_INPUT_DOCUMENT = '请管理员给这个测试环境的执行器补上文档声明，再发起测试执行';
 export function wrongInputDocument(check: RefusedCheck): boolean {
   return check.satisfied === false && check.condition.startsWith('proof.input_document.');
 }
@@ -181,19 +181,19 @@ export function releaseNextStep(check: RefusedCheck, input: NextInput): string {
   if (undeclaredInputDocument(check)) {
     const slot = check.condition.slice('proof.input_document_declared.'.length);
     return input.callerIsAdmin
-      ? withExplain(input, `用 circle-hub executor documents ${input.executor ?? '<执行器>'} ${slot}=<文档名> 补上槽位 ${slot} 的文档名，再发起上机验证`)
+      ? withExplain(input, `用 circle-hub executor documents ${input.executor ?? '<执行器>'} ${slot}=<文档名> 补上槽位 ${slot} 的文档名，再发起测试执行`)
       : DECLARE_INPUT_DOCUMENT;
   }
   if (wrongInputDocument(check)) return REOPEN_WITH_DECLARED_DOCUMENTS;
   if (hasSupersededManifest(check)) {
     return input.callerIsAdmin
-      ? withExplain(input, '用 circle-hub executor update 按清单的现行修订重新登记执行器；清单由普通变量指定时更新该变量，再发起上机验证')
+      ? withExplain(input, '用 circle-hub executor update 按清单的现行修订重新登记执行器；清单由普通变量指定时更新该变量，再发起测试执行')
       : UPDATE_MANIFEST;
   }
   if (check.satisfied === null) {
     return input.callerIsAdmin
-      ? withExplain(input, '补齐缺失事实后再发起上机验证')
-      : '请管理员补齐缺失事实并查看放行条件逐条对照；当前账户先不要再发起这次上机验证';
+      ? withExplain(input, '补齐缺失事实后再发起测试执行')
+      : '请管理员补齐缺失事实并查看放行条件逐条对照；当前账户先不要再发起这次测试执行';
   }
   const spec = specFor(check.condition);
   const told = { ...input, fields: check.fields };
@@ -228,12 +228,12 @@ export function formatReleaseRefusal(input: RefusalTextInput): string {
     const spec = specFor(check.condition);
     const name = spec?.name ?? check.label;
     const detail = (spec ?? { disclose: discloseGeneric }).disclose(check.fields, input.callerIsAdmin);
-    return `「${name}」判定为错误。${detail}。`;
+    return `“${name}”判定为错误。${detail}。`;
   });
   const uncheckedLine =
     unchecked.length === 0
       ? ''
-      : `另有 ${unchecked.length} 条因为上面的错误还没有核对。`;
+      : `另有 ${unchecked.length} 条因为上面的错误还没有检查。`;
   return [
     `放行条件里有 ${errors.length} 条错误。`,
     errorLines.join(''),
@@ -243,5 +243,5 @@ export function formatReleaseRefusal(input: RefusalTextInput): string {
 }
 
 export function releaseRefusalDiagnosed(message: string): boolean {
-  return message.includes('放行条件里有 ') || (message.includes('另有 ') && message.includes('还没有核对'));
+  return message.includes('放行条件里有 ') || (message.includes('另有 ') && message.includes('还没有检查'));
 }

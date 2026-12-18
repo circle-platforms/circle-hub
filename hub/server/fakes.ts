@@ -707,7 +707,7 @@ export class FakeRuns implements RunsService {
       return {
         call_result: 'error',
         acceptance: 'not_accepted',
-        errors: [{ code: 'SUBMISSION_SCHEMA_VIOLATION', message: '提交结构或条目投影违规：run 不是运行编号', fix: '按槽位模式改正后重交', path: '/run' }],
+        errors: [{ code: 'SUBMISSION_SCHEMA_VIOLATION', message: '提交结构或条目投影违规：run 不是运行编号', fix: '按槽位模式改正后重新提交', path: '/run' }],
       };
     }
     const stored = await this.#visible(user, runId);
@@ -747,7 +747,7 @@ export class FakeRuns implements RunsService {
         errors: parsed.error.issues.slice(0, 5).map((issue) => ({
           code: 'SUBMISSION_SCHEMA_VIOLATION',
           message: `提交结构或条目投影违规：${issue.message}`,
-          fix: '按槽位模式改正后重交',
+          fix: '按槽位模式改正后重新提交',
           path: pointerOfPath(issue.path),
           rounds_left: 1,
         })),
@@ -755,7 +755,7 @@ export class FakeRuns implements RunsService {
         cross_item: [],
       };
     } else if (effective === null) {
-      result = { ...base, acceptance: 'not_accepted', errors: [{code:'SUBMISSION_SCHEMA_VIOLATION',message:'本次提交没有可沿用或显式声明的模型身份',fix:'本会话显式声明 model_identity，或带原先声明身份的同一 Circle 会话重交',path:'/model_identity'}], partitions: empty, cross_item: [] };
+      result = { ...base, acceptance: 'not_accepted', errors: [{code:'SUBMISSION_SCHEMA_VIOLATION',message:'本次提交没有可沿用或显式声明的模型身份',fix:'本会话显式声明 model_identity，或带原先声明身份的同一 Circle 会话重新提交',path:'/model_identity'}], partitions: empty, cross_item: [] };
     } else if (parsed.data.notes === 'quote-mismatch') {
       result = {
         ...base,

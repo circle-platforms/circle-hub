@@ -1,6 +1,6 @@
 ---
 name: xml-format
-description: 读取并解析有序 XML 元素树原文结构与位置片段时使用：提供规范选择器与逐字引文，不承担工作角色判断。
+description: Read and parse ordered XML element trees and command trees into canonical XPath-style selectors, position fragments, and verbatim quotations without assigning business roles. Triggers on Chinese phrases like “解析 XML 元素树”, “提取命令树结构”, or “按选择器定位 XML 片段”.
 ---
 
 # XML 格式读取

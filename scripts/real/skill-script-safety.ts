@@ -40,9 +40,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/open-compile.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [tool, 'status', '--base-url', url, '--key-stdin'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 })",
-  snippetSha256: '3e2ea7fa609b993728b03e0ac467a52d80cb67f7ae1d6de5e46747db5941f6ec',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '用当前 Node 运行已装 plumb 技能的 tools/plumb.ts，子命令固定为 status，地址来自开编译的 --plumb 参数，密钥只从标准输入传入，60 秒超时；不经 shell。',
+  snippetSha256: 'c853f3e4f0365e3b56d7067fa2455ef120c6fd010bcc95eed8d47a3bbbf425e7',
+  reviewer: 'Claude', date: '2026-12-19',
+  reason: '用当前 Node 运行已装 plumb skill 的 tools/plumb.ts，子命令固定为 status，地址来自开编译的 --plumb 参数，密钥只从标准输入传入，60 秒超时；不经 shell。2026-12-19 复核：仅报错提示用语统一（技能→skill、核对→检查），调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [join(skillsRoot, skill, 'tools', tool), ...args], { stdio: ['pipe', 'pipe', 'pipe'] })",
@@ -58,15 +58,15 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: "rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`))",
-  snippetSha256: '9b54d5045e735a3e3a55dc314df7220a25f690b72fcc049901e330712e9317a9',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。',
+  snippetSha256: '3110841bc23aebcfe3f4976f809cc46378f53bfbbc54cda12aabadd0ccd938a6',
+  reviewer: 'Claude', date: '2026-12-19',
+  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：仅同类函数内文案统一，调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: '1931e812e2cf86d25e6ebc79c21006af379d90d2a5e0d85e7968ee7efbd4b086',
-  reviewer: 'Claude', date: '2026-12-07',
-  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。',
+  snippetSha256: 'a2541b593ff30a016295c46eff56711757b02e1483263d075a4f5daeaf4cec23',
+  reviewer: 'Claude', date: '2026-12-19',
+  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核：仅同类函数内文案统一，调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(temporary, path)',

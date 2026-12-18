@@ -72,7 +72,7 @@ export async function narrowSubjectRead(declaration: NarrowCheckRead, subject: u
     return gap(`收窄索引超过 ${maxBytes} 字节读取上限`, '调高 max_bytes（不超过核心上限）或减少每条目的键后重读', 'budget_exhausted');
   const view = parse(read.text);
   if (!view || read.revision !== bound.build.root || view.product !== bound.product || view.build.root !== bound.build.root || view.build.build !== bound.build.build || view.kind !== bound.kind || view.key !== bound.key || JSON.stringify(view.fields ?? null) !== JSON.stringify(bound.fields ?? null))
-    return gap('收窄响应缺少与已绑定视图一致的身份、字段或修订依据', '重读已绑定视图的同一修订并核对响应身份');
+    return gap('收窄响应缺少与已绑定视图一致的身份、字段或修订依据', '重读已绑定视图的同一修订并检查响应身份');
   const hashes = [...new Set(result.keys.flatMap(key => Object.hasOwn(view.keys, key) ? view.keys[key] : []))];
   if (Object.keys(view.keys).some(key => !result.keys.includes(key)))
     return gap('收窄响应包含未请求的键', '按声明的键重新读取索引');

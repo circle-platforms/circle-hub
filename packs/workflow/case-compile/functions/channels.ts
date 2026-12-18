@@ -30,7 +30,7 @@ export function volumeOrder<T extends VolumeCase>(inputs: readonly T[]): { order
 export function movedText(moved: readonly MovedCase[], titles: ReadonlyMap<string, string> = new Map()): string {
   if (!moved.length) return '';
   const named = moved.map((row) => `${row.autoid}${titles.get(row.autoid) ? ` ${titles.get(row.autoid)}` : ''}`);
-  return `原始用例 ${named.join('、')} 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。`;
+  return `测试用例 ${named.join('、')} 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。`;
 }
 
 export interface ConflictRow { combination: string; source: string; side_a: Array<{ autoid: string; title: string; commands: string[] }>; side_b: Array<{ autoid: string; title: string; commands: string[] }> }
@@ -44,7 +44,7 @@ export function volumeProblems(inputs: readonly VolumeCase[]): ConflictRow[] {
 const caseNames = (cases: ConflictRow['side_a']): string => `${cases.slice(0, 5).map((row) => `${row.autoid}${row.title ? ` ${row.title}` : ''} 的命令 ${row.commands.slice(0, 3).join('；')}`).join('、')}${cases.length > 5 ? ` 等 ${cases.length} 个用例` : ''}`;
 export function conflictText(row: ConflictRow): string {
   const same = row.side_a.length === 1 && row.side_b.length === 1 && row.side_a[0].autoid === row.side_b[0].autoid;
-  return `${same ? '同一条自动化用例中' : '同一份自动化用例 Excel 中'}有产品文档声明不能一起使用的命令，一组来自原始用例 ${caseNames(row.side_a)}，另一组来自原始用例 ${caseNames(row.side_b)}`;
+  return `${same ? '同一条自动化用例中' : '同一份自动化用例 Excel 中'}有产品文档声明不能一起使用的命令，一组来自测试用例 ${caseNames(row.side_a)}，另一组来自测试用例 ${caseNames(row.side_b)}`;
 }
 export function planProblems(profile: CaseProfile): Array<{ combination: string; source: string; a: string[]; b: string[] }> {
   return volumeConflicts([{ id: '', profile }]).map((conflict) => {
@@ -55,5 +55,5 @@ export function planProblems(profile: CaseProfile): Array<{ combination: string;
 export function planConflictText(row: ReturnType<typeof planProblems>[number]): string {
   return `自动化用例中有产品文档声明不能一起使用的命令，一组是 ${row.a.slice(0, 3).join('；')}，另一组是 ${row.b.slice(0, 3).join('；')}`;
 }
-export const PLAN_CONFLICT_FIX = '下一步由编写模型去掉自行添加的那组命令；两组命令都是原始用例要求时，请使用者决定是否修改原始用例。其余原始用例可单独继续脚本编写';
-export const CONFLICT_FIX = '下一步把不能一起使用的命令分别放在两份自动化用例 Excel 中做上机验证；原始用例要求一起使用时，请使用者决定是否修改原始用例';
+export const PLAN_CONFLICT_FIX = '下一步由编写模型去掉自行添加的那组命令；两组命令都是测试用例要求时，请用户决定是否修改测试用例。其余测试用例可单独继续脚本编写';
+export const CONFLICT_FIX = '下一步把不能一起使用的命令分别放在两份自动化用例 Excel 中做测试执行；测试用例要求一起使用时，请用户决定是否修改测试用例';

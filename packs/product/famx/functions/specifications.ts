@@ -14,7 +14,7 @@ export function productDocument(text: string): boolean {
 export function specificationScope(read:Record<string,unknown>):{fetch:string[];sources?:Record<string,string|string[]>;note:string} {
  if(!Object.hasOwn(read,SPEC_LIST))return {fetch:[SPEC_LIST],note:'规格目录尚未读取；下一步自动读取配置目录清单'};
  const result=read[SPEC_LIST];
- if(!isRecord(result)||result.ok!==true||result.parser!=='json@1'||!isRecord(result.model)||result.model.complete!==true||!Array.isArray(result.model.files))return {fetch:[],note:'规格目录清单未完整读取，不移动不分版本的根；下一步资源管理员核对目录与权限后重跑同步'};
+ if(!isRecord(result)||result.ok!==true||result.parser!=='json@1'||!isRecord(result.model)||result.model.complete!==true||!Array.isArray(result.model.files))return {fetch:[],note:'规格目录清单未完整读取，不移动不分版本的根；下一步资源管理员检查目录与权限后重跑同步'};
  const files=result.model.files;
  if(files.some(file=>!isRecord(file)||typeof file.path!=='string'||typeof file.name!=='string'||file.path.split('/').some(p=>!p||p==='.'||p==='..'||/[;\\\u0000-\u001f]/.test(p))))return {fetch:[],note:'规格目录清单含无效成员，不移动不分版本的根；下一步修正目录成员后重读'};
  const selected=files.filter(file=>productDocument(file.name+' '+(typeof file.title==='string'?file.title:'')));

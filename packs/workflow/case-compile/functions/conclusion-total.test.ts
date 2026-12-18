@@ -20,7 +20,7 @@ test('failed cases preserve unverified attribution and invalid candidates as cas
 });
 test('device pass remains an unconfirmed report and output names match the generated volumes',()=>{
   const assembly=assemble(['a'],[dispatch('first','a')]);const input={name:'synthetic',generatedAt:'synthetic',assembly,notes:{cases:{}},originals:{a:{title:'synthetic',lines:[]}},excluded:[],files:{pass:{sha256:'a'.repeat(64)},unsuccessful:null},logs:{}} as unknown as ReportInput;
-  const text=caseConclusion(input,assembly.cases[0]);assert.equal(text,'原始用例 a synthetic：上机验证通过。');const report=deliveryReport(input);
+  const text=caseConclusion(input,assembly.cases[0]);assert.equal(text,'测试用例 a synthetic：测试执行通过。');const report=deliveryReport(input);
   assert.match(report,/^# 交付报告 — synthetic\n> 生成 synthetic\n\n原始脑图共 1 条用例：生成成功 1 条，失败 0 条。\n/);assert.doesNotMatch(text+report,/已确认|已核实|Hub|运行器/);assert.ok(!report.split('交付物：').at(-1)!.includes('unsuccessful_cases.xlsx'));
 });
 
@@ -38,7 +38,7 @@ test('all structural gaps, attributions and named exits survive even alongside a
   const text=caseConclusion(input,outcome);
   assert.match(text,/原因：缺资料、编写模型的问题/);
   assert.match(text,/first missing；second missing/);
-  assert.match(text,/由Hub重评，期限 2026-11-16 09:00；由使用者处理具名请求，期限 2026-11-17 09:00/);
+  assert.match(text,/由Hub重评，期限 2026-11-16 09:00；由用户处理具名请求，期限 2026-11-17 09:00/);
   assert.equal(caseBasisOf({...exported,result:{...exported.result,partitions:{pending:[...exported.result.partitions.pending,...exported.result.partitions.pending]}}},run,'a'),null);
 });
 
@@ -58,7 +58,7 @@ test('an audited device pass preserves its original observation and remains unkn
   assert.equal(closed.history[0].reported_verdict,'pass');
   assert.equal(closed.history[0].accepted_as_fact,false);
   const input={originals:{a:{title:'synthetic'}}} as unknown as ReportInput;
-  assert.match(caseConclusion(input,closed),/上机 1 次、写过 3 版自动化用例，没有得到可采用的通过结论。/);
+  assert.match(caseConclusion(input,closed),/测试执行 1 次、写过 3 版自动化用例，没有得到可采用的通过结论。/);
   assert.doesNotMatch(caseConclusion(input,closed),/都没有通过|已确认|原因：编写模型/);
 });
 

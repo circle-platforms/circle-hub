@@ -67,8 +67,8 @@ const text = (label: string, description: string, extra: Omit<Partial<Option>, '
 const repeated = (label: string, description: string, extra: Omit<Partial<Option>, 'type' | 'label' | 'description' | 'multiple'> = {}) => ({ ...text(label, description, extra), multiple: true as const });
 const flag = (label: string, description: string, hidden = false) => ({ type: 'boolean' as const, label, description, ...(hidden ? { hidden: true as const } : {}) });
 const positional = (name: string, label: string, description: string, required = true, schema: Schema = stringSchema, dynamicChoices = false, choices?: readonly { value: string; label: string }[]): Parameter => ({ name, label, description, required, schema, ...(choices ? { choices } : {}), ...(dynamicChoices ? { dynamicChoices: true as const } : {}) });
-const user = () => positional('user', '账户', '现有账户名或成员编号；原账户服务核对是否存在', true, stringSchema, true);
-const team = () => positional('team', '团队', '团队编号；成员读取时只显示所属团队的名称', true, teamSchema, true);
+const user = () => positional('user', '账户', '现有账户名或用户编号；原账户服务检查是否存在', true, stringSchema, true);
+const team = () => positional('team', '团队', '团队编号；用户读取时只显示所属团队的名称', true, teamSchema, true);
 const pack = () => positional('pack', '工作流', '已发布的工作流包号，不带版本；包准入仍由 registry 校验', true, packSchema, true);
 const resource = () => positional('resource', '资源', '现有业务系统资源编号', true, stringSchema, true);
 /** Who may use a knowledge base an administrator decides on, from the contract; the words are the goal page's. */
@@ -76,9 +76,9 @@ const FLOW_VISIBILITY = KnowledgeFlowVisibilityDecision.shape.visibility.options
 const FLOW_VISIBILITY_WORDS: Record<(typeof FLOW_VISIBILITY)[number], string> = { personal: '只给维护人自己用', public: '通用：大家按各自读产品的权限用' };
 const as = text('读取账户', '现有 --as 参数；写操作仍由原处理函数拒绝此参数', { hidden: true });
 const note = text('说明', '分配或撤回记录的说明');
-const reason = text('理由', '必填、至多 500 字符；原服务检查凭据内容，不在表单中替代扫描', { required: true, schema: { type: 'string', minLength: 1, maxLength: 500 } });
+const reason = text('理由', '必填、最多 500 字符；原服务检查凭据内容，不在表单中替代扫描', { required: true, schema: { type: 'string', minLength: 1, maxLength: 500 } });
 const teamOption = text('团队', '与个人位置参数互斥的团队编号', { schema: teamSchema, dynamicChoices: true });
-const resourceAudienceOptions = { team: teamOption, all: flag('全体成员', '与 --team 互斥；接入后显式分配给全体启用账户') };
+const resourceAudienceOptions = { team: teamOption, all: flag('全体用户', '与 --team 互斥；接入后显式分配给全体启用账户') };
 const memberName = () => positional('name', '账户名', '由 records 校验：1–100 字符，无控制字符及首尾空白');
 const product = text('产品', '产品包声明的名称或产品号，由知识服务解析', { required: true, dynamicChoices: true });
 const line = text('版本线', '产品的版本线；存在性由知识服务检查', { dynamicChoices: true });
@@ -98,7 +98,7 @@ const assign = (action: 'assign' | 'unassign') => define(['pack', action], actio
     rules: [{ oneOf: [{ required: ['user', 'pack'], not: { required: ['team'] } }, { required: ['team', 'pack'], not: { required: ['user'] } }] }],
   });
 const resourceAssign = (action: 'assign' | 'unassign') => define(['resource', action], action === 'assign' ? '分配资源' : '撤回资源分配', sources.resource,
-  [resource()], { team: teamOption, all: flag('全体成员', '与 --team 互斥；显式分配给全体启用账户'), note }, {
+  [resource()], { team: teamOption, all: flag('全体用户', '与 --team 互斥；显式分配给全体启用账户'), note }, {
     rules: [{ oneOf: [{ required: ['team'], not: { required: ['all'], properties: { all: { const: true } } } }, { required: ['all'], properties: { all: { const: true } }, not: { required: ['team'] } }] }],
   });
 const resourceOptions = {
@@ -118,45 +118,45 @@ const secretOptions = {
   history: flag('版本记录', '显示已登记的版本记录，不显示密钥值'),
   'env-file': text('环境文件', 'Hub 所在机器上的显式输入文件；模块导入和形状导出不读取它'),
   key: repeated('环境键映射', '每项写成环境键=密钥名'), basic: repeated('Basic 映射', '每项写成用户键:密码键=密钥名'),
-  'dry-run': flag('只检查', '核对输入但不写入'),
+  'dry-run': flag('只检查', '检查输入但不写入'),
 };
-const executorOptions = { secret: flag('退役参数', '原命令保留明确拒绝 --secret；密钥值不得作为 argv', true) };
+const executorOptions = { secret: flag('退役参数', '原命令保留明确拒绝 --secret；密钥值不能作为 argv', true) };
 const uploadedReference = text('上传原件引用', '当前账户可读取的完整 src 引用，不接受片段；与本机文件互斥', { schema: { type: 'string', pattern: '^src:[0-9a-f]{64}$' } });
 const sourceRules: Schema[] = [{ oneOf: [{ required: ['file'], not: { required: ['reference'] } }, { required: ['reference'], not: { required: ['file'] } }] }];
 const sourceVariants = (names: readonly string[]): PositionalVariant[] => [{ option: 'reference', present: false, names: [...names, 'file'] }, { option: 'reference', present: true, names }];
 const executorAssign = (action: 'assign' | 'unassign') => define(['executor', action], action === 'assign' ? '分配测试环境' : '撤回测试环境分配', sources.executor,
   [positional('executor', '执行器', '已登记的测试环境执行器编号', true, stringSchema, true)],
-  { team: text('团队', '现有团队编号；与账户互斥', { schema: teamSchema, dynamicChoices: true }), user: text('账户', '现有账户名或成员编号；与团队互斥', { dynamicChoices: true }) },
+  { team: text('团队', '现有团队编号；与账户互斥', { schema: teamSchema, dynamicChoices: true }), user: text('账户', '现有账户名或用户编号；与团队互斥', { dynamicChoices: true }) },
   { rules: [{ oneOf: [{ required: ['team'], not: { required: ['user'] } }, { required: ['user'], not: { required: ['team'] } }] }] });
 const leaseSource = { file: 'hub/server/cli-admin.ts', symbol: 'leaseCommand' };
 const bedSource = { file: 'hub/server/cli-job.ts', symbol: 'bedCommand' };
 const maintenanceReason = text('理由', '必填；由原命令与服务核验并写入动作记录', { required: true });
-const leasePrefix = () => positional('prefix', '租约前缀', '已发布工作流声明下的登记前缀，原命令核对归属', true, stringSchema, true);
+const leasePrefix = () => positional('prefix', '租约前缀', '已发布工作流声明下的登记前缀，原命令检查归属', true, stringSchema, true);
 const bedExecutor = () => positional('executor', '执行器', '已登记的测试环境执行器编号', true, stringSchema, true);
 
 export const COMMAND_PARAMETERS = {
   'init-admin': define(['init-admin'], '建立第一位管理员', { file: 'hub/server/cli-admin.ts', symbol: 'initAdminCommand' }, [{ ...memberName(), required: false }], { 'password-stdin': flag('从标准输入读密码', '不设置时由现有命令生成初始密码') }, { stdin: [{ key: '管理员密码', enabledByOption: 'password-stdin', sensitive: true, description: '12–256 字符，无控制字符；仅通过 readSecret/stdin 传递' }], sensitiveOutput: true }),
-  'user.create': define(['user', 'create'], '建立账户', sources.user, [{ ...memberName(), required: false }], { role: text('角色', '缺省为普通成员；首次建管理员可省略名称', { schema: { type: 'string', enum: [...PERMISSION_ROLE] }, choices: PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })) }), as }, { sensitiveOutput: true, validationNotes: ['已有管理员时账户名必填；仅首次管理员可由原处理函数补默认名称'] }),
+  'user.create': define(['user', 'create'], '建立账户', sources.user, [{ ...memberName(), required: false }], { role: text('角色', '缺省为普通用户；首次建管理员可省略名称', { schema: { type: 'string', enum: [...PERMISSION_ROLE] }, choices: PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })) }), as }, { sensitiveOutput: true, validationNotes: ['已有管理员时账户名必填；仅首次管理员可由原处理函数补默认名称'] }),
   'user.list': define(['user', 'list'], '列出账户', sources.user, [], { json: flag('JSON 输出', '不含密码材料或令牌值') }),
   'user.disable': define(['user', 'disable'], '停用账户', sources.user, [user()], { as }),
   'user.enable': define(['user', 'enable'], '启用账户', sources.user, [user()], { as }),
-  'user.rename': define(['user', 'rename'], '修改账户名', sources.user, [user(), positional('name', '新名称', '由原账户服务核对名称和重名')], { as }),
-  'user.set-role': define(['user', 'set-role'], '修改角色', sources.user, [user(), positional('role', '角色', '管理员或普通成员', true, { type: 'string', enum: [...PERMISSION_ROLE] }, false, PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })))], { as }),
+  'user.rename': define(['user', 'rename'], '修改账户名', sources.user, [user(), positional('name', '新名称', '由原账户服务检查名称和重名')], { as }),
+  'user.set-role': define(['user', 'set-role'], '修改角色', sources.user, [user(), positional('role', '角色', '管理员或普通用户', true, { type: 'string', enum: [...PERMISSION_ROLE] }, false, PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })))], { as }),
   'user.password-reset': define(['user', 'password-reset'], '重置初始密码', sources.user, [user()], { as }, { sensitiveOutput: true }),
-  'user.delete': define(['user', 'delete'], '检查并确认删除账户', sources.user, [positional('user', '成员编号', '永久删除只接受成员编号', true, userSchema, true)], { 'dry-run': flag('只检查', '不能和 --confirm 同时使用'), json: flag('JSON 输出', '输出检查或回执'), confirm: flag('确认删除', '确认须带原检查的 operation-id'), 'operation-id': text('操作编号', '照抄检查返回的编号'), 'expected-state': text('检查状态', '照抄检查返回值'), epoch: text('检查代数', '照抄检查返回值'), 'handover-to': text('接收管理员', '可选，默认最早在职管理员；可写用户名或成员编号'), as }, { rules: [{ not: { required: ['confirm', 'dry-run'], properties: { confirm: { const: true }, 'dry-run': { const: true } } } }], validationNotes: ['永久删除的预览、确认、operation-id 校验仍全部由原处理函数执行'] }),
+  'user.delete': define(['user', 'delete'], '检查并确认删除账户', sources.user, [positional('user', '用户编号', '永久删除只接受用户编号', true, userSchema, true)], { 'dry-run': flag('只检查', '不能和 --confirm 同时使用'), json: flag('JSON 输出', '输出检查或回执'), confirm: flag('确认删除', '确认须带原检查的 operation-id'), 'operation-id': text('操作编号', '照抄检查返回的编号'), 'expected-state': text('检查状态', '照抄检查返回值'), epoch: text('检查代数', '照抄检查返回值'), 'handover-to': text('接收管理员', '可选，默认最早在职管理员；可写用户名或用户编号'), as }, { rules: [{ not: { required: ['confirm', 'dry-run'], properties: { confirm: { const: true }, 'dry-run': { const: true } } } }], validationNotes: ['永久删除的预览、确认、operation-id 校验仍全部由原处理函数执行'] }),
   'team.create': define(['team', 'create'], '建立团队', sources.team, [positional('name', '团队名', '由 records 校验名称，团队不嵌套')], {}),
   'team.list': define(['team', 'list'], '列出团队', sources.team, [], {}),
   'team.show': define(['team', 'show'], '查看团队', sources.team, [team()], {}),
   'team.delete': define(['team', 'delete'], '删除团队并撤回其分配', sources.team, [team()], {}),
   'team.add': define(['team', 'add'], '加入团队成员', sources.team, [team(), user()], {}),
   'team.remove': define(['team', 'remove'], '移出团队成员', sources.team, [team(), user()], {}),
-  'token.issue': define(['token', 'issue'], '签发令牌', sources.token, [user()], { label: text('标签', '至多 100 字符，无控制字符'), raw: flag('原始输出', '只在 stdout 一次性输出令牌'), as }, { sensitiveOutput: true }),
+  'token.issue': define(['token', 'issue'], '签发令牌', sources.token, [user()], { label: text('标签', '最多 100 字符，无控制字符'), raw: flag('原始输出', '只在 stdout 一次性输出令牌'), as }, { sensitiveOutput: true }),
   'token.revoke': define(['token', 'revoke'], '撤销令牌', sources.token, [positional('token', '令牌编号', '令牌编号，不是令牌值', true, tokenSchema)], { as }),
   'token.list': define(['token', 'list'], '列出令牌', sources.token, [{ ...user(), required: false }], {}),
   'pack.publish': define(['pack', 'publish'], '发布包目录', sources.pack, [positional('directory', '目录', 'Hub 所在机器上的包目录')], { stage: flag('按清单暂存', '只复制 pack.json 列出的文件'), 'dry-run': flag('只检查', '执行发布检查但不保存发布记录'), 'answer-request': repeated('作答请求', '可重复，值为待作答的请求摘要') }),
   'pack.assign': assign('assign'), 'pack.unassign': assign('unassign'),
-  'pack.install': define(['pack', 'install'], '安装通用技能', sources.pack, [positional('pack', '通用技能版本', '已发布的技能包号@精确版本，安装后沿现有全员规则可用', true, stringSchema, true)], {}),
-  'pack.uninstall': define(['pack', 'uninstall'], '卸载通用技能', sources.pack, [positional('pack', '通用技能', '包号，不带版本；旧运行仍按冻结摘要复核', true, packSchema, true)], {}),
+  'pack.install': define(['pack', 'install'], '安装通用 skill', sources.pack, [positional('pack', '通用 skill 版本', '已发布的 skill 包号@精确版本，安装后沿现有全员规则可用', true, stringSchema, true)], {}),
+  'pack.uninstall': define(['pack', 'uninstall'], '卸载通用 skill', sources.pack, [positional('pack', '通用 skill', '包号，不带版本；旧运行仍按冻结摘要复核', true, packSchema, true)], {}),
   'pack.activate': define(['pack', 'activate'], '启用产品知识来源', sources.pack, [positional('pack', '产品知识来源', '已发布的产品包号，不带版本；由原 registry 核验', true, packSchema, true)], {}),
   'pack.deactivate': define(['pack', 'deactivate'], '停用产品知识来源', sources.pack, [positional('pack', '产品知识来源', '已启用的产品包号，不带版本', true, packSchema, true)], {}),
   'pack.grant-publish': define(['pack', 'grant-publish'], '授予发布权', sources.pack, [user()], {}),
@@ -177,18 +177,18 @@ export const COMMAND_PARAMETERS = {
   'executor.disable': define(['executor', 'disable'], '停用执行器', sources.executor, [positional('executor', '执行器', '现有执行器编号', true, stringSchema, true)], executorOptions),
   'executor.assign': executorAssign('assign'), 'executor.unassign': executorAssign('unassign'),
   'doc.put': define(['doc', 'put'], '登记命名文档', { file: 'hub/server/cli-admin.ts', symbol: 'docCommand' }, [positional('name', '文档名', '命名文档的固定名称，由既有文档服务校验'), positional('file', '文档文件', '本机 CLI 的文件；网页使用上传原件引用', false)], { reference: uploadedReference }, { rules: sourceRules, variants: sourceVariants(['name']) }),
-  'lease.register': define(['lease', 'register'], '登记租约前缀归属', leaseSource, [leasePrefix()], { owner: text('登记所有者', '启用的账户名或编号；由原命令核对', { required: true, dynamicChoices: true }), reason: maintenanceReason, as }),
+  'lease.register': define(['lease', 'register'], '登记租约前缀归属', leaseSource, [leasePrefix()], { owner: text('登记所有者', '启用的账户名或编号；由原命令检查', { required: true, dynamicChoices: true }), reason: maintenanceReason, as }),
   'lease.unregister': define(['lease', 'unregister'], '注销租约前缀登记', leaseSource, [leasePrefix()], { reason: maintenanceReason, as }),
-  'lease.release': define(['lease', 'release'], '强制释放租约键', leaseSource, [positional('key', '租约键', '原命令在释放前及事务守卫内核对未终态作业；本地释放不证明远端停止', true, stringSchema, true)], { reason: maintenanceReason, as }),
+  'lease.release': define(['lease', 'release'], '强制释放租约键', leaseSource, [positional('key', '租约键', '原命令在释放前及事务守卫内检查未终态作业；本地释放不证明远端停止', true, stringSchema, true)], { reason: maintenanceReason, as }),
   'bed.baseline.record': define(['bed', 'baseline', 'record'], '登记干净基线', bedSource, [bedExecutor()], { probe: text('探针', '执行器声明的探针编号，由原服务核验', { required: true, dynamicChoices: true }), reason: text('说明', '可选的登记说明') }),
   'bed.hold.clear': define(['bed', 'hold', 'clear'], '结清运行环境占用', bedSource, [bedExecutor()], { reason: maintenanceReason }),
-  'knowledge.sync': define(['knowledge', 'sync'], '同步知识来源', { file: 'hub/knowledge/cli.ts', symbol: 'parseKnowledgeSyncArgs' }, [], { product, line, 'dry-run': flag('只检查', '不保存同步产物'), recheck: flag('重新检查', '重新核对已知来源'), 'include-unreleased': flag('包含未发布构建', '同步未标为已发布的构建'), 'max-age': text('来源缓存秒数', '原解析允许 0 或至多 10 位十进制非负整数秒；0 强制重新读取', { schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,9})$' } }) }),
+  'knowledge.sync': define(['knowledge', 'sync'], '同步知识来源', { file: 'hub/knowledge/cli.ts', symbol: 'parseKnowledgeSyncArgs' }, [], { product, line, 'dry-run': flag('只检查', '不保存同步产物'), recheck: flag('重新检查', '重新检查已知来源'), 'include-unreleased': flag('包含未发布构建', '同步未标为已发布的构建'), 'max-age': text('来源缓存秒数', '原解析允许 0 或最多 10 位十进制非负整数秒；0 强制重新读取', { schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,9})$' } }) }),
   'knowledge.seed': define(['knowledge', 'seed'], '建立版本线知识树', { file: 'hub/knowledge/seed.ts', symbol: 'parseKnowledgeSeedArgs' }, [], { product, line: { ...line, required: true }, build: text('构建', '可选的实际构建名', { dynamicChoices: true }), basis: text('理由', '去除首尾空白后 1–500 字，单行；原知识解析器执行此校验', { required: true }), 'dry-run': flag('只检查', '不保存产物') }),
   'knowledge.reproject': define(['knowledge', 'reproject'], '重做已有知识投影', { file: 'hub/knowledge/reproject.ts', symbol: 'parseKnowledgeReprojectArgs' }, [positional('product', '产品', '产品名或产品号', true, stringSchema, true), positional('line', '版本线', '已有版本线', true, stringSchema, true)], {}),
-  'knowledge.flows': define(['knowledge', 'flows'], '列出成员建的知识库', sources.knowledge, [], { json: flag('JSON 输出', '只含标识、标题、维护人、来源和谁能用，不含知识库里的内容'), as }),
-  'knowledge.flow-set': define(['knowledge', 'flow-set'], '决定谁能用成员建的一个知识库', sources.knowledge, [
-    positional('flow', '知识库', '成员建的知识库的标识，knowledge flows 列出', true, contract(KnowledgeFlowDefinition.shape.id)),
-    positional('visibility', '谁能用', '只给维护人自己用，或通用；成员在定义里写的 visibility 只是申请', true, { type: 'string', enum: [...FLOW_VISIBILITY] }, false, FLOW_VISIBILITY.map(value => ({ value, label: FLOW_VISIBILITY_WORDS[value] }))),
+  'knowledge.flows': define(['knowledge', 'flows'], '列出用户建的知识库', sources.knowledge, [], { json: flag('JSON 输出', '只含标识、标题、维护人、来源和谁能用，不含知识库里的内容'), as }),
+  'knowledge.flow-set': define(['knowledge', 'flow-set'], '决定谁能用用户建的一个知识库', sources.knowledge, [
+    positional('flow', '知识库', '用户建的知识库的标识，knowledge flows 列出', true, contract(KnowledgeFlowDefinition.shape.id)),
+    positional('visibility', '谁能用', '只给维护人自己用，或通用；用户在定义里写的 visibility 只是申请', true, { type: 'string', enum: [...FLOW_VISIBILITY] }, false, FLOW_VISIBILITY.map(value => ({ value, label: FLOW_VISIBILITY_WORDS[value] }))),
   ], { reason: text('理由', '可选，一行，记进这次决定里', { schema: { type: 'string', minLength: 1, maxLength: 500 } }) }),
   'knowledge.retract': define(['knowledge', 'retract'], '撤回已有知识依据', sources.knowledge, [], { entry: repeated('条目记录', '条目记录摘要'), run: repeated('运行', '运行编号'), object: repeated('对象', '对象摘要'), reason }, { rules: [{ anyOf: [{ required: ['entry'] }, { required: ['run'] }, { required: ['object'] }] }] }),
 } as const;
@@ -256,7 +256,7 @@ export function commandParameterHelp(id: CommandParameterId): string {
 const validator = new AjvJsonSchemaValidator();
 export function buildCommandArgv(id: CommandParameterId, values: Record<string, unknown>): string[] {
   const definition: Definition = COMMAND_PARAMETERS[id], shape = commandParameterShape(id);
-  if (!validator.getValidator(shape.argumentSchema)(values).valid) throw new UsageError('参数不符合命令登记；请核对必填项、范围和互斥选项');
+  if (!validator.getValidator(shape.argumentSchema)(values).valid) throw new UsageError('参数不符合命令登记；请检查必填项、范围和互斥选项');
   const variant = definition.variants.find(candidate => Object.hasOwn(values, candidate.option) === candidate.present), names = variant?.names ?? definition.positionals.map(parameter => parameter.name);
   const argv = [...definition.path];
   for (const name of names) if (values[name] !== undefined) argv.push(String(values[name]));

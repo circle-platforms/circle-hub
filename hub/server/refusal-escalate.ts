@@ -225,17 +225,17 @@ export function categoryCloseOf(category: CallErrorCategory | null, retryAfterSe
   if (category === null) return null;
   switch (category) {
     case '参数无效':
-      return '照原样重试不会成功。请按上面的输入格式示例核对并替换占位值；改后仍被拒绝，就停止重试，把这条错误原样报告给使用者';
+      return '照原样重试不会成功。请按上面的输入格式示例检查并替换占位值；改后仍被拒绝，就停止重试，把这条错误原样报告给用户';
     case '无权限':
       return '请按这次拒绝给出的具体授权出口处理；未给出对象和授权方式时，请维护者补齐，停止重复同一请求';
     case '不存在':
-      return '请用本次返回的可读名称和列表覆盖范围核对对象；仍未找到时停止重试并报告使用者';
+      return '请用本次返回的可读名称和列表覆盖范围检查对象；仍未找到时停止重试并报告用户';
     case '已被占用':
-      return '请核对这次返回的具体冲突对象和处置方式；缺少时请维护者补齐，不凭类别改订其他对象';
+      return '请检查这次返回的具体冲突对象和处置方式；缺少时请维护者补齐，不凭类别改订其他对象';
     case '暂时不可用': {
       return typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0
-        ? `请等待 ${retryAfterSeconds} 秒后原样重试一次；仍不可用，就停止重试并报告使用者`
-        : '本次未给出重试时刻；请按已披露故障核对，缺少具体下一步时请维护者补齐';
+        ? `请等待 ${retryAfterSeconds} 秒后原样重试一次；仍不可用，就停止重试并报告用户`
+        : '本次未给出重试时刻；请按已披露故障检查，缺少具体下一步时请维护者补齐';
     }
   }
 }
@@ -291,7 +291,7 @@ export function formatCategoryCallError(options: {
   const next = asSentence(
     typeof options.fix === 'string' && options.fix.trim().length > 0
       ? options.fix
-      : '缺少本次拒绝的具体下一步，请维护者补齐后按原请求核对',
+      : '缺少本次拒绝的具体下一步，请维护者补齐后按原请求检查',
   );
   return `${options.category}：${fact}${next}`;
 }
@@ -299,7 +299,7 @@ export function formatCategoryCallError(options: {
 
 export function withEscalatedFix(error: ProtocolError, parts: EscalationParts): ProtocolError {
   if (parts.fixSuffix === null || isEscalatedError(error)) return error;
-  const base = typeof error.fix === 'string' && error.fix.length > 0 ? error.fix : '缺少本次拒绝的具体下一步，请维护者补齐后按原请求核对';
+  const base = typeof error.fix === 'string' && error.fix.length > 0 ? error.fix : '缺少本次拒绝的具体下一步，请维护者补齐后按原请求检查';
   const head = /[。！？]$/.test(base.trim()) ? base.trim() : `${base.trim()}。`;
   return { ...error, recommendation_warrant: REFUSAL_ESCALATION_WARRANT, fix: `${head}${parts.fixSuffix}。` };
 }

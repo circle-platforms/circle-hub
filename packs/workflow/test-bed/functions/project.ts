@@ -8,7 +8,7 @@
 //   workflow's cap; a grant failure is the Hub's LEASE_UNAVAILABLE with the earliest free moment);
 // - extend / release: one item for the booking (the `booking` parameter names the booking run; the run starts with it
 //   as predecessor), the lease operation on every key the frozen view marks mine, or the honest refusal
-//   "你没有持有这个预订" when the lineage holds nothing.
+//   "您没有持有这个预订" when the lineage holds nothing.
 // The frozen groups carry the raw manifest, the normalized parameters and the frozen lease view, so the check
 // recomputes everything from them (functions/conclude.ts is the one computation both sides use).
 import type { LeaseOp } from '../../../../contracts/generated/vocabulary.ts';
@@ -81,7 +81,7 @@ export default function project(input: unknown): Out | Failure {
   const inputs = Array.isArray(params.inputs) ? params.inputs : [];
   const slot = inputs.find((candidate): candidate is Slot => isRecord(candidate) && candidate.slot === 'inventory');
   if (slot === undefined || slot.model === null || slot.model === undefined) {
-    return failure('test-bed.no_inventory', '没有自动化测试环境清单', '在 inputs.inventory 里写命名文档 {"external": "doc:doc:<名字>"}（管理员用 circle-hub doc put 发布）');
+    return failure('test-bed.no_inventory', '没有测试环境清单', '在 inputs.inventory 里写命名文档 {"external": "doc:doc:<名字>"}（管理员用 circle-hub doc put 发布）');
   }
   const read = readParameters(isRecord(params.parameters) ? params.parameters : {});
   if ('code' in read) return failure(read.code, read.message, read.fix, [], read.pointer === undefined ? {} : { pointer: read.pointer });
@@ -90,7 +90,7 @@ export default function project(input: unknown): Out | Failure {
   if (!manifest.ok) {
     return failure(
       'test-bed.manifest_invalid',
-      `自动化测试环境清单有 ${manifest.problems.length} 个问题，整份拒绝`,
+      `测试环境清单有 ${manifest.problems.length} 个问题，整份拒绝`,
       manifest.problems[0] === undefined ? '按清单的形状（test-bed-manifest@1）改正后重新发布' : `${manifest.problems[0].pointer === '' ? '整份' : manifest.problems[0].pointer}：${manifest.problems[0].fix}`,
       manifest.problems.slice(0, 100).map((problem: { pointer: string; message: string; fix: string }) => ({ code: 'test-bed.manifest_problem', message: `${problem.pointer === '' ? '整份' : problem.pointer}：${problem.message}（处理：${problem.fix}）` })),
     );
@@ -175,7 +175,7 @@ export default function project(input: unknown): Out | Failure {
     if (!planned.ok) return failure(planned.failure.code, planned.failure.message, planned.failure.fix, [], planned.failure.pointer === undefined ? {} : { pointer: planned.failure.pointer });
     const plan = planned.plan;
     const pointer = inventory === null ? null : devicePointer(slot.model, plan.bed, plan.device);
-    if (inventory === null || pointer === null) return failure('test-bed.unknown_bed', `清单里找不到设备 ${plan.device} 的位置`, '用当前清单重开运行');
+    if (inventory === null || pointer === null) return failure('test-bed.unknown_bed', `清单里找不到设备 ${plan.device} 的位置`, '用当前清单重新创建运行');
     const mode = 'mode' in plan && typeof plan.mode === 'string' ? plan.mode : null;
     const label = `${plan.bed}/${plan.device}`;
     const target = { inventory, device: pointer, label, line: plan.line, ...(mode === null ? {} : { mode }), keys: [plan.key] };
