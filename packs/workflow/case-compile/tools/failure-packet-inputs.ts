@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { buildFailurePacket, COMMAND_ENTRIES_MAX, packetProblems, renderFailurePacket, type FailurePacket, type PacketFile, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import { buildFailurePacket, packetProblems, renderFailurePacket, type FailurePacket, type PacketFile, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
 import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { parsePriorPlanSnapshot, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
@@ -46,14 +46,12 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   // Commands: what the device rejected first, then what the plan sends, each once by its place in the locked tree.
   const commands: Array<{ command: string; path: string | null; text: string }> = [], seen = new Set<string>();
   const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...(snapshot?.blocks ?? []).map((b) => ({ command: b.commandText ?? '', must: false }))];
-  let more = 0;
   for (const want of wanted) {
     if (!want.command.trim() || params.knowledge === null) continue;
     const path = commandPath(params.knowledge, want.command), node = path === null ? undefined : params.knowledge.nodes.get(path);
     if (path === null || node === undefined) { if (want.must) commands.push({ command: want.command, path: null, text: '' }); continue; }
     if (seen.has(path)) continue;
     seen.add(path);
-    if (commands.filter((c) => c.path !== null).length >= COMMAND_ENTRIES_MAX) { more++; continue; }
     commands.push({ command: want.command, path, text: nodeBlock(node).join('\n') });
   }
   const rows = Array.isArray(job.rows) ? job.rows.filter(isRecord) : [];
@@ -62,7 +60,6 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     pack: params.pack, autoid: String(row.item), round: params.round, verificationRun: String(job.verification_run ?? index.run ?? ''), job: String(job.job ?? ''), verdict: String(row.verdict ?? ''),
     log, sessions, rejected, plan, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length } : null, rounds,
   });
-  if (more > 0) packet.omitted.push({ file: plan?.file ?? 'the plan that ran', lines: '-', why: more + ' more commands of the plan have no entry here: the ' + COMMAND_ENTRIES_MAX + ' given are the rejected ones and the first of the plan' });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };
   return { packet, rendered: renderFailurePacket(packet), file: relative(root, resolve(root, packetFileOf(params.outPath))) };

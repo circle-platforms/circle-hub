@@ -1,7 +1,8 @@
 import { evidenceOf } from '../functions/failure-packet.ts';
+import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
-import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1268,7 +1269,7 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   const { commands_to_check: commandsToCheck, read_beyond_packet: readBeyond, ...given } = input.result;
   if (isRecord(given.evidence)) {
     const packet: unknown = await readFile(join(dirname(input.dir), 'analysis', `${input.index}.packet.json`), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
-    const got = evidenceOf(packet, given.evidence, (file) => { try { return readFileSync(file, 'utf8'); } catch { return null; } });
+    const got = evidenceOf(packet, given.evidence, NOTE_MAX);
     if ('problem' in got) throw new CallFailure('invalid_parameters', got.problem, got.next);
     given.evidence = got.text;
   }

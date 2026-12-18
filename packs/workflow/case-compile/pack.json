@@ -324,8 +324,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "46d6706ccba634d52792f9837488da6803fbd3fe9c6fde9daa7716d8785363f1",
-      "size": 18066
+      "sha256": "56404cf9056c8d3dfd82c365da47089d6077a8716ffdc38f5ab60ffffeb97cd9",
+      "size": 14493
     },
     {
       "path": "functions/fetch-run.ts",
@@ -444,8 +444,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
-      "sha256": "c5ec6658245cb7cee75f0393b8f7d21c7ed80adc79c8392cf037054c9e6958ac",
-      "size": 23441
+      "sha256": "a91af9a3637b2dd6d7878cf7aaa43b8cf8822357553bf4fcb7370f850fee4b43",
+      "size": 23454
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/index.ts",
@@ -1229,8 +1229,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "0477ccb749f790f30f2e5f8c9830f33925edba95ebb6053f78a4a34012775738",
-      "size": 7311
+      "sha256": "0d25cc15ee436dc7931bca8843a12eb535f7db603c3955361f63d4952a95a4d0",
+      "size": 6931
     },
     {
       "path": "tools/fetch-run.cli.json",
@@ -1289,8 +1289,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "c33d2f353cf3ab366c5d450d65dd1be931ce9197d503710b2403632eb663eec9",
-      "size": 141005
+      "sha256": "ff71c6381825cfa024421599dcf3763f1386c4a3efea5420fced766add63e07c",
+      "size": 141018
     },
     {
       "path": "tools/plan-fields.md",

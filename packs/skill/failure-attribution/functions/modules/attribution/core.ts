@@ -6,7 +6,8 @@ export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v =
 const TOKEN = /[\x21\x23-\x26\x28-\x5b\x5d-\x5f\x61-\x7e]+/g;
 const LONG_NAME_CHARS = 64, NAME_EDGE_CHARS = 16;
 const NAME_OPENING = /^[(\[{<,;:!?]+/, NAME_CLOSING = /[)\]}>,;:!?]+$/, NAME_DOTS = /\.+$/;
-const NOTE_MAX = 4000, REPLY_LINES = 6, REPLY_CHARS = 400, CONFLICT_MIN_QUOTE = 4;
+export const NOTE_MAX = 4000;
+const REPLY_LINES = 6, REPLY_CHARS = 400, CONFLICT_MIN_QUOTE = 4;
 const NOTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const FAILING_SOURCE = /^>\s{3,}\S/, EXCEPTION_TEXT = /^E\s{3,}\S/, STEP_LINE = /^#{2,}\s+step(\d+):/;
 const PROMPT_LOOKBACK = 8;
