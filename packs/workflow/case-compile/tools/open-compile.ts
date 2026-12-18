@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -36,8 +35,7 @@ export class OpenWait extends NotReady {
 export interface ToolAnswer { failed: boolean; text: string; envelope: Record<string, unknown> | null }
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
-export type PlumbStatus = (url: string, key: string) => Promise<unknown>;
-export interface PlumbJudge { url: string; key: string; status: PlumbStatus }
+export interface PlumbJudge { url: string; key: string }
 export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[];
   /** What the Hub answers about the booking now (/run-export/<booking>/inputs): its devices read at this moment. Absent, or answering nothing, the build is the one the Hub kept from the booking. */
   inputsNow?: ReadRun }
@@ -217,29 +215,6 @@ export const readStdinLines = async (): Promise<string[]> => (await readStdinRaw
 // The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so an empty key does not move the next one up.
 export async function readStdinByPosition(): Promise<string[]> { const lines = await readStdinRaw(); if (lines.at(-1) === '') lines.pop(); return lines; }
 
-export function plumbStatusVia(skillsRoot: string): PlumbStatus {
-  return (url, key) => new Promise((done, fail) => {
-    const tool = join(skillsRoot, 'plumb', 'tools', 'plumb.ts');
-    if (!existsSync(tool)) { fail(new NotReady(`本机没有装 plumb 技能（${tool}）；下一步：装上 plumb 技能再开编译`)); return; }
-    const child = spawn(process.execPath, [tool, 'status', '--base-url', url, '--key-stdin'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 });
-    let out = '', err = '';
-    child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
-    child.on('error', (error) => fail(new NotReady(`问不到 Plumb 状态（${error.message.slice(0, 120)}）`)));
-    child.on('close', (code) => {
-      if (code !== 0) { fail(new NotReady(`问不到 Plumb 状态：${(err || out).trim().split('\n')[0]!.slice(0, 300)}；下一步：核对 Plumb 地址和密钥，或请管理员唤醒 Plumb 后重跑`)); return; }
-      try { done(JSON.parse(out)); } catch { fail(new NotReady('Plumb 状态答复不是 JSON')); }
-    });
-    child.stdin.end(`${key}\n`);
-  });
-}
-// Where the Plumb skill's script is expected. plumbStatusVia asks for the same path inside its executor, which is a reviewed call site whose bytes are pinned outside this pack.
-export const plumbToolPath = (skillsRoot: string): string => join(skillsRoot, 'plumb', 'tools', 'plumb.ts');
-export function plumbProblem(status: unknown): string | null {
-  if (!isRecord(status)) return 'Plumb 状态答复不是对象';
-  const models = isRecord(status.models_status) ? Object.values(status.models_status).filter(isRecord) : [], notReady = models.filter((m) => m.step !== 'ready' || m.self_check_passed !== true);
-  if (status.status === 'ready' && models.length && !notReady.length) return null;
-  return `Plumb 判定服务没有就绪（status=${String(status.status)}，phase=${String(status.phase ?? '')}${notReady.length ? `，未就绪模型 ${notReady.map((m) => `${String(m.model)}（${String(m.step ?? m.state)}）`).join('、')}` : models.length ? '' : '，没有已加载的模型'}）；下一步：唤醒 Plumb，等状态为 ready 后重跑`;
-}
 function installedVersion(skillsRoot: string, pack: string): string | null {
   const file = join(skillsRoot, pack, 'pack.json');
   try { const value = JSON.parse(readFileSync(file, 'utf8')); return isRecord(value) && typeof value.version === 'string' ? value.version : null; } catch { return null; }
@@ -251,10 +226,13 @@ const listFailure = (answer: ToolAnswer) => {
   const err = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.find(isRecord) : undefined;
   return new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请核对预订编号和工作流分配'));
 };
-// Jev requires only its key on stdin line 3: calls run through case-compile, never standalone jev-judge, and Jev exposes no free status probe.
+// A judging service requires only its key on stdin (Plumb on line 2, Jev on line 3), decision 262: whether it answers is found where a judgment is asked of it, and how it
+// reports its own state is its own business. Until 2026-12-18 a compile also asked Plumb for its status and read the model list of the answer: Plumb 0.6.0 reported a
+// ready service in other fields, and no compile with the default judge could be opened.
+export const plumbProblems = (plumb: { key: string }): string[] => (plumb.key === '' || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? ['Plumb 模型未配置（缺密钥 PLUMB_API_KEY）'] : []);
 export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ["标准输入第三行没有 Jev 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后重跑"] : []);
 async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }): Promise<void> {
-  const workflow: string[] = [], plumbCheck: string[] = [];
+  const workflow: string[] = [];
   for (const pack of ['recompose', 'case-compile']) {
     const pub = packs.find((row) => row.id === pack);
     if (!pub) { workflow.push(`当前账户没有分配 ${pack} 工作流；下一步：请管理员为该账户或所在团队分配 ${pack}（Hub 上还没有发布时先发布）`); continue; }
@@ -262,16 +240,9 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
     if (local === null) workflow.push(`本机没有装 ${pack} 技能（${join(skillsRoot, pack)}）；下一步：使用者用客户端的技能安装从 Hub 装上 ${pack} 技能 ${String(pub.version)}（Hub 发布的版本），再开编译`);
     else if (local !== pub.version) workflow.push(`本机 ${pack} 技能是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);
   }
-  if (plumb) {
-    const tool = plumbToolPath(skillsRoot), installed = existsSync(tool), keyed = plumb.key !== '' && !PLUMB_KEY_PLACEHOLDER.test(plumb.key);
-    if (!installed) plumbCheck.push(`本机没有装 plumb 技能（${tool}），它是 Hub 发布的通用技能；下一步：使用者用客户端的技能安装从 Hub 装上 plumb 技能再开编译；Hub 上没有它时，请管理员先在 Hub 上执行 circle-hub pack install plumb@<版本>`);
-    if (!keyed) plumbCheck.push("标准输入第二行没有 Plumb 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Plumb 密钥时向管理员申请，保存为客户端密钥 PLUMB_API_KEY 后重跑");
-    if (installed && keyed) { try { const p = plumbProblem(await plumb.status(plumb.url, plumb.key)); if (p) plumbCheck.push(p); } catch (e) { if (!(e instanceof NotReady)) throw e; plumbCheck.push(e.message); } }
-  }
-  const jevCheck = jev ? jevProblems(jev) : [], problems = [...workflow, ...plumbCheck, ...jevCheck];
+  const plumbCheck = plumb ? plumbProblems(plumb) : [], jevCheck = jev ? jevProblems(jev) : [], problems = [...workflow, ...plumbCheck, ...jevCheck];
   if (!problems.length) return;
-  const keyMissing = plumbCheck.some((p) => p.includes('没有 Plumb 密钥')) || jevCheck.length > 0, serviceMissing = workflow.length > 0 || plumbCheck.some((p) => !p.includes('没有 Plumb 密钥'));
-  throw new NotReady(problems.join('；另：'), keyMissing && !serviceMissing ? SYSEXITS.EX_CONFIG : SYSEXITS.EX_UNAVAILABLE);
+  throw new NotReady(problems.join('；另：'), workflow.length ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_CONFIG);
 }
 function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
@@ -566,10 +537,10 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
+export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined }) as OpenOptions;
-  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
+  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '' } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
   if (connect === hubTools && !opened.batchesRead) throw new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，开运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE);
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
@@ -786,7 +757,7 @@ export async function preflightAutomationEnvironment(
   };
 }
 
-export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
+export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
   try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'booking-acquired': false, 'booking-fallback': false, out: true, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, spec: false }, USAGE) as Record<string, string>; }
   catch (error) { process.stdout.write(`无法编译：开运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`); return SYSEXITS.EX_USAGE; }
@@ -798,7 +769,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     validateOpenInput({ hub: args.hub!, plumbUrl: args.plumb, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse });
     const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
-    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, plumbStatus, readRun, wait);
+    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, readRun, wait);
     const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;
