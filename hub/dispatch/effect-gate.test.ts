@@ -3,7 +3,8 @@ import {test} from 'node:test';
 import type {AllowedEffect} from '../../contracts/src/pack.ts';
 import type {CheckOutcome} from '../../contracts/src/tables.ts';
 import type {EffectCheckReplay} from '../ports.ts';
-import {prepareEffectGate,effectParameters,EffectBoundaryError} from './effect-gate.ts';
+import {prepareEffectGate,effectParameters,EffectBoundaryError,intentConsumesBudget} from './effect-gate.ts';
+import type {Event} from './journal.ts';
 import {inspectInput} from './proof.ts';
 import {refusalText} from './boundary.ts';
 import {ReleaseDiagnosticError} from './release-diagnostics.ts';
@@ -130,4 +131,17 @@ test('a run locked to a build is dispatched only with that build, and only a run
  for(const named of [undefined,null])assert.deepEqual(await dispatchOf(undefined,named),{parameters:FIVE,unmet:[],selected:true,released:FIVE},String(named));
  assert.deepEqual(await dispatchOf(undefined,'synthetic-build'),{parameters:SIX,unmet:[],selected:true,released:SIX});
  for(const named of ['',7])assert.deepEqual(await dispatchOf(undefined,named),{parameters:null,unmet:['proof.fields.build'],selected:true,released:null},String(named));
+});
+test('intentConsumesBudget excludes intents proven never executed while keeping in-flight, effective, frozen and disposed jobs',()=>{
+ const evt=(phase:string,detail:Record<string,unknown>={}):Event=>({digest:'a'.repeat(64),body:{detail:{phase,...detail}}} as unknown as Event);
+ const intent=(detail:Record<string,unknown>={})=>evt('intent',detail);
+ assert.equal(intentConsumesBudget(intent(),[intent()]),true,'in-flight job without complete spends budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('complete',{done:true,outcome:'effective'})]),true,'effective job spends budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('unknown',{uncertain:true}),evt('complete',{done:true,outcome:'not_dispatched',submit_invoked:false})]),true,'frozen job spends budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('dispose',{disposition:'mark_failed'}),evt('complete',{done:true,outcome:'not_dispatched',submit_invoked:false})]),true,'disposed job spends budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('complete',{done:true,outcome:'not_dispatched'})]),true,'not_dispatched without submit_invoked:false spends budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('complete',{done:true,outcome:'not_dispatched',submit_invoked:false})]),false,'proven unsent post-intent job does not spend budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('complete',{done:true,outcome:'target_rejected'})]),false,'certified target_rejected does not spend budget');
+ assert.equal(intentConsumesBudget(intent(),[intent(),evt('complete',{done:true,outcome:'proven_not_executed'})]),false,'proven_not_executed does not spend budget');
+ assert.equal(intentConsumesBudget(intent({round:2}),[intent({round:2}),evt('round',{round:2,not_started:true,outcome:'not_dispatched',submit_invoked:false}),evt('complete',{done:true,outcome:'effective'})]),false,'per-round unstarted not_dispatched does not spend budget');
 });
