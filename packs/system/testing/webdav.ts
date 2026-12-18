@@ -1,11 +1,12 @@
 // A WebDAV-like store for the document-library tests: PROPFIND Depth 1 answers 207 with `D:` names and the collection first,
-// GET serves files, every request must carry the expected Authorization header (Basic authentication) or is answered 401.
+// GET serves files (text as Markdown, bytes as application/octet-stream), every request must carry the expected Authorization
+// header (Basic authentication) or is answered 401.
 import { startStub, text, type StubServer } from '../../../hub/connectors/testing/api.ts';
 
 const escape = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 /** The members of a collection of `files` (paths below the root, starting with /), as a multistatus document. */
-export function multistatusOf(collection: string, files: Record<string, string>): string {
+export function multistatusOf(collection: string, files: Record<string, string | Uint8Array>): string {
   const children = new Set<string>();
   for (const path of Object.keys(files)) {
     if (!path.startsWith(collection)) continue;
@@ -23,7 +24,7 @@ export interface GuardedStore extends StubServer {
 }
 
 /** A store that answers only requests carrying `authorization` exactly. */
-export async function startGuardedStore(files: Record<string, string>, authorization: string, prefix = ''): Promise<GuardedStore> {
+export async function startGuardedStore(files: Record<string, string | Uint8Array>, authorization: string, prefix = ''): Promise<GuardedStore> {
   let refused = 0;
   const collections = new Set<string>(['/']);
   for (const path of Object.keys(files)) {
@@ -40,11 +41,10 @@ export async function startGuardedStore(files: Record<string, string>, authoriza
     const path = decoded.slice(prefix.length) || '/';
     if (request.method === 'PROPFIND') {
       if (!collections.has(path) || request.headers.depth !== '1') return text('not found', 'text/plain', 404);
-      const local: Record<string, string> = {};
-      for (const [key, value] of Object.entries(files)) local[key] = value;
-      return text(multistatusOf(path, local).replaceAll('<D:href>', `<D:href>${escape(encodeURI(prefix))}`), 'application/xml; charset=utf-8', 207);
+      return text(multistatusOf(path, files).replaceAll('<D:href>', `<D:href>${escape(encodeURI(prefix))}`), 'application/xml; charset=utf-8', 207);
     }
-    if (request.method === 'GET' && files[path] !== undefined) return text(files[path], 'text/markdown; charset=utf-8');
+    const file = files[path];
+    if (request.method === 'GET' && file !== undefined) return text(file, typeof file === 'string' ? 'text/markdown; charset=utf-8' : 'application/octet-stream');
     return text('not found', 'text/plain', 404);
   });
   return Object.defineProperty(stub, 'refused', { get: () => refused }) as GuardedStore;

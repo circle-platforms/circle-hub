@@ -1,20 +1,20 @@
 {
   "schema": "pack@1",
   "id": "openkm",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "kind": "system",
   "title": "文档库 OpenKM（系统包）",
   "description": "文档库的只读系统包（WebDAV、Basic 认证，凭据只在密钥库）：读法与手册库相同",
   "files": [
     {
       "path": "functions/webdav.ts",
-      "sha256": "bd4b40d756270fcc0275b82314cb5ded60e71ba47e82c042804ca1732c6e377e",
-      "size": 28153
+      "sha256": "1d8c4cc1491db17d571614ffcc89d8f268b41241023c4162f98f347602f52d88",
+      "size": 29346
     },
     {
       "path": "system.json",
-      "sha256": "061d2683a523dc940edadc6fea74baefcc8b960a2b060fe9e08474b04ed9b2da",
-      "size": 5423
+      "sha256": "15c73ced28cdb8893202e1ef2d67cd806739932c96d6ac15d46f1f110605cdd9",
+      "size": 4891
     }
   ]
 }
