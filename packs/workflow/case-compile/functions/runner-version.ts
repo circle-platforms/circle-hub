@@ -172,7 +172,27 @@ export function executionSheet(cert: Certification, contract: RuntimeContract, c
 }
 
 export function expectationsOf(plan: PlanSlots, index: number, profile: RuntimeProfile, nodes: unknown): UsedCall['expectations'] {
-  if (!plan.execution_requirements) return plan.expects.filter(e => e.after === index + 1).map(e => e.quote);
+  if (!plan.execution_requirements) {
+    const groups = new Map<string, string[]>();
+    for (const expect of plan.expects) {
+      if (expect.after !== index + 1) continue;
+      const list = groups.get(expect.quote.reference) ?? [];
+      list.push(expect.quote.text);
+      groups.set(expect.quote.reference, list);
+    }
+    const nodeList = Array.isArray(nodes) ? nodes : [];
+    const out: UsedCall['expectations'] = [];
+    for (const [reference, texts] of groups) {
+      const unique = [...new Set(texts)];
+      if (unique.length === 1) {
+        out.push({ reference, text: unique[0]! });
+      } else {
+        const node = nodeList.find(n => isRecord(n) && n.reference === reference && typeof n.text === 'string');
+        out.push({ reference, text: node ? node.text : unique.sort().join('\n') });
+      }
+    }
+    return out;
+  }
   return plan.execution_requirements.filter(e => e.after === index + 1).map(e => {
     const node = Array.isArray(nodes) && nodes.find(n => n.reference === e.expectation);
     return { reference: e.expectation, text: node.text, rule: observationFor(profile, plan.steps[index], e.criterion) };

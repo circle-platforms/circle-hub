@@ -4,6 +4,7 @@ import { captureLifecycleGaps } from './block-checks.ts';
 import { checkAddresses, checkContractShape, checkExpectedSources } from './checks.ts';
 import { generateWorkbook } from './generate.ts';
 import { readWorkbook } from './workbook.ts';
+import { expectationsOf, PROTOCOL, type Certification } from './runner-version.ts';
 import { typedAddressUses } from './typed-authority.ts';
 import { authoringBrief, buildCompileBrief, renderBedFactsLines, renderCompileBriefMd, type BriefKnowledge } from './authoring-brief.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
@@ -314,4 +315,85 @@ test('authoringBrief and compile-brief disclose paired capture_start/capture_sto
   // Neither allowed -> no capture guidance.
   const withoutPair = captureFixture({ exposeCapture: false });
   assert.doesNotMatch(authoringBrief(item, '01', knowledge, null, null, null, [], undefined, undefined, { allowedCalls: withoutPair.profile.allowed })?.text ?? '', /capture_start\(/);
+});
+
+test('certified OBSERVE_ASSERT with found and not_found on capture_stop emits one Sheet 2 row per (step, expectation reference)', () => {
+  const f = captureFixture();
+  const ver = '20261216-20';
+  const cert: Certification = {
+    protocol: PROTOCOL,
+    interface_sha256: f.contract.pinned.identity,
+    runners: { [ver]: '7'.repeat(64) },
+    minimum: ver,
+    recovery: ver,
+    checkpoint: ver,
+    methods: [
+      { object: f.device, method: 'capture_start', minimum: ver, parameters: { handle: ver, interface: ver, bpf: ver, count: ver, timeout: ver, flags: ver }, contexts: {}, observations: [] },
+      { object: f.device, method: 'capture_stop', minimum: ver, parameters: { handle: ver, wait: ver }, contexts: {}, observations: [] },
+      { object: 'check', method: 'found', minimum: ver, parameters: { expected: ver, result: ver }, contexts: {}, observations: [] },
+      { object: 'check', method: 'not_found', minimum: ver, parameters: { expected: ver, result: ver }, contexts: {}, observations: [] },
+    ],
+  };
+  const profile = { ...f.profile, certification: cert };
+  const nodeText = '抓包看到 GET /b.txt 且无 RST 报文';
+  const expectedNodes = [{ reference: EXPECTED_REF, text: nodeText }];
+  const blockSlots = plan([
+    { kind: 'STEP', id: 'start1', call: { object: f.device, method: 'capture_start', args: ['cap1', 'port1', 'host 192.0.2.10'], keywords: { timeout: 10 } } },
+    {
+      kind: 'OBSERVE_ASSERT',
+      id: 'stop1',
+      call: { object: f.device, method: 'capture_stop', args: ['cap1'], keywords: { wait: 1 } },
+      assertions: [
+        { id: 'a_found', output: 'stop1', op: 'found', literal: 'GET /b.txt', criterion: 'c_found', quote: { reference: EXPECTED_REF, text: nodeText }, expectation: EXPECTED_REF },
+        { id: 'a_not_found', output: 'stop1', op: 'not_found', literal: 'Flags [R', criterion: 'c_not_found', quote: { reference: EXPECTED_REF, text: nodeText }, expectation: EXPECTED_REF },
+      ],
+    },
+  ], [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['a_found', 'a_not_found'] }]);
+  blockSlots.criteria = [
+    { id: 'c_found', kind: 'literal', expectation: EXPECTED_REF, quote: { reference: EXPECTED_REF, text: nodeText }, scope_root: BLOCK_ROOT, operator: 'found', literal: 'GET /b.txt', rationale: '确认命中期望报文' },
+    { id: 'c_not_found', kind: 'literal', expectation: EXPECTED_REF, quote: { reference: EXPECTED_REF, text: nodeText }, scope_root: BLOCK_ROOT, operator: 'not_found', literal: 'Flags [R', rationale: '确认没有异常重置报文' },
+  ];
+
+  const recipe = {
+    slots: blockSlots,
+    fields: { ...f.fields, expected_nodes: expectedNodes },
+    contract: f.contract,
+    profile,
+    plan_run: 'run_00000000000000000000000000',
+    build: 'SYN_ORBIT_10_8_1',
+  };
+  const bytes = generateWorkbook(recipe);
+  const model = coreModel(bytes);
+  const read = readWorkbook(model, recipe);
+  assert.ok(read.ok, JSON.stringify(read));
+
+  // Sheet 2 (`执行要求`) must contain exactly ONE row for capture_stop + EXPECTED_REF (no duplicate reference per step).
+  const reqSheet = model.sheets[1];
+  assert.equal(reqSheet?.name, '执行要求');
+  const stopRows = reqSheet!.rows.slice(1).filter(row =>
+    row.cells.some(c => c.reference.startsWith('D') && c.text === 'capture_stop'),
+  );
+  assert.equal(stopRows.length, 1, JSON.stringify(stopRows));
+  const refCell = stopRows[0]!.cells.find(c => c.reference.startsWith('G'));
+  const hashCell = stopRows[0]!.cells.find(c => c.reference.startsWith('H'));
+  assert.equal(refCell?.text, EXPECTED_REF);
+  assert.equal(hashCell?.text, createHash('sha256').update(nodeText).digest('hex'));
+
+  // Different quote substrings citing the same expectation node also collapse to one canonical node.text entry.
+  const subQuotes: PlanSlots = {
+    bucket: 'bed-a',
+    blocks: [],
+    steps: [
+      { object: f.device, method: 'capture_start', args: ['cap2', 'port1'], keywords: {} },
+      { object: f.device, method: 'capture_stop', args: ['cap2'], keywords: { wait: 1 } },
+    ],
+    expects: [
+      { after: 2, text: 'GET /b.txt', quote: { reference: EXPECTED_REF, text: '抓包看到 GET /b.txt' } },
+      { after: 2, text: 'RST', quote: { reference: EXPECTED_REF, text: '无 RST 报文' } },
+    ],
+    replacements: [],
+  };
+  assert.deepEqual(expectationsOf(subQuotes, 1, profile, expectedNodes), [
+    { reference: EXPECTED_REF, text: nodeText },
+  ]);
 });

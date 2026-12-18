@@ -699,8 +699,8 @@
     },
     {
       "path": "functions/runner-version.ts",
-      "sha256": "a68e9feeab7bad0467c1b422e3f812569540efa1461839834b3ab700d3ef807d",
-      "size": 11273
+      "sha256": "ae71c8a976a4f6680e4a0e0a06c92c9b7f5c2f1c81c93578a9ac2e2b9f2e1046",
+      "size": 12010
     },
     {
       "path": "functions/runtime-contract.ts",
