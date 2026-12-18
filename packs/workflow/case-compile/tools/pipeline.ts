@@ -3,7 +3,6 @@ import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attr
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -211,13 +210,14 @@ const nodeOf = (item: Record<string, unknown>) => {
 
 /**
  * How many subagents work at once. The compile has no number of its own (decision 265): it is the number of agents Circle runs at once for a
- * workflow, its setting CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS (1 to 256) in the environment Circle starts this tool in, and where that is not
- * set Circle's default, 16 or two fewer than the processors (maxWorkflowAgents in workflows.js of Circle 1.22.0, which does not tell a script
- * the number). Until then every compile ran 6 at once whatever Circle was set to.
+ * workflow, its setting CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS (1 to 256), which this tool inherits from the Circle that starts it, and where
+ * that is not set Circle's default of 6 (WORKFLOW_AGENTS in Circle's workflows.ts). Circle bounds the agents itself and takes the same
+ * setting, so the two agree; a Circle up to 1.24.0, whose default was 16 or two fewer than the processors, runs the 6 it is handed.
  */
-export function agentsAtOnce(env: Record<string, string | undefined> = process.env, processors: number = availableParallelism()): number {
+export const CIRCLE_AGENTS_AT_ONCE = 6;
+export function agentsAtOnce(env: Record<string, string | undefined> = process.env): number {
   const set = Number((env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS ?? '').trim() || Number.NaN);
-  return Number.isInteger(set) && set > 0 && set <= 256 ? set : Math.min(16, Math.max(1, processors - 2));
+  return Number.isInteger(set) && set > 0 && set <= 256 ? set : CIRCLE_AGENTS_AT_ONCE;
 }
 /** A state as it is read: the number of subagents at once is Circle's now, not the one of the launch that wrote the file. */
 const withWidth = (state: PipelineState): PipelineState => { state.width = state.width_given ?? agentsAtOnce(); return state; };

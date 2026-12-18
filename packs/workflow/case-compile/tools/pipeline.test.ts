@@ -52,11 +52,11 @@ async function runPipe(argv: string[], stdin: string[], run?: RunTool) {
 // The cases of this file are written for six subagents at once, said the way Circle is told (decision 265).
 process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
 
-test('decision 265: the number of subagents at once is the one Circle runs, its setting where it is set and its default where it is not, and none of the compile\'s own', async () => {
-  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '9' }, 4), 9);
-  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: ' 256 ' }, 4), 256);
-  assert.deepEqual([agentsAtOnce({}, 15), agentsAtOnce({}, 64), agentsAtOnce({}, 2)], [13, 16, 1], 'Circle\'s default: 16, or two fewer than the processors');
-  assert.deepEqual(['0', '257', '6.5', 'six', ''].map((value) => agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: value }, 8)), [6, 6, 6, 6, 6], 'a setting Circle does not take is not taken here either');
+test('decision 265: the number of subagents at once is the one Circle runs, its setting where it is set and its default of six where it is not', async () => {
+  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '9' }), 9);
+  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: ' 256 ' }), 256);
+  assert.equal(agentsAtOnce({}), 6);
+  assert.deepEqual(['0', '257', '6.5', 'six', ''].map((value) => agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: value })), [6, 6, 6, 6, 6], 'a setting Circle does not take is not taken here either');
   await world(3);
   const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   assert.deepEqual([state.width, state.width_given], [6, undefined]);
