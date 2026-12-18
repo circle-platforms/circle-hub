@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLine, inverseLines, isGlobalOnlyCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLine, inverseLines, isGlobalOnlyCommand, isSessionTransitionCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -274,5 +274,32 @@ test('command-policy lexer validates shapes and regexes and governs inverseLine 
     { quote_chars: ['"'], backslash_escape: false, untracked_unquoted_forbid_patterns: { STRING: ['[invalid'] } },
   ]) {
     assert.equal(readCommandPolicy({ ...base, lexer: bad }), null, JSON.stringify(bad));
+  }
+});
+
+test('session_transition_prefixes validates bounds and matches commands by whole path segments', () => {
+  const policy = readCommandPolicy({
+    ...base,
+    session_transition_prefixes: ['/commands/enable', '/commands/config/terminal', '/commands/exit', '/commands/quit', '/commands/switch/user'],
+  }) as CommandPolicy;
+  assert.ok(policy);
+  assert.equal(isSessionTransitionCommand(policy, '/commands/enable'), '/commands/enable');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/config/terminal'), '/commands/config/terminal');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/exit'), '/commands/exit');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/quit'), '/commands/quit');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/switch/user'), '/commands/switch/user');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/config/timeout'), null);
+  assert.equal(isSessionTransitionCommand(policy, '/commands/switch/weblink'), null);
+  assert.equal(isSessionTransitionCommand(policy, '/commands/enablex'), null);
+  assert.equal(isSessionTransitionCommand(readCommandPolicy(base), '/commands/enable'), null);
+  assert.equal(isSessionTransitionCommand(null, '/commands/enable'), null);
+  for (const bad of [
+    'not-array',
+    ['/manual/enable'],
+    ['/commands//enable'],
+    ['/commands/enable', '/commands/enable'],
+    Array.from({ length: 65 }, (_, i) => `/commands/t${i}`),
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, session_transition_prefixes: bad }), null, JSON.stringify(bad));
   }
 });

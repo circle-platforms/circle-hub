@@ -59,6 +59,7 @@ export const CommandPolicy=z.strictObject({
  })).max(128).optional().describe('Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated'),
  global_only_prefixes:z.array(CommandPrefix).max(64).optional().describe('Command-tree prefixes that exist only in the global (non-segment) execution scope and are refused in a named segment session'),
  global_only_sections:z.array(z.array(z.string().min(1).max(64)).min(1).max(16)).max(32).optional().describe('Documentation section-path prefixes whose commands exist only in the global (non-segment) execution scope and are refused in a named segment session'),
+ session_transition_prefixes:z.array(CommandPrefix).max(64).optional().describe('Command-tree prefixes that switch CLI session mode or user identity and are refused on runner-managed execution_context sessions'),
  lexer:CommandLexer.optional().describe('Product CLI lexical and quoting rules enforced on locked command-tree signatures'),
 }).superRefine((policy,ctx)=>{
  if(policy.configuration_access&&new Set(policy.configuration_access).size!==policy.configuration_access.length)ctx.addIssue({code:'custom',path:['configuration_access'],message:'a level is declared twice'});
@@ -78,6 +79,11 @@ export const CommandPolicy=z.strictObject({
   const key=JSON.stringify(section.map(part=>part.normalize('NFC')));
   if(globalSections.has(key))ctx.addIssue({code:'custom',path:['global_only_sections',index],message:'this section path is declared twice'});
   globalSections.add(key);
+ }
+ const transitionPrefixes=new Set<string>();
+ for(const [index,prefix] of (policy.session_transition_prefixes??[]).entries()){
+  if(transitionPrefixes.has(prefix))ctx.addIssue({code:'custom',path:['session_transition_prefixes',index],message:`${prefix} is declared twice`});
+  transitionPrefixes.add(prefix);
  }
  for(const key of ['persistence_channels','forbidden_combinations'] as const){
   const seen=new Set<string>();

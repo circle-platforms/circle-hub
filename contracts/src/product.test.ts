@@ -119,6 +119,23 @@ test('a command policy declares global-only prefixes and section paths, bounded 
   }
 });
 
+test('a command policy declares session_transition_prefixes, bounded and without duplicates', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const valid = {
+    ...base,
+    session_transition_prefixes: ['/commands/enable', '/commands/config/terminal', '/commands/exit', '/commands/quit', '/commands/switch/user'],
+  };
+  assert.deepEqual(CommandPolicy.parse(valid), valid);
+  for (const badPrefixes of [
+    ['/manual/enable'],
+    ['/commands//enable'],
+    ['/commands/enable', '/commands/enable'],
+    Array.from({ length: 65 }, (_, i) => `/commands/t${i}`),
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, session_transition_prefixes: badPrefixes }).success, JSON.stringify(badPrefixes));
+  }
+});
+
 test('a command policy declares product lexical and quoting rules, validating quote chars and regex patterns', () => {
   const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
   const lexer = {

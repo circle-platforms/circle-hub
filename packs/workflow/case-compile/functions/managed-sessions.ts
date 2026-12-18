@@ -58,14 +58,27 @@ export function formatUnmatchedClaim(detail: UnmatchedClaimDetail): string {
   return `${detail.pointer} 收到 segment=${shownValue(detail.segment)}、identity=${shownValue(detail.identity)}，与运行环境登记的受管会话（${allowed}）不匹配。identity 只填引文中的身份标识词本身（不带“权限”等说明词）；仅当原文确实指定未登记的独立身份时才保留该身份词并在 open_issues 记录缺项。`;
 }
 
-// A cited but unnamed role can only be resolved by an explicit registered call in the original action.
-function plannedContexts(claim: Record<string, unknown>, sessions: readonly ManagedSession[], steps: readonly PlanStep[]): ExecutionContext[] {
-  if (!Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || !contextName(claim.quote) ||
-      (actorFromPlan(claim.identity) && (claim.identity_quote !== undefined || claim.identity_depth !== undefined))) return [];
+export interface RequiredContextOptions {
+  profile?: RuntimeProfile;
+  bedServices?: unknown;
+  executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
+}
+
+function collectPlannedContexts(
+  claim: Record<string, unknown>,
+  sessions: readonly ManagedSession[],
+  steps: readonly PlanStep[],
+  excludedDevices?: ReadonlySet<string>,
+  seatDeviceOf?: (object: string) => string | undefined,
+): ExecutionContext[] {
   const selected: ExecutionContext[] = [];
   for (const step of steps) {
     if (step.cleanup || (claim.atom_id !== undefined &&
         (typeof claim.atom_id !== 'string' || !step.author_step_refs?.includes(claim.atom_id)))) continue;
+    if (excludedDevices?.size && seatDeviceOf) {
+      const device = seatDeviceOf(step.object);
+      if (device && excludedDevices.has(device)) continue;
+    }
     const session = managedSession({execution_contexts:sessions}, step.object, step.method, step.keywords.context);
     if (!session || !matchesClaim(claim, session)) continue;
     if (selected.some(s => s.segment !== session.segment)) return [];
@@ -74,8 +87,23 @@ function plannedContexts(claim: Record<string, unknown>, sessions: readonly Mana
   return selected;
 }
 
+// A cited but unnamed role can only be resolved by an explicit registered call in the original action.
+function plannedContexts(claim: Record<string, unknown>, sessions: readonly ManagedSession[], steps: readonly PlanStep[], options?: RequiredContextOptions): ExecutionContext[] {
+  if (!Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || !contextName(claim.quote) ||
+      (actorFromPlan(claim.identity) && (claim.identity_quote !== undefined || claim.identity_depth !== undefined))) return [];
+  if (options?.profile) {
+    const responderHostDevices = activeResponderHostDevices(options.profile, steps, options);
+    if (responderHostDevices.size > 0) {
+      const seatDeviceOf = (object: string): string | undefined => options.profile!.seats.find(seat => seat.object === object)?.device;
+      const nonResponder = collectPlannedContexts(claim, sessions, steps, responderHostDevices, seatDeviceOf);
+      if (nonResponder.length > 0) return nonResponder;
+    }
+  }
+  return collectPlannedContexts(claim, sessions, steps);
+}
+
 // The accepted recomposition supplies a cited interpretation only for a case without an explicit declaration.
-export function requiredContext(authored: unknown, recomposition: unknown, sessions: readonly ManagedSession[] = [], steps: readonly PlanStep[] = []): ExecutionScope | null | undefined {
+export function requiredContext(authored: unknown, recomposition: unknown, sessions: readonly ManagedSession[] = [], steps: readonly PlanStep[] = [], options?: RequiredContextOptions): ExecutionScope | null | undefined {
   const record = isRecord(recomposition) ? recomposition.record : undefined;
   const claim = isRecord(record) ? record.execution_context : undefined;
   if (isRecord(record) && record.execution_parts !== undefined) {
@@ -84,7 +112,7 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
     for (const part of record.execution_parts) {
       if (!isRecord(part) || !Number.isSafeInteger(part.depth) || Number(part.depth) < 0 || !contextName(part.quote)) return null;
       const selected = unnamedSegment(part.segment) || actorFromPlan(part.identity)
-        ? plannedContexts(part, sessions, steps) : [{ segment: part.segment, identity: part.identity }];
+        ? plannedContexts(part, sessions, steps, options) : [{ segment: part.segment, identity: part.identity }];
       if (!selected.length) return null;
       for (const context of selected) parts.push({atom_id:part.atom_id, ...context});
     }
@@ -95,7 +123,7 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
   if (claim === undefined) return undefined;
   if (!isRecord(claim) || !Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || typeof claim.quote !== 'string' || !claim.quote) return null;
   if (unnamedSegment(claim.segment) || actorFromPlan(claim.identity)) {
-    const selected = plannedContexts(claim, sessions, steps);
+    const selected = plannedContexts(claim, sessions, steps, options);
     return selected.length === 1 ? selected[0]! : null;
   }
   // A cited scope alone may have exactly one authorized actor. Do not let the submitted call break a tie.
@@ -208,6 +236,16 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
         if (!step.cleanup) for (const [i, part] of required.entries()) {
           if (sameContext(part, session) && step.author_step_refs?.includes(part.atom_id)) covered.add(i);
         }
+        continue;
+      }
+      if (
+        required.some(part => part.segment !== null) &&
+        session &&
+        session.segment === null &&
+        stepDevice &&
+        dutDevices.has(stepDevice) &&
+        options?.globalOnlyStepIndexes?.has(index) === true
+      ) {
         continue;
       }
       if (session && stepDevice && responderHostDevices.has(stepDevice) && !dutDevices.has(stepDevice)) continue;

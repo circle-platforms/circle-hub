@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.36.3",
+  "version": "3.36.4",
   "kind": "workflow",
   "dependencies": [
     {
@@ -40,12 +40,12 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.11",
+      "version": "1.1.12",
       "module": "command-check"
     },
     {
       "pack": "command-tools",
-      "version": "1.1.11",
+      "version": "1.1.12",
       "module": "plan-lowering"
     },
     {
@@ -264,8 +264,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "528bf2c5bd5118608ad4f61cf61dcb25795b2645998aa152782cff9920827a64",
-      "size": 45198
+      "sha256": "d2e8da3ce0f92af6f046f40b5a25aa66dfb61e1c70286daa3a710506eca07cc4",
+      "size": 45400
     },
     {
       "path": "functions/client-cli.ts",
@@ -419,8 +419,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "ffdb1a7fc4551e1d89e731ff3302d36f7162caee686f23f31ba3eb6c4157b455",
-      "size": 16833
+      "sha256": "0df1f20541c27f54f6435ee8e90c57bf2acb7d5a310149d9cfc2d9a9852cefae",
+      "size": 17561
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",
@@ -574,8 +574,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "13d27c46154151c0a5dd97271b3d48e34c6e32719ce67645103262b8977b8292",
-      "size": 20440
+      "sha256": "0d2ae98a9fea04828039c9ed799341c56a8caa545b9c20e4883bdf7f40fa12fe",
+      "size": 21935
     },
     {
       "path": "functions/manifest.ts",
@@ -599,8 +599,8 @@
     },
     {
       "path": "functions/plan-commands.ts",
-      "sha256": "73e3b7e66535e97f44ed1c28407b18206a60c6a0cbb665d151a6f33770d076e1",
-      "size": 18071
+      "sha256": "62ae6f98e73b81a55c78ebbbd3b6312a4b32d0dbbada08f08e695f995226104c",
+      "size": 19521
     },
     {
       "path": "functions/plan-ir.ts",
@@ -654,8 +654,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "b43f3cbe71a94b15d41f3bc0b205825896f2eaf914dcb477845217c519bbfe0d",
-      "size": 5452
+      "sha256": "beb830f05c888a4dc721a8d3b48a7bd1e2bdde8f060dae0c7307d781d683de03",
+      "size": 5469
     },
     {
       "path": "functions/recomposition.ts",
@@ -784,8 +784,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "0bf71a4e5e37a406dff630376d8182ef6235effcedc3cdbd56592eb4dff126c5",
-      "size": 36519
+      "sha256": "3ce920ae2a4c0946ef6a19fb1e43e80ed6c20b8d074d90713f5a282ba44d65a8",
+      "size": 36731
     },
     {
       "path": "policies/dispatch.json",
@@ -884,7 +884,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "7e027f459062b0ce1db092b267f28662d1e5fc43347ee25e3e97c74647df7fc1",
+      "sha256": "82f8ae10830577b8ebaff938c7897fdd4202b3b0fdf50cd654c0098a391987e4",
       "size": 196519
     },
     {
@@ -929,7 +929,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "4969c95c0163862b8352bfbc1e23577d363394593c51e77d17a5a51d7131b359",
+      "sha256": "19567867c6bd9b8e393dde6d49295c9191404f67cdd91cfee32f54dababf4fe6",
       "size": 196523
     },
     {
@@ -1019,7 +1019,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "d57e62aa7a7b89be3240bad2f540a349f402aee1e254a53ec0f7791f45cd174b",
+      "sha256": "84067969ab7ecef9f996640fb4bb8ffd7d41b92fefefef971f45b6d770c2890d",
       "size": 196472
     },
     {
@@ -1064,7 +1064,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "6c2c4aba9836873f97161bbc75cb161541d5e306a4aa7132c5d52d3ef25b3f6d",
+      "sha256": "570a95fb4618538872912331f02878be8468235f412e8deb0e1584af3176ef10",
       "size": 196476
     },
     {
@@ -1169,7 +1169,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "95a2cd80e519f74b553f2eef4d655533d8a993d2de3c56ebee884cb1fd9c027f",
+      "sha256": "87aae082ddfa4e9410bda8dc67d1f8d2d5c37d57ba3f9a86b3b61dd90d4e0917",
       "size": 553
     },
     {

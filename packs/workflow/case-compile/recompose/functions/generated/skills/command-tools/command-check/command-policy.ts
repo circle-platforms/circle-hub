@@ -13,7 +13,7 @@ export interface CommandLexerPolicy {
  unquoted_native_patterns?:Record<string,{global:string;segment?:string}>;
  untracked_unquoted_forbid_patterns?:Record<string,string[]>;
 }
-export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[];credentials?:Credential[];global_only_prefixes?:string[];global_only_sections?:string[][];lexer?:CommandLexerPolicy}
+export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];forbidden_combinations?:ForbiddenCombination[];configuration_access?:string[];credentials?:Credential[];global_only_prefixes?:string[];global_only_sections?:string[][];session_transition_prefixes?:string[];lexer?:CommandLexerPolicy}
 export function pathSegments(path:unknown):string[]|null {
  if(typeof path!=='string'||!path.startsWith('/'))return null;
  const parts=path.slice(1).split('/');if(parts[0]!=='commands'||parts.some(part=>!part||part==='.'||part==='..'||/[\u0000-\u0020]/.test(part)))return null;
@@ -94,7 +94,7 @@ function validLexer(value:unknown):boolean {
  return true;
 }
 export function readCommandPolicy(value:unknown):CommandPolicy|null {
- if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials','global_only_prefixes','global_only_sections','lexer'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
+ if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials','global_only_prefixes','global_only_sections','session_transition_prefixes','lexer'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
  for(const rule of value.inverse_rules)if(!isRecord(rule)||Object.keys(rule).some(key=>!['source_prefix','inverse_prefix','leading_parameters'].includes(key))||!pathSegments(rule.source_prefix)||!pathSegments(rule.inverse_prefix)||rule.leading_parameters!==undefined&&(!Number.isSafeInteger(rule.leading_parameters)||Number(rule.leading_parameters)<0||Number(rule.leading_parameters)>128))return null;
  if(value.inverse_alternatives!==undefined){
   if(!Array.isArray(value.inverse_alternatives)||value.inverse_alternatives.length>64)return null;
@@ -139,6 +139,9 @@ export function readCommandPolicy(value:unknown):CommandPolicy|null {
    seen.add(key);
   }
  }
+ if(value.session_transition_prefixes!==undefined){
+  if(!Array.isArray(value.session_transition_prefixes)||value.session_transition_prefixes.length>64||value.session_transition_prefixes.some(path=>!pathSegments(path))||new Set(value.session_transition_prefixes).size!==value.session_transition_prefixes.length)return null;
+ }
  if(value.lexer!==undefined&&!validLexer(value.lexer))return null;
  for(const key of ['persistence_channels','forbidden_combinations']as const){
   const rows=value[key];if(rows===undefined)continue;
@@ -175,6 +178,12 @@ export function isGlobalOnlyCommand(policy:CommandPolicy|null|undefined,path:str
    if(normalized.some(sp=>normDecl.length<=sp.length&&normDecl.every((part,index)=>sp[index]===part)))return {kind:'section',section_path:[...decl]};
   }
  }
+ return null;
+}
+/** Whether a command switches CLI session mode or user identity by declared prefix. */
+export function isSessionTransitionCommand(policy:CommandPolicy|null|undefined,path:string):string|null {
+ if(!policy)return null;
+ for(const prefix of policy.session_transition_prefixes??[])if(within(path,prefix))return prefix;
  return null;
 }
 export function commandCounts(command:ParsedCommand,declared:PolicyCommand):boolean {
