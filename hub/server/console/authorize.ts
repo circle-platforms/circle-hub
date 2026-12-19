@@ -85,7 +85,7 @@ export function confirmPage(request: AuthorizationRequest, account: { id: string
     actions: html`${submitButton('拒绝', { secondary: true, name: 'decision', value: 'deny' })}
 ${submitButton('允许连接', { name: 'decision', value: 'approve' })}`,
   });
-  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${steps(request, false)}
+  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；用户在设置页查看并断开本人的客户端。'), html`${steps(request, false)}
 ${error === null ? '' : errorLine(error)}
 <p>以 <b data-evidence>${account.name}</b>（${account.role}）的身份允许 ${clientName(request)} 连接本 Hub。</p>
 <section class="ch-section">${facts(request)}</section>

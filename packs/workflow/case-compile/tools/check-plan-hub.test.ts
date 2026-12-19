@@ -38,12 +38,11 @@ test('a claim with a field it does not have, a text of the wrong type, a bad cou
  const data=goodData() as unknown as Record<string,unknown>;delete data.bucket;assert.deepEqual(check(flatPlan(data as unknown as ReturnType<typeof goodData>)).problems.map(row=>row.pointer),['/slots/plan/0/data/bucket']);
 });
 
-test('the call budget of an effect is counted here as the Hub counts it (run 33, 54 steps against a budget of 50)',()=>{
+test('effect call count above contract declared budget is no longer refused',()=>{
  const data=goodData();data.steps=[...Array.from({length:11},(_,index)=>({object:'widget-seat',method:'configure',args:['widget health interval '+(60+index%2)],keywords:{}})),...data.steps.slice(1)];
  const result=check(flatPlan(data));
- assert.equal(result.ok,false);
- const budget=result.problems.filter(row=>row.message.includes('超过声明预算'));assert.equal(budget.length,1,JSON.stringify(result.problems));
- assert.equal(budget[0].message,'效果 effect_0 的计划调用 11 次超过声明预算 10 次');assert.equal(budget[0].pointer,'/steps/10');assert.equal(budget[0].code,'case-compile.method_forbidden');
+ assert.equal(result.ok,true,JSON.stringify(result.problems));
+ assert.deepEqual(result.problems.filter(row=>row.message.includes('超过声明预算')),[]);
 });
 
 test('the checks of the Hub that need no upload run here: addresses, commands and expected sources',()=>{
@@ -88,5 +87,5 @@ test('a responder output that is a saved name is refused here with the observati
 
 test('the writer is told that the claim of a plan carries a text, the field run 33 left out',()=>{
  const writer=SUBAGENT_ROLES.find(role=>role.key==='plan')!;
- assert.match(writer.body,/slots\.plan 恰好一条 \{text,quotes\?,data\}，text 必填/);
+ assert.match(writer.body,/IR file:.*schema:"plan-ir@1",item,handling,text.*lowered automatically to slots\.plan/);
 });

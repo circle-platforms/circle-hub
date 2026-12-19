@@ -51,3 +51,32 @@ test('one raw observation expands multiple literal assertion families without re
  const rows=result.executions.filter(row=>row.assertion);assert.equal(rows.length,4);assert.deepEqual(rows.map(row=>row.method),['found','not_found','abs_found','found_times']);
  assert.equal(rows[2].args[0],'a+b.[x]\\tail');assert.equal(new RegExp(rows[0].args[0]).test('a+b.[x]\\tail'),true);assert.equal(new RegExp(rows[0].args[0]).test('aaabZx'),false);assert.equal(rows[3].i,'2');
 });
+test('RESTORE_FROM intact raw plan round-trips and derives guard bindings solely from locked recipe inputs',()=>{
+ const raw=positiveBlocks().RESTORE_FROM,snapshot=JSON.stringify(raw),input=recipe(raw);
+ const bytes=generateWorkbook(input),model=coreModel(bytes);
+ const intact=readWorkbook(model,input);
+ assert.equal(intact.ok,true,JSON.stringify(intact));
+ if(!intact.ok)return;
+ const restoreRow=intact.executions.find(row=>row.method==='restore_checked');
+ assert.ok(restoreRow);
+ assert.deepEqual(restoreRow.args,['{}']);
+ assert.equal(restoreRow.keywords.root,input.fields.command_catalog.root);
+ assert.ok(typeof restoreRow.keywords.target==='string'&&restoreRow.keywords.target.includes(input.fields.manifest_sha256)&&restoreRow.keywords.target.includes('/commands/demo/set'));
+ assert.equal(JSON.stringify(raw),snapshot,'raw plan stays unmutated so recipeDigest matches');
+
+ const mutatedModel=structuredClone(model);
+ const cellRow=mutatedModel.sheets[0].rows.find(row=>row.cells.some(cell=>cell.reference.startsWith('F')&&cell.text==='restore_checked'))!;
+ const gCell=cellRow.cells.find(cell=>cell.reference.startsWith('G'))!;
+ gCell.text=gCell.text.replace('demo/set','demo/other');
+ const badCell=readWorkbook(mutatedModel,input);
+ assert.equal(badCell.ok,false);
+ if(!badCell.ok)assert.ok(badCell.problems.some(problem=>problem.rule==='step'),JSON.stringify(badCell.problems));
+
+ const wrongManifest=readWorkbook(model,{...input,fields:{...input.fields,manifest_sha256:'0'.repeat(64)}});
+ assert.equal(wrongManifest.ok,false);
+ if(!wrongManifest.ok)assert.ok(wrongManifest.problems.some(problem=>problem.rule==='step'),JSON.stringify(wrongManifest.problems));
+
+ const noCatalog=readWorkbook(model,{...input,fields:{...input.fields,command_catalog:undefined}});
+ assert.equal(noCatalog.ok,false);
+ if(!noCatalog.ok)assert.ok(noCatalog.problems.some(problem=>problem.rule==='restore'),JSON.stringify(noCatalog.problems));
+});

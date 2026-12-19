@@ -50,7 +50,7 @@ export function mapPlumbSequenceToFidelityRow(params: {
   } else { verdict = normalizedChoice === '未实现' ? 'unrealized' : 'changed'; notes.push(`${name} gate=reject，拒绝自动放行`); }
 
   if (verdict === 'preserved' && stepIndices.length === 0) {
-    throw new CallFailure('invalid_parameters', `${brief.item} 的作者步骤 ${authorStep.n} 缺确定的计划步骤对应（没有块的 author_step_refs 含 "${authorStep.n}"，也没有与它的 adapted_commands 整行相同的命令），不能把缺对应依据判成未实现；本条作者步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`, `在实现这条作者步骤的块上写 author_step_refs:["${authorStep.n}"] 后重跑`);
+    throw new CallFailure('invalid_parameters', `${brief.item} 的测试步骤 ${authorStep.n} 缺确定的计划步骤对应（没有块的 author_step_refs 含 "${authorStep.n}"，也没有与它的 adapted_commands 整行相同的命令），不能把缺对应依据判成未实现；本条测试步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`, `在实现这条测试步骤的块上写 author_step_refs:["${authorStep.n}"] 后重新运行`);
   }
   if (partitioned.exemptSummaryLines.length > 0 && verdict === 'preserved') notes.push(partitioned.exemptSummaryLines.join('；'));
 
@@ -58,7 +58,7 @@ export function mapPlumbSequenceToFidelityRow(params: {
   const rationale = [`${name}(${modelVersion}) sequence=${normalizedChoice}（conf=${confText}, gate=${gateAction}, 映射方式=${mapped.tier}）`, ...notes].join('；').slice(0, 4096);
   const gateMeta: ModelJudgment['gate'] | undefined = plumb.gate ? { action: plumb.gate.action, ...(plumb.gate.calibration_source ? { reason: `source=${plumb.gate.calibration_source}` } : {}) } : undefined;
   const modelJudgment: ModelJudgment = {
-    status: '未确认', decided_by: '模型', model_version: modelVersion, task: 'sequence', choice: normalizedChoice,
+    status: 'unconfirmed', decided_by: 'model', model_version: modelVersion, task: 'sequence', choice: normalizedChoice,
     confidence: Number.isFinite(plumb.confidence) ? Math.min(1, Math.max(0, plumb.confidence)) : null,
     ...(gateMeta ? { gate: gateMeta } : {}), ...(requestSha256 ? { request_sha256: requestSha256 } : {}),
   };
@@ -90,6 +90,6 @@ export function buildFidelityVerdictDocument(params: {
   return {
     steps: rows,
     disclosure: segments.join('；').slice(0, 8192),
-    model_disclosure: { status: '未确认', decided_by: '模型', model_version: modelVersion, ...(requestSha256 ? { request_sha256: requestSha256 } : {}), prompt_version: fidelityPromptOf(judge), review_required_steps: reviewSteps },
+    model_disclosure: { status: 'unconfirmed', decided_by: 'model', model_version: modelVersion, ...(requestSha256 ? { request_sha256: requestSha256 } : {}), prompt_version: fidelityPromptOf(judge), review_required_steps: reviewSteps },
   };
 }

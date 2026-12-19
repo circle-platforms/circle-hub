@@ -104,9 +104,9 @@ test('a team is named by its name where a team is asked for, as an account is: t
   assert.equal(calls.every((call) => call.endsWith(id)), true);
   assert.doesNotMatch(out.join('\n'), /tm_|usr_/);
   assert.equal(await teamOf(teams, by, other), other, 'a number is still taken as it is, without a lookup by name');
-  await assert.rejects(teamCommand(session, ['show', '没有的团队']), (error: unknown) => error instanceof UsageError && error.message === '没有叫「没有的团队」的团队；团队的名字用 circle-hub team list 查看');
+  await assert.rejects(teamCommand(session, ['show', '没有的团队']), (error: unknown) => error instanceof UsageError && error.message === '没有叫“没有的团队”的团队；团队的名字用 circle-hub team list 查看');
   listed = [row(id, team.name), row(other, team.name)];
-  await assert.rejects(teamCommand(session, ['add', team.name, member.name]), (error: unknown) => error instanceof UsageError && error.message === '有 2 个团队都叫「合成团队」；请在控制台的团队页里操作其中一个');
+  await assert.rejects(teamCommand(session, ['add', team.name, member.name]), (error: unknown) => error instanceof UsageError && error.message === '有 2 个团队都叫“合成团队”；请在控制台的团队页里操作其中一个');
 });
 
 function packSession(by: Principal, listed: readonly { id: string; name: string }[]) {
@@ -141,9 +141,9 @@ test('a workflow is assigned to a team by its name or its number, and the answer
   assert.doesNotMatch(f.out.join('\n'), /tm_|usr_|synthetic-workflow/);
   // A name no team has, and a name two teams have, are told in the words every command that takes a team uses; nothing is written.
   f.calls.length = 0;
-  for (const sub of ['assign', 'unassign']) await assert.rejects(packCommand(f.session, [sub, 'synthetic-workflow', '--team=没有的团队']), (error: unknown) => error instanceof UsageError && error.message === '没有叫「没有的团队」的团队；团队的名字用 circle-hub team list 查看');
+  for (const sub of ['assign', 'unassign']) await assert.rejects(packCommand(f.session, [sub, 'synthetic-workflow', '--team=没有的团队']), (error: unknown) => error instanceof UsageError && error.message === '没有叫“没有的团队”的团队；团队的名字用 circle-hub team list 查看');
   const twice = packSession(by, [{ id, name: team.name }, { id: 'tm_1123456789abcdefghjkmnpqrs', name: team.name }]);
-  await assert.rejects(packCommand(twice.session, ['assign', 'synthetic-workflow', '--team=' + team.name]), (error: unknown) => error instanceof UsageError && error.message === '有 2 个团队都叫「合成团队」；请在控制台的团队页里操作其中一个');
+  await assert.rejects(packCommand(twice.session, ['assign', 'synthetic-workflow', '--team=' + team.name]), (error: unknown) => error instanceof UsageError && error.message === '有 2 个团队都叫“合成团队”；请在控制台的团队页里操作其中一个');
   assert.deepEqual([...f.calls, ...twice.calls], []);
   // One workflow, one target: a team and a person together, or a person alone without a workflow, are usage errors.
   await assert.rejects(packCommand(f.session, ['assign', member.name, 'synthetic-workflow', '--team=' + team.name]), /团队分配只给一个包ID，不能同时指定个人/);
@@ -181,7 +181,7 @@ test('a member names the teams they are in and no others: another team\'s name i
   assert.deepEqual(mine.out, [team.name], 'a member sees the name of their own team, and no members or assignments');
   const told = async (name: string) => { try { await teamCommand(mine.session, ['show', name]); } catch (error) { return error instanceof UsageError ? error.message : String(error); } return 'no refusal'; };
   const unknown = await told('没有的团队'), foreign = await told(other.name);
-  assert.equal(unknown, '没有叫「没有的团队」的团队；团队的名字用 circle-hub team list 查看');
+  assert.equal(unknown, '没有叫“没有的团队”的团队；团队的名字用 circle-hub team list 查看');
   assert.equal(foreign, unknown.replace('没有的团队', other.name), 'the same words with the name asked, so the answer does not say that the team exists');
   const neutral = async (teamId: string) => teamCommand(mine.session, ['show', teamId]).then(() => 'no refusal', (error: unknown) => error instanceof Error ? error.message : String(error));
   assert.equal(await neutral(other.id), '团队不可用');

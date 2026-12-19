@@ -1,6 +1,6 @@
 ---
 name: html-format
-description: 读取并解析通用 HTML 文档块盒与链接原文结构时使用：提供规范块选择器与逐字引文，不承担工作角色判断。
+description: Read and parse generic HTML documents into block boxes, canonical block or link selectors, and verbatim source quotations without assigning business roles. Triggers on Chinese phrases like “解析 HTML 文档结构”, “按块选择器定位 HTML 片段”, or “提取 HTML 原文引文”.
 ---
 
 # HTML 格式读取

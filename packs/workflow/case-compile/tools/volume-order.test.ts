@@ -53,7 +53,7 @@ test('the client generator writes the cases that leave state behind last and nam
   const { printed, bytes } = await generate(recipes);
   assert.equal(printed.generator, GENERATOR);
   assert.deepEqual(printed.moved_tail!.map((row) => [row.autoid, row.channels.map((channel) => channel.id)]), [[A, ['disk']]]);
-  assert.match(printed.moved_text!, new RegExp(`原始用例 ${A} 合成用例 41 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。$`));
+  assert.match(printed.moved_text!, new RegExp(`测试用例 ${A} 合成用例 41 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。$`));
   const read = readWorkbook(coreModel(bytes!), recipes);
   assert.ok(read.ok, JSON.stringify(read)); if (read.ok) assert.deepEqual(read.autoids, [B, C, A]);
   const plain = await generate([recipe(B, [SHOW]), recipe(C, [SHOW])]);
@@ -69,7 +69,7 @@ test('the client generator refuses a volume with both sides of a forbidden combi
     await assert.rejects(
       generateWorkbookFile({ runDir: paths.run!, resultPath: paths.result!, submissionPath: paths.submission!, outPath: out, contractPath: paths.contract, profilePath: paths.profile, inventoryPath: paths.inventory }),
       (error: any) => {
-        for (const part of ['同一份自动化用例 Excel 中有产品文档声明不能一起使用的命令', A, C, BOOT_ON, RELOAD, '未生成自动化用例 Excel', '请使用者决定是否修改原始用例']) assert.ok(error.fact.includes(part), part);
+        for (const part of ['同一份自动化用例 Excel 中有产品文档声明不能一起使用的命令', A, C, BOOT_ON, RELOAD, '未生成自动化用例 Excel', '请用户决定是否修改测试用例']) assert.ok(error.fact.includes(part), part);
         assert.ok(!error.fact.includes(B), 'a case on neither side is not named');
         return error.category === 'invalid_parameters';
       },
@@ -85,7 +85,7 @@ test('the delivery report declares the cases placed last in each volume', () => 
   assert.ok(!deliveryReport(input).includes('排到最后'), 'nothing is said when no case was placed last');
   const moved = [{ autoid: A, channels: [{ id: 'disk', source: 'x', commands: [STORE] }] }];
   const report = deliveryReport({ ...input, placedLast: { pass: moved, unsuccessful: [] } });
-  assert.ok(report.includes(`原始用例 ${A} 合成用例一 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。`), report);
+  assert.ok(report.includes(`测试用例 ${A} 合成用例一 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。`), report);
   assert.ok(!report.includes('未通过卷'));
 });
 
@@ -96,7 +96,7 @@ test('the generator isolates skipped cases while keeping current submission iden
   (input.result.errors as unknown[]).push({ item: 'case-2', requirement: 'plan_present', code: 'missing_input' });
   assert.deepEqual(satisfiedRecipes(input).map(row => row.fields.autoid), [A]);
   input.submission.items[0].slots.plan[0].data = recipe(A, [STORE]).slots;
-  assert.throws(() => satisfiedRecipes(input), /原始资料与核对结果不一致/);
+  assert.throws(() => satisfiedRecipes(input), /原始资料与检查结果不一致/);
 });
 
 

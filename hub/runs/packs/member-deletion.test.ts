@@ -10,7 +10,7 @@ import {workflowPack,type PackDescription} from './testing/builder.ts';
 import {runRecord} from '../../../contracts/src/fixtures.ts';
 import {Database,createPool} from '../../records/db.ts';
 let pg:Awaited<ReturnType<typeof startPostgres>>;before(async()=>{pg=await startPostgres();});after(()=>pg?.stop());
-const skill=(id:string):PackDescription=>({id,version:'1.0.0',kind:'skill',title:'合成删除技能',description:'合成独立归属',files:{'SKILL.md':'# 合成成员私人步骤\n\n只核对合成输入。','skill.json':{schema:'skill@1',parsers:[]}}});
+const skill=(id:string):PackDescription=>({id,version:'1.0.0',kind:'skill',title:'合成删除 skill',description:'合成独立归属',files:{'SKILL.md':'# 合成用户私人步骤\n\n只检查合成输入。','skill.json':{schema:'skill@1',parsers:[]}}});
 async function remove(bed:Awaited<ReturnType<typeof openPackTestbed>>){const api=bed.kit.memberDeletions!,preview=await api.preview(bed.admin,bed.carol.id),intent=await api.prepare(bed.admin,{...preview,operation_id:randomUUID()});return api.finish(bed.admin,bed.carol.id,intent.operation_id);}
 test('local-only mode keeps installed private skills; member deletion hands them to the deleting administrator and removes the member namespace',async t=>{
  const bed=await openPackTestbed({postgres:pg});t.after(()=>bed.close());const personal=bed.registry.personal!,pack=skill('synthetic-delete-private'),result=await personal.publish(bed.carol,(await bed.write(pack)).dir);assert.ok(result.ok);if(!result.ok)return;
@@ -28,7 +28,7 @@ test('local-only mode keeps installed private skills; member deletion hands them
 });
 test('a version the administrator already uses differently is not transferred and is listed as a conflict',async t=>{
  const bed=await openPackTestbed({postgres:pg});t.after(()=>bed.close());const personal=bed.registry.personal!,pack=skill('synthetic-handover-conflict');
- const theirs=await personal.publish(bed.carol,(await bed.write(pack)).dir),mine=await personal.publish(bed.admin,(await bed.write({...pack,files:{...pack.files,'SKILL.md':'# 管理员自己的合成技能\n\n内容不同。'}})).dir);assert.ok(theirs.ok&&mine.ok);if(!theirs.ok||!mine.ok)return;
+ const theirs=await personal.publish(bed.carol,(await bed.write(pack)).dir),mine=await personal.publish(bed.admin,(await bed.write({...pack,files:{...pack.files,'SKILL.md':'# 管理员自己的合成 skill\n\n内容不同。'}})).dir);assert.ok(theirs.ok&&mine.ok);if(!theirs.ok||!mine.ok)return;
  const other=await personal.publish(bed.carol,(await bed.write(skill('synthetic-handover-free'))).dir);assert.ok(other.ok);
  const preview=await bed.kit.memberDeletions!.preview(bed.admin,bed.carol.id);assert.deepEqual(preview.handover?.items.map(item=>[item.pack,item.status]),[['synthetic-handover-conflict','conflict'],['synthetic-handover-free','transfer']]);
  await remove(bed);assert.equal((await personal.resolve(bed.admin,bed.admin.id,pack.id))?.digest,mine.version.digest,'the administrator keeps their own version');assert.ok(await personal.resolve(bed.admin,bed.admin.id,'synthetic-handover-free'));

@@ -185,10 +185,10 @@ for (const tool of ['case-compile', 'recompose'] as const) describe(`what a mode
     const firsts = EXAMPLE.map((statement) => block.findIndex((line) => line === statement.split('\n')[0]));
     assert.ok(firsts.every((at) => at > 0), 'every statement is there on lines of its own');
     assert.deepEqual([...firsts].sort((a, b) => a - b), firsts, 'in the order of the manual, not the Hub\'s');
-    const expected = ['行 10', '行 11', '行 12', '行 13-14', '行 15'];
+    const expected = ['line 10', 'line 11', 'line 12', 'line 13-14', 'line 15'];
     firsts.forEach((at, i) => {
-      assert.ok(block[at - 1].startsWith('· 引用 tree:') && block[at - 1].includes(`  源 ${SOURCE.slice(0, 12)} ${expected[i]}`), `heading of ${i}: ${block[at - 1].slice(-60)}`);
-      assert.ok(!block[at].includes('源 ') && !block[at].startsWith('· 引用'), 'and the statement under it is untouched');
+      assert.ok(block[at - 1].startsWith('· Ref tree:') && block[at - 1].includes(`  src ${SOURCE.slice(0, 12)} ${expected[i]}`), `heading of ${i}: ${block[at - 1].slice(-60)}`);
+      assert.ok(!block[at].includes('src ') && !block[at].startsWith('· Ref'), 'and the statement under it is untouched');
     });
   });
 
@@ -227,13 +227,13 @@ describe('the words that explain the files to a model', () => {
   test('the skill texts and the writer and recomposer roles name the heading line, and the brief says it is no part of the text', async () => {
     const { ENTRY_HEADING } = await import('../functions/generated/skills/command-tools/command-check/knowledge-text.ts').catch(() => ({ ENTRY_HEADING: undefined as string | undefined }));
     const heading = ENTRY_HEADING?.trim();
-    assert.equal(heading, '· 引用', 'the pack names its heading line');
+    assert.equal(heading, '· Ref', 'the pack names its heading line');
     const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     assert.ok(read('recompose/SKILL.md').includes(heading), 'the recompose skill names the heading line');
     for (const key of ['recompose', 'plan'] as const) {
       const role = SUBAGENT_ROLES.find((candidate) => candidate.key === key)!;
       assert.ok(role.body.includes(heading), `the ${key} role names the heading line`);
-      assert.ok(role.body.includes('不是手册') || role.body.includes('不是原文'), `the ${key} role says what is not the text`);
+      assert.ok(role.body.includes('not manual text'), `the ${key} role says what is not the text`);
     }
     const nodes = new Map(NODES.map((node): [string, BriefNode] => [canonicalPath(node.path), {
       path: node.path,
@@ -244,7 +244,7 @@ describe('the words that explain the files to a model', () => {
     const cited = referenceOf(example.path, example.entries[0]);
     const item = { id: 'doc-1:c-1', fields: { title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [cited] } }] }, open_issues: [] } } } };
     const brief = authoringBrief(item, '00', { root: ROOT, nodes, lines: new Map() }, null)!;
-    assert.ok(brief.text.includes('· 引用 tree:…') && brief.text.includes('那是标注，不是原文') && brief.text.includes('按这个原文行号排列') && brief.text.includes('不是手册里的先后'), 'the brief head says what the heading line is, what the source lines on it are for, and when the order is not the manual\'s');
+    assert.ok(brief.text.includes('· Ref tree:...') && brief.text.includes('an annotation, not manual text') && brief.text.includes('follow source line order') && brief.text.includes('rather than manual order'), 'the brief head says what the heading line is, what the source lines on it are for, and when the order is not the manual\'s');
     assert.ok(brief.text.includes(nodeBlock(nodes.get(canonicalPath(example.path))!).join('\n')), 'and quotes the node as the file has it');
   });
 });

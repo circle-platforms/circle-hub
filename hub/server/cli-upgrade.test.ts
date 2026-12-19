@@ -381,7 +381,7 @@ describe('the whole command', () => {
     const lines = stepLines(result);
     assert.equal(lines.length, 8, result.text);
     assert.match(lines[0]!, new RegExp(`^\\[1/8\\] 目标版本：发布 ${fixture.next.id}（目录，将建立）；当前发布 ${OLD.id}$`));
-    assert.match(lines[1]!, /^\[2\/8\] 编译和上机作业：没有进行中的$/);
+    assert.match(lines[1]!, /^\[2\/8\] 编译和测试执行作业：没有进行中的$/);
     assert.match(lines[2]!, /^\[3\/8\] 数据库迁移：没有待应用的迁移$/);
     assert.match(lines[3]!, /^\[4\/8\] 备份：停服务之后、切换之前做一份完整备份/);
     assert.match(lines[4]!, /^\[5\/8\] 切换：停服务、切换 current、启动服务、等健康检查；任何一步失败都恢复备份并切回上一版$/);
@@ -416,7 +416,7 @@ describe('the whole command', () => {
     assert.equal(result.code, 1, result.text);
     const lines = stepLines(result);
     assert.equal(lines.length, 8);
-    assert.match(lines[1]!, /^\[2\/8\] 编译和上机作业：会被拒绝：已被占用：仍有 1 项进行中的编译或上机作业：合成成员甲（运行 run_synthetic00000000000001）。等它们结束后重跑/);
+    assert.match(lines[1]!, /^\[2\/8\] 编译和测试执行作业：会被拒绝：已被占用：仍有 1 项进行中的编译或测试执行作业：合成成员甲（运行 run_synthetic00000000000001）。等它们结束后重跑/);
     assert.match(result.out.at(-1)!, /^试运行结束：有 1 处会被拒绝，没有改动任何东西$/);
     assert.deepEqual(fixture.host.calls, []);
   });
@@ -429,7 +429,7 @@ describe('the whole command', () => {
     const lines = stepLines(result);
     assert.equal(lines.length, 8, result.text);
     assert.match(lines[0]!, new RegExp(`^\\[1/8\\] 目标版本：发布 ${fixture.next.id}（目录，将建立）；当前发布 ${OLD.id}$`));
-    assert.match(lines[1]!, /^\[2\/8\] 编译和上机作业：没有进行中的$/);
+    assert.match(lines[1]!, /^\[2\/8\] 编译和测试执行作业：没有进行中的$/);
     assert.match(lines[2]!, new RegExp(`^\\[3/8\\] 数据库迁移：待应用 1 个（版本 ${version}）$`));
     assert.equal(lines[3], `[4/8] 备份：已做：${BACKUP}`);
     assert.equal(lines[4], `[5/8] 切换：current 已指向发布 ${fixture.next.id}（上一版 ${OLD.id}）；迁移已应用（版本 ${version}）；服务已启动，健康检查正常`);
@@ -458,8 +458,8 @@ describe('what stops an upgrade, and where', () => {
     const result = await fixture.run([], { activeCompiles: async () => [compile] });
     assert.equal(result.code, 1, result.text);
     assert.deepEqual(stepLines(result).map((line) => line.slice(0, 5)), ['[1/8]', '[2/8]'], 'it stops at the second step');
-    assert.equal(stepLines(result)[1], '[2/8] 编译和上机作业：失败');
-    assert.match(result.err.join('\n'), /错误：已被占用：仍有 1 项进行中的编译或上机作业：合成成员甲（运行 run_synthetic00000000000001）/);
+    assert.equal(stepLines(result)[1], '[2/8] 编译和测试执行作业：失败');
+    assert.match(result.err.join('\n'), /错误：已被占用：仍有 1 项进行中的编译或测试执行作业：合成成员甲（运行 run_synthetic00000000000001）/);
     assert.match(result.err.join('\n'), /处理：等它们结束后重跑，或用 --wait <秒> 等它们/);
     assert.deepEqual(fixture.host.calls, [], 'nothing was prepared, stopped or backed up');
     assert.equal((await readCurrentRelease(fixture.layout))?.id, OLD.id);
@@ -471,7 +471,7 @@ describe('what stops an upgrade, and where', () => {
     const result = await fixture.run(['--wait', '5'], { activeCompiles: async () => (asked++ === 0 ? [compile] : []) });
     assert.equal(result.code, 0, result.text);
     assert.ok(asked >= 2, 'it asked again after waiting');
-    assert.equal(stepLines(result)[1], '[2/8] 编译和上机作业：没有进行中的');
+    assert.equal(stepLines(result)[1], '[2/8] 编译和测试执行作业：没有进行中的');
     assert.equal((await readCurrentRelease(fixture.layout))?.id, fixture.next.id);
   });
 
@@ -573,7 +573,7 @@ describe('what goes wrong after the upgrade began, and the way back it names', (
     assert.ok(result.out.some((line) => new RegExp(`^  拒绝：记录 rcd_[0-9a-z]{26}；摘要 ${mixed}；claim；`).test(line)), '拒绝 line names the record, indented under the step');
     assert.match(result.err.join('\n'), /错误：内容无效：1 条记录读不成现行形状/);
     const hint = result.err.find((line) => line.startsWith('处理：'))!;
-    assert.match(hint, /按上面的记录编号逐条核对：从备份恢复，或把摘要告诉维护者，请他补换算规则/);
+    assert.match(hint, /按上面的记录编号逐条检查：从备份恢复，或把摘要告诉维护者，请他补换算规则/);
     assert.match(hint, new RegExp(`升级已经切换到发布 ${fixture.next.id}，记录形状失败。要回滚：运行 circle-hub rollback，回到发布 ${OLD.id}，恢复部署前备份 .*${BACKUP}（备份之后写入的数据不保留）`));
     assert.match(hint, /排除原因后也可以再运行 circle-hub upgrade --to .*，它跳过切换，只做记录形状和后面的步骤/);
     assert.equal((await readCurrentRelease(fixture.layout))?.id, fixture.next.id, 'the switch stands: the way back is the rollback, which the operator decides');
@@ -591,11 +591,11 @@ describe('what goes wrong after the upgrade began, and the way back it names', (
     assert.equal(result.code, 0, result.text);
     const lines = stepLines(result);
     assert.equal(lines[0], `[1/8] 目标版本：发布 ${fixture.next.id} 就是当前发布，不切换；只做记录形状、载入包和健康检查`);
-    assert.deepEqual(lines.slice(1, 5), ['[2/8] 编译和上机作业：不切换，不用检查', '[3/8] 数据库迁移：不切换，不用检查', '[4/8] 备份：不切换，不需要', '[5/8] 切换：不需要']);
+    assert.deepEqual(lines.slice(1, 5), ['[2/8] 编译和测试执行作业：不切换，不用检查', '[3/8] 数据库迁移：不切换，不用检查', '[4/8] 备份：不切换，不需要', '[5/8] 切换：不需要']);
     assert.match(lines[5]!, /^\[6\/8\] 记录形状：正确：/);
     assert.match(lines[6]!, /^\[7\/8\] 载入包：载入 1 个包（版本有变化的 1 个）：demo-check@1\.0\.1$/);
     assert.equal(lines[7], `[8/8] 健康检查：正常（发布 ${fixture.next.id}）`);
-    assert.match(result.out.at(-1)!, /^升级完成：发布 [0-9a-f]{12} 本来就是当前发布，已核对记录形状、载入包并确认服务正常$/);
+    assert.match(result.out.at(-1)!, /^升级完成：发布 [0-9a-f]{12} 本来就是当前发布，已检查记录形状、载入包并确认服务正常$/);
     assert.deepEqual(fixture.host.calls, [], 'the deploy was not run: there is nothing to switch');
     assert.deepEqual(await packVersions(fixture), ['demo-check@1.0.1']);
     const again = await fixture.run([]);

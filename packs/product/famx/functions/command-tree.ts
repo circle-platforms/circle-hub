@@ -139,7 +139,7 @@ function applyLimit(params:CatalogParam[],raw:string,attributeName:'limit'|'leng
     const relative='.'+path.slice(path.lastIndexOf('/arguments'));
     const gap:CatalogUncheckedConstraint={path:`${relative}/@${attributeName}`,reason:'missing_input',missing:'这种 limit 写法的含义',next_action:'包作者在 README 声明这种 limit 写法的含义后重产',source_value:raw};
     (param.unchecked_constraints??=[]).push(gap);
-    if(!warned){warnings.push(`${path}/@${attributeName}（参数内路径 ${gap.path}）的 limit 写法不认识（${attributeName}=${JSON.stringify(raw)}），这条约束未核对；缺失事实：${gap.missing}；下一步：${gap.next_action}`);warned=true;}
+    if(!warned){warnings.push(`${path}/@${attributeName}（参数内路径 ${gap.path}）的 limit 写法不认识（${attributeName}=${JSON.stringify(raw)}），这条约束未检查；缺失事实：${gap.missing}；下一步：${gap.next_action}`);warned=true;}
   };
   for(const param of params){
     if(attributeName==='limit'&&parsed.kind==='enum'&&param.type==='string'){param.type='enum';param.values=parsed.values;continue;}
@@ -230,7 +230,7 @@ function expand(params: SourceParam[], id: string, where: string, warnings: stri
     kept.add(param);
   }
   if (kept.size < unions.length) {
-    warnings.push(`${where} 的联合类型展开超过 ${MAX_EXPANSION}；参数未核对，缺少可完整处理的类型语法；下一步：包作者在下一次生产前拆分声明后重产`);
+    warnings.push(`${where} 的联合类型展开超过 ${MAX_EXPANSION}；参数未检查，缺少可完整处理的类型语法；下一步：包作者在下一次生产前拆分声明后重产`);
     return [];
   }
   let lists: CatalogParam[][] = [[]];
@@ -372,7 +372,7 @@ export function produceCommandEntries(model: XmlModel, params: CommandTreeParams
           lines.push([where, ...complete.map((param) => param.label)].join(' '));
           if (summary !== '') lines.push(`  ${summary}`);
           if (level !== '') lines.push(`  级别：${level}`);
-          for (const param of complete){if (param.description !== undefined) lines.push(`  ${param.name}: ${param.description}`);for(const gap of param.alternatives[0].unchecked_constraints??[])lines.push(`  ${param.name} 约束未核对：${gap.path}；缺失事实：${gap.missing}；下一步：${gap.next_action}`);}
+          for (const param of complete){if (param.description !== undefined) lines.push(`  ${param.name}: ${param.description}`);for(const gap of param.alternatives[0].unchecked_constraints??[])lines.push(`  ${param.name} 约束未检查：${gap.path}；缺失事实：${gap.missing}；下一步：${gap.next_action}`);}
         }
       }
       if (signatures.length === 0) continue;
@@ -386,7 +386,7 @@ export function produceCommandEntries(model: XmlModel, params: CommandTreeParams
     // positional diagnostic, while keeping repeated invalid fields out of capped warnings.
     const invalidOptional = diagnostics.filter(diagnostic => diagnostic.attribute === 'optional');
     if (invalidOptional.length > 0) warnings.push(`optional 不符合 famx-command-tree@2（仅 YES/NO，或字段省略；同类 ${invalidOptional.length} 处）；结构违规，下一步：命令树维护者在下次生产前修订字段后重产`);
-    for (const [type, count] of counters.unknown) warnings.push(`参数类型 ${type} 不在类型表里（${count} 处），类型未声明、参数未核对；下一步：命令树维护者或包作者在下一次生产前补结构化类型声明后重产`);
+    for (const [type, count] of counters.unknown) warnings.push(`参数类型 ${type} 不在类型表里（${count} 处），类型未声明、参数未检查；下一步：命令树维护者或包作者在下一次生产前补结构化类型声明后重产`);
     for (const item of declared.values()) {
       if (!item.used) warnings.push(`第 ${item.row} 条声明的参数类型（${item.command} 第 ${item.position} 个参数）在命令树里没有这个参数，未用上`);
     }

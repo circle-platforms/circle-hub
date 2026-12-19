@@ -128,7 +128,7 @@ export class ListLoader {
       if (!readable.ok) return readable;
       return this.#loader.parse(readable.value,parser);
     } catch (error) {
-      return { ok: false, sha256: load.artifact.body.sha256, reason: `${load.id}：读取或核对时出错（${describeError(error)}）` };
+      return { ok: false, sha256: load.artifact.body.sha256, reason: `${load.id}：读取或检查时出错（${describeError(error)}）` };
     }
   }
 
@@ -140,7 +140,7 @@ export class ListLoader {
     try {
       load = await this.#loader.read(external,slot);
     } catch (error) {
-      return { ok: false, external, reason: `${external}：读取或核对时出错（${describeError(error)}）` };
+      return { ok: false, external, reason: `${external}：读取或检查时出错（${describeError(error)}）` };
     }
     if (!load.ok) return { ok: false, external, reason: `${external}：${load.reason}` };
     if (this.#record) {

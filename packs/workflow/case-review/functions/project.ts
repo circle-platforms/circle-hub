@@ -459,7 +459,7 @@ function projectDocument(
     [stats.malformed, 'model_malformed', `文档结构有 ${stats.malformed} 处异常（节点不是对象、子节点下标无效或节点被引用多次），这些地方没有投影`],
     [stats.deep, 'depth_limit', `文档超过 ${LIMITS.maxDepth} 层，更深的 ${stats.deep} 个子树没有投影`],
     [stats.clippedTexts, 'text_clipped', `${stats.clippedTexts} 段文字超过 ${LIMITS.maxText} 个字符，已截断`],
-    [stats.clippedLists, 'list_clipped', `有 ${stats.clippedLists} 条标签、期望结果、步骤或前置条件超过每个用例 ${LIMITS.maxList} 条的上限，没有列出；计数仍按全部`],
+    [stats.clippedLists, 'list_clipped', `有 ${stats.clippedLists} 条标签、预期结果、步骤或前置条件超过每个用例 ${LIMITS.maxList} 条的上限，没有列出；计数仍按全部`],
     [stats.nonTextTags, 'tag_not_text', `${stats.nonTextTags} 个标签不是文字，已忽略`],
   ];
   for (const [count, code, message] of counted) if (count > 0) notes.push({ code: `${PACK}.${code}`, message, document: documentId, data: { count } });

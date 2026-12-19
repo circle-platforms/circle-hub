@@ -15,15 +15,15 @@ export const AXES = {
   independence: { label: '独立性', owner: 'A04', values: [{ code: 'human_non_author', label: '人且非作者' }, { code: 'model_family_declared', label: '不同模型族（客户端声明）' }, { code: 'judge_not_author', label: '判断者不是作者' }, { code: 'not_independent', label: '非独立' }, { code: 'unknown', label: '未知' }] },
   control: { label: '控制区间', owner: 'A05', values: [{ code: 'automatic', label: '自动' }, { code: 'human_takeover', label: '人工接管' }] },
   resolution: { label: '解析状态', ui: '来源定位', owner: 'T04', values: [{ code: 'resolved', label: '已解析', ui: '已定位' }, { code: 'ambiguous', label: '有歧义', ui: '多处匹配' }, { code: 'unresolved', label: '未解析', ui: '未定位' }] },
-  verdict: { label: '判定', ui: '校验结果', owner: 'V01', values: [{ code: 'none', label: '未触发', ui: '未运行' }, { code: 'pass', label: '通过' }, { code: 'inconc', label: '未知', ui: '无结论' }, { code: 'fail', label: '不通过', ui: '未通过' }, { code: 'error', label: '出错', ui: '检查出错' }] },
+  verdict: { label: '判定', ui: '校验结果', owner: 'V01', values: [{ code: 'none', label: '未触发', ui: '未执行' }, { code: 'pass', label: '通过' }, { code: 'inconc', label: '未知', ui: '没有得出结论' }, { code: 'fail', label: '不通过', ui: '未通过' }, { code: 'error', label: '出错', ui: '检查出错' }] },
   discriminating_power: { label: '判别力', owner: 'V01', values: [{ code: 'established', label: '已建立' }, { code: 'not_established', label: '未建立' }] },
   layer: { label: '判定层', ui: '检查方式', owner: 'V03', values: [{ code: 'static', label: '静态', ui: '引用校验' }, { code: 'dynamic', label: '动态', ui: '沙箱复验' }] },
   requirement_status: { label: '要求满足状态', ui: '要求项状态', owner: 'V03', values: [{ code: 'satisfied', label: '满足' }, { code: 'unsatisfied', label: '未满足' }, { code: 'pending', label: '未决' }] },
   unsatisfied_reason: { label: '未满足原因', owner: 'V03', values: [{ code: 'no_producer', label: '无生产者', ui: '无产出方' }, { code: 'abandoned', label: '已放弃' }, { code: 'outcome_mismatch', label: '终态不符合期望', ui: '结果不符合期望' }, { code: 'independence_unknown', label: '独立性未知' }] },
-  attribution: { label: '原因归类', owner: 'V04', values: [{ code: 'data_gap', label: '数据缺口', ui: '缺资料' }, { code: 'author_input', label: '作者输入', ui: '原始用例的问题' }, { code: 'producer_error', label: '生产者错误', ui: '编写模型的问题' }, { code: 'transient', label: '瞬态', ui: '临时故障' }, { code: 'target_side', label: '目标侧', ui: '设备的问题' }, { code: 'unattributed', label: '待归因', ui: '还没查清' }] },
+  attribution: { label: '原因归类', owner: 'V04', values: [{ code: 'data_gap', label: '数据缺口', ui: '缺资料' }, { code: 'author_input', label: '作者输入', ui: '测试用例的问题' }, { code: 'producer_error', label: '生产者错误', ui: '编写模型的问题' }, { code: 'transient', label: '瞬态', ui: '临时故障' }, { code: 'target_side', label: '目标侧', ui: '设备的问题' }, { code: 'unattributed', label: '待归因', ui: '还没查清' }] },
   delivery_disposition: { label: '交付处置', ui: '结果分类', owner: 'V05', values: [{ code: 'accepted', label: '已采纳', ui: '已交付' }, { code: 'rejected', label: '已拒收' }, { code: 'quarantined', label: '已隔离', ui: '派发结果未确认' }, { code: 'pending', label: '待完成', ui: '未完成' }] },
   run_phase: { label: '运行阶段', owner: 'V05', values: [{ code: 'awaiting', label: '等待提交中' }, { code: 'held', label: '派发结果未确认' }, { code: 'completed', label: '已完成' }, { code: 'abandoned', label: '已放弃' }] },
-  environment_state: { label: '自动化测试环境状态', owner: 'D07', values: [{ code: 'available', label: '可用' }, { code: 'in_use', label: '使用中' }, { code: 'frozen', label: '已冻结' }, { code: 'deactivated', label: '已停用' }, { code: 'unknown', label: '未知' }] },
+  environment_state: { label: '测试环境状态', owner: 'D07', values: [{ code: 'available', label: '可用' }, { code: 'in_use', label: '使用中' }, { code: 'frozen', label: '已冻结' }, { code: 'deactivated', label: '已停用' }, { code: 'unknown', label: '未知' }] },
   done_rule: { label: '交付规则', owner: 'V06', values: [{ code: 'bookkeeping', label: '记账型' }, { code: 'gating', label: '门禁型' }] },
   aggregation: { label: '聚合方式', owner: 'V07', values: [{ code: 'first_pass', label: '首次通过' }, { code: 'k_of_n', label: 'k-of-n' }, { code: 'all', label: '全部' }] },
   hypothesis_status: { label: '假设状态', owner: 'V08', values: [{ code: 'open', label: '开放' }, { code: 'excluded', label: '已排除' }] },
@@ -44,7 +44,7 @@ export const AXES = {
   effect_class: { label: '效果类', owner: 'D03', values: [{ code: 'none', label: '无' }, { code: 'read', label: '读' }, { code: 'sync_write', label: '同步写' }, { code: 'job', label: '作业' }, { code: 'notification', label: '通知' }] },
   retry_safety: { label: '重试安全类', owner: 'D03', values: [{ code: 'same_key_safe', label: '同键安全' }, { code: 'dedup_window', label: '时间窗内去重' }, { code: 'duplicate_tolerant', label: '可容忍重复' }, { code: 'unsafe', label: '不安全' }] },
   signing: { label: '署名方式', owner: 'D03', values: [{ code: 'own_credential', label: '本人凭据' }, { code: 'service_on_behalf', label: '服务账号代表发起用户' }] },
-  disposition: { label: '处置', owner: 'B07', values: [{ code: 'reconcile', label: '核对' }, { code: 'keep_unknown', label: '带期限的暂缓' }, { code: 'abandon', label: '放弃' }, { code: 'mark_failed', label: '标记失败' }, { code: 'compensate', label: '补偿' }, { code: 'complete', label: '补齐' }] },
+  disposition: { label: '处置', owner: 'B07', values: [{ code: 'reconcile', label: '检查' }, { code: 'keep_unknown', label: '带期限的暂缓' }, { code: 'abandon', label: '放弃' }, { code: 'mark_failed', label: '标记失败' }, { code: 'compensate', label: '补偿' }, { code: 'complete', label: '补齐' }] },
   request_kind: { label: '请求种类', ui: '请求类型', owner: 'B07', values: [{ code: 'clarification', label: '澄清' }, { code: 'repair', label: '修复' }, { code: 'disposition', label: '处置', ui: '处置决策' }, { code: 'judgment', label: '判断', ui: '独立判定' }] },
   request_status: { label: '请求状态', owner: 'B07', values: [{ code: 'waiting', label: '等待回应中' }, { code: 'overdue', label: '已逾期' }, { code: 'answered', label: '已回答' }, { code: 'superseded', label: '已作废' }] },
   permission_kind: { label: '许可种类', ui: '许可类型', owner: 'B04', values: [{ code: 'publish', label: '发布记录' }, { code: 'assign', label: '工作流分配', ui: '使用范围' }, { code: 'publish_right', label: '发布权授予', ui: '维护人' }, { code: 'resource_config', label: '资源配置' }, { code: 'share', label: '分享' }, { code: 'resource_assign', label: '业务系统资源分配' }] },
@@ -55,14 +55,14 @@ export const AXES = {
   read_tier: { label: '读取档位', owner: 'B02', values: [{ code: 'model_readable', label: '模型可读' }, { code: 'function_bytes_only', label: '只许函数按引用读字节' }, { code: 'retain_only', label: '只保留' }] },
   home: { label: '家', owner: 'C01', values: [{ code: 'knowledge', label: '知识' }, { code: 'policy', label: '政策' }, { code: 'method', label: '方法' }, { code: 'resource', label: '资源' }] },
   ownership: { label: '归属', owner: 'C02', values: [{ code: 'generic', label: '通用' }, { code: 'product', label: '产品专用' }, { code: 'system_adapter', label: '系统适配器' }, { code: 'workflow', label: '工作流专用' }] },
-  producer_kind: { label: '生产者种类', ui: '生产者类型', owner: 'C08', values: [{ code: 'function', label: '函数', ui: '程序' }, { code: 'model', label: '模型' }, { code: 'human', label: '人', ui: '使用者' }] },
+  producer_kind: { label: '生产者种类', ui: '生产者类型', owner: 'C08', values: [{ code: 'function', label: '函数', ui: '程序' }, { code: 'model', label: '模型' }, { code: 'human', label: '人', ui: '用户' }] },
   determinism: { label: '确定性类', owner: 'C08', values: [{ code: 'deterministic', label: '确定性' }, { code: 'nondeterministic', label: '非确定性' }] },
   error_handling: { label: '错误处理', owner: 'W02', values: [{ code: 'repair', label: '修复' }, { code: 'reject', label: '进已拒收' }, { code: 'request', label: '发请求' }, { code: 'unknown', label: '记未知' }] },
   check_tier: { label: '检查档位', ui: '检查级别', owner: 'C05', values: [{ code: 'blocking', label: '阻断', ui: '阻断项' }, { code: 'advisory', label: '提示', ui: '提示项' }] },
-  pack_kind: { label: '任务包种类', ui: '类型', owner: 'T01', values: [{ code: 'product', label: '产品包', ui: '产品知识来源' }, { code: 'workflow', label: '工作流包', ui: '工作流' }, { code: 'system', label: '系统包', ui: '业务系统接入' }, { code: 'skill', label: '通用技能包', ui: '通用技能' }] },
+  pack_kind: { label: '任务包种类', ui: '类型', owner: 'T01', values: [{ code: 'product', label: '产品包', ui: '产品知识来源' }, { code: 'workflow', label: '工作流包', ui: '工作流' }, { code: 'system', label: '系统包', ui: '业务系统接入' }, { code: 'skill', label: '通用技能包', ui: '通用 skill' }] },
   pack_status: { label: '发布状态', ui: '状态', owner: 'T01', values: [{ code: 'published', label: '已发布' }, { code: 'retired', label: '已退役' }, { code: 'enabled', label: '已启用' }, { code: 'inactive', label: '未启用' }] },
   environment: { label: '环境类别', ui: '环境', owner: 'D01', values: [{ code: 'test', label: '测试' }, { code: 'shared', label: '共享' }, { code: 'production', label: '生产', ui: '正式' }] },
-  permission_role: { label: '权限角色', ui: '角色', owner: 'R01', values: [{ code: 'user', label: '用户', ui: '成员' }, { code: 'admin', label: '管理员' }] },
+  permission_role: { label: '权限角色', ui: '角色', owner: 'R01', values: [{ code: 'user', label: '用户' }, { code: 'admin', label: '管理员' }] },
   account_status: { label: '账户状态', owner: 'R01', values: [{ code: 'enabled', label: '已启用' }, { code: 'disabled', label: '已停用' }, { code: 'deleted', label: '已删除' }] },
   account_display_name: { label: '账户显示名称', owner: 'R01', values: [{ code: 'deleted_member', label: '已删除的成员' }] },
   token_action: { label: '令牌与邀请码操作', owner: 'R01', values: [{ code: 'issue', label: '签发' }, { code: 'use', label: '使用' }, { code: 'revoke', label: '吊销' }] },
@@ -78,7 +78,7 @@ export const AXES = {
   document_output_kind: { label: '按文档的产出种类', ui: '按文档的产出类型', owner: 'K03', values: [{ code: 'classification', label: '分类' }, { code: 'placement_proposal', label: '归位提议' }, { code: 'assertion', label: '声明' }, { code: 'relation', label: '关系' }, { code: 'applicability_claim', label: '适用条件主张' }] },
   task_output_kind: { label: '按任务的产出种类', ui: '按任务的产出类型', owner: 'W07', values: [{ code: 'ranking', label: '排序' }, { code: 'selection', label: '取舍' }, { code: 'score', label: '分数' }] },
   relation_kind: { label: '关系种类', ui: '关系类型', owner: 'K03', values: [{ code: 'same_subject', label: '说的是同一件事' }, { code: 'contradicts', label: '互相矛盾' }, { code: 'covers', label: '覆盖' }] },
-  exit_action: { label: '出口动作', owner: 'A06', values: [{ code: 'reread', label: '重读' }, { code: 'reconcile', label: '核对' }, { code: 'observe', label: '观察' }, { code: 'request', label: '发请求' }, { code: 'rerun', label: '新修订重跑' }, { code: 'reevaluate', label: '重评' }] },
+  exit_action: { label: '出口动作', owner: 'A06', values: [{ code: 'reread', label: '重读' }, { code: 'reconcile', label: '检查' }, { code: 'observe', label: '观察' }, { code: 'request', label: '发请求' }, { code: 'rerun', label: '新修订重跑' }, { code: 'reevaluate', label: '重评' }] },
   work_class: { label: '工作类', owner: 'V07', values: [{ code: 'verification', label: '验证' }, { code: 'reproduction', label: '复现' }, { code: 'web', label: 'Web' }] },
   link_match: { label: '链接匹配方式', owner: 'K05', values: [{ code: 'exact', label: '精确匹配' }, { code: 'longest_prefix', label: '最长前缀匹配' }] },
   variable_kind: { label: '变量种类', ui: '变量类型', owner: 'D01', values: [{ code: 'var', label: '普通变量' }, { code: 'secret', label: '密钥' }] },
@@ -256,7 +256,7 @@ export function isResolution(value: unknown): value is Resolution {
 export const VERDICT = ['none', 'pass', 'inconc', 'fail', 'error'] as const;
 export type Verdict = (typeof VERDICT)[number];
 export const VERDICT_LABEL = { 'none': '未触发', 'pass': '通过', 'inconc': '未知', 'fail': '不通过', 'error': '出错' } as const satisfies { readonly [K in Verdict]: string };
-export const VERDICT_UI = { 'none': '未运行', 'pass': '通过', 'inconc': '无结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies { readonly [K in Verdict]: string };
+export const VERDICT_UI = { 'none': '未执行', 'pass': '通过', 'inconc': '没有得出结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies { readonly [K in Verdict]: string };
 export const VerdictSchema = z.enum(VERDICT);
 export function isVerdict(value: unknown): value is Verdict {
   return (VERDICT as readonly unknown[]).includes(value);
@@ -306,7 +306,7 @@ export function isUnsatisfiedReason(value: unknown): value is UnsatisfiedReason 
 export const ATTRIBUTION = ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed'] as const;
 export type Attribution = (typeof ATTRIBUTION)[number];
 export const ATTRIBUTION_LABEL = { 'data_gap': '数据缺口', 'author_input': '作者输入', 'producer_error': '生产者错误', 'transient': '瞬态', 'target_side': '目标侧', 'unattributed': '待归因' } as const satisfies { readonly [K in Attribution]: string };
-export const ATTRIBUTION_UI = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies { readonly [K in Attribution]: string };
+export const ATTRIBUTION_UI = { 'data_gap': '缺资料', 'author_input': '测试用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies { readonly [K in Attribution]: string };
 export const AttributionSchema = z.enum(ATTRIBUTION);
 export function isAttribution(value: unknown): value is Attribution {
   return (ATTRIBUTION as readonly unknown[]).includes(value);
@@ -332,7 +332,7 @@ export function isRunPhase(value: unknown): value is RunPhase {
   return (RUN_PHASE as readonly unknown[]).includes(value);
 }
 
-/** 自动化测试环境状态 (D07) */
+/** 测试环境状态 (D07) */
 export const ENVIRONMENT_STATE = ['available', 'in_use', 'frozen', 'deactivated', 'unknown'] as const;
 export type EnvironmentState = (typeof ENVIRONMENT_STATE)[number];
 export const ENVIRONMENT_STATE_LABEL = { 'available': '可用', 'in_use': '使用中', 'frozen': '已冻结', 'deactivated': '已停用', 'unknown': '未知' } as const satisfies { readonly [K in EnvironmentState]: string };
@@ -545,8 +545,8 @@ export function isSigning(value: unknown): value is Signing {
 /** 处置 (B07) */
 export const DISPOSITION = ['reconcile', 'keep_unknown', 'abandon', 'mark_failed', 'compensate', 'complete'] as const;
 export type Disposition = (typeof DISPOSITION)[number];
-export const DISPOSITION_LABEL = { 'reconcile': '核对', 'keep_unknown': '带期限的暂缓', 'abandon': '放弃', 'mark_failed': '标记失败', 'compensate': '补偿', 'complete': '补齐' } as const satisfies { readonly [K in Disposition]: string };
-export const DISPOSITION_UI = { 'reconcile': '核对', 'keep_unknown': '带期限的暂缓', 'abandon': '放弃', 'mark_failed': '标记失败', 'compensate': '补偿', 'complete': '补齐' } as const satisfies { readonly [K in Disposition]: string };
+export const DISPOSITION_LABEL = { 'reconcile': '检查', 'keep_unknown': '带期限的暂缓', 'abandon': '放弃', 'mark_failed': '标记失败', 'compensate': '补偿', 'complete': '补齐' } as const satisfies { readonly [K in Disposition]: string };
+export const DISPOSITION_UI = { 'reconcile': '检查', 'keep_unknown': '带期限的暂缓', 'abandon': '放弃', 'mark_failed': '标记失败', 'compensate': '补偿', 'complete': '补齐' } as const satisfies { readonly [K in Disposition]: string };
 export const DispositionSchema = z.enum(DISPOSITION);
 export function isDisposition(value: unknown): value is Disposition {
   return (DISPOSITION as readonly unknown[]).includes(value);
@@ -656,7 +656,7 @@ export function isOwnership(value: unknown): value is Ownership {
 export const PRODUCER_KIND = ['function', 'model', 'human'] as const;
 export type ProducerKind = (typeof PRODUCER_KIND)[number];
 export const PRODUCER_KIND_LABEL = { 'function': '函数', 'model': '模型', 'human': '人' } as const satisfies { readonly [K in ProducerKind]: string };
-export const PRODUCER_KIND_UI = { 'function': '程序', 'model': '模型', 'human': '使用者' } as const satisfies { readonly [K in ProducerKind]: string };
+export const PRODUCER_KIND_UI = { 'function': '程序', 'model': '模型', 'human': '用户' } as const satisfies { readonly [K in ProducerKind]: string };
 export const ProducerKindSchema = z.enum(PRODUCER_KIND);
 export function isProducerKind(value: unknown): value is ProducerKind {
   return (PRODUCER_KIND as readonly unknown[]).includes(value);
@@ -696,7 +696,7 @@ export function isCheckTier(value: unknown): value is CheckTier {
 export const PACK_KIND = ['product', 'workflow', 'system', 'skill'] as const;
 export type PackKind = (typeof PACK_KIND)[number];
 export const PACK_KIND_LABEL = { 'product': '产品包', 'workflow': '工作流包', 'system': '系统包', 'skill': '通用技能包' } as const satisfies { readonly [K in PackKind]: string };
-export const PACK_KIND_UI = { 'product': '产品知识来源', 'workflow': '工作流', 'system': '业务系统接入', 'skill': '通用技能' } as const satisfies { readonly [K in PackKind]: string };
+export const PACK_KIND_UI = { 'product': '产品知识来源', 'workflow': '工作流', 'system': '业务系统接入', 'skill': '通用 skill' } as const satisfies { readonly [K in PackKind]: string };
 export const PackKindSchema = z.enum(PACK_KIND);
 export function isPackKind(value: unknown): value is PackKind {
   return (PACK_KIND as readonly unknown[]).includes(value);
@@ -726,7 +726,7 @@ export function isEnvironment(value: unknown): value is Environment {
 export const PERMISSION_ROLE = ['user', 'admin'] as const;
 export type PermissionRole = (typeof PERMISSION_ROLE)[number];
 export const PERMISSION_ROLE_LABEL = { 'user': '用户', 'admin': '管理员' } as const satisfies { readonly [K in PermissionRole]: string };
-export const PERMISSION_ROLE_UI = { 'user': '成员', 'admin': '管理员' } as const satisfies { readonly [K in PermissionRole]: string };
+export const PERMISSION_ROLE_UI = { 'user': '用户', 'admin': '管理员' } as const satisfies { readonly [K in PermissionRole]: string };
 export const PermissionRoleSchema = z.enum(PERMISSION_ROLE);
 export function isPermissionRole(value: unknown): value is PermissionRole {
   return (PERMISSION_ROLE as readonly unknown[]).includes(value);
@@ -885,8 +885,8 @@ export function isRelationKind(value: unknown): value is RelationKind {
 /** 出口动作 (A06) */
 export const EXIT_ACTION = ['reread', 'reconcile', 'observe', 'request', 'rerun', 'reevaluate'] as const;
 export type ExitAction = (typeof EXIT_ACTION)[number];
-export const EXIT_ACTION_LABEL = { 'reread': '重读', 'reconcile': '核对', 'observe': '观察', 'request': '发请求', 'rerun': '新修订重跑', 'reevaluate': '重评' } as const satisfies { readonly [K in ExitAction]: string };
-export const EXIT_ACTION_UI = { 'reread': '重读', 'reconcile': '核对', 'observe': '观察', 'request': '发请求', 'rerun': '新修订重跑', 'reevaluate': '重评' } as const satisfies { readonly [K in ExitAction]: string };
+export const EXIT_ACTION_LABEL = { 'reread': '重读', 'reconcile': '检查', 'observe': '观察', 'request': '发请求', 'rerun': '新修订重跑', 'reevaluate': '重评' } as const satisfies { readonly [K in ExitAction]: string };
+export const EXIT_ACTION_UI = { 'reread': '重读', 'reconcile': '检查', 'observe': '观察', 'request': '发请求', 'rerun': '新修订重跑', 'reevaluate': '重评' } as const satisfies { readonly [K in ExitAction]: string };
 export const ExitActionSchema = z.enum(EXIT_ACTION);
 export function isExitAction(value: unknown): value is ExitAction {
   return (EXIT_ACTION as readonly unknown[]).includes(value);

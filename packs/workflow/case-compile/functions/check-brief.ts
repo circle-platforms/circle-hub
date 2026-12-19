@@ -41,7 +41,7 @@ export async function checkBriefTarget(options: {
   const targetPeek = resolveInsideCwd(cwd, options.file, '--file');
   const st = await lstat(targetPeek.lexical).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
   if (!st) {
-    throw new CallFailure('not_found', `找不到 --file 目标 ${options.file}`, '核对当前工作目录中的结构化简报路径后重试', { path: options.file, legal_form: '--file <已有简报文件或目录>' });
+    throw new CallFailure('not_found', `找不到 --file 目标 ${options.file}`, '检查当前工作目录中的结构化简报路径后重试', { path: options.file, legal_form: '--file <已有简报文件或目录>' });
   }
   if (st.isSymbolicLink()) {
     throw new CallFailure('invalid_parameters', `--file 目标 ${options.file} 不能是符号链接`, '使用工作目录内的真实简报文件或目录后重试', { path: options.file });

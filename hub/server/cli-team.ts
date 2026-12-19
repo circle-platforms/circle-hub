@@ -22,8 +22,8 @@ export async function teamOf(teams: Pick<RecordsKit['teams'], 'list'>, by: Princ
   if (parsed.success) return parsed.data;
   const named = (await decided(() => teams.list(by))).filter((team) => team.name === value);
   if (named.length === 1) return named[0]!.id;
-  if (named.length > 1) throw new UsageError(`有 ${named.length} 个团队都叫「${value.slice(0, 80)}」；请在控制台的团队页里操作其中一个`);
-  throw new UsageError(`没有叫「${value.slice(0, 80)}」的团队；团队的名字用 circle-hub team list 查看`);
+  if (named.length > 1) throw new UsageError(`有 ${named.length} 个团队都叫“${value.slice(0, 80)}”；请在控制台的团队页里操作其中一个`);
+  throw new UsageError(`没有叫“${value.slice(0, 80)}”的团队；团队的名字用 circle-hub team list 查看`);
 }
 
 export async function teamCommand(session: TeamCommandSession, args: readonly string[]): Promise<number> {

@@ -14,7 +14,7 @@ export async function namedAdmin(context:KnowledgeContext){
 
 export async function requestKnowledgeFact(context:KnowledgeContext,input:{subject:string;missing:string;action:string;inputs:string[];kind?:RequestKind;deadlineHours?:number;attribution?:Attribution;reason?:Reason}):Promise<{reference:string;audience_user:string;deadline:string}>{
  const admin=await namedAdmin(context);
- if(!admin)throw new Error('缺少可接收知识核对请求的具名管理员；请先配置启用的同步管理员再重试');
+ if(!admin)throw new Error('缺少可接收知识检查请求的具名管理员；请先配置启用的同步管理员再重试');
  let key=sha256Hex(canonicalize({...input,admin:admin.id}));
  let known=await context.store.newest<{detail:{audience_user:string;deadline:string}}>({key:'knowledge.request',value:key,kind:'action'});
  if(known!==null)return {reference:`rec:${known.digest}`,audience_user:known.body.detail.audience_user,deadline:known.body.detail.deadline};

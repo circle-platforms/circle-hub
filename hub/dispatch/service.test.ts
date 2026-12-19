@@ -90,7 +90,7 @@ test('proof selects the declared function and ignores catalog and quote facts in
   const c = await setup(); t.after(() => c.close());
   const row = c.detail.latest!.result.partitions.accepted[0].requirements[0];
   const proof = row.claims[0];
-  for (const id of ['catalog@1', 'quote@1']) row.claims.push({ ...structuredClone(proof), warrant: { ...proof.warrant, id }, statement: { verdict: 'pass', text: '合成独立核对事实', data: { other: id } } });
+  for (const id of ['catalog@1', 'quote@1']) row.claims.push({ ...structuredClone(proof), warrant: { ...proof.warrant, id }, statement: { verdict: 'pass', text: '合成独立检查事实', data: { other: id } } });
   assert.equal((await c.service.dispatch(c.admin, c.run, c.executor.id)).outcome, 'effective');
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
 });

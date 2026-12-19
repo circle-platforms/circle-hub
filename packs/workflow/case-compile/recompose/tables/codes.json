@@ -3,13 +3,13 @@
   "violations": [
     {
       "code": "recompose.quote_not_verbatim",
-      "when": "意图/期望不是原件逐字子串，或引用指不到",
-      "fix": "重组者按原件补正确引用后重交；不改作者原文"
+      "when": "意图/预期结果不是原件逐字子串，或引用指不到",
+      "fix": "重组者按原件补正确引用后重新提交；不改作者原文"
     },
     {
       "code": "recompose.missing_without_exit",
       "when": "真实欠缺却没有具名出口",
-      "fix": "写明缺的事实、由谁在何时补，再重交"
+      "fix": "写明缺的事实、由谁在何时补，再重新提交"
     },
     {
       "code": "recompose.candidate_signed",
@@ -18,7 +18,7 @@
     },
     {
       "code": "recompose.prerequisite_as_conflict",
-      "when": "把缺前置记成冲突",
+      "when": "把缺预置条件记成冲突",
       "fix": "改记 missing_prerequisite，交编写阶段补齐"
     },
     {
@@ -28,7 +28,7 @@
     },
     {
       "code": "recompose.bound_to_bed",
-      "when": "重组产物里出现具体自动化测试环境事实",
+      "when": "重组产物里出现具体测试环境事实",
       "fix": "移到编写/计划阶段的用例参数替换"
     },
     {

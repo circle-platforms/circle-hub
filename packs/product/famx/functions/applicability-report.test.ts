@@ -49,7 +49,7 @@ test('production report counts declared and inherited entries by field, preservi
   const conflict = out.warnings.find((row) => row.includes('适用条件同章冲突'));
   assert.ok(conflict !== undefined && conflict.includes('许可') && conflict.includes('Outer/Conflict') && conflict.includes('Permit-A') && conflict.includes('Permit-B'), JSON.stringify(out.warnings));
   assert.match(conflict ?? '', /缺少一致的来源声明/);
-  assert.match(conflict ?? '', /下一步：来源维护者核对这些片段/);
+  assert.match(conflict ?? '', /下一步：来源维护者检查这些片段/);
 });
 
 test('one declared block per field reaches every entry below it, and an inner declaration is direct for its own section', () => {

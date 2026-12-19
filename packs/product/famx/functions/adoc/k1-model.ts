@@ -251,7 +251,7 @@ const missingCell = (row: ReadonlyArray<{ raw: string; origins: VerifiedRange[] 
 
 /** Why one engine row cites nothing. */
 function rowReason(row: ReadonlyArray<{ raw: string; origins: VerifiedRange[] }>): string {
-  if (cellOrigins(row).length === 0) return '没有已核对的单元格';
+  if (cellOrigins(row).length === 0) return '没有已验证的单元格';
   if (missingCell(row)) return '有单元格回核不到原文行，不能只按另一部分单元格给整行发引用';
   return '自己的单元格之间隔着不是空行的行，给不出这一行的来源范围';
 }
@@ -319,7 +319,7 @@ function tableOf(block: Block, digestOf: (file: string) => string, blank: (file:
   const first = cited ? header! : body[0] ?? null;
   const cite = merged ?? first?.cite ?? null;
   if (!cited && body.length === 0) {
-    return { ...none(verified.length === 0 ? '表格的单元格都回核不到原文行' : '表格有已核对的单元格，但没有一行能给出自己的来源范围'), dropped };
+    return { ...none(verified.length === 0 ? '表格的单元格都回核不到原文行' : '表格有已验证的单元格，但没有一行能给出自己的来源范围'), dropped };
   }
   const cells = cited ? header!.cells.length : body[0]!.cells.length;
   const headerLine = cited ? rowOf(header!.cells) : rowOf(Array.from({ length: cells }, () => ''));
@@ -486,7 +486,7 @@ export function toK1Model(model: ExpandedModel, composition: Composition, manual
     const fromSource = block !== null && block.heading !== null;
     const title = squeeze(dropPairedMarks(decodeReferences(fromSource ? (block as Block).heading as string : inlineMarkdown(last.title))));
     if (!fromSource) {
-      unverifiedHeadings.push(`${block === null ? `章节「${title}」` : `${placeOf(model, block)} 的标题「${title}」`}回核不到源行，段用引擎标题的纯文本形式`);
+      unverifiedHeadings.push(`${block === null ? `章节“${title}”` : `${placeOf(model, block)} 的标题“${title}”`}回核不到源行，段用引擎标题的纯文本形式`);
     }
     const key = title;
     const siblings = childKeys[parent] as Map<string, number>;
@@ -581,7 +581,7 @@ export function toK1Model(model: ExpandedModel, composition: Composition, manual
       // The block's verified lines are not one range: each range becomes its own mapped block, cited on its own lines.
       const parts = splitByOrigins(block, text, digestOf);
       if (parts === null) {
-        uncited.push(uncitedOf(model, block, '这个块已核对的原文行不连续，而它的文字与这些行对不上，不能分成各自引用的部分'));
+        uncited.push(uncitedOf(model, block, '这个块已验证的原文行不连续，而它的文字与这些行对不上，不能分成各自引用的部分'));
         continue;
       }
       // A part is not a block the author wrote: the whole block was one paragraph, and one paragraph whose text spans
@@ -609,13 +609,13 @@ export function toK1Model(model: ExpandedModel, composition: Composition, manual
   if (misaligned.length > 0) {
     warnings.push(
       `有 ${misaligned.length} 个表格行的格数与表头不一致，按引擎给出的行原样映射，没有重组也没有补格：${misaligned.slice(0, 5).join('；')}${misaligned.length > 5 ? ' 等' : ''}。` +
-        '下一步：核对这些表格的列定义和竖线（行末多一个竖线会让引擎多读一格），修好源后按同一修订号重跑。',
+        '下一步：检查这些表格的列定义和竖线（行末多一个竖线会让引擎多读一格），修好源后按同一修订号重跑。',
     );
   }
   if (unverifiedHeadings.length > 0) {
     warnings.push(
       `有 ${unverifiedHeadings.length} 个章节标题回核不到源行：${unverifiedHeadings.slice(0, 5).join('；')}${unverifiedHeadings.length > 5 ? ' 等' : ''}。` +
-        '下一步：核对这些标题行（定位器已在邻近行做过归一比较），修好源或定位器后按同一修订号重跑。',
+        '下一步：检查这些标题行（定位器已在邻近行做过归一比较），修好源或定位器后按同一修订号重跑。',
     );
   }
   if (unparsed.length > 0) {
@@ -629,7 +629,7 @@ export function toK1Model(model: ExpandedModel, composition: Composition, manual
     const shown = uncited.slice(0, 5).map((one) => `${one.kind} ${one.file ?? '展开文本'}${one.line === null ? `第 ${one.expanded_line} 行` : `:${one.line}`}`).join('、');
     warnings.push(
       `有 ${uncited.length} 个块或表格行回核不到原文行，没有交给落点代码（不给它们发引用，也不让它们被当成“格式不对”悄悄丢掉）：${shown}${uncited.length > 5 ? ' 等' : ''}。` +
-        '下一步：按这些文件和行号核对源行，修好源或定位器后按同一修订号重跑；在那之前这些文字没有进知识。',
+        '下一步：按这些文件和行号检查源行，修好源或定位器后按同一修订号重跑；在那之前这些文字没有进知识。',
     );
   }
   void manualName;
@@ -662,7 +662,7 @@ function uncitedOf(model: ExpandedModel, block: Block, reason: string): Uncited 
     file: place.file,
     line: place.line,
     expanded_line: block.reportedLine,
-    reason: reason === '' ? (block.unverifiedReason === '' ? '没有已核对的原文行' : block.unverifiedReason) : reason,
-    next_action: '按文件和行号核对源行（定位器已在 sourcemap 邻近行做过逐字比较，含结构标记、属性展开、行内标记与宏、字符引用和排版替换的归一）；修好源或定位器后按同一修订号重跑',
+    reason: reason === '' ? (block.unverifiedReason === '' ? '没有已验证的原文行' : block.unverifiedReason) : reason,
+    next_action: '按文件和行号检查源行（定位器已在 sourcemap 邻近行做过逐字比较，含结构标记、属性展开、行内标记与宏、字符引用和排版替换的归一）；修好源或定位器后按同一修订号重跑',
   };
 }

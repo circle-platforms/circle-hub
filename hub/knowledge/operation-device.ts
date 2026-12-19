@@ -24,7 +24,7 @@ async function runBeds(runs: KnowledgeRunReadPort, store: RecordStore, runId: st
   const own = frozenBeds(run?.body);
   const found = own ?? (typeof run?.body.predecessor === 'string' ? frozenBeds((await runs.runById(store, run.body.predecessor))?.body) : null);
   if (found === null) return null;
-  if (!found.ok) refuse(`${found.problem}；台架清单的形状由台架包定义，请管理员核对台架包版本后重试`);
+  if (!found.ok) refuse(`${found.problem}；台架清单的形状由台架包定义，请管理员检查台架包版本后重试`);
   return found.beds;
 }
 
@@ -39,7 +39,7 @@ function wellFormed(value: unknown): value is string {
 export async function completeOperationDevice(runs: KnowledgeRunReadPort, store: RecordStore, input: { run: string | null; device: unknown; bed?: unknown }): Promise<{ device: string; bed?: string } | Record<string, never>> {
   const { device, bed: declared } = input;
   if (device === undefined) {
-    if (declared !== undefined) refuse('台架声明必须同时带设备声明；补齐 device，或删掉 bed 后重交');
+    if (declared !== undefined) refuse('台架声明必须同时带设备声明；补齐 device，或删掉 bed 后重新提交');
     return {};
   }
   if (!wellFormed(device)) refuse('设备名须是 1 到 200 个字符的完整声明，不含控制字符或首尾空白；按运行绑定的台架清单修正');
@@ -48,13 +48,13 @@ export async function completeOperationDevice(runs: KnowledgeRunReadPort, store:
   if (!beds) return { device, ...(declared === undefined ? {} : { bed: declared }) };
   if (declared !== undefined) {
     const devices = beds.get(declared);
-    if (!devices) refuse(`台架 ${declared} 不在运行绑定的清单里；清单台架：${[...beds.keys()].join('、') || '（空）'}；按清单修正 bed 后重交`);
-    if (!devices.includes(device)) refuse(`设备 ${device} 不在台架 ${declared} 里；设备名：${devices.join('、') || '（空）'}；按清单修正 device 后重交`);
+    if (!devices) refuse(`台架 ${declared} 不在运行绑定的清单里；清单台架：${[...beds.keys()].join('、') || '（空）'}；按清单修正 bed 后重新提交`);
+    if (!devices.includes(device)) refuse(`设备 ${device} 不在台架 ${declared} 里；设备名：${devices.join('、') || '（空）'}；按清单修正 device 后重新提交`);
     return { device, bed: declared };
   }
   const holders = [...beds].filter(([, devices]) => devices.includes(device)).map(([name]) => name);
-  if (holders.length === 0) refuse(`设备 ${device} 不在运行绑定的台架清单里；设备名：${[...new Set([...beds.values()].flat())].join('、') || '（空）'}；按清单修正 device 后重交`);
-  if (holders.length > 1) refuse(`设备 ${device} 同时属于台架 ${holders.join('、')}；在提案中写明 bed 后重交`);
+  if (holders.length === 0) refuse(`设备 ${device} 不在运行绑定的台架清单里；设备名：${[...new Set([...beds.values()].flat())].join('、') || '（空）'}；按清单修正 device 后重新提交`);
+  if (holders.length > 1) refuse(`设备 ${device} 同时属于台架 ${holders.join('、')}；在提案中写明 bed 后重新提交`);
   return { device, bed: holders[0]! };
 }
 

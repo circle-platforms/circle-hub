@@ -34,7 +34,7 @@ export interface Work {
 }
 
 /** How runs become tasks and what a task's figures count, in the words every page that lists tasks says it with. */
-export const TASK_RULE = '同一成员用同一工作流，以同样的输入和启动参数对同一批条目多次运行，算一个任务；每个条目按已读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果';
+export const TASK_RULE = '同一用户用同一工作流，以同样的输入和启动参数对同一批条目多次运行，算一个任务；每个条目按已读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果';
 
 /** What a row says of a task that may have runs the page did not read: the page holds the newest runs only, so the task may reach beyond them. */
 export const NOT_READ = '更早的运行未读取';

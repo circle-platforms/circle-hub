@@ -9,7 +9,7 @@ import { assertProtectedFiles } from './protected-files.ts';
 
 export class RecoveryConflictError extends Error {
   constructor(conflictPath: string, reason: string) {
-    super(`上次重建的原库或原文件恢复冲突（${conflictPath}：${reason}）；服务当前已停止且没有重新启动，请核对后清理或移走冲突目录再重试，全部归档和恢复记录已保留`);
+    super(`上次重建的原库或原文件恢复冲突（${conflictPath}：${reason}）；服务当前已停止且没有重新启动，请检查后清理或移走冲突目录再重试，全部归档和恢复记录已保留`);
     this.name = 'RecoveryConflictError';
   }
 }
@@ -132,6 +132,6 @@ export async function recoverPendingReset(context: PlatformContext): Promise<voi
     await rm(path);
   } catch (error) {
     if (error instanceof RecoveryConflictError) throw error;
-    throw new Error('上次重建的原库或原文件恢复尚未核对；未开始新重建，保留全部归档和恢复记录');
+    throw new Error('上次重建的原库或原文件恢复尚未验证；未开始新重建，保留全部归档和恢复记录');
   }
 }

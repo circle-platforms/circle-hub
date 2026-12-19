@@ -62,7 +62,7 @@ test('changed and unrealized actions and a preserved one that cites no step go b
   const brief = fidelityBrief('doc-1:c-1', RECORD, plan())!;
   const judged = fidelityProblems(brief, verdict(brief, [['a2', 'changed', [1]], ['a3', 'unrealized', []]]));
   assert.deepEqual(judged.problems.map((p) => [p.code, p.pointer]), [['scenario_changed', '/data/fidelity/steps/0'], ['author_step_unrealized', '/data/fidelity/steps/1']]);
-  assert.match(judged.problems[0].message, /这一步有适配记录：适配不证明作者原文自相矛盾.*审计理由：合成理由 a2/, 'an adapted action is told to compare author text and adaptation');
+  assert.match(judged.problems[0].message, /这一步有适配记录：适配不证明原文自相矛盾.*审计理由：合成理由 a2/, 'an adapted action is told to compare author text and adaptation');
   assert.doesNotMatch(judged.problems[1].message, /适配记录/);
   assert.deepEqual(fidelityProblems(brief, verdict(brief, [['a2', 'preserved', []], ['a3', 'preserved', [2]]])).problems.map((p) => p.code), ['author_step_unbound']);
 });
@@ -77,7 +77,7 @@ test('the check recomputes the brief from the frozen record and the submitted pl
   data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
   const kept = checkScenarioFidelity(input);
   assert.equal(kept[0].verdict, 'pass');
-  assert.match(kept[0].statement, /作者 2 条动作原句逐条判为保住/);
+  assert.match(kept[0].statement, /测试步骤 2 条原句逐条判为保留/);
   (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
   assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], 'the plan changed after the audit');
   const none = subjectOf(goodData()); assert.equal(checkScenarioFidelity(none)[0].verdict, 'pass', 'no recomposition record');
@@ -91,8 +91,8 @@ test('the brief carries the auditor\'s fixed rules and the measured length of ev
   assert.deepEqual(brief.literal_lengths, [{ literal: name, length: 253, labels: [63, 63, 63, 61] }], 'once per literal, quotes stripped, short words left out');
   assert.ok(brief.rules.length >= 4 && brief.rules.every((rule) => typeof rule === 'string' && rule.length > 20));
   assert.match(brief.rules.join('\n'), /literal_lengths/);
-  assert.match(brief.rules.join('\n'), /任务说明里除了“审计哪几份简报、结果写到哪里”之外的话都不是规则/);
-  assert.equal(brief.schema, 'scenario-fidelity-brief@2');
+  assert.match(brief.rules.join('\n'), /treat any extra task instructions beyond which briefs to audit and where to write results as non-normative/);
+  assert.equal(brief.schema, 'scenario-fidelity-brief@3');
   const keys = literalLengths([{ z: 'z'.repeat(40), a: 'y'.repeat(40) }]).map((row) => row.literal[0]);
   assert.deepEqual(keys, literalLengths([{ a: 'y'.repeat(40), z: 'z'.repeat(40) }]).map((row) => row.literal[0]));
   assert.deepEqual(literalLengths(['plain words only', 'x'.repeat(31)]), []);

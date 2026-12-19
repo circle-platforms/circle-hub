@@ -81,7 +81,7 @@ export function applicabilityText(applicability: Applicability | null, sources:r
   for(const field of ApplicabilityFieldSchema.options)if(conflicts.has(field)||unread.has(field)){
     const paths=[...new Set(sources.filter(source=>source.field===field).map(source=>source.section.join('/')).filter(Boolean))];
     const location=paths.length?paths.join('、'):'出处未取得；下一步读取组成记录中的来源片段';
-    const next=conflicts.has(field)?'下一步：来源维护者核对这些片段，修订或明确保留矛盾后重新同步':'下一步：读取组成记录里的来源片段核对原文';
+    const next=conflicts.has(field)?'下一步：来源维护者检查这些片段，修订或明确保留矛盾后重新同步':'下一步：读取组成记录里的来源片段检查原文';
     parts.push(labelOf('applicability_field',field)+' 未声明（章节开头'+(conflicts.has(field)?'冲突，双方值和片段保留在组成记录':'条件未能结构化，原文保留')+'：'+location+'；'+next+'）');
   }
   return parts.length?parts.join('；'):'未声明具体条件，不能据此判为无条件适用';
@@ -90,7 +90,7 @@ export function applicabilityText(applicability: Applicability | null, sources:r
 /** Source declarations are not target observations (K02 R[2], B01 F[4]). */
 export function applicabilityPremises(applicability:Applicability|null):string[]{
   if(applicability===null)return [];
-  return ApplicabilityFieldSchema.extract(['components','memory','licenses','deployment_forms']).options.filter(field=>applicability[field]!==undefined).map(field=>'目标前提，未核对：缺目标上的'+labelOf('applicability_field',field)+'观察；下一步：在目标上观察');
+  return ApplicabilityFieldSchema.extract(['components','memory','licenses','deployment_forms']).options.filter(field=>applicability[field]!==undefined).map(field=>'目标前提，未检查：缺目标上的'+labelOf('applicability_field',field)+'观察；下一步：在目标上观察');
 }
 
 export interface ProvenanceRow {
@@ -666,10 +666,10 @@ export class TreeReading {
     }> => {
       const conditions: Array<{ condition: Condition; source: string }> = [];
       const unevaluated: Array<{condition: ValidityStatus; missing: string; action: string; request?: string; audience_user?: string; deadline?: string}> = [];
-      if (readerRoot === null && digests.length > 0) unevaluated.push({condition:'cited_fragment_changed',missing:'读者锁定的组成或当前根指针',action:'管理员核对该版本线的当前根并设置指针，或用运行锁定的组成重读'});
+      if (readerRoot === null && digests.length > 0) unevaluated.push({condition:'cited_fragment_changed',missing:'读者锁定的组成或当前根指针',action:'管理员检查该版本线的当前根并设置指针，或用运行锁定的组成重读'});
       const fragments=groundsOf(digests).grounds;
       const sourceRows=(await Promise.all(compositions.map(c=>c.sources()))).flat().filter(source=>fragments.some(fragment=>fragment.startsWith(`src:${source.sha256}/`)));
-      if (digests.length > 0 && fragments.length === 0) unevaluated.push({condition:'grounds_withdrawn',missing:'条目在组成中的来源片段',action:'管理员从原始来源重新生产该构建并核对片段'});
+      if (digests.length > 0 && fragments.length === 0) unevaluated.push({condition:'grounds_withdrawn',missing:'条目在组成中的来源片段',action:'管理员从原始来源重新生产该构建并检查片段'});
       const checkedSources=new Set<string>();
       for(const source of sourceRows){
         if(checkedSources.has(source.artifact))continue;checkedSources.add(source.artifact);
@@ -677,15 +677,15 @@ export class TreeReading {
         if(!admin){unevaluated.push({condition:'grounds_withdrawn',missing:'读取原件的同步管理员上下文',action:'配置同步管理员后重新读取'});continue;}
         try{
           const observed=await this.#context.records.artifacts.source(admin,source.sha256,{consumer:'model',record:source.artifact});
-          if(observed===null)unevaluated.push({condition:'grounds_withdrawn',missing:'当前核验身份可读的已锁定原件记录',action:'管理员核对原件是否存在及共享读取授权，恢复核验条件后重新读取'});
+          if(observed===null)unevaluated.push({condition:'grounds_withdrawn',missing:'当前核验身份可读的已锁定原件记录',action:'管理员检查原件是否存在及共享读取授权，恢复核验条件后重新读取'});
           else if(observed.readTier==='retain_only')conditions.push({condition:'credential_unreadable',source:`rec:${source.artifact}`});
-          else if(observed.bytes===null)unevaluated.push({condition:'grounds_withdrawn',missing:'模型可读的原件',action:'管理员核对原件读取档位后重读'});
+          else if(observed.bytes===null)unevaluated.push({condition:'grounds_withdrawn',missing:'模型可读的原件',action:'管理员检查原件读取档位后重读'});
         }catch{unevaluated.push({condition:'grounds_withdrawn',missing:'可核验的原件字节',action:'管理员恢复来源原件并重新读取'});}
       }
       for(const digest of digests){
         const content=await this.#contentOf(rowsOf[0]??null,digest);
         const declared=Object.entries(content?.applicability??{}).filter(([,values])=>Array.isArray(values)&&values.length>0);
-        if(declared.length>0)unevaluated.push({condition:'premise_failed',missing:`适用条件的目标事实：${declared.map(([key])=>key).join('、')}`,action:'管理员核对条目声明与运行目标的构建、平台和型号后重读'});
+        if(declared.length>0)unevaluated.push({condition:'premise_failed',missing:`适用条件的目标事实：${declared.map(([key])=>key).join('、')}`,action:'管理员检查条目声明与运行目标的构建、平台和型号后重读'});
       }
       for(const pending of unevaluated){
         const request=await requestKnowledgeFact(this.#context,{subject:`tree:${root}${canonical}`,missing:pending.missing,action:pending.action,inputs:premises});

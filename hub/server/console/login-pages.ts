@@ -242,7 +242,7 @@ ${pre(outcome.token)}
 <pre class="ch-quote"><code>${circleEntry(mcpOrigin(request, secure))}</code></pre>${componentEntriesNote(options.deps, mcpOrigin(request, secure))}
 ${tlsNotice(options, secure)}
 <h2>接下来</h2>
-<ol class="ch-meta"><li>${link('/console/operations/member', '添加成员')}</li><li>${link('/console/operations/system', '接入业务系统')}</li><li>${link('/console/operations/pack', '发布工作流')}</li><li>${link('/console/operations/knowledge', '导入知识')}</li></ol>
+<ol class="ch-meta"><li>${link('/console/operations/member', '添加用户')}</li><li>${link('/console/operations/system', '接入业务系统')}</li><li>${link('/console/operations/pack', '发布工作流')}</li><li>${link('/console/operations/knowledge', '导入知识')}</li></ol>
 <p>${link('/console/login', '前往登录')}</p>`,
     ),
     { 'set-cookie': cookie(secure ? SECURE_SETUP_COOKIE : SETUP_COOKIE, '', '/console/setup', 0, secure) },

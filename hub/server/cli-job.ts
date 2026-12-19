@@ -33,7 +33,7 @@ export function staleWarrantLine(id: string, proof: { package?: unknown; warrant
   // The test environment comes first: the console shows these lines without executor numbers, and there it is what tells
   // two executors apart. The identity to name follows the version in use; a version that renamed the check names its own.
   const where = typeof target === 'string' && target !== '' && !target.includes('${') ? `测试环境 ${target} 的` : '';
-  return `${where}执行器 ${id}：指定的核验函数是 ${stale.named}，工作流 ${pack} 现行的版本是 ${inUse}；${inUse} 核验的结果在这个执行器上不放行上机验证。更新：先对这个执行器执行 circle-hub executor warrant <执行器> ${stale.wanted}（新版本改了检查名时以新版本的为准），再用 circle-hub executor show <执行器> 核对输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents <执行器> <槽位>=<文档名> 登记`;
+  return `${where}执行器 ${id}：指定的核验函数是 ${stale.named}，工作流 ${pack} 现行的版本是 ${inUse}；${inUse} 核验的结果在这个执行器上不放行测试执行。更新：先对这个执行器执行 circle-hub executor warrant <执行器> ${stale.wanted}（新版本改了检查名时以新版本的为准），再用 circle-hub executor show <执行器> 检查输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents <执行器> <槽位>=<文档名> 登记`;
 }
 /**
  * After a workflow version is published: the enabled executors of that workflow that name another version of its
@@ -52,7 +52,7 @@ export async function staleExecutorLines(records: RecordsKit, by: Principal, pac
   return lines;
 }
 export function staleManifestLine(executor: { id: string; definition: { target: string } }, name: string, current: string): string {
-  return `测试环境 ${executor.definition.target} 的执行器 ${executor.id}：登记的清单摘要与命名文档 ${name} 的旧修订相同。要使用现行修订 ${current}，请用 circle-hub executor update 重新登记执行器；清单由普通变量指定时，请更新该变量，再用 circle-hub executor list 核对`;
+  return `测试环境 ${executor.definition.target} 的执行器 ${executor.id}：登记的清单摘要与命名文档 ${name} 的旧修订相同。要使用现行修订 ${current}，请用 circle-hub executor update 重新登记执行器；清单由普通变量指定时，请更新该变量，再用 circle-hub executor list 检查`;
 }
 
 export interface JobCommandSession {
@@ -77,9 +77,9 @@ function output(s: JobCommandSession, state: JobStatus): void {
   if(state.marks?.length)s.out(`效果标记：${state.marks.map(mark=>labelOf('effect_mark',mark)).join('、')}`);
   if(state.disposition)s.out(`处置：${labelOf('disposition',state.disposition)}；决定人 ${state.decided_by ?? '未记录'}；时间 ${state.decided_at ?? '未记录'}`);
   if(state.unprobed_devices?.length)s.out(`未探测（非派发目标）：${state.unprobed_devices.map(device=>`清单第 ${device.index + 1} 台（类型 ${device.type ?? '清单未声明'}）`).join('、')}；只按清单身份参与拓扑与地址绑定，不派发命令`);
-  if(state.unjudged?.length)s.out(`未对照：${state.unjudged.map(item=>item.pointer!==undefined?`条件 ${JSON.stringify(item.pointer)}`:`座位 ${JSON.stringify(item.seat ?? '')} 的 ${item.check ?? 'version'}`).join('、')}；没有运行锁定的构建，只把设备自述记为观察，不按任何版本判断；派发时按运行锁定的构建核对`);
+  if(state.unjudged?.length)s.out(`未对照：${state.unjudged.map(item=>item.pointer!==undefined?`条件 ${JSON.stringify(item.pointer)}`:`座位 ${JSON.stringify(item.seat ?? '')} 的 ${item.check ?? 'version'}`).join('、')}；没有运行锁定的构建，只把设备自述记为观察，不按任何版本判断；派发时按运行锁定的构建检查`);
   for(const condition of state.failed_conditions ?? [])s.out(`未满足条件：${JSON.stringify(condition.pointer)}；运算 ${condition.operator}`);
-  for(const check of state.failed_checks ?? [])s.out(`未满足核对：步骤 ${JSON.stringify(check.step)}${check.seat!==undefined?`；座位 ${JSON.stringify(check.seat)}`:''}${check.check!==undefined?`；检查 ${JSON.stringify(check.check)}`:''}；缺事实：${check.missing_fact}；下一步：${check.next_action}`);
+  for(const check of state.failed_checks ?? [])s.out(`未满足检查：步骤 ${JSON.stringify(check.step)}${check.seat!==undefined?`；座位 ${JSON.stringify(check.seat)}`:''}${check.check!==undefined?`；检查 ${JSON.stringify(check.check)}`:''}；缺事实：${check.missing_fact}；下一步：${check.next_action}`);
   if(state.admin_release)for(const check of state.admin_release.filter(check=>check.satisfied!==true))s.out('管理员放行说明：'+JSON.stringify(check));
   if(state.admin_release_missing)s.out('管理员放行说明：诊断记录未能保存或读取，请查看管理员日志');
   if (state.reason) s.out(`说明：${state.reason}`);
@@ -93,7 +93,7 @@ export async function readUploadedCommandBytes(records: Pick<RecordsKit, 'artifa
 export async function readUploadedSource(records: Pick<RecordsKit, 'artifacts'>, by: Principal, reference: string): Promise<{ bytes: Uint8Array; mediaType: string }> {
   if (!reference.startsWith('src:') || !isSha256(reference.slice(4))) throw new UsageError('上传引用须为 src:<完整摘要>，不接受片段或记录引用');
   const source = await records.artifacts.source(by, reference.slice(4), { consumer: 'function' });
-  if (!source?.bytes) throw new CliError('上传原件不可读取；请核对当前账户的读取权限和原件读取策略');
+  if (!source?.bytes) throw new CliError('上传原件不可读取；请检查当前账户的读取权限和原件读取策略');
   return { bytes: source.bytes, mediaType: source.mediaType };
 }
 async function readDefinition(s: JobCommandSession, records: RecordsKit, by: Principal, file?: string, reference?: string): Promise<unknown> {
@@ -160,8 +160,8 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
         recipient = await hub.records.teams.get(by, await teamOf(hub.records.teams, by, teamArg));
       } else if (hub.records.teams.findForShare) {
         const matched = await decided(() => hub.records.teams.findForShare!(by, teamArg));
-        if (matched.status === 'ambiguous') throw new UsageError(`有 ${matched.count} 个团队都叫「${teamArg.slice(0, 80)}」；请联系管理员在控制台处理`);
-        if (matched.status === 'not_found') throw new UsageError(`没有叫「${teamArg.slice(0, 80)}」的团队`);
+        if (matched.status === 'ambiguous') throw new UsageError(`有 ${matched.count} 个团队都叫“${teamArg.slice(0, 80)}”；请联系管理员在控制台处理`);
+        if (matched.status === 'not_found') throw new UsageError(`没有叫“${teamArg.slice(0, 80)}”的团队`);
         recipient = matched.team;
       }
     } else {
@@ -193,16 +193,16 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
         if (stale !== null) s.out(stale);
         if (e.definition.manifest_sha256) {
           revisions ??= await documentsByRevision(hub.records.pointers).catch(() => {
-            s.err('注意：未能读取命名文档的修订记录，无法核对执行器登记的清单');
+            s.err('注意：未能读取命名文档的修订记录，无法检查执行器登记的清单');
             return new Map();
           });
           for (const doc of revisions.get(e.definition.manifest_sha256) ?? []) {
             if (doc.current !== e.definition.manifest_sha256) s.out(staleManifestLine(e, doc.name, doc.current));
           }
         }
-      } catch(error){if(!(error instanceof VariableError)&&!(error instanceof VariableInputError))throw error;const names=[...new Set(referencesIn(source.source).filter(ref=>ref.kind==='var').map(ref=>ref.name))];s.out(`执行器编号 ${source.id}；定义摘要 ${source.digest}；启用 ${Number(source.source.enabled)}；具备派发登记 0；解析后摘要 未解析；普通变量 ${names.join('、')} 缺决定或取值不合定义：先 var show <名字> --value 核对并 var set，再重做 executor list`);}
+      } catch(error){if(!(error instanceof VariableError)&&!(error instanceof VariableInputError))throw error;const names=[...new Set(referencesIn(source.source).filter(ref=>ref.kind==='var').map(ref=>ref.name))];s.out(`执行器编号 ${source.id}；定义摘要 ${source.digest}；启用 ${Number(source.source.enabled)}；具备派发登记 0；解析后摘要 未解析；普通变量 ${names.join('、')} 缺决定或取值不合定义：先 var show <名字> --value 检查并 var set，再重做 executor list`);}
     }
-    if(unread)s.err('注意：没有读到工作流现行的版本，没有核对执行器指定的核验函数是不是现行版本的');
+    if(unread)s.err('注意：没有读到工作流现行的版本，没有检查执行器指定的核验函数是不是现行版本的');
     s.out(`执行器 ${entries.length}`); return 0;
   }
   if (sub === 'disable' && parsed.positionals.length === 1) {
@@ -356,7 +356,7 @@ export async function bedCommand(s: JobCommandSession, args: readonly string[]):
       if (!values.reason || !values.reason.trim() || values.reason.includes('\n') || values.reason.includes('\r')) throw new UsageError('结清理由必须是一行非空说明');
       const result = await dispatch.clearBedHold(by, positionals[0], values.reason.trim());
       if (!result.cleared) { s.out('没有未结清的占用'); return 0; }
-      s.out(`已结清占用：执行器 ${positionals[0]}；自动化测试环境 ${result.bed}；作业 ${result.job.slice(0, 12)}；方式 admin`);
+      s.out(`已结清占用：执行器 ${positionals[0]}；测试环境 ${result.bed}；作业 ${result.job.slice(0, 12)}；方式 admin`);
       return 0;
     }
     if (sub === 'record') {

@@ -8,8 +8,8 @@ process.env.TZ = 'Asia/Tokyo';
 after(() => { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; });
 
 const A = '990000000000000501', B = '990000000000000502', C = '990000000000000503';
-const NEXT = '修正前一条后重新上机；本次不算本条的一次上机';
-const why = (title: string, step: string) => `同一份自动化用例 Excel 中排在前面的原始用例 ${A} ${title} ${step}出现异常，运行器中止了整本，本条没有在设备上执行`;
+const NEXT = '修正前一条后重新测试执行；本次不算本条的一次测试执行';
+const why = (title: string, step: string) => `同一份自动化用例 Excel 中排在前面的测试用例 ${A} ${title} ${step}出现异常，执行器中止了整本，本条没有在设备上执行`;
 const aborted = [
   '2026-11-17 07:08:56 ***********************    case discription    ***********************',
   '2026-11-17 07:08:56 #######   step2: 合成分组>合成用例 501',
@@ -79,13 +79,13 @@ test('the dispatch as a whole names the case and the step that ended its run, an
   const found = delivery.unexecutedRows([A, B, C], [reach(A, aborted), reach(B, null), reach(C, null)], titles);
   assert.deepEqual(abort(found), {
     by: { item: A, step: 9 },
-    reason: `同一份自动化用例 Excel 中的原始用例 ${A} 合成用例 501 在第 9 步出现异常，运行器中止了整本：其后 2 条没有在设备上执行，整份报告因此不完整`,
-    next_action: `修正原始用例 ${A} 后重新上机，异常报告在它的设备输出里；等待和 job resume 都补不出缺的报告，也不重新提交这次上机验证`,
+    reason: `同一份自动化用例 Excel 中的测试用例 ${A} 合成用例 501 在第 9 步出现异常，执行器中止了整本：其后 2 条没有在设备上执行，整份报告因此不完整`,
+    next_action: `修正测试用例 ${A} 后重新测试执行，异常报告在它的设备输出里；等待和 job resume 都补不出缺的报告，也不重新提交这次测试执行`,
   });
-  assert.match(abort(found, false)!.reason, /^同一份自动化用例 Excel 中的原始用例 \d+ 标题未知 在第 9 步出现异常，/, 'no title known');
+  assert.match(abort(found, false)!.reason, /^同一份自动化用例 Excel 中的测试用例 \d+ 标题未知 在第 9 步出现异常，/, 'no title known');
   const unnumbered = delivery.unexecutedRows([A, B], [reach(A, aborted.replace(/#######\s+step\d+:.*\n/g, '')), reach(B, null)], titles);
-  assert.equal(abort(unnumbered)!.reason, `同一份自动化用例 Excel 中的原始用例 ${A} 合成用例 501 出现异常，运行器中止了整本：其后 1 条没有在设备上执行，整份报告因此不完整`, 'no step known: the sentence leaves the step out');
-  assert.match(abort(unnumbered)!.next_action, /^修正原始用例 \d+ 后重新上机，异常报告在它的设备输出里；/);
+  assert.equal(abort(unnumbered)!.reason, `同一份自动化用例 Excel 中的测试用例 ${A} 合成用例 501 出现异常，执行器中止了整本：其后 1 条没有在设备上执行，整份报告因此不完整`, 'no step known: the sentence leaves the step out');
+  assert.match(abort(unnumbered)!.next_action, /^修正测试用例 \d+ 后重新测试执行，异常报告在它的设备输出里；/);
   assert.equal(abort(delivery.unexecutedRows([A, B], [reach(A, plain), reach(B, null)], titles)), null, 'no exception in the last case reached: nothing is said');
   assert.equal(abort(new Map()), null);
   const copy = abort(found)!;
@@ -135,19 +135,19 @@ test('the report says the case was not executed, why, and what to do, and does n
   assert.equal(settled.closing, undefined);
   assert.deepEqual(settled.pending, [`${notExecuted().reason}；${NEXT}`], 'the named exit is the program-decided one, not "no verified plan result"');
   const text = delivery.caseConclusion(inputOf(settled), settled);
-  assert.equal(text, `原始用例 ${B} 合成用例 502：没有在设备上执行，无结论。原因：${why('合成用例 501', '在第 9 步')}。下一步：${NEXT}。`);
-  assert.doesNotMatch(text, /运行器报|上机 \d+ 次|job resume|完整字段/);
+  assert.equal(text, `测试用例 ${B} 合成用例 502：没有在设备上执行，没有得出结论。原因：${why('合成用例 501', '在第 9 步')}。下一步：${NEXT}。`);
+  assert.doesNotMatch(text, /执行器报|测试执行 \d+ 次|job resume|完整字段/);
   assert.equal(delivery.timeline(settled, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}。`);
   const later = dispatch('d2', [B], [{ item: B, verdict: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
   const ran = delivery.assemble([A, B], [first(), later]).cases[1];
-  assert.equal(delivery.timeline(ran, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}；第 2 次上机验证：未通过。`);
+  assert.equal(delivery.timeline(ran, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}；第 2 次测试执行：未通过。`);
 });
 
 test('a case that did not run is not asked for a round, and it needs no further named exit', () => {
   const settled = delivery.closeUnrun(delivery.assemble([A, B], [first()]).cases, {}).cases;
   assert.deepEqual(delivery.closingHints(settled, { cases: { [A]: { judged: 'x', remedy: 'y' }, [B]: { judged: 'x', remedy: 'y' } } }), [], 'the program-decided reason is the exit');
   const hints = delivery.closingHints(settled, { cases: { [B]: { judged: 'x', remedy: 'y', round: 1 } } });
-  assert.deepEqual(hints.map((hint) => [hint.autoid, hint.missing]), [[B, '本条没有到过设备，不能声明上机轮次']], 'it has not been to the device, so no round is claimed');
+  assert.deepEqual(hints.map((hint) => [hint.autoid, hint.missing]), [[B, '本条没有到过设备，不能声明测试执行轮次']], 'it has not been to the device, so no round is claimed');
 });
 
 test('a run where both cases have logs is read as before', () => {
@@ -163,8 +163,8 @@ test('a case the pipeline left out before a plan of it was accepted is delivered
   assert.deepEqual(delivery.closeUnrun([unrun], {}).cases[0].pending, ['没有取得可核验的计划结论或具名缺失事实出口'], 'a case nothing is recorded about still waits for a named exit');
   const settled = delivery.closeUnrun([unrun], {}, undefined, undefined, new Set([B])).cases[0];
   assert.deepEqual([settled.unwritten, settled.pending, settled.closing], [true, undefined, undefined]);
-  const input: ReportInput = { ...inputOf(settled), notes: { cases: { [B]: { judged: '合成说明', cause: '没有写成，没有上机验证：合成原因', remedy: '合成下一步' } } } };
+  const input: ReportInput = { ...inputOf(settled), notes: { cases: { [B]: { judged: '合成说明', cause: '没有写成，没有测试执行：合成原因', remedy: '合成下一步' } } } };
   assert.deepEqual(delivery.closingHints([settled], input.notes), []);
   assert.equal(delivery.caseDisposition(settled), 'quarantined');
-  assert.equal(delivery.caseConclusion(input, settled), `原始用例 ${B} 合成用例 502：没有写成自动化用例，没有上机。原因（模型的分析）：没有写成，没有上机验证：合成原因。`);
+  assert.equal(delivery.caseConclusion(input, settled), `测试用例 ${B} 合成用例 502：没有写成自动化用例，未执行测试。原因（模型的分析）：没有写成，没有测试执行：合成原因。`);
 });

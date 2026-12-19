@@ -172,8 +172,8 @@ describe('the real records schema in a platform cluster', { skip: libpq ? false 
       const { user } = await kit.principals.bootstrapAdmin('管理员');
       privateOwner=user;
       const team = await kit.teams.create(user, '合成权限团队');
-      const member = await kit.principals.createUser(user, '合成权限成员');
-      const outsider = await kit.principals.createUser(user, '合成未授权成员');
+      const member = await kit.principals.createUser(user, '合成权限用户');
+      const outsider = await kit.principals.createUser(user, '合成未授权用户');
       const membership = await kit.teams.add(user, team.id, member.id);
       await kit.authorizations.assignResource(user, 'synthetic-team-resource', team.id);
       await withSession(control.applicationConnector, control.target.database, async session => {

@@ -81,7 +81,7 @@ export async function packsPage(ctx: PageContext, kind: PlaceKind = 'workflow'):
   const body=await spaceLayout(ctx,liveModule('packs',['pack.published'],await packList(ctx,listings,scope,kind)),listings,kind);
   return { status: 200, body: page(ctx.chrome(place.title, {
     active: place.active, hint: packPurpose(kind)+'这里只列出当前账户可用的内容；发布时可传单包或一次带齐依赖的组合包。',
-    actions:html`${button(PERSONAL_PUBLISH,`发布我的${noun}`,{icon:'upload'})}${canPublish?button(operationsPackPath(), '发布到团队', {primary:true,icon:'upload',...(kind==='workflow'?{}:{params:{kind}})}):html`<span title="没有发布权。可以先把我的${noun}分享给指定成员使用；发布权由管理员在团队页设置">${submitButton('发布到团队', { secondary: true, disabled: true })}</span>`}`,
+    actions:html`${button(PERSONAL_PUBLISH,`发布我的${noun === 'skill' ? ' skill' : noun}`,{icon:'upload'})}${canPublish?button(operationsPackPath(), '发布到团队', {primary:true,icon:'upload',...(kind==='workflow'?{}:{params:{kind}})}):html`<span title="没有发布权。可以先把我的${noun === 'skill' ? ' skill' : noun}分享给指定用户使用；发布权由管理员在团队页设置">${submitButton('发布到团队', { secondary: true, disabled: true })}</span>`}`,
   }), body) };
 }
 
@@ -136,7 +136,7 @@ async function packList(ctx:PageContext,listings:readonly PackListing[],scope:Kn
     rows.push([html`<a class="ch-row-title" href="${url}">${pack.title}</a>`,...(every?[html`<span data-pack-scope="${group}">${uiLabelOf('knowledge_search_scope',group)}</span>`]:[]),html`<span data-pack-audience>${await usageAudience(ctx,pack)}</span>`,timestamp(pack.published_at),chip(state.text,state.tone)]);
     hrefs.push(url);
   }
-  const empty={title:`尚无可用的${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}在此列出。`:`发布或获得分配后在此列出。`};
+  const empty={title:`尚无可用的${noun === 'skill' ? ' skill' : noun}`,text:scope===values.personal?`发布我的${noun === 'skill' ? ' skill' : noun}后只有本人可用，之后可以分享给用户或发布到团队。`:scope===values.shared?`其他用户分享的${noun === 'skill' ? ' skill' : noun}在此列出。`:`发布或获得分配后在此列出。`};
   return html`<section class="ch-section" id="${place}" aria-label="${noun}" data-area-content>${box(null,table(['名称',...(every?['所属']:[]),'使用范围','发布时间','状态'],rows,empty,'packs',{hrefs}),{flush:true})}</section>`;
 }
 
@@ -179,12 +179,12 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
   let content: Html;
   if (tab === 'requirements') {
     content = loaded === null ? unreadable : box(null, table(
-      ['要求项', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '必需', '检查项'],
+      ['要求', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '必需', '检查项'],
       loaded.requirements.map((r) => [html`<b>${r.name}</b>`, r.description, r.layers.map((layer) => uiLabelOf('layer', layer)).join('、'), uiLabelOf('done_rule', r.done_rule), uiLabelOf('accepted_producer', r.accepted_producer), r.required ? '必需' : '可选', r.checks.length === 0 ? '未配置检查' : r.checks.map(id=>loaded?.checks.find(check=>check.id===id)?.title??'检查项').join('、')]),
-      '没有要求项', 'pack-requirements'), { flush: true });
+      '没有要求', 'pack-requirements'), { flush: true });
   } else if (tab === 'checks') {
     content = loaded === null ? unreadable : box(null, table(
-      ['检查项', tooltip(axisUiLabel('check_tier'), '阻断项为错误时结果不可用；提示项仅作标记'), axisUiLabel('source_role'), '用于要求项'],
+      ['检查项', tooltip(axisUiLabel('check_tier'), '阻断项为错误时结果不可用；提示项仅作标记'), axisUiLabel('source_role'), '用于要求'],
       loaded.checks.map((c) => [html`<b>${c.title ?? '检查项'}</b>`, c.tier === undefined ? '未声明' : chip(uiLabelOf('check_tier', c.tier), c.tier === 'blocking' ? 'fail' : 'plain'), uiLabelOf('source_role', c.judges), loaded?.requirements.filter((r) => r.checks.includes(c.id)).map((r) => r.name).join('、') || '无']),
       '没有检查项'), { flush: true });
   } else if (tab === 'versions') {
@@ -197,7 +197,7 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
   } else {
     // The values a person does not read stand on this tab alone: identifiers, digests and check scripts.
     content = box({ title: '技术信息', meta: '供排查和对账使用' }, html`<div class="ch-stack" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}
-${loaded === null ? '' : html`${table(['要求项', '键'], loaded.requirements.map((r) => [r.name, code(r.key)]), '没有要求项')}
+${loaded === null ? '' : html`${table(['要求', '键'], loaded.requirements.map((r) => [r.name, code(r.key)]), '没有要求')}
 ${table(['检查项', '标识', '检查脚本'], loaded.checks.map((c) => [c.title ?? '检查项', code(c.id), c.function ? html`${code(c.function.module)} · ${code(c.function.export ?? 'default')}` : code(c.interpreter ?? '未声明')]), '没有检查项')}`}
 ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_at), code(pack.version), code(pack.digest)]], '没有版本记录')}</div>`);
   }
@@ -226,7 +226,7 @@ ${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_a
       const uninstallId = 'skill-uninstall';
       const uninstall = installed.state === 'none' ? '' : html`<a class="ch-btn ch-btn--danger" href="#${uninstallId}">卸载…</a>`;
       accessForms.push(html`<div class="ch-actions" data-skill-install>${install}${uninstall}</div>`);
-      if (installed.state !== 'none') confirmations.push(dialog(uninstallId, `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true })));
+      if (installed.state !== 'none') confirmations.push(dialog(uninstallId, `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个 skill；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true })));
     }
     if (pack.kind === 'product' && !pack.withdrawn) {
       accessForms.push(card({ title: pack.active ? '停用产品知识来源' : '启用产品知识来源' },

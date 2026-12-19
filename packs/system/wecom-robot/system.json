@@ -1,7 +1,7 @@
 {
   "schema": "system@1",
   "title": "企业微信智能机器人",
-  "description": "企业微信智能机器人系统包的只读面：通讯录成员（wecom:user，为请求的外部身份映射提供证据）与应用群会话（wecom:chat）。发送与回调不在路由里：外发按 executor@1 的写声明在部署时登记，长连接回调事件由 bot 宿主处理后再触发这些读取（事件是提示，收到后重读对象）。应答 HTTP 200 带信封 {errcode, errmsg}，errcode 0 为成功；令牌由密钥库保管，按 Bearer 放进请求头。真实企业微信以 GET /cgi-bin/gettoken 用 corpid 与 corpsecret 换 access_token 并放查询参数，现有登录档案只支持 POST 加 JSON 模板，表达不了这一形态，见包 README 的 Needs。本档案只镜像真实系统的形状，全部取值是合成的，未经真实端点核对。",
+  "description": "企业微信智能机器人系统包的只读面：通讯录成员（wecom:user，为请求的外部身份映射提供证据）与应用群会话（wecom:chat）。发送与回调不在路由里：外发按 executor@1 的写声明在部署时登记，长连接回调事件由 bot 宿主处理后再触发这些读取（事件是提示，收到后重读对象）。应答 HTTP 200 带信封 {errcode, errmsg}，errcode 0 为成功；令牌由密钥库保管，按 Bearer 放进请求头。真实企业微信以 GET /cgi-bin/gettoken 用 corpid 与 corpsecret 换 access_token 并放查询参数，现有登录档案只支持 POST 加 JSON 模板，表达不了这一形态，见包 README 的 Needs。本档案只镜像真实系统的形状，全部取值是合成的，未经真实端点验证。",
   "roles": [
     {
       "name": "wecom-api",
@@ -106,7 +106,7 @@
     {
       "name": "chat",
       "external": "wecom:chat",
-      "description": "一个应用群会话：content {chatid, name, owner, users, department}，meta {chatid, name, owner}；owner 与 users 供送达受众核对。未知的群是确定的缺档（wecom.absent）",
+      "description": "一个应用群会话：content {chatid, name, owner, users, department}，meta {chatid, name, owner}；owner 与 users 供送达受众检查。未知的群是确定的缺档（wecom.absent）",
       "request": {
         "route": "chat-get",
         "body": {

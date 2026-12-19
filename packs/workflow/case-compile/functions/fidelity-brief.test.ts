@@ -68,9 +68,9 @@ test('the brief is computed from the expanded plan the Hub will receive, with th
   const { code, stdout, stderr } = await w.runBrief();
   assert.equal(code, 0, stderr);
   const printed = JSON.parse(stdout);
-  assert.deepEqual(printed.skipped, [{ file: '01.json', reason: '缺少用例重组时的原始用例步骤，尚未核对自动化用例' }]);
+  assert.deepEqual(printed.skipped, [{ file: '01.json', reason: '缺少用例重组时的测试步骤，尚未检查自动化用例' }]);
   assert.equal(printed.briefs.length, 1);
-  assert.equal(printed.briefs[0].state, '未知');
+  assert.equal(printed.briefs[0].state, 'unknown');
   assert.deepEqual(printed.to_audit, [printed.briefs[0].brief]);
   const expanded = await w.planOf();
   assert.doesNotMatch(JSON.stringify(expanded), /\{\{name:40\}\}/, 'the plan file was expanded and written back');
@@ -88,11 +88,11 @@ test('one brief directory lasts across repairs and nothing in it is overwritten:
   const first = JSON.parse((await w.runBrief()).stdout).briefs[0];
   await writeFile(first.verdict, JSON.stringify(VERDICT));
   const again = JSON.parse((await w.runBrief()).stdout);
-  assert.equal(again.briefs[0].state, '未确认'); assert.deepEqual(again.to_audit, []);
+  assert.equal(again.briefs[0].state, 'unconfirmed'); assert.deepEqual(again.to_audit, []);
   const plan = await w.planOf(); plan.slots.plan[0].data.steps[1].args = ['echo 192.0.2.91'];
   await writeFile(join(w.plans, '00.json'), JSON.stringify(plan));
   const changed = JSON.parse((await w.runBrief()).stdout);
-  assert.equal(changed.briefs[0].state, '未知'); assert.deepEqual(changed.to_audit, [changed.briefs[0].brief]);
+  assert.equal(changed.briefs[0].state, 'unknown'); assert.deepEqual(changed.to_audit, [changed.briefs[0].brief]);
   assert.notEqual(changed.briefs[0].brief, first.brief, 'another plan, another brief file');
   const names = (await readdir(w.briefs)).sort();
   assert.equal(names.filter((name) => name.endsWith('.brief.json')).length, 2, 'the earlier brief stays as it was');
@@ -119,7 +119,7 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   const current = fidelityBrief('doc-1:c-1', RECORD, rest)!;
   assert.equal(fidelity.brief_sha256, current.brief_sha256);
   assert.deepEqual(fidelityProblems(current, fidelity).problems, [], 'what the Hub checks passes');
-  assert.equal(JSON.parse((await w.runBrief()).stdout).briefs[0].state, '未确认', 'the merged verdict is not part of the brief');
+  assert.equal(JSON.parse((await w.runBrief()).stdout).briefs[0].state, 'unconfirmed', 'the merged verdict is not part of the brief');
 
   data.steps[1].args = ['echo 192.0.2.92']; await writeFile(join(w.plans, '00.json'), JSON.stringify(plan));
   assert.equal(JSON.parse((await w.runApply()).stdout).attention[0].state, '未知');
@@ -127,7 +127,7 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   await writeFile(await w.verdictPath(), JSON.stringify({ steps: [{ ...VERDICT.steps[0], verdict: 'changed' }], disclosure: VERDICT.disclosure }));
   const returned = JSON.parse((await w.runApply()).stdout);
   assert.deepEqual([returned.ready, returned.merged[0].changed, returned.attention[0].state], [false, 1, '未确认']);
-  assert.match(returned.attention[0].message, /审计判作者步骤 a2 的场景被改了.*判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型核对/);
+  assert.match(returned.attention[0].message, /审计判测试步骤 a2 的场景被改了.*判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查/);
   assert.deepEqual(returned.rows, [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: VERDICT.steps[0].rationale }]);
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity.steps[0].verdict, 'changed', 'the verdict is merged as the auditor gave it');
 });
@@ -152,8 +152,8 @@ test('fidelityBrief populates added_precondition exemptions from preconditions, 
   assert.equal(briefSourced.mechanical.exemptions[1]!.origin, 'plan.precondition_source');
   assert.deepEqual(briefSourced.mechanical.exemptions[1]!.step_indices, [1]);
   assert.equal(briefSourced.mechanical.exemptions[1]!.reference, 'knowledge:manual#widget-peer-ex1');
-  assert.ok(briefSourced.mechanical.note.includes('mechanical.exemptions 列出了 2 条前置步骤豁免依据'));
-  assert.ok(briefSourced.rules.some((r) => r.includes('added_precondition') && r.includes('test_inputs.actions[].adaptation 不是步骤白名单') && r.includes('前置不存在')));
+  assert.ok(briefSourced.mechanical.note.includes('mechanical.exemptions lists 2 grounded precondition exemption(s)'));
+  assert.ok(briefSourced.rules.some((r) => r.includes('added_precondition') && r.includes('test_inputs.actions[].adaptation are not a step whitelist') && r.includes('precondition absent')));
   assert.equal(JSON.stringify(briefSourced.blocks).includes('编写自述'), false, 'step.description never leaks to fidelity audit');
 
   const blockPlanData = {
@@ -184,7 +184,7 @@ test('fidelityBrief populates added_precondition exemptions from preconditions, 
   (unsourcedPlan.steps[0] as unknown as Record<string, unknown>).description = '擅自添加但自称前置';
   const briefUnsourced = fidelityBrief('doc-1:c-1', RECORD, unsourcedPlan)!;
   assert.deepEqual(briefUnsourced.mechanical.exemptions, []);
-  assert.ok(briefUnsourced.mechanical.note.includes('mechanical.exemptions 为空'));
+  assert.ok(briefUnsourced.mechanical.note.includes('mechanical.exemptions is empty'));
   assert.equal(JSON.stringify(briefUnsourced).includes('擅自添加但自称前置'), false);
 });
 

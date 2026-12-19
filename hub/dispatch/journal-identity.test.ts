@@ -24,8 +24,8 @@ for(const identityChange of ['epoch','subject','since','missing'] as const) {
     const c=await setupJournal({lost:true,absent:true,identityChange});t.after(()=>c.close());
     const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
     assert.equal(state.outcome,'unknown');assert.equal(state.frozen,true);
-    if(identityChange==='since'){assert.match(state.missing_fact!,/查空不证明未执行/);assert.match(state.next_action!,/不得重交/);}
-    else {assert.match(state.missing_fact!,/日志|主体/);assert.match(state.next_action!,/人工核对原投递事实/);}
+    if(identityChange==='since'){assert.match(state.missing_fact!,/查空不证明未执行/);assert.match(state.next_action!,/不能重新提交/);}
+    else {assert.match(state.missing_fact!,/日志|主体/);assert.match(state.next_action!,/人工检查原投递事实/);}
     await c.service.resume(c.admin,state.job);assert.equal(c.calls.filter(n=>n==='send_blob').length,1);
   });
 }
@@ -47,7 +47,7 @@ test('the actual submit session must advertise a declared request protocol versi
 test('a submit reply cannot change the previously observed request identity',async t=>{
   const c=await setupJournal({receiptChange:true});t.after(()=>c.close());
   const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
-  assert.equal(state.outcome,'unknown');assert.equal(state.frozen,true);assert.match(state.next_action!,/人工核对原投递事实/);
+  assert.equal(state.outcome,'unknown');assert.equal(state.frozen,true);assert.match(state.next_action!,/人工检查原投递事实/);
   assert.equal(c.calls.includes('read_blob'),false);
 });
 
@@ -59,7 +59,7 @@ test('a supported query session cannot retroactively certify a legacy submit ses
   await c.service.journal.append(await c.service.journal.binding(first.job),'intent','validate','completed',detail,intent.body.inputs);
   await c.registry.update(c.admin,c.executor.id,{...c.registered.definition,premises:{request_journal:{version:'1',evidence:[`src:${c.proof.body.sha256}`]}}});
   const state=await c.service.resume(c.admin,first.job);
-  assert.equal(state.outcome,'unknown');assert.equal(state.frozen,true);assert.match(state.next_action!,/人工核对原投递事实/);
+  assert.equal(state.outcome,'unknown');assert.equal(state.frozen,true);assert.match(state.next_action!,/人工检查原投递事实/);
   assert.equal(c.calls.filter(n=>n==='send_blob').length,1);
 });
 

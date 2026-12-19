@@ -39,13 +39,13 @@ export function runStop(value:unknown,d:ExecutorDefinition,items:readonly string
  const log=d.result.log?at(placed[last],d.result.log):undefined;
  return {last:items[last],closed:d.result.closing_marker&&filled(log)?(log as string).includes(d.result.closing_marker):null,unreached:items.slice(last+1)};
 }
-const RESUME='按该指针对照已保存原件：原件未齐时稍后 job resume；原件已齐时修正执行器 result 相对指针或完全相等映射后 job resume；不重交';
+const RESUME='按该指针对照已保存原件：原件未齐时稍后 job resume；原件已齐时修正执行器 result 相对指针或完全相等映射后 job resume；不重新提交';
 function downWords(down:DeviceDown,d:ExecutorDefinition,id:string,foundCount:number):{missing_fact:string;next_action:string}{
  const atTime=toolLocalMinute(down.since);
  const detail=foundCount===0?`结果里缺少条目 ${id} 的记录`:`条目 ${id} 在设备失联前未完成收尾或未给出有效结论`;
  return {
   missing_fact:`设备 ${down.device} 自 ${atTime} 起不可用，结果完整字段 ${d.result.complete} 不为 true，${detail}`,
-  next_action:`设备 ${down.device} 自 ${atTime} 起不可用，已完成的条目照常保留；待设备恢复后只对未完成条目重开上机验证，不要重跑已完成条目`,
+  next_action:`设备 ${down.device} 自 ${atTime} 起不可用，已完成的条目照常保留；待设备恢复后只对未完成条目重开测试执行，不要重跑已完成条目`,
  };
 }
 function stopWords(stop:RunStop,d:ExecutorDefinition,id:string,deviceDown:DeviceDown|null=null):{missing_fact:string;next_action:string}{
@@ -59,8 +59,8 @@ function stopWords(stop:RunStop,d:ExecutorDefinition,id:string,deviceDown:Device
  return {
   missing_fact:`${downPrefix}结果完整字段 ${d.result.complete} 尚不为 true，缺完整报告：${where}`,
   next_action:deviceDown
-   ?`设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用，已完成的条目照常保留；待设备恢复后只对未完成条目重开上机验证，不要重跑已完成条目`
-   :`执行已结束，缺的条目补读不到，job resume 只会再读到同一份不完整的报告，不必等也不必 resume：读条目 ${stop.last} 的日志，找出执行在那里结束的原因，处理后另开一次上机验证；不重新提交这次上机验证`,
+   ?`设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用，已完成的条目照常保留；待设备恢复后只对未完成条目重开测试执行，不要重跑已完成条目`
+   :`执行已结束，缺的条目补读不到，job resume 只会再读到同一份不完整的报告，不必等也不必 resume：读条目 ${stop.last} 的日志，找出执行在那里结束的原因，处理后另开一次测试执行；不重新提交这次测试执行`,
  };
 }
 export function reportOutcome(value:unknown,d:ExecutorDefinition,id:string,stop:RunStop|null=null,deviceDown:DeviceDown|null=null):{row:unknown;matches:number;reported:Verdict|null;check:ReportCheck}{
@@ -88,9 +88,9 @@ export function reportOutcome(value:unknown,d:ExecutorDefinition,id:string,stop:
  else if(!Array.isArray(rows))check=make('result.items',d.result.items,d.result.items,rows,`结果条目字段 ${d.result.items} 缺失或不是数组`);
  else if(found.length!==1)check=make('result.item_id',d.result.items+'/*'+d.result.item_id,d.result.item_id,rows.map(row=>at(row,d.result.item_id)),`条目标识 ${d.result.items}/*${d.result.item_id} 未唯一匹配冻结条目，匹配数 ${found.length}`);
  else if(raw===undefined||raw===null)check=make('result.item_outcome',pointer,d.result.item_outcome,raw,`结果值字段 ${pointer} ${raw===undefined?'缺失':'为 null'}；result.item_outcome 相对于单个条目，不能写响应根路径`);
- else if(typeof raw!=='string'&&typeof raw!=='number'&&typeof raw!=='boolean')check=make('result.item_outcome.scalar',pointer,d.result.item_outcome,raw,`结果字段 ${pointer} 不是可映射的标量；核对 result.item_outcome 的相对位置`);
+ else if(typeof raw!=='string'&&typeof raw!=='number'&&typeof raw!=='boolean')check=make('result.item_outcome.scalar',pointer,d.result.item_outcome,raw,`结果字段 ${pointer} 不是可映射的标量；检查 result.item_outcome 的相对位置`);
  else if(reported===null)check=make('result.map',pointer,d.result.item_outcome,raw,`结果字段 ${pointer} 的标量值没有可用的 result.map 完全相等声明（值摘要 ${releaseDigest(raw)}），缺设备结果映射事实`);
- else if(reported!=='pass'&&reported!=='fail')check=make('result.map.verdict',pointer,d.result.item_outcome,raw,`结果字段 ${pointer} 经 result.map 映射为${labelOf('verdict',reported)}，没有产生通过或不通过判定`);
+ else if(reported!=='pass'&&reported!=='fail')check=make('result.map.verdict',pointer,d.result.item_outcome,raw,`结果字段 ${pointer} 经 result.map 映射为${labelOf('verdict',reported)}，没有产生${labelOf('verdict','pass')}或${labelOf('verdict','fail')}判定`);
  else check=make('result.resolved',pointer,d.result.item_outcome,raw);
  return {row,matches:found.length,reported,check};
 }

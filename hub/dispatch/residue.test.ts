@@ -55,14 +55,14 @@ test('the public statement names the seat and the command, never a line the devi
   const fact = residueFact('synthetic-1', 'inspect peers', found);
   assert.match(fact, /设备 synthetic-1/); assert.match(fact, /inspect peers/); assert.match(fact, /残留/);
   const next = residueNext(found);
-  assert.match(next, /管理员核对设备输出并清掉残留/); assert.match(next, /重新上机验证/);
+  assert.match(next, /管理员检查设备输出并清掉残留/); assert.match(next, /重新测试执行/);
   const said = new Set<string>();
   for (const why of ['refused', 'unavailable', 'not_text', 'device_failure', 'not_closed'] as const) {
     const unread = residueFact('synthetic-1', 'inspect peers', { state: 'unread', why });
     assert.match(unread, /设备 synthetic-1/); assert.match(unread, /inspect peers/); assert.match(unread, /不能判断设备上有没有残留/);
     assert.doesNotMatch(unread, /留有/, 'a read that told nothing is not reported as a residue');
     said.add(unread);
-    assert.match(residueNext({ state: 'unread', why }), /重新核对测试环境/);
+    assert.match(residueNext({ state: 'unread', why }), /重新检查测试环境/);
   }
   assert.equal(said.size, 5, 'each cause has its own statement');
   for (const text of [fact, next, ...said]) assert.doesNotMatch(text, /DO_NOT_DISCLOSE_REMOTE_VALUE/);

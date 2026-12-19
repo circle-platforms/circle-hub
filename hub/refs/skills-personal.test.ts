@@ -39,7 +39,7 @@ test('personal parser locks retain their namespace and require a current owner g
 
 test('personal dependency closures freeze their owner namespace and require grants for each dependency',async t=>{
   const bed=await openPackTestbed({postgres});t.after(()=>bed.close());
-  const description=(id:string,dependencies:PackDescription['dependencies']=[]):PackDescription=>({id,version:'1.0.0',kind:'skill',title:'合成依赖',description:'合成个人技能依赖',dependencies,files:{'SKILL.md':'# 合成依赖\n按声明步骤执行。','skill.json':{schema:'skill@1',parsers:[]}}});
+  const description=(id:string,dependencies:PackDescription['dependencies']=[]):PackDescription=>({id,version:'1.0.0',kind:'skill',title:'合成依赖',description:'合成个人 skill 依赖',dependencies,files:{'SKILL.md':'# 合成依赖\n按声明步骤执行。','skill.json':{schema:'skill@1',parsers:[]}}});
   const child=await bed.write(description('synthetic-personal-child'));
   assert.ok((await bed.registry.personal!.publish(bed.carol,child.dir)).ok);
   const parent=await bed.write(description('synthetic-personal-parent',[{pack:child.manifest.id}]));
@@ -49,9 +49,9 @@ test('personal dependency closures freeze their owner namespace and require gran
   const frozen=await parsers.freeze!(dependencies,{principal:bed.carol,space:bed.carol.id});
   assert.deepEqual(frozen.skills.map(lock=>[lock.space,lock.pack]),[[bed.carol.id,parent.manifest.id],[bed.carol.id,child.manifest.id]]);
   await assert.rejects(bed.registry.personal!.grant(bed.carol,parent.manifest.id,{audience:'member',member:bed.bob.id}),/授权前检查未通过/);
-  await assert.rejects(parsers.freeze!(dependencies,{principal:bed.bob}),/个人通用技能不可读取/);
+  await assert.rejects(parsers.freeze!(dependencies,{principal:bed.bob}),/个人通用 skill 不可读取/);
   await bed.registry.personal!.grant(bed.carol,child.manifest.id,{audience:'member',member:bed.bob.id});
-  await assert.rejects(parsers.freeze!(dependencies,{principal:bed.bob}),/个人通用技能不可读取/);
+  await assert.rejects(parsers.freeze!(dependencies,{principal:bed.bob}),/个人通用 skill 不可读取/);
   await bed.registry.personal!.grant(bed.carol,parent.manifest.id,{audience:'member',member:bed.bob.id});
   assert.equal((await parsers.freeze!(dependencies,{principal:bed.bob})).skills.length,2);
   // Revocation after a valid parent grant must still be checked at freeze time.

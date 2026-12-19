@@ -58,7 +58,7 @@ test('a colleague is named by his name or by his number, and both give him the e
   assert.deepEqual(await w.sees(w.friend), []);
   const byName = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: w.friend.name, op: 'grant' });
   assert.ok(byName.ok, byName.text);
-  assert.match(byName.text, new RegExp('已授权 成员 ' + w.friend.name + ' 使用环境 bed-x'));
+  assert.match(byName.text, new RegExp('已授权 用户 ' + w.friend.name + ' 使用环境 bed-x'));
   assert.deepEqual(await w.sees(w.friend), ['bed-x']);
   assert.deepEqual(await w.sees(w.outsider), []);
   assert.ok((await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: w.friend.name, op: 'revoke' })).ok);
@@ -107,7 +107,7 @@ test('a name that is both a member and a team asks which; saying which settles i
   const asked = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_id: '甲乙同名', op: 'grant' });
   assert.ok(!asked.ok);
   assert.equal(asked.code, 'invalid_parameters');
-  assert.match(asked.text, /既是一位成员，又是一个团队/);
+  assert.match(asked.text, /既是一位用户，又是一个团队/);
   assert.match(asked.text, /target_kind/);
   assert.deepEqual(w.store.getRaw('bed-x')?.shared_users, []);
   assert.ok((await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: '甲乙同名', op: 'grant' })).ok);
@@ -115,7 +115,7 @@ test('a name that is both a member and a team asks which; saying which settles i
   const onlyATeam = await w.records.teams.create(w.admin, '只有团队');
   const hint = await w.store.shareAsync(w.caller(w.owner), { bed_id: 'bed-x', target_kind: 'user', target_id: '只有团队', op: 'grant' });
   assert.ok(!hint.ok);
-  assert.match(hint.text, /没有叫 只有团队 的成员/);
+  assert.match(hint.text, /没有叫 只有团队 的用户/);
   assert.match(hint.text, /有一个团队叫这个名字/);
   assert.ok(onlyATeam.id.startsWith('tm_'));
 });

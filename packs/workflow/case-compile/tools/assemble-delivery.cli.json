@@ -17,7 +17,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<脚本合并编号>,<脚本合并编号>",
+      "placeholder": "<merge run id>,<merge run id>",
       "type": "run",
       "separator": ",",
       "trimValues": true
@@ -27,7 +27,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<用例重组编号>",
+      "placeholder": "<recompose run id>",
       "type": "run"
     },
     {
@@ -35,7 +35,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<说明.json>",
+      "placeholder": "<notes.json>",
       "type": "path"
     },
     {
@@ -51,7 +51,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<回传目录>",
+      "placeholder": "<returns dir>",
       "type": "path"
     },
     {
@@ -59,7 +59,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>",
+      "placeholder": "<new dir>",
       "type": "path"
     },
     {
@@ -99,7 +99,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<test-bed 预订号>",
+      "placeholder": "<test-bed booking id>",
       "type": "run"
     },
     {
@@ -122,17 +122,17 @@
         },
         {
           "name": "runs",
-          "placeholder": "<脚本合并编号>,<脚本合并编号>",
+          "placeholder": "<merge run id>,<merge run id>",
           "optional": false
         },
         {
           "name": "recompose",
-          "placeholder": "<用例重组编号>",
+          "placeholder": "<recompose run id>",
           "optional": false
         },
         {
           "name": "notes",
-          "placeholder": "<说明.json>",
+          "placeholder": "<notes.json>",
           "optional": true
         },
         {
@@ -142,12 +142,12 @@
         },
         {
           "name": "returns",
-          "placeholder": "<回传目录>",
+          "placeholder": "<returns dir>",
           "optional": true
         },
         {
           "name": "out",
-          "placeholder": "<新目录>",
+          "placeholder": "<new dir>",
           "optional": false
         },
         {

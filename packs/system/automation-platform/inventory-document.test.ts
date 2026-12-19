@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseManifest } from '../../workflow/test-bed/functions/manifest.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
-import type { AutomationBedInventory } from './types.ts';
+import { AutomationBedInventorySchema, type AutomationBedInventory } from './types.ts';
 
 const inventory = (patch: Partial<AutomationBedInventory> = {}): AutomationBedInventory => ({
   schema: 'automation-bed-inventory@1',
@@ -69,4 +69,67 @@ test('the names are the workflow\'s: letters, digits and hyphens for an environm
   for (const bad of ['', 'Bed-a', 'bed.a', 'bed_a', 'bed/a', 'b'.repeat(41)]) assert.ok(!ENVIRONMENT_NAME.test(bad), bad);
   for (const good of ['afamx0', 'client_0', '0abc', 'a-b']) assert.ok(DEVICE_NAME.test(good), good);
   for (const bad of ['', 'DUT0', '_a', 'a.b', 'a/b', 'a'.repeat(65)]) assert.ok(!DEVICE_NAME.test(bad), bad);
+});
+
+test('omitted and empty services both produce an empty services list byte-for-byte identical to before', () => {
+  const omitted = inventory();
+  const empty = inventory({ services: [] });
+  const builtOmitted = inventoryDocumentOf(omitted);
+  const builtEmpty = inventoryDocumentOf(empty);
+  assert.ok(builtOmitted.ok);
+  assert.ok(builtEmpty.ok);
+  assert.deepEqual(builtOmitted.manifest.beds[0]!.services, []);
+  assert.deepEqual(builtEmpty.manifest.beds[0]!.services, []);
+  assert.equal(JSON.stringify(builtOmitted.manifest), JSON.stringify(builtEmpty.manifest));
+
+  const parsed = AutomationBedInventorySchema.safeParse(omitted);
+  assert.equal(parsed.success, true);
+  if (parsed.success) assert.deepEqual(parsed.data.services, []);
+});
+
+test('declared services are preserved in the workflow manifest and accepted by parseManifest', () => {
+  const services = [
+    { host: 'client_0', ip: '192.0.2.80', proto: 'tcp' as const, port: 80 },
+    { host: 'lb0', ip: '2001:db8::10', proto: 'udp' as const, port: 53 },
+  ];
+  const parsedInput = AutomationBedInventorySchema.safeParse(inventory({ services }));
+  assert.equal(parsedInput.success, true);
+  assert.ok(parsedInput.success);
+
+  const built = inventoryDocumentOf(parsedInput.data);
+  assert.ok(built.ok);
+  assert.deepEqual(built.manifest.beds[0]!.services, services);
+  const parsedManifest = parseManifest(built.manifest);
+  assert.equal(parsedManifest.ok, true);
+  if (parsedManifest.ok) assert.deepEqual(parsedManifest.beds[0]!.services, services);
+});
+
+test('a service whose host is missing or whose ip is not on that host is refused by inventoryDocumentOf', () => {
+  const missingHost = inventoryDocumentOf(inventory({
+    services: [{ host: 'server_missing', ip: '192.0.2.90', proto: 'tcp', port: 80 }],
+  }));
+  assert.ok(!missingHost.ok);
+  assert.match(missingHost.message, /^参数无效：/);
+  assert.match(missingHost.message, /server_missing.*不是.*里的设备/);
+
+  const wrongHostIp = inventoryDocumentOf(inventory({
+    services: [{ host: 'client_0', ip: '192.0.2.10', proto: 'tcp', port: 80 }],
+  }));
+  assert.ok(!wrongHostIp.ok);
+  assert.match(wrongHostIp.message, /^参数无效：/);
+  assert.match(wrongHostIp.message, /192\.0\.2\.10.*不是设备 client_0 的接口地址/);
+
+  const prefixedIp = inventoryDocumentOf(inventory({
+    services: [{ host: 'client_0', ip: '192.0.2.80/26', proto: 'tcp', port: 80 }],
+  }));
+  assert.ok(!prefixedIp.ok);
+  assert.match(prefixedIp.message, /^参数无效：/);
+  assert.match(prefixedIp.message, /192\.0\.2\.80\/26.*不是合法地址/);
+
+  assert.equal(AutomationBedInventorySchema.safeParse(inventory({
+    services: [{ host: 'client_0', ip: '192.0.2.80', proto: 'icmp' as never, port: 80 }],
+  })).success, false);
+  assert.equal(AutomationBedInventorySchema.safeParse(inventory({
+    services: [{ host: 'client_0', ip: '192.0.2.80', proto: 'tcp', port: 70000 }],
+  })).success, false);
 });

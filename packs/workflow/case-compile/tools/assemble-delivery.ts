@@ -25,7 +25,7 @@ import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releas
 import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 
 const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
-const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次启动自己预订的：它不是 --open 的开运行记录里的那份时，记录里的那份（编译实际上机用的）和它都要处理，各按谁预订的来释放，保留和释放的要求对两份都算';
+const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次启动自己预订的：它不是 --open 的创建运行记录里的那份时，记录里的那份（编译实际测试执行用的）和它都要处理，各按谁预订的来释放，保留和释放的要求对两份都算';
 function options(argv: string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -36,7 +36,7 @@ function options(argv: string[]): Record<string, string> {
   const missing = Object.entries(OPTIONS).filter(([key, required]) => required && !values[key]).map(([key]) => '--' + key);
   if (!values.notes && !values.state) missing.push('--notes');
   if (missing.length) {
-    failExit('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的开运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
+    failExit('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的创建运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
   }
   if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
   for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
@@ -65,9 +65,9 @@ const lastOwnLine = (texts: readonly string[]): string | undefined => {
 function neverRanNote(c: CaseView): CaseNote {
   const reason = clipText(plainWords(c.excluded ?? c.stopped ?? '没有记下原因'), REASON_CHARS);
   return {
-    judged: `无结论：这条原始用例的自动化用例没有写成，没有上机验证。停下的原因（取自编译流水线的记录）：${reason}`,
-    cause: `没有写成，没有上机验证：${reason}`,
-    remedy: '由使用者决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
+    judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
+    cause: `没有写成，没有测试执行：${reason}`,
+    remedy: '由用户决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
   };
 }
 export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }> }> {
@@ -88,6 +88,15 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const dropped = new Set(input.drop ?? []);
   const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
   const rounds = deliveredRoundDirectories(state).reverse();
+  const roundRowCache = new Map<string, Promise<Map<string, { dir: string; row: Record<string, unknown> }>>>();
+  const rowsInRound = (round: string) => {
+    let hit = roundRowCache.get(round);
+    if (!hit) {
+      hit = roundReturns(round).then((loaded) => roundRows(loaded));
+      roundRowCache.set(round, hit);
+    }
+    return hit;
+  };
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
@@ -95,14 +104,17 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (c) for (const round of rounds) {
       const kept = await readJsonOrNull(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`));
       const note = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[autoid]) ? kept.cases[autoid] : null;
-      if (!note) continue;
-      try { found = { autoid, source: 'analysis', note: readNotes({ cases: { [autoid]: note } }, [autoid]).cases[autoid]! }; break; } catch { continue; }
+      if (note) {
+        try { found = { autoid, source: 'analysis', note: readNotes({ cases: { [autoid]: note } }, [autoid]).cases[autoid]! }; break; } catch { /* fall through to check whether this round ran the case */ }
+      }
+      // Never inherit an older round's failure analysis once a newer round actually ran this case on a device.
+      if ((await rowsInRound(round)).has(autoid)) break;
     }
     if (found) { candidates.push(found); continue; }
-    if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。', remedy: '由使用者决定什么时候补编。' } }); continue; }
+    if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
     let texts: string[] = [];
     for (const round of rounds) {
-      const ran = roundRows(await roundReturns(round)).get(autoid);
+      const ran = (await rowsInRound(round)).get(autoid);
       if (!ran) continue;
       texts = await deviceOutputs(ran.dir, autoid);
       if (texts.length) break;
@@ -113,9 +125,9 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     candidates.push({
       autoid, source: 'pipeline',
       note: {
-        judged: passed ? '无结论：这条在最近一次上机验证里通过，但交付用的自动化用例 Excel 没有整份上机验证正确，尚不能交付。' : '无结论：这条在最近一次上机验证里没有通过，失败分析没有交回可采用的结论。',
-        cause: passed ? '最近一次上机验证通过，但交付用的自动化用例 Excel 没有整份上机验证正确，没有核对正确的交付用自动化用例 Excel。' : '最近一次上机没有通过，失败分析没有交回可采用的结论。',
-        remedy: '由使用者核对设备输出后决定下一步。',
+        judged: passed ? '没有得出结论：这条在最近一次测试执行里通过，但交付用的自动化用例 Excel 没有整份测试执行正确，尚不能交付。' : '没有得出结论：这条在最近一次测试执行里没有通过，失败分析没有交回可采用的结论。',
+        cause: passed ? '最近一次测试执行通过，但交付用的自动化用例 Excel 没有整份测试执行正确，没有检查正确的交付用自动化用例 Excel。' : '最近一次测试执行没有通过，失败分析没有交回可采用的结论。',
+        remedy: '由用户检查设备输出后决定下一步。',
         ...(evidence === undefined ? {} : { evidence }),
       },
     });
@@ -135,7 +147,7 @@ function frozenScopeOf(run: Record<string, unknown>, label: string): FrozenScope
   if (!isRecord(p) || p.scope === undefined) return null;
   const raw = p.scope;
   if (!isRecord(raw) || Object.keys(raw).some((k) => k !== 'words' && k !== 'cases') || typeof raw.words !== 'string' || !raw.words.trim() || !Array.isArray(raw.cases) || !raw.cases.length || raw.cases.some((v) => typeof v !== 'string' || !v) || new Set(raw.cases).size !== raw.cases.length) {
-    failCall('invalid_parameters', `Hub 运行记录 ${label} 中的 parameters.scope 不完整或格式无效。请重新用 start_run 按规范传入 parameters.scope 并完成上机验证后重试`, '请重新开运行并传入一致的冻结范围后重试');
+    failCall('invalid_parameters', `Hub 运行记录 ${label} 中的 parameters.scope 不完整或格式无效。请重新用 start_run 按规范传入 parameters.scope 并完成测试执行后重试`, '请重新创建运行并传入一致的冻结范围后重试');
   }
   return { words: raw.words.trim(), cases: [...(raw.cases as string[])] };
 }
@@ -185,7 +197,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
     ...(rewritten.cases ? [`有 ${rewritten.cases} 条用例含模型改写的步骤（共 ${rewritten.steps} 处），未经作者确认，建议复核，逐项见交付报告。`] : []),
     ...(others.length && files.includes(REPORT_FILES.unsuccessful) ? [`失败用例的详细说明：${at(REPORT_FILES.unsuccessful)}`] : []),
-    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（这份 Excel 没有上机验证）：${at('unsuccessful_cases.xlsx')}`] : []),
+    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（这份 Excel 没有测试执行）：${at('unsuccessful_cases.xlsx')}`] : []),
     `交付报告：${at(REPORT_FILES.report)}`,
   ].join('\n');
 }
@@ -197,7 +209,7 @@ export function missingFactOf(exported: unknown, run: string, id: string): Missi
     const basis = caseBasisOf(exported, run, id);
     const clarifications = basis?.gaps.filter(gap => gap.requirement !== 'workbook_verified' && gap.reason === 'declared_skip' && isRecord(gap.exit) && gap.exit.action === 'request' && gap.exit.request_kind === 'clarification') ?? [];
     if (clarifications.length) {
-      const fallback = typeof entry.skip_reason === 'string' && entry.skip_reason.trim() ? entry.skip_reason.trim() : '原始用例有歧义，等待澄清';
+      const fallback = typeof entry.skip_reason === 'string' && entry.skip_reason.trim() ? entry.skip_reason.trim() : '测试用例有歧义，等待澄清';
       const items = clarifications.map(gap => ({ missing: typeof gap.missing === 'string' && gap.missing.trim() ? gap.missing : fallback, ...(gap.reason ? { reason: gap.reason } : {}), exit: gap.exit }));
       const texts = [...new Set(items.map(g => g.missing))];
       return { kind: 'data_gap', request_kind: 'clarification', plan_run: run, requirement: clarifications[0].requirement, missing: texts.join('；'), gaps: items, exit: clarifications[0].exit, attributions: [...new Set(['data_gap' as const, ...(basis?.attributions ?? [])])] };
@@ -235,14 +247,14 @@ async function knowledgeBatch(origin: string, bearer: string, run: string, retry
     ({ bytes, digest } = await fetchBytesRetrying(`${origin}/run-export/${run}/knowledge`, bearer, KNOWLEDGE_MAX_BYTES, {
       ...retry,
       timeoutMs: retry?.timeoutMs ?? KNOWLEDGE_TIMEOUT_MS,
-      oversizeMessage: '手册和命令树超过可读取的大小，原始用例与手册冲突的判断尚未核对',
+      oversizeMessage: '手册和命令树超过可读取的大小，测试用例与手册冲突的判断尚未检查',
     }));
   } catch (error) {
     throw new CitationUnavailable(error instanceof HubReplyError && error.status === 404
-      ? 'Hub 无法读取脚本编写时使用的手册和命令树，原始用例与手册冲突的判断尚未核对'
-      : '尚未取得可用于逐字核对的手册和命令树，缺少来源读取结果；本次不判断该模型主张真假');
+      ? 'Hub 无法读取脚本编写时使用的手册和命令树，测试用例与手册冲突的判断尚未检查'
+      : '尚未取得可用于逐字检查的手册和命令树，缺少来源读取结果；本次不判断该模型主张真假');
   }
-  if (!digest || digest !== sha256(bytes)) failCall('temporarily_unavailable', '手册和命令树与保存的原件不一致，原始用例与手册冲突的判断尚未核对', '请维护者按原摘要恢复可信原件，再核验引文');
+  if (!digest || digest !== sha256(bytes)) failCall('temporarily_unavailable', '手册和命令树与保存的原件不一致，测试用例与手册冲突的判断尚未检查', '请维护者按原摘要恢复可信原件，再核验引文');
   return bytes;
 }
 async function citedStatements(origin: string, bearer: string, cited: ReadonlySet<string>, planRuns: readonly string[], rootOf: (run: string) => unknown, retry?: RetryControl): Promise<{ statements: Map<string, string>; unavailable: Map<string, string> }> {
@@ -260,7 +272,7 @@ async function citedStatements(origin: string, bearer: string, cited: ReadonlySe
       continue;
     }
     const batch = lockedStatements(bytes, holder, cited);
-    if (batch.root !== root) failCall('temporarily_unavailable', `手册和命令树与脚本编写时使用的构建不一致，原始用例与手册冲突的判断尚未核对`, '请维护者核对冻结构建、根身份与原件摘要后重试');
+    if (batch.root !== root) failCall('temporarily_unavailable', `手册和命令树与脚本编写时使用的构建不一致，测试用例与手册冲突的判断尚未检查`, '请维护者检查冻结构建、根身份与原件摘要后重试');
     for (const [reference, statement] of batch.statements) statements.set(reference, statement);
   }
   return { statements, unavailable };
@@ -309,14 +321,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const args = options(argv);
     outDirectory = args.out;
     const runs = [...new Set(args.runs.split(',').map((v) => v.trim()).filter(Boolean))];
-    if (!runs.length || runs.some((run) => !RUN_ID.test(run)) || (args.recompose !== undefined && !RUN_ID.test(args.recompose))) failCall('invalid_parameters', '--runs 请按上机验证的先后顺序填写编号，以逗号分隔；--recompose 请填写用例重组的编号', '请核对运行、范围、产物身份和原始输入，修正后重试');
+    if (!runs.length || runs.some((run) => !RUN_ID.test(run)) || (args.recompose !== undefined && !RUN_ID.test(args.recompose))) failCall('invalid_parameters', '--runs 请按测试执行的先后顺序填写编号，以逗号分隔；--recompose 请填写用例重组的编号', '请检查运行、范围、产物身份和原始输入，修正后重试');
     const notesValue = args.notes ? parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes')) : null;
     if (args.state && !args.notes) await finalNotes({ state: args.state, ...(args.returns ? { returns: args.returns } : {}) });
     // The record that opened this compile says who judged its commands and scenarios (no field means Plumb); the report says it in a line the program writes.
-    const openRecord = parsedPlanFile(`开运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
+    const openRecord = parsedPlanFile(`创建运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
     const judge = openedJudge(openRecord);
     const bookings = bookingsToSettle(openedBooking(openRecord), givenBooking(args));
-    if (args['release-booking'] !== undefined && !bookings.length) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
+    if (args['release-booking'] !== undefined && !bookings.length) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的创建运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
     await emptyOrAbsent(args.out);
     const origin = parseHubOrigin(args.hub);
     const bearer = await requireBearerToken(readToken);
@@ -337,7 +349,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const keys = new Set<string>(), roots = new Set<string>(), started = new Map<string, string>(), planRuns = new Map<string, string>();
     const runOf = async (run: string): Promise<Record<string, unknown>> => {
       const exported = hubDocument(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry));
-      if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) failCall('temporarily_unavailable', 'Hub 元数据不属于所请求的运行', '请维护者核对导出的运行身份后重试');
+      if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) failCall('temporarily_unavailable', 'Hub 元数据不属于所请求的运行', '请维护者检查导出的运行身份后重试');
       return exported.run;
     };
     const ours = (run: Record<string, unknown> | null, allowed: ReadonlySet<string>) => !!run && typeof run.pack === 'string' && run.pack.split('@')[0] === 'case-compile' && allowed.has(lineageKey(run) ?? '');
@@ -375,11 +387,11 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         });
       const subsetOfPrimary = m.d.items.length > 0 && m.d.items.every((id) => primaryPopulation.has(id));
       if (!sameMeta || !(subsetOfPrimary || (primaryKey !== null && compileKeys.has(primaryKey) && compileKeys.has(m.key)))) {
-        failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
+        failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或测试用例，请只选择这份测试用例的测试执行', '请检查运行、范围、产物身份和原始输入，修正后重试');
       }
       keys.add(m.key);
     }
-    if (!keys.size) failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
+    if (!keys.size) failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或测试用例，请只选择这份测试用例的测试执行', '请检查运行、范围、产物身份和原始输入，修正后重试');
     const pipelineState = args.state ? await readJsonOrNull(args.state) : null;
     const preRenewPlanRuns = new Set<string>(
       isRecord(pipelineState) && typeof pipelineState.renewed === 'number' && Array.isArray(pipelineState.plan_history)
@@ -424,7 +436,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The record says who judged this compile: it has to be this compile's own, not another one's (that would write another judge into this report).
     if (!openRecordBelongs(openRecord, [...planRuns.keys(), ...[...dispatches, ...unsent].map((d) => d.plan_run)], args.recompose)) {
       const named = isRecord(openRecord) ? `脚本编写运行 ${String(openRecord.plan_run ?? '没有写').slice(0, 40)}、用例重组运行 ${String(openRecord.recompose_run ?? '没有写').slice(0, 40)}` : '没有读出运行';
-      failCall('invalid_parameters', `--open 的开运行记录不是这次编译的（它写的${named}，都不在 --runs 这些上机验证所属的脚本编写运行里，也不是 --recompose）`, '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不用别的编译的');
+      failCall('invalid_parameters', `--open 的创建运行记录不是这次编译的（它写的${named}，都不在 --runs 这些测试执行所属的脚本编写运行里，也不是 --recompose）`, '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不用别的编译的');
     }
 
     const scopedRuns: Array<{ run: string; scope: FrozenScope | null; key: string }> = [];
@@ -449,15 +461,15 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
           return `${run}（scope="${parsed.words}"，[${parsed.cases.join('、')}]）`;
         })
         .join(' 与 ');
-      failCall('invalid_parameters', `所选运行的冻结 parameters.scope 不一致（${summary}），不能合并交付。中途改范围须用 start_run 重开运行；请只选择相同 parameters.scope 的上机验证后重试`, '请核对运行、范围、产物身份和原始输入，修正后重试');
+      failCall('invalid_parameters', `所选运行的冻结 parameters.scope 不一致（${summary}），不能合并交付。中途改范围须用 start_run 重新创建运行；请只选择相同 parameters.scope 的测试执行后重试`, '请检查运行、范围、产物身份和原始输入，修正后重试');
     }
     const activeScope = scopedRuns[0]?.scope ?? null;
 
     const originals: Record<string, Original> = {}; let population: string[] = [];
     if (args.recompose) {
       const exported = hubDocument(await getRetrying(`${origin}/run-export/${args.recompose}/run`, bearer, retry));
-      if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== args.recompose || !Array.isArray(exported.run.items)) failCall('invalid_parameters', 'Hub 返回的重组后的用例不完整或与本次用例重组不符', '请核对运行、范围、产物身份和原始输入，修正后重试');
-      for (const item of exported.run.items) { const read = isRecord(item) ? atomOriginal(item) : null; if (!read) failCall('invalid_parameters', '重组后的用例缺少原始用例 ID 或原句', '请核对运行、范围、产物身份和原始输入，修正后重试'); population.push(read.autoid); originals[read.autoid] = read.original; }
+      if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== args.recompose || !Array.isArray(exported.run.items)) failCall('invalid_parameters', 'Hub 返回的重组后的用例不完整或与本次用例重组不符', '请检查运行、范围、产物身份和原始输入，修正后重试');
+      for (const item of exported.run.items) { const read = isRecord(item) ? atomOriginal(item) : null; if (!read) failCall('invalid_parameters', '重组后的用例缺少测试用例 ID 或原句', '请检查运行、范围、产物身份和原始输入，修正后重试'); population.push(read.autoid); originals[read.autoid] = read.original; }
       if (activeScope) {
         const rGroups = Array.isArray(exported.run.groups) ? exported.run.groups : [];
         const rScope = rGroups.find((g): g is Record<string, unknown> => isRecord(g) && g.kind === 'recompose-scope@1' && isRecord(g.scope))?.scope as Record<string, unknown> | undefined;
@@ -495,13 +507,13 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     if (activeScope) {
       const missingFromDoc = activeScope.cases.filter((autoid) => !population.includes(autoid));
       if (missingFromDoc.length) {
-        failCall('invalid_parameters', `Hub 运行记录中的 parameters.scope 包含不在本次文档原始用例里的编号：${missingFromDoc.join('、')}。请核对运行参数与文档后重试`, '请核对运行、范围、产物身份和原始输入，修正后重试');
+        failCall('invalid_parameters', `Hub 运行记录中的 parameters.scope 包含不在本次文档测试用例里的编号：${missingFromDoc.join('、')}。请检查运行参数与文档后重试`, '请检查运行、范围、产物身份和原始输入，修正后重试');
       }
       const allowed = new Set(activeScope.cases);
       for (const d of [...dispatches, ...unsent]) {
         const extra = d.items.filter((autoid) => !allowed.has(autoid));
         if (extra.length) {
-          failCall('invalid_parameters', `上机验证 ${d.run} 包含未纳入本次 parameters.scope 的原始用例 ${extra.join('、')}。请核对运行范围并重新用 start_run 编写与上机后重试`, '请核对运行、范围、产物身份和原始输入，修正后重试');
+          failCall('invalid_parameters', `测试执行 ${d.run} 包含未纳入本次 parameters.scope 的测试用例 ${extra.join('、')}。请检查运行范围并重新用 start_run 编写与测试执行后重试`, '请检查运行、范围、产物身份和原始输入，修正后重试');
         }
       }
     }
@@ -524,8 +536,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         binding = { sha256: sha256(generateWorkbookSet(recipes)), autoids: recipes.map(recipe => String(recipe.fields.autoid)).sort() };
         workbookBindings.set(dispatch.plan_run, binding);
       }
-      if (canonicalJson(binding.autoids) !== canonicalJson([...dispatch.items].sort())) failCall('temporarily_unavailable', '上机验证用例清单与其实际自动化用例 Excel 的完整用例清单不一致，交付物尚未写入', '请维护者核对上机验证用的自动化用例 Excel、逐条结果和脚本编写运行绑定，恢复一致的原始记录后重试');
-      if (dispatch.sha256 !== binding.sha256) failCall('temporarily_unavailable', '上机验证用的自动化用例 Excel 摘要与其脚本编写结果不一致，交付物尚未写入', '请维护者核对上机验证用的自动化用例 Excel 与原脚本编写结果，恢复对应的原始自动化用例 Excel 和记录后重试');
+      if (canonicalJson(binding.autoids) !== canonicalJson([...dispatch.items].sort())) failCall('temporarily_unavailable', '测试执行用例清单与其实际自动化用例 Excel 的完整用例清单不一致，交付物尚未写入', '请维护者检查测试执行用的自动化用例 Excel、逐条结果和脚本编写运行绑定，恢复一致的原始记录后重试');
+      if (dispatch.sha256 !== binding.sha256) failCall('temporarily_unavailable', '测试执行用的自动化用例 Excel 摘要与其脚本编写结果不一致，交付物尚未写入', '请维护者检查测试执行用的自动化用例 Excel 与原脚本编写结果，恢复对应的原始自动化用例 Excel 和记录后重试');
     }
 
     const texts = new Map<string, string | null>();
@@ -617,19 +629,19 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
           const d = byItem.get(autoid);
           if (!d) return [];
           const match = recipesOf(plans.get(d.plan_run)!).filter((r) => String(r.fields.autoid) === autoid);
-          if (match.length !== 1) failCall('invalid_parameters', `原始用例 ${autoid} 缺少唯一可交付的自动化用例内容`, '请核对脚本编写与上机验证绑定后重试');
+          if (match.length !== 1) failCall('invalid_parameters', `测试用例 ${autoid} 缺少唯一可交付的自动化用例内容`, '请检查脚本编写与测试执行绑定后重试');
           return match;
         });
         // The workbooks ran apart; put together they are one workbook, and commands the product documents forbid in one workbook are forbidden in it as in any other.
         const forbidden = volumeProblems(passRecipes);
-        if (forbidden.length) failCall('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, '请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿');
+        if (forbidden.length) failCall('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, '请根据本次核验中的条目、要求和错误位置修正计划，再重新核验和生成工作簿');
         const bytes = generateWorkbookSet(passRecipes, { merged: true });
         passLast = volumeOrder(passRecipes).moved;
         outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: sha256(bytes) };
       } else {
         const passRecipes = recipesOf(plans.get(assembly.pass.plan_run)!);
         const bytes = generateWorkbookSet(passRecipes);
-        if (sha256(bytes) !== assembly.pass.sha256) failCall('invalid_parameters', `重新生成的自动化用例 Excel 与上机验证使用的文件不一致；请使用最近一次一起做上机验证且全部正确的自动化用例 Excel`, '请核对运行、范围、产物身份和原始输入，修正后重试');
+        if (sha256(bytes) !== assembly.pass.sha256) failCall('invalid_parameters', `重新生成的自动化用例 Excel 与测试执行使用的文件不一致；请使用最近一次一起做测试执行且全部正确的自动化用例 Excel`, '请检查运行、范围、产物身份和原始输入，修正后重试');
         passLast = volumeOrder(passRecipes).moved;
         outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: assembly.pass.sha256 };
       }
@@ -641,9 +653,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         const planRun = sources[autoid].plan_run; const plan = plans.get(planRun)!;
         if (!recipes.has(planRun)) recipes.set(planRun, recipesOf(plan));
         const k = (plan.run.items as unknown[]).findIndex((item) => autoidOf(item) === autoid);
-        if (k < 0) failCall('invalid_parameters', `原始用例 ${autoid} ${originals[autoid]?.title ?? '标题未知'} 的自动化用例不在脚本编写结果里，却在上机验证中出现`, '请核对运行、范围、产物身份和原始输入，修正后重试');
+        if (k < 0) failCall('invalid_parameters', `测试用例 ${autoid} ${originals[autoid]?.title ?? '标题未知'} 的自动化用例不在脚本编写结果里，却在测试执行中出现`, '请检查运行、范围、产物身份和原始输入，修正后重试');
         const matching = recipes.get(planRun)!.filter(recipe => String(recipe.fields.autoid) === autoid);
-        if (matching.length !== 1) failCall('invalid_parameters', `原始用例 ${autoid} 的最近一次自动化用例缺少唯一可生成的内容`, '请核对原脚本编写结果中的排除、跳过和自动化用例绑定，再重新核验');
+        if (matching.length !== 1) failCall('invalid_parameters', `测试用例 ${autoid} 的最近一次自动化用例缺少唯一可生成的内容`, '请检查原脚本编写结果中的排除、跳过和自动化用例绑定，再重新核验');
         return matching[0];
       });
       const bytes = generateWorkbookSet(selected, { merged: true });
@@ -688,7 +700,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         for (const holder of latestFirst.filter((run) => itemsOf.get(run)!.some((item) => autoidOf(item) === autoid))) {
           const item = itemsOf.get(holder)!.find((i) => autoidOf(i) === autoid);
           if (!isRecord(item) || typeof item.id !== 'string') continue;
-          if (!answered.has(holder)) { let exported: unknown = null; try { exported = hubDocument(await getRunExport(origin, bearer, holder, retry)); } catch (error) { if (error instanceof CallFailure) throw error; } if (exported !== null && (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== holder || !isRecord(exported.result) || exported.result.run !== holder)) failCall('temporarily_unavailable', 'Hub 接受结果不属于所请求的脚本编写运行', '请维护者核对运行身份与接受结果绑定后重试'); answered.set(holder, exported); }
+          if (!answered.has(holder)) { let exported: unknown = null; try { exported = hubDocument(await getRunExport(origin, bearer, holder, retry)); } catch (error) { if (error instanceof CallFailure) throw error; } if (exported !== null && (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== holder || !isRecord(exported.result) || exported.result.run !== holder)) failCall('temporarily_unavailable', 'Hub 接受结果不属于所请求的脚本编写运行', '请维护者检查运行身份与接受结果绑定后重试'); answered.set(holder, exported); }
           const exported = answered.get(holder);
           if (!isRecord(exported) || !isRecord(exported.result)) continue;
           const basis = caseBasisOf(exported, holder, item.id); if (basis) bases.set(autoid, basis);
@@ -716,7 +728,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     if(assembly.cases.some(outcome=>outcome.closing==='author_conflict')){
       const card=await readFile(resolve('scope.md')).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return null;throw error;});
       if(card!==null){
-        let words:string;try{words=new TextDecoder('utf-8',{fatal:true}).decode(card);}catch{throw new CallFailure('invalid_parameters','工作卡片 scope.md 不是完整 UTF-8','从原件恢复完整卡片后重试，不从模型说明猜使用者决定');}
+        let words:string;try{words=new TextDecoder('utf-8',{fatal:true}).decode(card);}catch{throw new CallFailure('invalid_parameters','工作卡片 scope.md 不是完整 UTF-8','从原件恢复完整卡片后重试，不从模型说明猜用户决定');}
         for(const outcome of assembly.cases.filter(value=>value.closing==='author_conflict')){
           const ids=new Set([outcome.autoid]);
           for(const plan of plans.values())for(const item of Array.isArray(plan.run.items)?plan.run.items:[])if(autoidOf(item)===outcome.autoid&&isRecord(item)&&typeof item.id==='string')ids.add(item.id);
@@ -802,7 +814,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     await emptyOrAbsent(args.out);
     await mkdir(args.out, { recursive: true, mode: 0o700 });
     const written: string[] = []; const files: Record<string, string> = {};
-    try { for (const { name, bytes } of outputs) { const path = join(args.out, name); await writeFile(path, bytes, { flag: 'wx', mode: 0o600 }); written.push(path); files[name] = sha256(bytes); } if (canonicalJson(Object.keys(files).sort()) !== canonicalJson(input.artifacts.slice().sort())) failCall('invalid_parameters', '实际写出的文件与报告清单不一致，交付目录已撤回', '请核对运行、范围、产物身份和原始输入，修正后重试'); }
+    try { for (const { name, bytes } of outputs) { const path = join(args.out, name); await writeFile(path, bytes, { flag: 'wx', mode: 0o600 }); written.push(path); files[name] = sha256(bytes); } if (canonicalJson(Object.keys(files).sort()) !== canonicalJson(input.artifacts.slice().sort())) failCall('invalid_parameters', '实际写出的文件与报告清单不一致，交付目录已撤回', '请检查运行、范围、产物身份和原始输入，修正后重试'); }
     catch (error) { await Promise.all(written.map((path) => rm(path, { force: true }))); throw error; }
     const out = resolve(args.out);
     const bookingOutcomes = await carryOut(decisions, (run, inventory) => releaseBooking(hubTools(origin, bearer, RELEASE_TIMEOUT_MS), run, inventory), inventoryOrDefault);

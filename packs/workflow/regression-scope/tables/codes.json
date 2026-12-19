@@ -1,7 +1,7 @@
 {
   "schema": "regression-scope.codes@1",
   "origin": "决定：regression-scope 按架构简报第 6a 节第 4 项给出回归范围；合式视图只有支持和未知",
-  "description": "任务包函数给出的拒绝码、警告码，以及发布检查所要求的投影不变量不通过码。函数代码里的标签与这里一致（pack.test.ts 核对）",
+  "description": "任务包函数给出的拒绝码、警告码，以及发布检查所要求的投影不变量未通过码。函数代码里的标签与这里一致（pack.test.ts 检查）",
   "violations": [
     {
       "code": "regression-scope.not_in_scope",

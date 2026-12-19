@@ -101,13 +101,13 @@ export interface Outcome {
 
 /** The two markers every conclusion of this pack carries (task page A.5): never "可以运行". */
 export function markers(synthetic: boolean, identity?: { runtimeVersion: string; digest: string }): string {
-  const basis = synthetic ? '按合成合约核对' : '按发布的运行器合约核对';
+  const basis = synthetic ? '按合成合约检查' : '按发布的执行器合约检查';
   const who = identity ? `；运行时 ${identity.runtimeVersion}；身份 ${(identity as { pinned?: { identity: string } }).pinned?.identity.slice(0, 12) ?? identity.digest.slice(0, 12)}` : '';
   return `（${basis}${who}；不证明在真实设备上跑得通）`;
 }
 
 export function reportStatement(text: string): string {
-  return text.replace(/（(按合成合约核对|按发布的运行器合约核对)；运行时 [^；\r\n]+；身份 [a-f0-9]{12}；不证明在真实设备上跑得通）/gu, '（$1；不证明在真实设备上跑得通）');
+  return text.replace(/（(按合成合约检查|按发布的执行器合约检查|按合成合约核对|按发布的运行器合约核对)；运行时 [^；\r\n]+；身份 [a-f0-9]{12}；不证明在真实设备上跑得通）/gu, '（$1；不证明在真实设备上跑得通）');
 }
 
 export function localMinute(date: Date): string {
@@ -152,9 +152,9 @@ function nativeFailure(error: unknown): CallFailure | null {
   const fields = error as Error & { code?: unknown; path?: unknown };
   const path = typeof fields.path === 'string' ? fields.path : undefined;
   const code = fields.code;
-  if (code === 'ENOENT' || code === 'ENOTDIR') return new CallFailure('not_found', `文件位置不存在或不是目录${path ? '：' + path : ''}`, '按本次文件参数核对位置，提供存在的普通文件或目录后重试', { path });
-  if (code === 'EACCES' || code === 'EPERM') return new CallFailure('permission_denied', `本机文件操作被系统权限拒绝${path ? '：' + path : ''}`, '由运行者核对该位置的系统权限，再按同一参数重试', { path });
-  if (code === 'EEXIST' || code === 'EBUSY') return new CallFailure('occupied', `本机目标位置已存在或被占用${path ? '：' + path : ''}`, '另选未占用位置，或由运行者核对原位置后重试', { path });
+  if (code === 'ENOENT' || code === 'ENOTDIR') return new CallFailure('not_found', `文件位置不存在或不是目录${path ? '：' + path : ''}`, '按本次文件参数检查位置，提供存在的普通文件或目录后重试', { path });
+  if (code === 'EACCES' || code === 'EPERM') return new CallFailure('permission_denied', `本机文件操作被系统权限拒绝${path ? '：' + path : ''}`, '由运行者检查该位置的系统权限，再按同一参数重试', { path });
+  if (code === 'EEXIST' || code === 'EBUSY') return new CallFailure('occupied', `本机目标位置已存在或被占用${path ? '：' + path : ''}`, '另选未占用位置，或由运行者检查原位置后重试', { path });
   if (typeof code === 'string' && ['ECONNREFUSED','ECONNRESET','ETIMEDOUT','EAI_AGAIN','ENOTFOUND','EHOSTUNREACH','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET'].includes(code)) return new CallFailure('temporarily_unavailable', `连接操作失败（${String(code)}）`, '由运行者检查当前连接目标与服务状态后重试同一请求');
   return null;
 }

@@ -34,7 +34,7 @@
     {
       "slot": "reviews",
       "role": "artifact_under_verification",
-      "description": "显式声明的已受理 case-review 结果 rec: 引用，可绑定多个分块；不接受上传 JSON 冒充受理结果。仅同根、同原件的期望质量主张参与计数",
+      "description": "显式声明的已受理 case-review 结果 rec: 引用，可绑定多个分块；不接受上传 JSON 冒充受理结果。仅同根、同原件的预期结果质量主张参与计数",
       "accepts": [
         "application/json"
       ],
@@ -45,7 +45,7 @@
   "parameters": [
     {
       "name": "max_missing_ratio",
-      "description": "无期望结果的用例占比上限（默认 0.05）：分组超过它记提示档的不通过；等于不算超过",
+      "description": "无预期结果的用例占比上限（默认 0.05）：分组超过它记提示档的未通过；等于不算超过",
       "required": false,
       "schema": {
         "type": "number",
@@ -55,7 +55,7 @@
     },
     {
       "name": "max_vague_ratio",
-      "description": "只有含糊期望结果的用例占比上限（默认 0.05）：分组超过它记提示档的不通过；等于不算超过",
+      "description": "只有含糊预期结果的用例占比上限（默认 0.05）：分组超过它记提示档的未通过；等于不算超过",
       "required": false,
       "schema": {
         "type": "number",
@@ -65,7 +65,7 @@
     },
     {
       "name": "min_negative_ratio",
-      "description": "负面用例占比下限（默认 0.02）：分组低于它记提示档的不通过；等于不算低于",
+      "description": "负面用例占比下限（默认 0.02）：分组低于它记提示档的未通过；等于不算低于",
       "required": false,
       "schema": {
         "type": "number",

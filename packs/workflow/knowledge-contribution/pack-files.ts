@@ -17,7 +17,7 @@ export function slots(){
  const schema=JSON.parse(readFileSync(new URL('../../../contracts/generated/schemas/contribution-input.v1.schema.json',import.meta.url),'utf8'));
  return contributionSlots(schema,DOCUMENT_OUTPUT_KIND.map(code=>({code,label:labelOf('document_output_kind',code)})));
 }
-export const VERSION = '1.3.26';
+export const VERSION = '1.3.27';
 export function generated() {
   const axis = (name: string, values: readonly string[]) => values.map(code => ({code,label:labelOf(name as 'entry_kind',code as never)}));
   return {id:'knowledge-contribution',version:VERSION, model_readable:READ_TIER.find(code=>code==='model_readable'), axes: {entry_kind:axis('entry_kind',ENTRY_KIND),document_output_kind:axis('document_output_kind',DOCUMENT_OUTPUT_KIND),relation_kind:axis('relation_kind',RELATION_KIND),read_tier:axis('read_tier',READ_TIER)}};
@@ -29,7 +29,7 @@ export function operationGenerated() {
 export function egress() { return {default_entry_kinds:ENTRY_KIND.filter(code=>code==='definition'||code==='behaviour'),opt_in_src:'src',max_instructions_chars:2000,max_description_chars:160}; }
 export function operationEgress() { return {max_capture_bytes:MAX_UPLOAD_BYTES,max_manifest_bytes:64*1024*1024,max_input_summary_chars:4096,max_proposals:100,http_timeout_ms:20000}; }
 export async function verifyInstall(target: string, prefix = 'tools/jev/'): Promise<string[]> {
-  if(!['tools/jev/','tools/operation-capture/'].includes(prefix))throw new Error('未知技能目录');
+  if(!['tools/jev/','tools/operation-capture/'].includes(prefix))throw new Error('未知 skill 目录');
   const manifest=JSON.parse(await readFile(join(directory,'pack.json'),'utf8'));
   const expected=new Map<string,{sha256:string;size:number}>(manifest.files.filter((f:{path:string})=>f.path.startsWith(prefix)).map((f:{path:string;sha256:string;size:number})=>[f.path.slice(prefix.length),f]));
   const seen=new Set<string>(); const problems:string[]=[];

@@ -134,11 +134,11 @@ export function projectDefects(input: unknown): ProjectionOutput {
       // Why there is no fix text is open: the error lists the causes the pack knows with what bears on each, plus 其他
       // (V08); only the fixed-status rule gives a prediction, so only that hypothesis can be excluded (V08 R[0]).
       const claim = noFixTextClaim(model, b.sha256, fixField, notes);
-      if (fixField === null) return { error: { code: `${PACK}.missing_fix_field`, message: `缺陷 ${id} 没有可引用的修复说明：content.fix_field 未配置，content.fix_notes 也没有非空 comment`, fix: '缺陷修复后再开运行（你的运行能做）；修复说明若写在别的字段或动作里，请集成者配置 PLM 资源 settings.bug_fix_field（字段名）或 settings.bug_fix_actions（动作码 JSON 字符串数组）后重读（集成者做）；不得猜字段名或动作码', ...claim }, warnings: [] };
-      return { error: { code: `${PACK}.fix_text_missing`, message: `缺陷 ${id} 的修复说明字段 ${fixField} 不存在、不是文字或为空，且 fix_notes 没有非空 comment`, fix: notes === null ? '缺陷修复后再开运行（你的运行能做）；字段配错时请集成者核对 PLM 资源 settings.bug_fix_field，或配置 settings.bug_fix_actions 后重读（集成者做）；不进入运行或消耗修复轮' : '该缺陷的配置字段为空，且声明的动作码没有非空 comment；缺陷修复后再开运行，或换有修复说明的缺陷；不进入运行或消耗修复轮', ...claim }, warnings: [] };
+      if (fixField === null) return { error: { code: `${PACK}.missing_fix_field`, message: `缺陷 ${id} 没有可引用的修复说明：content.fix_field 未配置，content.fix_notes 也没有非空 comment`, fix: '缺陷修复后再开运行（你的运行能做）；修复说明若写在别的字段或动作里，请集成者配置 PLM 资源 settings.bug_fix_field（字段名）或 settings.bug_fix_actions（动作码 JSON 字符串数组）后重读（集成者做）；不能猜字段名或动作码', ...claim }, warnings: [] };
+      return { error: { code: `${PACK}.fix_text_missing`, message: `缺陷 ${id} 的修复说明字段 ${fixField} 不存在、不是文字或为空，且 fix_notes 没有非空 comment`, fix: notes === null ? '缺陷修复后再开运行（你的运行能做）；字段配错时请集成者检查 PLM 资源 settings.bug_fix_field，或配置 settings.bug_fix_actions 后重读（集成者做）；不进入运行或消耗修复轮' : '该缺陷的配置字段为空，且声明的动作码没有非空 comment；缺陷修复后再开运行，或换有修复说明的缺陷；不进入运行或消耗修复轮', ...claim }, warnings: [] };
     }
     const quotable = [fieldText ? `修复说明字段 ${fixField}` : '', notes !== null && notes.length > 0 ? 'fix_notes 中的 comment' : ''].filter(Boolean).join('，或');
-    if (manual === null) warnings.push({ code: `${PACK}.manual_missing`, item: id, message: `版本线 ${line ?? '未确定'} 没有绑定手册 manual:cli:${line ?? '<版本线>'}：本次期望结果只能引用缺陷 ${id} 的${quotable}；自动先核实该版本线的手册是否可读，存在时在 inputs.manual 绑定后重开运行，不存在则保留本条来源限制` });
+    if (manual === null) warnings.push({ code: `${PACK}.manual_missing`, item: id, message: `版本线 ${line ?? '未确定'} 没有绑定手册 manual:cli:${line ?? '<版本线>'}：本次预期结果只能引用缺陷 ${id} 的${quotable}；自动先核实该版本线的手册是否可读，存在时在 inputs.manual 绑定后重开运行，不存在则保留本条来源限制` });
     const title = typeof model.title === 'string' && model.title.trim() !== '' ? model.title.trim() : (b.meta && typeof b.meta.title === 'string' ? b.meta.title : `缺陷 ${id}`);
     const status = (isRecord(model.fields) && typeof model.fields.status === 'string' ? model.fields.status : (b.meta && typeof b.meta.status === 'string' ? b.meta.status : '未知'));
 

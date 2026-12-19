@@ -48,8 +48,8 @@ test('no file, a fetch that did not succeed and a history with no row of the cas
     const found = priorDeviceHistory(file, CASE, none, '合成');
     assert.deepEqual([found.status, found.entries.length, 'unavailable_reason' in found], ['none_found', 0, false]);
   }
-  assert.match(renderPriorDeviceHistoryLines(absent).join('\n'), /同用例历史上机记录（unavailable_from_hub）：没有取到。合成：没有文件/);
-  assert.match(renderPriorDeviceHistoryLines(priorDeviceHistory(fetched([]), CASE, none, '合成')).join('\n'), /同用例历史上机记录（none_found）：Hub 列出的此前上机里，没有哪一次的报告带这一条用例（按 autoid 对，0 条）。/);
+  assert.match(renderPriorDeviceHistoryLines(absent).join('\n'), /Prior test-execution history \(unavailable_from_hub\): Unavailable\. 合成：没有文件/);
+  assert.match(renderPriorDeviceHistoryLines(priorDeviceHistory(fetched([]), CASE, none, '合成')).join('\n'), /Prior test-execution history \(none_found\): None of Hub's prior test executions reported this case \(matched by autoid, 0 entries\)\./);
 });
 
 test('an entry states recorded facts; the newest passing one comes first, then newest first, six at most', () => {
@@ -69,19 +69,19 @@ test('an entry states recorded facts; the newest passing one comes first, then n
   });
   assert.deepEqual([history.entries[3].build, history.entries[3].verdict, history.entries[3].log, history.entries[3].device_commands], [null, 'none', null, null], 'the returns\' own reading of the row: the runner never reached the case');
   const lines = renderPriorDeviceHistoryLines(history), text = lines.join('\n');
-  assert.ok(text.includes(`- 同用例历史上机记录（available，共 4 条，按 autoid 对）：${PRIOR_DEVICE_HISTORY_DISCLAIMER.slice(0, 20)}`));
-  assert.ok(text.replace(/\n\s*/g, '').includes(PRIOR_DEVICE_HISTORY_DISCLAIMER));
-  const joined = text.replace(/\n {2,}/g, '');
-  assert.ok(joined.includes(`· [上机 ${runId(5)} | 计划 ${runId(45)} | 构建 synthetic-build-7 | 结束 2026-11-15T01:00:00.000Z | 结论 fail（未通过）] 运行日志 history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt；设备会话 2 份，在 history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/：dev-a.txt、dev-b.txt；会话里发给设备的命令 17 条（命令原文在日志和会话里）；设备拒绝执行 1 条：“widget health interval pool-a 600” 设备答 “Value out of range / Failed to run the synthetic command”；设备没有解析 1 条：“widget sync to peer-b”（停在 sync）`), joined);
-  assert.ok(joined.includes(`· [上机 ${runId(1)} | 计划 ${runId(41)} | 构建未记录 | 结束 2026-11-11T01:00:00.000Z | 结论 none（未运行）] 这次上机的设备输出没有下载到本地`), joined);
+  assert.ok(text.includes(`- Prior test-execution history (available, 4 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER.slice(0, 20)}`), text);
+  assert.ok(text.replace(/\n\s*/g, ' ').includes(PRIOR_DEVICE_HISTORY_DISCLAIMER), text);
+  const joined = text.replace(/\n {2,}/g, ' ');
+  assert.ok(joined.includes(`· [run ${runId(5)} | plan ${runId(45)} | build synthetic-build-7 | ended 2026-11-15T01:00:00.000Z | verdict fail (未通过)] run log history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt; 2 session file(s) in history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/: dev-a.txt, dev-b.txt; 17 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget health interval pool-a 600" -> "Value out of range / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to peer-b" (at sync)`), joined);
+  assert.ok(joined.includes(`· [run ${runId(1)} | plan ${runId(41)} | build unrecorded | ended 2026-11-11T01:00:00.000Z | verdict none (未执行)] device outputs from this run were not downloaded locally`), joined);
   for (const word of WORDS) assert.ok(!text.includes(word), `the lines disclose and give no instruction: ${word}`);
 
   const many = fetched(Array.from({ length: 8 }, (_, k) => listed(8 - k, { [CASE]: k === 7 ? 'pass' : 'fail' })));
   const six = priorDeviceHistory(many, CASE, none, '合成');
   assert.equal(six.entries.length, HISTORY_MAX_ENTRIES);
   assert.deepEqual(six.entries.map((entry) => entry.verification_run), [runId(1), runId(8), runId(7), runId(6), runId(5), runId(4)]);
-  assert.ok(six.entries.every((entry) => entry.files_missing === '这次上机的设备输出没有下载到本地' && entry.log === null), 'without the returns on disk the entry holds the Hub\'s facts and says the files are not here');
-  assert.equal(priorDeviceHistory(fetched([listed(2, { [CASE]: 'fail' })], [{ run: runId(2), dir: null, reason: '合成：超时' }]), CASE, () => ({ rows: [], missing: '这次上机的设备输出没有下载到本地：合成：超时' }), '合成').entries[0].files_missing, '这次上机的设备输出没有下载到本地：合成：超时');
+  assert.ok(six.entries.every((entry) => entry.files_missing === '这次测试执行的设备输出没有下载到本地' && entry.log === null), 'without the returns on disk the entry holds the Hub\'s facts and says the files are not here');
+  assert.equal(priorDeviceHistory(fetched([listed(2, { [CASE]: 'fail' })], [{ run: runId(2), dir: null, reason: '合成：超时' }]), CASE, () => ({ rows: [], missing: '这次测试执行的设备输出没有下载到本地：合成：超时' }), '合成').entries[0].files_missing, '这次测试执行的设备输出没有下载到本地：合成：超时');
 });
 
 test('a generated name of 253 characters, long replies and many refusals do not grow an entry', () => {
@@ -100,7 +100,7 @@ test('a generated name of 253 characters, long replies and many refusals do not 
   assert.ok(!serialized.includes(name) && !rendered.includes(name), 'the whole name is in the log, not in the brief');
   assert.ok(Buffer.byteLength(serialized) < 12_000, `${Buffer.byteLength(serialized)} bytes for six entries`);
   assert.ok(Buffer.byteLength(rendered) < 12_000, `${Buffer.byteLength(rendered)} bytes rendered`);
-  assert.ok(rendered.includes('设备拒绝执行 40 条（列前 3 条）') && rendered.includes('设备没有解析 40 条（列前 3 条）'), 'how many there were is said; the rest is in the files');
+  assert.ok(rendered.includes('40 execution refusal(s) (first 3 shown)') && rendered.includes('40 syntax rejection(s) (first 3 shown)'), 'how many there were is said; the rest is in the files');
   for (const word of WORDS) assert.ok(!rendered.includes(word), word);
 });
 
@@ -145,8 +145,8 @@ test('the newest run that passed shows what each of its steps sent, in the brief
   assert.deepEqual(prior.entries.map((entry) => [entry.verdict, entry.passed_commands?.total ?? null]), [['pass', 3], ['fail', null], ['pass', null]], 'the newest run that passed comes first and is the only one whose commands are listed');
   assert.deepEqual(prior.entries[0]!.passed_commands!.shown, ['192.0.2.70（config）：widget on', `192.0.2.70（enable）：show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, 'hostb：probe @192.0.2.70 name'], 'who sent it and in which mode, each command by its beginning');
   const lines = renderPriorDeviceHistoryLines(prior);
-  const at = lines.findIndex((line) => line.includes('这一次通过的计划按步骤发出的命令'));
-  assert.deepEqual(lines.slice(at, at + 4), ['    这一次通过的计划按步骤发出的命令（日志里共 3 条；每条只取开头，全文在上面的运行日志）：', '      1. 192.0.2.70（config）：widget on', `      2. 192.0.2.70（enable）：show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, '      3. hostb：probe @192.0.2.70 name']);
-  assert.equal(lines.filter((line) => line.includes('这一次通过的计划按步骤发出的命令')).length, 1);
+  const at = lines.findIndex((line) => line.includes('Commands sent step-by-step by this passing plan'));
+  assert.deepEqual(lines.slice(at, at + 4), ['    Commands sent step-by-step by this passing plan (3 in log; prefixes only—full text in run log above):', '      1. 192.0.2.70（config）：widget on', `      2. 192.0.2.70（enable）：show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, '      3. hostb：probe @192.0.2.70 name']);
+  assert.equal(lines.filter((line) => line.includes('Commands sent step-by-step by this passing plan')).length, 1);
   for (const line of lines) assert.doesNotMatch(line, /必须|一定|不要|不得|禁止|严禁|务必|应当|绝不|照抄|照着/);
 });

@@ -112,7 +112,7 @@ test('toolText and structured-style fix stay role-split for SOURCE_NOT_PERMITTED
   const adminText = toolText('start_run', adminAnswer, { caller: { role: 'admin' } });
   assert.doesNotMatch(adminText, /请管理员|状态|判断|决定者/);
   assert.match(adminText, /^无权限：/);
-  assert.match(adminText, /控制台「团队」页/);
+  assert.match(adminText, /控制台“团队”页/);
   assert.doesNotMatch(adminText, /pack assign .*recompose/);
   assert.equal(adminAnswer.errors[0].fix, adminFix);
   assertCommandsRegistered(adminText);
@@ -143,9 +143,9 @@ test('toolText role-split for LEASE_UNAVAILABLE', () => {
 
 test('proseByRole covers the five hardcoded text.ts ask-admin lines', () => {
   const memberList = proseByRole('user', 'unassigned_packs', { usable: 0, unassigned: 5 });
-  assert.equal(memberList, '当前账户可用的工作流和技能共 0 个。另有 5 个未分配给当前账户，名称不列出。请联系管理员把该账户加入团队或分配工作流。');
+  assert.equal(memberList, '当前账户可用的工作流和 skill 共 0 个。另有 5 个未分配给当前账户，名称不列出。请联系管理员把该账户加入团队或分配工作流。');
   const adminList = proseByRole('admin', 'unassigned_packs', { usable: 0, unassigned: 5 });
-  assert.match(adminList, /该成员可用的工作流和技能共 0 个。另有 5 个未分配给该成员，名称不列出。请联系管理员把该账户加入团队或分配工作流。/);
+  assert.match(adminList, /该用户可用的工作流和 skill 共 0 个。另有 5 个未分配给该用户，名称不列出。请联系管理员把该账户加入团队或分配工作流。/);
   assert.match(adminList, /circle-hub pack assign /);
   assert.doesNotMatch(adminList, /请管理员/);
   assertCommandsRegistered(adminList);

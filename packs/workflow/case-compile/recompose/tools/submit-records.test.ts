@@ -59,14 +59,14 @@ test('what the model judged replaces only the atom it names', () => {
 test('a candidate never signs, and an atom the case does not have is refused', () => {
   assert.equal(recordFor(item(), { method, candidates: [{ ref: 'x', signing_authority: true }] }, 'scripted').traceability.candidates[0].signing_authority, false);
   assert.throws(() => recordFor(item(), { method, preconditions: [{ atom_id: 'a9', adjudication_state: 'conflict' }] }, 'scripted'), /没有这条原句/);
-  assert.throws(() => recordFor(item(), { method, slots: [{ atom_id: 'a1' }] }, 'scripted'), /期望不是这条原始用例的原句/);
+  assert.throws(() => recordFor(item(), { method, slots: [{ atom_id: 'a1' }] }, 'scripted'), /预期结果不是这条测试用例的原句/);
   assert.throws(() => recordFor(item(), {}, 'scripted'), /缺少用例重组的方法/);
 });
 
 test('a submission covers every frozen case, and only those', async () => {
   const run = { run: 'run_x', items: [item('one'), item('two')] };
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 1 条原始用例没有重组后的用例/);
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }, { item: 'two', method }, { item: 'three', method }], 'scripted'), /不属于本次用例重组的原始用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 1 条测试用例没有重组后的用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }, { item: 'two', method }, { item: 'three', method }], 'scripted'), /不属于本次用例重组的测试用例/);
   const sent = submissionFor(run, [{ item: 'one', method }, { item: 'two', method }], 'scripted');
   await checkSent(run, sent, 'pass');
   assert.equal(sent.items.length, 2);
@@ -150,7 +150,7 @@ test('submit-records main retries GET /run and explicit non-execution 503 on sub
   assert.deepEqual(calls[0], calls[1]);
   await checkSent(runPayload.run, calls[1]!, 'pass');
   assert.deepEqual(pauses1, [4_000, 2_000]);
-  assert.match(out1.join(''), /1 条重组后的用例已交给 Hub 核对/);
+  assert.match(out1.join(''), /1 条重组后的用例已交给 Hub 检查/);
 
   for (const mode of ['ambiguous-503', 'reset'] as const) {
     let failPosts = 0;
@@ -241,13 +241,13 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
 
 test('a partial submission covers the cases written so far while preserving frozen item slots; a whole one still refuses a missing case', async () => {
   const run = { run: 'run_x', items: [item('one'), item('two'), item('three')] };
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 2 条原始用例没有重组后的用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 2 条测试用例没有重组后的用例/);
   const sent = submissionFor(run, [{ item: 'one', method }], 'scripted', true);
   await checkSent(run, sent, 'inconc');
   assert.deepEqual(sent.items.map((row: any) => [row.item, row.slots.record.length]), [['one', 1], ['two', 0], ['three', 0]]);
   const sentTwo = submissionFor(run, [{ item: 'one', method }, { item: 'two', method }], 'scripted', true);
   assert.deepEqual(sentTwo.items.map((row: any) => [row.item, row.slots.record.length]), [['one', 1], ['two', 1], ['three', 0]]);
-  assert.throws(() => submissionFor(run, [{ item: 'four', method }], 'scripted', true), /不属于本次用例重组的原始用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'four', method }], 'scripted', true), /不属于本次用例重组的测试用例/);
 });
 
 test('parallel per-case submissions take turns, each reading the directory inside the lock, so the later one holds every record', async () => {

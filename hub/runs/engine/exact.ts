@@ -437,7 +437,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
           const data=isObject(body)&&isObject(body.statement)&&isObject(body.statement.data)?body.statement.data.feeding:undefined;
           const parsed=KnowledgeStructureSchema.safeParse(data),warrant=isObject(body)&&isObject(body.warrant)?body.warrant:null;
           const state=await feeding.recordState(ref.record,principalOf(scope.reader));
-          if(!stored||stored.kind!=='claim'||stored.provenance!=='projected'||warrant?.producer!=='function'||!parsed.success||parsed.data.schema!=='fed-case@1'||parsed.data.root!==scope.root||state?.validity!=='valid')return {ok:false,code:'REFERENCE_UNRESOLVED',message:'索引中的喂入用例不是当前可读、有效的同根投影；核对来源和撤回状态后重读索引'};
+          if(!stored||stored.kind!=='claim'||stored.provenance!=='projected'||warrant?.producer!=='function'||!parsed.success||parsed.data.schema!=='fed-case@1'||parsed.data.root!==scope.root||state?.validity!=='valid')return {ok:false,code:'REFERENCE_UNRESOLVED',message:'索引中的喂入用例不是当前可读、有效的同根投影；检查来源和撤回状态后重读索引'};
         }
       } else if (ref.scheme === 'entry') return { ok: false, message: scopeProblem(ref, scope) ?? '' };
       /** One read of a reference: what it resolved to, or the answer of a read that could not be made. */
@@ -448,10 +448,10 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
             attempt => { if (attempt.retry || attempt.attempt > 1) attempts.push(attemptEvidence('read', ENGINE_COMPONENT, attempt, {reference:named})); });
         } catch (error) {
           // A sandbox failure can carry plugin-controlled output and paths in its details.
-          ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: error instanceof SandboxError ? sandboxReadDiagnostic(error).admin : error instanceof ParseError ? `技能包解析失败：${error.code}` : describe(error) });
+          ctx.log({ traceId: null, run: scope.reader.run ?? null, what: 'exact source', detail: error instanceof SandboxError ? sandboxReadDiagnostic(error).admin : error instanceof ParseError ? `skill 包解析失败：${error.code}` : describe(error) });
           if (consumer === 'function') throw new HubReadFailure(named, 'check_error', attempts);
           if (error instanceof SandboxError) { const diagnostic=sandboxReadDiagnostic(error); return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: diagnostic.message, fix: error.detail.limit==='document_cache_bytes' ? diagnostic.fix : `${diagnostic.fix}；恢复后重新解析该引用` }; }
-          if (error instanceof ParseError) return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: '来源片段暂时未核对：技能包解析未完成', fix: '管理员核对技能包和原件格式，修正后重新解析该引用' };
+          if (error instanceof ParseError) return { ok: false, code: 'SOURCE_RETRYABLE', retryable: true, message: '来源片段暂时未验证：skill 包解析未完成', fix: '管理员检查 skill 包和原件格式，修正后重新解析该引用' };
           return { ok: false, message: `引用解析不出（${UNAVAILABLE_MESSAGE}）` };
         }
       };
@@ -546,8 +546,8 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
         const diagnostic=error instanceof SandboxError?sandboxReadDiagnostic(error):null;
         ctx.log({traceId:null,run:scope.reader.run ?? null,what:'exact source',detail:diagnostic?.admin??`来源片段预取未完成：${code}`});
         aborted=new HubReadFailure(inScope[0] ?? '', 'check_error', attempts,
-          cacheLimit ? `Hub 文档缓存估算超过预算，核验未完成（${code}）` : diagnostic ? `Hub 核验未完成：${diagnostic.message}` : `Hub 来源片段核对未完成（${code}）`,
-          diagnostic ? `${diagnostic.fix}；恢复后原样重交，本次不计修复轮数` : '管理员核对技能包和沙箱状态，恢复后原样重交；本次不计修复轮数');
+          cacheLimit ? `Hub 文档缓存估算超过预算，核验未完成（${code}）` : diagnostic ? `Hub 核验未完成：${diagnostic.message}` : `Hub 来源片段验证未完成（${code}）`,
+          diagnostic ? `${diagnostic.fix}；恢复后原样重新提交，本次不计修复轮数` : '管理员检查 skill 包和沙箱状态，恢复后原样重新提交；本次不计修复轮数');
         throw aborted;
       }
     },
@@ -795,7 +795,7 @@ export async function resolveStatement(
       continue;
     }
     if (r.value.text === null) {
-      fail('REFERENCE_UNRESOLVED', `${at}/quotes/${k}`, '引用的原文读不到，无法核对这段引文');
+      fail('REFERENCE_UNRESOLVED', `${at}/quotes/${k}`, '引用的原文读不到，无法验证这段引文');
       continue;
     }
     if (!quoteMatches(r.value.text, quote.text)) {
@@ -969,7 +969,7 @@ export async function resolveCriterionChanges(resolver:Resolver,items:readonly {
     const misplaced:Array<{path:string;message:string}>=[],groundRoles:SourceRole[]=[];
     const locate=async(reference:string,quote:string,path:string,quotePath:string,ground:number|null)=>{
       const result=await resolver.resolve(reference,{grounds:true});
-      if(!result.ok||result.value.text===null){errors.push(protocolError('REFERENCE_UNRESOLVED',result.ok?'判据片段没有可核对的原文':result.message,{path,item:change.item}));return null;}
+      if(!result.ok||result.value.text===null){errors.push(protocolError('REFERENCE_UNRESOLVED',result.ok?'判据片段没有可验证的原文':result.message,{path,item:change.item}));return null;}
       if(!quoteMatches(result.value.text,quote))errors.push(protocolError('QUOTE_MISMATCH','判据变更声明的原文或引文不逐字',{path:quotePath,item:change.item}));
       const role=result.value.role,unboundTree=parseReference(result.value.reference).scheme==='tree'&&result.value.expectedSourceBound!==true;
       if(role===null||(role==='expected'?unboundTree:ground===null||role!=='subject'))misplaced.push({path,message:`${ground===null?'判据':`依据第 ${ground+1} 条`}的来源角色是${role===null||unboundTree?'未绑定为期望来源的片段':labelOf('source_role',role)}，${ground===null?'判据只能取期望来源的片段（A03 R[0]）':'依据只能取期望来源或被判对象原文（A03 R[3]）'}`});

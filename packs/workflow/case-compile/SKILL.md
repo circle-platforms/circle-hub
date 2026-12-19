@@ -1,50 +1,69 @@
 ---
 name: case-compile
-description: 使用者要把一份测试脑图的原始用例编成自动化用例 Excel 时使用：用例重组、脚本编写、Hub 核对、上机验证、失败返工，最后交付 Excel 和报告。需要脑图在敏捷平台的文档号和 test-bed 预订。
+description: Compile a test mind map into an automated test workbook and delivery report via the case-compile workflow, covering recomposition, plan authoring, Hub verification, test execution, and failure rework. Triggers on Chinese phrases like “编译自动化用例”, “把脑图编成自动化用例”, “生成自动化用例 Excel”, or “把测试用例编成自动化脚本”.
 ---
 
-# 自动化用例
+# Case Compile
 
-依次为用例重组、脚本编写、脚本合并、上机验证、失败分析。整份编译由工作流 `compile-flow`（`<技能目录>/workflows/compile-flow.js`）用代码跑完：开运行、派子代理、跑关口、合并、等上机、分析失败并返工、组交付目录。主代理只做四件事：取得预订、启动它、回答它的问题、报告它的结果；不读工具源码，不手敲它跑的命令。模型编写，Hub 只核对重算，不生成内容或调用模型。不要从记忆填写旧版本。
+## Terms
 
-本地工具和工作流在 `<技能目录>`，要装进当前主目录的 `skills` 目录（用安装工具或按 Hub 命令装；别处守卫拒执行）。文件工具只用工作目录相对路径，写入禁出工作目录（禁 `/tmp`）；执行本地脚本时路径和值用单引号，命令只占一行（不用 `=`），`%HUB_URL%` 与令牌由客户端展开，令牌不落盘。正式编译与上机验证仅经 Hub、`test-bed` 或自动化平台触发，禁止绕过 Hub 用终端直连被测设备跑正式测试；接入或离线运维跳板机允许自带 `ssh`，跳板机无外网装不上程序时由 Circle 用 `ssh` 连跳板机并用 `scp` 从成员本机传包到跳板机后安装并校验版本。
+- **skill directory**: Installed `case-compile` path under home `skills`.
+- **work directory**: Relative folder for `scope.md`, run snapshots, plans, returns, and delivery outputs.
+- **booking**: `test-bed` reservation for exclusive access to a test environment (`测试环境`).
+- **test execution**: Running the merged workbook on the reserved test environment via Hub, `test-bed`, or the automation platform (`测试执行`).
 
-## 1. 启动前
+Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs the full pipeline in code. Do four things only: obtain a booking, start `compile-flow`, relay its questions, and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
 
-开编前先用自动化环境管理组件的 `bed/match`（`case_requirements` 写这份脑图用例要的设备、许可和能力）核对环境，先看 `own_bookings`：使用者自己已经预订着的环境里，符合要求（`eligible` 为 true）的恰好一套，就直接用这一份，不问使用者，不再订别的，也不建议强制释放别人占用的环境；`available_count` 只数空闲的，是 0 不等于没有可用环境。他还预订着别的环境时，启动要写这一份的 `booking`（不传 `booking_acquired`），不写会让开运行工具拿他全部预订来问他。符合要求的有几套，就按环境名问他这次用哪一套，不替他选。他名下没有符合要求的预订时：有空闲的匹配环境就直接择一占用开编，不弹窗让用户手选；匹配的环境都被别人占着，才把谁占着、自何时起告诉他，由他选等待、强制释放还是另接环境；没有可用环境时提示用户选接入现成地址环境（`11-1`）、依 `hub-doc` `references/env-build-guide.md` 从头搭，或列出名下环境。
+Install local tools under home `skills` (guard rejects other paths). Use relative work-directory paths only; don't write outside it (no `/tmp`). Single-quote script args on one line (`--flag 'value'`, no `=`). Client expands `%HUB_URL%` and tokens at runtime; don't write tokens to disk. Formal compile and test execution go only via Hub, `test-bed`, or the automation platform—don't bypass Hub to connect directly to target test devices from a terminal. Built-in `ssh` is allowed for onboarding or offline jump-host maintenance; if the jump host has no internet access, Circle can `ssh` to it, `scp` the package from the user's local machine, install, and verify its version.
 
-先在工作目录写 `scope.md`：首行 `# 使用者原话，由主会话记录`，正文逐字抄录范围，变更逐字追加，不改写或缩减；没有它 `compile-flow` 不开运行。首次只做部分用例时另写范围文件 `{"words":"<范围原话>","cases":["<autoid>",...]}`（`words` 与 `scope.md` 同原话），启动时给 `scope`。单条范围可按 `## <autoid>` 或 `## <item_id>` 分节。使用者的决定只认 `scope.md` 里标题 `## 全局` 或 `## 用例 <完整ID>` 下的 `使用者决定：<原话>`，非明确标题不按全局解释。
+## 1. Before starting
 
-用 `test-bed` 取得整个测试环境的使用权，设备清单要写全；刚安装构建后仍持有的可以沿用，使用者已有预订的直接用。重组运行和脚本编写运行只经 `compile-flow` 开，`start_run` 只开 `test-bed`。脑图不在敏捷平台时先用 `mindmap-format` 技能的 `read-mindmap.ts`（`file` 模式 `--source '<导出文件>' --normalize-out '<规整文件>' --out '<结果.json>'`）检查并规整，再上传中性文件名，说明写两边摘要和“客户端规整”，不改内容或编号；`subject` 写上传后的 `src:` 引用。
+Check beds via the environment component's `bed/match` (`case_requirements`: needed devices, licenses, capabilities). Check `own_bookings` first:
 
-## 2. 启动
+- Exactly one eligible (`eligible: true`) owned booking: use it without asking; don't book another or suggest force-releasing others' beds (`available_count` counts only idle beds). If the user holds other bookings too, pass this `booking` (without `booking_acquired`) so the run opener doesn't pause to ask.
+- Multiple eligible owned bookings: ask the user by environment name which to use.
+- None owned: if an idle match exists, book one directly without asking; if all matches are occupied, report who holds each and since when, letting the user wait, force-release, or connect another; if none matches, offer connecting an existing addressed environment (`11-1`), building per `hub-doc` `references/env-build-guide.md`, or listing owned environments.
 
+Write `scope.md` in the work directory (required by `compile-flow`): line 1 `# User verbatim scope (recorded by main session)`, body verbatim user scope; append changes verbatim. For a partial first run, also write `{"words":"<verbatim scope>","cases":["<autoid>",...]}` (`words` matching `scope.md`) and pass `scope`. Single-case sections can use `## <autoid>` or `## <item_id>`. Only `User decision: <verbatim>` under `## Global` or `## Case <full_id>` (or `用户决定：`/`使用者决定：` under `## 全局`/`## 用例 <完整ID>`) counts as a user decision; other headings aren't global.
+
+Book the full test environment via `test-bed` with the complete device list (reuse a post-install or owned booking). Open recomposition and authoring runs only via `compile-flow`; call `start_run` directly only for `test-bed`. If the mind map isn't on the agile platform, run `mindmap-format` `read-mindmap.ts` (`file` mode `--source '<export>' --normalize-out '<normalized>' --out '<result.json>'`), upload with a neutral filename, both digests, and `客户端规整` in the note without changing content or IDs, and pass the uploaded `src:` as `subject`.
+
+## 2. Starting the workflow
+
+```text
+workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>","subject":"agile:mindmap:<doc id>"}})
 ```
-workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","subject":"agile:mindmap:<文档号>"}})
-```
 
-启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放；什么都没交付就结束时，这次启动自己预订的也释放，回复写明；使用者自己的预订不由它释放。同一个工作目录里再启动一次、给的是另一个预订时，编译开始时用的和这次给的两份都处理，各按是不是编译自己预订的来释放，已经释放过的不再释放；已经交付的上机验证结果不会重做，回复里会写明这次沿用的是哪一份交付。其余可选参数：`autoid`/`scope`/`exclude`、`spec`（见下段）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
+Only `subject` (or `src:`) is required; the opener derives `booking`, `build`, `product`/`version`, `inventory`/`contract`/`profile` (`model` defaults to current session model), pausing with `needs_decision` only when multiple bookings or products conflict.
 
-同一个工作目录里再启动，它先问 Hub：目录里那份编译开运行时用的脑图、规格书、手册和命令树、产品包、工作流包，现在有没有更新。只有 `case-compile` 工作流包更新了，它不收起这份编译，接着做：按新版本新开脚本编写运行，写好的自动化用例原样带过去、由 Hub 重新核对，此前停下或没有放进编译的用例重新放进来，然后每条用例重新上机验证。别的有更新，它把那份编译的文件收进 `previous-compile-<n>`（交付目录不动），这一次从头重新编译；没有更新就接着做。启动时写的脑图或构建不是目录里那份编译的，它也收起那份，按写的重新编译。使用者要求重新编译时照常启动，不用挪文件，也不用换目录。不写 `build` 时，开运行工具请 Hub 当场读一次预订下设备上的构建，按读到的开；设备换了构建以后再启动，它也会收起旧的那份、按现在的构建重新编译。
+Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Restarting in the same work directory with another booking handles both per their `booking_acquired` flags without double release; already-delivered execution results aren't re-run and the reply names the reused delivery. Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking:true`, `release_booking:true`, `model`, and `needs_decision` fill-ins (`booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`). Manual release (only if user asks): `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<booking>","parameters":{"action":"release","booking":"<same booking>"}}`. Runs in background; don't poll—read `Result` on completion.
 
-脑图写了需求号时，启动前找这个需求的规格书：用 `source-read` 读 `manual:spec-list:configured`，按文件名挑候选，读出 `manual:file:<路径>`，表头写的需求号和脑图里的相同才用。在工作目录写 `spec.json`：`[{"file":"manual:file:<路径>","requirement":"<需求号>","spec_quote":"<规格书里含这个需求号的一行原文>","subject_quote":"<脑图里含这个需求号的一段原文>"}]`（最多 3 份），启动时给 `spec: "spec.json"`；开运行工具逐字核对两段原文后，把规格书绑定给用例重组。找不到就不给。
+Restarting in the same work directory checks Hub for input updates:
+- Only `case-compile` pack updated: keep files, open a new authoring run on the new version, carry plans verbatim for Hub re-verification, restore paused/excluded cases, and re-run test execution for every case.
+- Any other input updated (mind map, spec, manual/command tree, product pack) or `subject`/`build` differs: move prior files to `previous-compile-<n>` (delivery untouched) and recompile from scratch.
+- Nothing changed: resume in place. When `build` is omitted, Hub observes the booked devices' build, so changing the build triggers a fresh compile.
 
-执行器规则、运行环境配置和设备清单由预订决定：通常省略 `contract`、`inventory` 和 `profile`；给出时，开运行工具会逐项核对测试环境声明的名字和本次绑定的修订。返工、重新开启和交付用的上机验证使用首次开编译时冻结的名字和摘要；同名规则或配置重新发布后，按原修订继续。收到文档不符或登记不全的答复时，按答复中的文档名或管理员操作处理，原样告诉使用者，不换参数重试。
+If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
 
-判断方式默认是 Plumb。使用者明确说这次用 Jev，才给 `"judge":"jev"`；明确说这次不经 Plumb，才给 `"judge":"model"`。Jev 是 TypeSafe 的线上判断服务，原始用例的步骤、写出的命令和手册片段会发给它；它的回答是模型的判断，未经确认，一律只作参考：命令核验每一步标需人工复核，命令树核对不通过的照样挡住，场景保真逐条交独立盲审。model 的命令核验只做命令树的程序核对，场景保真由独立盲审判断。标准输入的三行密钥由客户端展开，主代理不碰。Plumb 没就绪时不自行改用 jev 或 model，由使用者决定。
+Omit `contract`/`inventory`/`profile` normally (derived from booking). Rework, reopen, and delivery stay pinned to initial digests even if republished. On doc mismatch or incomplete registration, report Hub's doc name or admin action verbatim without retrying.
 
-## 3. 它返回什么
+Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explicit user request. Jev sends steps, commands, and manual excerpts to TypeSafe; its answers are unconfirmed model judgments for reference only (steps flagged for review, command-tree failures block, fidelity uses blind audit). `model` checks commands against the command tree only and uses blind audit. Client expands stdin keys; don't touch keys.
 
-- `needs_decision`：编译还没有往下走，等使用者的决定。把 `question` 和 `options` 的 `label` 原样问使用者，不替他选；把他选的 `answer` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的（预订或产品多选按 `pass_back` 补 `booking`/`product`）。
-- `stopped`：把 `reason` 原样告诉使用者（它已写明事实和下一步），不分析、不提问、不换参数重试。使用者处理之后，或下一步写的是“再启动”时，按它写的参数再启动一次，它从状态接着做；它说预订已释放时，先重新预订，再写新的 `booking`。
-- `done`：最后回复原样用 `reply`（原始脑图共几条用例、生成成功几条、失败几条，自动化用例 Excel 的路径，每条失败用例一行，报告路径、测试环境预订的结果），不另加表格或逐条重述，细节在报告里；判断方式不是 Plumb 时，把 `reviewed` 里每条用例的复核说明照录。`delivery` 为空表示没有一条用例写到能上机，`reply` 已写明每条停下的原因。
+## 3. Handling results
 
-除了它返回 `needs_decision` 的那一次，编译全程不问使用者（不调用 `question`）：子代理也不问，能查清的自己查，定不了的自行决定并记入记录和报告。
+- `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
+- `stopped`: Relay `reason` verbatim without analyzing, asking questions, or retrying with altered args. Restart with its specified args once resolved (rebook first if released).
+- `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why.
 
-## 4. 规矩
+Outside `needs_decision`, don't call `question`; subagents don't ask either—they look up what they can, decide the rest, and record decisions.
 
-- 命令核验以命令树为准：命令树核对不过的必改；Plumb 拒绝而命令树核对通过的只标需人工复核，不阻断。场景保真由独立技能 `case-fidelity` 盲审判断，保真核对依 `mechanical.exemptions` 豁免有来源前置及配对 `cleanup:true` 清理。
-- 原始用例要求的取值或写法被手册排除、期望却是成功时，按手册做最小改写，保住被测对象、动作和边界；原始用例本就测非法输入时照写。有多种做法时依次取：合同构建手册和命令树、保住作者步骤与边界、执行器能判定、改动最小。每个决定记入记录（`preconditions.summary` 以“模型决定：”开头）和最终报告；`scope.md` 里使用者已有决定的照做。
-- 作者没写字面的期望，模型写检查点：是模型的判断，未经确认，不做复核，上机验证裁定。上机验证只说明已按合成执行器规则或发布的执行器规则核对，不证明在真实设备上跑得通。
-- 每条原始用例的轮数有上限，用完不开新的一轮，由代码执行；停下的原因和没试的假设写进报告交使用者决定，原因没查清就写还没查清。作者步骤与手册冲突、按手册改写也落不了地时，按 `tools/delivery.md` 写结构化的 `author_conflict` 并保留逐字引文。执行器规则缺类型、用途、效果或允许范围时，按 Hub 点名的资料找维护者补齐并向使用者说明谁在补什么；没有 Hub 对本条的具名记录，不把模型笔记称为“Hub 点名”。Hub 已接收不等于全部正确。
-- 给使用者看的文字：逐条一句，带原始用例 ID、标题和结论。结论只用通过、未通过、无结论；模型自己的判断写明是模型的判断、未经确认，无结论不写成通过或未通过；未通过或无结论才写原因和下一步。原因只用本包 `functions/generated/vocabulary.ts` 中 `attribution` 轴经 `labelOf` 生成的中文标签，不另列词表或自造标签。证据放最后。内部引用、工具参数只进机读部分。
+## 4. Compilation rules
+
+- Command tree is authoritative: fix command-tree failures; Plumb rejections passing the command tree are flagged for review without blocking. Scenario fidelity uses blind audit (`case-fidelity`), exempting sourced preconditions and paired `cleanup:true` steps per `mechanical.exemptions`.
+- If a test case requests a manual-excluded value/syntax while expecting success, make the minimal manual-compliant rewrite preserving target object, action, and boundary (keep intentional invalid-input tests as written). Tie-break: same-build manual/command tree, test steps/boundaries, declared contract judgeability, minimal change. Prefix `preconditions.summary` with `Model decision: ` and list in report; follow `scope.md` user decisions.
+- Model-authored checkpoints (when no literal expected result exists) carry `status="unconfirmed"` decided by test execution; don't start `criteria_review` unless bound. Test execution verifies against synthetic or published contracts only, not production behavior.
+- Separate two per-case limits: (1) execution rework rounds (at most 3, code-enforced); (2) delivery verification distinct-plan budget (at most 3 distinct plan contents; re-runs don't count). Put stop reasons and untried hypotheses in report (`还没查清` if undetermined). Record unresolvable manual conflicts as `author_conflict` per `tools/delivery.md`. When runner contract lacks specs, report Hub's named missing facts (don't call unrecorded notes "Hub-named"). Hub acceptance doesn't prove full correctness.
+
+<reply_template>
+给用户看的文字：逐条一句，带测试用例 ID、标题和结论。结论只用“通过”、“未通过”、“没有得出结论”；模型自己的判断写明是模型的判断、未经确认，没有得出结论不写成通过或未通过；未通过或没有得出结论才写原因和下一步。原因只用本包 `functions/generated/vocabulary.ts` 中 `attribution` 轴经 `labelOf` 生成的中文标签，不另列词表或自造标签。证据放最后。内部引用、工具参数只进机读部分。
+</reply_template>

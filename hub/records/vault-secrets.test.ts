@@ -38,7 +38,7 @@ test('named vault values and authenticated complete metadata survive an unchange
     const after = createHash('sha256').update(await readFile(join(target, 'vault', 'metadata', 'secret.demo_password.sealed'))).digest('hex');
     assert.equal(after, before);
     assert.ok(!(await readFile(join(target, 'vault', 'metadata', 'secret.demo_password.sealed'), 'utf8')).includes(secret));
-    const readOnlyPorts = new Proxy({}, { get() { throw new Error('不得读取记录库'); } });
+    const readOnlyPorts = new Proxy({}, { get() { throw new Error('不能读取记录库'); } });
     const variables = new RecordVariables({ vault: copied, store: readOnlyPorts, objects: readOnlyPorts, database: readOnlyPorts, authorizations: readOnlyPorts, principals: readOnlyPorts } as unknown as VariablePorts);
     assert.ok((await variables.readSecrets([{ name: 'DEMO_PASSWORD' }]))[0].value === secret);
     assert.ok((await variables.recentSecrets())[0].value === secret);

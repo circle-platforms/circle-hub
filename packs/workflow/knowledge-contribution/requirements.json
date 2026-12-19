@@ -18,7 +18,7 @@
     {
       "key": "verified",
       "name": "回注原文与归位",
-      "description": "边界核对根、路径、来源和逐字引文；要求项核对产物结构和引文；全部满足才入回注层",
+      "description": "边界验证根、路径、来源和逐字引文；要求验证产物结构和引文；全部满足才入回注层",
       "target": "item",
       "required": true,
       "done_rule": "bookkeeping",

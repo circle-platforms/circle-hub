@@ -53,7 +53,7 @@ describe('scenario 6: user without pack', () => {
     assert.ok(client.client.getInstructions()?.includes(id));
     const found = await client.call('list_task_packs', { kind: 'skill', pack_id: id });
     assert.equal(found.isError, false);
-    assert.match(found.content[0].text ?? '', /^本次查询找到 1 个可用技能。\n模型与用户消息编写规范\n/);
+    assert.match(found.content[0].text ?? '', /^本次查询找到 1 个可用 skill。\n模型与用户消息编写规范\n/);
     const capabilities = found.structuredContent.member_capabilities as MemberCapabilities;
     assert.deepEqual(capabilities.skills, []);
     assert.deepEqual(capabilities.workflows, []);
@@ -100,7 +100,7 @@ describe('scenario 6: user without pack', () => {
     assert.equal(unassignedAnswer.isError, true);
     assert.equal(unassignedAnswer.out.call_result, 'error');
     assert.equal(unassignedAnswer.out.errors[0]?.code, 'SOURCE_NOT_PERMITTED');
-    assert.ok(unassignedAnswer.text.includes('当前账户未获授权使用工作流「case-review」'), unassignedAnswer.text);
+    assert.ok(unassignedAnswer.text.includes('当前账户未获授权使用工作流“case-review”'), unassignedAnswer.text);
     assert.ok(unassignedAnswer.text.includes('请联系管理员为该账户或所在团队分配此工作流'), 'the fix names who can assign it');
     assert.equal(unassignedAnswer.out.run, undefined);
 
@@ -116,7 +116,7 @@ describe('scenario 6: user without pack', () => {
     assert.equal(nonExistentAnswer.out.errors[0]?.code, 'SOURCE_ABSENT');
     assert.equal(
       nonExistentAnswer.text,
-      '不存在：Hub 里没有名为「totally-fictitious-pack-999」的工作流或技能。请核对名称；当前账户可用的工作流和技能用 list_task_packs 查看。',
+      '不存在：Hub 里没有名为“totally-fictitious-pack-999”的工作流或 skill。请检查名称；当前账户可用的工作流和 skill 用 list_task_packs 查看。',
     );
 
     // Apart from the error itself, both answers have the same empty shape: nothing of the pack is shown.
@@ -154,12 +154,12 @@ describe('scenario 6: user without pack', () => {
     for (const actor of [ownerClient, otherClient]) {
       const absent = await actor.call('start_run', { pack: asked, inputs: {} });
       assert.equal(absent.out.errors[0]?.code, 'SOURCE_ABSENT');
-      assert.equal(absent.text, '不存在：Hub 里没有名为「synthetic-private-sugestion」的工作流或技能。请核对名称；当前账户可用的工作流和技能用 list_task_packs 查看。');
+      assert.equal(absent.text, '不存在：Hub 里没有名为“synthetic-private-sugestion”的工作流或 skill。请检查名称；当前账户可用的工作流和 skill 用 list_task_packs 查看。');
       assert.equal(absent.out.run, undefined);
       assert.ok(!JSON.stringify(absent).includes(spec.id), 'a team-space refusal discloses no personal workflow');
     }
     const own = await ownerClient.call('start_run', { pack: asked, pack_space: owner.user.id, inputs: {} });
-    assert.equal(own.out.errors[0]?.message, 'Hub 里没有名为「synthetic-private-sugestion」的工作流或技能，当前账户可用的名称里最接近的是 synthetic-private-suggestion@1.0.0');
+    assert.equal(own.out.errors[0]?.message, 'Hub 里没有名为“synthetic-private-sugestion”的工作流或 skill，当前账户可用的名称里最接近的是 synthetic-private-suggestion@1.0.0');
     const ownerCall = (await bed.hub.records.callLog.query(bed.hub.admin.principal, { traceId: own.out.trace })).items[0];
     const reasons = ownerCall.admin_reasons ?? [];
     assert.ok(reasons.some(reason => reason.startsWith('参数预览 ')));

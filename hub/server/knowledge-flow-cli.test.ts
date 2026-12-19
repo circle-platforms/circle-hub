@@ -45,7 +45,7 @@ function fixture(options: { viewer?: Principal; rows?: FlowSummary[]; failure?: 
 test('knowledge flows lists the bases by title, maintainer, source and who may use them, and says that the content is not shown', async () => {
   const f = fixture();
   assert.equal(await knowledgeCommand(f.session, ['flows']), 0);
-  assert.equal(f.out[0], '成员建的知识库 3 个：这里只看得到有哪些、谁维护、谁能用，知识库里的内容管理员读不到');
+  assert.equal(f.out[0], '用户建的知识库 3 个：这里只看得到有哪些、谁维护、谁能用，知识库里的内容管理员读不到');
   assert.equal(f.out[1], ['kb-one', '合成知识库 kb-one', '维护人 合成成员', '纯文本文档', '只给维护人自己用'].join('\t'));
   assert.equal(f.out[2], ['kb-two', '合成知识库 kb-two', '维护人 合成成员', '纯文本文档', '只给维护人自己用；维护人申请设成通用，等管理员决定'].join('\t'));
   assert.equal(f.out[3], ['kb-three', '合成知识库 kb-three', '维护人 合成成员', '纯文本文档', '通用'].join('\t'));
@@ -66,7 +66,7 @@ test('knowledge flows --json gives the same rows with the names, and nothing of 
 
 test('knowledge flows is the administrator\'s: a member is refused before the bases are read', async () => {
   const f = fixture({ viewer: member });
-  await assert.rejects(knowledgeCommand(f.session, ['flows']), (error: unknown) => error instanceof CliError && /只有管理员能看成员建了哪些知识库/.test(error.message));
+  await assert.rejects(knowledgeCommand(f.session, ['flows']), (error: unknown) => error instanceof CliError && /只有管理员能看用户建了哪些知识库/.test(error.message));
   assert.deepEqual(f.calls, []);
 });
 

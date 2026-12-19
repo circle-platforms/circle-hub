@@ -27,9 +27,9 @@ export interface RunInputs { run: Record<string, unknown>; result: Record<string
 export async function fetchRunInputs(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<RunInputs> {
   const raw = await getRunExport(origin, bearer, run, retry);
   let exported: unknown;
-  try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { failCall('invalid_parameters', 'Hub 返回的原始用例和自动化用例无法读取', '重新获取完整 UTF-8 JSON 导出并核对协议后重试'); }
-  if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || !isRecord(exported.result) || !isRecord(exported.submission)) failCall('invalid_parameters', 'Hub 返回的原始用例和自动化用例不完整', '重新获取完整 run-export@1 导出并核对所需字段后重试');
-  if (exported.run.run !== run || exported.result.run !== run || exported.submission.run !== run) failCall('invalid_parameters', 'Hub 返回的原始用例、自动化用例或核对结果不属于本次脚本编写，文件尚未保存', '核对指定运行与导出身份后重新下载');
+  try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { failCall('invalid_parameters', 'Hub 返回的测试用例和自动化用例无法读取', '重新获取完整 UTF-8 JSON 导出并检查协议后重试'); }
+  if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || !isRecord(exported.result) || !isRecord(exported.submission)) failCall('invalid_parameters', 'Hub 返回的测试用例和自动化用例不完整', '重新获取完整 run-export@1 导出并检查所需字段后重试');
+  if (exported.run.run !== run || exported.result.run !== run || exported.submission.run !== run) failCall('invalid_parameters', 'Hub 返回的测试用例、自动化用例或检查结果不属于本次脚本编写，文件尚未保存', '检查指定运行与导出身份后重新下载');
   const sources = Array.isArray(exported.run.sources) ? exported.run.sources : [];
   const bindings = sources.filter(isRecord);
   const names = sourceMaterialNames(bindings);
@@ -38,7 +38,7 @@ export async function fetchRunInputs(origin: string, bearer: string, run: string
   for (const slot of SLOTS) {
     const bound = sources.filter((value) => isRecord(value) && value.slot === slot);
     const match = bound.length === 1 && isRecord(bound[0]) ? /^src:([0-9a-f]{64})$/.exec(String(bound[0].reference)) : null;
-    if (!match) failCall('invalid_parameters', `来源槽 ${slot} 没有唯一绑定原件`, '核对当前运行的来源绑定，补齐该槽唯一的 src 引用后重试');
+    if (!match) failCall('invalid_parameters', `来源槽 ${slot} 没有唯一绑定原件`, '检查当前运行的来源绑定，补齐该槽唯一的 src 引用后重试');
     const bytes = await getRetrying(`${origin}/run-export/${run}/sources/${match[1]}`, bearer, retry);
     if (sha256(bytes) !== match[1]) failCall('invalid_parameters', `来源槽 ${slot} 的字节与脚本编写时的原件不一致，文件尚未保存`, '恢复与运行绑定摘要一致的原件后重新下载');
     originals[slot] = bytes;

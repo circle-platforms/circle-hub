@@ -61,7 +61,7 @@ export class ExecutorNames {
     const identity=idOf('exe').parse(executor), explicitName=ExecutorStableName.parse(name);
     const current=await this.checkInTransaction(by,identity,explicitName,tx);
     const config=await this.records.store.find<AuthorizationRecord['body']>({kind:'authorization',key:'authz.key',value:`resource_config|${WHOLE_HUB}|executor.${identity}`,newestFirst:true,limit:1},tx);
-    if (!config.items[0]?.body.bound || config.items[0].body.revoked) throw new Error('执行器没有有效登记；请核对要命名的现有执行器编号');
+    if (!config.items[0]?.body.bound || config.items[0].body.revoked) throw new Error('执行器没有有效登记；请检查要命名的现有执行器编号');
     if (current) return {binding:current,created:false};
     const binding:ExecutorNameBinding={schema:'executor-name@1',executor:identity,name:explicitName};
     const stored=await this.records.objects.put(canonicalBytes(binding),'application/json',tx);

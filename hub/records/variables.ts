@@ -53,7 +53,7 @@ export interface VariablePorts {
 export function secretForms(value:string,options:{hashes?:boolean}={}):string[]{const forms=[value,JSON.stringify(value).slice(1,-1),encodeURIComponent(value),Buffer.from(value).toString('base64')];if(options.hashes!==false)forms.push(createHash('sha256').update(value).digest('hex'),createHash('sha512').update(value).digest('hex'));return [...new Set(forms)];}
 export function validateChangeReason(reason: unknown, values: readonly string[] = []): string {
     if (typeof reason !== 'string' || !reason.trim() || [...reason].length > 500 || scanForCredentials(Buffer.from(reason)).findings.length)
-        throw new VariableError('理由必填、至多 500 个字符且不能含凭据；请重写理由');
+        throw new VariableError('理由必填、最多 500 个字符且不能含凭据；请重写理由');
     for (const value of values)
         for (const form of secretForms(value)) {
             if(form.length>0&&reason.includes(form))throw new VariableError('理由不能含密钥或其片段；请重写理由');
@@ -72,7 +72,7 @@ export class RecordVariables {
     async assertAdmin(by: Principal) { const actual = await this.#p.principals.get(by.id); if (!actual || actual.disabled || !isAdmin(actual))
         throw new AccessError('只有管理员可以设置或查看变量与密钥'); }
     #name(name: unknown, kind: VariableKind): string { const parsed = (kind === 'var' ? OrdinaryVariableName : VariableName).safeParse(name); if (!parsed.success)
-        throw new VariableError(parsed.error.issues[0]?.message ?? '名字不合规则；请核对参数'); return parsed.data; }
+        throw new VariableError(parsed.error.issues[0]?.message ?? '名字不合规则；请检查参数'); return parsed.data; }
     async lockNames(names: readonly string[], tx: Transaction) { for (const name of [...new Set(names)].sort()) {
         this.#name(name, 'secret');
         await this.#p.store.lock('variable-name:' + name, tx);
@@ -131,7 +131,7 @@ export class RecordVariables {
     async prepareSecrets(by: Principal, input: readonly SecretWrite[], reason: string): Promise<PreparedSecrets> {
         await this.assertAdmin(by);
         if (!input.length || new Set(input.map(v => v.name)).size !== input.length)
-            throw new VariableError('密钥名字不能为空或重复；逐项核对 --name');
+            throw new VariableError('密钥名字不能为空或重复；逐项检查 --name');
         const writes = input.map(v => {
             const name = this.#name(v.name, 'secret');
             let raw: string;
@@ -162,9 +162,9 @@ export class RecordVariables {
         for (const write of writes) {
             let metadata: VaultSecretWriteResult;
             try { metadata = await this.#p.vault.putSecret({ name: write.name, value: write.value, digest_rule: write.digest_rule!, set_by: by.id, set_at: this.#now().toISOString(), reason: prepared.reason }); }
-            catch (error) { throw new VariableError((out.length ? '部分密钥库已更新；' : '') + (error instanceof VaultError ? error.message : '密钥库写入未完成；请核对主密钥、封存文件及缺失元数据')); }
+            catch (error) { throw new VariableError((out.length ? '部分密钥库已更新；' : '') + (error instanceof VaultError ? error.message : '密钥库写入未完成；请检查主密钥、封存文件及缺失元数据')); }
             try { await this.#auditSecret(by, metadata, prepared.reason, tx); }
-            catch { throw new VariableError('密钥库已更新，审计记录未完成；请管理员核对密钥库元数据，不要重输值'); }
+            catch { throw new VariableError('密钥库已更新，审计记录未完成；请管理员检查密钥库元数据，不要重输值'); }
             out.push(metadata);
         }
         return out;
@@ -173,7 +173,7 @@ export class RecordVariables {
         const prepared = await this.prepareSecrets(by, input, reason);
         let vaultUpdated = false;
         try { return await this.#p.store.withTransaction(async tx => { const result = await this.commitSecrets(by, prepared, tx, validate); vaultUpdated = true; return result; }); }
-        catch (error) { if (vaultUpdated) throw new VariableError('密钥库已更新，审计事务未完成；请管理员核对密钥库元数据，不要重输值'); throw error; }
+        catch (error) { if (vaultUpdated) throw new VariableError('密钥库已更新，审计事务未完成；请管理员检查密钥库元数据，不要重输值'); throw error; }
     }
     async unsetSecret(by: Principal, name: string, reason: string): Promise<VaultSecretMetadata> {
         await this.assertAdmin(by);
@@ -183,7 +183,7 @@ export class RecordVariables {
         try { metadata = await this.#p.vault.unsetSecret(name, by.id, this.#now().toISOString()); }
         catch { throw new VariableError('密钥名字不存在、主密钥无法解开或封存元数据缺失；撤回未完成'); }
         try { await this.#p.store.withTransaction(tx => this.#auditSecret(by, metadata, note, tx)); }
-        catch { throw new VariableError('密钥库已撤回，审计记录未完成；请管理员核对密钥库元数据'); }
+        catch { throw new VariableError('密钥库已撤回，审计记录未完成；请管理员检查密钥库元数据'); }
         return metadata;
     }
     async listSecrets(by: Principal): Promise<VaultSecretMetadata[]> {
@@ -208,7 +208,7 @@ export class RecordVariables {
             await this.#kindFree(name, kind, tx);
             await validate?.(tx);
             const history = await this.#history(kind, name, tx);
-            if (!history.length) throw new VariableError('名字没有设置决定；请核对名字');
+            if (!history.length) throw new VariableError('名字没有设置决定；请检查名字');
             const decision = await this.#p.authorizations.configureResourceInTransaction(by, kind + ':' + name, null, note, tx, true);
             return this.#version(kind, name, decision, [decision, ...history]);
         });
@@ -258,7 +258,7 @@ export class RecordVariables {
             const name = this.#name(request.name, 'secret');
             let material: SecretMaterial | null;
             try { material = await this.#p.vault.readSecret(name); }
-            catch (error) { if (error instanceof VaultReadinessError) throw error; if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw new VariableError('密钥 ' + name + '：' + (error instanceof VaultError ? error.message : '主密钥、封存或认证元数据不可核对；没有取值'), name); }
+            catch (error) { if (error instanceof VaultReadinessError) throw error; if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw new VariableError('密钥 ' + name + '：' + (error instanceof VaultError ? error.message : '主密钥、封存或认证元数据不可验证；没有取值'), name); }
             if (!material) throw new VariableError('密钥 ' + name + ' 名字不存在或已撤回；请 circle-hub secret set --name ' + name, name);
             out.push(material);
         }
@@ -269,7 +269,7 @@ export class RecordVariables {
         catch (error) {
             if (error instanceof VaultReadinessError) throw error;
             if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError();
-            throw new VaultReadinessError([{ name: null, entry: 'vault/', missing: ['inventory'], reason: '密钥库脱敏材料读取失败；未返回部分材料', next_action: '请管理员查看运行状况中的密钥库条目诊断，核对主密钥、目录权限和认证元数据后重试；不会跳过脱敏' }]);
+            throw new VaultReadinessError([{ name: null, entry: 'vault/', missing: ['inventory'], reason: '密钥库脱敏材料读取失败；未返回部分材料', next_action: '请管理员查看运行状况中的密钥库条目诊断，检查主密钥、目录权限和认证元数据后重试；不会跳过脱敏' }]);
         }
     }
 }

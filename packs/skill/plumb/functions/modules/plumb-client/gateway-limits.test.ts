@@ -6,6 +6,7 @@ import {
   estimateExpandedPairs,
   planPlumbBatches,
   requestBodyBytes,
+  verifyJudgeDisclosure,
   type PlumbBatchQuestion,
 } from './index.ts';
 
@@ -95,5 +96,31 @@ describe('splitting a batch by the three request limits', () => {
 
   it('plans nothing for no questions', () => {
     assert.deepEqual(planPlumbBatches([], { frame }), []);
+  });
+});
+
+describe('wire disclosure parsing and normalization', () => {
+  it('accepts both Chinese wire markers and English wire markers and normalizes to unconfirmed/model', () => {
+    const zh = verifyJudgeDisclosure({
+      status: '未确认',
+      decided_by: '模型',
+      model_version: 'plumb-27b-0.5.0',
+      answers: { q1: { type: 'choice', choice: 'yes', confidence: 0.9, status: '未确认', decided_by: '模型' } },
+    });
+    assert.equal(zh.status, 'unconfirmed');
+    assert.equal(zh.decided_by, 'model');
+    assert.equal('answers' in zh && zh.answers.q1?.status, 'unconfirmed');
+    assert.equal('answers' in zh && zh.answers.q1?.decided_by, 'model');
+
+    const en = verifyJudgeDisclosure({
+      status: 'unconfirmed',
+      decided_by: 'model',
+      model_version: 'plumb-27b-0.5.0',
+      answer: { type: 'noul', match: 0.8 },
+    });
+    assert.equal(en.status, 'unconfirmed');
+    assert.equal(en.decided_by, 'model');
+
+    assert.throws(() => verifyJudgeDisclosure({ status: 'confirmed', decided_by: 'model', model_version: 'm1', answer: { type: 'noul', match: 0.8 } }));
   });
 });

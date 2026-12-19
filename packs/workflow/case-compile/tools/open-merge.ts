@@ -66,7 +66,7 @@ function envelopeRefusal(text: string, what: string): Record<string, unknown> {
 
 export function inputOf(sources: Array<Record<string, unknown>>, slot: string): Record<string, string> {
   const source = sources.find((row) => row.slot === slot);
-  if (!source) throw new MergeRefused(`脚本编写运行没有输入槽 ${slot}，开不了脚本合并运行`, '重新下载这个运行核对');
+  if (!source) throw new MergeRefused(`脚本编写运行没有输入槽 ${slot}，开不了脚本合并运行`, '重新下载这个运行检查');
   if (typeof source.external === 'string' && source.external) return { external: slot === 'subject' ? source.external.replace(/@[0-9a-f]{64}$/, '') : source.external };
   if (typeof source.reference === 'string' && source.reference) return { reference: source.reference };
   throw new MergeRefused(`脚本编写运行的输入槽 ${slot} 没有外部名字也没有引用`);
@@ -76,7 +76,7 @@ export function inputOf(sources: Array<Record<string, unknown>>, slot: string): 
 export async function runRecord(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Record<string, unknown>> {
   let exported: unknown = null;
   try { exported = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry))); } catch (error) { if (error instanceof ExitFailure) throw error; }
-  if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) throw new MergeRefused(`读不到脚本编写运行 ${run} 的记录`, '重新下载这个运行核对');
+  if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) throw new MergeRefused(`读不到脚本编写运行 ${run} 的记录`, '重新下载这个运行检查');
   return exported.run;
 }
 

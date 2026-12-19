@@ -109,7 +109,7 @@ export function caseStatement(data: Record<string, unknown>): string {
   const priority = typeof data.priority === 'string' ? JSON.stringify(data.priority) : valueOf(data.priority, '无');
   lines.push(`优先级：${priority}；标签：${listOf(data.tags, '、', ITEM)}；负向：${yesNo(data.negative, '未标注')}`);
   if (data.tags_note === '正负向和测试类型未声明') lines.push(data.tags_note);
-  lines.push(`期望结果：${valueOf(data.expected_count, '无')} 条（${data.has_expected === true ? '有内容' : '没有内容'}，${labelOf('judgment_status','unjudged')}）；步骤：${valueOf(data.steps_count, '无')} 个`);
+  lines.push(`预期结果：${valueOf(data.expected_count, '无')} 条（${data.has_expected === true ? '有内容' : '没有内容'}，${labelOf('judgment_status','unjudged')}）；步骤：${valueOf(data.steps_count, '无')} 个`);
   lines.push(`原件：${valueOf(data.source_sha256, '未知')}；用例位置：${valueOf(data.case_location, '未知')}`);
   lines.push(`命令：${listOf(data.commands, '、', ITEM)}`);
   lines.push(`需求：${listOf(data.stories, '、', ITEM)}；缺陷：${listOf(data.defects, '、', ITEM)}`);
@@ -312,7 +312,7 @@ function produce(elements: readonly unknown[], documents: ReadonlyArray<string |
   const examples: Example[] = [];
   const example = (reason: Example['reason'], doc: Doc, node: CaseNode, key: string): void => {
     if (examples.length >= MAX_EXAMPLES || examples.filter((e) => e.reason === reason).length >= MAX_EXAMPLES / 2) return;
-    examples.push({ reason, text: `${doc.document ?? UNKNOWN_DOCUMENT}:${key}「${storable(oneLine(node.title), 30)}」` });
+    examples.push({ reason, text: `${doc.document ?? UNKNOWN_DOCUMENT}:${key}“${storable(oneLine(node.title), 30)}”` });
   };
   for (const doc of docs) {
     const located = locationOf(doc);

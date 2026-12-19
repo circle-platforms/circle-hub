@@ -1,58 +1,68 @@
-# 上机验证与失败分析
+# Test Execution and Failure Analysis
 
-第一次上机验证后按这里完成失败分析、重新编写和交付目录，不在中途让使用者替模型选择常规写法。要交付的自动化用例必须放在同一份自动化用例 Excel 中上机验证，每条都正确；其余原始用例另写 Excel 并逐条说明原因和下一步。
+After the first test execution, use this guide to run failure analysis, rework plans, and assemble the delivery directory without asking the user to choose routine implementation details mid-run. Every delivered automated test case needs to pass together in one automated workbook on test execution; put remaining test cases in the unsuccessful workbook with one-line causes and next steps.
 
-整份编译由 `workflows/compile-flow.js` 跑完：它调用 `tools/download-returns.ts` 分段等回传（`--wait 420`），按第 2–3 节派 `failure-attributor` 写失败分析并用 `pipeline.ts note` 记入说明，再由 `assemble-delivery.ts --state` 组交付。手工运行示例见下（包括 `--wait 3600`）。
+`workflows/compile-flow.js` automates the entire flow: it polls returns with `tools/download-returns.ts` (`--wait 420`), dispatches `failure-attributor` per sections 2–3, records notes via `pipeline.ts note`, and builds delivery via `assemble-delivery.ts --state`. Manual invocation examples follow below (including `--wait 3600`).
 
-## 1. 上机验证
+## 1. Test execution
 
 ```sh
-# 命令行与 <<'EOF' 写在同一行，切勿在 <<'EOF' 前换行
-node '<技能目录>/tools/download-returns.ts' --hub %HUB_URL% --run '<脚本合并编号>' --out '<新目录>' --wait 3600 <<'EOF'
+# Keep the command and <<'EOF' on the same line (no newline before <<'EOF')
+node '<skill directory>/tools/download-returns.ts' --hub %HUB_URL% --run '<merge run id>' --out '<new dir>' --wait 3600 <<'EOF'
 %HUB_TOKEN%
 EOF
 ```
 
-手工长等待时**必须用 `background` 启动、不给 `timeout`**（前台限 600 秒，到点未完写 AIP-151 长运行摘要并以 `sysexits` 重试码退出、不落盘，同一命令重试继续等）。结束后按答复推进：全过组交付（第 5 节），未过或报告不完整在分析后跑 `pipeline.ts rework`（第 2、4 节）。
+For manual long waits, start `download-returns.ts` with `background` and no `timeout` (foreground calls cap at 600s; on timeout the tool prints an AIP-151 long-running summary, exits with a `sysexits` retry code without writing files, and resumes cleanly when re-run). Follow the outcome: if all cases pass, assemble delivery (Section 5); if any case fails or the report is incomplete, analyze failures and run `pipeline.ts rework` (Sections 2 and 4).
 
-- `outcome=not_dispatched` 不算一轮上机；读 `missing_facts` 与 `next_action`（工作流不自己重交，带着这些事实停下；处理好原因后同样的参数再启动工作流，它先用 `submit-plans.ts` 原样重交 1 次再读回传，不必手工重交，也不重跑合并工具）。
-- 某步异常中止整本工作簿时，工具把未开跑的后续条目记为 `verdict: "none"`、`not_executed`（含 `aborted_by` 与步骤号），作业记 `aborted`（`by`、步骤号与 `next_action`）；未声明规则时保留“未知”，不凭字样自判。
-- 设备输出命中执行器失败原话而期望未核对到这一行时，交付复核保持“未知”并按摘要合并去重；机器字段不逐字转述给使用者。
+- `outcome=not_dispatched` does not count as a test-execution round. Read `missing_facts` and `next_action` (the workflow stops with those facts instead of auto-resubmitting; once resolved, restarting the workflow with the same arguments has it resubmit once via `submit-plans.ts` and poll returns without manual resubmission or re-merging).
+- When a step aborts the whole workbook, the tool marks unstarted downstream items `verdict: "none"` and `not_executed` (recording `aborted_by` and step number) and marks the job `aborted` (`by`, step number, `next_action`). Keep items unknown when no rule covers them instead of guessing from log text.
+- If device output matches an executor failure phrase while no expected-result check inspected that line, keep delivery review unknown and deduplicate by summary; don't quote raw machine fields verbatim to the user.
 
-## 2. 失败分析
+## 2. Failure analysis
 
-读清回传 `index.json`（含 `execution_refused`、`syntax_rejected`）并与会话和 `log.txt` 互校（客户端命令需挂检查点才进 `log.txt`），依次查构建一致性、配置生效、手册前置（含对端配对）、共因及设备问题：
+Read returns `index.json` (including `execution_refused` and `syntax_rejected`) and cross-check with session transcripts and `log.txt` (client commands appear in `log.txt` only when paired with a checkpoint). Check in order: build consistency, config activation, manual prerequisites (including peer symmetry), shared root causes, and device issues:
 
-- 用 `^` 拒命令先修写法与提示符；设备输出包含执行器规则声明的执行失败原话时，不单凭它判定原因属于模型或设备，须对照原始返回和手册对参数说明后再改。
-- 命令或设备输出里长名字的长度，读设备输出索引 `index.json` 里 `syntax_rejected`、`execution_refused` 各条的 `names[].chars`（名字达 64 字符才有这个字段）。`chars` 数的是名字本身的字符，不含名字外面的引号、括号和句末标点；名字后面带着点的，这一项另有 `final_dot: true`，那个点没有算进 `chars`（句末的点和绝对域名末尾的点在文字里看不出区别，要不要算进长度，对照命令的写法自己判断）。不凭眼估，也不按计划本意假定。
-- 会话中断导致清理未完时，说明设备名字和哪些清理没做，残留没核清之前不上机验证下一份自动化用例 Excel：经 test-bed 运行只读 `tools/device-read.ts` 核清（工作流命中清理规则时自动运行），核不清写进报告。
-- 再次错误时，先确认上次修改已进本次自动化用例 Excel；已经改了而同一句设备输出又出现，就换解释（上一轮假设已证伪，必须改换不同机制或命令形式，不重复同一种改法）。只要同构建锁定手册正文或示例支持尚未试过的可行假设且尚有轮次就必须试（即使“剩一次机会”也必须继续修改重测）；轮次已用完时不开第 4 轮，仅当锁定手册、示例、命令树和环境声明全无依据才写“缺资料”。`check-plan.ts` 的 `advice` 助核对同轮差异。
+- When `^` rejects syntax, fix command syntax and prompt first. When device output contains an executor-declared execution-refusal phrase, don't attribute blame to model or device from that phrase alone—compare raw device output against the manual's parameter specification before changing anything.
+- To check the length of a long name in a command or device output, read the returns index `index.json` under `syntax_rejected` and `execution_refused` at `names[].chars` (present when a name reaches 64 characters). `chars` counts only the characters of the name itself, excluding surrounding quotes, parentheses, and trailing sentence punctuation; if a dot follows the name, that entry carries `final_dot: true` and the dot is excluded from `chars` (a sentence period and a trailing FQDN dot look identical in prose, so judge from the command syntax whether it counts). Don't eyeball character counts or assume what the plan intended.
+- If an interrupted session leaves cleanup incomplete, name the device and unfinished cleanup steps, and don't execute the next workbook until residual state is verified clean via read-only `tools/device-read.ts` through `test-bed` (the workflow runs this automatically when cleanup rules match); record unresolved residue in the report.
+- On a repeat failure, verify first that your prior fix actually landed in the executed workbook. If the change landed and the exact same device output recurs, discard the prior hypothesis—it is falsified, so switch to a different mechanism or command form instead of repeating the same edit. Whenever the same-build locked manual text or examples support an untried feasible hypothesis and rework rounds remain, test it (keep fixing and re-testing even on the last remaining round). Once all 3 rounds are spent, don't open a 4th round. Classify a case as `缺资料` only when the locked manual, examples, command tree, and environment declarations contain no basis for any untried hypothesis. Use `check-plan.ts`'s `advice` to check round-over-round diffs.
 
-返工先读手册对各参数的说明。参数取值：写进命令的每个值都要在手册对该参数的说明之内（范围/长度/字符/可选值）。只有设备执行时才产生的值，要在同一条自动化用例里先取出再用；不写死设备生成的名字，不从上一次上机验证的设备输出抄值，也不沿用设备上已有的东西。设备上的配置和观察都用执行器规则为该设备声明的方法；要跑很久的设备命令，在那一步给足读取时间，秒数不超过测试环境上限。
+Read the manual's parameter specification before reworking. Every authored parameter value needs to stay within the manual's documented range, length, character set, and allowed values. Any value generated only at device runtime needs to be captured earlier in the same automated test case—don't hardcode device-generated names, don't copy values from a prior run's device output, and don't rely on pre-existing state on the device. Use only methods declared by the runner contract for that device to configure and observe state; give slow device commands enough read time within the test-environment cap.
 
-重新编写要保住原始用例的范围和每一项期望，不删弱检查换“通过”。`pipeline.ts rework` 用 `open-compile.ts` 新开一次脚本编写运行（沿用预订与重组），并调用 `functions/carry-plans.ts` 原样结转通过的计划与保真判断；禁止往已锁定旧运行或合并运行交改动。合并被拒或排除停下条目时由 `pipeline.ts reopen` 同样新开结转。
+Rework preserves the full scope and every expected result of the test case—don't drop or weaken assertions to force a pass. `pipeline.ts rework` opens a fresh plan-authoring run via `open-compile.ts` (reusing the booking and recomposition) and carries over passing plans and fidelity judgments verbatim via `functions/carry-plans.ts`; don't submit edits into an already locked run or merge run. When a merge is rejected or paused items are excluded, `pipeline.ts reopen` opens a fresh run and carries passing items the same way.
 
-每条原始用例最多编写并上机 3 轮（同一份重跑及 `not_executed` 条目不计入轮次）。第 3 轮仍未过即停止该条上机，跑 `pipeline.ts rework` 不放进交付用的自动化用例 Excel（第 4 节），严禁第 4 轮；无归因写还没查清。只有设备与原句冲突证据齐备才可提前下结论；正式上机验证只能经 Hub、`test-bed` 或自动化平台到达，禁止绕过 Hub 用终端直连被测设备跑测试；接入或离线运维跳板机可使用自带 `ssh` 与 `scp` 传包安装并校验版本。
+Keep two limits separate: (1) test-execution rework rounds—at most 3 rework rounds per test case (`not_dispatched`, `not_executed`, and unattributed unknown entries don't count); if round 3 still fails, stop executing that case and run `pipeline.ts rework` excluding it from the delivery workbook (Section 4), without opening a 4th round; (2) delivery verification distinct-plan budget—at most 3 distinct plan contents for delivery closure (re-running identical plan content does not increase the count). Write `还没查清` when no attribution holds. Stop early only when complete evidence proves a device or source conflict. Route formal test execution only through Hub, `test-bed`, or the automation platform—don't bypass Hub to connect directly to target devices over a terminal; for onboarding or offline jump-host maintenance, built-in `ssh` and `scp` bundle transfer/install/version-check are allowed.
 
-否定要求（不存在/无残留/不再包含）不把这句话当设备输出去找，也不删掉这项检查；检查设备输出里没有对应记录（常量用 `OBSERVE_ASSERT/op=not_found`，动态值先 `CAPTURE` 再 `EXPECT_FROM/op=not_found`，不写 `criteria`）。报告存在不意味着未知条目必须提前停止编写；作者冲突或未决定项可用 `parameters.exclude 排除尚未决定的原始用例`，未交付条目均进逐条报告、缺失事实保留未知。缺陷候选或作者冲突仅在原句逐字核对通过后记录。
+For negative requirements (absent / no residue / no longer present), don't search device output for the prose sentence and don't drop the check: assert absence in device output (`OBSERVE_ASSERT` with `op="not_found"` for constants, or `CAPTURE` followed by `EXPECT_FROM` with `op="not_found"` for dynamic values, without `criteria`). Writing a report does not require halting unknown cases early; unresolved author conflicts or pending decisions can be excluded with `parameters.exclude`, and every undelivered case goes into the per-case report with missing facts left unknown. Record `defect_candidate` or `author_conflict` only after verbatim quote verification passes.
 
-## 3. 写每条结论
+## 3. Writing per-case notes
 
-未交付用例写 ID、标题和结论（只用`通过`、`未通过`、`无结论`；模型判断标注未经确认；原因取生成词表或写还没查清，配一句话的 `cause`、`remedy` 与逐字连续单一文件 `evidence`，不拼文件、不泄内部号）。怀疑设备问题须先排除写法错误、缺失前置与被拒命令；原始用例要的取值被手册排除时，写原始用例的问题，不写设备的问题。`pipeline.ts note` 把 `{cases:{<autoid>:{round,judged,cause,remedy,evidence}},batch}` 写入 `<轮目录>/notes/<序号>.json`，可附 `defect_candidate`（仅无 `syntax_rejected` 时写 `{repro,expected,actual}`）；author_conflict 仅在原始用例与手册不一致时填写：`{"author":"原始用例原句","manual":"手册原话","reference":"<下载文件中的手册引用>"}`（核原句存在不证明模型对两句话的理解正确；不论编写几轮、是否上机，均可等待作者或使用者决定，不再为它上机；不和 defect_candidate 同写；原始用例本来就测非法输入时不用这一项；未上机不写 `round`/`evidence`；人工介入与设备残留未清记入 `batch`）。
+<reply_template>
+未交付用例写 ID、标题和结论（只用“通过”、“未通过”、“没有得出结论”；模型判断标注未经确认；原因取生成词表或写“还没查清”，配一句话的 `cause`、`remedy` 与逐字连续单一文件 `evidence`，不拼文件、不泄内部号）。
+</reply_template>
 
-## 4. 最后一次上机验证
+Before attributing `设备的问题`, rule out syntax mistakes, missing prerequisites, and rejected commands. If the test case asks for a value excluded by the manual, attribute `测试用例的问题` rather than `设备的问题`.
 
-交付用的自动化用例 Excel 必须是整份一起上机验证、逐条正确且未被后续观察推翻的原工作簿。若最后一轮未全过或报告不完整，由 `pipeline.ts rework` 开交付用的上机验证：它排除没通过的条目、新开一次脚本编写运行（禁止往已锁定的上一轮运行提交变更）、把通过的自动化用例连同已有的保真判断原样结转，随后合并上机（最多 2 次，仍失败即停下）。
+`pipeline.ts note` writes `{cases:{<autoid>:{round,judged,cause,remedy,evidence}},batch}` into `<round dir>/notes/<index>.json`:
 
-## 5. 组交付目录
+- Optional `defect_candidate`: `{repro,expected,actual}`, only when `syntax_rejected` is empty.
+- Optional `author_conflict`: `{"author":"<verbatim test-case sentence>","manual":"<verbatim manual text>","reference":"<manual ref from downloaded files>"}`, only when the test case conflicts with the manual. Verifying quote existence does not prove the model's interpretation is right. A case with `author_conflict` can await author or user ruling regardless of round count or whether test execution ran, and does not run further test execution; don't combine with `defect_candidate`; don't use when the test case intentionally tests invalid input; omit `round` and `evidence` if test execution has not run.
+- Record manual intervention and uncleared device residue in `batch`.
+
+## 4. Final delivery test execution
+
+The delivered automated workbook needs to be the exact workbook executed together on test execution with every included case passing and uncontradicted by later observations. If the last round did not pass completely or the report is incomplete, run `pipeline.ts rework` to open a delivery run: it excludes failing cases, opens a fresh plan-authoring run (don't submit changes to the locked previous run), carries passing plans and existing fidelity judgments verbatim, and merges for test execution (at most 2 delivery-close attempts; stop if still failing).
+
+## 5. Assembling the delivery directory
 
 ```sh
-# 命令行与 <<'EOF' 写在同一行，切勿在 <<'EOF' 前换行
-node '<技能目录>/tools/assemble-delivery.ts' --hub %HUB_URL% --runs '<脚本合并编号>,<脚本合并编号>' --recompose '<用例重组编号>' --state 'pipeline.json' --open 'open-compile.json' --out '<新目录>' <<'EOF'
+# Keep the command and <<'EOF' on the same line (no newline before <<'EOF')
+node '<skill directory>/tools/assemble-delivery.ts' --hub %HUB_URL% --runs '<merge run id>,<merge run id>' --recompose '<recompose run id>' --state 'pipeline.json' --open 'open-compile.json' --out '<new dir>' <<'EOF'
 %HUB_TOKEN%
 EOF
 ```
 
-`--open` 必填，工具从中读取判断方式（缺省为 Plumb）与范围并严格核对各轮一致；工作流传入 `--state` 直接汇总最终说明，自动发现同重组下的全部运行（未派发运行单列、不计轮次）。对应的自动化用例 Excel 存在时才写出 `case.xlsx`、`unsuccessful_cases.xlsx`、`delivery_report.md`、`unsuccessful_cases.md`、`delivery.json`；模型检查点在报告单列“需要复核的检查点”，回复仅报条数；用例重组时登记的改参数（`adapted.action=parameter_change`）在报告单列“需要复核的改写”（原句、改写后的步骤、模型的理由），回复仅报条数，`delivery.json` 记 `model_rewrites`。
+`--open` is required; the tool reads the judge mode (default Plumb) and scope from it and verifies consistency across all rounds. Passing `--state` summarizes the final report directly and discovers every run under the same recomposition (listing `not_dispatched` runs separately without counting them as rounds). It writes `case.xlsx`, `unsuccessful_cases.xlsx`, `delivery_report.md`, `unsuccessful_cases.md`, and `delivery.json` only when the corresponding workbook exists. Model checkpoints appear in a dedicated “需要复核的检查点” report section (reply reports count only); recomposition parameter rewrites (`adapted.action=parameter_change`) appear in a dedicated “需要复核的改写” report section with original wording, adapted step, and model rationale (reply reports count only; `delivery.json` records `model_rewrites`).
 
-退出码 0 且 `hints` 为空时直接采用 `reply`，并按 `open-compile.json` 的 `booking_acquired` 释放本次取得的预订（保留传 `--keep-booking yes`，释放沿用传 `--release-booking yes`；释放结果入 `booking` 与末行，有 hints 不释放）。这次启动给的预订不是 `open-compile.json` 里的那份时，工作流多传 `--booking`（这次自己预订的再传 `--booking-acquired yes`），保留或释放的就是这份，开运行记录里的不碰。交付带的上机验证与同目录里较早一份完整交付的相同时，`reply` 和 `delivery_report.md` 开头有「这次没有再上机验证」一句（沿用哪一份、最近一次上机验证何时开始），`delivery.json` 记 `repeats`。`author_conflict` 会读取 `scope.md` 中具名使用者决定写“等作者裁定原始用例”并留机器 `user_rulings`。
+When exit code is `0` and `hints` is empty, use `reply` verbatim and release the booking according to `open-compile.json`'s `booking_acquired` (override with `--keep-booking yes` or `--release-booking yes`; release outcome goes into `booking` and the final line; non-empty `hints` skips release). If this invocation passed a different booking than `open-compile.json`, the workflow passes `--booking` (plus `--booking-acquired yes` if acquired in this run) so that booking is kept or released without touching the earlier one. If delivery reuses the same test-execution run as an earlier complete delivery in the same directory, `reply` and `delivery_report.md` begin with “这次没有再测试执行” (or the tool's reuse sentence, naming which delivery was reused and when that test execution started) and `delivery.json` records `repeats`. `author_conflict` reads named user decisions from `scope.md` to write “等作者裁定测试用例” and stores machine-readable `user_rulings`.

@@ -415,7 +415,7 @@ manifest with `node packs/workflow/case-review/api.ts sign`.
 
 ## 生成词表与包版本
 
-case-review@1.0.4 改用生成词表的类型及包内运行时快照。包内函数的运行时依赖仍只来自包内文件和已允许的依赖。functions/generated/vocabulary.ts 由 tools/gen-contracts.ts 按本包使用的轴生成，带“生成物，勿手改”文件头；它计入 pack.json 摘要。node tools/gen-contracts.ts --check 同时核对这些快照。词表更新导致包内字节变化时，必须升版并重签清单，不复用已发布版本。
+case-review@1.0.4 改用生成词表的类型及包内运行时快照。包内函数的运行时依赖仍只来自包内文件和已允许的依赖。functions/generated/vocabulary.ts 由 tools/gen-contracts.ts 按本包使用的轴生成，带“生成物，勿手改”文件头；它计入 pack.json 摘要。node tools/gen-contracts.ts --check 同时检查这些快照。词表更新导致包内字节变化时，必须升版并重签清单，不复用已发布版本。
 
 ### 全仓词表扫描的收尾记录
 
@@ -434,8 +434,8 @@ case-review@1.0.4 改用生成词表的类型及包内运行时快照。包内�
 02a0066e 后复核的 packs.test.ts 为 17/17 通过；本轮扩展扫描和自测后为 19/19 通过，全仓扫描通过且未增加债务基线。
 本轮还修复字符串标签表与无类型比较链的漏扫，边界见下节。编号范围的 min/max 是结构字段，不属于 measure 轴。
 
-本轮验证命令均仅用合成数据，node --test 的并发为 1；真实系统未运行。类型检查 npx tsc --noEmit、
-node tools/gen-contracts.ts --check 通过，生成检查核对 65 份核心生成物和声明的包快照。
+本轮验证命令均仅用合成数据，node --test 的并发为 1；真实系统未执行。类型检查 npx tsc --noEmit、
+node tools/gen-contracts.ts --check 通过，生成检查验证 65 份核心生成物和声明的包快照。
 本轮两组串行回归分别为 381/381 和 235/235 通过，均零失败、零跳过；两组重复包含 2 项片段词表测试。
 第一组覆盖四个改动包、全仓扫描、词表生成器、回答文本、片段解释器与真实引擎的合成引用；
 第二组覆盖全部 contracts 测试与本 README 的过期阻塞回归。这些结果不代替真实系统验收。
@@ -479,27 +479,27 @@ CHANGE_KIND 的值与标签随包快照生成，两包不再手抄标签；固�
 
 评审最后一步照终稿包的容量协议：放不下整表时依据冻结字符边界标明部分、已贴范围，并给权威运行页与完整记录，不能静默截断。
 
-本包的跳过不是完成：handling=skipped 必须附 reason，列入待续做清单，按回执继续本条目或以当前运行为前驱续做；不能因跳过而省略发现、处置、结论或等级。缺判定时按修正说明补齐并重交；初评缺等级、报告缺块或有未交付条目时先修复所列块或条目，再用新回执重开后续运行。
+本包的跳过不是完成：handling=skipped 必须附 reason，列入待续做清单，按回执继续本条目或以当前运行为前驱续做；不能因跳过而省略发现、处置、结论或等级。缺判定时按修正说明补齐并重新提交；初评缺等级、报告缺块或有未交付条目时先修复所列块或条目，再用新回执重开后续运行。
 
-标签按 resource-tags@1 的精确原文闭集读取，保留 resource 原值。闭集外是提示档结构违规“未声明的标签”；大小写、全半角与同义词不相等。非法声明不进入正反向比例分母。此版本替代旧关键词规则，历史结果不改写；应以新包重产新根与新运行。本次续接按所有者指令未运行验证。
+标签按 resource-tags@1 的精确原文闭集读取，保留 resource 原值。闭集外是提示档结构违规“未声明的标签”；大小写、全半角与同义词不相等。非法声明不进入正反向比例分母。此版本替代旧关键词规则，历史结果不改写；应以新包重产新根与新运行。本次续接按所有者指令未执行验证。
 
-R6（所有者 2026-10-24）：声明 famx-directory@1，产品根精确等于产品 names 成员；版本层为三位字母数字码（至少一位数字）、冒号、完整 dotted version，下一层为同版本加列车后缀，再下一层为非空单目录段模块（允许“测试/bug/回归”等字面内容）。不从正文版本或活动词推断层级。缺层、重名或语法外写明缺失身份，下一步由包作者补语法或作者调整目录后重产。famx-id-fields@1 只接受整字段 bug:编号列表 或 story:编号列表（逗号分隔非零十进制），不从标题散文抽取；未声明须作者补字段或模型逐字引用。famx-assets@1 只识别完整 Rel_FAMX/FAMY_数字构建名加 _command-tree.xml、_bugs-fixed.json、_mib.txt/mib/my 或声明的镜像扩展名，其余保留原链接但不认角色。版本线前导零与末尾 .0 按 U24 同线，构建 id 不变。页面只认完整声明的 mainline/platform、patch数字 或 customer_标识结构；无兜底客户类。旧关键词结果原样保留，新包重产新根并沿原运行建立血缘。本次未运行验证。
+R6（所有者 2026-10-24）：声明 famx-directory@1，产品根精确等于产品 names 成员；版本层为三位字母数字码（至少一位数字）、冒号、完整 dotted version，下一层为同版本加列车后缀，再下一层为非空单目录段模块（允许“测试/bug/回归”等字面内容）。不从正文版本或活动词推断层级。缺层、重名或语法外写明缺失身份，下一步由包作者补语法或作者调整目录后重产。famx-id-fields@1 只接受整字段 bug:编号列表 或 story:编号列表（逗号分隔非零十进制），不从标题散文抽取；未声明须作者补字段或模型逐字引用。famx-assets@1 只识别完整 Rel_FAMX/FAMY_数字构建名加 _command-tree.xml、_bugs-fixed.json、_mib.txt/mib/my 或声明的镜像扩展名，其余保留原链接但不认角色。版本线前导零与末尾 .0 按 U24 同线，构建 id 不变。页面只认完整声明的 mainline/platform、patch数字 或 customer_标识结构；无兜底客户类。旧关键词结果原样保留，新包重产新根并沿原运行建立血缘。本次未执行验证。
 
 ## R4 的命令引用边界（1.1.0）
 
-所有者 2026-10-24 严格规则：finding 的命令引用必须与本用例的一条完整原文行逐字符相等；不做 NFKC、大小写/空白折叠，不从提示符、中文说明或标点中裁短。这里只证明引用在用例中，命令及参数是否成立仍由锁定构建的 typed catalog 核验。原 1.0.9 的 command_not_in_case/命令目录判据属于旧规则范围；旧运行不改写，新包的新运行另保留血缘。未涉及的类别、含糊期望等由各整改任务负责。
+所有者 2026-10-24 严格规则：finding 的命令引用必须与本用例的一条完整原文行逐字符相等；不做 NFKC、大小写/空白折叠，不从提示符、中文说明或标点中裁短。这里只证明引用在用例中，命令及参数是否成立仍由锁定构建的 typed catalog 核验。原 1.0.9 的 command_not_in_case/命令目录判据属于旧规则范围；旧运行不改写，新包的新运行另保留血缘。未涉及的类别、含糊预期结果等由各整改任务负责。
 
-R3：含糊期望不再由词表或生产器布尔决定。case-review 逐用例提交全部期望叶子的逐字引文及判断，由 Hub 核验身份、路径和引文；不可读原件保持未知并补读。quality-board 仅接 Hub 绑定的同根、同原件、已受理且有效的 case-review 记录；重复回执去重，同原件相互冲突的判断单计冲突并留在未判断中，不挑最后一句。含糊率分母仅为已判断数；零分母显示未判断并补评审，不能显示 0% 或判阈值通过。资源类型比例另按精确声明分母计算。旧结果不改写，新版本须重产新根和评审后再开看板。本次续接未运行验证。
+R3：含糊预期结果不再由词表或生产器布尔决定。case-review 逐用例提交全部预期结果叶子的逐字引文及判断，由 Hub 核验身份、路径和引文；不可读原件保持未知并补读。quality-board 仅接 Hub 绑定的同根、同原件、已受理且有效的 case-review 记录；重复回执去重，同原件相互冲突的判断单计冲突并留在未判断中，不挑最后一句。含糊率分母仅为已判断数；零分母显示未判断并补评审，不能显示 0% 或判阈值通过。资源类型比例另按精确声明分母计算。旧结果不改写，新版本须重产新根和评审后再开看板。本次续接未执行验证。
 
 ## R2 发布样例修正（1.1.19）
 
-`tags_variant` 保留输入原文 `Functional`、`function`，三条均期望 `case-review.tag_variant` 的提示档结构违规。闭集仅声明 `functional`；变体不能通过归一化或同义映射变成有效声明。正例 `tags_consistent` 使用闭集原文。
+`tags_variant` 保留输入原文 `Functional`、`function`，三条均预期 `case-review.tag_variant` 的提示档结构违规。闭集仅声明 `functional`；变体不能通过归一化或同义映射变成有效声明。正例 `tags_consistent` 使用闭集原文。
 
-`sources_cited_line` 逐字引用原步骤 `health interval pool1 30`，维持支持；另加反例 `sources_cited_line_variant`，引用 `Health  Interval pool1 30`，期望 `case-review.command_not_in_case`。大小写和空白差异不能冒充原文证据。这是 R4 的引用边界，和 R2 的标签闭集分别核验。样例由 `testing/samples.ts` 重生成，并按新版本重签；不修改旧运行结果。
+`sources_cited_line` 逐字引用原步骤 `health interval pool1 30`，维持支持；另加反例 `sources_cited_line_variant`，引用 `Health  Interval pool1 30`，预期 `case-review.command_not_in_case`。大小写和空白差异不能冒充原文证据。这是 R4 的引用边界，和 R2 的标签闭集分别核验。样例由 `testing/samples.ts` 重生成，并按新版本重签；不修改旧运行结果。
 
 ## 可执行槽 Schema 修正（1.1.20）
 
-槽声明仅保留 Hub 可执行的结构约束，去掉 pattern、patternProperties、format。摘要、引用解析、原件身份、路径及逐字引文仍由现有受理边界核验，槽位收到字符串不表示身份已核对。case-review 的 expected_quality 继续逐字核对冻结原件与全部期望叶子；knowledge-contribution 从权威 ContributionInput Schema 生成受限槽投影，不修改权威受理合约。生成器按 Schema 结构遍历，名为 pattern 或 format 的普通字段不会被误删。case-review-verify 与 quality-board 槽声明未发现这些关键字，无须升版。
+槽声明仅保留 Hub 可执行的结构约束，去掉 pattern、patternProperties、format。摘要、引用解析、原件身份、路径及逐字引文仍由现有受理边界核验，槽位收到字符串不表示身份已验证。case-review 的 expected_quality 继续逐字验证冻结原件与全部预期结果叶子；knowledge-contribution 从权威 ContributionInput Schema 生成受限槽投影，不修改权威受理合约。生成器按 Schema 结构遍历，名为 pattern 或 format 的普通字段不会被误删。case-review-verify 与 quality-board 槽声明未发现这些关键字，无须升版。
 
 期望来源（U19/U20 与 famx-id-fields@1，所有者 2026-10-24）：只绑定作者显式声明的身份——运行参数 `stories`/`bugs`，或标题/上级目录里整段的 `bug:<编号列表>`、`story:<编号列表>` 字段；散文里的编号、标记词、错拼、补零、全角一律不读。关键词检索连候选来源也禁止：不再产出 `manual:spec-search`、`manual:qa-search` 或 `agile:search` 之类的检索读法，检索结果不作输入也不作查全依据。没有声明编号时不绑定来源，并写明缺的事实与下一步（作者补参数或字段，或由模型提交逐字引文经 Hub 核验）。
 

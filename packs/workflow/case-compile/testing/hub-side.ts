@@ -10,8 +10,8 @@ import {pathOf} from '../../../../hub/refs/api.ts';
 type Row={[key:string]:any};
 const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':checkModule,'functions/subject.ts':subjectModule};
 export const DECLARATION={id:'commands@1',entry_kind:'definition',producer:'command-tree',complete:true,case_sensitive:true};
-export const ENGINE_LIMIT='目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核';
-export const ENGINE_UNREADABLE='缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替';
+export const ENGINE_LIMIT='目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核';
+export const ENGINE_UNREADABLE='缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替';
 
 export type HubView={entries:Row[];complete:boolean}|{missing:string};
 

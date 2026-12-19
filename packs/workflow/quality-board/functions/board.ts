@@ -36,7 +36,7 @@ function fraction(num: number, den: number): Fraction {
 export function summaryOf(counts: GroupCounts, quality?: GroupBoard['quality']): string {
   const judged=quality?.judged??0,unjudged=quality?.unjudged??counts.cases;
   const negativeShare=counts.negative_denominator===0?'缺类型声明分母':percentOf(counts.negative,counts.negative_denominator??0);
-  return clip(`用例 ${counts.cases} 个；无期望结果 ${counts.missing} 个（${percentOf(counts.missing, counts.cases)}）；含糊期望 ${counts.vague} 个（${judged?percentOf(counts.vague, judged):UNJUDGED}，已判断 ${judged} 个）；${UNJUDGED} ${unjudged} 个；负面用例 ${counts.negative} 个（${negativeShare}；有效声明分母 ${counts.negative_denominator??0}；类型未声明 ${counts.type_unclassified??0}）`, 480);
+  return clip(`用例 ${counts.cases} 个；无预期结果 ${counts.missing} 个（${percentOf(counts.missing, counts.cases)}）；含糊预期结果 ${counts.vague} 个（${judged?percentOf(counts.vague, judged):UNJUDGED}，已判断 ${judged} 个）；${UNJUDGED} ${unjudged} 个；负面用例 ${counts.negative} 个（${negativeShare}；有效声明分母 ${counts.negative_denominator??0}；类型未声明 ${counts.type_unclassified??0}）`, 480);
 }
 
 /**
@@ -94,9 +94,9 @@ export function fieldsOf(fields: unknown): GroupBoard | null {
 /** Where the frozen counts contradict the definitions (a management board never invents them): the breach, or null. */
 function inconsistencyOf(counts: GroupCounts): string | null {
   if(counts.negative_denominator!>counts.cases||counts.negative>counts.negative_denominator!||counts.type_unclassified!+counts.negative_denominator! !==counts.cases)return '负向分母、类型未声明数与总用例数不一致';
-  if (counts.missing > counts.cases) return `无期望结果的用例（${counts.missing}）多于用例总数（${counts.cases}）`;
-  if (counts.vague > counts.cases) return `只有含糊期望结果的用例（${counts.vague}）多于用例总数（${counts.cases}）`;
-  if (counts.missing + counts.vague > counts.cases) return `无期望结果的用例与只有含糊期望结果的用例加起来（${counts.missing + counts.vague}）多于用例总数（${counts.cases}）`;
+  if (counts.missing > counts.cases) return `无预期结果的用例（${counts.missing}）多于用例总数（${counts.cases}）`;
+  if (counts.vague > counts.cases) return `只有含糊预期结果的用例（${counts.vague}）多于用例总数（${counts.cases}）`;
+  if (counts.missing + counts.vague > counts.cases) return `无预期结果的用例与只有含糊预期结果的用例加起来（${counts.missing + counts.vague}）多于用例总数（${counts.cases}）`;
   if (counts.negative > counts.cases) return `负面用例（${counts.negative}）多于用例总数（${counts.cases}）`;
   return null;
 }

@@ -20,7 +20,7 @@ import type { McpClient } from './support/mcp.ts';
 const PHENOMENON = 'ORBIT 合成监听没有应答';
 const ECHO = 'ORBIT 合成回显：没有应答';
 // The exit of an unmatched build: who takes each step and by which existing means; test-bed has no upgrade action (D05 R[8]).
-const EXIT = '要在这个构建上跑：去掉 need.build 整台预订一个设备够用的环境，再用 bed-install 给它装上这个构建（你的运行就能做）；只用环境现有的构建也可以，去掉 need.build 再搜索或预订。没有观察记录的设备，预订时 Hub 会在设备上看一次';
+const EXIT = '要在这个构建上跑：去掉 need.build 整台预订一个设备够用的环境，再用 bed-install 给它装上这个构建（您的运行就能做）；只用环境现有的构建也可以，去掉 need.build 再搜索或预订。没有观察记录的设备，预订时 Hub 会在设备上看一次';
 
 interface Claim { statement: { text: string } }
 interface ResultBody { partitions?: Record<string, Array<{ requirements?: Array<{ claims?: Claim[] }> }>>; cross_item?: Claim[] }
@@ -174,14 +174,14 @@ test('T4-4 synthetic reproduction: ticket, bed search, observation quotes, lease
   assert.equal(matched.isError, false, matched.text.slice(0, 800));
   const matchedClaims = (await claimsOf(bed, matched.out.run!.run!)).map((claim) => claim.statement.text);
   assert.ok(matchedClaims.some((text) => text.includes('orbit-bed') && text.includes(`构建一致（${ticketBuild}，观察于 `)), JSON.stringify(matchedClaims).slice(0, 500));
-  assert.ok(!matchedClaims.some((text) => text.includes('没有任何自动化测试环境最近一次观察到')));
+  assert.ok(!matchedClaims.some((text) => text.includes('没有任何测试环境最近一次观察到')));
 
   const missed = await client.call('start_run', { pack: 'test-bed', inputs, parameters: { action: 'search', need: { ...need, build: otherBuild } } });
   assert.equal(missed.isError, false, missed.text.slice(0, 800));
   const missedClaims = (await claimsOf(bed, missed.out.run!.run!)).map((claim) => claim.statement.text);
   assert.ok(missedClaims.some((text) => text.includes('orbit-bed') && text.includes(`构建不一致（装的是 ${ticketBuild}，要的是 ${otherBuild}，观察于 `)), JSON.stringify(missedClaims).slice(0, 800));
   assert.ok(missedClaims.some((text) => text.includes('comet-bed') && text.includes('没有观察记录（未知')));
-  const unknown = missedClaims.find((text) => text.includes('没有任何自动化测试环境最近一次观察到装的是'));
+  const unknown = missedClaims.find((text) => text.includes('没有任何测试环境最近一次观察到装的是'));
   assert.ok(unknown, JSON.stringify(missedClaims).slice(0, 800));
   assert.ok(unknown.includes(`最近一次观察到装的是 ${otherBuild}（构建名或它的基础构建逐字相等才算；观察只对它被观察的时刻成立）`), unknown);
   assert.match(unknown, new RegExp(`最近一次观察到的是别的构建：orbit-bed/orbit0 装的是 ${ticketBuild}（观察于 `));

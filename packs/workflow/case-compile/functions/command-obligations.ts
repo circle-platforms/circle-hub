@@ -98,7 +98,7 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
  const note=(pointer:string,message:string,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,verdict,...(obligation?{obligation}:{})});
- if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法核对作者命令义务','inconc');return gaps;}
+ if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法检查作者命令义务','inconc');return gaps;}
  const native=definitions(raw),grammar=compileGrammar(native);
  const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register):identityOf(commandIdentity(grammar,line));
  const parsed=operations.map(operation=>({...operation,identity:parseOperation(operation.line,operation.input_register)}));
@@ -122,10 +122,10 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
   const landed=Math.max(0,sent-owed);
   if(landed<row.count)note('/steps',`可以改参数，不可以删命令：作者写了命令 ${row.words}（没有写出参数）${row.count} 次，计划里这条命令 ${landed} 次，尚缺 ${row.count-landed} 次；换成别的命令不算`,'fail',{identity:{tree_root:raw.root,path},required_count:row.count,planned_count:landed,missing_count:row.count-landed});
  }
- if(!policy){if(operations.length)note('/command_policy','缺锁定根的产品命令范围与逆操作声明；下一步：产品包作者声明产品命令范围与逆操作后，由管理员重新生成该构建的手册和命令树并再核对','inconc');return gaps;}
+ if(!policy){if(operations.length)note('/command_policy','缺锁定根的产品命令范围与撤销命令声明；下一步：产品包作者声明产品命令范围与撤销命令后，由管理员重新生成该构建的手册和命令树并再检查','inconc');return gaps;}
  // A command written with a parameter the product declares as a credential is not sent to a device (command_policy.credentials,
  // the reference implementation's rule for credential positions). The refusal names the position and does not repeat the value.
- for(const operation of parsed){const secret=credentialIn(policy,operation.identity!);if(secret)note(operation.pointer,`口令位不写进自动化用例：${operation.identity!.path} 的第 ${secret.parameter+1} 个参数是产品声明的口令位（command_policy.credentials；依据：${secret.source}），带这个参数的命令不发到设备。`);}
+ for(const operation of parsed){const secret=credentialIn(policy,operation.identity!);if(secret)note(operation.pointer,`口令位不写入自动化用例：${operation.identity!.path} 的第 ${secret.parameter+1} 个参数是产品声明的口令位（command_policy.credentials；依据：${secret.source}），带这个参数的命令不发到设备。`);}
  const modifies=(identity:Pick<CommandIdentity,'path'|'signature'>)=>writesConfigurationOf(policy,native,identity);
  const selected=[...new Set([...operations.map(operation=>operation.line),...sourceTexts.flatMap(text=>commandLines(text).map(line=>line.text))])];
  const inversesRead=new Set([...selected,...inverseLines(policy,selected)]);
@@ -191,10 +191,10 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
   if(alternatives.ambiguous)return {pointer:operation.pointer,message:'声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核',verdict:'inconc'};
   const alternative=alternatives.identities[0];
   if(alternative!==undefined)return !received||received.object!==operation.object||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
-  const rule=sourceRule(identity);if(!rule)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺唯一的产品逆操作规则；下一步由产品包作者补声明后重核`,verdict:'inconc'};
+  const rule=sourceRule(identity);if(!rule)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检`,verdict:'inconc'};
   const path='/'+[...pathSegments(rule.inverse_prefix)!,...pathSegments(identity.path)!.slice(pathSegments(rule.source_prefix)!.length)].join('/');
   const line=inverseLine(policy,operation.line);
-  if(line!==null&&inversesRead.has(line)&&!native.some(definition=>definition.path===path))return {pointer:operation.pointer,message:`配置命令 ${identity.path} 按产品规则的逆操作 ${path} 不在锁定树里，计划写不出这条清理。不猜逆操作，也不改用范围更大的清除；先换一种在锁定树里有逐对象逆操作的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实逆操作，并由管理员重新生成该构建的手册和命令树后重核`,verdict:'inconc'};
+  if(line!==null&&inversesRead.has(line)&&!native.some(definition=>definition.path===path))return {pointer:operation.pointer,message:`配置命令 ${identity.path} 按产品规则的撤销命令 ${path} 不在锁定树里，计划写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检`,verdict:'inconc'};
   if(!received||received.object!==operation.object||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
   const parameters=[...identity.parameters].sort((a,b)=>a.position-b.position);
   const counts=rule.leading_parameters!==undefined?[rule.leading_parameters]:[...new Set(native.filter(definition=>definition.path===path).flatMap(definition=>definition.signatures.flatMap(signature=>Array.from({length:Math.min(signature.params.length,parameters.length)+1},(_,count)=>count))))];
@@ -207,7 +207,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
    if([...inverses.values()].some(candidate=>resolvedKey(candidate)===resolvedKey(received.identity!)))return null;
    return {pointer:operation.pointer,message:`配置命令 ${identity.path} 在逆序位置的清理应是下面之一：${[...inverses.values()].map(resolvedLine).join('；')}`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
   }
-  if(inverses.size!==1)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 的逆操作 ${path} 不能按锁定树完整解析；由产品包作者核对规则与命令树`,verdict:'fail'};
+  if(inverses.size!==1)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 的撤销命令 ${path} 不能按锁定树完整解析；由产品包作者检查规则与命令树`,verdict:'fail'};
   const inverse=[...inverses.values()][0];
   return resolvedKey(received.identity!)!==resolvedKey(inverse)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 在逆序位置的清理参数不等于声明的前导身份参数：${resolvedLine(inverse)}`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse,missing_count:1}}:null;
  };
@@ -250,7 +250,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
    const clears=runnerRule(runner,live.object,live.line)?.clears??[];
    if(!clears.some(line=>{const identity=parseOperation(line);return identity!==null&&resolvedKey(identity)===resolvedKey(operation.identity!);}))continue;
    const inverse=alternativeInverses(live.identity!,undefined).identities[0]!;
-   note(operation.pointer,`清除“${operation.line}”之前必须先执行同设备的产品声明逆操作“${resolvedLine(inverse)}”；第 ${ordinal(live.pointer)+1} 步“${live.line}”仍未撤销`,'fail',{cleanup_for:live.pointer,inverse,before:operation.pointer,missing_count:1});
+   note(operation.pointer,`清除“${operation.line}”之前必须先执行同设备的产品声明撤销命令“${resolvedLine(inverse)}”；第 ${ordinal(live.pointer)+1} 步“${live.line}”仍未撤销`,'fail',{cleanup_for:live.pointer,inverse,before:operation.pointer,missing_count:1});
   }
  }
  const configured=replay(main).reverse();
@@ -292,7 +292,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
   // one that undoes nothing still live there is without an executed command.
   for(const extra of rest.slice(next)){
    const undoes=ordered.find(operation=>inverseProblem(operation,extra)===null);
-   note(extra.pointer,undoes?`清理步骤是第 ${ordinal(undoes.pointer)+1} 步配置“${undoes.line}”的逆操作，但不在同一设备的逆序位置：同一设备上后执行的配置先清理`:'清理段含没有对应执行命令的额外配置操作'+(extra.line?`：“${extra.line}”不是本设备任何配置的声明逆操作`:'')+(runnerOwned.length?`；本设备 ${runnerOwned.length} 条配置由运行器清理收尾，不用写清理，删掉这步`:''));
+   note(extra.pointer,undoes?`清理步骤是第 ${ordinal(undoes.pointer)+1} 步配置“${undoes.line}”的撤销命令，但不在同一设备的逆序位置：同一设备上后执行的配置先清理`:'清理段含没有对应执行命令的额外配置操作'+(extra.line?`：“${extra.line}”不是本设备任何配置的声明撤销命令`:'')+(runnerOwned.length?`；本设备 ${runnerOwned.length} 条配置由执行器清理收尾，不用写清理，删掉这步`:''));
   }
   covered?.push(...runnerOwned);
  }

@@ -24,6 +24,14 @@ export const BedCapabilitiesSchema = z.strictObject({
 });
 export type BedCapabilities = z.infer<typeof BedCapabilitiesSchema>;
 
+export const BedServiceSchema = z.strictObject({
+  host: z.string().min(1).max(128).describe('name of the device in devices[] that hosts this service'),
+  ip: z.string().min(1).max(64).describe('interface address of host where this service listens, without a prefix length'),
+  proto: z.enum(['tcp', 'udp']).describe('transport protocol of the service: tcp or udp'),
+  port: z.number().int().min(1).max(65535).describe('listening port of the service, 1 to 65535'),
+});
+export type BedService = z.infer<typeof BedServiceSchema>;
+
 export const AutomationBedInventorySchema = z.strictObject({
   schema: z.literal('automation-bed-inventory@1'),
   bed_id: z.string().min(1).max(128).describe(`the name of the environment, chosen by the member who registers it; a Hub that books it takes a name that matches ${ENVIRONMENT_NAME.source} and says so when it is registered`),
@@ -31,9 +39,11 @@ export const AutomationBedInventorySchema = z.strictObject({
   gateway_endpoint: z.string().min(1).max(255).describe('the address of the on-device verification program of this environment, when it has one (the address bed/program answered, or the one an administrator gave). It only says which registered program is meant: nothing is sent to an address written here. When the environment has no program yet, write a few words that say so (for instance 未安装): the environment is registered all the same, and the answer says what is missing or carries the command that installs the program'),
   devices: z.array(BedDeviceSchema).min(1).max(256).describe('every device of the environment, the jump host or console included when cases use it'),
   capabilities: BedCapabilitiesSchema,
+  services: z.array(BedServiceSchema).max(256).default([]).describe('declared network services hosted on devices of the environment; [] when none is declared'),
   reserved_ips: z.array(z.string().min(1).max(100)).max(256).default([]).describe('addresses cases must not use: one address, or a range "first-last"'),
 });
-export type AutomationBedInventory = z.infer<typeof AutomationBedInventorySchema>;
+// `services` remains optional on the TypeScript type so persisted inventories predating it and external callers omitting it stay compatible.
+export type AutomationBedInventory = Omit<z.infer<typeof AutomationBedInventorySchema>, 'services'> & { services?: BedService[] };
 
 export const CallerIdentitySchema = z.strictObject({
   user_id: z.string().min(1).max(128),

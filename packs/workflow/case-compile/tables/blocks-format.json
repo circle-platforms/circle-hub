@@ -221,8 +221,8 @@
         "payload",
         "description"
       ],
-      "missing": "缺已发布的分布区间、守恒派生规则及运行器能力",
-      "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重开运行；不从回显猜结论"
+      "missing": "缺已发布的分布区间、守恒派生规则及执行器能力",
+      "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重新创建运行；不从回显猜结论"
     },
     {
       "kind": "OBSERVE_MEMBER",
@@ -238,8 +238,8 @@
         "payload",
         "description"
       ],
-      "missing": "缺已发布的成员关系派生规则及运行器能力",
-      "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重开运行；不从回显猜结论"
+      "missing": "缺已发布的成员关系派生规则及执行器能力",
+      "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重新创建运行；不从回显猜结论"
     },
     {
       "kind": "OBSERVE_EXIT",
@@ -256,7 +256,7 @@
         "description"
       ],
       "missing": "缺受认证的退出状态观察通道",
-      "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重开运行；不从回显猜结论"
+      "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重新创建运行；不从回显猜结论"
     }
   ],
   "fields": {
@@ -352,7 +352,7 @@
           "criterion": {
             "type": "string",
             "minLength": 1,
-            "description": "Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint is a model judgment, status 未确认, decided by the device run; no independent review is needed and none is started. The criterion's quote, operator and literal (or count, or relation) must equal this assertion's."
+            "description": "Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The criterion's quote, operator and literal (or count, or relation) must equal this assertion's."
           }
         },
         "required": [
@@ -420,7 +420,7 @@
     "criterion": {
       "type": "string",
       "minLength": 1,
-      "description": "Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint is a model judgment, status 未确认, decided by the device run; no independent review is needed and none is started. The criterion's quote, operator and literal (or count, or relation) must equal this assertion's."
+      "description": "Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The criterion's quote, operator and literal (or count, or relation) must equal this assertion's."
     },
     "for": {
       "type": "string",
@@ -428,7 +428,7 @@
     },
     "cleanup": {
       "type": "boolean",
-      "description": "true 将步骤标为末尾清理段；仅放置非只读、正文未净抵消且未命中 contract.cleanup 运行器自动清理的改配步骤，按产品声明逆序执行对应逆操作，不能从文字猜测；存盘等由执行器在收尾时做的命令禁止标为 cleanup:true"
+      "description": "Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true."
     },
     "payload": {
       "type": "object",
@@ -451,12 +451,12 @@
         "minLength": 1,
         "maxLength": 64
       },
-      "description": "本块实现的作者步骤编号列表（本块不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 [\"a2\"] 或 [\"a2\", \"a3\"]），不是序号；每条作者动作原句至少要有一块写它的编号，没有的 check-plan 拒绝并点名；保真核对按它确定性定位步骤，写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义"
+      "description": "List of test-step atom IDs implemented by this block (omit if this block implements no test step): use action atom IDs from items/<n>.json (such as [\"a2\"] or [\"a2\", \"a3\"]), not step indices. Every action atom needs at least one block referencing its ID or check-plan rejects it; unknown IDs are rejected when building the fidelity brief. Does not change command semantics."
     },
     "description": {
       "type": "string",
       "minLength": 1,
-      "description": "一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它"
+      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
     },
     "table": {
       "type": "object",
@@ -551,6 +551,10 @@
     {
       "op": "found_times",
       "matching": "escaped_literal"
+    },
+    {
+      "op": "equals",
+      "matching": "exact_text"
     }
   ],
   "relations": [
@@ -646,7 +650,7 @@
       "scope_root"
     ]
   },
-  "criteria_description": "Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry is a model judgment, status 未确认: the Hub only checks that quote is the author's expectation word for word, that literal is a single line and that the entry equals its assertion; no independent review is needed and none is started, and the device run decides whether the checkpoint holds. quote: the author's expectation, copied verbatim from the original case. literal (or count, or relation): text the device output can contain. rationale: why you chose it. scope_root: the locked root of the command tree. A criteria_review input is read only when one is bound; leave it unbound.",
+  "criteria_description": "Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. quote: the author's expectation, copied verbatim from the test case. literal (or count, or relation): text the device output can contain. rationale: why you chose it. scope_root: the locked root of the command tree. Leave criteria_review unbound unless independent review is explicitly requested.",
   "context_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -855,7 +859,7 @@
   },
   "review_pack": {
     "id": "case-compile-criterion-review",
-    "version": "1.0.3"
+    "version": "1.0.4"
   },
   "limits": {
     "blocks": 256,

@@ -96,7 +96,7 @@ function read(reference:string,view:QuoteView):Read{
  if(tree===undefined)return {unread:'缺本次冻结根的命令树 knowledge/nodes.jsonl'};
  // Another root than the one the run locked (its product-wide root, or the root of another run): the Hub reads such a reference at the same
  // path of the roots the run locked (B03 R[10]); this machine holds the tree of the versioned root only and does not judge it.
- if(address.root!==tree.root)return {unread:'这个引用写的不是下载目录里这棵树的根，本地不核对它，由 Hub 核对'};
+ if(address.root!==tree.root)return {unread:'这个引用写的不是下载目录里这棵树的根，本地不检查它，由 Hub 检查'};
  const node=tree.nodes.get(address.path);
  if(node===undefined)return {refusal:'no_fragment'};
  const entries=node.entries as Row[];
@@ -150,7 +150,7 @@ const REFUSAL_WORDS={
  too_large:reference=>`引用 ${reference} 的片段超过大小上限，请改引更小的片段`,
 } as const satisfies Partial<Record<FragmentRead,(reference:string)=>string>>;
 export type Refusal=keyof typeof REFUSAL_WORDS;
-const COPY_REFERENCE='reference 照抄 knowledge/manual.txt 或 commands.txt 里条目标题行「· 引用 」后面的那一串，不自己拼写，路径里的空格写成 %20';
+const COPY_REFERENCE=`reference 照抄 knowledge/manual.txt 或 commands.txt 里条目标题行“${ENTRY_HEADING}”后面的那一串，不自己拼写，路径里的空格写成 %20`;
 const NOWHERE='这份下载里没有一处逐字含这句话（知识树的条目和冻结条目的原文都找过）；引文必须逐字取自冻结知识（knowledge/manual.txt、commands.txt）里的原文，照抄那一句，不改写、不拼接、不加省略号；这句话找不到出处，就换一句找得到的原文作引文';
 function nextStep(kind:Refusal|'mismatch',text:string,held:Holders):string{
  const there=held.total===1?`这句原文在 ${held.names[0]}；把 reference 改成它`:held.total>1?`这句原文在上面允许的 ${held.total} 处；把 reference 改成其中一处（引用同一节点的排在前面）`:null;
@@ -167,7 +167,7 @@ export interface QuoteVerdicts {outcomes:Outcome[];unread:Array<{place:string;re
 export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:QuoteView):QuoteVerdicts{
  const outcomes:Outcome[]=[],unread:QuoteVerdicts['unread']=[],memo=new Map<string,Holders>();
  for(const {quote:{reference,text},place,frozen} of places){
-  if(frozen===true){unread.push({place,reference,why:'冻结条目自己声明的期望节点，不是计划写的，本地没有原件解析它',frozen:true});continue;}
+  if(frozen===true){unread.push({place,reference,why:'冻结条目自己声明的预期结果节点，不是计划写的，本地没有原件解析它',frozen:true});continue;}
   const got=read(reference,view);
   if('unread' in got){unread.push({place,reference,why:got.unread});continue;}
   const base={grounds:[reference],tier:'blocking' as const,item};

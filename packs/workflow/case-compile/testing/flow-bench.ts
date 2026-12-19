@@ -11,6 +11,8 @@ import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
 
+// The worlds made here are written for six subagents at once, said the way Circle is told (decision 265).
+process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
 export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
 export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'synthetic-jev-key'];
@@ -29,7 +31,7 @@ export interface Out { code: number; output: string }
 export interface Options {
   cases?: number; batchSize?: number; hubUrl?: string; verdict?: (run: number, autoid: string) => string; slices?: number | ((run: number) => number); card?: boolean;
   unsent?: (asked: number) => string | { fact: string; next_action?: string } | undefined; abortedRun?: boolean;
-  cleanupProbe?: { device: string; bed?: string; command: string }; plumbReady?: () => boolean;
+  cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
   writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number) => boolean;
@@ -152,7 +154,6 @@ export async function makeWorld(options: Options = {}) {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
         if (decided) return decided;
         if (existsSync(out)) return { code: SYSEXITS.EX_TEMPFAIL, output: '已被占用：--out ' + out + ' 已经存在，不覆盖。另给一个新文件名' };
-        if (!argv.includes('--judge') && !(options.plumbReady?.() ?? true)) return { code: SYSEXITS.EX_UNAVAILABLE, output: '无法编译：Plumb 判定服务没有就绪（status=waking，phase=loading）；下一步：唤醒 Plumb，等状态为 ready 后重跑' };
         opens++;
         const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));

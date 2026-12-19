@@ -140,7 +140,7 @@ export function checkDraftShape(input: unknown): CheckOutcome[] {
       outcomes.push({
         verdict: 'fail',
         code: CODES.SHAPE_INVALID,
-        statement: `${prefix}缺少期望结果：至少需要包含一个期望结果`,
+        statement: `${prefix}缺少预期结果：至少需要包含一个预期结果`,
         grounds: [],
         tier: 'blocking',
         ...own,
@@ -164,7 +164,7 @@ export function checkDraftShape(input: unknown): CheckOutcome[] {
     else if(declaration.status==='undeclared')outcomes.push({verdict:'inconc',reason:'missing_input',tier:'advisory',...own,grounds:[],pointer:`/cases/${i}/resource`,missing:declaration.missing!,statement:declaration.missing!+'；下一步：'+declaration.next_action});
     if(declaration.negative!==null&&draft.negative!==declaration.negative)outcomes.push({verdict:'fail',code:CODES.SHAPE_INVALID,tier:'advisory',...own,grounds:[],pointer:`/cases/${i}/negative`,statement:`${prefix}negative 与 resource 的精确类型声明不一致；按已声明类型修正派生标记后重新核验`});
 
-    if(!draft.id)outcomes.push({verdict:'inconc',reason:'missing_input',missing:'草稿 id；下一步客户端为每条草稿声明稳定、唯一 id 后重交',statement:'缺草稿 id，下一步补结构标识后重交',grounds:[],tier:'advisory',...own});
+    if(!draft.id)outcomes.push({verdict:'inconc',reason:'missing_input',missing:'草稿 id；下一步客户端为每条草稿声明稳定、唯一 id 后重新提交',statement:'缺草稿 id，下一步补结构标识后重新提交',grounds:[],tier:'advisory',...own});
     const declared=draftStructure(draft as unknown as Record<string,unknown>);
     if(declared&&seenSignatures.has(declared.key))outcomes.push({verdict:'fail',code:CODES.DUPLICATE_DRAFT,statement:'同次提交存在相同完整结构身份，按草稿 id 修正重复项',grounds:[],tier:'blocking',...own,data:{draft_id:draft.id??null,structure_key:declared.key,rule_version:STRUCTURE_RULE}});
     if(declared)seenSignatures.add(declared.key);
@@ -174,7 +174,7 @@ export function checkDraftShape(input: unknown): CheckOutcome[] {
   return [...outcomes,
     {
       verdict: 'pass',
-      statement: outcomes.length?`${drafts.length} 个起草用例的主体结构已核对；标签声明的问题另列，不表示标签通过`:`${drafts.length} 个起草用例符合团队用例结构规范`,
+      statement: outcomes.length?`${drafts.length} 个起草用例的主体结构已检查；标签声明的问题另列，不表示标签通过`:`${drafts.length} 个起草用例符合团队用例结构规范`,
       grounds: [],
       tier: 'blocking',
       ...own,
@@ -200,19 +200,19 @@ export function checkGroundedReading(input: unknown): CheckOutcome[] {
   const subject = isRecord(record.subject) ? record.subject : record;
   const itemId = typeof subject.item === 'string' ? subject.item : undefined;
   const own = itemId !== undefined ? { item: itemId } : {};
-  if (subject.slots === null || subject.slots === undefined) return [{ verdict: 'pass', statement: '该缺陷已声明跳过，无需核对期望结果引文依据', grounds: [], tier: 'blocking', ...own }];
+  if (subject.slots === null || subject.slots === undefined) return [{ verdict: 'pass', statement: '该缺陷已声明跳过，无需验证预期结果引文依据', grounds: [], tier: 'blocking', ...own }];
   const outcomes: CheckOutcome[] = [];
   for (const [i, draft] of extractDrafts(subject.slots).entries()) {
     for (const [j, exp] of draft.expected.entries()) {
       const slotPointer = `/slots/cases/${i}/data/expected/${j}/quote`;
-      const at = `第 ${i + 1} 个起草用例第 ${j + 1} 个期望结果`;
+      const at = `第 ${i + 1} 个起草用例第 ${j + 1} 个预期结果`;
       if (!exp.quote || !exp.quote.reference || !foldQuoteText(exp.quote.text)) {
-        outcomes.push({ verdict: 'fail', code: CODES.QUOTE_MISSING, statement: `${at}（${slotPointer}）缺少逐字引文（quote）；修正：每个期望结果自带 {"text": "<修复说明或手册里的逐字原文>", "reference": "<引用>"}`, grounds: [], tier: 'blocking', pointer: slotPointer, ...own });
+        outcomes.push({ verdict: 'fail', code: CODES.QUOTE_MISSING, statement: `${at}（${slotPointer}）缺少逐字引文（quote）；修正：每个预期结果自带 {"text": "<修复说明或手册里的逐字原文>", "reference": "<引用>"}`, grounds: [], tier: 'blocking', pointer: slotPointer, ...own });
         continue;
       }
       const expected = foldQuoteText(exp.text);
       if (expected === '' || !foldQuoteText(exp.quote.text).includes(expected)) {
-        outcomes.push({ verdict: 'fail', code: CODES.EXPECT_NOT_IN_QUOTE, statement: `${at}文字不是所附引文的逐字片段；修正：从这段修复说明或手册引文逐字摘取非空的期望文字，不得改写，再提交修复`, grounds: [exp.quote.reference], tier: 'blocking', pointer: `/slots/cases/${i}/data/expected/${j}/text`, ...own });
+        outcomes.push({ verdict: 'fail', code: CODES.EXPECT_NOT_IN_QUOTE, statement: `${at}文字不是所附引文的逐字片段；修正：从这段修复说明或手册引文逐字摘取非空的预期结果文字，不能改写，再提交修复`, grounds: [exp.quote.reference], tier: 'blocking', pointer: `/slots/cases/${i}/data/expected/${j}/text`, ...own });
         continue;
       }
       const pointer='/cases/'+i+'/expected/'+j;
@@ -220,18 +220,18 @@ export function checkGroundedReading(input: unknown): CheckOutcome[] {
       const derived=quoteIdentity(exp.quote.reference,exp.quote.text,sources);
       const supplied=expectedIdentity(exp.identity);
       const identity='identity' in derived?derived.identity:supplied;
-      if(!identity){const missing='missing' in derived?derived.missing:'缺完整期望引用身份';outcomes.push({verdict:'inconc',reason:'missing_input',missing:missing+'；下一步绑定同一原件后重核',statement:missing+'；下一步绑定同一原件后重核',grounds:[exp.quote.reference],tier:'blocking',...own,pointer});continue;}
+      if(!identity){const missing='missing' in derived?derived.missing:'缺完整预期结果引用身份';outcomes.push({verdict:'inconc',reason:'missing_input',missing:missing+'；下一步绑定同一原件后重核',statement:missing+'；下一步绑定同一原件后重核',grounds:[exp.quote.reference],tier:'blocking',...own,pointer});continue;}
       const parsed=parseSrcReference(exp.quote.reference);
       if(!('identity' in derived)&&(!parsed||parsed.sha256!==identity.source_sha256||parsed.parser!==identity.parser||parsed.selector!==identity.path)){outcomes.push({verdict:'fail',code:CODES.QUOTE_MISSING,statement:'quote.reference 与结构身份的原件、parser 或路径不一致',grounds:[],tier:'blocking',...own,pointer});continue;}
       const text=sources['src:'+identity.source_sha256];
-      if(typeof text!=='string'){outcomes.push({verdict:'inconc',reason:'missing_input',missing:'原件 src:'+identity.source_sha256+' 的可读 UTF-8 字节；下一步绑定同一原件并补读，过大时由包作者调整有界 reads 后以新版本续做',statement:'缺完整原件字节，无法核对 byte span；下一步补读后重核',grounds:[],tier:'blocking',...own,pointer});continue;}
+      if(typeof text!=='string'){outcomes.push({verdict:'inconc',reason:'missing_input',missing:'原件 src:'+identity.source_sha256+' 的可读 UTF-8 字节；下一步绑定同一原件并补读，过大时由包作者调整有界 reads 后以新版本续做',statement:'缺完整原件字节，无法验证 byte span；下一步补读后重核',grounds:[],tier:'blocking',...own,pointer});continue;}
       const bytes=new TextEncoder().encode(text);let quote:string|null=null;try{if(identity.span.offset+identity.span.length<=bytes.byteLength)quote=new TextDecoder('utf-8',{fatal:true}).decode(bytes.slice(identity.span.offset,identity.span.offset+identity.span.length));}catch{}
-      if(quote!==exp.quote.text){outcomes.push({verdict:'fail',code:CODES.QUOTE_MISSING,statement:'期望引用的 byte span 与逐字原文不一致',grounds:[exp.quote.reference],tier:'blocking',...own,pointer});continue;}
+      if(quote!==exp.quote.text){outcomes.push({verdict:'fail',code:CODES.QUOTE_MISSING,statement:'预期结果引用的 byte span 与逐字原文不一致',grounds:[exp.quote.reference],tier:'blocking',...own,pointer});continue;}
 
 
     }
   }
-  return outcomes.length ? outcomes : [{ verdict: 'pass', statement: '所有期望结果文字均为各自引文的非空逐字片段', grounds: [], tier: 'blocking', ...own }];
+  return outcomes.length ? outcomes : [{ verdict: 'pass', statement: '所有预期结果文字均为各自引文的非空逐字片段', grounds: [], tier: 'blocking', ...own }];
 }
 
 /** Source identity is frozen by projection, never accepted from submitted draft data. */
@@ -264,7 +264,7 @@ export function checkQuoteSources(input: unknown): CheckOutcome[] {
         accepted = fieldPath || notePath;
       } catch { accepted = false; }
     }
-    const position = isRecord(value) && Number.isInteger(value.case) && Number.isInteger(value.expected) ? `第 ${(value.case as number) + 1} 个起草用例第 ${(value.expected as number) + 1} 个期望结果` : `第 ${index + 1} 条引文`;
+    const position = isRecord(value) && Number.isInteger(value.case) && Number.isInteger(value.expected) ? `第 ${(value.case as number) + 1} 个起草用例第 ${(value.expected as number) + 1} 个预期结果` : `第 ${index + 1} 条引文`;
     if (!accepted) out.push({ verdict: 'fail', code: CODES.QUOTE_SOURCE_FORBIDDEN, statement: `${position}的引用 ${reference} 没有指向本条缺陷的配置修复字段或绑定的同版本线手册。${fix}`, grounds: [], tier: 'blocking', pointer: `/quotes/${index}/reference`, ...own });
   }
   return out.length ? out : [{ verdict: 'pass', statement: '各引文来源均为本条缺陷的配置修复说明字段、fix_notes 中的 comment 或绑定的同版本线手册', grounds: [], tier: 'blocking', ...own }];
@@ -283,7 +283,7 @@ export function checkDuplicate(input:unknown):CheckOutcome[]{
  const entries=index.schema==='compact-case-index@1'&&isRecord(index.by_commands)?Object.values(index.by_commands).flatMap(v=>Array.isArray(v)?v:[]):isRecord(index.entries)?Object.values(index.entries):[];
  const entities=new Map<string,{document:string;node:string;reference:string;keys:Set<string>}>();let unresolved=0;
  for(const row of entries){if(!isRecord(row)){unresolved++;continue;}const d=isRecord(row.data)?row.data:row,identity=structure(d.case_structure,catalog);if(!identity||typeof d.document!=='string'||typeof d.node!=='string'||typeof row.reference!=='string'){unresolved++;continue;}const key=JSON.stringify([d.document,d.node]),entity=entities.get(key)??{document:d.document,node:d.node,reference:row.reference,keys:new Set<string>()};entity.keys.add(identity.key);entities.set(key,entity);}
- const unknownFact=():string=>'源索引有 '+compact.unknownEntries+' 个用例缺本次查询所需的事实，未列入索引'+(compact.missingKeys?.length?'，请求的键 '+compact.missingKeys.join('、')+' 在已列出的用例里没有条目':'')+'；这些用例可能与草稿同命令，不能当作没有用例或没有重复；视图说明「'+(compact.sourceNotes?.join('；')||'无')+'」；下一步按视图说明补齐这些用例的事实后以新输入重开运行';
+ const unknownFact=():string=>'源索引有 '+compact.unknownEntries+' 个用例缺本次查询所需的事实，未列入索引'+(compact.missingKeys?.length?'，请求的键 '+compact.missingKeys.join('、')+' 在已列出的用例里没有条目':'')+'；这些用例可能与草稿同命令，不能当作没有用例或没有重复；视图说明“'+(compact.sourceNotes?.join('；')||'无')+'”；下一步按视图说明补齐这些用例的事实后以新输入重开运行';
  const coverage=(paths:string[]):string[]=>{
   const facts:string[]=[];const keys=paths.map(normalizeCommand),only=compact.only?.map(normalizeCommand);
   if(compact.invalidMetadata)facts.push('only 或 cut_keys 字段形状无效；下一步集成者修正核心元数据');

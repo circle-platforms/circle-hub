@@ -147,7 +147,7 @@ export const catalogInterpreter = defineInterpreter({
           if (best.signature.reference) grounds.push(best.signature.reference);
           const data = { command, head: headText, overload: best.overload, signature: best.signature.id ?? null, arguments: best.bindings };
           if(result.kind==='unchecked'){
-            phraseOutcomes.push({...unresolved(phraseBase,best.unchecked[0].constraint.reason,`${quoted(command)} 的参数约束未核对；${best.unchecked.map(gap=>gap.constraint.next_action).join('；')}`,{pointer,grounds,data:{...data,unchecked_constraints:best.unchecked}}),missing:[...new Set(best.unchecked.map(gap=>gap.constraint.missing))].join('；')});
+            phraseOutcomes.push({...unresolved(phraseBase,best.unchecked[0].constraint.reason,`${quoted(command)} 的参数约束未检查；${best.unchecked.map(gap=>gap.constraint.next_action).join('；')}`,{pointer,grounds,data:{...data,unchecked_constraints:best.unchecked}}),missing:[...new Set(best.unchecked.map(gap=>gap.constraint.missing))].join('；')});
           } else if (result.kind === 'violations') {
             const first = best.violations[0];
             phraseOutcomes.push(
@@ -187,7 +187,7 @@ export const catalogInterpreter = defineInterpreter({
         const data = { command, claims_present: claimsPresent, in_catalog: found.exists, ...(found.head !== undefined ? { head: found.head } : {}) };
         const why = 'misfit' in found && found.misfit ? `（有命令“${found.head}”，但${found.misfit}）` : '';
         if(found.exists===null){
-          claimOutcomes.push({...unresolved(base,found.unchecked[0].constraint.reason,`尚未核对 ${quoted(command)} 的参数约束，不能据此判断存在或不存在`,{pointer,grounds,data:{...data,unchecked_constraints:found.unchecked}}),missing:[...new Set(found.unchecked.map(gap=>gap.constraint.missing))].join('；')});
+          claimOutcomes.push({...unresolved(base,found.unchecked[0].constraint.reason,`尚未检查 ${quoted(command)} 的参数约束，不能据此判断存在或不存在`,{pointer,grounds,data:{...data,unchecked_constraints:found.unchecked}}),missing:[...new Set(found.unchecked.map(gap=>gap.constraint.missing))].join('；')});
         } else if (found.exists && claimsPresent) claimOutcomes.push(pass(base, `目录里有 ${quoted(command)}，与陈述一致`, { pointer, grounds, data }));
         else if (found.exists) {
           claimOutcomes.push(fail(base, 'core.catalog.membership_contradicted', `陈述说 ${quoted(command)} 不存在，目录里有这个命令`, { pointer, grounds, data }));
@@ -203,7 +203,7 @@ export const catalogInterpreter = defineInterpreter({
 
     if (phraseOutcomes.length === 0 && claimOutcomes.length === 0) {
       const note = missingNote(missing);
-      phraseOutcomes.push(pass(phraseBase, `没有需要按目录核对的命令（跳过 ${skipped} 条）${note.text}`, { data: { checked: 0, skipped, ...note.data } }));
+      phraseOutcomes.push(pass(phraseBase, `没有需要按目录检查的命令（跳过 ${skipped} 条）${note.text}`, { data: { checked: 0, skipped, ...note.data } }));
     }
     if (negative && table.negative) {
       const expect = table.negative.expect;

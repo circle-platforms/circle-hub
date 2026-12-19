@@ -492,7 +492,7 @@ read; results, run records and production results over the record limit; queries
 
 只有显式标记 epistemic=verified、verdict=pass 的组会升格，且每条 grounds 都按本次运行的读取范围核验。说明对象只接收 epistemic、verdict、message、grounds 和可选 data；considered、details、view 等附加元数据必须显式放在 data 内，不静默丢弃额外键。message 和 grounds 分别进入主张文字和根据，data 原样进入 statement.data。pointer 保留 /groups/<序号> 以回读冻结输出；投影输出不合格的拒绝不伪造调用参数 path，而在消息和包维护人的修正动作中说明位置与规则。
 
-投影说明统一是 cross_item 的提示用途事实，没有 requirement，不参与要求项满足或分区计数。Claim 不承载检查 tier，构造时也不传这个无效字段；回答按上述结构化位置和函数凭据标出“投影说明（提示，不参与要求项）”，不把它和条目检查事实混为同一用途，也不改变根据等级。
+投影说明统一是 cross_item 的提示用途事实，没有 requirement，不参与要求满足或分区计数。Claim 不承载检查 tier，构造时也不传这个无效字段；回答按上述结构化位置和函数凭据标出“投影说明（提示，不参与要求）”，不把它和条目检查事实混为同一用途，也不改变根据等级。
 
 ### Standing obligations and current read tiers
 
@@ -658,9 +658,9 @@ Startup-failure diagnostics retain the actual host errno/message for check and s
 exhaustion. Neither the submitted-result receipt nor persisted retry evidence carries those private causes; fixed
 check_error evidence and receipt idempotence are unchanged.
 
-部分结构拒绝保留原参数索引上的要求项与修复轮信息；只在回注槽位被明确重新归属时重算其轮数，不能用压紧后的 cross_item 索引给别的要求项记轮。
+部分结构拒绝保留原参数索引上的要求与修复轮信息；只在回注槽位被明确重新归属时重算其轮数，不能用压紧后的 cross_item 索引给别的要求记轮。
 
-整份提交因其他条目被拒绝时，回注 not_stored 优先保留该条目自身的准入拒绝及 skipped/补件动作，不用一般重交文案覆盖它。
+整份提交因其他条目被拒绝时，回注 not_stored 优先保留该条目自身的准入拒绝及 skipped/补件动作，不用一般重新提交文案覆盖它。
 
 ## Integration with hub-redesign dd65afbc
 
@@ -1207,12 +1207,12 @@ and stored run bytes stay unchanged.
 
 `runVisible(user, run)` answers whether `getRun` would answer for the run: it applies the same run-visibility rule (`visibleRun`: the account is enabled, the reader may view the run, and the run's grounds are readable) and reads neither submissions, results, requests nor withdrawal state. The console live stream asks it for every run event instead of reading the full detail once per subscriber and run; an engine without the port keeps the old `getRun(...) !== null` answer. The port keeps no verdict of its own (the stream's 30-second verdict cache is unchanged), so a revoked share is seen by the next question. It does not shorten the detail page, the export or the summary reads.
 
-T8：run-jobs@1 的未派发作业导出可选 missing_facts/next_action，并在已记录时保留 member_missing_facts；管理员与成员分别按现有权限取得原因。既有 outcome、逐条判定、来源身份和设备自报限定不改变。
+T8：run-jobs@1 的未派发作业导出可选 missing_facts/next_action，并在已记录时保留 member_missing_facts；管理员与用户分别按现有权限取得原因。既有 outcome、逐条判定、来源身份和设备自报限定不改变。
 
 
 T9（2026-11-16）：startFresh 已确认前序对调用者可见后，输入绑定或投影拒绝附本工作流同名输入槽的前序冻结身份（外部身份保留摘要）。仅披露已有事实，不增加缺省绑定或跨工作流推断；前序不可见时不读取或披露来源。
 
-决定 182（2026-11-20，模型 W06 R[8]）：`exportHistory(user, run, {limit})`（`run-history.ts`）列出同一被判对象此前在目标上的核验。被判对象的身份是运行里角色为 `subject` 的来源的外部标识去掉修订号，直接绑定的字节取引用。被问的运行和每个列出的运行都按运行导出的既有规则判断（`runReadableBy` 且 `mayExport`：运行者或管理员）；`mayExport` 现在是五个导出共用的一个函数，规则没有变。查找从派发的预订记录出发（读一次，交给每次读作业），最新的先看，按 32 个一批读运行记录，列满或看过 512 个为止；只列 `ended` 为 `done` 且效果结局为 `effective` 的作业，行取作业导出所用的同一份经核对的投影，读不到为 `null`。不写记录，不调模型。同时修正 `exportedJobs`：作业日志由具名管理员读（派发服务只向管理员答作业状态；2026-11-15 起读者不是管理员时这里会抛错，`/run-export/<运行>/jobs` 答 500），投影和缺失原因仍按读者自己的层级和身份给。
+决定 182（2026-11-20，模型 W06 R[8]）：`exportHistory(user, run, {limit})`（`run-history.ts`）列出同一被判对象此前在目标上的核验。被判对象的身份是运行里角色为 `subject` 的来源的外部标识去掉修订号，直接绑定的字节取引用。被问的运行和每个列出的运行都按运行导出的既有规则判断（`runReadableBy` 且 `mayExport`：运行者或管理员）；`mayExport` 现在是五个导出共用的一个函数，规则没有变。查找从派发的预订记录出发（读一次，交给每次读作业），最新的先看，按 32 个一批读运行记录，列满或看过 512 个为止；只列 `ended` 为 `done` 且效果结局为 `effective` 的作业，行取作业导出所用的同一份经验证的投影，读不到为 `null`。不写记录，不调模型。同时修正 `exportedJobs`：作业日志由具名管理员读（派发服务只向管理员答作业状态；2026-11-15 起读者不是管理员时这里会抛错，`/run-export/<运行>/jobs` 答 500），投影和缺失原因仍按读者自己的层级和身份给。
 
 ## A run that builds a knowledge base (goal page step 08 kind 12)
 

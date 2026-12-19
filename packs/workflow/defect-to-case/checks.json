@@ -11,7 +11,7 @@
       "applies": "item",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 shape：起草用例符合团队用例结构（非空标题至多200字、至少一步带命令行、至少一个期望结果、优先级1到3、标签属于团队模板类别、同次提交无重复用例、反向用例标记 negative）"
+      "basis": "要求 shape：起草用例符合团队用例结构（非空标题最多200字、至少一步带命令行、至少一个预期结果、优先级1到3、标签属于团队模板类别、同次提交无重复用例、反向用例标记 negative）"
     },
     {
       "id": "commands_catalog",
@@ -26,7 +26,7 @@
       "catalog": "commands@1",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 commands：起草用例的命令行在锁定构建的命令目录中解析，参数类型、取值范围和枚举合法"
+      "basis": "要求 commands：起草用例的命令行在锁定构建的命令目录中解析，参数类型、取值范围和枚举合法"
     },
     {
       "id": "commands_refutation",
@@ -39,11 +39,11 @@
       "catalog": "commands@1",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 commands：expects_refutation 与 negative 均为 true 的用例必须被目录反驳，被目录接受则违规；expects_refutation 为 false 的用例被目录反驳则违规"
+      "basis": "要求 commands：expects_refutation 与 negative 均为 true 的用例必须被目录反驳，被目录接受则违规；expects_refutation 为 false 的用例被目录反驳则违规"
     },
     {
       "id": "grounded_quotes",
-      "title": "期望结果逐字引文核对",
+      "title": "预期结果逐字引文验证",
       "interpreter": "quote@1",
       "table": "tables/quotes.json",
       "applies": "item",
@@ -53,7 +53,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 grounded：每个期望结果带有逐字引文，引文必须逐字出现在缺陷修复说明或手册中"
+      "basis": "要求 grounded：每个预期结果带有逐字引文，引文必须逐字出现在缺陷修复说明或手册中"
     },
     {
       "id": "grounded_sources",
@@ -69,11 +69,11 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 grounded：引文只许本条缺陷由 settings.bug_fix_field 声明的修复字段，或 settings.bug_fix_actions 收进 fix_notes 的 comment，或 manual 输入绑定的同版本线手册，按冻结原件身份核验"
+      "basis": "要求 grounded：引文只许本条缺陷由 settings.bug_fix_field 声明的修复字段，或 settings.bug_fix_actions 收进 fix_notes 的 comment，或 manual 输入绑定的同版本线手册，按冻结原件身份核验"
     },
     {
       "id": "grounded_reading",
-      "title": "期望结果文字逐字核对",
+      "title": "预期结果文字逐字验证",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkGroundedReading"
@@ -81,7 +81,7 @@
       "applies": "item",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 grounded：期望文字必须是自身引文的非空逐字片段，全部空白、大小写、标点、字符宽度和 Unicode 规范化形式都不能改",
+      "basis": "要求 grounded：预期结果文字必须是自身引文的非空逐字片段，全部空白、大小写、标点、字符宽度和 Unicode 规范化形式都不能改",
       "reads": {
         "roles": [
           "subject",
@@ -122,7 +122,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "advisory",
-      "basis": "R7：只比较作者声明的完整命令身份、规范类型参数与期望引文身份，保留次序/重复/after；缺结构或范围事实为未知并补证"
+      "basis": "R7：只比较作者声明的完整命令身份、规范类型参数与预期结果引文身份，保留次序/重复/after；缺结构或范围事实为未知并补证"
     },
     {
       "id": "refutation_catalog",
@@ -137,7 +137,7 @@
       "catalog": "commands@1",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "R4/R7：只按冻结树完整签名核对显式成员主张，反向例外只来自精确类型声明"
+      "basis": "R4/R7：只按冻结树完整签名检查显式成员主张，反向例外只来自精确类型声明"
     },
     {
       "id": "fixed_status",

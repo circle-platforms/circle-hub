@@ -2,7 +2,7 @@
   "id": "cited_none",
   "source": "author",
   "check": "cited_commands",
-  "note": "普通用例的发现没有引用命令行：没有要核对的",
+  "note": "普通用例的发现没有引用命令行：没有要检查的",
   "subject": {
     "item": "sample:c1",
     "location": "src:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/kityminder@1/n/c1",

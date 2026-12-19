@@ -250,7 +250,7 @@ export function projectDocuments(input: unknown, options: ProjectOptions = {}): 
   const caseIndex = readCaseIndex(input, agileDocuments);
   if (caseIndex !== null && 'error' in caseIndex) return { ...caseIndex, warnings: warnings.list() };
   // The Hub bound an index truncated only by unknown entries (workflow.json case_index unknown_entries: disclose).
-  if (caseIndex?.unknown_only === true) warnings.note({ code: `${PACK}.index_unknown_entries`, message: `用例索引只因 ${caseIndex.unknown_entries} 个用例缺查询所需的事实而截断：这些用例没有计入或没给命令，按命令覆盖记未知，不当作没有用例或缺类别。视图说明「${caseIndex.notes.join('；')}」。下一步：按视图说明补齐这些用例的事实后，重新读取 case_index 并重跑`, data: { unknown_entries: caseIndex.unknown_entries } });
+  if (caseIndex?.unknown_only === true) warnings.note({ code: `${PACK}.index_unknown_entries`, message: `用例索引只因 ${caseIndex.unknown_entries} 个用例缺查询所需的事实而截断：这些用例没有计入或没给命令，按命令覆盖记未知，不当作没有用例或缺类别。视图说明“${caseIndex.notes.join('；')}”。下一步：按视图说明补齐这些用例的事实后，重新读取 case_index 并重跑`, data: { unknown_entries: caseIndex.unknown_entries } });
 
   const admitted = new Map(documents.map(document => [document.id, commandCoverage(template, document.id, document.cases.cases.map(c => ({ id: c.id, visit: c.visit, categories: [] })), caseIndex, [], document.uploaded, {}, caseRule, caseRevisionNodes(document.cases))]));
   const skips = readSkips(parameters.skipped, template, documents, admitted);

@@ -27,13 +27,13 @@ import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
-  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个上机验证作业没有发到设备，不算一轮上机，也不返工：按 missing_facts 的原因和下一步处理` : null;
+  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理` : null;
   if (!round.ended) return null;
   const blamed = culprits(round.rows), total = round.rows.length;
   const wrong = round.rows.filter((row) => failed(row, blamed)).length, open = round.rows.filter((row) => row.verdict !== 'pass').length - wrong;
-  if (wrong) return `这一轮上机 ${total} 条里 ${wrong} 条没有通过`;
-  if (open) return `这一轮上机 ${total} 条里 ${open} 条的报告不完整、还没有结论${open < total ? `，其余 ${total - open} 条通过` : ''}`;
-  return `这一轮上机 ${total} 条全部通过`;
+  if (wrong) return `这一轮测试执行 ${total} 条里 ${wrong} 条未通过`;
+  if (open) return `这一轮测试执行 ${total} 条里 ${open} 条的报告不完整、没有得出结论${open < total ? `，其余 ${total - open} 条通过` : ''}`;
+  return `这一轮测试执行 ${total} 条全部通过`;
 }
 
 const SOURCE = /^src:([0-9a-f]{64})$/;
@@ -102,7 +102,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     const jobsUrl = `${origin}/run-export/${args.run}/jobs`;
     const started = timing.now(), deadline = started + wait * 1000;
     const initialBudget = wait ? Math.min(retry?.maxWaitMs ?? READ_RETRY_BUDGET_MS, wait * 1000) : retry?.maxWaitMs;
-    const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '上机作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取'); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
+    const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '测试执行作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取'); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
     const initial = await getRetryingWithMeta(jobsUrl, bearer, { ...readRetry, ...(initialBudget !== undefined ? { maxWaitMs: initialBudget } : {}) });
     let { answer: listed, own: jobs } = parsed(initial.bytes);
     let pendingRetryAfterMs: number | null = pollHintMs(listed, initial.retryAfterMs);
@@ -118,12 +118,16 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ended: jobs.map((job) => job.ended ?? 'running'),
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
-      process.stderr.write(`等待上机验证结束，最多 ${wait} 秒；结束后保存设备输出\n`);
-      while (!jobs.length || jobs.some((job) => job.ended === null)) {
+      process.stderr.write(`等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
+      while (
+        !jobs.length ||
+        jobs.some((job) => job.ended === null) ||
+        (pendingRetryAfterMs !== null && jobs.every((job) => job.outcome === 'not_dispatched'))
+      ) {
         const now = timing.now();
         if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
-          const fact = '尚未开始上机验证，设备输出尚未保存';
-          throw new OperationTimeoutError(fact, '原样再做一次脚本合并，查看 Hub 的上机验证说明', {
+          const fact = '尚未开始测试执行，设备输出尚未保存';
+          throw new OperationTimeoutError(fact, '原样再做一次脚本合并，查看 Hub 的测试执行说明', {
             name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
           }, SYSEXITS.EX_TEMPFAIL);
         }
@@ -134,7 +138,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
               name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact },
             }, SYSEXITS.EX_UNAVAILABLE);
           }
-          const fact = `等了 ${wait} 秒，上机验证还没有结束，设备输出尚未保存`;
+          const fact = `等了 ${wait} 秒，测试执行还没有结束，设备输出尚未保存`;
           throw new OperationTimeoutError(fact, '用同一命令继续等待', {
             name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
           }, SYSEXITS.EX_TEMPFAIL);
@@ -176,7 +180,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           } else if (error instanceof HubReplyError) {
             lastPollFailure = { reason: error.message, status: error.status };
           } else {
-            lastPollFailure = { reason: error instanceof CallFailure ? error.fact : '读取上机验证状态失败' };
+            lastPollFailure = { reason: error instanceof CallFailure ? error.fact : '读取测试执行状态失败' };
           }
         }
         if (pollResult) {
@@ -189,7 +193,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
       }
     }
-    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始上机验证', '--run 使用已开始上机验证的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
+    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始测试执行', '--run 使用已开始测试执行的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'jobs.json', bytes: json(listed) }];
     const withheld: string[] = [];
     const piece = async (reference: string | null | undefined, name: string): Promise<string | null> => {
@@ -198,7 +202,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       let bytes: Uint8Array;
       try { bytes = await getRetrying(`${origin}/run-export/${args.run}/sources/${sha}`, bearer, readRetry); }
       catch (error) { if (error instanceof HubReplyError && error.status === 403) { withheld.push(`${name}，没有读取这份设备输出的权限`); return null; } throw error; }
-      if (sha256(bytes) !== sha) failCall('invalid_parameters', `${name} 与 Hub 保存的设备输出摘要不一致，设备输出尚未保存`, '重新读取并核对该设备输出原件后重试');
+      if (sha256(bytes) !== sha) failCall('invalid_parameters', `${name} 与 Hub 保存的设备输出摘要不一致，设备输出尚未保存`, '重新读取并检查该设备输出原件后重试');
       outputs.push({ name, bytes });
       return name;
     };
@@ -236,7 +240,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       const rows: Array<Record<string, unknown>> = [];
       const built: Array<{ entry: Record<string, unknown>; reach: ReachRow }> = [];
       const review = (job.rows ?? []).length ? await reviewOf(job.plan_run) : null;
-      if (typeof review === 'string') passReview.unread.push(`缺少执行器规则或自动化用例，尚未核对设备输出，也未列出被设备拒绝执行的命令`);
+      if (typeof review === 'string') passReview.unread.push(`缺少执行器规则或自动化用例，尚未检查设备输出，也未列出被设备拒绝执行的命令`);
       else if (review?.markers.length) {
         passReview.markers = Math.max(passReview.markers ?? 0, review.markers.length);
         if (review.assertions === null && !passesUnread.has(job.plan_run)) {
@@ -245,7 +249,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
       }
       for (const row of job.rows ?? []) {
-        if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '原始用例的编号不能作为设备输出的目录名', '核对原始用例编号格式并重新导出后重试');
+        if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '测试用例的编号不能作为设备输出的目录名', '检查测试用例编号格式并重新导出后重试');
         const log = await piece(row.evidence?.log, join(folder, 'cases', row.item, 'log.txt'));
         let dropped: RowAudit | null = null;
         if (row.verdict === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
@@ -324,7 +328,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<number> {
   try {
     const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>]') as Record<string, string>;
-    if (!RUN_ID.test(args.run)) failExit('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次上机验证的编号后重试', { exitCode: SYSEXITS.EX_USAGE });
+    if (!RUN_ID.test(args.run)) failExit('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次测试执行的编号后重试', { exitCode: SYSEXITS.EX_USAGE });
     const wait = args.wait === undefined ? 0 : Number(args.wait);
     if (args.wait !== undefined && !(/^[1-9][0-9]{0,4}$/.test(args.wait) && wait <= WAIT_MAX_SECONDS)) failExit('invalid_parameters', '--wait 不在允许范围内', `填写 1 到 ${WAIT_MAX_SECONDS} 的整数秒数后重试`, { exitCode: SYSEXITS.EX_USAGE });
     const origin = parseHubOrigin(args.hub);

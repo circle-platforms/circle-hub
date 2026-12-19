@@ -91,7 +91,7 @@ test('the limits of the Hub\'s selection are the local runner\'s, with the Hub\'
   const tooLong = selectedCatalog(nodes, { base: '/commands', lines: ['x'.repeat(8193)] });
   assert.deepEqual(tooMany, tooLong);
   assert.ok('missing' in tooMany && evaluate.includes(tooMany.missing), 'the selection error the Hub words in evaluate.ts');
-  assert.ok(evaluate.includes('缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替'), 'the unreadable-path words of evaluate.ts');
+  assert.ok(evaluate.includes('缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替'), 'the unreadable-path words of evaluate.ts');
 });
 
 test('what the local runner makes of a function\'s output is what the Hub\'s runCheck makes of it', async () => {

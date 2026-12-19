@@ -60,7 +60,7 @@ describe('a forced release is taken on what the member was shown', () => {
     assert.ok(early.text.includes(`自 ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} 起占用`), early.text);
     assert.doesNotMatch(early.text, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, 'no instant in UTC');
     assert.match(early.text, /已持续 12000 秒/, 'for how long');
-    assert.match(early.text, /还没有向使用者说明过/);
+    assert.match(early.text, /还没有向用户说明过/);
     assert.match(early.text, /没有释放/);
     assert.equal(early.ok ? undefined : early.data?.confirmation_required, true);
     assert.equal(holderOf(store), '成员乙', 'nothing was released');
@@ -89,7 +89,7 @@ describe('a forced release is taken on what the member was shown', () => {
     assert.equal((await store.forceReleaseAsync(OWNER, { bed_id: 'bed-a', reason: '主人要用' })).ok, false, 'the owner is shown');
     const colleague = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true });
     assert.equal(colleague.ok, false);
-    assert.match(colleague.text, /还没有向使用者说明过/);
+    assert.match(colleague.text, /还没有向用户说明过/);
     assert.equal(holderOf(store), '成员乙');
     assert.equal((await store.forceReleaseAsync(OWNER, { bed_id: 'bed-a', reason: '主人要用', confirmed: true })).ok, true, 'what the owner was shown is his');
   });
@@ -266,7 +266,7 @@ describe('an install is taken on what the member was told', () => {
     await withInstallScene(async (kit) => {
       const early = await kit.upgrade(OWNER, NEW, { confirmed: true });
       assert.equal(early.ok, true, 'a request for the decision is not a failure');
-      assert.match(early.text, /^调用里写了确认，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。/);
+      assert.match(early.text, /^调用里写了确认，但还没有向用户说明过要装多久、会改动哪些设备，所以没有装。/);
       assert.match(early.text, /300 秒/);
       assert.equal(early.ok ? early.data.confirmation_required : undefined, true);
       assert.deepEqual(kit.fleet.steps, []);
@@ -280,7 +280,7 @@ describe('an install is taken on what the member was told', () => {
     await withInstallScene(async (kit) => {
       assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
       const other = await kit.upgrade(OWNER, OTHER, { confirmed: true });
-      assert.match(other.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/, 'told about one build, asked to install another');
+      assert.match(other.text, /^用户确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/, 'told about one build, asked to install another');
       assert.match(other.text, /180 秒/, 'and told about the one he asks for');
       assert.deepEqual(kit.fleet.steps, []);
       assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
@@ -290,7 +290,7 @@ describe('an install is taken on what the member was told', () => {
       bed.inventory.devices[0]!.installed_build = OTHER;
       kit.store.seed(bed);
       const changed = await kit.upgrade(COLLEAGUE, NEW, { confirmed: true });
-      assert.match(changed.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/);
+      assert.match(changed.text, /^用户确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/);
       assert.deepEqual(kit.fleet.steps, []);
       assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
       assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
@@ -303,7 +303,7 @@ describe('an install is taken on what the member was told', () => {
       const plan = told.ok ? told.data.plan : undefined;
       assert.match(String(plan), /^[0-9a-f]{16}$/, 'the first answer names the plan');
       assert.match(told.text, /300 秒/);
-      assert.equal(told.text.includes('这次安装不用使用者确认：请把要多久告诉他，然后带 plan="' + String(plan) + '" 再调用，才开始装。'), true, told.text);
+      assert.equal(told.text.includes('这次安装不用用户确认：请把要多久告诉他，然后带 plan="' + String(plan) + '" 再调用，才开始装。'), true, told.text);
       assert.deepEqual(kit.fleet.steps, [], 'telling touches nothing');
       const done = await kit.upgrade(OWNER, NEW, { plan: plan! });
       assert.equal(done.ok, true, done.text);
@@ -317,12 +317,12 @@ describe('an install is taken on what the member was told', () => {
     await withInstallScene(async (kit) => {
       // A plan nobody was told: the answer is the disclosure, and it says why nothing was installed.
       const early = await kit.upgrade(OWNER, NEW, { plan: '0'.repeat(16) });
-      assert.match(early.text, /^调用里带了安装计划，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。/);
+      assert.match(early.text, /^调用里带了安装计划，但还没有向用户说明过要装多久、会改动哪些设备，所以没有装。/);
       assert.deepEqual(kit.fleet.steps, []);
       const plan = early.ok ? early.data.plan! : '';
       // The owner's plan is not the colleague's: he was told nothing, and a plan names its member.
       const others = await kit.upgrade(COLLEAGUE, NEW, { plan });
-      assert.match(others.text, /^调用里带了安装计划，但还没有向使用者说明过/);
+      assert.match(others.text, /^调用里带了安装计划，但还没有向用户说明过/);
       assert.notEqual(others.ok ? others.data.plan : plan, plan, 'the colleague is named a plan of his own');
       assert.deepEqual(kit.fleet.steps, []);
       // Told about one build, the plan does not install another.
@@ -347,13 +347,13 @@ describe('an install is taken on what the member was told', () => {
   test('switching versions is his to decide: a plan alone does not install, and no plan is named; his confirmation after he was told does', async () => {
     await withInstallScene(async (kit) => {
       const told = await kit.upgrade(OWNER, NEW, { switching: true });
-      assert.match(told.text, /换版本由使用者自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。/);
+      assert.match(told.text, /换版本由用户自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。/);
       assert.equal(told.ok ? 'plan' in told.data : true, false, 'no plan is named for an install he decides');
       // The plan a call that is not a switch would be named does not carry a switch.
       const plain = await kit.upgrade(OWNER, NEW);
       const plan = plain.ok ? plain.data.plan! : '';
       const only = await kit.upgrade(OWNER, NEW, { switching: true, plan });
-      assert.match(only.text, /^换版本要使用者自己确认，只带安装计划不够，所以没有装。/);
+      assert.match(only.text, /^换版本要用户自己确认，只带安装计划不够，所以没有装。/);
       assert.deepEqual(kit.fleet.steps, []);
       assert.equal((await kit.upgrade(OWNER, NEW, { switching: true, confirmed: true })).ok, true);
       assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
@@ -369,10 +369,10 @@ describe('an install is taken on what the member was told', () => {
       // Back to the other build, and the call does not say it is a switch.
       const told = await kit.upgrade(OWNER, OLD);
       assert.match(told.text, /120 秒/);
-      assert.match(told.text, /换版本由使用者自己决定/);
+      assert.match(told.text, /换版本由用户自己决定/);
       assert.equal(told.ok ? 'plan' in told.data : true, false);
       const only = await kit.upgrade(OWNER, OLD, { plan: first.ok ? first.data.plan! : '' });
-      assert.match(only.text, /^换版本要使用者自己确认，只带安装计划不够，所以没有装。/);
+      assert.match(only.text, /^换版本要用户自己确认，只带安装计划不够，所以没有装。/);
       assert.equal(kit.fleet.steps.length, after, 'nothing was installed');
       assert.equal((await kit.upgrade(OWNER, OLD, { confirmed: true })).ok, true);
       assert.deepEqual(buildsOf(kit.store), [OLD, OLD]);
@@ -380,7 +380,7 @@ describe('an install is taken on what the member was told', () => {
       assert.equal((await kit.release(OWNER)).ok, true);
       assert.equal((await kit.acquire(OWNER)).ok, true);
       const fresh = await kit.upgrade(OWNER, NEW);
-      assert.match(fresh.text, /这次安装不用使用者确认/);
+      assert.match(fresh.text, /这次安装不用用户确认/);
       assert.equal((await kit.upgrade(OWNER, NEW, { plan: fresh.ok ? fresh.data.plan! : '' })).ok, true);
       assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
     });
@@ -398,7 +398,7 @@ describe('an install is taken on what the member was told', () => {
       const back = await kit.upgrade(OWNER, OLD, { switching: true, confirmed: true });
       assert.match(back.text, /所以没有装。/);
       assert.match(back.text, /120 秒/);
-      assert.match(back.text, /换版本由使用者自己决定：请把这些告诉他，问他是否装/);
+      assert.match(back.text, /换版本由用户自己决定：请把这些告诉他，问他是否装/);
       assert.equal(kit.fleet.steps.length, after);
     });
   });
@@ -466,7 +466,7 @@ describe('an install is taken on what the member was told', () => {
       assert.equal(absent.ok, false);
       assert.match(absent.text, /Rel_NOPE_9/);
       assert.match(absent.text, /版本服务器/);
-      assert.match(absent.text, /没有设备被改动。请找 Hub 管理员核对版本服务器上的这个版本。/);
+      assert.match(absent.text, /没有设备被改动。请找 Hub 管理员检查版本服务器上的这个版本。/);
       assert.doesNotMatch(absent.text, /主人/);
       assert.deepEqual(kit.fleet.steps, []);
     });

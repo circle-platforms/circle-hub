@@ -86,10 +86,10 @@ export async function defaultPredecessorInputs(ctx:EngineContext,workflow:Loaded
   if(predecessor!==null&&resultSlots.length>0){
     for(const slot of resultSlots){
       const expected=slot.default_from_predecessor!.pack;
-      if(packIdOf(predecessor.body.pack)!==expected)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`输入槽 ${slot.slot} 声明的前驱包是 ${expected}，给出的前驱来自 ${predecessor.body.pack}`,{path:'/predecessor',fix:`用 ${expected} 的运行作为 predecessor，或显式提供输入并按任务包规则核对`})]);
+      if(packIdOf(predecessor.body.pack)!==expected)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`输入槽 ${slot.slot} 声明的前驱包是 ${expected}，给出的前驱来自 ${predecessor.body.pack}`,{path:'/predecessor',fix:`用 ${expected} 的运行作为 predecessor，或显式提供输入并按任务包规则检查`})]);
     }
     const result=await latestSubmittedResult(ctx,predecessor);
-    if(result===null)throw new Refusal(resultSlots.map(slot=>protocolError('SUBMISSION_SCHEMA_VIOLATION',`输入槽 ${slot.slot} 缺少前驱 ${predecessor.body.run} 的已受理提交验证结果`,{path:'/inputs/'+slot.slot,fix:'先让前驱运行按回执改正并重新提交，被受理后再开始复核；也可在此槽显式给出待核对的结果引用'})));
+    if(result===null)throw new Refusal(resultSlots.map(slot=>protocolError('SUBMISSION_SCHEMA_VIOLATION',`输入槽 ${slot.slot} 缺少前驱 ${predecessor.body.run} 的已受理提交验证结果`,{path:'/inputs/'+slot.slot,fix:'先让前驱运行按回执改正并重新提交，被受理后再开始复核；也可在此槽显式给出待检查的结果引用'})));
     const reference=recReference(result.digest);
     for(const slot of resultSlots){
       current={...current,[slot.slot]:slot.many?[{reference}]:{reference}};
@@ -101,7 +101,7 @@ export async function defaultPredecessorInputs(ctx:EngineContext,workflow:Loaded
       const named=slot.default_from_predecessor?.slot;
       if(named===undefined)continue;
       const expected=slot.default_from_predecessor!.pack;
-      if(packIdOf(predecessor.body.pack)!==expected)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`输入槽 ${slot.slot} 声明的前驱包是 ${expected}，给出的前驱来自 ${predecessor.body.pack}`,{path:'/predecessor',fix:`用 ${expected} 的运行作为 predecessor，或显式提供输入并按任务包规则核对`})]);
+      if(packIdOf(predecessor.body.pack)!==expected)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`输入槽 ${slot.slot} 声明的前驱包是 ${expected}，给出的前驱来自 ${predecessor.body.pack}`,{path:'/predecessor',fix:`用 ${expected} 的运行作为 predecessor，或显式提供输入并按任务包规则检查`})]);
       const found=predecessor.body.sources.filter(source=>source.slot===named);
       if(found.length!==1)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION',`前驱 ${predecessor.body.run} 没有唯一的冻结输入槽 ${named}`,{path:'/inputs/'+slot.slot,fix:`在 inputs.${slot.slot} 显式给出对象，或换一个绑定了 ${named} 的前驱运行`})]);
       const source=found[0];
@@ -175,6 +175,6 @@ export function predecessorInputRefusal(error:unknown,predecessor:RunRecord|null
  const slots=new Set(workflow.workflow.inputs.map(input=>input.slot));
  const sources=predecessor.sources.filter(source=>source.slot!==undefined&&slots.has(source.slot));
  if(!sources.length)throw error;
- const hint=`前序冻结输入：${sources.map(source=>`${source.slot}=${source.external??source.reference}`).join('；')}。按本工作流输入说明核对后显式填写，未自动沿用或改变绑定`;
+ const hint=`前序冻结输入：${sources.map(source=>`${source.slot}=${source.external??source.reference}`).join('；')}。按本工作流输入说明检查后显式填写，未自动沿用或改变绑定`;
  throw new Refusal(error.errors.map(row=>({...row,fix:`${row.fix??''}；${hint}`})),error.adminNote);
 }

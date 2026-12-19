@@ -24,7 +24,7 @@ test('historical results retain each original case conclusion and its unknown st
   const value=legacy();const original=canonicalJson(value);
   const text=render(reference,value);
   assert.match(text,/^原始用例 端口越界：.*状态未确认；判断错误；原因编写模型的问题/m);
-  assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步使用者核对资料后重新交给 Hub 检查；决定者程序$/m);
+  assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步用户检查资料后重新交给 Hub 检查；决定者程序$/m);
   assert.match(text,/^原始用例 已废弃：.*状态未知；原因还没查清/m);
   assert.doesNotMatch(text,/doc-1:n9|rec:|要求项（|问题与未知|出口未写|缺失事实未写/);
   assert.equal(canonicalJson(value),original);
@@ -35,7 +35,7 @@ for(const [suffix,select] of [
   ['#/partitions/accepted/1',(v:any)=>v.partitions.accepted[1]],
 ] as const)test('historical partition pointer keeps item layout '+suffix,()=>{
   const value=select(legacy());const text=render(reference+suffix,value);
-  assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步使用者核对资料后重新交给 Hub 检查；决定者程序$/m);
+  assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步用户检查资料后重新交给 Hub 检查；决定者程序$/m);
   assert.doesNotMatch(text,/doc-1:n9|catalog|出口未写|缺失事实未写/);
 });
 
@@ -45,7 +45,7 @@ for(const [suffix,select] of [
   const text=render(reference,value);
   const lines=text.split('\n').filter(line=>line.startsWith('原始用例 合成历史条目'));
   assert.equal(lines.length,500);
-  assert.ok(lines.every(line=>line.includes('状态未知；原因缺资料；下一步使用者核对资料后重新交给 Hub 检查；决定者程序')));
+  assert.ok(lines.every(line=>line.includes('状态未知；原因缺资料；下一步用户检查资料后重新交给 Hub 检查；决定者程序')));
   assert.ok(lines[0].startsWith('原始用例 合成历史条目0很'));
   assert.ok(lines[499].startsWith('原始用例 合成历史条目499很'));
   assert.doesNotMatch(text,/legacy:|出口未写|缺失事实未写|下一页|个字符为限/);

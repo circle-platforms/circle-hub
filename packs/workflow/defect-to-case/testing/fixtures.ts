@@ -76,7 +76,7 @@ export const INCOMPLETE_INDEX_VIEW: IndexView = {
 };
 
 /** The note the knowledge views write for cases whose steps are not complete commands (missing fact and next action). */
-export const UNKNOWN_COMMANDS_NOTE = '2 条用例来源缺完整命令身份，不能认为命令集合为空；下一步核对锁定命令树或补完整命令后重读';
+export const UNKNOWN_COMMANDS_NOTE = '2 条用例来源缺完整命令身份，不能认为命令集合为空；下一步检查锁定命令树或补完整命令后重读';
 
 /** A narrowed view truncated only because two cases' facts are unknown (unknown_only): what the Hub binds for this slot. */
 export const UNKNOWN_ONLY_INDEX_VIEW: IndexView = {

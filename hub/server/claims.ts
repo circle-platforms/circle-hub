@@ -29,7 +29,7 @@ export function coverageText(coverage: Coverage | undefined): string | null {
 
 /** One renderer per display field; a field added to DISPLAY_ORDER without one fails to compile. */
 const fieldsOf = ({ of: labelOf }: Labels) => ({
-  位置: (c) => join([c.item && `条目 ${c.item}`, c.requirement && `要求项 ${c.requirement}`, c.pointer]),
+  位置: (c) => join([c.item && `条目 ${c.item}`, c.requirement && `要求 ${c.requirement}`, c.pointer]),
   陈述: (c) =>
     join([
       c.statement.text,
@@ -188,8 +188,8 @@ const REASON_ATTRIBUTION = {
 export const DEFAULT_ITEM_LABEL = '条目';
 
 const NEXT_STEP = {
-  reread: '程序重新读取资料', reconcile: '程序重新核对资料', observe: '程序重新观察',
-  request: '使用者补齐资料', rerun: (item: string) => `使用者重新核对${item}`, reevaluate: '程序重新核对结论',
+  reread: '程序重新读取资料', reconcile: '程序重新检查资料', observe: '程序重新观察',
+  request: '用户补齐资料', rerun: (item: string) => `用户重新检查${item}`, reevaluate: '程序重新检查结论',
 } as const satisfies Record<ExitAction, string | ((item: string) => string)>;
 
 export function userReason(layer: Pick<LayerResult, 'attribution' | 'reason'>): string {
@@ -197,7 +197,7 @@ export function userReason(layer: Pick<LayerResult, 'attribution' | 'reason'>): 
 }
 
 export function userNextStep(layer: Pick<LayerResult, 'exit'>, item: string = DEFAULT_ITEM_LABEL): string {
-  if (layer.exit === undefined) return '使用者核对资料后重新交给 Hub 检查';
+  if (layer.exit === undefined) return '用户检查资料后重新交给 Hub 检查';
   const step = NEXT_STEP[layer.exit.action];
   return typeof step === 'function' ? step(item) : step;
 }
@@ -211,7 +211,7 @@ export function userClaimText(claim: Claim, item: string = DEFAULT_ITEM_LABEL): 
   const judgment = unknown ? undefined : verdict;
   const parts = [claim.statement.text, `状态${status}`, judgment === undefined ? undefined : `判断${judgment}`];
   if (unknown || judgment === '错误') {
-    parts.push(`原因${USER_REASON[partial ? 'data_gap' : claim.statement.reason === undefined ? 'unattributed' : REASON_ATTRIBUTION[claim.statement.reason]]}`, `下一步由使用者核对${item}和资料`);
+    parts.push(`原因${USER_REASON[partial ? 'data_gap' : claim.statement.reason === undefined ? 'unattributed' : REASON_ATTRIBUTION[claim.statement.reason]]}`, `下一步由用户检查${item}和资料`);
   }
   const quotes = claim.resolutions?.filter(value => !value.references.includes(value.text)).map(value => value.text) ?? [];
   if (quotes.length) parts.push(`证据${quotes.join('；')}`);

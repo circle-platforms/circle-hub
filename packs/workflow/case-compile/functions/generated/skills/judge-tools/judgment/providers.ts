@@ -87,7 +87,7 @@ export function validatePlumbBaseUrl(rawUrl: string, allowInsecureHttp = false):
   if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new JudgeCallError('invalid_parameters', '网关 URL 不允许包含凭据、查询参数或片段', '请仅保留协议、主机、端口与可选基础路径');
   if (parsed.protocol === 'https:') return trimmed.replace(/\/+$/u, '');
   if (parsed.protocol === 'http:') {
-    if (!isLoopback(parsed.hostname) && !allowInsecureHttp) throw new JudgeCallError('permission_denied', `非回环地址禁止使用明文 HTTP（${parsed.hostname}）`, '请改用 https:// 与 --ca-file（或显式启用非安全本地调试选项）');
+    if (!isLoopback(parsed.hostname) && !allowInsecureHttp) throw new JudgeCallError('permission_denied', `非回环地址不能使用明文 HTTP（${parsed.hostname}）`, '请改用 https:// 与 --ca-file（或显式启用非安全本地调试选项）');
     return trimmed.replace(/\/+$/u, '');
   }
   throw new JudgeCallError('invalid_parameters', `不支持的网关协议 ${parsed.protocol}`, '仅支持 https:（及回环地址 http:）');
@@ -119,10 +119,13 @@ function gateForAnswer(answer: NormalizedJudgmentAnswer, input: JudgeBatchInput,
   return s >= passAt ? { action: 'pass', advisory_only: false } : s <= rejectAt ? { action: 'reject', advisory_only: false } : { action: 'review', advisory_only: false, reason: '分数位于复核区间' };
 }
 
+const isWireUnconfirmed = (v: unknown): boolean => v === 'unconfirmed' || v === '未确认';
+const isWireModel = (v: unknown): boolean => v === 'model' || v === '模型';
+
 const buildResult = (rawAns: Record<string, unknown>, input: JudgeBatchInput, mv: string, keepChoiceProb = false): JudgmentResultEntry => {
   const { answer, gate } = normalizeAnswerEntry(rawAns);
   if (keepChoiceProb && answer.type === 'choice' && answer.probabilities?.[answer.choice] !== undefined) answer.confidence = answer.probabilities[answer.choice];
-  return { answer, gate: gateForAnswer(answer, input, gate), disclosure: { status: '未确认', decided_by: '模型', model_version: mv } };
+  return { answer, gate: gateForAnswer(answer, input, gate), disclosure: { status: 'unconfirmed', decided_by: 'model', model_version: mv } };
 };
 
 function caFingerprintOk(sock: TLSSocket, sha: string, caPem?: string): boolean {
@@ -174,7 +177,7 @@ export class PlumbJudgmentProvider implements JudgmentProvider {
     const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined), ...(bodyStr ? { 'Content-Length': String(Buffer.byteLength(bodyStr)) } : {}) };
     return await new Promise((resolve, reject) => {
       const req = (t.protocol === 'https:' ? https : http).request({ protocol: t.protocol, hostname: t.hostname, port: t.port || (t.protocol === 'https:' ? 443 : 80), path: `${t.pathname}${t.search}`, method: init.method ?? 'GET', headers, timeout: timeoutMs, ...(t.protocol === 'https:' ? { rejectUnauthorized: true, ...(ca ? { ca } : {}) } : {}) }, (res) => {
-        if (t.protocol === 'https:' && this.caSha && !caFingerprintOk(res.socket as TLSSocket, this.caSha, ca)) { res.resume(); req.destroy(); reject(new JudgeCallError('permission_denied', '网关 TLS 证书链路指纹与预设 --ca-sha256 不匹配', '请核对网关证书后再连接', { code: 'ca_fingerprint_mismatch' })); return; }
+        if (t.protocol === 'https:' && this.caSha && !caFingerprintOk(res.socket as TLSSocket, this.caSha, ca)) { res.resume(); req.destroy(); reject(new JudgeCallError('permission_denied', '网关 TLS 证书链路指纹与预设 --ca-sha256 不匹配', '请检查网关证书后再连接', { code: 'ca_fingerprint_mismatch' })); return; }
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 500, headers: Object.fromEntries(Object.entries(res.headers).flatMap(([k, v]) => typeof v === 'string' ? [[k, v]] : Array.isArray(v) && v[0] ? [[k, v[0]]] : [])) })));
@@ -234,14 +237,14 @@ export class PlumbJudgmentProvider implements JudgmentProvider {
           throw new JudgeCallError(cat, msg, '请确认网关状态或调整请求大小后重试', { status: res.status, code });
         }
         payload = JSON.parse(rawText) as Record<string, unknown>;
-        if (cacheFile && payload.status === '未确认' && payload.decided_by === '模型') await writeJudgmentPrivateFile(cacheFile, rawText).catch(() => {});
+        if (cacheFile && isWireUnconfirmed(payload.status) && isWireModel(payload.decided_by)) await writeJudgmentPrivateFile(cacheFile, rawText).catch(() => {});
       }
-      if (payload.status !== '未确认' || payload.decided_by !== '模型' || typeof payload.model_version !== 'string' || !payload.model_version.trim()) throw new JudgeCallError('temporarily_unavailable', 'Plumb 响应缺少未确认模型披露字段', '严禁消费未携带完整披露的响应');
+      if (!isWireUnconfirmed(payload.status) || !isWireModel(payload.decided_by) || typeof payload.model_version !== 'string' || !payload.model_version.trim()) throw new JudgeCallError('temporarily_unavailable', 'Plumb 响应缺少未确认模型披露字段', '不能消费未携带完整披露的响应');
       const mv = payload.model_version; versions.add(mv);
       if (typeof payload.request_id === 'string' && payload.request_id) requestIds.push(payload.request_id);
       const rawAnswers = (payload.answers ?? {}) as Record<string, Record<string, unknown>>;
       for (const [id] of part) if (rawAnswers[id]) results[id] = buildResult(rawAnswers[id]!, input, mv);
-      if (this.config.auditOut) await appendPrivateJsonl(this.config.auditOut, JSON.stringify({ ts: new Date((this.config.clock?.now ?? Date.now)()).toISOString(), endpoint: '/v1/judge', task: input.task, model_version: mv, request_sha256: reqSha, status: '未确认', decided_by: '模型', cache_hit: cacheHit })).catch(() => {});
+      if (this.config.auditOut) await appendPrivateJsonl(this.config.auditOut, JSON.stringify({ ts: new Date((this.config.clock?.now ?? Date.now)()).toISOString(), endpoint: '/v1/judge', task: input.task, model_version: mv, request_sha256: reqSha, status: 'unconfirmed', decided_by: 'model', cache_hit: cacheHit })).catch(() => {});
     }
     if (versions.size > 1) throw new JudgeCallError('temporarily_unavailable', `分片批调期间服务端模型版本发生切换（${[...versions].join(', ')}）`, '请显式传入锁定 --model 版本并重跑');
     return { provider: 'plumb', model_version: [...versions][0] ?? model ?? '', advisory_only: !input.calibration.calibrated, ...(requestIds[0] ? { request_id: requestIds[0] } : {}), results, unanswered: {} };
@@ -268,7 +271,7 @@ export class JevJudgmentProvider implements JudgmentProvider {
   private validateKey(): void {
     const k = this.config.apiKey;
     if (typeof k !== 'string' || !k.length || k.length > MAX_KEY_LENGTH || !API_KEY_PATTERN.test(k)) {
-      throw new JudgeCallError('permission_denied', 'Jev 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求', '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow', { code: 'invalid_key' });
+      throw new JudgeCallError('permission_denied', 'Jev 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求', '请用户向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow', { code: 'invalid_key' });
     }
   }
   private async loadAnswersFile(): Promise<void> {
@@ -323,7 +326,7 @@ export class JevJudgmentProvider implements JudgmentProvider {
     };
     const finalRes = await (this.config.httpFetch ?? defaultHttpFetch)(this.endpoint, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.config.apiKey}` }, body }, { clock: this.config.clock, fetch: wrappedFetch, breaker: resilience, breakerKey: this.breakerKey, timeoutMs, extraRetryStatuses: new Set([429, 529]), retryTransientNetwork: false, policy: { maxElapsedMs: 60_000, baseDelayMs: 500, maxDelayMs: 30_000, jitter: 'none', maxZeroDelayRetries: 1, ...this.config.retryPolicy } });
     const status = finalRes.status || lastStatus;
-    if (status === 401 || status === 403) { const code = status === 401 ? 'unauthorized' : 'forbidden'; throw new JudgeCallError('permission_denied', `Jev 拒绝了密钥（HTTP ${status}，${code}）`, '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow', { status, code }); }
+    if (status === 401 || status === 403) { const code = status === 401 ? 'unauthorized' : 'forbidden'; throw new JudgeCallError('permission_denied', `Jev 拒绝了密钥（HTTP ${status}，${code}）`, '请用户向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow', { status, code }); }
     return { status, text: lastText };
   }
   async judgeBatch(input: JudgeBatchInput, resilience: JudgmentResilienceGuard): Promise<JudgmentOutcome> {
@@ -333,7 +336,7 @@ export class JevJudgmentProvider implements JudgmentProvider {
       const v = raw.trim();
       if (!v) throw new JudgeCallError('temporarily_unavailable', 'Jev 响应缺少模型版本字段', '请稍后重试');
       if (this.config.enforceExactVersion && !JEV_EXACT_VERSION.test(v)) throw new JudgeCallError('temporarily_unavailable', `Jev 答出来的模型名是 ${v.slice(0, 60)}，不是确切版本（要写成 名称-X.Y.Z）；这份答案没有记下，报告里也不写它`, '稍后再启动 compile-flow 重试');
-      if (this.pinned !== null && v !== this.pinned) throw new JudgeCallError('temporarily_unavailable', `Jev 在一次核验里换了模型版本（${this.pinned}、${v}）`, '稍后再启动 compile-flow 重试');
+      if (this.pinned !== null && v !== this.pinned) throw new JudgeCallError('temporarily_unavailable', `Jev 在一次检查里换了模型版本（${this.pinned}、${v}）`, '稍后再启动 compile-flow 重试');
       this.pinned ??= v; return v;
     };
     if (!this.config.singleQuestionMode) {

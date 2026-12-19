@@ -29,7 +29,7 @@ test('every block kind declares an optional description, and both published bloc
    assert.equal(branch.properties.description?.type,'string',String(branch.properties.kind.const));
    assert.equal(branch.properties.description.minLength,1);
    assert.ok(!(branch.required as string[]).includes('description'));
-   assert.match(branch.properties.description.description,/不是抄作者步骤/,'the field tells the writer what it is for');
+   assert.match(branch.properties.description.description,/not copied verbatim from test steps|不是抄作者步骤/,'the field tells the writer what it is for');
   }
  }
 });

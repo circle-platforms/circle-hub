@@ -1,117 +1,120 @@
-# plan-ir@1 字段一览（脚本编写写的计划文件；由 plan-ir.schema.json 和 tables/plan-ir-notes.json 生成；带 * 的是必填；“—”后面是这个字段的说明）
+# plan-ir@1 fields (authoring IR; generated from plan-ir.schema.json and tables/plan-ir-notes.json; * = required; "—" introduces the field description)
 
-schema*: 固定为 "plan-ir@1" — 写这个值，check-plan.ts 和提交工具就按 plan-ir@1 读这份文件，由程序下沉成 Hub 收的形状
-item*: string（非空） — 这条用例的条目编号（items/<n>.json 的 id）
-handling*: "handled" | "skipped" — handled：写出计划；skipped：这条用例不编写，另写 reason，计划内容不写
-reason: string（非空） — handling 为 skipped 时写：不编写的原因
-text: string（非空） — 对这份计划的一句话说明；不写时程序填一句固定的话
-address_bindings: 对象 — 计划里用到的每个测试环境地址在这里起一个名字（键，只用字母、数字和下划线），命令、断言和期望里写 ${addr:<名字>}，程序下沉时换成选出的地址；测试环境清单里的地址不直接写进计划：
-  <名字>: 对象：
-    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — 从哪里选地址。dut_interface：清单里类型为 load-balancer 的设备的接口地址；backend_server：类型为 server 的设备的接口地址，或清单里登记在这类设备上的服务地址；client_host：类型既不是 load-balancer 也不是 console 的设备的接口地址；leased_ip：本次预订占着的这套测试环境的地址里最小的一个；custom：不选，直接用 literal 写的地址。前三种有多个候选时，按运行环境配置里席位的顺序、设备名、地址从小到大取第一个
-    family*: "ipv4" | "ipv6" — 地址族
-    device: string（非空） — 只从清单里这个名字的设备选
-    same_subnet_as: string（非空） — 另一个地址的名字：选与它同一网段的地址
-    exclude_seats: 列表，每项 string（非空） — 不从清单里这些名字的设备选
-    literal: string（非空） — role 为 custom 时写：地址原值（只有这里可以写不在测试环境清单里的地址）
-    author_case_literal: string（非空） — 这个名字替换的是原始用例里的哪个地址（作者写的原值）；写了它，程序登记一条把作者地址换成选出的地址的替换
-cleanup_mode: "auto" | "none" | "manual" — 不写等于 auto。auto：程序按产品声明的逆操作，为改配置的设备命令在计划末尾逆序补上清理；既推不出逆操作、运行器收尾时也不清的命令，check-plan.ts 会点名。none：声明这份计划没有要清理的改动，有要清理的改配置命令时被拒。manual：清理只按 manual_cleanup_blocks 做，只读的、逆操作能按规则推出的、运行器会清的命令不能用它
-manual_cleanup_blocks: 列表 — cleanup_mode 为 manual 时写：每项是一条清理，每项：
-  step_or_block_id*: string（非空） — 被清理的那一步或那一块的 id
-  call*: 对象 — 清理时执行的调用：
-    object*: string（非空）
-    method*: string（非空）
-    args*: 列表，每项 string
-    keywords*: 对象；其余键的值：string | integer（0..）
-  description: string（非空）
-  author_step_refs: 列表（至少 1 项），每项 string（非空）
-  precondition_locator: 引文的位置（写法见文末） — 这条清理是补齐的前提步骤的逆操作时，它的来源的位置
-  reason*: string（非空）
-  rationale*: string（非空）
-slot_bindings: 列表 — 重组记录里的期望各由哪些断言实现；不写时程序按重组记录列出每条期望、不带断言，每项：
-  slot*: string（非空） — 期望的编号（重组记录 expected_results.slots 里的 slot_id）
-  assertions*: 列表（至少 1 项），每项 string（非空） — 实现这条期望的断言的 id
-steps: 列表 — 线性写法的步骤，与 expects 配套；有 blocks 时不读它，每项：
-  id: string（非空）
-  object*: string（非空）
-  method*: string（非空）
-  args*: 列表，每项 string
-  keywords*: 同 plan-ir.manual_cleanup_blocks[].call.keywords
-  description: string（非空）
-  author_step_refs: 列表（至少 1 项，至多 32 项），每项 string（非空）
-  precondition_locator: 引文的位置（写法见文末） — 这一步是补齐的前提步骤时，它的来源的位置（下沉后是 precondition_source，说明见计划字段一览）
-expects: 列表 — 线性写法的期望，与 steps 配套；有 blocks 时不读它，每项：
-  id: string（非空）
-  op: "not_found"
-  after*: integer（1..） — 在第几条产生输出的命令之后检查，从 1 数，等待不算
-  text: string（非空） — 要在输出里找的文字；不写时取 locator 切出的原文
-  locator*: 引文的位置（写法见文末）
+schema*: const "plan-ir@1" — Set this value so check-plan.ts and submit tools read the file as plan-ir@1 and lower it to the Hub submission shape
+item*: string (non-empty) — Item ID of this test case (id in items/<n>.json)
+handling*: "handled" | "skipped" — handled: write the plan; skipped: skip this test case, supply reason, and omit plan content
+reason: string (non-empty) — Required when handling is skipped: why this test case is skipped
+text: string (non-empty) — One-sentence summary of this plan; if omitted, the tool fills a default line
+address_bindings: object — Name each test-environment address used in the plan here (keys use letters, digits, and underscores only), then reference ${addr:<key>} in commands, assertions, and expectations so lowering substitutes the selected address; don't hardcode inventory addresses directly in the plan:
+  <name>: object:
+    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — Where to select the address. dut_interface: interface IP of a load-balancer device in the inventory; backend_server: interface IP of a server device or a service IP registered on one; client_host: interface IP of a device whose type is neither load-balancer nor console; leased_ip: lowest leased IP of the booked test environment; custom: don't select—use literal directly. When multiple candidates match the first three roles, selection picks the first by runtime-profile seat order, then device name, then ascending address
+    family*: "ipv4" | "ipv6" — Address family
+    device: string (non-empty) — Restrict selection to this device name from the inventory
+    same_subnet_as: string (non-empty) — Key of another address binding: choose an address on the same subnet
+    exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
+    literal: string (non-empty) — Required when role is custom: literal address (the only place non-inventory addresses can appear)
+    author_case_literal: string (non-empty) — Author's original address from the test case replaced by this binding; setting it records a replacement entry from the author literal to the chosen address
+    service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
+      proto*: "tcp" | "udp" — Service transport protocol
+      port*: integer (1..65535) — Service port
+cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: appends reverse-order cleanup commands at plan end from product-declared undo rules for state-changing device commands; commands with neither an undo rule nor runner tail auto-cleanup are reported by check-plan.ts. none: declares no state changes needing cleanup (rejected if state-changing commands exist). manual: uses only manual_cleanup_blocks; don't use manual for read-only commands, auto-derivable undo commands, or runner auto-cleaned commands
+manual_cleanup_blocks: array — Required when cleanup_mode is manual: list of cleanup entries, items:
+  step_or_block_id*: string (non-empty) — ID of the step or block being cleaned up
+  call*: object — Executor call executed for cleanup:
+    object*: string (non-empty)
+    method*: string (non-empty)
+    args*: array of string
+    keywords*: object; other keys: string | integer (0..)
+  description: string (non-empty)
+  author_step_refs: array (minItems 1) of string (non-empty)
+  precondition_locator: Quote locator (see section below) — Source locator when this cleanup undoes an added prerequisite step
+  reason*: string (non-empty)
+  rationale*: string (non-empty)
+slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it; if omitted, lowering lists every slot from the recomposed record with no assertions, items:
+  slot*: string (non-empty) — Expected-result slot ID (expected_results.slots[].slot_id in the recomposed record)
+  assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result
+steps: array — Linear step list paired with expects; ignored when blocks is present, items:
+  id: string (non-empty)
+  object*: string (non-empty)
+  method*: string (non-empty)
+  args*: array of string
+  keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
+  description: string (non-empty)
+  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
+  precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
+expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
+  id: string (non-empty)
+  op: "not_found" | "equals" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality
+  after*: integer (1..) — 1-based index of the output-producing command to check after (wait commands don't count)
+  text: string (non-empty) — Text to match in device output; defaults to the verbatim slice resolved from locator when omitted
+  locator*: Quote locator (see section below)
   basis: "model_judgment"
-  rationale: string（非空）
-blocks: 列表 — 分块写法，写了它就按它下沉。各种类的必填和可选字段用 contract-lookup.ts --block <种类> 查；它给的是下沉后的形状，在这份文件里有三处不同：引文写 locator，不写 quote；地址写 ${addr:<名字>}；cleanup_mode 不是 manual 时不写 cleanup，每项：
-  id*: string（非空）
+  rationale: string (non-empty)
+blocks: array — Block-mode plan; when present, lowering uses blocks. Look up required/optional fields per kind with contract-lookup.ts --block <kind> (that shows the lowered shape; in plan-ir@1 three things differ: use locator instead of quote, use ${addr:<key>} for addresses, and omit cleanup unless cleanup_mode is manual), items:
+  id*: string (non-empty)
   kind*: "CONFIG" | "OBSERVE_ASSERT" | "OBSERVE_ONLY" | "CAPTURE" | "SELECT_CELL" | "CAPTURE_COMPARE" | "EXPECT_FROM" | "SLEEP" | "STEP" | "RESTORE_FROM"
-  description: string（非空）
-  author_step_refs: 同 plan-ir.steps[].author_step_refs
-  call: 对象：
-    object*: string（非空）
-    method*: string（非空）
-    args*: 列表，每项 string
-    keywords*: 同 plan-ir.manual_cleanup_blocks[].call.keywords
-  output: string（非空）
-  register: string（非空）
-  input_register: string（非空）
-  from: string（非空）
-  for: string（非空）
-  expected_from: string（非空）
-  left: string（非空）
-  right: string（非空）
-  relation: string（非空）
-  op: string（非空）
-  locator: 引文的位置（写法见文末） — 这一块的引文的位置（下沉后是这一块的 quote）
-  expectation: string（非空）
-  criterion: string（非空）
-  table: 对象：
-    format*: string（非空）
+  description: string (non-empty)
+  author_step_refs: same as plan-ir.steps[].author_step_refs
+  call: object:
+    object*: string (non-empty)
+    method*: string (non-empty)
+    args*: array of string
+    keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
+  output: string (non-empty)
+  register: string (non-empty)
+  input_register: string (non-empty)
+  from: string (non-empty)
+  for: string (non-empty)
+  expected_from: string (non-empty)
+  left: string (non-empty)
+  right: string (non-empty)
+  relation: string (non-empty)
+  op: string (non-empty)
+  locator: Quote locator (see section below) — Quote locator for this block (lowers to quote)
+  expectation: string (non-empty)
+  criterion: string (non-empty)
+  table: object:
+    format*: string (non-empty)
     separator*: string
-    columns*: integer（1..）
+    columns*: integer (1..)
     header*: boolean
-  column: integer（1..）
-  select: 对象；可带其它键
-  assertions: 列表，每项：
-    id*: string（非空）
-    output*: string（非空）
-    op*: string（非空）
-    literal: string（非空） — 要在输出里核对的文字；不写时取 locator 切出的原文
-    count: integer（1..）
-    expectation*: string（非空）
-    locator*: 引文的位置（写法见文末） — 这条断言的引文的位置（下沉后是这条断言的 quote）
-    criterion: string（非空）
-block_context: 对象 — 分块写法的前置、因果和应答方，各项的字段同计划字段一览里的 block_context；各项的引文写 locator：
-  preconditions: 列表，每项：
-    对象；可带其它键
-  causal_links: 列表，每项：
-    对象；可带其它键
-  responders: 列表，每项：
-    对象；可带其它键
-criteria: 列表 — 作者没有写出字面的期望由编写模型自己定的检查点；字段同计划字段一览里的 criteria，引文写 locator，scope_root 由程序填，每项：
-  id*: string（非空）
-  expectation*: string（非空）
-  locator*: 引文的位置（写法见文末）
+  column: integer (1..)
+  select: object; additional keys allowed
+  assertions: array, items:
+    id*: string (non-empty)
+    output*: string (non-empty)
+    op*: string (non-empty)
+    literal: string (non-empty) — Text to check in output; defaults to the verbatim slice resolved from locator when omitted
+    count: integer (1..)
+    expectation*: string (non-empty)
+    locator*: Quote locator (see section below) — Quote locator for this assertion (lowers to quote)
+    criterion: string (non-empty)
+block_context: object — Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote):
+  preconditions: array, items:
+    object; additional keys allowed
+  causal_links: array, items:
+    object; additional keys allowed
+  responders: array, items:
+    object; additional keys allowed
+criteria: array — Model-authored checkpoints for descriptive expected results with no literal declaration (same fields as criteria in plan-fields.md, using locator instead of quote; scope_root is filled automatically), items:
+  id*: string (non-empty)
+  expectation*: string (non-empty)
+  locator*: same as plan-ir.expects[].locator
   kind*: "literal" | "count" | "capture_relation"
-  operator*: string（非空）
-  literal: string（非空）
-  count: integer（1..）
-  relation: string（非空）
-  rationale*: string（非空）
-obligations: 列表 — 同计划字段一览里的 obligations，每项：
-  对象；可带其它键
+  operator*: string (non-empty)
+  literal: string (non-empty)
+  count: integer (1..)
+  relation: string (non-empty)
+  rationale*: string (non-empty)
+obligations: array — Same structure as obligations in plan-fields.md, items:
+  object; additional keys allowed
 
-## 引文的位置
-下列之一 — 引文的位置：程序按它逐字切出原文，计划里不抄引文的文字。两种写法：引用加可选的行范围和字符范围，或重组记录里原句的 id 加可选的字符范围
-  · 形状 1：对象：
-    reference*: string（非空） — 本次运行冻结的资料里的引用：items/<n>.json 里期望节点和原句的引用，或简报和 cmd-lookup.ts 输出里的 tree: 引用
-    line_range: 列表（至少 2 项，至多 2 项），每项 integer（1..） — [起, 止]：只取引用原文的第几行到第几行，从 1 数，含两端
-    span: 列表（至少 2 项，至多 2 项），每项 integer（0..） — [起, 止]：再只取其中第几个字符到第几个字符，从 0 数，含起不含止
-  · 形状 2：对象：
-    atom_id*: string（非空） — 这条用例的原句的 id（items/<n>.json 的 atoms 里的 id，如 a2）
-    span: 同 quoteLocator（形状 1）.span
+## Quote locator
+one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span
+  · variant 1: object:
+    reference*: string (non-empty) — Reference from this run's frozen sources: expected-node or atom references from items/<n>.json, or tree: references from briefs and cmd-lookup.ts
+    line_range: array (minItems 2, maxItems 2) of integer (1..) — [start, end]: 1-based inclusive line range within the referenced source
+    span: array (minItems 2, maxItems 2) of integer (0..) — [start, end]: 0-based start-inclusive, end-exclusive character slice within the selected text
+  · variant 2: object:
+    atom_id*: string (non-empty) — Atom ID of a test-case sentence (items/<n>.json atoms[].id, such as a2)
+    span: same as quoteLocator (variant 1).span

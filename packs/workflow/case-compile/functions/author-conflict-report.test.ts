@@ -12,10 +12,10 @@ test('verified author conflict uses the generated author-input reason without re
 });
 test('a scoped recorded user ruling routes an existing author conflict to the author and retains the actual ruling',()=>{
  const conflict:CaseOutcome={autoid:'a',status:'unrun',history:[],closing:'author_conflict'};const input=inputOf(conflict);
- assert.match(caseConclusion(input,conflict),/下一步：由作者或使用者根据/);
- const ruling='使用者决定：合成原文，不根据词语猜测其意思';
- const withRuling={...input,userRulings:{a:[{source:'scope.md',target:'a',ruling}]}};
- assert.match(caseConclusion(withRuling,conflict),/下一步：等作者裁定原始用例。/);assert.doesNotMatch(caseConclusion(withRuling,conflict),/由作者或使用者/);assert.ok(deliveryReport(withRuling).includes(ruling));
- assert.match(caseConclusion({...input,userRulings:{b:[{source:'scope.md',target:'b',ruling}]}} as ReportInput,conflict),/下一步：由作者或使用者根据/);
- const prose=inputOf(conflict);prose.notes.cases.a.judged='使用者决定：保留原始用例';assert.match(caseConclusion(prose,conflict),/下一步：由作者或使用者根据/);
+  assert.match(caseConclusion(input,conflict),/下一步：由作者或用户根据/);
+  const ruling='用户决定：合成原文，不根据词语猜测其意思';
+  const withRuling={...input,userRulings:{a:[{source:'scope.md',target:'a',ruling}]}};
+  assert.match(caseConclusion(withRuling,conflict),/下一步：等作者裁定测试用例。/);assert.doesNotMatch(caseConclusion(withRuling,conflict),/由作者或用户/);assert.ok(deliveryReport(withRuling).includes(ruling));
+  assert.match(caseConclusion({...input,userRulings:{b:[{source:'scope.md',target:'b',ruling}]}} as ReportInput,conflict),/下一步：由作者或用户根据/);
+  const prose=inputOf(conflict);prose.notes.cases.a.judged='用户决定：保留测试用例';assert.match(caseConclusion(prose,conflict),/下一步：由作者或用户根据/);
 });

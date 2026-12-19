@@ -34,7 +34,7 @@ export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   device_health: '设备运行健康状态',
   serial_reset_channel: '串口复位通道',
   web_terminal_env: '网页终端环境（改用本地终端，不适用）',
-  result_channel: '上机结果回读通道',
+  result_channel: '测试执行结果回读通道',
   // The ten items of the list that read the knowledge of the product (the commands, the manuals, the spec, the files): the knowledge
   // side checks them, and this component only names them when nobody handed in what was read.
   command_tree: '命令树',
@@ -48,21 +48,21 @@ export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   manual_backfill_receipt: '命令事实回填的完整性',
   markdown: '产品和测试知识文件',
   // Shared Layer 2 checks
-  device_version: '设备软件版本核对',
+  device_version: '设备软件版本检查',
   residual_config: '设备残留配置检查',
-  workbook_case_preflight: '上机前逐用例配置与连通检查',
+  workbook_case_preflight: '测试执行前逐用例配置与连通检查',
   // Layer 2: pre_dispatch_bed_6
-  bed_device_build: '设备在装构建与目标构建核对',
-  bed_free_ips: '网段空闲地址池核对',
-  bed_interface_addresses: '接口地址非空与无重复核对',
+  bed_device_build: '设备在装构建与目标构建检查',
+  bed_free_ips: '网段空闲地址池检查',
+  bed_interface_addresses: '接口地址非空与无重复检查',
   bed_residual_scan: '全量设备残留扫描',
   bed_executor_rules_match: '执行器规则与设备清单匹配',
-  bed_rules_identity: '网关运行器规则身份核对',
+  bed_rules_identity: '网关运行器规则身份检查',
   // Layer 2: pre_dispatch_workbook_4
-  test_commands_non_empty: '工作簿测试命令非空核对',
-  device_keys_bound: '工作簿设备引用绑定核对',
-  variables_resolved: '工作簿变量引用解析核对',
-  cleanup_paired: '工作簿前置与逆清理配对核对',
+  test_commands_non_empty: '工作簿测试命令非空检查',
+  device_keys_bound: '工作簿设备引用绑定检查',
+  variables_resolved: '工作簿变量引用解析检查',
+  cleanup_paired: '工作簿前置与逆清理配对检查',
   // Runtime fallback
   precheck_runner: '预检查执行器状态',
 };
@@ -408,8 +408,8 @@ async function collectResiduals(
       remediation_kind: 'human_action',
       evidence: `发现 ${knownLedger.length} 项台账登记遗留与 ${foreignItems.length} 项外来残留`,
       next_action: confirmed
-        ? '已获使用者确认，可按已披露清单执行清理并复读核验'
-        : '先向使用者完整展示全部待清理残留清单并取得确认后再调用清理动作',
+        ? '已获用户确认，可按已披露清单执行清理并复读核验'
+        : '先向用户完整展示全部待清理残留清单并取得确认后再调用清理动作',
     });
   } else if (probeFn) {
     findings.push({
@@ -538,7 +538,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           severity: hasIp ? '正常' : '警告',
           remediation_kind: 'notify_only',
           // What is looked at here is the registration: the address is in it or not. The login is the member's own (his Circle keeps it) and is not checked here.
-          evidence: hasIp ? `设备 ${dev.name} 的管理地址（${dev.management_ip}）已登记；登录凭据存在使用者自己的 Circle 里，这里没有核对` : `设备 ${dev.name} 缺少管理地址`,
+          evidence: hasIp ? `设备 ${dev.name} 的管理地址（${dev.management_ip}）已登记；登录凭据存在用户自己的 Circle 里，这里没有检查` : `设备 ${dev.name} 缺少管理地址`,
           next_action: hasIp ? '无需处理' : `为设备 ${dev.name} 补充管理地址与登录凭据后再调试命令帮助`,
         });
       }
@@ -561,7 +561,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: input.serial_reset_configured ? '正常' : '警告',
         remediation_kind: 'notify_only',
-        evidence: input.serial_reset_configured ? '串口复位通道已配置' : '未配置串口复位通道，日常编译与上机不受阻断',
+        evidence: input.serial_reset_configured ? '串口复位通道已配置' : '未配置串口复位通道，日常编译与测试执行不受阻断',
         next_action: input.serial_reset_configured ? '无需处理' : '如需失败后串口硬复位，后续在自动化平台补充串口适配器',
       });
     }
@@ -591,7 +591,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
             device: 'jump-host',
             severity: pass ? '正常' : '严重问题',
             remediation_kind: 'human_action',
-            evidence: pass ? '经跳板机的上机结果回读双通道至少一路由只读探活通过' : '经跳板机的结果导出与状态查询双通道均不可达',
+            evidence: pass ? '经跳板机的测试执行结果回读双通道至少一路由只读探活通过' : '经跳板机的结果导出与状态查询双通道均不可达',
             next_action: pass ? '无需处理' : '在跳板机上设置结果导出路径并打通状态查询接口后重跑预检查',
           };
         }),
@@ -620,7 +620,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: '严重问题',
         remediation_kind: 'human_action',
-        evidence: '未找到任何参与上机派发的设备条目',
+        evidence: '未找到任何参与测试执行派发的设备条目',
         next_action: '在环境清单至少标记一台可派发的目标设备后重跑预检查',
       });
     } else if (!probe.target_build?.trim()) {
@@ -644,9 +644,9 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           severity: ok ? '正常' : '严重问题',
           remediation_kind: 'human_action',
           evidence: ok
-            ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新核对时写下的），这次预检查没有读设备`
+            ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新检查时写下的），这次预检查没有读设备`
             : `设备 ${dev.name} 登记的版本是 ${dev.installed_build ?? '未知'}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
-          next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再上机`,
+          next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再测试执行`,
         });
       }
     }
@@ -705,7 +705,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       evidence: ifOk
         ? `全部设备共 ${totalSeen.size} 个接口地址非空且无重复`
         : `接口地址检查异常：${emptyIfDevs.length > 0 ? `空接口设备=[${[...new Set(emptyIfDevs)].join('、')}]` : ''}${emptyIfDevs.length > 0 && conflicts.length > 0 ? '，' : ''}${conflicts.length > 0 ? `重复地址=[${conflicts.join('；')}]` : ''}`,
-      next_action: ifOk ? '无需处理' : '修正重复或空接口地址并调用 bed/recheck 更新拓扑后再上机',
+      next_action: ifOk ? '无需处理' : '修正重复或空接口地址并调用 bed/recheck 更新拓扑后再测试执行',
     });
 
     // 4. bed_residual_scan: non-fail-fast residual scan across devices
@@ -766,7 +766,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         evidence: idOk
           ? '网关运行器规则身份 SHA-256 一致'
           : `网关上当前读到的规则身份为 ${observedIdentity}，环境登记需要的规则身份为 ${expectedIdentity}，两者不一致`,
-        next_action: idOk ? '无需处理' : `在网关更新运行器规则包并调用 bed/recheck 同步所需规则身份 ${expectedIdentity} 后再上机`,
+        next_action: idOk ? '无需处理' : `在网关更新运行器规则包并调用 bed/recheck 同步所需规则身份 ${expectedIdentity} 后再测试执行`,
       });
     }
   } else {
@@ -790,7 +790,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
               evidence: ok ? good : bad,
               next_action: ok ? '无需处理' : fix,
             }
-          : unreadFinding(key, `${titleForPrecheckKey(key)}没有收到结果，组件没有办法核对这份工作簿`, '由 Circle 按这份工作簿核对这一项，把结果交给组件后重新预检查');
+          : unreadFinding(key, `${titleForPrecheckKey(key)}没有收到结果，组件没有办法检查这份工作簿`, '由 Circle 按这份工作簿检查这一项，把结果交给组件后重新预检查');
 
       findings.push(
         workbookItem(
@@ -799,7 +799,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           cmdOk,
           '工作簿每条用例均含非空测试步骤命令',
           `缺少测试命令的用例：${(checked.missing_command_cases ?? []).join('、') || '未指明'}`,
-          '补齐对应用例测试命令并重新生成工作簿后再上机',
+          '补齐对应用例测试命令并重新生成工作簿后再测试执行',
         ),
         workbookItem(
           'device_keys_bound',
@@ -815,7 +815,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           varOk,
           '工作簿全部变量与地址引用已展开解析',
           `尚有未解析变量：${(checked.unresolved_variables ?? []).join('、') || '未指明'}`,
-          '用实际网段参数展开未解析变量后再重交核对',
+          '用实际网段参数展开未解析变量后再重新提交检查',
         ),
         workbookItem(
           'cleanup_paired',
@@ -832,7 +832,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: cmdOk && devOk && varOk && cleanOk ? '正常' : '提示',
         remediation_kind: 'notify_only',
-        evidence: cmdOk && devOk && varOk && cleanOk ? '工作簿 4 项上机检查全部通过' : '工作簿 4 项检查发现待修问题',
+        evidence: cmdOk && devOk && varOk && cleanOk ? '工作簿 4 项测试执行检查全部通过' : '工作簿 4 项检查发现待修问题',
         next_action: cmdOk && devOk && varOk && cleanOk ? '无需处理' : '按上述逐项定位修正工作簿后重新预检查',
       };
     });

@@ -17,7 +17,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<脚本编写编号>",
+      "placeholder": "<plan run id>",
       "type": "run"
     },
     {
@@ -25,7 +25,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<模型>",
+      "placeholder": "<model>",
       "type": "text"
     },
     {
@@ -33,7 +33,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<自动化用例目录>",
+      "placeholder": "<plans dir>",
       "type": "path"
     },
     {
@@ -41,7 +41,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<秒>",
+      "placeholder": "<seconds>",
       "type": "int"
     }
   ],
@@ -56,22 +56,22 @@
         },
         {
           "name": "run",
-          "placeholder": "<脚本编写编号>",
+          "placeholder": "<plan run id>",
           "optional": false
         },
         {
           "name": "model",
-          "placeholder": "<模型>",
+          "placeholder": "<model>",
           "optional": false
         },
         {
           "name": "plans",
-          "placeholder": "<自动化用例目录>",
+          "placeholder": "<plans dir>",
           "optional": false
         },
         {
           "name": "timeout-sec",
-          "placeholder": "<秒>",
+          "placeholder": "<seconds>",
           "optional": true
         }
       ]

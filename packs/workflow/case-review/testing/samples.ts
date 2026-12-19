@@ -106,11 +106,11 @@ export function samples(): Entry[] {
     sample('positive','level_major_band','level_consistency','最重发现 major 时 P4 在允许区间',levelSubject('major','P4'),[{verdict:'pass',tier:'blocking'}]),
     sample('negative','level_minor_band_mismatch','level_consistency','最重发现 minor 时 P4 越出允许区间',levelSubject('minor','P4'),[{verdict:'fail',code:'case-review.level_severity_mismatch',tier:'blocking'}]),
     sample('negative','level_missing','level_consistency','缺少有效 P 等级不能通过',levelSubject('minor',undefined),[{verdict:'fail',code:'case-review.level_missing',tier:'blocking'}]),
-    sample('negative','severity_missing','level_consistency','发现缺严重程度不能核对等级',levelSubject(undefined,'P2'),[{verdict:'fail',code:'case-review.severity_missing',tier:'blocking'}]),
+    sample('negative','severity_missing','level_consistency','发现缺严重程度不能检查等级',levelSubject(undefined,'P2'),[{verdict:'fail',code:'case-review.severity_missing',tier:'blocking'}]),
     sample('positive','scope_frozen','review_scope','整份预期条目与本块选定条目由投影冻结',scopeSubject,[{verdict:'pass',tier:'blocking'}],{sources:{[`src:${SHA}/kityminder@1/i/0`]:'合成根'}}),
     sample('negative','scope_conflict','review_scope','同次运行有两份识别范围不能任选一份',reviewScopeSubject({applies:'run',items:[],context:{...context,groups:[scopeGroup,scopeGroup]}}),[{verdict:'fail',code:'case-review.scope_conflict',tier:'blocking'}]),
     sample('negative','quotes_whitespace_changed','findings_quotes','只有空白不同的引文也不是严格逐字',defaultSubject(caseItem('c1'),{findings:[finding({quotes:[{reference:`src:${SPEC}/markdown@1/s/interval`,text:'取值范围  1-300 秒'}]})]},[]),[{verdict:'fail',code:'QUOTE_MISMATCH',item:'sample:c1',tier:'blocking'}],{sources:{[`src:${SPEC}/markdown@1/s/interval`]:'探测间隔的取值范围 1-300 秒，默认 5 秒。'}}),
-    sample('positive','expected_quality_exact','expected_quality_evidence','全部期望叶子的逐字身份匹配',quality,[{verdict:'pass',item:'sample:c1',tier:'blocking'}],{sources:{[leaf]:'合成期望'}}),
+    sample('positive','expected_quality_exact','expected_quality_evidence','全部预期结果叶子的逐字身份匹配',quality,[{verdict:'pass',item:'sample:c1',tier:'blocking'}],{sources:{[leaf]:'合成期望'}}),
     sample('negative','expected_quality_changed','expected_quality_evidence','引文不是原件逐字文本',badQuality,[{verdict:'fail',code:'case-review.quote_missing',item:'sample:c1',tier:'blocking'}],{sources:{[leaf]:'合成期望'}}),
     sample('positive','negative_command_present','negative_commands','反向用例从自身取命令行',itemSubject(commandSubject,negativeCase,{findings:[]}),[{verdict:'pass',item:'sample:n1',tier:'advisory'}],{catalog:CATALOG}),
     sample('negative','negative_command_missing','negative_commands','反向用例自身没有目录命令行',itemSubject(commandSubject,caseItem('n1',{tags:['Negative'],tagsNormalized:['Negative'],negative:true,title:'拒绝非法输入',steps:[],expected:['拒绝非法输入']}),{findings:[]}),[{verdict:'fail',code:'case-review.negative_command_missing',item:'sample:n1',tier:'advisory'}],{catalog:CATALOG}),
@@ -124,7 +124,7 @@ export function samples(): Entry[] {
       'negative',
       'structure_defects',
       'structure',
-      '一个没有期望结果的用例，两个同一路径下内容完全相同的用例',
+      '一个没有预期结果的用例，两个同一路径下内容完全相同的用例',
       runSubject([caseItem('c1'), caseItem('c2', { expected: [], expectedCount: 0 }), caseItem('c3', { title: '设置池 c1 的探测间隔' })]),
       [
         { verdict: 'fail', code: 'core.structure.duplicate_key', item: 'sample:c1', tier: 'blocking' },
@@ -157,8 +157,8 @@ export function samples(): Entry[] {
     ]),
     // cited_commands (catalog): command lines the findings quote from the case; only lines the case writes are judged.
     sample('positive', 'cited_valid', 'cited_commands', '发现照用例原样引用的命令行（用例的步骤里有这一行）参数合法', itemSubject(commandSubject, withLine('c1', 'health interval pool1 30'), { findings: [finding({ commands: [{ command: 'health interval pool1 30' }] })] }), [{ verdict: 'pass', item: 'sample:c1' }], { catalog: CATALOG }),
-    sample('positive', 'cited_none', 'cited_commands', '普通用例的发现没有引用命令行：没有要核对的', itemSubject(commandSubject, caseItem('c1'), { findings: [] }), [{ verdict: 'pass', item: 'sample:c1' }], { catalog: CATALOG }),
-    sample('positive', 'cited_not_in_case', 'cited_commands', '发现引用了用例里没有的命令行（越界的 999）：那是模型的陈述，不是用例的事实，这里没有要核对的（findings_sources 送回修复）', itemSubject(commandSubject, withLine('c1', 'health interval pool1 30'), { findings: [finding({ commands: [{ command: 'health interval pool1 999' }] })] }), [{ verdict: 'pass', item: 'sample:c1' }], { catalog: CATALOG }),
+    sample('positive', 'cited_none', 'cited_commands', '普通用例的发现没有引用命令行：没有要检查的', itemSubject(commandSubject, caseItem('c1'), { findings: [] }), [{ verdict: 'pass', item: 'sample:c1' }], { catalog: CATALOG }),
+    sample('positive', 'cited_not_in_case', 'cited_commands', '发现引用了用例里没有的命令行（越界的 999）：那是模型的陈述，不是用例的事实，这里没有要检查的（findings_sources 送回修复）', itemSubject(commandSubject, withLine('c1', 'health interval pool1 30'), { findings: [finding({ commands: [{ command: 'health interval pool1 999' }] })] }), [{ verdict: 'pass', item: 'sample:c1' }], { catalog: CATALOG }),
     sample('negative', 'cited_out_of_range', 'cited_commands', '普通用例自己写的命令行参数越界，发现照原样引用了它', itemSubject(commandSubject, withLine('c1', 'health interval pool1 999'), { findings: [finding({ code: 'literal_issue', commands: [{ command: 'health interval pool1 999' }] })] }), [
       { verdict: 'fail', code: 'core.catalog.param_out_of_range', item: 'sample:c1', tier: 'blocking' },
     ], { catalog: CATALOG }),
@@ -184,7 +184,7 @@ export function samples(): Entry[] {
     sample('positive', 'sources_product', 'findings_sources', '发现写了位置，引用规格书（期望来源）', defaultSubject(caseItem('c1'), { findings: [finding()] }, [evidence(loc('c1'), 'subject'), evidence(`src:${SPEC}/markdown@1/s/interval`, 'expected')]), [
       { verdict: 'pass', item: 'sample:c1', tier: 'blocking' },
     ]),
-    sample('positive', 'sources_cited_line', 'findings_sources', '原文为 health interval pool1 30，发现逐字引用同一整行才支持；R4 不允许大小写或空白折叠。show pool 带 present:true，属于另行核对的成员主张', defaultSubject(withLine('c1', 'health interval pool1 30'), { findings: [finding({ commands: [{ command: 'health interval pool1 30' }, { command: 'show pool', present: true }] })] }, [evidence(`src:${SPEC}/markdown@1/s/interval`, 'expected')]), [
+    sample('positive', 'sources_cited_line', 'findings_sources', '原文为 health interval pool1 30，发现逐字引用同一整行才支持；R4 不允许大小写或空白折叠。show pool 带 present:true，属于另行检查的成员主张', defaultSubject(withLine('c1', 'health interval pool1 30'), { findings: [finding({ commands: [{ command: 'health interval pool1 30' }, { command: 'show pool', present: true }] })] }, [evidence(`src:${SPEC}/markdown@1/s/interval`, 'expected')]), [
       { verdict: 'pass', item: 'sample:c1', tier: 'blocking' },
     ]),
     sample('negative', 'sources_cited_line_variant', 'findings_sources', 'Health  Interval pool1 30 与原文 health interval pool1 30 不逐字相等；没有 present 的引用必须退回修正，不能按大小写和空白归一化', defaultSubject(withLine('c1', 'health interval pool1 30'), { findings: [finding({ commands: [{ command: 'Health  Interval pool1 30' }] })] }, [evidence(`src:${SPEC}/markdown@1/s/interval`, 'expected')]), [

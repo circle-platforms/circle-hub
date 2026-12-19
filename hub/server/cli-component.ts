@@ -122,7 +122,7 @@ export async function listComponents(session: ComponentCommandSession, viewer: P
         : attempt.id === null
           ? '它没有启动，这个命令不知道它的编号，所以不知道运行中的 Hub 有没有它'
           : served === false
-            ? `运行中的 Hub 没有列出它：它没有启动（原因记在管理员日志里，找带「第 ${attempt.place} 个托管组件没有启动」的那一行），或者这个 Hub 的版本不带它`
+            ? `运行中的 Hub 没有列出它：它没有启动（原因记在管理员日志里，找带“第 ${attempt.place} 个托管组件没有启动”的那一行），或者这个 Hub 的版本不带它`
             : null;
       const facts = component === null ? null : await readFacts(component, viewer, (line) => session.err(line));
       components.push({
@@ -157,7 +157,7 @@ export function listingLines(listing: ComponentListing): string[] {
       for (const fact of row.facts) lines.push(`    ${fact.label}：${shown(fact.value)}`);
     }
   }
-  lines.push('', '入口地址按这台机器上 Hub 的监听地址写；成员的客户端连接这个 Hub 时自己加上这些入口，不用手填。');
+  lines.push('', '入口地址按这台机器上 Hub 的监听地址写；用户的客户端连接这个 Hub 时自己加上这些入口，不用手填。');
   return lines;
 }
 

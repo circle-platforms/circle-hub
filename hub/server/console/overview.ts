@@ -134,7 +134,7 @@ export async function overviewPage(ctx: PageContext): Promise<PageResult> {
   const kpis = html`<section class="ch-tiles" data-overview-kpis>
 ${tile(kpi('任务', count(works.length), { unit: '个', note: `${scope}共运行 ${count(tasks.length)} 次${awaiting > 0 ? ` · ${uiLabelOf('run_phase', 'awaiting')} ${count(awaiting)}` : ''}`, hint: TASK_RULE + '。', state: 'info' }), '/console/runs', '查看任务列表')}
 ${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
-${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务按条目计入的运行里尚无结论的要求项；条目已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
+${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务按条目计入的运行里尚没有得出结论的要求；条目已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
 ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length), { unit: '项', hint: '计读到的每次运行下发、至今没有回应的请求，在接收人的客户端中处理；已回应的、被同一次运行之后的结果作废的不计', ...(askedTotals.rows > askedTotals.kinds ? { note: `共 ${count(askedTotals.rows)} 条，内容相同的合并计` } : {}), state: asked.length > 0 ? 'warn' : 'idle' }))}
 </section>`;
   // Each day's results: a column per day stacked by run phase, the held phase only while one exists.
@@ -173,7 +173,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
       const rooted = await Promise.all(lines.map((line) => ctx.deps.knowledge.hasRoot ? ctx.deps.knowledge.hasRoot(line.id) : ctx.deps.knowledge.builds(line.id).then((builds) => builds.some((build) => build.root !== null))));
       return { lines, current: rooted.filter(Boolean).length };
     });
-    state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
+    state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，用户可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
   }
   const periods = segments('时间范围', PERIODS.map((n) => ({ href: `/console/overview?days=${n}`, label: `${n} 天`, current: n === days })));
   // One row a task, by the run it speaks by. First what waits for someone (a request or an undecided requirement), then

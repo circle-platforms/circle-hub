@@ -100,7 +100,7 @@ export const patternInterpreter = defineInterpreter({
         }
         work += (length + 1) * result.pattern.states;
         if (work > MAX_WORK) {
-          outcomes.push(unresolved(base, 'budget_exhausted', `本次核对的匹配工作量已用完，${pointer} 未核对`, { pointer }));
+          outcomes.push(unresolved(base, 'budget_exhausted', `本次检查的匹配工作量已用完，${pointer} 未检查`, { pointer }));
           continue;
         }
         checked += 1;
@@ -114,7 +114,7 @@ export const patternInterpreter = defineInterpreter({
     });
     if (outcomes.length === 0) {
       const note = missingNote(missing);
-      outcomes.push(pass(base, `没有需要核对写法的取值${note.text}`, { data: { checked, ...note.data } }));
+      outcomes.push(pass(base, `没有需要检查写法的取值${note.text}`, { data: { checked, ...note.data } }));
     }
     return outcomes;
   },

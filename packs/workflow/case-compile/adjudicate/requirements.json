@@ -3,8 +3,8 @@
   "requirements": [
     {
       "key": "decision",
-      "name": "decision",
-      "description": "结构及凭证由代码核对，语义由带引文模型判断",
+      "name": "重组分歧裁定",
+      "description": "结构与来源凭证由程序检查，语义结论由带逐字引文的独立模型判断",
       "target": "item",
       "required": true,
       "done_rule": "bookkeeping",

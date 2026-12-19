@@ -9,7 +9,7 @@ import { openBed, type Bed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
 
 const HOST = /192\.0\.2|127\.0\.0\.1/;
-const NEXT = '稍后用同样参数重新开始；仍失败请管理员核对资源地址与网络';
+const NEXT = '稍后用同样参数重新开始；仍失败请管理员检查资源地址与网络';
 
 let postgres: TemporaryPostgres;
 let bed: Bed;

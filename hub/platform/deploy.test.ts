@@ -113,7 +113,7 @@ class FakeHost implements DeployHost {
   }
   async verifyBackup(name: string) {
     this.hit('verifyBackup');
-    if (!this.backups.has(name)) throw new PlatformError('校验不通过');
+    if (!this.backups.has(name)) throw new PlatformError('校验未通过');
   }
   async prepareRelease() {
     this.hit('prepareRelease');
@@ -610,7 +610,7 @@ describe('rollback flow', () => {
     await assert.rejects(runRollback(first, now), /找不到把当前发布/);
     const host = await deployed();
     host.backups.clear();
-    await assert.rejects(runRollback(host, now), /校验不通过/);
+    await assert.rejects(runRollback(host, now), /校验未通过/);
     assert.deepEqual(host.calls, ['verifyBackup']);
     host.releases.delete(V1.id);
     await assert.rejects(runRollback(host, now), /已不在 releases/);

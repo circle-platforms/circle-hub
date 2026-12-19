@@ -20,6 +20,6 @@ export default function consistency(input: unknown): unknown {
       out.push({ verdict: 'pass', statement: '逐条处置与结论一致', grounds: [item.location], tier: 'blocking', item: item.id, data: { verdict } });
     }
   }
-  if (out.length === 0) out.push({ verdict: 'pass', statement: '没有条目要核对', grounds: [], tier: 'blocking' });
+  if (out.length === 0) out.push({ verdict: 'pass', statement: '没有条目要检查', grounds: [], tier: 'blocking' });
   return out;
 }

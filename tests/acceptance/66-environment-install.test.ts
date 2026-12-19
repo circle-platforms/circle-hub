@@ -251,13 +251,13 @@ describe('scenario 66: a build is installed on any environment, and an environme
     assert.equal(partial.data.devices_compared, 2);
     assert.deepEqual(partial.data.diffs, []);
     assert.equal(partial.data.updates_applied, false, 'what was not read changes nothing of the registration');
-    assert.match(partial.text, /读到的 2 台设备与登记一致；story-dut1 这次没有读到，没有核对$/);
+    assert.match(partial.text, /读到的 2 台设备与登记一致；story-dut1 这次没有读到，没有检查$/);
     assert.doesNotMatch(partial.text, /重核通过/);
     // One line of a device read and the other not: the device is compared by the line that was read, and the answer says which was not.
     rig.gateway.behavior.version = { 'story-dut0': 'Rel_SEEN_2' };
     const oneLine = await desk.call('bed/recheck', { bed_id: rig.bed });
     assert.deepEqual([oneLine.data.devices_unread, oneLine.data.devices_compared, oneLine.data.diffs], [['story-dut1'], 3, []]);
-    assert.match(oneLine.text, /读到的 3 台设备与登记一致；story-dut1 的接口地址这次没有读到，没有核对$/);
+    assert.match(oneLine.text, /读到的 3 台设备与登记一致；story-dut1 的接口地址这次没有读到，没有检查$/);
     // A device shows an address that lies in no network the environment registered: it is not written, and the answer says that
     // instead of saying that the devices agree.
     rig.gateway.behavior.addresses = { 'story-dut0': ['192.0.2.10/26', '198.51.100.9'] };
@@ -278,7 +278,7 @@ describe('scenario 66: a build is installed on any environment, and an environme
     const unread = await desk.call('bed/recheck', { bed_id: 'story-bed-unbound' });
     assert.equal(unread.isError, false, unread.said);
     assert.equal(unread.data.devices_compared, 0);
-    assert.match(unread.text, /这次没有读到设备，没有核对/);
+    assert.match(unread.text, /这次没有读到设备，没有检查/);
     assert.doesNotMatch(unread.text, /重核通过/);
   });
 
@@ -311,7 +311,7 @@ describe('scenario 66: a build is installed on any environment, and an environme
       // What one reading costs when nobody answers.
       const unread = await desk.call('bed/recheck', { bed_id: rig.bed });
       assert.equal(unread.isError, false, unread.said);
-      assert.match(unread.text, /这次没有读到设备，没有核对/);
+      assert.match(unread.text, /这次没有读到设备，没有检查/);
       const reading = knocks;
       assert.ok(reading > 0, 'the program was asked');
       // Taking the environment reads it and books it: the booking does not ask the program a second time.

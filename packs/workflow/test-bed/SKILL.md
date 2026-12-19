@@ -1,46 +1,44 @@
 ---
 name: test-bed
-description: 要搜索、预订、释放或登记自动化测试环境，看环境事实，或在自己预订的设备上问一条命令的写法、读一条只读命令的输出时使用。读管理员发布的测试环境清单，不绑定产品线。
+description: Search, inspect facts, acquire, release, force-release, register, or unregister test beds from the administrator-published inventory, or query CLI help and read-only command output on a booked device. Triggers on Chinese phrases like “搜索测试环境”, “预订测试环境”, “释放测试环境”, “查看测试环境事实”, or “读设备只读输出”.
 ---
 
-# 自动化测试环境的登记、预订与释放
+# Test bed registration, booking, and release (`test-bed`)
 
-先读取工作流说明和管理员发布的自动化测试环境清单，缺省 inputs.inventory 为 `{"external":"doc:doc:bed-topology"}`。
-清单内容由管理员发布；使用者登记只记归属，不修改清单。所有结论原样转述，保留
-“Hub 记录里…（未排除本地操作）”，不能据此声称已经排除本地操作或已经停止网关作业。这个工作流不绑定产品线：不要给 start_run 的 product、version、build，也不要写进 parameters。搜索条件里的 need.build 仍是 need 的字段。
+## Terms
+- **Test bed (`测试环境`)**: a named group of devices and network segments in the administrator-published inventory (`inputs.inventory`, default `{"external":"doc:doc:bed-topology"}`).
+- **Booking lineage (`预订谱系`)**: the run lineage rooted at an `acquire` run that holds the lease until `release` or `force_release`.
+- **Qualifiers**: verbatim Chinese caveats required in user-facing output—`Hub 记录里…（未排除本地操作）`, `没有观察记录`, `目标自报`, and `未排除本地操作`.
 
-- `search`：可按 need.devices、need.build 搜索。不写 need 也展示每台设备的占用。
-  谁占着、自何时起（世界时 UTC，到分钟）、有几个作业没有终态，只对分配了这套环境的成员（登记人、管理员，或执行器分配给他或他所在团队的人）写；别的环境只写被占用，不写占用人和起始时刻。哪一句里都没有运行号和作业号。在装构建以设备上实际看到的为准：结论给出最近一次观察和它的时间（观察只对那个时刻成立），没观察过的设备写“没有观察记录”；清单里写的在装构建不再使用。
-- `facts`：从冻结清单计算监听、盲地址、后端和网段，给出各设备最近一次观察到的构建和时间，并保留当前占用的披露。
-- `help`：问自己预订的设备“这一行的这个位置该写什么”。参数 booking（预订那次运行的编号，开始运行的 predecessor 写同一号）、device（清单里当前账户预订的那台设备的名字）、line（要问的命令行，不带问号），设备有分级时再写 mode。
-  Hub 先问整行，设备没有说明就去掉最后一个词再问，一路问到设备回了说明为止；不按回车，不执行，不改设备上的任何东西。回答列出问过的每个位置、设备在那里的原话和观察时刻，以及设备回了说明的最长前缀和它后面的那个词。
-  设备的话只是设备当时的自述，带“目标自报”“未排除本地操作”两个限定，只对观察的那一刻成立：它不是命令树，不是手册，不能当期望值的依据，命令存不存在以命令树为准；说明里举的例子只是例子，不要抄进断言。
-  没问成（执行器没有声明问法、目标这一版没认证只读、设备上有作业在跑、设备没答）时，回答写明缺什么和下一步，不是错误。只能问当前账户预订的设备，别人的不行。
-- `read`：在自己预订的设备上读一条只读命令的输出，看设备实际怎么打印。参数 booking（预订那次运行的编号，predecessor 写同一号）、device（当前账户预订的设备名）、line（一条只读命令，一次一行，整行要符合管理员在执行器里声明的命令形状），不带 mode。回答原样给出设备的输出和观察时刻，带“目标自报”“未排除本地操作”两个限定，只对那一刻成立：它只说明输出的写法和排版，不能当期望值的依据；没读成时写明缺什么和下一步，不是错误。
-- `register`：参数 bed。登记前先确认这确实是使用者自己的环境，再把清单中的自动化测试环境登记到其名下。
-  已有登记人时停止登记，请管理员核对，不能以重试冒领。
-- `acquire`：指定 bed 和 need.devices，需要地址时加 addresses：`{ "segment": <网段>, "count": <个数> }`，网段照 `facts` 给这套自动化测试环境列出的 segments 里的一个原样写。自动化测试环境预订不限时长，租约由运行持有到释放。
-  每次预订是一条谱系；之后的脚本编写、脚本合并和上机验证派发以预订运行为前驱，沿用同一份租约。
-  预订成功后 Hub 会在预订到的设备上执行一次只读的版本探测，回答的“预订时在设备上看到的构建”逐台给出构建和时间；没看成的写明原因，派发前的版本探测还会再看一次。
-- `release`：booking 为原预订运行号，开始运行的 predecessor 写同一号。什么时候释放由使用者决定，或按使用这份预订的工作流的规定；
-  释放前确认这份预订下的作业都已有终态。不在自己的谱系内就重新核对，不释放别人的预订。
-  可直接照抄 `start_run` 请求（`predecessor` 与 `parameters.booking` 填同一预订运行号）：
+## Operating rules
+- Read the workflow specification and the administrator-published test-bed inventory first (default `inputs.inventory`: `{"external":"doc:doc:bed-topology"}`).
+- Registration records ownership only and does not modify the inventory.
+- Relay every Hub conclusion verbatim, keeping `Hub 记录里…（未排除本地操作）`. Don't claim local operations were excluded or gateway jobs stopped, because Hub lease records cannot observe direct local device access.
+- This workflow is unbound to any product line: don't pass `product`, `version`, or `build` on `start_run` or inside `parameters`. `need.build` stays a field of `parameters.need`.
+- Interact with devices only through Hub test execution or `test-bed` actions. Don't use terminal tools (`terminal_connect`, `telnet`, `ssh`) or local scripts to connect directly to devices, because direct access bypasses Hub lease isolation and observation records.
+- There is no renewal action: don't pass `hours`, `need.hours`, or `extend`.
+
+## Actions
+- `search`: filter by `need.devices` and `need.build`, or omit `need` to display every device's occupancy. Holder name, start time (UTC to the minute), and non-terminal job counts are shown only to users assigned this test bed (the registered owner, an administrator, or a user whose account or team is assigned the executor); other beds show only occupied status without holder or start time. Prose never includes run IDs or job IDs. Installed builds reflect the latest device observation with timestamp (valid only at that instant) or `没有观察记录` when never observed; manifest-declared builds are no longer used.
+- `facts`: compute listener candidates, blind addresses, backends, and free address counts per segment from the frozen inventory, alongside each device's latest observed build and timestamp and current occupancy disclosures.
+- `help`: ask a booked device what syntax is expected at a position on a command line. Parameters: `booking` (original booking run ID; set `start_run.predecessor` to the same ID), `device` (name of the device booked by the current account), `line` (command line without `?`), and optional `mode` when the device uses modes. Hub queries the full line and trims trailing tokens until the device returns help text, without pressing Enter, executing, or altering device state. The reply lists each queried position, verbatim device output with observation time, and the longest prefix that returned help plus its following token. Device replies carry both `目标自报` and `未排除本地操作` qualifiers valid only at that instant: they are neither a command tree nor a manual, cannot serve as expected-result evidence (the command tree is authoritative for command existence), and examples in help text shouldn't be copied into assertions. If probing cannot run (undeclared probe, uncertified target version, active job on device, or no response), the reply states what is missing and the next step rather than failing as an error. Available only for devices booked by the current account.
+- `read`: execute one read-only command on a booked device to observe actual output formatting. Parameters: `booking` (original booking run ID, same as `predecessor`), `device` (device booked by the current account), and `line` (one single-line read-only command matching the command shape declared by the administrator in the executor), with no `mode`. Output carries `目标自报` and `未排除本地操作` qualifiers valid only at that instant: it documents layout and formatting only and cannot serve as expected-result evidence. When reading cannot run, the reply states what is missing and the next step rather than an error.
+- `register`: parameter `bed`. Confirm with the user that the test bed belongs to them before registering it under their account. If already registered, stop and ask an administrator to check instead of retrying to claim it.
+- `acquire`: specify `bed` and `need.devices`; to allocate free addresses, include `addresses: { "segment": <segment>, "count": <count> }` using an exact segment listed by `facts`. Bookings have no duration limit and remain held by the run lineage until released. Downstream script authoring, merging, and test-execution dispatches pass the booking run as `predecessor` to reuse the same lease. After booking succeeds, Hub runs a read-only version probe on each booked device and reports the observed build and time (or why probing did not complete); pre-dispatch probing checks again.
+- `release`: set `booking` and `start_run.predecessor` to the original booking run ID. When to release is decided by the user or by the workflow holding the booking; verify all jobs under the booking have reached terminal state before releasing. If the booking is not in your lineage, check again and don't release someone else's booking.
+  Copy-paste `start_run` request (`predecessor` and `parameters.booking` use the same booking run ID):
   ```json
   {
     "pack": "test-bed",
     "inputs": { "inventory": { "external": "doc:doc:bed-topology" } },
-    "predecessor": "<原预订运行号>",
-    "parameters": { "action": "release", "booking": "<同一预订运行号>" }
+    "predecessor": "<booking_run_id>",
+    "parameters": { "action": "release", "booking": "<booking_run_id>" }
   }
   ```
-  设备只能通过 Hub 上机验证或 `test-bed` 动作交互；严禁用终端工具（如 terminal_connect、telnet、ssh）或本机脚本直连设备。
-- `force_release`：参数 bed、必填 reason，可选 devices。强制释放前先问使用者，理由照原话写。
-  不写 devices 时释放该自动化测试环境下所有当前占用键（包含地址），写了则只释放指定设备。
-  有未终态作业时按返回结果等它结束，或请管理员用 `circle-hub job status` 核对、用 `job dispose` 处置；
-  本地释放停不了网关作业，不能用它替代远端核对。原谱系之后的派发会被拒绝。
-- `unregister`：参数 bed、必填 reason。由登记人或管理员带理由注销；还有占用时先强制释放，或等它释放。
+- `force_release`: parameters `bed`, required `reason`, and optional `devices`. Confirm with the user before force-releasing and pass `reason` verbatim. Omitting `devices` releases every active key on the test bed (including allocated addresses); passing `devices` releases only those devices. If non-terminal jobs remain, wait per the returned status or ask an administrator to check with `circle-hub job status` and handle with `job dispose`; local release cannot stop gateway jobs and does not substitute for remote checks. Later dispatches on the old lineage are refused.
+- `unregister`: parameters `bed` and required `reason`. Executed by the registered owner or an administrator with a reason; if leases remain active, force-release them or wait for release first.
 
-没有续期操作，不传 hours、need.hours 或 extend。
-管理员用 `lease register <前缀> --owner <使用者> --reason <理由>` 纠正冒领，或用 `lease unregister <前缀> --reason <理由>` 注销。
+## Administrator commands and verbatim idle example
+Administrators correct misclaimed ownership with `lease register <prefix> --owner <user> --reason <reason>` or unregister with `lease unregister <prefix> --reason <reason>`.
 
-空闲原文示例：Hub 记录里空闲（未排除本地操作）。
+Verbatim Chinese idle example: Hub 记录里空闲（未排除本地操作）。

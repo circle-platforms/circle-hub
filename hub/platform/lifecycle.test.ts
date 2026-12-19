@@ -210,9 +210,9 @@ describe('backup, destroy, restore and compare', { skip: libpq ? false : LIBPQ_M
     // Backed-up objects keep their read-only mode; corruption is simulated by forcing a write.
     await chmod(join(tampered, 'objects', object), 0o600);
     await writeFile(join(tampered, 'objects', object), Buffer.from('changed'));
-    await assert.rejects(verifyBackup(tampered), /校验不通过/);
+    await assert.rejects(verifyBackup(tampered), /校验未通过/);
     const target = await freshRoot();
-    await assert.rejects(restoreBackup({ layout: target, backupDir: tampered, postgres: cluster(target) }), /校验不通过/);
+    await assert.rejects(restoreBackup({ layout: target, backupDir: tampered, postgres: cluster(target) }), /校验未通过/);
     assert.ok(await isMissingOrEmpty(target.db), 'no cluster was created');
   });
 

@@ -18,8 +18,8 @@ export interface PlumbGate {
 }
 
 export interface PlumbJudgeDisclosure {
-  status: '未确认';
-  decided_by: '模型';
+  status: 'unconfirmed';
+  decided_by: 'model';
   model_version: string;
 }
 
@@ -115,8 +115,8 @@ export interface PlumbBatchAnswer {
   probabilities?: Record<string, number>;
   single_candidate?: boolean;
   score_for_gate?: number;
-  status?: '未确认';
-  decided_by?: '模型';
+  status?: 'unconfirmed';
+  decided_by?: 'model';
   model_version?: string;
   answer?: PlumbAnswer;
   gate?: PlumbGate;
@@ -205,8 +205,8 @@ export interface PlumbAuditRecord {
   model_version: string;
   request_sha256: string;
   request_id: string | null;
-  status: '未确认';
-  decided_by: '模型';
+  status: 'unconfirmed';
+  decided_by: 'model';
   choice?: string;
   confidence?: number;
   gate_action?: PlumbGateAction;

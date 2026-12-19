@@ -27,7 +27,7 @@ export function prepareClaims(located:unknown,choices:unknown,identity:unknown):
   }
   return choices.map(choice=>{
     if(!record(choice)||!Number.isSafeInteger(choice.ordinal)||!text(choice.category_id)||!categories.has(choice.category_id)||!text(choice.statement))throw new PreparationError('缺编号或判断陈述，或类别 id 未在闭集声明；按模板和模型判断修正后重试');
-    const row=byOrdinal.get(Number(choice.ordinal));if(!row||row.quotes.length===0)throw new PreparationError('缺所选候选的引文；核对原件和选择器后重新定位');
+    const row=byOrdinal.get(Number(choice.ordinal));if(!row||row.quotes.length===0)throw new PreparationError('缺所选候选的引文；检查原件和选择器后重新定位');
     const index=choice.quote_index===undefined&&row.quotes.length===1?0:choice.quote_index;
     if(!Number.isSafeInteger(index)||Number(index)<0||Number(index)>=row.quotes.length)throw new PreparationError('引文有多处或选择序号无效；显式填写有效的 quote_index 后重试');
     const quote=row.quotes[Number(index)];if(!record(quote)||!record(quote.identity)||!text(quote.text))throw new PreparationError('所选引文结构缺失；重新定位原件后重试');
@@ -43,4 +43,4 @@ async function main(){
   await writeFile(values.out,JSON.stringify(claims,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log(`已准备 ${claims.length} 条类别主张；逐字引文和用例归属由 Hub 核验`);
 }
-if(import.meta.main)main().catch(error=>{console.error(error instanceof PreparationError?error.message:'文件读取或写入未完成；核对路径及已有输出后重试');process.exitCode=1;});
+if(import.meta.main)main().catch(error=>{console.error(error instanceof PreparationError?error.message:'文件读取或写入未完成；检查路径及已有输出后重试');process.exitCode=1;});

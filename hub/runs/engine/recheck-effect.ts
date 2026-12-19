@@ -42,7 +42,7 @@ async function recheck(ctx:EngineContext,deps:RunsEngineDeps,input:Parameters<Ef
  const user=await requireReplayReader();
  if(!record)throw new Error('缺少已受理提交的原记录；请恢复记录后重核');
  const raw=Submission.parse(record.body);
- if(raw.run!==run.run)throw new Error('提交归属不符；请核对原运行和提交后重核');
+ if(raw.run!==run.run)throw new Error('提交归属不符；请检查原运行和提交后重核');
  const action=await actionOfResult(store,record.digest,result.digest),session=typeof action?.body.detail?.session==='string'?action.body.detail.session:null;
  const submission=effectiveSubmission(raw,run,session);
  if(!submission)throw new Error('缺少本次提交的模型身份；请恢复原验证动作或显式声明后重核');

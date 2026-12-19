@@ -57,7 +57,7 @@ export class HubClient {
         signal: AbortSignal.timeout(EGRESS.http_timeout_ms),
       });
     } catch {
-      throw new OperationError(mutation ? 'upload_outcome_unknown' : 'hub_unavailable', mutation ? 'Hub 结果未知；重试以取回幂等结果' : '连不上 Hub；核对地址后重试');
+      throw new OperationError(mutation ? 'upload_outcome_unknown' : 'hub_unavailable', mutation ? 'Hub 结果未知；重试以取回幂等结果' : '连不上 Hub；检查地址后重试');
     }
     need(response.status === 200, mutation ? 'upload_outcome_unknown' : 'hub_refused', `Hub 返回 HTTP ${response.status}`);
     need(response.headers.get('content-type')?.split(';')[0] === 'application/json', 'invalid_hub_response', 'Hub 应答不是 JSON');
@@ -99,7 +99,7 @@ export class HubClient {
   async callChecked(name: string, args: unknown, check: (token: string) => void): Promise<Record<string, unknown>> {
     const token = await validateTokenFile(this.tokenFile);
     check(token);
-    need(!JSON.stringify(args).includes(token), 'credential_in_request', '请求含当前 Hub 令牌；删掉提案里的令牌后重交');
+    need(!JSON.stringify(args).includes(token), 'credential_in_request', '请求含当前 Hub 令牌；删掉提案里的令牌后重新提交');
     return this.call(name, args, token);
   }
 

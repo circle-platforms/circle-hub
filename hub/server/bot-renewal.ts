@@ -116,7 +116,7 @@ export function createBotRenewal(options: BotRenewalOptions): { round(): Promise
         const report = await renewAll(members);
         // That a member may no longer use his bot is how his chain ends, not a fault; what the host did not take or did not answer is
         const trouble = report.notTaken > 0 || report.failed > 0;
-        setTraceStatus(trouble ? 'warning' : 'default', `${report.named} 位成员有请求：续了 ${report.renewed}，不再续 ${report.ended}，宿主没收 ${report.notTaken}，失败 ${report.failed}`);
+        setTraceStatus(trouble ? 'warning' : 'default', `${report.named} 位用户有请求：续了 ${report.renewed}，不再续 ${report.ended}，宿主没收 ${report.notTaken}，失败 ${report.failed}`);
         return report;
       });
     },

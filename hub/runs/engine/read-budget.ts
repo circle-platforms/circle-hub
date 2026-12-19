@@ -18,7 +18,7 @@ export class CheckReadBudget {
  readonly references=new Set<string>();
  readonly sizes=new Map<string,number>();
  bytes=0;
- fail(reference:string):never{throw new HubReadFailure(reference,'check_error',[],`检查来源读取预算已用尽，核验未完成（最多 ${CHECK_READ_REFERENCES} 个来源、合计 ${CHECK_READ_TOTAL_BYTES/(1024*1024)} MiB）`,'运行者拆分计划或输入后开新修订；管理员核对读取预算，不能把未读取部分当作已通过；本次不计模型修复轮数');}
+ fail(reference:string):never{throw new HubReadFailure(reference,'check_error',[],`检查来源读取预算已用尽，核验未完成（最多 ${CHECK_READ_REFERENCES} 个来源、合计 ${CHECK_READ_TOTAL_BYTES/(1024*1024)} MiB）`,'运行者拆分计划或输入后开新修订；管理员检查读取预算，不能把未读取部分当作已通过；本次不计模型修复轮数');}
  reserve(reference:string):void{
   if(this.references.has(reference))return;
   if(this.references.size>=CHECK_READ_REFERENCES)this.fail(reference);

@@ -5,7 +5,7 @@ export const CALL_ERROR_CATEGORY_LABEL = { 'invalid_parameters': '参数无效',
 export function isCallErrorCategory(value: unknown): value is CallErrorCategory { return typeof value === 'string' && (CALL_ERROR_CATEGORY as readonly string[]).includes(value); }
 export const VERDICT = ['none', 'pass', 'inconc', 'fail', 'error'] as const;
 export type Verdict = (typeof VERDICT)[number];
-export const VERDICT_LABEL = { 'none': '未运行', 'pass': '通过', 'inconc': '无结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies Record<Verdict, string>;
+export const VERDICT_LABEL = { 'none': '未执行', 'pass': '通过', 'inconc': '没有得出结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies Record<Verdict, string>;
 export function isVerdict(value: unknown): value is Verdict { return typeof value === 'string' && (VERDICT as readonly string[]).includes(value); }
 export interface AxisValues { call_error_category: CallErrorCategory; verdict: Verdict; }
 export type AxisName = keyof AxisValues;
