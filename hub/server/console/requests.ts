@@ -17,9 +17,9 @@ const NAMED_ASKS = 5;
 const NAMED_RECIPIENTS = 3;
 
 type Run = TaskRow['run'];
-const TOOL_NAME = new RegExp(`\\b(?:${[...TOOL_LABELS.keys()].join('|')})\\b`, 'g');
+const TOOL_NAME = new RegExp(`\\s*\\b(?:${[...TOOL_LABELS.keys()].join('|')})\\b\\s*`, 'g');
 /** What to do next was written for the client; a reader knows its tools by the names the pages use. */
-const withToolNames = (text: string): string => text.replace(TOOL_NAME, (tool) => `「${TOOL_LABELS.get(tool)}」`).replace(/\s*(「[^」]*」)\s*/g, '$1');
+const withToolNames = (text: string): string => text.replace(TOOL_NAME, (matched) => `“${TOOL_LABELS.get(matched.trim())}”`);
 
 const peopleCell = async (ctx: PageContext, ids: readonly string[]): Promise<Html> => {
   const names = await Promise.all(ids.slice(0, NAMED_RECIPIENTS).map((id) => ctx.userName(id)));

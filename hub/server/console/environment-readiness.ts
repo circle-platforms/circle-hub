@@ -17,10 +17,10 @@ const checkRow = (check: EnvironmentReadinessCheck): RequirementRow => {
     name: check.label,
     mark: check.satisfied === true ? 'pass' : check.satisfied === false ? 'fail' : 'none',
     state: state.text,
-    more: asChild(html`<div data-readiness-check data-condition="${check.condition}">${owed ? html`<p>缺什么：${check.missing_fact ?? '未说明'}</p><p>下一步：${check.next_action ?? '未说明'}</p>` : ''}<p class="${BASE.meta}">${when(check.observed_at)} 核对</p></div>`),
+    more: asChild(html`<div data-readiness-check data-condition="${check.condition}">${owed ? html`<p>缺什么：${check.missing_fact ?? '未说明'}</p><p>下一步：${check.next_action ?? '未说明'}</p>` : ''}<p class="${BASE.meta}">${when(check.observed_at)} 检查</p></div>`),
   };
 };
-export const readinessChecks = (checks: readonly EnvironmentReadinessCheck[]): Html => fromDesign(requirements({ label: '就绪核对', flush: true, rows: checks.map(checkRow) }));
+export const readinessChecks = (checks: readonly EnvironmentReadinessCheck[]): Html => fromDesign(requirements({ label: '就绪检查', flush: true, rows: checks.map(checkRow) }));
 
 export function readinessUnknownNotice(missing = '报告尚未接线', next = '请管理员在 Hub 装配中接入只读就绪报告后重读'): Html {
   return callout('unknown', html`只读报告未知。缺什么：${missing}；下一步：${next}`);
@@ -40,7 +40,7 @@ export function readinessExecutor(row: EnvironmentReadinessExecutor): Html {
 export function readinessReportCard(report: EnvironmentReadiness): Html {
   const limits = [...report.limitations].join('；');
   if (report.target === null) return box({ title: '运行环境', hint: limits }, readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '检查目标配置与账户分配后重读'));
-  return box({ title: report.target, meta: html`${when(report.observed_at)} 核对`, hint: limits },
+  return box({ title: report.target, meta: html`${when(report.observed_at)} 检查`, hint: limits },
     html`<div class="hub-column">${report.executors.map(readinessExecutor)}${report.missing_fact || report.next_action ? html`<p>缺什么：${report.missing_fact ?? '未说明'}；下一步：${report.next_action ?? '未说明'}</p>` : ''}</div>`);
 }
 

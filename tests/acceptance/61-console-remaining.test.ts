@@ -103,7 +103,7 @@ describe('a source is chosen by the name of an original, and an empty list names
 
 describe('the administrator\'s entries say what they are for (issues 219, 220, 238)', () => {
   it('marks the publish entry the page is on among the purposes', async () => {
-    for (const [kind, text] of [['workflow', '工作流'], ['skill', '通用技能'], ['system', '业务系统接入'], ['product', '产品知识来源']] as const) {
+    for (const [kind, text] of [['workflow', '工作流'], ['skill', '通用 skill'], ['system', '业务系统接入'], ['product', '产品知识来源']] as const) {
       const page = await admin.get('/console/operations/pack?kind=' + kind);
       assert.equal(page.status, 200, kind);
       const nav = /<nav class="ch-page-tabs" aria-label="发布什么">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';

@@ -78,7 +78,7 @@ async function statistics(ctx: PageContext, query: { userId?: string; tool?: str
     days.length < 2 ? '' : box({ title: daily, meta: all, tail: viewSwitch('calls-daily', daily) }, dailyCurve('调用', '次', days)),
     box({ title: '调用结果', tail: viewSwitch('calls-result', '调用结果') }, parts(CALL_RESULT.map((result) => ({ label: uiLabelOf('call_result', result), value: items.filter((line) => line.call_result === result).length, className: RESULT_FILL[result] })), '调用结果', { untitled: true, switched: true })),
     tools.length < 2 ? '' : box({ title: '工具' }, rowList(tools.map(([tool, n]) => ({ title: callName(tool), href: filtered({ tool }), time: times(n) })), { label: '工具', lined: true, flush: true }), { flush: true }),
-    members.length < 2 ? '' : box({ title: '成员', ...(members.length > SHOWN_MEMBERS ? { meta: `调用最多的 ${count(SHOWN_MEMBERS)} 人` } : {}) }, rowList(members.slice(0, SHOWN_MEMBERS).map(([user, n]) => ({ title: names.get(user)!, href: filtered({ user: names.get(user)! }), time: times(n) })), { label: '成员', lined: true, flush: true }), { flush: true }),
+    members.length < 2 ? '' : box({ title: '用户', ...(members.length > SHOWN_MEMBERS ? { meta: `调用最多的 ${count(SHOWN_MEMBERS)} 人` } : {}) }, rowList(members.slice(0, SHOWN_MEMBERS).map(([user, n]) => ({ title: names.get(user)!, href: filtered({ user: names.get(user)! }), time: times(n) })), { label: '用户', lined: true, flush: true }), { flush: true }),
   ];
 }
 
@@ -93,7 +93,7 @@ async function callPane(ctx: PageContext, call: CallLogLine): Promise<Html> {
   const result = chip(uiLabelOf('call_result', call.call_result), call.call_result === 'ok' ? 'pass' : call.call_result === 'error' ? 'fail' : 'incomplete');
   const note = !ctx.admin || !call.admin_note ? '' : card({ title: '管理员备注', label: true }, html`<p>${call.admin_note}</p>${call.admin_reasons?.length ? html`<ol>${call.admin_reasons.map((reason) => html`<li>${pre(reason)}</li>`)}</ol>` : ''}`);
   return html`<div class="hub-stack" data-inspector-content>${fromDesign(inspectorHead({ kind: '调用', state: asChild(result), title: callName(call.tool), facts: asChild(when(call.at)) }))}
-${facts([...(ctx.admin ? [['成员', call.user === null ? '没有记录' : await ctx.userName(call.user)] as const] : []), ...(call.acceptance ? [['核对结果', uiLabelOf('acceptance', call.acceptance)] as const] : []), ...(call.error_code ? [['错误码', code(call.error_code)] as const] : []), ['耗时', duration(call.duration_ms)], ...(call.run ? [['任务', link('/console/runs/' + call.run, '查看任务')] as const] : [])])}
+${facts([...(ctx.admin ? [['用户', call.user === null ? '没有记录' : await ctx.userName(call.user)] as const] : []), ...(call.acceptance ? [['检查结果', uiLabelOf('acceptance', call.acceptance)] as const] : []), ...(call.error_code ? [['错误码', code(call.error_code)] as const] : []), ['耗时', duration(call.duration_ms)], ...(call.run ? [['任务', link('/console/runs/' + call.run, '查看任务')] as const] : [])])}
 ${note}${technical(techText(JSON.stringify(call, null, 2)))}</div>`;
 }
 
@@ -115,7 +115,7 @@ export async function recordsPage(ctx: PageContext, path: '/console/records' | '
   const members = user === undefined || accounts.some(({ selected }) => selected) ? accounts : [...accounts, { value: user, label: user, selected: true }];
   const tools = [...TOOLS.map(({ name, label }) => ({ value: name, label, selected: name === tool })), ...(tool === undefined || TOOL_LABELS.has(tool) ? [] : [{ value: tool, label: callName(tool), selected: true }])];
   const filters = filterForm(path, html`${days === 14 ? '' : html`<input type="hidden" name="days" value="${days}">`}${tab === 'calls' ? '' : html`<input type="hidden" name="tab" value="${tab}">`}${byCall && run !== undefined ? html`<input type="hidden" name="run" value="${run}">` : ''}
-${ctx.admin ? filterField('用户', selectControl('user', members, { value: '', label: '全部成员', selected: user === undefined })) : ''}${byCall ? filterField('工具', selectControl('tool', tools, { value: '', label: '全部工具', selected: tool === undefined })) : ''}${fromDesign(dateRangeFields({ from: { label: '从', name: 'from', value: param(ctx, 'from') ?? '', placeholder: '2026-11-01' }, to: { label: '到', name: 'to', value: param(ctx, 'to') ?? '' } }))}`);
+${ctx.admin ? filterField('用户', selectControl('user', members, { value: '', label: '全部用户', selected: user === undefined })) : ''}${byCall ? filterField('工具', selectControl('tool', tools, { value: '', label: '全部工具', selected: tool === undefined })) : ''}${fromDesign(dateRangeFields({ from: { label: '从', name: 'from', value: param(ctx, 'from') ?? '', placeholder: '2026-11-01' }, to: { label: '到', name: 'to', value: param(ctx, 'to') ?? '' } }))}`);
   const chrome = ctx.chrome('记录', { active: 'records', hint: ctx.admin ? '记录只增加，不能修改。' : '只列本人的调用；记录只增加，不能修改。' });
   if (problems.length > 0 || from === null || to === null) return { status: 400, body: page(chrome, pageLayout(html`<div class="hub-column">${toolbar(filters)}${errorLine(problems.join('；'))}</div>`, { inspector: null })) };
   const lines = byCall ? await queryCallLog(ctx, ready) : { items: [], next: null }, selected = selectedDigest ? lines.items.find((line) => line.digest === selectedDigest) ?? await callNamed(ctx, selectedDigest) : undefined;

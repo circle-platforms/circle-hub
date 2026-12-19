@@ -98,7 +98,7 @@ export async function knowledgeHome(ctx:PageContext):Promise<Html>{
  const scope=selectedScope(ctx),own=scope==='personal',mine=own||scope==='all',team=scope==='team';
  const [local,sync,list,products]=await Promise.all([personalLocal(ctx),mine?personalSync(ctx):null,entries(ctx,scope),scope==='all'||team?productKnowledge(ctx):[]]);
  const selected=syncSelected(ctx)&&mine&&sync!==null;
- const title=team?'成员分享的知识':scope==='all'?'最近更新':knowledgeSearchScopeLabel(scope);
+ const title=team?'用户分享的知识':scope==='all'?'最近更新':knowledgeSearchScopeLabel(scope);
  const main=html`${selected||sync===null?'':sync.attention}${team&&products.length>0?await productsCard(ctx,products):''}${list.rows.length>0?entriesCard(title,list):team&&products.length>0?'':box(null,emptyBlock(noEntries(ctx,scope,local),{card:true}))}`;
  const side=selected?[]:own?[await spaceCard(ctx,sync),await basesBeside(ctx),await sharesBeside(ctx)]:team?[await teamRoom(ctx)]:scope==='all'?[productsBeside(products),await sharesBeside(ctx)]:[];
  const search=filterForm('/console/search',html`<input type="hidden" name="scope" value="${scope}">${filterField('关键词',html`<input class="${controlClass()}" name="q" required maxlength="200">`,{grow:true})}`,'搜索');

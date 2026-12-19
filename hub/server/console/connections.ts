@@ -199,8 +199,8 @@ async function executorDialogs(ctx: PageContext, view: ExecutorView, same: reado
     ],
     dialogs: [
       // Every executor of one environment is given together, unless one is unticked: a member books an environment, not an executor.
-      formDialog('executor-assign', `分配 ${view.target}`, { action: '/console/admin/do/executor-assign', csrf, stay, submit: '分配', text: '分配后，成员的「我能做的事」列出这个运行环境；谁能预订和上机由工作流的规则决定。团队和成员选一个。',
-        fields: html`${same.length < 2 ? html`<input type="hidden" name="executors" value="${view.id}">` : same.map((row, index) => checkbox({ name: 'executors', value: row.id, checked: true, label: `执行器 ${index + 1}`, hint: row.enabled ? undefined : '已停用' }))}${choice('team', '团队', teams)}${choice('user', '成员', users)}` }),
+      formDialog('executor-assign', `分配 ${view.target}`, { action: '/console/admin/do/executor-assign', csrf, stay, submit: '分配', text: '分配后，用户的“我能做的事”列出这个运行环境；谁能预订和测试执行由工作流的规则决定。团队和用户选一个。',
+        fields: html`${same.length < 2 ? html`<input type="hidden" name="executors" value="${view.id}">` : same.map((row, index) => checkbox({ name: 'executors', value: row.id, checked: true, label: `执行器 ${index + 1}`, hint: row.enabled ? undefined : '已停用' }))}${choice('team', '团队', teams)}${choice('user', '用户', users)}` }),
       formDialog('executor-documents', '更改输入文档', { action: '/console/admin/do/executor-documents', csrf, stay, submit: '更改', text: '只改写在这里的输入，其余的不动。',
         fields: html`${executor}${field('输入文档', html`<textarea name="documents" rows="3" autocomplete="off">${lines}</textarea>`, '每行写成 输入=文档名')}${field('去掉的输入', html`<textarea name="remove" rows="2" autocomplete="off"></textarea>`, '每行一个')}` }),
       formDialog('executor-update', `更新 ${view.target} 的定义`, { action: '/console/admin/do/executor-update', csrf, stay, multipart: true, submit: '更新', text: html`上传改好的整份定义。现在的定义可以先${link(executorDefinitionPath(), '下载', { executor: view.id })}；定义里的凭据只是密钥的名字，没有密钥的值。`,
@@ -321,7 +321,7 @@ ${footer(commandLink(toggle, system.enabled ? '停用…' : '启用…', btnClas
   };
 }
 
-const ENVIRONMENTS_HINT = '运行环境是工作流上机执行的地方。就绪核对只读本地的登记和记录，不连接设备，不代表可以上机。';
+const ENVIRONMENTS_HINT = '运行环境是工作流测试执行的地方。就绪检查只读本地的登记和记录，不连接设备，不代表可以测试执行。';
 
 /** The environments an administrator registered, a row for each executor; everything about one opens in the pane. */
 async function environmentsPart(ctx: PageContext, executors: readonly ExecutorView[] | null, failed: boolean, environment: ExecutorView | undefined): Promise<ConnectionPart> {
@@ -358,7 +358,7 @@ async function environmentPane(ctx: PageContext, environment: ExecutorView, same
     pane: html`${fromDesign(inspectorHead({ kind: '运行环境', state: asChild(chip(state.text, state.tone)), title: environment.target, ...(used === '' ? {} : { facts: `用在 ${used}` }) }))}
 ${state.detail.map((line) => html`<p>${line}</p>`)}${moves.length === 0 ? '' : html`<div class="${BASE.actions}">${moves}</div>`}
 ${facts([...environmentCheckFacts(environment), ['设备', `${count(environment.resources.length)} 台`], ['网关', gateway], ['近 24 小时', latency], ...executorRegistrationFacts(environment)])}
-<div data-environment-readiness>${card({ title: '就绪核对', ...(report === null ? {} : { meta: when(report.observed_at) }), label: true }, ready === undefined ? readinessUnknownNotice(report?.missing_fact, report?.next_action) : readinessExecutor({ ...ready, executor: undefined }))}</div>
+<div data-environment-readiness>${card({ title: '就绪检查', ...(report === null ? {} : { meta: when(report.observed_at) }), label: true }, ready === undefined ? readinessUnknownNotice(report?.missing_fact, report?.next_action) : readinessExecutor({ ...ready, executor: undefined }))}</div>
 ${technicalCode(environment.id)}
 ${footer(actions)}${dialogs}${models.map(commandModal)}`,
   };

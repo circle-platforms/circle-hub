@@ -116,7 +116,7 @@ test('只改本人的姓名：伪造的 csrf 和别的来源提交被拒绝（40
   assert.equal(nameForm((await mySettings(otherWeb)).html)?.fields.full_name, '合成姓名乙');
 });
 
-test('企业微信：配好扫码登录应用后，个人设置显示「未绑定」和扫码按钮，Bot 管理页上没有；扫码绑定后显示「已绑定」和绑定时间，可以解除', SLOW, async (t) => {
+test('企业微信：配好扫码登录应用后，个人设置显示“未绑定”和扫码按钮，Bot 管理页上没有；扫码绑定后显示“已绑定”和绑定时间，可以解除', SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter);
   const member = await story.member(A);

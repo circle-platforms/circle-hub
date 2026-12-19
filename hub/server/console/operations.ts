@@ -36,7 +36,7 @@ ${field('角色', selectControl('role', PERMISSION_ROLE.map((value) => ({ value,
 ${field('连接方式', selectControl('connect', [{ value: 'password', label: '用户名和密码（MCP 标准连接确认）', selected: true }, { value: 'token', label: '访问令牌' }]), { hint: '客户端不支持 MCP 标准连接确认时选访问令牌' })}
 ${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一用户的多个客户端，可留空' })}
 `), '添加用户', { primary: true });
-  return board(box({ title: '用户信息' }, form), [box({ title: '成员怎样连接' }, html`<ol><li>把结果页的配置写进成员的客户端。</li><li>成员发起连接，在打开的登录页用初始密码登录，并改成自己的密码。</li><li>用新密码再登录一次，确认连接。客户端显示设备码时，先检查设备码。</li></ol><p class="${BASE.meta}">忘记密码时在团队页重置。</p>`)]);
+  return board(box({ title: '用户信息' }, form), [box({ title: '用户怎样连接' }, html`<ol><li>把结果页的配置写入用户的客户端。</li><li>用户发起连接，在打开的登录页用初始密码登录，并改成自己的密码。</li><li>用新密码再登录一次，确认连接。客户端显示设备码时，先检查设备码。</li></ol><p class="${BASE.meta}">忘记密码时在团队页重置。</p>`)]);
 }
 
 /** A field's value as the form last had it (the trial brings the form back); credential contents never come back. */

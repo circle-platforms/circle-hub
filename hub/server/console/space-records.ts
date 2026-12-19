@@ -117,5 +117,5 @@ export async function spaceRecords(ctx: PageContext, path: string, user?: string
   ]));
   cards.push(listed('分享到公共空间的' + uiLabelOf('knowledge_view', 'memory'), shareHint, [...shareHead, uiLabelOf('knowledge_view', 'memory')], memoryRows, [memoryShares.next ? more('memory_shares', memoryShares.next, '更早的记录') : '']));
   cards.push(await memoryRefusals(ctx, path, user, from, to));
-  return cards.every((card) => card === '') ? box(null, emptyBlock({ title: '这段时间没有分享', text: '分享或收回知识、记忆、工作流和技能后，记录列在这里。' }, { card: true })) : html`${cards}`;
+  return cards.every((card) => card === '') ? box(null, emptyBlock({ title: '这段时间没有分享', text: '分享或收回知识、记忆、工作流和 skill 后，记录列在这里。' }, { card: true })) : html`${cards}`;
 }

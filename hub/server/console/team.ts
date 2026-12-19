@@ -110,7 +110,7 @@ async function membersPage(ctx: PageContext): Promise<PageResult> {
   ], { to: (user) => memberPath(user.id) }), { flush: true });
   // A deleted account keeps its page, which says how far the removal of its private content went.
   const deleted = (await principals.list()).filter((user) => user.deleted_at), gone = deleted.length === 0 ? '' : box({ title: '已删除的成员', meta: `${count(deleted.length)} 个` }, rowList(deleted.map((user) => ({ title: nameOf(user), href: memberPath(user.id), time: when(user.deleted_at!) })), { label: '已删除的成员', lined: true, flush: true }), { flush: true });
-  return { status: 200, body: page(ctx.chrome('团队', { active: 'team', actions: button('/console/operations/member', '添加成员', { primary: true, icon: 'plus' }) }), pageLayout(html`<div class="hub-column" data-team>${await teamTabs(ctx, 'members')}<div class="hub-column" data-team-tab="members">${liveModule('members', ['member.connected'], list)}${gone}</div></div>`, { inspector: null })) };
+  return { status: 200, body: page(ctx.chrome('团队', { active: 'team', actions: button('/console/operations/member', '添加用户', { primary: true, icon: 'plus' }) }), pageLayout(html`<div class="hub-column" data-team>${await teamTabs(ctx, 'members')}<div class="hub-column" data-team-tab="members">${liveModule('members', ['member.connected'], list)}${gone}</div></div>`, { inspector: null })) };
 }
 
 /** One member: the workflows he may use and the clients he connected, beside his account and his space. */
@@ -118,7 +118,7 @@ async function memberPage(ctx: PageContext, member: string): Promise<PageResult>
   if (!ctx.admin && member !== ctx.principal.id) return neutralPage(ctx);
   const { principals, authorizations } = ctx.deps.records, user = await principals.get(member);
   if (!user) return neutralPage(ctx);
-  const crumbs = ctx.admin ? [{ href: '/console/team', label: '团队' }, { href: href('/console/team', { tab: 'members' }), label: '成员' }] : [{ href: '/console/team', label: '团队' }];
+  const crumbs = ctx.admin ? [{ href: '/console/team', label: '团队' }, { href: href('/console/team', { tab: 'members' }), label: '用户' }] : [{ href: '/console/team', label: '团队' }];
   if (user.deleted_at) {
     const body = html`${ctx.admin ? box({ title: '私人内容的清除' }, await memberDeletionProgress(ctx, user.id)) : ''}${await externalIdentityAuditCard(ctx, user.id)}${technical(code(user.id))}`;
     return { status: 200, body: page(ctx.chrome(nameOf(user), { active: 'team', crumbs, state: stateOf(user), facts: [html`${when(user.deleted_at)} 删除`] }), pageLayout(html`<div class="hub-column">${body}</div>`, { inspector: null })) };
@@ -161,9 +161,9 @@ async function memberPage(ctx: PageContext, member: string): Promise<PageResult>
 
   const actions = !ctx.admin ? button(memberCapabilitiesHref(), '我能做的事') : html`${button(memberCapabilitiesHref(user.id), '能做的事')}${user.disabled ? '' : actionLink('#member-token', '签发令牌…')}${actionLink('#member-password', '重置密码…')}${actionLink('#member-account', user.disabled ? '启用…' : '停用…', user.disabled ? 'secondary' : 'danger')}${actionLink(`${memberPath(user.id)}?deletion=preview#${deletionDialogId}`, '删除…', 'danger')}`;
   const accountText = user.disabled ? '启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。没有吊销也没有过期的令牌恢复可用；控制台要重新登录。'
-    : '停用后，该成员不能访问 Hub，私人空间冻结，已分享的私人内容暂停访问；团队已取得的内容保留。重新启用后恢复。停用不会清除内容，也不会停止远程客户端。';
+    : '停用后，该用户不能访问 Hub，私人空间冻结，已分享的私人内容暂停访问；团队已取得的内容保留。重新启用后恢复。停用不会清除内容，也不会停止远程客户端。';
   const dialogs = !ctx.admin ? '' : html`${formDialog('member-role', '更改角色', { action: '/console/admin/do/user-set-role', csrf, stay, submit: '保存', text: '从下一次请求起生效；现有的会话和令牌不变。', fields: html`${me}${field('角色', selectControl('role', PERMISSION_ROLE.map((role) => ({ value: role, label: uiLabelOf('permission_role', role), selected: role === user.role }))))}` })}
-${user.disabled ? '' : formDialog('member-token', '签发访问令牌', { action: '/console/admin/do/token-issue', csrf, submit: '签发', text: '新令牌只在结果页显示一次，只用来连接客户端，不能登录控制台。', fields: html`${me}${field('标签', html`<input name="label" value="客户端" maxlength="200" autocomplete="off">`, '区分同一成员的多个客户端')}` })}
+${user.disabled ? '' : formDialog('member-token', '签发访问令牌', { action: '/console/admin/do/token-issue', csrf, submit: '签发', text: '新令牌只在结果页显示一次，只用来连接客户端，不能登录控制台。', fields: html`${me}${field('标签', html`<input name="label" value="客户端" maxlength="200" autocomplete="off">`, '区分同一用户的多个客户端')}` })}
 ${confirmation('member-password', '重置密码', html`<p>生成一个只显示一次的初始密码，下次登录必须修改；控制台的会话立即失效。</p>`, postForm({ action: '/console/admin/do/password-reset', csrf, fields: me, submit: '重置密码' }))}
 ${confirmation('member-account', `${user.disabled ? '启用' : '停用'}${user.name}`, html`<p>${accountText}</p>`, postForm({ action: `/console/admin/do/${user.disabled ? 'user-enable' : 'user-disable'}`, csrf, stay, fields: me, submit: user.disabled ? '启用' : '停用', danger: !user.disabled }), user.disabled ? {} : { tone: 'danger' })}
 ${bound.length === 0 ? '' : confirmation('member-unbind', '解除外部身份绑定', html`<p>解除后，这些外部身份可以马上绑定到别的账户。</p>`, actionForm('bot-identity-unbind', csrf, me, '解除绑定', { stay }), { tone: 'danger' })}
@@ -197,7 +197,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   const team = await teams.get(ctx.principal, teamId);
   if (!team || team.id === 'team' || team.deleted_at) return neutralPage(ctx);
   const crumbs = [{ href: '/console/team', label: '团队' }];
-  if (!ctx.admin) return { status: 200, body: page(ctx.chrome(team.name, { active: 'team', crumbs }), pageLayout(html`<div class="hub-column" data-team-detail>${box(null, html`<p>${team.name}的用户和分配由管理员管理。</p>`)}</div>`, { inspector: null })) };
+  if (!ctx.admin) return { status: 200, body: page(ctx.chrome(team.name, { active: 'team', crumbs }), pageLayout(html`<div class="hub-column" data-team-detail>${box(null, html`<p>${team.name}的成员和分配由管理员管理。</p>`)}</div>`, { inspector: null })) };
   const [members, assignments, packs, resources, users] = await Promise.all([
     teams.members(ctx.principal, team.id),
     teams.assignments(ctx.principal, team.id),
@@ -248,7 +248,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
       fields: html`<input type="hidden" name="executor" value="${id}">${teamFields}${unassignOccupancyFields(occupancy)}`,
     }), { tone: 'danger' }) };
   }));
-  const environmentCard = withdrawals.length === 0 ? '' : box({ title: '运行环境', meta: `${count(withdrawals.length)} 个`, hint: '决定成员的「我能做的事」列出哪些运行环境；谁能预订和上机由工作流的规则决定。' }, listTable(withdrawals, [
+  const environmentCard = withdrawals.length === 0 ? '' : box({ title: '运行环境', meta: `${count(withdrawals.length)} 个`, hint: '决定用户的“我能做的事”列出哪些运行环境；谁能预订和测试执行由工作流的规则决定。' }, listTable(withdrawals, [
     { head: '名称', cell: ({ target }) => target },
     { head: '操作', nowrap: true, cell: ({ dialogId }) => actionLink(`#${dialogId}`, '收回…', 'secondary', { small: true }) },
   ]), { flush: true });
@@ -261,7 +261,7 @@ ${confirmation('delete-team-detail', '删除团队', html`<p>删除“${team.nam
 ${withdrawals.map(({ dialog }) => dialog)}`;
   return {
     status: 200,
-    body: page(ctx.chrome(team.name, { active: 'team', crumbs, facts: [html`${when(team.created_at)} 创建`], actions: html`${actionLink('#delete-team-detail', '删除团队…', 'danger')}${candidates.length === 0 ? '' : actionLink('#add-member', '加入用户…', 'primary')}` }),
+    body: page(ctx.chrome(team.name, { active: 'team', crumbs, facts: [html`${when(team.created_at)} 创建`], actions: html`${actionLink('#delete-team-detail', '删除团队…', 'danger')}${candidates.length === 0 ? '' : actionLink('#add-member', '加入成员…', 'primary')}` }),
       pageLayout(html`<div class="hub-column" data-team-detail>${board(html`${memberCard}${workflowCard}`, [systemCard, environmentCard])}${dialogs}</div>`, { inspector: null })),
   };
 }

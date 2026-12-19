@@ -23,7 +23,7 @@ ${field('密钥', html`<input name="value" type="password" autocomplete="new-pas
 
 /** The first step as Circle's login asks it (decision 231): a service from the host's list and a key; the models come next. */
 const byProvider = (providers: readonly ModelProvider[]): Html => html`${field('服务商', selectControl('provider', providers.map(({ id, name }) => ({ value: id, label: id === 'custom' ? '自定义' : name })), { value: '', label: '请选择' }, { required: true }))}
-${field('服务地址', html`<input name="base_url" type="url" spellcheck="false">`, '服务商选「自定义」时填写')}
+${field('服务地址', html`<input name="base_url" type="url" spellcheck="false">`, '服务商选“自定义”时填写')}
 ${field('密钥', html`<input name="value" type="password" autocomplete="new-password" required>`, KEY_HINT)}`;
 
 /** The host's list of services, read once in a while: it is Circle's own table and does not change while the host runs. */
@@ -77,23 +77,23 @@ async function botBody(ctx: PageContext): Promise<{ state: Html; body: Html }> {
   // Who may use it.
   const scope = settings?.enabled_scope ?? 'all', limit = settings?.concurrency_limit ?? 4, explicit = new Map(enablements.map((row) => [row.user_id, row.enabled]));
   const members = users.filter((user) => !user.deleted_at && !user.disabled), allowed = (user: string): boolean => scope === 'all' ? explicit.get(user) !== false : explicit.get(user) === true;
-  const memberCard = box({ title: '谁能用', meta: `${scope === 'all' ? '全部成员' : '只有启用的成员'} · 同时最多处理 ${count(limit)} 个问题` }, listTable(members, [
-    { head: '成员', min: 'sm', cell: (user) => evidence(user.name) },
+  const memberCard = box({ title: '谁能用', meta: `${scope === 'all' ? '全部用户' : '只有启用的用户'} · 同时最多处理 ${count(limit)} 个问题` }, listTable(members, [
+    { head: '用户', min: 'sm', cell: (user) => evidence(user.name) },
     { head: '状态', nowrap: true, cell: (user) => chip(allowed(user.id) ? '已启用' : '未启用', allowed(user.id) ? 'pass' : 'plain') },
     { head: '操作', nowrap: true, cell: (user) => actionForm(allowed(user.id) ? 'bot-member-disable' : 'bot-member-enable', csrf, html`<input type="hidden" name="user" value="${user.id}">`, allowed(user.id) ? '停用' : '启用', { inline: true, stay }) },
   ]), { flush: true, foot: html`<div class="${BASE.actions}"><a href="#bot-scope">更改范围…</a><a href="#bot-limit">更改上限…</a></div>` });
-  const memberDialogs = html`${formDialog('bot-scope', '更改范围', { action: '/console/admin/do/bot-scope', csrf, stay, submit: '保存', fields: field('谁能用', selectControl('scope', [{ value: 'all', label: '全部成员，可以逐个停用', selected: scope === 'all' }, { value: 'selected', label: '只有启用的成员', selected: scope === 'selected' }])) })}
+  const memberDialogs = html`${formDialog('bot-scope', '更改范围', { action: '/console/admin/do/bot-scope', csrf, stay, submit: '保存', fields: field('谁能用', selectControl('scope', [{ value: 'all', label: '全部用户，可以逐个停用', selected: scope === 'all' }, { value: 'selected', label: '只有启用的用户', selected: scope === 'selected' }])) })}
 ${formDialog('bot-limit', '同时处理的上限', { action: '/console/admin/do/bot-limit', csrf, stay, submit: '保存', fields: field('上限', html`<input name="limit" type="number" min="1" max="64" required value="${String(limit)}">`, '1 到 64') })}`;
 
   // What the adapter says of its connection, asked while the page is drawn (decision 230): the stored flag alone said nothing
   // of whether the Bot ID and the Secret were right.
   const live = channel?.enabled ? await channelStatus(ctx.deps.config.dataDir) : null;
   const channelState = channel === null ? chip('未配置', 'unchecked') : live === null ? chip('已停用', 'plain') : chip(uiLabelOf('channel_connection_state', live.state), liveTone(live.state));
-  const channelCard = box({ title: '企业微信机器人', tail: channelState, hint: '成员在企业微信里和它对话。同一个机器人同时只能连一处，别处的连接会被断开。' }, channel === null ? html`<p>配置后，成员可以在企业微信里提问。</p>` : facts([['Bot ID', channel.bot], ['连接程序', running(adapter)]]),
+  const channelCard = box({ title: '企业微信机器人', tail: channelState, hint: '用户在企业微信里和它对话。同一个机器人同时只能连一处，别处的连接会被断开。' }, channel === null ? html`<p>配置后，用户可以在企业微信里提问。</p>` : facts([['Bot ID', channel.bot], ['连接程序', running(adapter)]]),
     { foot: html`<div class="${BASE.actions}">${actionLink('#bot-channel', channel === null ? '配置…' : '更换…')}${channel === null ? '' : actionForm(channel.enabled ? 'bot-channel-stop' : 'bot-channel-start', csrf, '', channel.enabled ? '停用' : '启用', channel.enabled ? { stay } : {})}</div>` });
   const channelDialog = formDialog('bot-channel', '配置企业微信机器人', { action: '/console/admin/do/bot-channel', csrf, submit: '保存并连接', text: '企业微信智能机器人的详情页上有 Bot ID 和 Secret。', fields: html`${field('Bot ID', html`<input name="bot" required value="${channel?.bot ?? ''}">`)}${field('Secret', html`<input name="value" type="password" autocomplete="new-password" required>`, KEY_HINT)}` });
 
-  const identityCard = box({ title: '扫码登录', tail: chip(identity ? '已配置' : '未配置', identity ? 'pass' : 'unchecked'), hint: '成员绑定后可以扫码登录控制台，企业微信机器人也靠它认出是谁。' }, identity === null ? html`<p>配置后，成员可以绑定自己的企业身份。</p>` : facts([['租户', identity.tenant], ['应用', identity.application], ['管理员扫码登录', identity.adminLogin ? '允许' : '不允许']]),
+  const identityCard = box({ title: '扫码登录', tail: chip(identity ? '已配置' : '未配置', identity ? 'pass' : 'unchecked'), hint: '用户绑定后可以扫码登录控制台，企业微信机器人也靠它认出是谁。' }, identity === null ? html`<p>配置后，用户可以绑定自己的企业身份。</p>` : facts([['租户', identity.tenant], ['应用', identity.application], ['管理员扫码登录', identity.adminLogin ? '允许' : '不允许']]),
     { foot: html`<div class="${BASE.actions}">${actionLink('#bot-identity', identity === null ? '配置…' : '更换…')}</div>` });
   const identityDialog = formDialog('bot-identity', '配置扫码登录', { action: '/console/admin/do/bot-identity', csrf, stay, submit: '保存', text: html`先在外部应用的管理后台把回调地址设为 ${code(originOf(ctx) + '/console/identity/callback')}。`, fields: html`${field('租户标识', html`<input name="tenant" required value="${identity?.tenant ?? ''}">`)}${field('应用标识', html`<input name="application" required value="${identity?.application ?? ''}">`)}${field('应用密钥', html`<input name="value" type="password" autocomplete="new-password" required>`, KEY_HINT)}${checkbox({ name: 'adminLogin', value: '1', checked: identity?.adminLogin, label: '允许管理员扫码登录控制台', hint: '默认不允许：管理员用账号和密码登录。' })}` });
 

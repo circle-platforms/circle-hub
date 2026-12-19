@@ -98,7 +98,7 @@ nav_order: 3
 | **通用技能（`skill`）** | 发布结果页可点 **立即安装**，或在 `/console/skills/<技能ID>` 的标题行点 **安装** 或 **卸载…**；也可主机 CLI：<br>`./bin/circle-hub pack install <技能ID>@<版本>` | 第一次要 `install` 精确版本才生效；已经安装的技能，发布更高的版本时安装随之换到新版本（决定 204）。**当前仍不支持按团队分配，一经安装对全站所有成员可见**（如格式化等通用技能无团队隔离） |
 | **业务系统连接（`system`）** | 控制台 `/console/operations/system` 接入时选「谁能用：全体 / 某团队 / 先不分配」，或在 `/console/teams/<团队ID>` 分配/撤回团队连接；或 CLI 先 `./bin/circle-hub secret set --name …` 再执行：<br>`./bin/circle-hub resource add … --team=<团队名>`<br>`./bin/circle-hub resource assign <资源ID> (--team=<团队名> \| --all)` | 保存前都会当场做一次只读可达性与至多一次登录检查（允许公用或个人账号，登录失败绝不重试；连不上、密码错、未放行明文 HTTP 直接报错并拒绝保存）。新建连接默认先不分配；**防坑提醒**：若连接已分给**全体**（`--all`），再追加分配给某团队**不会产生隔离效果**（未加入该团队的成员照样可见可用），且控制台当前**尚无「撤回全体（`--all`）」表单**，团队页仅能撤回单个团队授权，撤回 `--all` 仍须在主机执行 `./bin/circle-hub resource unassign <资源ID> --all` |
 | **产品知识库（`product`）** | 发布结果页可点 **启用** 并跳转 `/console/operations/knowledge` 导入，或从 `/console/knowledge/products` 点开对应产品（`/console/workflows/<产品ID>`）点 **启用产品知识来源 / 停用产品知识来源**；也可主机 CLI：<br>`./bin/circle-hub pack activate <产品ID>`<br>`./bin/circle-hub knowledge sync --product <产品ID>` | 产品包 `activate` 对**整个 Hub 生效**（不支持按团队隔离）；必须先启用后才会出现在知识导入页面的产品下拉里 |
-| **自动化测试环境（`executor` / `bed`）** | 控制台 `/console/connections?tab=environments` 的 **登记环境清单…** 上传 `bed-topology`（`doc-put`），**登记运行环境…** 上传新的执行器（`executor-add`）；点开一个环境可以分配、更改输入文档、更新定义和停用；普通变量 `var set`、租约前缀 `lease register` 与干净基线 `bed baseline record` 见下节主机 CLI 步骤 | **测试环境的分配只决定成员的「我能做的事」和能力投影列出哪些测试环境，不按环境分配限制或授予预订权**：谁能预订和上机按工作流的分配和预订规则判断——**已获分配 `test-bed` 工作流的成员均可按既有租约归属与基线/就绪核对规则预订任何可用测试环境**（不能靠环境分配控制权限） |
+| **测试环境（`executor` / `bed`）** | 控制台 `/console/connections?tab=environments` 的 **登记环境清单…** 上传 `bed-topology`（`doc-put`），**登记运行环境…** 上传新的执行器（`executor-add`）；点开一个环境可以分配、更改输入文档、更新定义和停用；普通变量 `var set`、租约前缀 `lease register` 与干净基线 `bed baseline record` 见下节主机 CLI 步骤 | **测试环境的分配只决定成员的「我能做的事」和能力投影列出哪些测试环境，不按环境分配限制或授予预订权**：谁能预订和测试执行按工作流的分配和预订规则判断——**已获分配 `test-bed` 工作流的成员均可按既有租约归属与基线/就绪核对规则预订任何可用测试环境**（不能靠环境分配控制权限） |
 
 ---
 
@@ -197,7 +197,7 @@ nav_order: 3
 
 脑图编译使用的执行器在定义里填写 `input_documents`，按槽位登记命名文档的字面名字。例如 `{"contract":"rules-a","profile":"profile-a"}`。先发布声明这些输入槽的工作流版本和两份命名文档，再用下列登记命令登记；已经登记的执行器只改输入槽文档名，用 `circle-hub executor documents`（见下面「只改登记里的一处」），定义里的其余部分要改才用 `circle-hub executor update`。设备清单仍由 `manifest_sha256` 指定。预订绑定的清单必须对应这个摘要；每个测试环境使用自己的登记。规则和配置文档按同名重新发布后，新开的编译使用新修订，已开运行保留原修订。
 
-- **方式 A — 网页控制台首次上传新增（无需上主机）**：在 `/console/connections?tab=environments` 点 **登记运行环境…**，上传 `<执行器定义.json>` 后点 **登记**。登记后它列在这一页，点开是详情（**注意**：详情里的「分配…」把同一个环境的几个执行器一起分给一个团队或账户；**分配只决定成员的「我能做的事」列出哪些测试环境，成员能否预订和上机按工作流的分配和预订规则判断**）。
+- **方式 A — 网页控制台首次上传新增（无需上主机）**：在 `/console/connections?tab=environments` 点 **登记运行环境…**，上传 `<执行器定义.json>` 后点 **登记**。登记后它列在这一页，点开是详情（**注意**：详情里的「分配…」把同一个环境的几个执行器一起分给一个团队或账户；**分配只决定成员的「我能做的事」列出哪些测试环境，成员能否预订和测试执行按工作流的分配和预订规则判断**）。
   > **防坑警告（控制台重填会新增第二个同名执行器！）**：控制台的「登记运行环境…」是**新增（`add`）**而不是覆盖更新。如果对已有环境在控制台再上传一次，会在该环境下面**多出第二个同名执行器记录**，而原执行器保持不变！登记错了或需要改定义（例如换 `endpoint`/`ca`、修变量引用），在环境详情里点「更新定义…」，或上主机用下面的 `executor update`（并按需用 `executor disable` 停掉多余记录）；升版后只要同步 `proof.warrant_id` 或输入槽文档名，用下面的 `executor warrant`、`executor documents`，不必备整份定义文件。
 - **方式 B — 主机 CLI 登记与后续更新/停用（改定义只能走这里）**：
   ```bash
@@ -236,7 +236,7 @@ nav_order: 3
 ./bin/circle-hub bed baseline record <exe_…> --probe <探针id> --reason "clean baseline verified"
 ```
 
-> 漏录基线或密钥/清单变量对不上时，成员在预订或脚本合并触发自动上机阶段会被拦下；若之前残留占用导致状态在 `/console/connections?tab=environments` 显示「已冻结」，可在环境详情里点开 **确认已恢复…** / **处置执行结果…** 命令指引对话框，并在现场核清恢复设备后到主机执行 `./bin/circle-hub bed hold clear <exe_…> --reason "<理由>"` 或 `job dispose`。
+> 漏录基线或密钥/清单变量对不上时，成员在预订或脚本合并触发自动测试执行阶段会被拦下；若之前残留占用导致状态在 `/console/connections?tab=environments` 显示「已冻结」，可在环境详情里点开 **确认已恢复…** / **处置执行结果…** 命令指引对话框，并在现场核清恢复设备后到主机执行 `./bin/circle-hub bed hold clear <exe_…> --reason "<理由>"` 或 `job dispose`。
 
 ---
 

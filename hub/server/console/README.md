@@ -203,7 +203,7 @@ The task page (`/console/runs/<id>`) asks the runs service for the newest `RUN_H
 
 ## 收回运行环境分配的确认
 
-团队页「运行环境」一栏的「收回…」先开确认对话框：写明收回后成员的「我能做的事」不再列出这个运行环境、谁能预订和上机由工作流的规则决定、进行中的执行跑完、预订留在持有人名下；用 `heldOccupancyForEnvironment`（`leases.view` ∩ 执行器 resources ∩ 团队成员）列出仍占着的运行环境与起始时间，勾选 `force_release` 后 `executor-unassign` 再串跑 `lease-release`。无 leases 端口时写「占用暂不可读」，仍可只收回分配。
+团队页「运行环境」一栏的「收回…」先开确认对话框：写明收回后成员的「我能做的事」不再列出这个运行环境、谁能预订和测试执行由工作流的规则决定、进行中的执行跑完、预订留在持有人名下；用 `heldOccupancyForEnvironment`（`leases.view` ∩ 执行器 resources ∩ 团队成员）列出仍占着的运行环境与起始时间，勾选 `force_release` 后 `executor-unassign` 再串跑 `lease-release`。无 leases 端口时写「占用暂不可读」，仍可只收回分配。
 
 ## 导航分组与主题位置（所有者 2026-12-01 走查，决定 211）
 

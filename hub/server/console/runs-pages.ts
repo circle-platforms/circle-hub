@@ -41,7 +41,7 @@ import { runPath, runsPath, sessionPath } from './routes.ts';
  */
 function refusals(errors: readonly ProtocolError[], more: unknown = '', where = false): Html {
   const fix = (text: unknown) => html`<span class="${REFUSALS_PARTS.fix}">${text}</span>`;
-  return html`<div class="${refusalsClass()}"><ul class="${REFUSALS_PARTS.list}">${errors.map((e) => html`<li><code class="${REFUSALS_PARTS.code}">${e.code}</code> ${e.message}${e.fix ? fix(`；修正：${e.fix}`) : ''}${where && e.path !== undefined ? fix(html`；位置：${code(e.path || '（整份）')}`) : ''}${where && e.item ? fix(`；条目：${e.item}`) : ''}${where && e.requirement ? fix(`；要求项：${e.requirement}`) : ''}${e.rounds_left !== undefined ? fix(`；剩余修复轮数 ${e.rounds_left}`) : ''}</li>`)}</ul>${more}</div>`;
+  return html`<div class="${refusalsClass()}"><ul class="${REFUSALS_PARTS.list}">${errors.map((e) => html`<li><code class="${REFUSALS_PARTS.code}">${e.code}</code> ${e.message}${e.fix ? fix(`；修正：${e.fix}`) : ''}${where && e.path !== undefined ? fix(html`；位置：${code(e.path || '（整份）')}`) : ''}${where && e.item ? fix(`；条目：${e.item}`) : ''}${where && e.requirement ? fix(`；要求：${e.requirement}`) : ''}${e.rounds_left !== undefined ? fix(`；剩余修复轮数 ${e.rounds_left}`) : ''}</li>`)}</ul>${more}</div>`;
 }
 
 function errorsTable(errors: readonly ProtocolError[]): Html {
@@ -221,7 +221,7 @@ ${definitions([
 /** What a model wrote afterwards on a result the Hub had worked out itself: it stands beside that result and replaces none of it. */
 async function commentaryPart(ctx: PageContext, detail: RunDetail, latest: NonNullable<RunDetail['latest']>): Promise<Html> {
   const { result } = latest, renderClaim = claimBlockAtRead(detail.rule_withdrawn === true);
-  return fold('模型评论（判断）', html`${notice(html`后续已核对的模型评论，以下判断不替代 start_run 计算的生产结果。`)}${resultRecord(latest, '模型评论结果记录', true)}
+  return fold('模型评论（判断）', html`${notice(html`后续已检查的模型评论，以下判断不替代 start_run 计算的生产结果。`)}${resultRecord(latest, '模型评论结果记录', true)}
 ${section('逐条模型判断（未采用）', commentaryJudgments(result, renderClaim))}
 ${section('跨条目主张（不计入分区）', result.cross_item.length === 0 ? html`${emptyLine(html`没有`)}` : html`${result.cross_item.map(renderClaim)}`)}
 ${section('错误与修正', errorsTable(result.errors))}
@@ -361,7 +361,7 @@ export function callTable(lines: readonly CallLogLine[], admin: boolean, users: 
     : reasons?.length ? fold(`管理员备注（${count(reasons.length)} 条）`, html`<ol>${reasons.map((reason) => html`<li>${pre(reason)}</li>`)}</ol>`, { compact: true })
     : note ? html`<p class="${BASE.meta}">管理员备注：${note}</p>` : '';
   return table(
-    ['时间', ...(byMember ? ['成员'] : []), '工具', axisUiLabel('call_result'), '耗时（毫秒）', ...(byTask ? ['任务'] : [])],
+    ['时间', ...(byMember ? ['用户'] : []), '工具', axisUiLabel('call_result'), '耗时（毫秒）', ...(byTask ? ['任务'] : [])],
     lines.map((line) => [
       selection ? link(selection.path, when(line.at), { ...selection.params, call: line.digest }) : when(line.at),
       ...(byMember ? [line.user === null ? '未记录' : (users.get(line.user) ?? line.user)] : []),

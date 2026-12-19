@@ -53,8 +53,8 @@ test('space panels show all four readable scopes and only verified own knowledge
  assert.doesNotMatch(own.body,new RegExp('name="selected_entry" value="'+note+'"'));assert.match(own.body,/type="checkbox"/);
  assert.match(own.body,/<span class="ch-badge ch-badge--pass"><svg class="ch-i"[^>]*>[\s\S]*?<\/svg>已验证<\/span>/);assert.match(own.body,/<span class="ch-badge ch-badge--pending"><svg class="ch-i"[^>]*>[\s\S]*?<\/svg>待验证<\/span>/);
  // Issue 227: the verified status carries its scope beside it in the list and visibly in the entry's own view.
- assert.match(own.body,/已验证<\/span><span class="ch-tip-bubble"|已验证<\/span>[\s\S]{0,40}ch-tip-bubble/);assert.ok(own.body.includes('已逐字核对来源引文与路径，不代表陈述已获事实确认。'));
- {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.ok(detail.body.includes('已逐字核对来源引文与路径，不代表陈述已获事实确认。'));}
+ assert.match(own.body,/已验证<\/span><span class="ch-tip-bubble"|已验证<\/span>[\s\S]{0,40}ch-tip-bubble/);assert.ok(own.body.includes('已逐字验证来源引文与路径，不代表陈述已获事实确认。'));
+ {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.ok(detail.body.includes('已逐字验证来源引文与路径，不代表陈述已获事实确认。'));}
  {const mine=await browser.get('/console/knowledge?scope=personal');assert.match(textOf(parse(mine.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(mine.body,/上限 1073741824 字节/);}
  // Beside the folder stand the latest versions, and the way to all of them, where the hover text of each gives the full time with its zone (wording table, W37).
  assert.match(own.body,/>知识版本记录</);

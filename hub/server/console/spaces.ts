@@ -80,7 +80,7 @@ async function sourceChoices(ctx: PageContext, space: string, path: string): Pro
   return Promise.all(rows.map(async (source) => ({ reference: 'src:' + source.sha256, name: (await spaces.source(ctx.principal, source.sha256, undefined, 'model', source.artifact))?.artifact.body.name ?? '原文' })));
 }
 /** What writing an entry means: the hint of the editor's title. */
-const editorHint = (space: string): string => space === 'team' ? '只有管理员可以导入；条目和来源原文全体成员都能读。来源须是公共空间能读的，或管理员本人上传的。' : '没有来源的条目记为待验证；有来源时 Hub 逐字核对引文，这不代表陈述已被确认为事实。修改会写成新条目，取代旧的。';
+const editorHint = (space: string): string => space === 'team' ? '只有管理员可以导入；条目和来源原文全体用户都能读。来源须是公共空间能读的，或管理员本人上传的。' : '没有来源的条目记为待验证；有来源时 Hub 逐字验证引文，这不代表陈述已被确认为事实。修改会写成新条目，取代旧的。';
 async function editor(ctx: PageContext, space: string, path: string, draft?: SpaceEntryView): Promise<Html> {
   const content = draft?.body.content, grounds = draft?.body.grounds ?? [];
   const choices = await sourceChoices(ctx, space, path), picked = choices.find((choice) => choice.reference === grounds[0]?.reference);

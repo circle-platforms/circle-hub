@@ -172,7 +172,7 @@ async function memberNamed(ctx: PageContext, q: string): Promise<string | null> 
 export async function searchPage(ctx: PageContext): Promise<PageResult> {
   const raw = ctx.url.searchParams.get('q') ?? '', scope = ctx.url.searchParams.get('scope');
   const [knowledge, results] = await Promise.all([spaceSearch(ctx, raw.trim()), searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) })]);
-  const { q } = results, chrome = ctx.chrome('搜索', { hint: '在知识、任务、工作流与技能、记录和用户里查找' });
+  const { q } = results, chrome = ctx.chrome('搜索', { hint: '在知识、任务、工作流与 skill、记录和用户里查找' });
   const form = toolbar(filterForm('/console/search', html`${scope === null ? '' : html`<input type="hidden" name="scope" value="${scope}">`}${filterField('关键词', html`<input class="${controlClass()}" name="q" value="${q}" maxlength="${SEARCH_MAX_QUERY}" required>`, { grow: true })}`, '搜索'));
   if (q === '') return { status: 200, body: page(chrome, pageLayout(html`<div class="hub-column">${form}</div>`, { inspector: null })) };
   const meta = (n: number, unit: string, more: boolean): string => more ? `至少 ${count(n)} ${unit}` : `${count(n)} ${unit}`;
@@ -184,7 +184,7 @@ export async function searchPage(ctx: PageContext): Promise<PageResult> {
     knowledge.card,
     results.knowledge.length === 0 ? '' : box({ title: '产品知识', meta: meta(results.knowledge.length, '项', results.partial.knowledge) }, rowList(results.knowledge.map(knowledgeRow), { lined: true, flush: true }), { flush: true }),
     results.tasks.length === 0 ? '' : box({ title: '任务', meta: meta(results.tasks.length, '个', results.partial.tasks), hint: `在最近 ${RUNS_SCANNED} 个任务里查找` }, rowList(results.tasks.map((hit) => ({ title: evidence(hit.title), href: runPath(hit.run), facts: [...(hit.kind === undefined ? [] : [hit.kind]), ...(hit.runner === null ? [] : [hit.runner])], time: when(hit.started_at) })), { lined: true, flush: true }), { flush: true }),
-    results.packs.length === 0 ? '' : box({ title: '工作流与技能', meta: meta(results.packs.length, '个', false) }, rowList(results.packs.map((hit) => ({ title: evidence(hit.title), href: href(packPath(hit), hit.space ? { space: hit.space } : {}), facts: [hit.kind_label] })), { lined: true, flush: true }), { flush: true }),
+    results.packs.length === 0 ? '' : box({ title: '工作流与 skill', meta: meta(results.packs.length, '个', false) }, rowList(results.packs.map((hit) => ({ title: evidence(hit.title), href: href(packPath(hit), hit.space ? { space: hit.space } : {}), facts: [hit.kind_label] })), { lined: true, flush: true }), { flush: true }),
     results.records.length === 0 ? '' : box({ title: '调用记录', meta: meta(results.records.length, '条', results.partial.records), hint: `在最近 ${CALLS_SCANNED} 条调用里查找` }, rowList(results.records.map((hit) => ({ title: hit.tool_label, href: href('/console/records', { call: hit.digest }), facts: ctx.admin && hit.user !== null ? [hit.user] : [], time: when(hit.at) })), { lined: true, flush: true }), { flush: true }),
     results.members.length === 0 ? '' : box({ title: '用户', meta: meta(results.members.length, '人', false) }, rowList(results.members.map((hit) => ({ title: evidence(hit.full_name ?? hit.name), href: `/console/team/${hit.id}`, facts: [...(hit.full_name === undefined ? [] : [hit.name]), hit.role_label] })), { lined: true, flush: true }), { flush: true }),
   ];
