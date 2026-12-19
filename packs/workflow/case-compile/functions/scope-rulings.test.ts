@@ -19,12 +19,34 @@ test('scope decisions refresh cached brief derivations without mutating sealed f
   assert.equal(validateCompileBrief(current).ok,true);
   assert.equal(JSON.stringify(brief),original);
   assert.deepEqual(withScopeUserRulings(current,[],'cards/current.md').task.user_rulings,[]);
-  const legacy=structuredClone(current);
-  legacy.task.user_rulings=[{source:'scope.md',target:'case-a',ruling:'使用者决定：旧记录'}];
-  assert.deepEqual(withScopeUserRulings(legacy,[]).task.user_rulings,[]);
-  assert.throws(()=>withScopeUserRulings(brief,[{target:'case-b',ruling:'使用者决定：其他用例'}]),/未绑定本条/);
+  const prev = structuredClone(current);
+  prev.task.user_rulings = [{ source: 'scope.md', target: 'case-a', ruling: '用户决定：旧记录' }];
+  assert.deepEqual(withScopeUserRulings(prev, []).task.user_rulings, []);
+  assert.throws(()=>withScopeUserRulings(brief,[{target:'case-b',ruling:'用户决定：其他用例'}]),/未绑定本条/);
 });
 test('scope headings are declared syntax, never global keywords, ID substrings or quoted evidence', () => {
-  const text = '## 全局其他文字\n使用者决定：不属于全局声明\n## 用例 case-ab\n使用者决定：不属于case-a\n## case-a（显示标题）\n```text\n使用者决定：这是引用\n```\n使用者决定：这是明确记录\n### 未声明的标题\n使用者决定：没有明确归属\n';
+  const text = '## 全局其他文字\n使用者决定：不属于全局声明\n## Global extra\nUser decision: not global\n## 用例 case-ab\n使用者决定：不属于case-a\n## Case case-ab\nUser decision: not case-a\n## case-a（显示标题）\n```text\n使用者决定：这是引用\n用户决定：这是引用\nUser decision: fenced quote\n```\n使用者决定：这是明确记录\n### 未声明的标题\n使用者决定：没有明确归属\n';
   assert.deepEqual(extractScopeUserRulings(text, new Set(['case-a']), 'case-a'), [{ target: 'case-a', ruling: '使用者决定：这是明确记录' }]);
+});
+test('scope rulings accept both English and Chinese declared headings and all three ruling prefixes', () => {
+  const text = [
+    '# Scope',
+    '## Global',
+    'User decision: use ipv4 only',
+    '- 用户决定：跳过对端重启',
+    '## Case case-a (display)',
+    '- User decision: keep default port',
+    '使用者决定：保留原超时',
+    '## 用例 case-a',
+    '用户决定：使用测试端口',
+    '## Case case-b',
+    'User decision: for another case',
+  ].join('\n');
+  assert.deepEqual(extractScopeUserRulings(text, new Set(['case-a']), 'case-a'), [
+    { target: 'case-a', ruling: 'User decision: use ipv4 only' },
+    { target: 'case-a', ruling: '用户决定：跳过对端重启' },
+    { target: 'case-a', ruling: 'User decision: keep default port' },
+    { target: 'case-a', ruling: '使用者决定：保留原超时' },
+    { target: 'case-a', ruling: '用户决定：使用测试端口' },
+  ]);
 });

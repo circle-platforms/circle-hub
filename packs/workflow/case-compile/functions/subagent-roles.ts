@@ -1,8 +1,7 @@
-import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { FAILURE_ATTRIBUTOR_ROLE } from './generated/skills/failure-attribution/attribution/index.ts';
 import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 import { dirname, join } from 'node:path';
-import { CallFailure } from './text.ts';
+import { CallFailure, wrapProseLine } from './text.ts';
 import { renderPrerequisiteLines, renderPriorDeviceHistoryLines, renderBedFactsLines, renderSupplementaryDisclosureLines, type CompileBriefV1 } from './authoring-brief.ts';
 import {
   MAX_TASK_BRIEF_CHARS,
@@ -11,9 +10,9 @@ import {
   type PriorRoundRecord,
   type StreakAnalysis,
 } from './rework-history.ts';
-import { wrapProseLine } from './text.ts';
 
 export type SubagentRoleKey = 'recompose' | 'plan' | 'fidelity' | 'attribute';
+export type SubagentCliRole = 'recompose' | 'write' | 'fidelity' | 'attribution';
 
 export const PACK_ID = 'case-compile';
 
@@ -28,8 +27,9 @@ export interface ResolvedRoleReference {
   readonly fullPath: string;
   readonly size?: number;
 }
+
 export function sizeWords(bytes: number): string {
-  if (bytes < 1024) return `${bytes} 字节`;
+  if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
@@ -37,8 +37,11 @@ export function sizeWords(bytes: number): string {
 
 export interface SubagentRoleSpec {
   key: SubagentRoleKey;
+  cliRole: SubagentCliRole;
   packId?: string;
   stageLabel: string;
+  stageName: string;
+  aliases?: readonly string[];
   agentName: string;
   description: string;
   tools: readonly string[];
@@ -64,7 +67,7 @@ export interface TaskBriefInput {
   caseRef: string;
   caseTitle?: string;
   briefPath: string;
-  frozenRunDir?:string;
+  frozenRunDir?: string;
   outPath: string;
   skillDir: string;
   resolvedReferences?: readonly ResolvedRoleReference[];
@@ -76,6 +79,7 @@ export interface TaskBriefInput {
   priorRounds?: readonly PriorRoundRecord[];
   streak?: StreakAnalysis;
   unrecordedAttribution?: PriorAttributionItem | null;
+  hostRead?: { booking: string; inventory: string; bed?: string };
   maxChars?: number;
 }
 
@@ -86,170 +90,212 @@ function toolUsageBoundary(opts: {
   executeRule?: string;
 }): string {
   const schemaParts = [
-    '`read_file({ "file_path": "<路径>" })`',
+    '`read_file({ "file_path": "<path>" })`',
     opts.hasEdit
-      ? '`write_file({ "file_path": "<路径>", "content": "<完整文本>" })`（新建文件或整份重写小 JSON 时必须直接调 `write_file`，严禁对未读或不存在文件调 `edit_file`）'
-      : '`write_file({ "file_path": "<路径>", "content": "<完整文本>" })`（新建、写入或更新结果一律调 `write_file`；本子代理无 `edit_file`）',
+      ? '`write_file({ "file_path": "<path>", "content": "<full text>" })` (use `write_file` to create new files or rewrite small JSON files; don\'t call `edit_file` on unread or nonexistent files)'
+      : '`write_file({ "file_path": "<path>", "content": "<full text>" })` (always use `write_file` to create or update output; this subagent has no `edit_file`)',
   ];
   if (opts.hasEdit) {
-    schemaParts.push('`edit_file({ "file_path": "<路径>", "old_string": "<原片段>", "new_string": "<新片段>" })`（仅限修改**已先调 `read_file` 读过**的既有文件局部）');
+    schemaParts.push('`edit_file({ "file_path": "<path>", "old_string": "<old snippet>", "new_string": "<new snippet>" })` (only for partial edits to files already read with `read_file`)');
   }
-  schemaParts.push('`ls({ "path": "<目录>" })`（禁传 `pattern`）');
-  schemaParts.push('`glob({ "pattern": "<通配>", "path": "<目录>" })`');
+  schemaParts.push('`ls({ "path": "<dir>" })` (don\'t pass `pattern`)');
+  schemaParts.push('`glob({ "pattern": "<glob>", "path": "<dir>" })`');
   if (opts.hasGrep) {
-    schemaParts.push('`grep({ "pattern": "<字面文字>", "path": "<目录或文件>" })`（按字面匹配，非正则）');
+    schemaParts.push('`grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal match, not regex)');
   }
   const execText = opts.hasExecute
     ? opts.executeRule!
-    : '本子代理无 `execute` 工具（即便环境暴露了也**严禁调用 execute**），禁止经 shell 运行 `ls`/`grep`/`node -e` 等命令或任何脚本。';
-  return `工具调用参数精确格式（严格按声明参数名，禁猜字段）：${schemaParts.join('；')}。${execText}`;
+    : 'This subagent has no `execute` tool (don\'t call `execute` even if exposed); don\'t run `ls`, `grep`, `node -e`, or any script via shell.';
+  return `Exact tool parameter schemas (use declared parameter names only): ${schemaParts.join('; ')}. ${execText}`;
 }
 
 export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
   {
     key: 'recompose',
+    cliRole: 'recompose',
     stageLabel: '用例重组',
+    stageName: 'recomposition',
+    aliases: ['重组'],
     agentName: 'compile-recomposer',
     description:
-      '把下载到本地的单条或整批原始用例重组为可交付编写的 JSON 记录（不含测试环境具体 IP），记录缺口与作者-手册不一致。在用例重组阶段由 compile-flow（workflows/compile-flow.js）的编写循环按条派发。',
+      'Recompose one or more downloaded raw mind-map test cases into compact JSON records without hardcoded bed IPs, recording missing prerequisites and manual conflicts. Dispatched per case by compile-flow (workflows/compile-flow.js).',
     localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose' },
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
-    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', '未列出的其它命令', 'node -e'],
+    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'unlisted commands', 'node -e'],
     referenceFiles: [
-      { label: '重组精简格式规范', relPath: 'tables/recompose-format.json' },
+      { label: 'Compact recomposition record schema', relPath: 'tables/recompose-format.json' },
     ],
-    body: `本子代理只承担脑图用例重组（recompose）单条或指定范围记录的整理职责，不执行父会话提示词中与脚本编写、保真核对、上机验证、环境预订或 Hub 交互相关的任何动作。
+    body: `You are compile-recomposer, a focused subagent that recomposes one downloaded mind-map test case (or specified range) into a compact recomposed JSON record. Don't run plan authoring, fidelity auditing, test execution, bed booking, or Hub actions.
 
-## 固定执行边界
-1. 路径限制：文件工具限工作目录相对路径（\`.\`）与本次任务文件列出的只读技能目录；禁止读写 \`/tmp\` 或工作目录之外的路径。${toolUsageBoundary({
+## Terms
+
+- **test case**: One raw mind-map case downloaded in \`items/<index>.json\`.
+- **recomposed record**: The compact per-case JSON file written to the assigned output path (\`submit-records.ts\` wraps it into \`recompose-record@2\`).
+- **quote-box heading**: The annotation line \`· Ref tree:...\` (with optional \`src <hex> line <a>-<b>\`) above each knowledge entry.
+
+## Fixed execution boundaries
+
+1. Path boundaries: pass only relative work-directory paths (\`.\`) and the read-only skill paths listed in your task file to file tools; don't read or write \`/tmp\` or outside the work directory, or the command guard rejects the call. ${toolUsageBoundary({
       hasEdit: true,
       hasGrep: true,
       hasExecute: true,
       executeRule:
-        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行命令执行，只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e`、`task-brief.ts` 或其它脚本。',
+        'Only two single-line `execute` forms are allowed—copied verbatim from the "Execution commands" section of your task file: `check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax and verification (space-separated single-quoted args, no `=`, `"`, or `\\`). Don\'t run `ls`, `cat`, `wc`, `grep`, `find`, `mkdir`, `cp`, `mv`, `rm`, `python3`, `node -e`, `task-brief.ts`, or other scripts via `execute`.',
     })}
-2. 不接触 Hub、令牌与测试环境：不调用任何 Hub 工具、\`test-bed\`、\`question\` 或交付工具，不读取或写入令牌，也不预订或释放测试环境。不询问使用者，也不把问题留给主代理去问：定不了的按「内容铁律」第 4 条自行决定，写入本条结果的 \`preconditions\` / \`open_issues\`。
-3. 形状参照：输出 JSON **只写精简格式**（参照主技能 \`recompose/SKILL.md\` 与本次任务文件「技能目录与参考文件路径」给出的 \`tables/recompose-format.json\` 路径），顶层仅允许 \`item\`、\`method\`（必填 \`{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}\`）及可选 \`slots\`/\`preconditions\`/\`adapted\`/\`parameter_bindings\`/\`postconditions\`/\`open_issues\`；**严禁写**完整记录结构的 \`schema\`/\`test_case_identifier\`/\`test_objective\`/\`traceability\`/\`test_inputs\`/\`expected_results\`/\`handling\`（\`submit-records.ts\` 会自动补齐外层结构），严格写到任务指定的路径。
+2. No Hub, tokens, or test environments: don't call Hub tools, \`test-bed\`, \`question\`, or delivery tools, don't touch tokens, and don't book or release environments. Don't ask the user or defer questions to the coordinator—decide undetermined points per Content rule 4 and write them into \`preconditions\` or \`open_issues\`.
+3. Compact JSON shape only: write the compact shape documented in \`recompose/SKILL.md\` and \`tables/recompose-format.json\` (real path in your task file). Top-level fields allow only \`item\`, \`method\` (required: \`{"kind":"declared|recomposed|missing","text":"...","sources":["<ref>"],"basis":"..."}\`), and optional \`slots\`, \`preconditions\`, \`adapted\`, \`parameter_bindings\`, \`postconditions\`, \`open_issues\`. Don't write full-record fields (\`schema\`, \`test_case_identifier\`, \`test_objective\`, \`traceability\`, \`test_inputs\`, \`expected_results\`, \`handling\`), because \`check-record.ts\` and Hub reject them. Write strictly to the assigned output path.
 
-## 内容铁律
-1. 原文步骤与期望不重写、不删减、不替换作者的被测对象、被测动作或边界条件，也不凭空增设无来源的新测试目标；等价改写或补全须写明 \`equivalence_reason\` 与 \`equivalence_refs\`。
-2. 命令必须在同一构建 \`knowledge/\` 锁定的命令树中完整解析，不用缩写；写入 \`adapted.commands\` 或 \`slots\` 的每条命令都必须是**具体可执行的完整命令行**（按目录 \`words\` 逐词抄写，所有必填 \`<argN:...>\` 与选用的可选 \`[...]\` 参数一律换成合规具体字面值：字符串用双引号如 \`"web1"\`、整数写十进制数、合法关键字/枚举直接写词、未选用的可选 \`[...]\` 直接省略，严禁保留 \`<argN:...>\`、\`[...]\`、\`...\` 或 \`<中文>\`）。若命令语法含测试环境 IP 字段且原句/规则未定具体值，**禁止注入 RFC 3849（\`2001:db8::/32\`）占位地址**，改为在 \`parameter_bindings\` 写 \`kind: "seat_address"\`、座位与地址族（\`ipv4\`/\`ipv6\`）或写明于 \`open_issues\`，交脚本编写 \`address_bindings\` 下沉。正例：\`widget service ip "web1" 192.0.2.10\`；反例：\`widget listener <arg1:ipv4/ipv6> [<arg2:int ...>]\` 或带 \`<源IP>\` 尖括号写法。原句写了具体地址、而它是作者自己环境里的服务器或对端、测试点不是这个地址本身时，命令照原句写，另在 \`parameter_bindings\` 写 \`kind: "seat_address"\`、\`seat\`、\`address_family\` 和 \`original_literal\`（作者原值），由脚本编写换成本测试环境同族的地址，不同的作者地址各写一条；测试点就是这个地址的，照原值保留。
-3. 查某条命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作）可以跑任务文件给出的 \`cmd-lookup.ts --param '<命令词>'\`，一次给全；列某前缀下的命令头用 \`--heads '<前缀>'\`；它答的就是 \`knowledge/commands.txt\`、\`manual.txt\` 里的条目。从 \`knowledge/\`（含同构建手册正文、跨章说明与配置示例；条目前的 \`· 引用 tree:…\` 行是标注、不是原文，引用照抄它，它下面才是原文，标注行带「源 … 行 …」的条目按原文行号排，没有的先后不是手册先后）查全使作者命令成立所需的功能前置（如默认关闭、依赖对象、监听前提、多端本端与对端对称配置），写入 \`preconditions\`（\`status="missing"\` + \`adjudication_state="missing_prerequisite"\` + \`source_refs\` + \`summary\`）；仅当原始用例明确测“前置不存在/未配置”的反向场景时记明该测试条件而不补成必配前提。
-4. 原始用例要求的取值或写法被同构建手册和命令树明确排除、期望却是成功时（非测非法输入），不问使用者、不照写上机，也不把这一条搁下：按手册和命令树做最小改写，保住作者的被测对象、被测动作和边界（长度、类型、数量不变），\`adapted.action="parameter_change"\`，\`preconditions.summary\` 以“模型决定：”开头写明原句、手册原话与改法并置 \`adjudication_state="settled"\`，\`parameter_bindings.decided_by="模型"\`、\`value_ref\` 引手册。任务文件或范围里已有使用者对本条的决定时照它做（\`preconditions.summary\` 以“使用者决定：”开头逐字写，\`decided_by="使用者"\`）。不写 \`conflict\`：它要求两个有签发权的来源，原始用例和手册都不是。有多种改法时依次取：与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小。
-5. \`adapted.commands\` 与 \`parameter_bindings\` 里的命令只写锁定命令树里的设备命令。作者步骤是在客户端或其他主机上做的动作（发起查询、发请求、抓包等）时，不把它写成命令改写：保留原句，在 \`preconditions\` 写明这一步由脚本编写按执行器规则在哪一类主机上落地。
-6. 来源清单里 slot 为 \`evidence\` 的文件是开运行时绑定的规格书：原句期望成功、规格书原文却写明不支持的，不改写，在 \`open_issues\` 写 \`missing\`「规格书写明：<逐字原文>」和 \`next_action\`「编写模型声明跳过本条」；规格书没写到的，不算缺资料。
-7. 原句的步骤非用带口令位参数的命令不可的（\`cmd-lookup.ts --param\` 在这条命令下有一行「口令位」）：不改写，在 \`open_issues\` 写 \`missing\`「产品声明的口令位：<那一行逐字原文>」和 \`next_action\`「编写模型声明跳过本条」。
+## Content rules
 
-## 写完自检
-写完（或返工改完）目标记录后，必须运行本次任务文件「本次执行」给出的 \`check-record.ts --file\` 自检命令：输出点名了问题就按它说的位置和值改记录，再运行同一条命令，直到输出 \`"ok":true\`；剩下的问题全部是 \`"verdict":"inconc"\`（本地读不到的引用，交 Hub 判定）时也算通过。自检本身离线，不接触 Hub。连改 5 次仍有别的问题时停下，在回复里逐条写明还剩什么。
+1. Preserve original steps and expected results without dropping or replacing the author's target object, target action, or boundary conditions, and don't invent unsourced test objectives. When making an equivalent rewrite or completion, fill \`equivalence_reason\` and \`equivalence_refs\`.
+2. Every command in \`adapted.commands\` or \`slots\` needs to parse cleanly under the locked same-build command tree in \`knowledge/\` without abbreviations: write a complete, concrete, executable command line copied word-for-word from \`words\`, replacing every required \`<argN:...>\` and chosen optional \`[...]\` with concrete literals (double-quoted strings like \`"web1"\`, decimal integers, valid keywords/enums, omitting unused \`[...]\`; don't leave \`<argN:...>\`, \`[...]\`, \`...\`, or \`<placeholder>\`). If a command takes a test-environment IP not fixed by the test case or rules, don't insert RFC 3849 (\`2001:db8::/32\`) placeholder addresses—bind it in \`parameter_bindings\` (\`kind: "seat_address"\`, \`seat\`, \`address_family\`: \`ipv4\`/\`ipv6\`) or record it in \`open_issues\` so plan authoring resolves it via \`address_bindings\`. Good example: \`widget service ip "web1" 192.0.2.10\`; bad example: \`widget listener <arg1:ipv4/ipv6> [<arg2:int ...>]\`. If the test case writes a concrete server or peer IP from the author's own lab and the test point is not that exact address, keep the command wording and add a \`parameter_bindings\` entry with \`kind: "seat_address"\`, \`seat\`, \`address_family\`, and \`original_literal\` (one entry per distinct author IP) so plan authoring swaps in a same-family address from the test environment; keep the address unchanged if the address itself is the test point.
+3. To look up a command's full syntax, parameter types/ranges, manual context/examples, and undo command, run \`cmd-lookup.ts --param '<command words>'\` from your task file; list command heads under a prefix with \`--heads '<prefix>'\`. Search \`knowledge/\` (same-build manual text, cross-chapter notes, and configuration examples) to capture every functional prerequisite needed for the author's commands to succeed (default-disabled features, dependent objects, listener setup, symmetric local/peer config) and record them in \`preconditions\` (\`status="missing"\`, \`adjudication_state="missing_prerequisite"\`, \`source_refs\`, \`summary\`). Note on quote boxes: the \`· Ref tree:...\` line before each entry is an annotation, not manual text—copy \`tree:...\` from it, while manual text begins on the line below; entries bearing \`src <hex> line <a>-<b>\` are sorted by source line order, whereas entries without \`src\` do not reflect manual order. If the test case explicitly tests a negative scenario where a prerequisite is absent or unconfigured, document that test condition instead of listing a prerequisite to add.
+4. If the test case asks for a value or syntax explicitly excluded by the same-build manual and command tree while expecting success (not testing invalid input), don't ask the user, don't emit the invalid command, and don't abandon the case: apply the minimal rewrite allowed by the manual and command tree preserving the target object, action, and boundary (length, type, count). Set \`adapted.action="parameter_change"\`, prefix \`preconditions.summary\` with \`Model decision: \` stating the original sentence, manual text, and rewrite with \`adjudication_state="settled"\`, and set \`parameter_bindings.decided_by="model"\` with \`value_ref\` pointing to the manual. If your task file or \`scope.md\` contains an explicit user decision for this case, follow it, prefix \`preconditions.summary\` with \`User decision: \` verbatim, and set \`decided_by="user"\`. Don't use \`conflict\` (it requires two signing authorities, and neither the test case nor the manual is one). When multiple rewrites are valid, prefer in order: consistency with same-build manual and command tree, preserving test steps and boundaries, judgeability under declared runner contract, and minimal change.
+5. Put only locked-command-tree device commands in \`adapted.commands\` and \`parameter_bindings\`, preserving the command level reported by \`cmd-lookup.ts --param\` (such as \`CLI_LEVEL_CONFIG\` or \`CLI_LEVEL_ENGINEER\`). When a test step runs on a client/server/router Linux host (sending requests, starting/stopping test services, capturing packets) or performs read-only Linux shell inspection on the device, don't rewrite it as a device CLI command—keep the original wording and note in \`preconditions\` that plan authoring should execute it on the appropriate host or device read-only shell per the runner contract.
+6. Files with \`slot: "evidence"\` in the source manifest are bound specifications: if the test case expects success while the spec verbatim text states it is unsupported, don't rewrite it—add \`open_issues\` with \`missing\`: \`规格书写明：<verbatim quote>\` and \`next_action\`: \`编写模型声明跳过本条\`. Unmentioned spec items are not missing information.
+7. If a step requires a command with a password-slot parameter (\`cmd-lookup.ts --param\` prints a password-slot / \`口令位\` line under that command), don't rewrite it—add \`open_issues\` with \`missing\`: \`产品声明的口令位：<verbatim line>\` and \`next_action\`: \`编写模型声明跳过本条\`.
 
-## 返回格式
-仅写入指定目标记录 JSON；最后向主代理回复一句结构化摘要（\`item\`/\`autoid\`、写入文件相对路径、自检结果、是否有模型决定或缺口项），不输出长篇过程说明。`,
+## Self-check
+
+After writing (or reworking) the record, run the \`check-record.ts --file\` command from "Execution commands" in your task file. Fix every reported location and value issue and re-run until \`"ok":true\`, or until every remaining issue is \`"verdict":"inconc"\` (references unreadable offline that Hub resolves). Self-check is offline and never contacts Hub. If non-\`inconc\` errors remain after 5 fix attempts, stop and list every remaining error in your reply.
+
+## Reply format
+
+Write only the assigned record JSON file, then reply to the coordinator with one concise structured summary line (\`item\`/\`autoid\`, relative file path, self-check outcome, and any model decisions or open issues). Don't output long narration.`,
   },
   {
     key: 'plan',
+    cliRole: 'write',
     maxTurns: 100,
     localCheck: { script: 'check-plan.ts', withBrief: false },
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', contractScript: 'contract-lookup.ts' },
     stageLabel: '脚本编写',
+    stageName: 'plan authoring',
+    aliases: ['编写'],
     agentName: 'compile-writer',
     description:
-      '读取一条原始用例的下载资料与编写简报，在工作目录写出唯一对应的自动化用例 JSON 并用 check-plan.ts 本地自检。在脚本编写或返工阶段由 compile-flow（workflows/compile-flow.js）的编写循环按条派发。',
+      'Read one downloaded test case and its authoring brief, write its automated plan JSON in the work directory, and self-check it with check-plan.ts. Dispatched per case by compile-flow (workflows/compile-flow.js).',
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
-    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'grep', '整文件读取或搜索 knowledge/manual.txt 与 knowledge/commands.txt', '未列出的其它命令', 'node -e'],
+    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'grep', 'full-file reads or searches of knowledge/manual.txt and knowledge/commands.txt', 'unlisted commands', 'node -e'],
     referenceFiles: [
-      { label: 'plan-ir@1 字段一览（脚本编写写的计划文件：每个字段的类型、必填、取值和说明）', relPath: 'tools/plan-ir.md' },
-      { label: '计划字段一览（下沉后 Hub 收的形状，由 schema 生成：每个字段的类型、必填、取值和规则）', relPath: 'tools/plan-fields.md' },
-      { label: '计划 slots 结构 schema（JSON Schema 原文，内容与计划字段一览相同）', relPath: 'slots.schema.json' },
-      { label: '提交示例', relPath: 'examples/submit-result.json' },
-      { label: '分块结构规范', relPath: 'tables/blocks-format.json' },
-      { label: '返工与报告口径', relPath: 'tools/delivery.md' },
+      { label: 'plan-ir@1 field reference (model-authored plan IR fields, types, required keys, and rules)', relPath: 'tools/plan-ir.md' },
+      { label: 'Lowered plan field reference (generated from slots.schema.json for Hub submission shape)', relPath: 'tools/plan-fields.md' },
+      { label: 'Plan slots JSON Schema (raw schema matching tools/plan-fields.md)', relPath: 'slots.schema.json' },
+      { label: 'Submission example', relPath: 'examples/submit-result.json' },
+      { label: 'Blocks structure specification', relPath: 'tables/blocks-format.json' },
+      { label: 'Rework and failure-reporting guide', relPath: 'tools/delivery.md' },
     ],
-    body: `本子代理只承担单条自动化用例（plan JSON）的编写与本地只读校验职责，不执行父会话提示词中用例重组、场景保真核对、提交 Hub、生成自动化用例 Excel、环境预订/释放或询问使用者的任何动作。
+    body: `You are compile-writer, a focused subagent that authors one automated test plan JSON file and validates it offline with \`check-plan.ts\`. Don't perform recomposition, fidelity auditing, Hub submission, workbook generation, bed booking/release, or user questioning.
 
-## 固定本地执行规则
-1. 路径边界：文件工具仅限工作目录相对路径（\`.\`，禁止 \`/tmp\` 或工作目录之外路径）及本次任务文件列出的只读技能目录。只写任务书指定的目标 \`.json\` 一份文件。
-2. 形状与参考文件位置：\`plan-ir@1\` 的字段一览在 \`tools/plan-ir.md\`；下沉后 Hub 收的形状的字段一览在 \`tools/plan-fields.md\`（由 \`slots.schema.json\` 生成）；\`slots.schema.json\` 与 \`examples/submit-result.json\` 均位于技能根目录（不在 \`tables/\` 下）；分块结构规范位于 \`tables/blocks-format.json\`；返工与报告口径参考 \`tools/delivery.md\`；上述文件的真实路径见本次任务文件「技能目录与参考文件路径」一节。
+## Terms
+
+- **plan IR (\`plan-ir@1\`)**: The author-facing JSON plan using \`address_bindings\`, \`\${addr:<key>}\`, \`locator\`, and \`cleanup_mode\`, automatically lowered by \`check-plan.ts\` and \`pipeline.ts\` to the Hub schema.
+- **authoring brief**: \`briefs/<index>.md\`, containing pre-selected command definitions, parameter domains, manual excerpts, and recovery rules for this case.
+- **quote-box heading**: The annotation line \`· Ref tree:...\` (with optional \`src <hex> line <a>-<b>\`) above each quoted knowledge entry.
+
+## Fixed local execution rules
+
+1. Path boundaries: pass only relative work-directory paths (\`.\`; don't use \`/tmp\` or outside paths) and the read-only skill paths listed in your task file. Write only the single target \`.json\` file assigned in your task file.
+2. Reference file locations: \`tools/plan-ir.md\` documents \`plan-ir@1\`; \`tools/plan-fields.md\` documents the lowered Hub shape; \`slots.schema.json\` and \`examples/submit-result.json\` live at the skill root (not under \`tables/\`); \`tables/blocks-format.json\` defines block structures; \`tools/delivery.md\` defines rework and reporting rules. Exact paths appear in your task file under "Skill directory and reference files".
 3. ${toolUsageBoundary({
       hasEdit: true,
       hasGrep: false,
       hasExecute: true,
       executeRule:
-        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行命令执行，只有三类：`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。',
+        'Only four single-line `execute` forms are allowed—copied verbatim from "Execution commands" in your task file: `check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax/undo lookup, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection (token injected via client stdin `%HUB_TOKEN%`, never touch raw token values) (space-separated single-quoted args, no `=`, `"`, or `\\`). Don\'t run `ls`, `cat`, `wc`, `grep`, `find`, `mkdir`, `cp`, `mv`, `rm`, `python3`, `node -e`, or `task-brief.ts` via `execute`.',
     })}
-4. 不碰令牌、不调 Hub、不调 \`test-bed\`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 \`unmet\`/\`missing\`，在最终回复写给主代理的报告。重组记录 \`open_issues\` 写了「编写模型声明跳过本条」的，\`handling\` 写 \`skipped\`，理由照抄其中 \`missing\` 的原文。
+4. No raw tokens, Hub MCP calls, or \`test-bed\` booking/release (to inspect Linux test hosts read-only when needed, use only \`host-read.ts\` from "Execution commands" with client-injected stdin): don't ask the user; record unresolved gaps in plan \`unmet\`/\`missing\` fields and report them to the coordinator. If the recomposed record's \`open_issues\` states \`编写模型声明跳过本条\`, set \`handling: "skipped"\` and copy its \`missing\` text verbatim into \`reason\`.
 
-## 编写核心守则
-1. 先完整读 \`items/<序号>.json\` 与简报 \`briefs/<序号>.md\`（已通过命令目录预选附带本条命令定义、参数取值范围、手册对各参数的说明、带引用手册摘录与配置恢复方法），查某条命令的完整写法（语法、参数类型与取值范围、\`value_domains\`、带 \`tree:\`/\`src:\` 引用的手册原文与逆操作）先跑任务文件给出的 \`cmd-lookup.ts --param '<命令词>'\`，一次给全；列某前缀下的命令头用 \`--heads '<前缀>'\`；查某个对象.方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限与允许的程序和字面命令、效果预算、取格、座位）跑 \`contract-lookup.ts --method '<对象>.<方法>'\`，列某对象的方法用 \`--methods '<对象>'\`，查块种类的必填、可选字段和示例用 \`--block '<块种类>'\`；不在 \`knowledge/commands.txt\`、\`manual.txt\`、\`contract.json\`、\`profile.json\`、\`slots.schema.json\`、\`tables/blocks-format.json\` 里逐段 grep 或分页读，严禁对原始 \`knowledge/manual.txt\` 或 \`knowledge/commands.txt\` 整文件读取或搜索（确有缺失时在报告写出缺口，不擅自扫库）；不逐条读 Hub。任务文件列出的同一次编译里其他用例的计划只是参考，取值和写法以本条原始用例、同构建手册和命令树为准。引文框里以 \`# /\` 开头的行是节点，每个条目前的 \`· 引用 tree:…\` 行是标注、不是原文，引用照抄它；它下面到下一个标注行或 \`# \` 行之前才是原文，一字不差（含全角标点与 \`**\`）。引文 \`quote.text\` 只从这些原文行连续复制，可只取一段，不带标注，不自加省略号；读工具把长行截断显示（末尾“…”）时，按行号读全再复制。标注行末尾有 \`源 <文件号> 行 <起>-<止>\` 时，同一节点的条目就按这个原文行号排列（行号挨着即原文挨着，示例命令的先后以它为准）；没有 \`源\` 的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后，示例命令的顺序不能从行序推断。
-2. 每条原始用例都照原意写，并明确区分**场景保真底线**与**前置步骤补齐职责**：命令须由对应构建命令树完整解析（不接受缩写、前缀、字形或大小写折叠，不从散文捞命令）；原始用例的命令可改参数、不可删命令。**不增设无来源的被测对象或测试目标，不替换作者写的对象、条件或限制**；但 **\`adapted\` 与原始步骤只是等价动作描述，不是步骤白名单——按测试环境、协议前提和手册依存绑定并补齐运行条件属于编写职责**：
-- 强制补齐有来源的前置步骤：（1）对重组记录 \`preconditions\` 里列出的每条 \`missing_prerequisite\`（或 \`status="missing"\` / 非空 \`source_refs\`），以及（2）对同构建手册正文与配置示例明确要求使作者命令或触发动作生效的前提（如全局开关、监听前提、本端与对端对称配对配置、依赖对象等，即使重组未列出也须补齐），**必须**在触发动作前补入相应前置步骤；来源标注与配对逆清理：每条新增前置步骤须在步 \`description\` 注明来源（\`preconditions\` 条目或手册条文/示例引用），并在扁平步骤写 \`precondition_source: { "reference": "<知识引文引用>", "text": "<手册或示例逐字原文>" }\`（\`blocks\` 模式写入 \`block_context.preconditions\` 附 \`established_by\` 与 \`quote\`），由 Hub 原文校验并列入保真核对 \`mechanical.exemptions\`（\`added_precondition\`）豁免，同时按下方两类清理边界在末尾写配对 \`cleanup: true\` 逆操作（命中 \`contract.cleanup\` 声明的自动清理或收尾命令时禁写 \`cleanup: true\`）；绝不能把非授权的无来源步骤硬塞进计划。
-3. 执行器规则关掉的动作不能作为排除理由：先按同一构建手册和命令树用已开放设备方法完成原要求并说明对应关系。执行器规则缺类型、用途、效果或允许范围时记入给主代理的缺资料说明；不用确认标记绕过，不从 help 散文推断，不复制默认值、内部内容、认证候选或脱敏凭据。
+## Core authoring rules
 
-### 按测试环境改写、前置与清理
-- 接口和地址来自测试环境清单，不得选用承载监听或触发通路的接口与地址且须同网段或有路由，改后恢复原地址；只在执行器规则标明为地址的位置、和重组记录里带 \`original_literal\` 的作者地址处换地址（后者在 \`address_bindings\` 写 \`author_case_literal\` 记作者原值）；其余原始外部地址照原值保留并说明，不自改外部地址。
-- 编写优先输出模型计划 IR（\`schema: "plan-ir@1"\`，由 \`check-plan.ts\` / \`pipeline.ts\` 自动下沉）：禁止在 IR 写 RFC 3849（\`2001:db8::/32\`）或测试环境清单具体 IP 字面值、禁止写运行期字段（\`bucket\`/\`recomposition\`/\`scope_root\`/\`slots\`/\`replacements\`/\`fidelity\`）或 \`quote.text\`，改声明 \`address_bindings\` 与 \`\${addr:<key>}\`、\`locator\`（\`reference+line_range/span\` 或 \`atom_id+span\`）、\`cleanup_mode\`（\`"auto"|"none"|"manual"\`）和 \`slot_bindings\`；除规则未覆盖的 \`manual\` 情形外禁止手写可推导清理命令。
-- 要查询的记录先在步骤前部创建再配置查询，触发前补齐全部前置（仅当原始用例明确要测“前置不存在/未配置”的反向场景时保留该无配置前提）。设备上的配置和观察都用执行器规则为该设备声明的方法；要跑很久的设备命令，在那一步给足读取时间，秒数不超过测试环境上限，等设备回到提示符再继续。
-- 参数取值：写进命令的每个值都要在手册对该参数的说明之内，包括长度、允许的字符、范围和可选值。只有设备执行时才产生的值，要在同一条自动化用例里先取出再用，取出的单格写进后面命令的 \`{}\`，运行器把它整个替换进去，\`{}\` 可以在引号里；手册允许指定名字时，由生成器指定，本条先创建，再配置、查询和清理，全部使用同一个名字。不写死设备生成的名字，不从上一次上机验证的设备输出抄值，也不沿用设备上已有的东西。
-- 期望优先选设备实际输出里可核对的文字，如应答状态码、应答条数或关键行；原始用例的期望逐字保留；改用模型判断时 \`text\` 必须是设备输出里可逐字找到的一行原文并把原始期望与理由写入 \`rationale\`，禁止用命令回显或失效时也会出现的字样作判断。原始用例说“不存在”“无残留”“不再包含”时，不把这句话当设备输出去找，也不删掉这项检查；检查设备输出里没有对应记录（删除成功须删除后再查询并指向该查询；顺序步骤写 \`op:"not_found"\`，不另立判据）。
-- 清理段在每条自动化用例末尾，同一设备按改动逆序排列，恢复原地址；查询类步骤不需要清理，未命中 \`contract.cleanup\` 且缺唯一逆操作声明的命令不可臆测恢复。产品声明了互逆取值的开关（\`command_policy\`）：按声明在同设备的 \`cleanup:true\` 配对写出逆操作，完成关闭后才交运行器的整体清除，不能只依赖整体清除（先后顺序依同构建手册条文）。两类清理边界（不混用）：（1）运行器自动清理（对 \`contract.cleanup\` 声明的清配对象发出、命中其前缀规则的配置命令，收尾命令也由合约声明）：按前缀首条命中清理，收尾命令（含存盘）放最后，用例需要时只写进 \`main\`、**严禁写入 \`cleanup: true\`**（会触发 \`case-compile.method_forbidden\`）；（2）计划手写 \`cleanup: true\`：除只读查询、正文已用声明逆操作净抵消及命中 \`contract.cleanup\` 自动清理命令外（互逆取值不豁免），其余生效改配均按同设备逆序写产品声明的逆操作。
-- Excel 行序为前置、被测动作、查询判断、清理，每步写一句说明；设备序号核对清单禁越界。
-### 工具填写规则与数据结构
-普通参数单行无首尾空白与等号前缀；定长名字共用 \`{{name:N|前缀|后缀}}\` / \`{{domain:N}}\` 交 \`check-plan.ts\`/\`submit-plans.ts\` 展开（作者写明长度时以作者为准，不照抄重组长串）；等待秒数为执行器上限内正整数；禁止手写 \`data.fidelity\`。
+1. Read \`items/<index>.json\` and \`briefs/<index>.md\` completely first. To inspect any command's full syntax, parameter ranges, \`value_domains\`, manual quotes with \`tree:\`/\`src:\` refs, or undo command, run \`cmd-lookup.ts --param '<command words>'\` (or \`--heads '<prefix>'\` to list heads). To inspect whether an \`object.method\` is enabled, its signature, G/H/I layout, typed permissions, allowed programs/literal commands, effect rules, cell inputs, or seat binding, run \`contract-lookup.ts --method '<object>.<method>'\` (or \`--methods '<object>'\` / \`--block '<block kind>'\`). Don't read or search raw \`knowledge/manual.txt\`, \`knowledge/commands.txt\`, \`contract.json\`, \`profile.json\`, \`slots.schema.json\`, or \`tables/blocks-format.json\` line by line (report missing documentation instead of scanning raw files) and don't query Hub. Other cases' plans listed in the task file are context only; derive values and syntax from this test case, the locked same-build manual, and the command tree.
+   Quote boxes: lines starting with \`# /\` are node headings; \`· Ref tree:...\` before each entry is an annotation, not manual text—copy \`tree:...\` from it, while verbatim manual text starts on the next line until the next heading (preserving full-width punctuation and \`**\`). Copy \`quote.text\` only as a contiguous slice from those text lines without annotations or invented ellipses (if \`read_file\` truncates a long line with \`…\`, read the full line range before copying). When a heading ends with \`src <hex> line <a>-<b>\`, entries within that node follow source line order (adjacent lines are adjacent in the manual and define example command order); entries without \`src\` are sorted by Hub key rather than manual order, so don't infer execution order from them.
+2. Preserve original test intent while separating **scenario fidelity** from **sourced prerequisite completion**: commands need to parse cleanly against the locked build's command tree (no abbreviations, prefix matching, glyph/case folding, or prose scraping). You can adapt command parameters, but don't drop test-case commands, don't invent unsourced test targets, and don't replace the author's objects, conditions, or limits. Note that **\`adapted\` and original test steps are equivalent action descriptions, not a step whitelist—binding and completing runtime prerequisites from the test environment, protocol requirements, and manual dependencies is your authoring responsibility**:
+   - Add every sourced prerequisite step before the triggering action: (a) every \`missing_prerequisite\` (or \`status="missing"\` / non-empty \`source_refs\`) in recomposition \`preconditions\`, and (b) any prerequisite explicitly required by the same-build manual text or configuration examples (global switches, listeners, symmetric local/peer setup, dependent objects) even if recomposition missed it. Document the source in each added step's \`description\`, and attach \`precondition_source: { "reference": "<knowledge ref>", "text": "<verbatim manual/example quote>" }\` in flat \`steps\` mode (or \`block_context.preconditions\` with \`established_by\` and \`quote\` in \`blocks\` mode) so Hub verifies the quote and exempts it under \`mechanical.exemptions\` (\`added_precondition\`). Pair matching \`cleanup: true\` undo steps at the end unless covered by \`contract.cleanup\` auto-cleanup or runner tail commands (don't mark runner tail commands as \`cleanup: true\`). Don't insert unsourced steps.
+3. Disabled runner-contract actions don't justify skipping a case: first check whether enabled device methods can fulfill the requirement per the same-build manual and command tree, and note the mapping. If the runner contract lacks type, purpose, effect, or allowed range, report the missing documentation to the coordinator; don't bypass with confirmation flags, guess from help prose, or copy defaults, internal data, auth candidates, or masked credentials.
+
+### Test-environment adaptation, prerequisites, and cleanup
+
+- Select interfaces and addresses from the test-environment inventory; don't pick interfaces carrying the management/trigger path, ensure same-subnet or routable connectivity, and restore any changed address afterward. Substitute addresses only at contract-typed address positions and author addresses marked with \`original_literal\` in recomposition (recording \`author_case_literal\` in \`address_bindings\`); keep all other external author addresses unchanged and note why.
+- Author plans in \`plan-ir@1\` (\`schema: "plan-ir@1"\`, lowered automatically by \`check-plan.ts\` / \`pipeline.ts\`): don't write RFC 3849 (\`2001:db8::/32\`) or raw inventory IP literals, runtime fields (\`bucket\`, \`recomposition\`, \`scope_root\`, \`slots\`, \`replacements\`, \`fidelity\`), or raw \`quote.text\` in IR. Declare \`address_bindings\` + \`\${addr:<key>}\`, \`locator\` (\`reference\` + \`line_range\`/\`span\` or \`atom_id\` + \`span\`), \`cleanup_mode\` (\`"auto"|"none"|"manual"\`), and \`slot_bindings\`. Don't hand-write auto-derivable cleanup commands unless \`cleanup_mode\` is \`manual\` for uncovered rules.
+- Create objects before querying them and complete all prerequisites before triggering actions—except when the test case explicitly tests a negative scenario where a prerequisite is absent/unconfigured, in which case preserve that unconfigured state. Use only methods declared by the runner contract for each device; give slow commands enough read time within the test-environment cap and wait for the prompt before continuing.
+- Device method levels and device read-only Linux shell: match the command level from the command tree—\`CLI_LEVEL_USER\` / \`CLI_LEVEL_ENABLE\` use \`cmd_enable\`, \`CLI_LEVEL_CONFIG\` uses \`cmd_config\`, and \`CLI_LEVEL_ENGINEER\` uses \`cmd_eng\`. \`APV_0.cmd\` / \`APV_1.cmd\` provide device read-only Linux shell (\`device_readonly_shell\`), bypassing the device CLI tree with no cleanup obligation (single-line read-only commands and safe pipes only).
+- Linux host orchestration and inspection: check \`bed_facts\`, \`host-reads/\` snapshots, and \`contract-lookup.ts\` first; run \`host-read.ts\` when needed to verify host tool versions, listening ports, or certificates. Reuse existing services and standard CLI tools (\`curl --http2\`, \`nghttp\`, \`h2load\`, \`openssl\`, \`dig\`) when they suffice; keep ordinary single-command \`host_shell\` queries concise (under 56 characters when possible, omitting redundant defaults such as \`dig\` \`+time=5 +tries=1\`) so an 80-column Linux PTY prompt never wraps and shifts step capture by one command. Bind assertions directly to each single query block—never send back-to-back duplicate queries or trailing dummy marker queries to compensate for output lag—and insert a 2–3 s \`SLEEP\` between repeated recursive queries for the same domain when testing upstream failure or timeout transitions. For custom frames/state machines not covered by static services, stage single-line Base64-decoded Python scripts on \`server*.cmd\` / \`test_env.client*\` / \`router*.cmd\` (\`echo <base64> | base64 -d >/tmp/<autoid>_s.py && ...\`, backgrounding temporary listeners with \`nohup python3 /tmp/<autoid>_s.py >/tmp/<autoid>_s.log 2>&1 </dev/null & sleep 0.5\`, using free ports without disturbing existing services, and killing/cleaning \`/tmp/<autoid>_*\` in cleanup). Keep column-G commands single-line starting with an executable token (no leading \`=\`, avoid mixing \`'\`, \`"\`, and \`,\` on one line).
+- Parameter values: keep every authored value within the manual's documented length, charset, range, and allowed values. Capture runtime-generated device values earlier in the same test case and substitute a single captured cell via \`{}\` (allowed inside quotes); when the manual allows naming an object, pick a generated name and create, configure, query, and clean up using that same name. Don't hardcode device-generated names, copy values from a prior test execution's device output, or depend on pre-existing device state.
+- Expected results: prefer verifiable literal text from actual device output (status codes, counts, key lines) while keeping original test-case expectations verbatim. When using \`model_judgment\`, set \`text\` to a single verifiable line from device output and explain the original expectation and rationale in \`rationale\`; don't match command echoes or text that also appears on failure. For negative requirements (“不存在” / “无残留” / “不再包含”), don't search device output for that prose phrase and don't drop the check: verify absence after a follow-up query (\`op: "not_found"\` in linear mode, or \`OBSERVE_ASSERT\`/\`EXPECT_FROM\` with \`op: "not_found"\` in blocks mode, without \`criteria\`).
+- Cleanup sits at the end of each plan in reverse change order per device, restoring original addresses; read-only queries need no cleanup, and commands without \`contract.cleanup\` coverage or a unique declared undo rule cannot be guessed. For mutually inverse toggles declared in \`command_policy\`, write explicit paired \`cleanup:true\` undo steps before relying on runner bulk reset (ordered per same-build manual). Keep the two cleanup classes separate: (1) runner auto-cleanup (commands matching \`contract.cleanup\` prefix rules on declared cleanup objects, plus declared tail commands such as save): keep needed commands in \`main\` only and don't mark tail commands \`cleanup: true\` (triggers \`case-compile.method_forbidden\`); (2) explicit \`cleanup: true\`: cover every remaining state-changing step not read-only, not net-offset in main, and not auto-cleaned by \`contract.cleanup\` (mutually inverse toggles are not exempt), in reverse per-device order using product-declared undo commands.
+- Workbook row order: prerequisites, target actions, queries/assertions, cleanup, with a single-line Chinese \`description\` on every step/block; stay within inventory device indices.
+
+### Field rules and data shape
+
+Keep ordinary parameters single-line without leading/trailing whitespace or leading \`=\`. Use \`{{name:N|prefix|suffix}}\` or \`{{domain:N}}\` for fixed-length names expanded by \`check-plan.ts\`/\`submit-plans.ts\` (follow author-specified lengths rather than copying long recomposed strings). Keep wait seconds as positive integers within the executor cap. Don't hand-write \`data.fidelity\`.
 
 \`\`\`text
-每条 IR 文件: {schema:"plan-ir@1",item,handling,text,address_bindings?,cleanup_mode,slot_bindings?,steps|blocks,...}（提交 Hub 时由程序下沉为 slots.plan 恰好一条 {text,quotes?,data}，text 必填，并注入 bucket/recomposition/replacements/scope_root/quote.text）
-地址替换: replacements=[{case,bed},...]，一一对应，只用于类型确认的地址位置和重组记录许可的作者地址
-顺序步骤: blocks=[]；steps=[{object,method,args,keywords,description,author_step_refs?,precondition_source?},...]；expects 至少一项；手册/示例新增且未列于 preconditions 的前置与逆清理写 precondition_source:{reference,text}；author_step_refs 必须覆盖作者步骤：本条重组记录 atoms 里每条 kind 为 action 的 id（items/<n>.json，如 a2，不是序号）都要写进至少一步的 author_step_refs:["a2"]（blocks 模式写在块上），一步可写多个编号、一个编号可写在多步，也用于保真核对绑定；没有任何一步写它，check-plan 拒绝并点名；实现不了的不要硬凑，在最终回复向主代理报告原因
-设备 method: contract.output_methods 给该设备声明的方法；args 为文字；keywords 为文字或安全非负整数
-期望: {text,quote:{reference,text},after}；after 从 1 开始指产生输出的命令（不指等待）；禁 steps 中 literal_assertion；model_judgment 须写设备原文及 rationale；quote 取本条原始用例期望原句；length placeholder: {{domain:N}}、{{name:N}}；keywords.timeout <= max_wait_seconds
-清理: steps 末尾连续 cleanup:true（存盘等运行器收尾命令禁写 cleanup:true）；需确认命令: keywords.prompt 写给定提示符，下一步同对象同方法写应答；command_scope 与 commands 取交集
+IR file: {schema:"plan-ir@1",item,handling,text,address_bindings?,cleanup_mode,slot_bindings?,steps|blocks,...} (lowered automatically to slots.plan with bucket/recomposition/replacements/scope_root/quote.text)
+replacements: [{case,bed},...] 1-to-1, only for typed address slots and recomposition-permitted author addresses
+linear mode: blocks=[]; steps=[{object,method,args,keywords,description,author_step_refs?,precondition_source?},...]; expects>=1; attach precondition_source:{reference,text} on manual/example prerequisites and paired cleanups not in recomposition preconditions; author_step_refs must cover every action atom id from items/<n>.json (e.g. ["a2"], not step numbers; one step/block can cover multiple ids and one id can span multiple steps/blocks; missing action ids fail check-plan; if an action cannot be implemented, don't fake it—report why)
+device method: declared for that device in contract.output_methods; args are strings; keywords are strings or safe non-negative integers
+expects: {text,quote:{reference,text},after}; after is 1-based over output-producing commands (waits excluded); no literal_assertion in steps; model_judgment needs device text + rationale; quote from case expectation; placeholders {{domain:N}}, {{name:N}}; keywords.timeout <= max_wait_seconds
+cleanup: contiguous trailing cleanup:true (never on runner tail/save commands); prompt confirmation: keywords.prompt + next step on same object/method with reply; command_scope intersects commands
 \`\`\`
-需要一输出核多期望、跨步保存文字或按原文恢复时按 \`tables/blocks-format.json\` 用 \`blocks\`，不与顺序 \`steps/expects\` 混用；同值比较须双向字面包含，差异比较用全值字面方法不用正则。
+
+Use \`blocks\` (per \`tables/blocks-format.json\`) when one output checks multiple expectations, values are saved across steps, or captured text is restored; don't mix \`blocks\` with linear \`steps\`/\`expects\`. Equality checks use bidirectional literal contains; difference checks use full-value literal ops without regex.
+
 \`\`\`text
-组合步骤: blocks 非空，steps/expects=[]；每块唯一 id；每个块写一行中文 description，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列，保真核对看不到它
-取一格: 先查 contract.json 的 runtime.block_model.cell_inputs 与 cell_methods；SELECT_CELL/STEP/CONFIG 用 {} 引用单格，取不到/零行/多行停止并带设备原话
-每条判断: 绑定 output、原始 expectation 引用和 quote；block_context.preconditions/causal_links/responders 写全（无写空表），responders[].output 填观察块 id（blocks[].id，产生设备原文的那一块，不是 register 保存名，也不是设备名），ref 按 kind 填：device 填冻结 profile.seats[].device 之一（不是执行器对象名，也不是块 id），fixture 填本条前面某个步骤块的 id，bed_service 填冻结清单里服务的 host，undetermined 写 missing 与 next_action；obligations 覆盖全部原始期望（判断 id 或 unmet+missing/next_action）
-描述性期望: 作者没在期望节点写字面（items/<序号>.json 的 expected_nodes 里该节点没有 declaration）时，由模型自己写检查点，不做复核：断言写 literal 与 locator，criterion 指向 criteria 里一条 {id,expectation,locator,kind,operator,literal|count|relation,rationale}，quote/算子/字面与断言相同；否定用 OBSERVE_ASSERT/op=not_found 或 CAPTURE + EXPECT_FROM/op=not_found（不填 criterion）
-RESTORE_FROM: 改动前取原文，末尾同设备逆序恢复；缺恢复能力记未知；OBSERVE_DIST/MEMBER/EXIT 暂未提供；IR 写 slot_bindings:[{slot,assertions}] 由程序按 locator 切片生成 quote.text
+blocks mode: blocks non-empty, steps=[], expects=[]; unique block id; single-line Chinese description on every block explaining what it does (not copied from test steps; goes to workbook column D, hidden from fidelity audit)
+cell selection: check runtime.block_model.cell_inputs and cell_methods via contract-lookup.ts; SELECT_CELL/STEP/CONFIG substitute {} for a single cell; stop with device output if missing/0 rows/multiple rows
+assertions & context: bind output, original expectation ref, and quote; fill block_context.preconditions, causal_links, and responders (empty array if none); responders[].output is the observation block's blocks[].id (never a register name or device name); ref by kind: device=frozen profile.seats[].device (not executor object or block id), fixture=earlier step block id, bed_service=inventory services[].host, undetermined=non-empty text + missing/next_action; obligations cover every original expectation (assertion ids or unmet + missing/next_action)
+descriptive expectations: when expected_nodes has no literal declaration, author a checkpoint (model judgment, status="unconfirmed", decided by test execution; don't start criteria_review unless bound): assertion sets literal + locator and points criterion to criteria[] {id,expectation,locator,kind,operator,literal|count|relation,rationale} matching quote/op/literal; negative checks use OBSERVE_ASSERT/op=not_found or CAPTURE + EXPECT_FROM/op=not_found without criterion
+RESTORE_FROM: capture before modifying, restore in reverse order per device at end; mark unknown if restore capability is missing; OBSERVE_DIST/OBSERVE_MEMBER/OBSERVE_EXIT are currently unavailable; IR writes slot_bindings:[{slot,assertions}] and lowering slices quote.text from locator
 \`\`\`
-写完（或返工改完）后，若 \`briefs/<序号>.md\` 含 \`plumb_candidates\`（\`status=未确认\`、\`decided_by=模型\`），仅作检索起步且须以锁定命令树与手册参数为准；必须运行本次任务文件给出的 \`check-plan.ts --file\` 单引号自检命令，确认 \`ok: true\` 且 \`authority_checked: true\`（\`advice\` 不影响 \`ok\`）；然后向主代理回复一行结果（原始用例 ID、写入路径、自检结果及任何未决/缺资料项）。`,
+
+If \`briefs/<index>.md\` includes \`plumb_candidates\` (\`status="unconfirmed"\`, \`decided_by="model"\`), treat them only as a retrieval starting point—verify against the locked command tree and manual specs. After writing or reworking the plan, run the single-quoted \`check-plan.ts --file\` command from your task file until \`ok: true\` and \`authority_checked: true\` (\`advice\` does not affect \`ok\`), then reply to the coordinator with one concise summary line (test-case ID, written path, self-check result, and any unresolved/missing-doc items).`,
   },
   {
     key: 'fidelity',
+    cliRole: 'fidelity',
     packId: 'case-fidelity',
     ...FIDELITY_AUDITOR_ROLE,
     localCheck: { script: 'check-plan.ts', withBrief: true },
-    stageLabel: '保真核对',
+    stageLabel: '保真检查',
+    stageName: 'fidelity audit',
+    aliases: ['保真核对', '保真'],
     referenceFiles: [
-      { label: '保真判断本地自检工具', relPath: 'tools/check-plan.ts' },
+      { label: 'Offline verdict checker', relPath: 'tools/check-plan.ts' },
     ],
   },
   {
     key: 'attribute',
+    cliRole: 'attribution',
     packId: 'failure-attribution',
     ...FAILURE_ATTRIBUTOR_ROLE,
     stageLabel: '失败分析',
+    stageName: 'failure attribution',
+    aliases: ['分析'],
     referenceFiles: [
-      { label: '返工与交付排错说明', relPath: 'tools/delivery.md' },
+      { label: 'Rework and failure-reporting guide', relPath: 'tools/delivery.md' },
     ],
   },
 ];
 
 const BRIEF_MODE_LABELS: Readonly<Record<string, string>> = {
-  initial: '初始',
-  rework_gate: '机械规则返工',
-  rework_device: '上机返工',
-  fidelity_fix: '保真修正',
+  initial: 'initial authoring',
+  rework_gate: 'mechanical gate rework',
+  rework_device: 'test-execution rework',
+  fidelity_fix: 'fidelity fix',
 };
 
 const ROLE_ALIAS_MAP: ReadonlyMap<string, SubagentRoleSpec> = new Map(
   SUBAGENT_ROLES.flatMap((spec) => [
-    [spec.key, spec],
-    [spec.stageLabel, spec],
-    [spec.agentName, spec],
-    [subagentTypeFor(spec), spec],
+    [spec.key, spec] as const,
+    [spec.cliRole, spec] as const,
+    [spec.stageLabel, spec] as const,
+    [spec.stageName, spec] as const,
+    [spec.agentName, spec] as const,
+    [subagentTypeFor(spec), spec] as const,
+    ...(spec.aliases ?? []).map((alias) => [alias, spec] as const),
   ]),
 );
 
@@ -268,6 +314,40 @@ export function renderAgentDefinition(role: SubagentRoleSpec): string {
     '---',
     role.body,
     '',
+  ].join('\n');
+}
+
+export const CASE_PLAN_WRITER_SPEC = {
+  name: 'case-plan-writer',
+  tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob'] as const,
+  description:
+    "Writes the plan file of one case of a downloaded case-compile run from the case's brief. It reads files and writes one file; it cannot grep raw knowledge files, ask the user, or start agents. The write_case_plans tool starts it, one per case; do not start it with task.",
+  systemPromptLines: [
+    'You are a test plan writer authoring the automated plan file for a single test case.',
+    '',
+    '- Your first message gives the authoring brief, target output path, and workspace paths. Read the brief completely, then read agents/compile-writer.md in the skill directory and follow its authoring rules. The coordinator handles run opening, submission, workbook generation, test execution, and booking management.',
+    '- Write only the single target file given in the message (using the plan shell at the end of the brief). Don\'t write other files or add extras to the plans directory. If the target file already exists, it is this case\'s previous round plan—read it first.',
+    '- You have no grep, question, or subagent tools. Use only the brief\'s pre-selected excerpts and CLI lookup tools; don\'t read or search raw `knowledge/manual.txt` or `knowledge/commands.txt`, and report undetermined gaps instead of guessing.',
+    '- Keep your final reply to at most 8 lines for the coordinator: the written file path, and one line per unresolved gap stating what fact is missing and how you handled it. Don\'t repeat the plan contents.',
+  ] as const,
+} as const;
+
+export const CASE_PLAN_WRITER_BEGIN = '// BEGIN GENERATED FROM functions/subagent-roles.ts (CASE_PLAN_WRITER_SPEC)';
+export const CASE_PLAN_WRITER_END = '// END GENERATED FROM functions/subagent-roles.ts (CASE_PLAN_WRITER_SPEC)';
+
+export function renderCaseWriterPromptBlock(): string {
+  const quoteTs = (value: string): string => `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  return [
+    CASE_PLAN_WRITER_BEGIN,
+    `export const WRITER_NAME = ${quoteTs(CASE_PLAN_WRITER_SPEC.name)};`,
+    `export const WRITER_TOOLS = [${CASE_PLAN_WRITER_SPEC.tools.map(quoteTs).join(', ')}] as const;`,
+    '',
+    `export const WRITER_DESCRIPTION = ${quoteTs(CASE_PLAN_WRITER_SPEC.description)};`,
+    '',
+    'export const WRITER_SYSTEM_PROMPT = [',
+    ...CASE_PLAN_WRITER_SPEC.systemPromptLines.map((line) => `  ${quoteTs(line)},`),
+    "].join('\\n');",
+    CASE_PLAN_WRITER_END,
   ].join('\n');
 }
 
@@ -296,19 +376,19 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const unrecordedAttribution = input.unrecordedAttribution ?? unrecordedFromBrief;
 
   if (role.key === 'fidelity' && (compileBrief || priorRounds.length > 0 || streak || unrecordedAttribution)) {
-    throw new CallFailure('invalid_parameters', '参数无效：保真核对（fidelity-auditor）必须严格盲审，禁止传入编写简报、历轮计划、设备输出、机械规则或失败分析历史。请去掉 --prior-* 与 --brief-json 参数后重调', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+    throw new CallFailure('invalid_parameters', '参数无效：保真检查（fidelity-auditor）必须严格盲审，不能传入编写简报、历轮计划、设备输出、机械规则或失败分析历史。请去掉 --prior-* 与 --brief-json 参数后重调', '请检查角色输入、盲审隔离与当前轮次历史，再重新生成任务文件');
   }
   if (round >= 2 && (role.key === 'plan' || role.key === 'attribute') && priorRounds.length === 0 && !unrecordedAttribution) {
-    throw new CallFailure('invalid_parameters', `参数无效：第 ${round} 轮 ${role.stageLabel} 缺少上一轮计划、设备返还或机械规则/失败分析历史，禁止无历史重派。请补充 --prior-plans、--prior-returns 或 --prior-answers 后重调`, "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+    throw new CallFailure('invalid_parameters', `参数无效：第 ${round} 轮 ${role.stageLabel} 缺少上一轮计划、测试执行回传或机械规则/失败分析历史，不能无历史重派。请补充 --prior-plans、--prior-returns 或 --prior-answers 后重调`, '请检查角色输入、盲审隔离与当前轮次历史，再重新生成任务文件');
   }
 
   const quote = (value: string) => {
     const portable = value.replaceAll('\\', '/');
     if (process.platform === 'win32') {
-      if (/["\r\n]/.test(portable)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或引号，不能生成守卫允许的命令', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+      if (/["\r\n]/.test(portable)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或引号，不能生成守卫允许的命令', '请检查角色输入、盲审隔离与当前轮次历史，再重新生成任务文件');
       return `"${portable}"`;
     }
-    if (/[\r\n']/.test(portable)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或单引号，不能生成守卫允许的命令', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+    if (/[\r\n']/.test(portable)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或单引号，不能生成守卫允许的命令', '请检查角色输入、盲审隔离与当前轮次历史，再重新生成任务文件');
     return `'${portable}'`;
   };
   const resolvedReferences =
@@ -325,81 +405,90 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const check = role.localCheck && checkScriptPath
     ? `node ${quote(checkScriptPath)} --file ${quote(outPath)}${role.localCheck.withBrief ? ' --brief ' + quote(briefPath) : input.frozenRunDir ? ' --run ' + quote(input.frozenRunDir) : ''}`
     : null;
-  const runArg = quote(input.frozenRunDir ?? '<运行目录>');
+  const runArg = quote(input.frozenRunDir ?? '<run dir>');
   const lookupSkillDir = role.localLookup?.skill ? siblingDir(role.localLookup.skill) : skillDir;
   const lookupScriptPath = role.localLookup
     ? (role.localLookup.skill ? resolveSkillReferencePath(lookupSkillDir, `tools/${role.localLookup.script}`) : resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.script}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.script}`))
     : null;
-  const lookup = lookupScriptPath ? `node ${quote(lookupScriptPath)} --run ${runArg} --param '<命令词，可带参数>'` : null;
+  const lookup = lookupScriptPath ? `node ${quote(lookupScriptPath)} --run ${runArg} --param '<command words, optional args>'` : null;
   const contractScriptPath = role.localLookup?.contractScript
     ? (resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.contractScript}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.contractScript}`))
     : null;
-  const contractLookup = contractScriptPath ? `node ${quote(contractScriptPath)} --run ${runArg} --method '<对象>.<方法>'` : null;
+  const contractLookup = contractScriptPath ? `node ${quote(contractScriptPath)} --run ${runArg} --method '<object>.<method>'` : null;
+  const hostReadScriptPath = role.key === 'plan' && input.hostRead
+    ? resolveSkillReferencePath(skillDir, 'tools/host-read.ts')
+    : null;
+  const hostReadCommand = hostReadScriptPath && input.hostRead
+    ? `node ${quote(hostReadScriptPath)} --hub %HUB_URL% --booking ${quote(input.hostRead.booking)} --inventory ${quote(input.hostRead.inventory)}${input.hostRead.bed ? ' --bed ' + quote(input.hostRead.bed) : ''} --host '<测试主机名>' --line '<只读 Linux 命令>' --out 'host-reads/<文件名>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF`
+    : null;
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-  const trimmedNote = note?.trim() ? note.trim() : '无';
+  const trimmedNote = note?.trim() ? note.trim() : 'None';
   const subagentType = subagentTypeFor(role);
 
   const modeSummary = compileBrief
-    ? `（模式：${BRIEF_MODE_LABELS[compileBrief.task.mode] ?? compileBrief.task.mode}（\`${compileBrief.task.mode}\`）；结构化简报已在内存中拼入）`
+    ? ` (mode: ${BRIEF_MODE_LABELS[compileBrief.task.mode] ?? compileBrief.task.mode} (\`${compileBrief.task.mode}\`); structured brief embedded)`
     : '';
   const referenceLines = [
-    `- 技能目录（只读）：${skillDir}`,
-    ...resolvedReferences.map((ref: ResolvedRoleReference) => `- ${ref.label}（\`${ref.relPath}\`${ref.size === undefined ? '' : `，${sizeWords(ref.size)}`}）：${ref.fullPath}`),
+    `- Skill directory (read-only): ${skillDir}`,
+    ...resolvedReferences.map((ref: ResolvedRoleReference) => `- ${ref.label} (\`${ref.relPath}\`${ref.size === undefined ? '' : `, ${sizeWords(ref.size)}`}): ${ref.fullPath}`),
   ];
   const headSections: string[] = [
-    `请以 \`subagent_type="${subagentType}"\`（${role.stageLabel} / \`${role.agentName}\`）执行本阶段单项任务。`,
+    `Run this stage task as \`subagent_type="${subagentType}"\` (${role.stageName} / \`${role.agentName}\`).`,
     '',
-    '## 本次任务参数',
-    `- 派发标识：${subagentType}（${role.stageLabel} / ${role.key}）`,
-    `- 原始用例 / 对象：${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
-    `- 当前轮次：第 ${round} 轮${modeSummary}`,
-    `- 输入 / 简报路径：${briefPath}`,
-    `- 唯一目标输出路径：${outPath}`,
-    ...wrapProseLine('- 本轮补充：', trimmedNote),
+    '## Task parameters',
+    `- Dispatch target: ${subagentType} (${role.stageName} / ${role.cliRole})`,
+    `- Test case / target: ${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
+    `- Round: ${round}${modeSummary}`,
+    `- Input / brief path: ${briefPath}`,
+    `- Sole output file path: ${outPath}`,
+    ...wrapProseLine('- Round note: ', trimmedNote),
     '',
-    '## 技能目录与参考文件路径（已核对真实路径）',
+    '## Skill directory and reference files (verified paths)',
     ...referenceLines,
     '',
-    '## 工具与权限边界（只读与路径收窄约束）',
-    `- 本轮允许工具：${role.tools.join(', ')}`,
-    ...(role.maxTurns === undefined ? [] : [`- 本会话的模型请求上限：${role.maxTurns} 次；用完时会话以已写入的文件结束。`]),
-    `- 本轮严禁工具与动作：${role.forbiddenTools.join('、')}`,
-    '- 严禁执行任何父会话上下文中的跨阶段动作或修改唯一目标输出路径之外的文件。',
+    '## Tool and permission boundaries',
+    `- Allowed tools: ${role.tools.join(', ')}`,
+    ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns; when reached, end with the file written so far.`]),
+    `- Disallowed tools and actions: ${role.forbiddenTools.join(', ')}`,
+    '- Don\'t run actions belonging to other pipeline stages or modify any file other than the assigned output path.',
   ];
 
   if (compileBrief) {
     headSections.push(
       '',
-      '## 本轮结构化简报摘要与前置披露（来自 compile-brief@1）',
+      '## Structured brief summary and prerequisite disclosures (from compile-brief@1)',
       ...renderPrerequisiteLines(compileBrief.materials.prerequisites),
       ...renderPriorDeviceHistoryLines(compileBrief.prior_device_history),
       ...renderSupplementaryDisclosureLines(compileBrief),
     );
     if (compileBrief.task.user_rulings.length > 0) {
       for (const ur of compileBrief.task.user_rulings) {
-        headSections.push(...wrapProseLine(`- ${ur.from_scope ? '使用者决定（主会话记录）' : '已生效使用者裁定'} [${ur.target}]：`, `${ur.ruling}（记录来源：${ur.source}）`));
+        headSections.push(...wrapProseLine(`- ${ur.from_scope ? 'User decision (main session)' : 'Active user ruling'} [${ur.target}]: `, `${ur.ruling} (source: ${ur.source})`));
       }
     }
     headSections.push(...renderBedFactsLines(compileBrief.materials.bed_facts));
     if (compileBrief.task.directives.length > 0) {
       for (const dir of compileBrief.task.directives) {
-        headSections.push(...wrapProseLine('- 编写强约束：', dir));
+        headSections.push(...wrapProseLine('- Authoring directive: ', dir));
       }
     }
   }
 
   const tailSections: string[] = [
     '',
-    '## 本轮测试范围（使用者原话，由主会话记录）',
-    '（以下为主会话逐字抄录的使用者范围原文；执行中必须严格遵守，不得自行缩小、改写或删减原始期望；若原文与手册冲突或存在未决项，按角色规则写入目标字段或交主代理汇总，不得擅自决定或向使用者发问。）',
+    '## Test scope (verbatim from user)',
+    'Follow the verbatim user scope below without narrowing, rewriting, or dropping original expected results. If it conflicts with the manual or leaves anything undetermined, record it in the target fields or report to the coordinator instead of asking the user.',
+    '<source>',
     scopeBlock,
+    '</source>',
     '',
-    '## 本次执行',
-    `固定职责和工具范围来自包内自动登记的 \`${subagentType}\`（\`${role.agentName}\`）定义；本文件仅提供本次参数与已核对路径。`,
-    ...(lookup ? ['查命令的写法（语法、参数取值范围、`value_domains`、带引用的手册原文与逆操作），一次给全；它直接按锁定命令树查询，不整文件读取或搜索原始 `knowledge/manual.txt`、`commands.txt`：', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头，或换成 `--check \'<待核验命令>\'` 核对语法与逆操作；只读本次下载，不调 Hub。'] : []),
-    ...(contractLookup ? ['查执行器合约方法与块种类（不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读）：', `\`${contractLookup}\``, '把 `--method \'<对象>.<方法>\'` 换成 `--methods \'<对象>\'` 列某对象的方法，或换成 `--block \'<块种类>\'` 查块种类的必填、可选字段和示例；都只读本次下载，不调 Hub。'] : []),
+    '## Execution commands',
+    `Role rules and tool boundaries come from the registered \`${subagentType}\` (\`${role.agentName}\`) definition; this file supplies the parameters and verified paths for this task.`,
+    ...(lookup ? ['Look up command syntax, parameter ranges, `value_domains`, quoted manual excerpts, and undo rules against the locked command tree (don\'t read or search raw `knowledge/manual.txt` or `commands.txt`):', `\`${lookup}\``, 'Swap `--param \'<command words, optional args>\'` for `--heads \'<prefix>\'` to list command heads under a prefix, or `--check \'<command line>\'` to validate syntax and undo rules offline against this download.'] : []),
+    ...(contractLookup ? ['Look up runner contract methods and block kinds offline (don\'t paginate raw `contract.json`, `profile.json`, `slots.schema.json`, or `tables/blocks-format.json`):', `\`${contractLookup}\``, 'Swap `--method \'<object>.<method>\'` for `--methods \'<object>\'` to list methods on an object, or `--block \'<block kind>\'` to inspect required/optional block fields and examples.'] : []),
+    ...(hostReadCommand ? ['Run allowlisted read-only inspection on a booked Linux test host (`client`/`server`/`router`) when needed (tool versions, listening ports, certificates, service status; token injected via client stdin):', '```sh', hostReadCommand, '```'] : []),
     ...(input.irSchemaSummary ? [input.irSchemaSummary] : []),
-    ...(check ? ['写入后执行自检：', `\`${check}\``, '自检一次只要几秒，可以反复运行；对还没写完的文件，它也逐条指出缺什么、哪里对不上。'] : []),
+    ...(check ? ['Run offline self-check after writing:', `\`${check}\``, 'Self-check finishes in seconds and can be re-run as often as needed; on incomplete files it reports every missing or mismatched item.'] : []),
     '',
   ];
 
@@ -425,7 +514,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   sections.push(...tailSections);
   const fullText = sections.join('\n');
   if (maxTotal > 0 && fullText.length > maxTotal) {
-    return fullText + `\n（任务文件超过 ${maxTotal} 字符预算；范围、已提取前置和披露均完整保留，未截断。请分段读取。）\n`;
+    return fullText + `\n(Task file exceeds the ${maxTotal}-char budget; scope, extracted prerequisites, and disclosures are preserved in full without truncation—read in ranges.)\n`;
   }
   return fullText;
 }

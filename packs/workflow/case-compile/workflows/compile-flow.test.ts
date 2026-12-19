@@ -62,7 +62,7 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
   assert.deepEqual([COMMANDS_DECL.schema, COMMANDS_DECL.workflow, COMMANDS_DECL.commands.length >= 16], ['workflow-commands@1', 'compile-flow', true]);
   const tool = (name: string) => readFileSync(new URL('../tools/' + name, import.meta.url), 'utf8');
-  for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', 'Plumb 判定服务没有就绪'], ['open-compile.ts', '问不到 Plumb 状态'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
+  for (const [n, p] of [['download-returns.ts', '测试执行还没有结束'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
 });
 
 test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {
@@ -170,8 +170,8 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
-  assert.equal(word(analysisBrief, '--role'), 'attribute');
-  assert.ok(commandLine(analysisBrief).includes(' --role attribute '), analysisBrief);
+  assert.equal(word(analysisBrief, '--role'), 'attribution');
+  assert.ok(commandLine(analysisBrief).includes(' --role attribution '), analysisBrief);
   assert.equal(at('assemble-delivery.ts'), withStdin(`node ${quote(run('assemble-delivery.ts'))} --hub %HUB_URL% --runs ${quote('run_01mergemergemergemerge01,run_01mergemergemergemerge02,run_01mergemergemergemerge03')} --recompose ${quote(RECOMPOSE_RUN)} --state ${quote('pipeline.json')} --returns ${quote(join('rework-3', 'returns-1'))} --open ${quote(join('rework-3', 'open-compile.json'))} --out ${quote('delivery-1')}`, ONE));
   assert.deepEqual([world.delivered[0]!.notes, result.status, result.delivery, world.deviceRuns.n], [{ cases: {} }, 'done', 'delivery-1', 3]);
   const kept = readJson(join('rework-2', 'notes', '00.json'));
@@ -186,6 +186,15 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
 
 const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + accepted + ' 条，失败 ' + (cases - accepted) + ' 条。', message: '交付目录已组好', cases: [] }) });
 
+test('decision 264: the places go stage by stage: with eight cases and six places every case is given its recomposer before any case is given a writer, and six are at work at most', async () => {
+  const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
+  assert.equal(result.status, 'done', JSON.stringify(result));
+  const firstWriter = world.started.findIndex((label) => label.startsWith('编写 '));
+  assert.deepEqual(world.started.slice(0, firstWriter).sort(), Array.from({ length: 8 }, (_, n) => '重组 0' + n));
+  assert.equal(world.started.filter((label) => label.startsWith('编写 ')).length, 8);
+  assert.equal(world.most(), 6);
+});
+
 test('max device rounds, delivery volume exclusion, and single-case --autoid forwarding work accurately', async () => {
   const maxWorld = await makeWorld({ verdict: () => 'fail', assemble: () => assembled(1, 0) }), rMax = await maxWorld.run(startArgs());
   assert.deepEqual([maxWorld.deviceRuns.n, rMax.status, (maxWorld.delivered[0]!.notes.cases as any)[autoidOf(0)].round], [MAX_ROUNDS, 'done', MAX_ROUNDS]);
@@ -196,37 +205,11 @@ test('max device rounds, delivery volume exclusion, and single-case --autoid for
   assert.deepEqual([rAuto.status, word(autoWorld.commands.find((c) => toolOf(c) === 'open-compile.ts')!, '--autoid'), readJson('open-compile.json').autoid], ['done', autoidOf(3), autoidOf(3)]);
 });
 
-test('Plumb not ready yields needs_decision with safe re-entry across wait, model, and jev', async () => {
-  let ready = false;
-  const world = await makeWorld({ plumbReady: () => ready }), first = await world.run(startArgs());
-  assert.equal(first.status, 'needs_decision');
-  assert.deepEqual((first.options as Array<{ answer: string }>).map((o) => o.answer), ['wait', 'jev', 'model']);
-  assert.deepEqual(shape(world.commands), ['pipeline.ts position', 'open-compile.ts']);
-  assert.equal((await world.run(startArgs({ answer: 'wait' }))).status, 'needs_decision');
-  assert.equal(world.commands[3], world.commands[1]);
-  ready = true;
-  const donePlumb = await world.run(startArgs({ answer: 'wait' }));
-  assert.deepEqual([donePlumb.status, donePlumb.judge], ['done', 'plumb']);
-
-  const mWorld = await makeWorld({ plumbReady: () => false });
-  assert.equal((await mWorld.run(startArgs())).status, 'needs_decision');
-  const mDone = await mWorld.run(startArgs({ answer: 'model' }));
-  assert.deepEqual([mDone.status, mDone.judge], ['done', 'model']);
-  assert.ok(mWorld.commands.slice(4).every((c) => !c.includes('%PLUMB_URL%') && !c.includes('--plumb')));
-
-  const jWorld = await makeWorld({}), jDone = await jWorld.run(startArgs({ judge: 'jev', spec: 'spec.json' }));
-  assert.deepEqual([jDone.status, readJson('pipeline.json').judge], ['done', 'jev']);
-  assert.ok(jWorld.commands.some((c) => c.includes('open-compile.ts') && c.includes("--spec 'spec.json'")), 'args.spec reaches the open tool as a declared option');
-  assert.ok(jWorld.commands.every((c) => !c.includes('%PLUMB_URL%')));
-});
-
 test('args validation rejects malformed inputs and conflicting autoid/scope before any tool executes, while zero-manual-arg starts derive, default model, and surface ambiguity decisions', async () => {
   for (const [given, pattern] of [
     [{ subject: undefined }, /^参数无效：args\.subject 没有写。/],
     [{ build: "it's" }, /^参数无效：args\.build 要写成不含单引号、反斜杠和换行的文字。/],
     [{ judge: 'someone' }, /^参数无效：args\.judge 只能写 plumb、jev 或 model。/],
-    [{ answer: 'maybe' }, /^参数无效：args\.answer 收到 maybe，可用的只有 wait、jev、model/],
-    [{ answer: 'modify_condition' }, /^参数无效：args\.answer 收到 modify_condition，可用的只有 wait、jev、model/],
     [{ autoid: '100', scope: 'scope.json' }, /^参数无效：args\.autoid 只编译单条用例/],
     [{ autoid: '100', exclude: '200' }, /^参数无效：args\.autoid 只编译单条用例/],
   ] as const) {
@@ -277,7 +260,7 @@ test('decision 219: a dispatch the Hub did not send stops the flow with the reas
   for (const fact of ['合成：测试环境的预订已经过期', '合成：测试环境的预订已经到期']) {
     const w = await makeWorld({ unsent: (n) => (n === 1 ? fact : undefined) }), stopped = await w.run(startArgs());
     assert.equal(stopped.status, 'stopped');
-    assert.ok(String(stopped.reason).startsWith('暂时不可用：这次上机验证没有发到设备（' + fact + '）。'), String(stopped.reason));
+    assert.ok(String(stopped.reason).startsWith('暂时不可用：这次测试执行没有发到设备（' + fact + '）。'), String(stopped.reason));
     assert.equal(w.resubmits.length, 0, 'nothing is resubmitted by itself');
     assert.equal((await w.run(startArgs())).status, 'done');
     assert.equal(w.resubmits.length, 1, 'the start again after the stop sent the plans once');
@@ -292,8 +275,8 @@ test('decision 219: a dispatch the Hub did not send stops the flow with the reas
 // devices. `handled` is what the administrator or the member does between two launches. A stop ends its launch, so a launch that finds the stop recorded is a start again.
 const BASELINE_MISSING = { fact: '本次测试环境尚未登记所需基线', next_action: '联系管理员登记本次环境所需基线，完成后重新核对本次环境' };
 const MERGE_RUN = 'run_01mergemergemergemerge01';
-const STOP_FIRST = '暂时不可用：这次上机验证没有发到设备（本次测试环境尚未登记所需基线）。按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮上机，也不返工。';
-const STOP_AFTER_RESUBMIT = '暂时不可用：这次上机验证没有发到设备（本次测试环境尚未登记所需基线）。重新启动后已原样重交 1 次仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮上机，也不返工。';
+const STOP_FIRST = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
+const STOP_AFTER_RESUBMIT = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。重新启动后已原样重新提交 1 次仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
 function refusingHub(refusal = BASELINE_MISSING) {
   const hub = { handled: false, sent: 0 };
   const options: Options = { unsent: () => (hub.sent > 0 ? undefined : refusal), submitPlans: () => { if (hub.handled) hub.sent++; return undefined; } };
@@ -317,8 +300,8 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assert.deepEqual(shape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
   assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
-  assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重交计划 ' + MERGE_RUN);
-  assert.ok(world.logs.includes('上次停在没有发到设备的上机验证上，这次重新启动：已原样重交 1 次（' + MERGE_RUN + '），再读回传'), world.logs.join('\n'));
+  assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重新提交计划 ' + MERGE_RUN);
+  assert.ok(world.logs.includes('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + MERGE_RUN + '），再读回传'), world.logs.join('\n'));
   assert.equal(readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], 'returns-2');
 });
 
@@ -363,7 +346,7 @@ test('a launch that finds the plans of this returns directory already resubmitte
   hub.handled = true; armed = true;
   let mark = world.commands.length;
   const waited = await world.run(startArgs());
-  assert.equal(waited.status, 'stopped'); assert.match(String(waited.reason), /^暂时不可用：上机验证等了 \d+ 分钟还没有结束，设备输出尚未保存。/);
+  assert.equal(waited.status, 'stopped'); assert.match(String(waited.reason), /^暂时不可用：测试执行等了 \d+ 分钟还没有结束，设备输出尚未保存。/);
   assert.deepEqual([ranTool(world.commands.slice(mark), 'submit-plans.ts'), ranTool(world.commands.slice(mark), 'download-returns.ts')], [1, 12]);
   assert.deepEqual([readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], readJson('compile-checkpoint.json').stopped_unsent[MERGE_RUN]], ['returns-2', 'returns-2'], 'no refusal was read, so the directory is the same one and has been resubmitted');
 
@@ -379,7 +362,7 @@ test('deterministic read-only device-read.ts runs automatically for cleanup prob
   assert.deepEqual([r1.status, w1.deviceReads.length >= 1, w1.deviceReads[0]!.device, w1.deviceReads[0]!.line, existsSync(w1.deviceReads[0]!.out)], ['done', true, 'dev0', 'show widget residue', true]);
 
   const w2 = await makeWorld({ cleanupProbe: probe, unsent: () => ({ fact: '合成：存在环境残留未清理', next_action: '清环境后重试' }) }), r2 = await w2.run(startArgs());
-  assert.equal(r2.status, 'stopped'); assert.match(String(r2.reason), CATEGORY_RE); assert.match(String(r2.reason), /已只读核对设备残留/);
+  assert.equal(r2.status, 'stopped'); assert.match(String(r2.reason), CATEGORY_RE); assert.match(String(r2.reason), /已只读检查设备残留/);
   assert.deepEqual([w2.deviceReads.length, w2.resubmits.length], [1, 0]);
 });
 
@@ -394,7 +377,7 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   assert.equal(word(wMergeRef.commands.find((c) => c.includes(' reopen '))!, '--refused'), join('merge-1', 'refused.json'));
 
   const wPlanCap = await makeWorld({ refuse: () => ({ kind: 'plan', cases: [{ item: 'doc:00', requirement: 'expected_grounded', words: '合成原话' }] }) }), sPlan = await wPlanCap.run(startArgs());
-  assert.equal(sPlan.status, 'stopped'); assert.match(String(sPlan.reason), /^暂时不可用：Hub 一再不接受脚本合并，重交 2 次仍没有判正确/);
+  assert.equal(sPlan.status, 'stopped'); assert.match(String(sPlan.reason), /^暂时不可用：Hub 一再不接受脚本合并，重新提交 2 次仍没有判正确/);
 
   const noCard = await makeWorld({ card: false });
   assert.match(String((await noCard.run(startArgs())).reason), /^不存在：工作目录里没有 scope\.md/);
@@ -435,15 +418,15 @@ test('a subagent this Circle does not have stops the flow at once and names the 
   // The loop that dispatches the recomposer, the writer and the auditor treats each the same way; the bench dispatches the first two.
   const noWriter = await makeWorld({ refuses: (type) => (type === 'case-compile:compile-writer' ? said(type) : undefined) }), stopped = await noWriter.run(startArgs());
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
-  assert.ok(String(stopped.reason).startsWith('不存在：这台 Circle 派不出子代理 case-compile:compile-writer（编写 00）：' + said('case-compile:compile-writer') + '。这个子代理由技能 case-compile 提供：'), String(stopped.reason));
-  assert.match(String(stopped.reason), /Hub 上安装这个技能以后.*Circle 连上 Hub 会自己把它装到本机；装好后再启动 compile-flow/);
+  assert.ok(String(stopped.reason).startsWith('不存在：这台 Circle 派不出子代理 case-compile:compile-writer（编写 00）：' + said('case-compile:compile-writer') + '。这个子代理由 skill case-compile 提供：'), String(stopped.reason));
+  assert.match(String(stopped.reason), /Hub 上安装这个 skill 以后.*Circle 连上 Hub 会自己把它装到本机；装好后再启动 compile-flow/);
   assert.deepEqual(noWriter.pauses, [], 'nothing was waited for: asking again cannot help');
   assert.equal(noWriter.started.filter((label) => label.startsWith('编写')).length, 0, 'the writer never started');
 
   const noAttributor = await makeWorld({ verdict: () => 'fail', slices: 1, refuses: (type) => (type === 'failure-attribution:failure-attributor' ? said(type) : undefined) }), second = await noAttributor.run(startArgs());
   assert.equal(second.status, 'stopped');
   assert.ok(String(second.reason).startsWith('不存在：这台 Circle 派不出子代理 failure-attribution:failure-attributor（失败分析 00）：'), String(second.reason));
-  assert.match(String(second.reason), /由技能 failure-attribution 提供/);
+  assert.match(String(second.reason), /由 skill failure-attribution 提供/);
 });
 
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
@@ -621,7 +604,7 @@ test('a launch given another booking than the finished compile was opened under 
       `${quote('delivery-3')} --booking ${quote(OTHER_BOOKING)} --booking-acquired yes`,
     ),
   );
-  assert.ok(world.logs.some((line) => line.includes('不是开运行记录里的那份')), 'the flow says in its log that it settles the booking this launch was given');
+  assert.ok(world.logs.some((line) => line.includes('不是创建运行记录里的那份')), 'the flow says in its log that it settles the booking this launch was given');
 
   // A booking the user already had is not said to be taken by the compile; keeping and releasing are passed on as they always were, beside the booking.
   for (const [given, expected] of [
@@ -731,7 +714,7 @@ test('a compile that ends with nothing to deliver settles its bookings as a deli
   const silent = await makeWorld({ cases: 1, writes: () => false, intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'stop' && argv.includes('--end') ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 不可达（fetch failed）；核对 --hub 和网络后重跑本工具' } : undefined) });
   const unknown = await silent.run(startArgs());
   assert.equal(unknown.status, 'done');
-  assert.equal(String(unknown.reply).split('\n').at(-1), '测试环境的预订是否已释放未知：暂时不可用：Hub 不可达（fetch failed）；核对 --hub 和网络后重跑本工具。请再要求释放一次，或请管理员核对。');
+  assert.equal(String(unknown.reply).split('\n').at(-1), '测试环境的预订是否已释放未知：暂时不可用：Hub 不可达（fetch failed）；核对 --hub 和网络后重跑本工具。请再要求释放一次，或请管理员检查。');
 });
 
 test('a launch that cannot open its compile releases the booking it took itself and says that a new one is needed; the next step is no longer to start again unchanged', async (t) => {
@@ -761,7 +744,7 @@ test('a launch that cannot open its compile releases the booking it took itself 
   // The tool that closes the launch does not answer: what became of the booking is not known, the stop says so, and its next step is the one it had.
   const mute = await makeWorld({ intercept: (tool, argv) => (tool === 'open-compile.ts' ? { code: SYSEXITS.EX_UNAVAILABLE, output: refusal } : tool === 'pipeline.ts' && argv[0] === 'stop' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 不可达（fetch failed）' } : undefined) });
   const unknown = await mute.run(startArgs());
-  assert.equal(unknown.reason, refusal + '测试环境的预订是否已释放未知：暂时不可用：Hub 不可达（fetch failed）。请再要求释放一次，或请管理员核对。处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。');
+  assert.equal(unknown.reason, refusal + '测试环境的预订是否已释放未知：暂时不可用：Hub 不可达（fetch failed）。请再要求释放一次，或请管理员检查。处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。');
 
   // A compile that is open is not over: the stop of a launch that got as far as downloading its runs leaves the booking alone, as every stop of it did.
   const going = await makeWorld({ hubUrl: hub.url, intercept: (tool) => (tool === 'download-run.ts' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 503' } : undefined) });
@@ -791,7 +774,7 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   assert.deepEqual(shape(world.commands).slice(0, 5), ['pipeline.ts position', 'open-compile.ts', 'open-compile.ts', 'open-compile.ts', 'pipeline.ts position']);
   const waits = world.logs.filter((line) => line.startsWith('Hub 还在读取这个构建的资料（手册、命令树）'));
   assert.equal(waits.length, 2, 'one line for each time the tool is run again');
-  assert.match(waits[0]!, /^Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；读取在 Hub 上继续，再开一次运行（第 2\/\d+ 次）$/);
+  assert.match(waits[0]!, /^Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；读取在 Hub 上继续，再创建一次运行（第 2\/\d+ 次）$/);
   assert.ok(world.logs.some((line) => line.startsWith('就绪：用例重组运行')), 'what the tool concluded is its first line, however many lines of waiting came before it');
   assert.deepEqual([released, world.commands.some((command) => command.includes(' --end '))], [[], false], 'a tool that waits is no refusal: the booking this launch took is not released');
 
@@ -834,7 +817,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   const count = (from: number, name: string) => shape(world.commands.slice(from)).filter((c) => c === name).length;
 
   const stopped = await world.run(startArgs());
-  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), /^暂时不可用：Hub 一再不接受脚本合并，重交 2 次仍没有判正确/);
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), /^暂时不可用：Hub 一再不接受脚本合并，重新提交 2 次仍没有判正确/);
   assert.equal(count(0, 'pipeline.ts inputs'), 0, 'a launch that opens its compile asks nothing about it');
 
   // Nothing was updated: the launch goes on with the compile of the folder, which merges the same plans once and stops where it stopped.

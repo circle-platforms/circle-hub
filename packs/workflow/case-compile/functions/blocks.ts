@@ -55,9 +55,9 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
  for(const [index,block]of blocks.entries()){
   const at='/blocks/'+index,id=block.id;
   if(!identifier(id)||ids.has(id)){issue(at+'/id','块 id 不合式或重复');continue;}ids.add(id);
-  if(block.description!==undefined&&badDescription(block.description))issue(at+'/description','description 是这一块的一句单行描述，写进工作簿 D 列');
+  if(block.description!==undefined&&badDescription(block.description))issue(at+'/description','description 是这一块的一句单行描述，写入工作簿 D 列');
   const declaration=TABLE.kinds.find(row=>row.kind===block.kind)!;
-  if(!declaration.enabled){meta.deferred.push({pointer:at,missing:'missing'in declaration?String(declaration.missing):'缺该块运行器能力',next_action:'next_action'in declaration?String(declaration.next_action):'维护者补声明后重开运行'});continue;}
+  if(!declaration.enabled){meta.deferred.push({pointer:at,missing:'missing'in declaration?String(declaration.missing):'缺该块执行器能力',next_action:'next_action'in declaration?String(declaration.next_action):'维护者补声明后新建运行'});continue;}
   if(block.kind==='CAPTURE_COMPARE'){
    const left=meta.registers.get(block.left),right=meta.registers.get(block.right);
    if(!left||!right||block.left===block.right)issue(at,'捕获比较必须引用前序两个不同的捕获，不能比较自身或前向引用');
@@ -95,7 +95,7 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
    expectation(assertion,steps.length,at+'/assertions/'+ai);
   }
   if(block.kind==='EXPECT_FROM'){
-   if(!meta.registers.has(block.expected_from))issue(at+'/expected_from','期望寄存器必须先捕获后引用');
+   if(!meta.registers.has(block.expected_from))issue(at+'/expected_from','预期结果寄存器必须先捕获后引用');
    if(block.output!==id)issue(at+'/output','EXPECT_FROM 的 output 必须指向本次观察');
    expectation({...block,op:block.op==='found'?'abs_found':block.op},steps.length,at,{register:block.expected_from});
   }

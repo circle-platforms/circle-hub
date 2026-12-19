@@ -74,7 +74,7 @@ export async function closeComponents(components: readonly HostedComponent[], lo
     try {
       await component.close?.();
     } catch (error) {
-      log(`托管组件「${component.id}」关闭时出错：${error instanceof Error ? error.name : 'Error'}`);
+      log(`托管组件“${component.id}”关闭时出错：${error instanceof Error ? error.name : 'Error'}`);
     }
   }
 }

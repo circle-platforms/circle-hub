@@ -9,7 +9,7 @@ import { PackManifest } from '../../../contracts/src/pack.ts';
 import { scanSkillPack } from '../../../scripts/real/skill-script-safety.ts';
 import { verifyCliInvocations } from '../../../scripts/real/verify-tool-cli.ts';
 import { manifestProblems, readManifest, stagePack } from '../../workflow/case-review/packaging.ts';
-import { FIDELITY_AUDITOR_ROLE } from './functions/modules/fidelity-audit/agent.ts';
+import { FIDELITY_AUDITOR_ROLE, renderAuditorAgentDefinition } from './functions/modules/fidelity-audit/agent.ts';
 import { runFidelityAuditCli } from './tools/fidelity-audit.ts';
 
 const DIR = fileURLToPath(new URL('./', import.meta.url));
@@ -30,7 +30,7 @@ test('case-fidelity manifest, schemas, role spec, and caller-agnostic isolation 
     assert.doesNotMatch(text, FORBIDDEN_CALLER_WORDS, `${path} must stay caller-agnostic`);
   }
   const agentMd = readFileSync(join(DIR, 'agents/fidelity-auditor.md'), 'utf8');
-  assert.ok(agentMd.startsWith(`---\nname: ${FIDELITY_AUDITOR_ROLE.agentName}\n`) && agentMd.includes(FIDELITY_AUDITOR_ROLE.body));
+  assert.equal(agentMd, renderAuditorAgentDefinition(FIDELITY_AUDITOR_ROLE));
 
   const temp = await mkdtemp(join(tmpdir(), 'case-fidelity-stage-'));
   try {
@@ -44,7 +44,7 @@ test('case-fidelity manifest, schemas, role spec, and caller-agnostic isolation 
     const bCode = await runFidelityAuditCli(['brief', '--original', 'orig.json', '--plan', 'impl.json', '--out', 'audit.brief.json'], { cwd: work, out: (s) => { out += s; }, err: (s) => { err += s; } });
     assert.equal(bCode, 0, err);
     const brief = JSON.parse(await readFile(join(work, 'audit.brief.json'), 'utf8'));
-    await writeFile(join(work, 'audit.verdict.json'), JSON.stringify({ steps: [{ n: '1', verdict: 'preserved', step_indices: [1], rationale: '一致' }], disclosure: '步骤 1 保住' }));
+    await writeFile(join(work, 'audit.verdict.json'), JSON.stringify({ steps: [{ n: '1', verdict: 'preserved', step_indices: [1], rationale: '一致' }], disclosure: '步骤 1 已保留' }));
     out = ''; err = '';
     const cCode = await runFidelityAuditCli(['check', '--file', 'audit.verdict.json', '--brief', 'audit.brief.json'], { cwd: work, out: (s) => { out += s; }, err: (s) => { err += s; } });
     assert.equal(cCode, 0, err);

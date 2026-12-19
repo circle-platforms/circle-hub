@@ -224,3 +224,71 @@ test('carry-plans fails closed on mismatched build or sources, changed item spec
     await rm(w.root, { recursive: true, force: true });
   }
 });
+
+test('carry-plans normalizes stored Chinese fidelity model_disclosure and model_judgment markers on renew', async () => {
+  const w = await setupWorkspace();
+  const prevCwd = process.cwd();
+  process.chdir(w.root);
+  try {
+    const data = goodData() as unknown as Record<string, unknown>;
+    const brief = fidelityBrief('doc:c1', RECORD_A, data)!;
+    const verdict = {
+      steps: [{
+        n: 'a2',
+        verdict: 'preserved',
+        step_indices: [1],
+        rationale: '第 1 步实现原始动作',
+        model_judgment: {
+          status: '未确认',
+          decided_by: '模型',
+          model_version: 'plumb-test-v1',
+          task: 'choice',
+          choice: 'preserved',
+          confidence: 0.9,
+        },
+      }],
+      disclosure: '合成说明：第 1 步覆盖原始动作。',
+      model_disclosure: {
+        status: '未确认',
+        decided_by: '模型',
+        model_version: 'plumb-test-v1',
+      },
+    };
+    const plan = {
+      item: 'doc:c1',
+      handling: 'handled',
+      slots: { plan: [{ data: { ...data, fidelity: { brief_sha256: brief.brief_sha256, ...verdict } } }] },
+    };
+    await writeFile(join(w.sourcePlans, '00.json'), JSON.stringify(plan, null, 2) + '\n');
+    await writeFile(briefFile(w.sourceBriefs, '00', brief.brief_sha256), JSON.stringify(brief, null, 2) + '\n');
+    await writeFile(verdictFile(w.sourceBriefs, '00', brief.brief_sha256), JSON.stringify(verdict, null, 2) + '\n');
+
+    const out = await carryPlansRun({
+      source: 'run1',
+      target: 'run2',
+      sourcePlans: 'plans1',
+      plans: 'plans_norm',
+      sourceBriefs: 'briefs1',
+      briefs: 'briefs_norm',
+      rework: ['100000000000000002', '100000000000000004'],
+    });
+    const c1 = out.carried.find((c) => c.item === 'doc:c1');
+    assert.ok(c1);
+    assert.equal(c1.fidelity, 'reused');
+    const carriedPlan = JSON.parse(await readFile(join(w.root, 'plans_norm', '00.json'), 'utf8'));
+    const f = carriedPlan.slots.plan[0].data.fidelity;
+    assert.equal(f.model_disclosure.status, 'unconfirmed');
+    assert.equal(f.model_disclosure.decided_by, 'model');
+    assert.equal(f.steps[0].model_judgment.status, 'unconfirmed');
+    assert.equal(f.steps[0].model_judgment.decided_by, 'model');
+
+    const carriedVerdict = JSON.parse(await readFile(verdictFile(join(w.root, 'briefs_norm'), '00', brief.brief_sha256), 'utf8'));
+    assert.equal(carriedVerdict.model_disclosure.status, 'unconfirmed');
+    assert.equal(carriedVerdict.model_disclosure.decided_by, 'model');
+    assert.equal(carriedVerdict.steps[0].model_judgment.status, 'unconfirmed');
+    assert.equal(carriedVerdict.steps[0].model_judgment.decided_by, 'model');
+  } finally {
+    process.chdir(prevCwd);
+    await rm(w.root, { recursive: true, force: true });
+  }
+});

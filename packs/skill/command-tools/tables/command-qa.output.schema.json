@@ -33,7 +33,7 @@
       "references": { "type": "array", "items": { "type": "string" } },
       "diagnostic": { "type": "string" }
     } } },
-    "member_text": { "type": "string", "description": "Member-facing response stripped of inline provenance noise tags (08-7)." },
+    "member_text": { "type": "string", "description": "User-facing response stripped of inline provenance noise tags (08-7)." },
     "text": { "type": "string" }
   }
 }

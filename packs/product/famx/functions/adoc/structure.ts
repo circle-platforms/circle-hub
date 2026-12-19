@@ -65,7 +65,7 @@ export function parameterProblem(signature:Signature,native:readonly CatalogSign
  if(signature.parameter_problem)return signature.parameter_problem;
  if(!native.length)return '命令树没有声明参数签名；下一步由命令树维护者补结构字段';
  const shapes=native.filter(row=>row.params.length===signature.params.length&&row.params.every((param,index)=>param.name===signature.params[index].name&&(param.optional!==true)===signature.params[index].required));
- if(!shapes.length)return '斜体参数声明与锁定命令树不一致：手册 '+JSON.stringify(signature.params)+'；树签名 '+JSON.stringify(native.map(row=>row.params.map(param=>({name:param.name,required:param.optional!==true}))))+'；下一步作者按位置核对名称和必选/可选字段后重产';
+ if(!shapes.length)return '斜体参数声明与锁定命令树不一致：手册 '+JSON.stringify(signature.params)+'；树签名 '+JSON.stringify(native.map(row=>row.params.map(param=>({name:param.name,required:param.optional!==true}))))+'；下一步作者按位置检查名称和必选/可选字段后重产';
  if(shapes.every(row=>row.params.some(param=>param.type===undefined||param.unchecked_constraints?.length)))return '命令树参数类型或约束未声明：'+JSON.stringify(shapes.map(row=>row.params.flatMap((param,position)=>param.type===undefined||param.unchecked_constraints?.length?[{position,name:param.name,type_declared:param.type!==undefined,constraints_checked:!param.unchecked_constraints?.length}]:[])))+'；下一步由命令树维护者补完整结构类型后重产';
  return null;
 }

@@ -17,7 +17,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<脚本编写编号>",
+      "placeholder": "<plan run id>",
       "type": "run"
     },
     {
@@ -25,7 +25,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>",
+      "placeholder": "<new dir>",
       "type": "path"
     }
   ],
@@ -40,12 +40,12 @@
         },
         {
           "name": "run",
-          "placeholder": "<脚本编写编号>",
+          "placeholder": "<plan run id>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<新目录>",
+          "placeholder": "<new dir>",
           "optional": false
         }
       ]

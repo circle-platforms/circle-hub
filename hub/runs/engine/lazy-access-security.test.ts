@@ -49,7 +49,7 @@ test('prefetch and repeated source resolutions recheck current sharing and accou
     const failed=await broken.resolve(`src:${brokenSource.body.sha256}/synthetic@1/n/x`);
     assert.ok(!failed.ok && failed.retryable && failed.code==='SOURCE_RETRYABLE');
     assert.match(failed.message,/FUNCTION_THREW/); assert.match(failed.fix!,/恢复.*重新解析/);
-    await assert.rejects(broken.prefetch([`src:${brokenSource.body.sha256}/synthetic@1/n/x`]), error=>error instanceof HubReadFailure && /FUNCTION_THREW/.test(error.message) && /恢复.*重交/.test(error.fix));
+    await assert.rejects(broken.prefetch([`src:${brokenSource.body.sha256}/synthetic@1/n/x`]), error=>error instanceof HubReadFailure && /FUNCTION_THREW/.test(error.message) && /恢复.*重新提交/.test(error.fix));
     assert.ok(!JSON.stringify({failed,logs}).includes('SYNTHETIC_PRIVATE_DIAGNOSTIC'));
   } finally { await kit.close(); }
 });

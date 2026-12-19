@@ -47,7 +47,7 @@ function world(pages: Record<string, unknown>) {
 }
 
 const FACET_ID = 'knowledge:facets:acme:Rel_ACME_1?kind=case&by=commands';
-const UNKNOWN = { truncated: true, unknown_entries: 40, unknown_only: true, notes: ['40 个用例缺完整命令身份，未计入命令分面；下一步核对锁定命令树或补完整命令后重读'] };
+const UNKNOWN = { truncated: true, unknown_entries: 40, unknown_only: true, notes: ['40 个用例缺完整命令身份，未计入命令分面；下一步检查锁定命令树或补完整命令后重读'] };
 
 test('a truncated last page is refused unless the slot opted in to unknown entries', async () => {
   const w = world({ [FACET_ID]: facet(UNKNOWN) });

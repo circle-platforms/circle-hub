@@ -20,7 +20,7 @@ export const quoteInterpreter = defineInterpreter({
         const reference = getAt(selected.value, rule.reference);
         const pointer = joinPointer(selected.pointer, rule.text);
         if (!text.found || typeof text.value !== 'string' || !reference.found || typeof reference.value !== 'string') {
-          outcomes.push(unresolved(base, 'missing_input', `${selected.pointer} 的引文缺少原文或有效的引用，请补写引文文字及引用后重交`, { pointer: selected.pointer }));
+          outcomes.push(unresolved(base, 'missing_input', `${selected.pointer} 的引文缺少原文或有效的引用，请补写引文文字及引用后重新提交`, { pointer: selected.pointer }));
           continue;
         }
         const ref = reference.value;
@@ -58,7 +58,7 @@ export const quoteInterpreter = defineInterpreter({
         }
       }
     }
-    if (outcomes.length === 0) outcomes.push(pass(base, '没有需要核对的引文', { data: { checked: 0 } }));
+    if (outcomes.length === 0) outcomes.push(pass(base, '没有需要检查的引文', { data: { checked: 0 } }));
     return outcomes;
   },
 });

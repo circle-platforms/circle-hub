@@ -9,7 +9,7 @@ export function dynamicDisposition(reported:Verdict|null,facts:Readonly<Record<s
   const provenance:ProvenanceType='projected';
   const marks:QualifierMark[]=[...new Set([...DISPATCH_QUALIFICATIONS,...inherited])];
   return {verdict,qualifier:{epistemic,provenance,marks},accepted_as_fact:false,missing_facts:missing,
-    ...(missing.length?{reason:'integrity_unproven' as Reason,next_action:'管理员核对目标版本认证、原派发收尾日志和同租约设备观察，补齐所列缺事实并在后续核验中采用原件；本结果保留无判定，不重交'}:{})};
+    ...(missing.length?{reason:'integrity_unproven' as Reason,next_action:'管理员检查目标版本认证、原派发收尾日志和同租约设备观察，补齐所列缺事实并在后续核验中采用原件；本结果保留无判定，不重新提交'}:{})};
 }
 export interface UnmetPremise { premise: string; missing_fact: string; next_action: string }
 /** The contract premise is result_ownership only when the declared value matches and that premise is uncertified. */
@@ -21,7 +21,7 @@ export function unmetPremises(missing: readonly string[], owned: UnmetPremise): 
   return missing.map(key => key === 'owned' ? owned : {
     premise: key,
     missing_fact: `动态完整性前提 ${key} 未满足`,
-    next_action: `请管理员补齐前提 ${key}，并在后续核验中采用原件；本结果保留无判定，不重交`,
+    next_action: `请管理员补齐前提 ${key}，并在后续核验中采用原件；本结果保留无判定，不重新提交`,
   });
 }
 /** Registration is visible without a session. A registered premise is still checked against the live version when the result is read. */

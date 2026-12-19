@@ -65,10 +65,10 @@ test('a plan that names nothing says so, and the text carries the author\'s word
  const {brief,coverage}=coverageOf(flat([undefined,undefined]));
  const text=uncoveredAuthorStepText(brief,coverage,coverage.uncovered[0]!);
  has(text,
-  '作者步骤 a2（"HA 已配置"）没有任何计划步骤声明实现它','没有一步的 author_step_refs 写了 "a2"',
+  '测试步骤 a2（"HA 已配置"）没有任何计划步骤声明实现它','没有一步的 author_step_refs 写了 "a2"',
   '位置：/slots/plan/0/data/steps/<序号>/author_step_refs','看到：计划共 2 步，没有一步写了 author_step_refs',
-  '允许：a2、a3、a4、a5','items/<序号>.json（里面的 id 是 doc:1）的 /fields/recomposition/record/traceability/source_atoms 里 kind 为 action 的 id',
-  '下一步：在实现它的步骤的 author_step_refs 里加上 "a2"','补上实现它的步骤并在那一步写上 "a2"','不要删这条作者步骤','在最终回复里向主代理报告缺什么、为什么实现不了');
+  '允许：a2、a3、a4、a5','`items/<序号>.json`（里面的 `id` 是 doc:1）的 `/fields/recomposition/record/traceability/source_atoms` 里 `kind` 为 `action` 的 `id`',
+  '下一步：在实现它的步骤的 author_step_refs 里加上 "a2"','补上实现它的步骤并在那一步写上 "a2"','不要删这条测试步骤','在最终回复里向主代理报告缺什么、为什么实现不了');
  assert.ok(!text.includes('重组记录把这一步改写成'),'an action the record did not adapt has no adaptation clause: '+text);
 });
 
@@ -76,7 +76,7 @@ test('an adapted action shows the author\'s words and the adaptation with its fi
  const {brief,coverage}=coverageOf(flat([['a2'],['a3'],['a5']]));
  assert.deepEqual(coverage.uncovered.map(row=>row.n),['a4']);
  const text=uncoveredAuthorStepText(brief,coverage,coverage.uncovered[0]!);
- has(text,'作者步骤 a4（"widget sync to"）','重组记录把这一步改写成 "在主设备上执行 widget sync to peer2，把运行配置同步到对端"','命令 "widget challenge \\"x\\""','"widget sync to peer2"');
+ has(text,'测试步骤 a4（"widget sync to"）','重组记录把这一步改写成 "在主设备上执行 widget sync to peer2，把运行配置同步到对端"','命令 "widget challenge \\"x\\""','"widget sync to peer2"');
  assert.ok(!text.includes('widget sync to peer3'),'only the first three commands are shown, the rest counted: '+text);
  has(text,'共 4 个');
 });

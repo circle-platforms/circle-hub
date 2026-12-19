@@ -122,11 +122,11 @@ function legacySnapshot(result: Record<string, unknown>): boolean {
 const LAYER_UNSETTLED = { none:true, pass:false, inconc:true, fail:false, error:true } satisfies Record<LayerVerdict,boolean>;
 function unsettled(result: Record<string, unknown>, block: number): ReturnType<typeof failure> | null {
   const independentNext = `另开会话、换不同模型家族重新复核第 ${block} 块，再用新回执开始终稿`;
-  const repairNext = `修复后重交第 ${block} 块复核，核对满足后再用新回执开始终稿`;
+  const repairNext = `修复后重新提交第 ${block} 块复核，检查满足后再用新回执开始终稿`;
   const errors = Array.isArray(result.errors) ? result.errors.filter(isRecord) : [];
   if (errors.length) {
     const error = errors[0];
-    return failure('block_unsettled', `第 ${block} 块仍有核对错误：条目 ${String(error.item ?? '跨条目')}，码 ${String(error.code ?? '未提供')}；共 ${errors.length} 条`, `${typeof error.fix === 'string' && error.fix ? error.fix : '先按该块回执中这条错误的修正动作处理'}；${repairNext}`);
+    return failure('block_unsettled', `第 ${block} 块仍有检查错误：条目 ${String(error.item ?? '跨条目')}，码 ${String(error.code ?? '未提供')}；共 ${errors.length} 条`, `${typeof error.fix === 'string' && error.fix ? error.fix : '先按该块回执中这条错误的修正动作处理'}；${repairNext}`);
   }
   const partitions = isRecord(result.partitions) ? result.partitions : {};
   const claims: Record<string, unknown>[] = Array.isArray(result.cross_item) ? result.cross_item.filter(isRecord).filter(claim=>claim.requirement==='final') : [];
@@ -141,12 +141,12 @@ function unsettled(result: Record<string, unknown>, block: number): ReturnType<t
         const reason = isReason(layer?.reason) ? labelOf('reason',layer.reason) : typeof layer?.reason === 'string' ? '本版词表未登记的原因 '+layer.reason : '缺少原因';
         const fact = (Array.isArray(requirement.claims) ? requirement.claims.filter(isRecord) : []).find(c => isRecord(c.qualifier) && c.qualifier.epistemic === ('verified' satisfies Epistemic) && isRecord(c.statement) && isVerdict(c.statement.verdict) && UNKNOWN_VERDICT[c.statement.verdict]);
         const missing = fact && isRecord(fact.statement) && typeof fact.statement.text === 'string' ? '；缺失事实：'+fact.statement.text : '；缺失事实见该块复核回答';
-        return failure('block_unsettled', `${who} ${labelOf('requirement_status',status)}；${terminal}；原因：${reason}${missing}`, `先读取第 ${block} 块复核回答中该要求项的缺失事实及下一步并执行，补齐可核验的来源和证据后重新核对或重交该块，再开始终稿`);
+        return failure('block_unsettled', `${who} ${labelOf('requirement_status',status)}；${terminal}；原因：${reason}${missing}`, `先读取第 ${block} 块复核回答中该要求的缺失事实及下一步并执行，补齐可核验的来源和证据后重新检查或重新提交该块，再开始终稿`);
       }
       if (status !== 'satisfied') {
         const reason = isUnsatisfiedReason(requirement.unsatisfied_reason) ? requirement.unsatisfied_reason : null;
         const message = `${who} ${status ? labelOf('requirement_status',status) : '缺少有效状态'}：${reason ? labelOf('unsatisfied_reason',reason) : '缺少未满足原因'}`;
-        const next = reason === 'independence_unknown' ? independentNext : reason === 'no_producer' ? `提交第 ${block} 块该要求项缺失的判断，受理并核对满足后再开始终稿` : reason === 'outcome_mismatch' ? `先按第 ${block} 块回执修复该要求项；${repairNext}` : `按第 ${block} 块回执补齐该要求项状态与原因并完成要求，再重新核对后开始终稿`;
+        const next = reason === 'independence_unknown' ? independentNext : reason === 'no_producer' ? `提交第 ${block} 块该要求缺失的判断，受理并检查满足后再开始终稿` : reason === 'outcome_mismatch' ? `先按第 ${block} 块回执修复该要求；${repairNext}` : `按第 ${block} 块回执补齐该要求状态与原因并完成要求，再重新检查后开始终稿`;
         return failure('block_unsettled', message, next);
       }
       claims.push(...(Array.isArray(requirement.claims) ? requirement.claims.filter(isRecord) : []));
@@ -193,7 +193,7 @@ export default function project(input: unknown): unknown {
     }
     for (const [index, block] of blocks.entries()) { const refusal = unsettled(block.result, index + 1); if (refusal) return refusal; }
     const sources=new Set(blocks.flatMap(block=>entriesOf(block.result).map(entry=>/^src:([a-f0-9]{64})\/kityminder@1\//.exec(entry.location)?.[1]??null)));
-    if(sources.size!==1||sources.has(null))return failure('sources_differ','各块复核条目位置不是同一份源文件，不能合成终稿','逐个核对各块条目位置的 src: 摘要，改用同一份脑图重新复核后再开终稿');
+    if(sources.size!==1||sources.has(null))return failure('sources_differ','各块复核条目位置不是同一份源文件，不能合成终稿','逐个检查各块条目位置的 src: 摘要，改用同一份脑图重新复核后再开终稿');
     const source=[...sources][0]!;
     const target=inputs.find(bound=>bound.slot===TARGET_SLOT);
     const fixTarget='把 target 绑定为各块评审的同一份脑图：src:'+source;
@@ -313,10 +313,10 @@ export default function project(input: unknown): unknown {
         isRecord(claim)&&isRecord(claim.qualifier)&&claim.qualifier.epistemic==='verified'&&isRecord(claim.warrant)&&claim.warrant.producer==='function'&&isRecord(claim.statement)&&claim.statement.verdict==='pass'&&isRecord(claim.statement.data)&&Array.isArray(claim.statement.data.source_facts)));
       return kept?[]:[{block:index+1,item:entry.item,legacy:legacySnapshot(block.result)}];
     }));
-    if(missingBlocks.length || missing.length) return failure('incomplete_blocks',`第 ${missingBlocks.join('、') || '无'} 块缺少判定或等级；预期 ${coverageScope?.expected.length??'未知'} 条，已交付 ${deliveredIn.size} 条，重叠 ${overlaps.length} 条，遗漏 ${missing.length} 条；遗漏条目 ${missing.slice(0,20).join('、') || '无'}`,'先完成初评与独立复核并重交，按冻结的整份预期清单补齐未进入任何块和未交付的条目，再用新回执重开终稿；不能只看已有输入块');
+    if(missingBlocks.length || missing.length) return failure('incomplete_blocks',`第 ${missingBlocks.join('、') || '无'} 块缺少判定或等级；预期 ${coverageScope?.expected.length??'未知'} 条，已交付 ${deliveredIn.size} 条，重叠 ${overlaps.length} 条，遗漏 ${missing.length} 条；遗漏条目 ${missing.slice(0,20).join('、') || '无'}`,'先完成初评与独立复核并重新提交，按冻结的整份预期清单补齐未进入任何块和未交付的条目，再用新回执重开终稿；不能只看已有输入块');
     const sourceGapFix = '下一步：' + [
       missingSourceFacts.some(gap=>gap.legacy) ? '旧版块用具备初评快照的新版独立复核后重开终稿' : '',
-      missingSourceFacts.some(gap=>!gap.legacy) ? '按当前块原回执补齐处置核对支持事实，修复并重交复核，再用新回执重开终稿' : '',
+      missingSourceFacts.some(gap=>!gap.legacy) ? '按当前块原回执补齐处置检查支持事实，修复并重新提交复核，再用新回执重开终稿' : '',
     ].filter(Boolean).join('；');
     const complete=coverageScope!==null&&missing.length===0&&missingBlocks.length===0&&missingSourceFacts.length===0&&verdict!==null;
     const reportSummary=missing.length>0
@@ -324,7 +324,7 @@ export default function project(input: unknown): unknown {
       : missingBlocks.length>0
         ? '第 '+missingBlocks.join('、')+' 块缺少可读的结论或等级；下一步：把这些块复核完成后，再开终稿运行'
         : missingSourceFacts.length>0
-          ? sourceGapFix+'；缺初评 Hub 核对快照：'+missingSourceFacts.slice(0,3).map(gap=>gap.block+' 块条目 '+gap.item.slice(0,50)).join('、')+(missingSourceFacts.length>3?' 等共 '+missingSourceFacts.length+' 项':'')
+          ? sourceGapFix+'；缺初评 Hub 检查快照：'+missingSourceFacts.slice(0,3).map(gap=>gap.block+' 块条目 '+gap.item.slice(0,50)).join('、')+(missingSourceFacts.length>3?' 等共 '+missingSourceFacts.length+' 项':'')
           : '整体结论码 '+verdict+'、等级 '+level+'（最差那块的，照抄）';
     const rendered=complete?reviewTables({model:target.model as unknown as TableModel,digest:source,blocks,overall:{verdict:verdict!,level},preconditionPriority:tablePriority as number|null}):null;
     if(rendered&&'error'in rendered)return rendered;

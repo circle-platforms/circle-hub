@@ -140,7 +140,7 @@ export function createRebuildHandler(options: RebuildHttpOptions) {
       const scopes = form.getAll('scope'), definitionFile = form.get('definition');
       const canonical = await options.bridge.validate({ scopes: scopes.length === 1 && scopes[0] === 'all' ? 'all' : scopes,
         keepConfig: settingsPreview ? form.get('keep_config') === '1' : form.has('keep-config'), ...(definitionFile ? { definitionFile } : {}) });
-      if (!canonical || options.rebuildNeeded !== null && (canonical.scopes !== 'all' || canonical.keepConfig)) return sendText(response, 400, '不兼容记录库只允许明确选择 all 归档初始化，不可保留无法核对的配置');
+      if (!canonical || options.rebuildNeeded !== null && (canonical.scopes !== 'all' || canonical.keepConfig)) return sendText(response, 400, '不兼容记录库只允许明确选择 all 归档初始化，不可保留无法验证的配置');
       const plan = await options.bridge.preview(canonical);
       if (action.operationId || action.launching) return sendText(response, 409, '当前动作已启动，请查询其状态');
       action.plan = plan;

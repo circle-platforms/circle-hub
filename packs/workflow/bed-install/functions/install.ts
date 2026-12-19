@@ -78,7 +78,7 @@ export function installOutcome(subjectInput: unknown, tableInput: unknown): Outc
   if (!cases.includes(item)) return inconc('check_error', `条目 ${item} 不是 ${group.bed} 的升级用例（${cases.join('、')}）；用本包重新开运行`);
   return {
     verdict: 'pass',
-    statement: `装构建请求核对通过：在 ${group.bed} 的 ${group.targets.join('、')} 上${attempt !== undefined ? `第 ${attempt} 次` : ''}装 ${build}（镜像 ${image}，按升级用例的读法是 ${version}）；前驱 ${subject.predecessor} 持有整台${subject.build === null ? '' : `；运行锁定 ${subject.build}，派发前在每台设备上核对`}。不证明构建库里有这个镜像，也不证明设备装得上`,
+    statement: `装构建请求检查通过：在 ${group.bed} 的 ${group.targets.join('、')} 上${attempt !== undefined ? `第 ${attempt} 次` : ''}装 ${build}（镜像 ${image}，按升级用例的读法是 ${version}）；前驱 ${subject.predecessor} 持有整台${subject.build === null ? '' : `；运行锁定 ${subject.build}，派发前在每台设备上检查`}。不证明构建库里有这个镜像，也不证明设备装得上`,
     grounds,
     tier: TIER,
     ...(item ? { item } : {}),

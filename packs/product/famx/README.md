@@ -801,7 +801,7 @@ pack and reviews a mind map against the root it produced.
 
 ## Needs from other packages
 
-- **adoc 接线已完成**：每族有独立的手册生产器与变量引用。同步先读根目录固定修订号，再用 `svn:directory-at` 按该修订号递归列子目录，绑定完整目录清单和全部章文件。每族属性的来历由 Hub 组成记录的 `variables` 写；生产器只接收解析后的属性。原件缺失、不同修订号、摘要不符、非 UTF-8 或展开失败均不能换成空手册，合成同步测试已核对失败时旧根不动。
+- **adoc 接线已完成**：每族有独立的手册生产器与变量引用。同步先读根目录固定修订号，再用 `svn:directory-at` 按该修订号递归列子目录，绑定完整目录清单和全部章文件。每族属性的来历由 Hub 组成记录的 `variables` 写；生产器只接收解析后的属性。原件缺失、不同修订号、摘要不符、非 UTF-8 或展开失败均不能换成空手册，合成同步测试已验证失败时旧根不动。
 - **K1 (adoc)**: chapter text, applicability and verified citations still reuse K1. Definition admission is now separate:
   the engine paragraph/inline tree is checked before placement, and opaque chapter/table content cannot create a K1
   anchor. Split paragraphs do not invent signature boundaries; a recognized whole paragraph keeps all of its verified source ranges,
@@ -922,7 +922,7 @@ It uses the same `source_producers` (`manual-famx`, `manual-famy`) and `target_p
 
 生产结果的 warnings 沿用知识同步报告通道：七个字段逐一报告直接抽取条目数和继承条目数（含零），
 签名、正文、拆分表格行分别按实际条目计数。内外层不同和同章冲突逐处列出字段、章节、声明值及源选择器，
-包内不截断这些明细；核心同步报告仍有保留条数和每条 1000 字符上限，完整字段来源及冲突双方以组成记录为准。冲突写明来源维护者在再次同步前核对原片段、修订或保留矛盾再生产。
+包内不截断这些明细；核心同步报告仍有保留条数和每条 1000 字符上限，完整字段来源及冲突双方以组成记录为准。冲突写明来源维护者在再次同步前检查原片段、修订或保留矛盾再生产。
 这里的计数只证明合成输入下的规则行为，不证明目标上的部件、内存、许可或部署形态已满足条件。
 
 适用条件扩展初版为 1.4.0，未发布。新变量启用前须显式设置三个闭集（允许 []）。
@@ -938,7 +938,7 @@ include 展开、AST 和源读取没有改动。
 | 名字 | 类型与合成默认值 | 部署含义 |
 | --- | --- | --- |
 | `FAMX_MIN_LINE` | 字符串或 null，默认 null | 用例清单的发布火车下限；不设下限就显式设 null |
-| `FAMX_MAINLINE_PAGE_WORDS` | 字符串列表，默认 `[]` | 版本号后仍算主线页的附加词；真实词由集成者从源只读核对 |
+| `FAMX_MAINLINE_PAGE_WORDS` | 字符串列表，默认 `[]` | 版本号后仍算主线页的附加词；真实词由集成者从源只读检查 |
 | `FAMX_ADOC_ROOT` | 含 `{line}` 或 `{line_dir}` 的相对 SVN 目录模板或 null，默认 null | FAMX 的来源选择 |
 | `FAMX_ADOC_LINE_ROOTS` | “版本线 → 相对 SVN 目录”的对象，默认 `{}` | 手册不在 ROOT 模板所指目录的版本线，单独写明它的目录；不需要例外也要显式设 `{}` |
 | `FAMX_ADOC_MAIN` | 字符串，合成默认 `book.adoc` | CLI 主文件相对上述目录的路径 |
@@ -958,13 +958,13 @@ ROOT 的三种情形：
 
 LINE_ROOTS（1.7.52）：一条版本线的手册不在模板展开出的目录里时（例如分支建立之前，这条线在主干上开发），在这个对象里按版本线写明它的相对 SVN 目录，键是构建列表里这条线的写法（如 `10.8.1`），值不含花括号、不是绝对路径、不跳出目录。只有键与构建的版本线逐字相等的那一条生效，其余版本线仍按模板；不从别的版本线推目录。键的写法和构建对不上时（例如构建写 `10.9`，变量里写 `10.9.0`）这一条不起作用，那条版本线照旧读模板目录：设完以后同步这条版本线，它的构建产出了根就是读到了写明的目录，同步报告里仍是原来的失败原因就是键没有对上。ROOT 为显式 null 时这一族仍读 Markdown，LINE_ROOTS 不起作用。写法不对整份拒绝（`adoc-format.invalid_line_roots`）。同步计划、手册生产器和核心的 `knowledge seed` 读同一个值。分支建立以后由管理员把这条版本线从对象里去掉并重新同步；那时构建的来源变了，Hub 按新的来源重新生产。
 
-同一组最多 5 层子目录、32 个目录、128 个 adoc 文件、512 个目录成员；生产器的一批容纳完整目录清单和文件（上限 200 个来源），不拆分一个文件组。超限整份拒绝，请管理员核对范围和预算后重跑，不截断。SVN 依赖 1.1.0 的 `svn:directory-at`；文本模型需保留可往返的 UTF-8 原件，包先核对字节摘要再展开，既有函数输入序列化预算照常执行。
+同一组最多 5 层子目录、32 个目录、128 个 adoc 文件、512 个目录成员；生产器的一批容纳完整目录清单和文件（上限 200 个来源），不拆分一个文件组。超限整份拒绝，请管理员检查范围和预算后重跑，不截断。SVN 依赖 1.1.0 的 `svn:directory-at`；文本模型需保留可往返的 UTF-8 原件，包先验证字节摘要再展开，既有函数输入序列化预算照常执行。
 
-每族独立生产器只引用本族 ROOT、LINE_ROOTS、CLI MAIN、APP MAIN 和属性变量。改一族属性时，Hub 重核组成记录，输入不变的另一族生产调用复用；合成测试核对了另一族条目摘要不变。ROOT 模板或 LINE_ROOTS 改变会改变传给函数的来源清单和构建输入，按完整输入重核，不猜函数内分支。
+每族独立生产器只引用本族 ROOT、LINE_ROOTS、CLI MAIN、APP MAIN 和属性变量。改一族属性时，Hub 重核组成记录，输入不变的另一族生产调用复用；合成测试验证了另一族条目摘要不变。ROOT 模板或 LINE_ROOTS 改变会改变传给函数的来源清单和构建输入，按完整输入重核，不猜函数内分支。
 
-属性来源由 Hub 组成记录的 `variables` 固定；生产器不自己宣称“从部署取得”。试运行不写知识结果，读取仍留审计。合成默认值和上述测试都不构成真实手册验收，真实属性、目录、主文件和主线词由集成者核对并写部署数据。
+属性来源由 Hub 组成记录的 `variables` 固定；生产器不自己宣称“从部署取得”。试运行不写知识结果，读取仍留审计。合成默认值和上述测试都不构成真实手册验收，真实属性、目录、主文件和主线词由集成者检查并写部署数据。
 
-1.4.1 把部署约定和按族 adoc 接线带入包声明（此后包版本以 `pack.json` 为准）。发布前运行 `node packs/product/famx/api.ts sign`，再运行 `node packs/product/famx/api.ts check` 核对清单。
+1.4.1 把部署约定和按族 adoc 接线带入包声明（此后包版本以 `pack.json` 为准）。发布前运行 `node packs/product/famx/api.ts sign`，再运行 `node packs/product/famx/api.ts check` 检查清单。
 
 在 Literal links 的生产器范围中，`source_producers` 为 `manual-famx` 与 `manual-famy`，`target_producers` 仍为 `command-tree`；两族共用同一套关系规则和规范化器。
 
@@ -989,9 +989,9 @@ LINE_ROOTS（1.7.52）：一条版本线的手册不在模板展开出的目录�
 - 词以 ASCII SP/HT 分隔，字符及大小写完全相等；命令行以 CR/LF 分隔，节点之间不拼词。单/双引号只界定参数值，允许转义同一引号或反斜杠，不允许换行或 NUL 藏在引号中。散文、编号、提示符、全角写法不擦除、不折叠，不扫描最长匹配。`no`/`clear` 只有树中存在完整路径才成立。参数中的另一条命令只是参数。
 - 类型只按原始 `type` 精确字段和本包的 `ARGUMENT_TYPES` 定义：STRING/XSTRING 为字符串；U16/U32 为对应无符号范围；DOTTEDIP 为 IPv4；IPADDR 为 IPv4/IPv6；IPMASK 为连续点分掩码或 0–128 前缀；HOSTNAME/IP_OR_HOSTNAME 为 contracts 的对应显式类型。help 只保留说明，不能改变类型。所有重载完整消费所有参数；展开或数量上限不转 STRING，给缺口与重产出口。
 - `optional` 精确值为 `YES` 或 `NO`，省略按本语法的 `NO`；空串、大小写变体、yes/y/true/1 等不是别名。未知值是结构违规，不能默认必填。未声明或没有定义的 type 保留原参数位置，不填占位类型；状态取生成的 `type_declaration_status.undeclared`、`command_parse_status.parameters_unchecked`，补证约束交通用检查返回现有 unknown/missing_input。
-- 类型覆盖只按精确 schema=`famx-command-argument-types@1`、origin=`product:famx/README.md#command-grammar` 的发布声明中的原样 command + position；字段不做 trim、大小写或同义归并，不能从 help 推。没有这种来源授权不得做覆盖。limit 只解释本语法声明的完整含端点 `[low - high]`，以及 STRING 上完整 `{value|value}` 的精确成员集（不许空项、重复、嵌套或隐式转义）；未声明约束语法保留未核对，不判已满足。
+- 类型覆盖只按精确 schema=`famx-command-argument-types@1`、origin=`product:famx/README.md#command-grammar` 的发布声明中的原样 command + position；字段不做 trim、大小写或同义归并，不能从 help 推。没有这种来源授权不能做覆盖。limit 只解释本语法声明的完整含端点 `[low - high]`，以及 STRING 上完整 `{value|value}` 的精确成员集（不许空项、重复、嵌套或隐式转义）；未声明约束语法保留未检查，不判已满足。
 - `item` 的 `user_level` 是命令树为这条命令声明的访问级别，按原样的名字读出（不折叠大小写、不映射成别的词），空或省略就没有级别。它随来源绑定写进每个重载的 `access`（名字、声明它的 `item` 的引用、本语法），并在条目文字里单列一行“级别：<名字>”。哪个提示符接受哪一级命令不在这里判断：那是运行器合约对它每个方法的声明（见 case-compile 的 `refused_access`）。
-- 直接 commands 函数必须收到完整 definitions（words/signatures）；旧 heads 单独不足以证明命令。标题、祖先、步骤及期望用同一个完整解析器，结果路径去重并稳定排序。
+- 直接 commands 函数必须收到完整 definitions（words/signatures）；旧 heads 单独不足以证明命令。标题、祖先、步骤及预期结果用同一个完整解析器，结果路径去重并稳定排序。
 
 手册结构语法为 `famx-manual-signature@2`：完整单行 `**head** *<required> [optional]*` 是候选结构；只有全部精确 head/variant 及参数位置和 optional 结构对上锁定树才产生命令定义。格式本身不证明命令。表的签名列必须是精确机器列标识 `command_signature@2`，不能凭“命令/Command”等自然语言表头或连接词猜列角色。普通代码块每行完整过树后可产生 canonical 命令引用，并保留原始 command_lines；散文强调/引号不抽命令。JSON 过渡输入目前只直接调用可达：head_tokens 是精确身份，params.required 必须是显式布尔；数字或非英文不使签名变示例，例子不找最长前缀。没有锁定树时只保留章节原文和补树出口。AsciiDoc AST 只映射候选结构，语言、粗体和单词外形不能决定命令身份。
 
@@ -1017,35 +1017,35 @@ This step raises FAMX from 1.4.2 to 1.4.3, manual-store from 1.0.3 to 1.0.4 and 
 
 Complete zero selections emit source inventory proofs: specifications cite the bound directory files/complete fields; uncovered cases cite the bound tree documents/complete fields. The core independently verifies both before accepting an empty product-wide root. The composition stores each observed list total and selected=0; sync and reads say “不分版本的根为空（清单完整，规格 0 份、未覆盖用例 0 份）”. An empty selection can clear previously populated scope content; unread/incomplete inventories cannot do so. Specification filenames are percent-encoded when made into external references and decoded for document metadata, so an authored @ never becomes revision syntax.
 
-标签按 resource-tags@1 的精确原文闭集读取，保留 resource 原值。闭集外是提示档结构违规“未声明的标签”；大小写、全半角与同义词不相等。非法声明不进入正反向比例分母。此版本替代旧关键词规则，历史结果不改写；应以新包重产新根与新运行。本次续接按所有者指令未运行验证。
+标签按 resource-tags@1 的精确原文闭集读取，保留 resource 原值。闭集外是提示档结构违规“未声明的标签”；大小写、全半角与同义词不相等。非法声明不进入正反向比例分母。此版本替代旧关键词规则，历史结果不改写；应以新包重产新根与新运行。本次续接按所有者指令未执行验证。
 
-R6（所有者 2026-10-24）：声明 famx-directory@1，产品根精确等于产品 names 成员；版本层为三位字母数字码（至少一位数字）、冒号、完整 dotted version，下一层为同版本加列车后缀，再下一层为非空单目录段模块（允许“测试/bug/回归”等字面内容）。不从正文版本或活动词推断层级。缺层、重名或语法外写明缺失身份，下一步由包作者补语法或作者调整目录后重产。famx-id-fields@1 只接受整字段 bug:编号列表 或 story:编号列表（逗号分隔非零十进制），不从标题散文抽取；未声明须作者补字段或模型逐字引用。famx-assets@1 只按整名认资产角色，出处是本 README 记下的列表页真实命名：`command_tree-<构建名>.xml`（命令树）、`Bugs_Fixed_with_<构建名>.html`（修复缺陷）、`<前缀>-MIB[_<语言>]-<构建名>.txt|mib|my`（MIB）、`<前缀>-<构建名>.demoimg|demopkg|img|iso|qcow2|ova|bin|tgz|tar.gz`（镜像）（1.7.43 起为 famx-assets@2，命令树与修复缺陷两种写法允许构建名前的产品前缀，见“Fixed-bug pages fed on use”）；`<构建名>` 是产品命名语法里的一个完整构建名（`Rel|Beta` + 统一分隔符 + 名称族 + 可选平台段 + 数字组），不必是本条目自己的名字——变体构建的条目本身就以其镜像文件名命名，链接不含本条目构建名时另按位置归类并警告。不按子串、词或单独的扩展名认角色；语法读不出的文件名保留原链接、记“资产角色未核对”并给出出口（包作者补资产语法或作者声明角色后重读）。版本线前导零与末尾 .0 按 U24 同线，构建 id 不变。页面只认完整声明的 mainline/platform、patch数字 或 customer_标识结构；无兜底客户类。旧关键词结果原样保留，新包重产新根并沿原运行建立血缘。本次未运行验证。
+R6（所有者 2026-10-24）：声明 famx-directory@1，产品根精确等于产品 names 成员；版本层为三位字母数字码（至少一位数字）、冒号、完整 dotted version，下一层为同版本加列车后缀，再下一层为非空单目录段模块（允许“测试/bug/回归”等字面内容）。不从正文版本或活动词推断层级。缺层、重名或语法外写明缺失身份，下一步由包作者补语法或作者调整目录后重产。famx-id-fields@1 只接受整字段 bug:编号列表 或 story:编号列表（逗号分隔非零十进制），不从标题散文抽取；未声明须作者补字段或模型逐字引用。famx-assets@1 只按整名认资产角色，出处是本 README 记下的列表页真实命名：`command_tree-<构建名>.xml`（命令树）、`Bugs_Fixed_with_<构建名>.html`（修复缺陷）、`<前缀>-MIB[_<语言>]-<构建名>.txt|mib|my`（MIB）、`<前缀>-<构建名>.demoimg|demopkg|img|iso|qcow2|ova|bin|tgz|tar.gz`（镜像）（1.7.43 起为 famx-assets@2，命令树与修复缺陷两种写法允许构建名前的产品前缀，见“Fixed-bug pages fed on use”）；`<构建名>` 是产品命名语法里的一个完整构建名（`Rel|Beta` + 统一分隔符 + 名称族 + 可选平台段 + 数字组），不必是本条目自己的名字——变体构建的条目本身就以其镜像文件名命名，链接不含本条目构建名时另按位置归类并警告。不按子串、词或单独的扩展名认角色；语法读不出的文件名保留原链接、记“资产角色未检查”并给出出口（包作者补资产语法或作者声明角色后重读）。版本线前导零与末尾 .0 按 U24 同线，构建 id 不变。页面只认完整声明的 mainline/platform、patch数字 或 customer_标识结构；无兜底客户类。旧关键词结果原样保留，新包重产新根并沿原运行建立血缘。本次未执行验证。
 
-command_identities 绑定实际输入 XML 命令树的内容根摘要 tree_root 与 src:.../xml@1/... 签名原件；参数保留零基位置、结构化类型来源和解析值。data.commands 仅取这些完整身份的路径；没有输入树摘要、类型或唯一完整签名时不产身份，旧根须补类型后重产。标题、祖先或正文只按完整行作为候选，语法外不提取短语。本次续接未运行验证。
+command_identities 绑定实际输入 XML 命令树的内容根摘要 tree_root 与 src:.../xml@1/... 签名原件；参数保留零基位置、结构化类型来源和解析值。data.commands 仅取这些完整身份的路径；没有输入树摘要、类型或唯一完整签名时不产身份，旧根须补类型后重产。标题、祖先或正文只按完整行作为候选，语法外不提取短语。本次续接未执行验证。
 
-R3：含糊期望不再由词表或生产器布尔决定。case-review 逐用例提交全部期望叶子的逐字引文及判断，由 Hub 核验身份、路径和引文；不可读原件保持未知并补读。quality-board 仅接 Hub 绑定的同根、同原件、已受理且有效的 case-review 记录；重复回执去重，同原件相互冲突的判断单计冲突并留在未判断中，不挑最后一句。含糊率分母仅为已判断数；零分母显示未判断并补评审，不能显示 0% 或判阈值通过。资源类型比例另按精确声明分母计算。旧结果不改写，新版本须重产新根和评审后再开看板。本次续接未运行验证。
+R3：含糊预期结果不再由词表或生产器布尔决定。case-review 逐用例提交全部预期结果叶子的逐字引文及判断，由 Hub 核验身份、路径和引文；不可读原件保持未知并补读。quality-board 仅接 Hub 绑定的同根、同原件、已受理且有效的 case-review 记录；重复回执去重，同原件相互冲突的判断单计冲突并留在未判断中，不挑最后一句。含糊率分母仅为已判断数；零分母显示未判断并补评审，不能显示 0% 或判阈值通过。资源类型比例另按精确声明分母计算。旧结果不改写，新版本须重产新根和评审后再开看板。本次续接未执行验证。
 
 R7 新规则：发布状态只取 release-notes@2 JSON 的显式 product/build/defects[].bug/status/text，status 来自生成词表 release_status；complete 必须为 true，构建与冻结构建精确相等。HTML/Markdown 标题、文件角色及数字外形不再补 fixed/known，缺字段给来源维护人补原始 JSON 后重产。可选 version、released、module、system 只读声明，不从正文猜测。
 
-查重规则 defect-to-case.case-structure@2：原用例作者在 KityMinder case 节点 data.case_structure 声明 {schema:"case-structure@2",commands:CommandIdentity[],expected:[{after,quote:ExpectedQuoteIdentity}]}，FAMX 原样保留并标作者声明。草稿给稳定 id，每步 identity，每个 expected 给 identity/after 和原文 quote。命令与期望的顺序及重复次数均保留，after 为从 1 起的命令位置；参数按显式位置排序及类型化 parsed 值比较，不补默认值，raw/role/标题/标签/正反向/优先级不作键。引用按原始摘要、parser、路径、byte span 完全相等。Hub 核验草稿引文 byte span 与完整原件字节；没有原件、类型来源、结构声明或完整索引范围时保持未知，并请求补声明/原件后以新根或新运行续做。非法负向命令没有合法完整身份时，不伪造身份：交包作者补非法输入身份合约或具名人工复核。
+查重规则 defect-to-case.case-structure@2：原用例作者在 KityMinder case 节点 data.case_structure 声明 {schema:"case-structure@2",commands:CommandIdentity[],expected:[{after,quote:ExpectedQuoteIdentity}]}，FAMX 原样保留并标作者声明。草稿给稳定 id，每步 identity，每个 expected 给 identity/after 和原文 quote。命令与预期结果的顺序及重复次数均保留，after 为从 1 起的命令位置；参数按显式位置排序及类型化 parsed 值比较，不补默认值，raw/role/标题/标签/正反向/优先级不作键。引用按原始摘要、parser、路径、byte span 完全相等。Hub 核验草稿引文 byte span 与完整原件字节；没有原件、类型来源、结构声明或完整索引范围时保持未知，并请求补声明/原件后以新根或新运行续做。非法负向命令没有合法完整身份时，不伪造身份：交包作者补非法输入身份合约或具名人工复核。
 
-主张直接带 draft_id、requirement、rule_version、structure_key、duplicate_of 的 document/node/reference；计数只看这些字段，不读 statement。相同标题不表示结构重复。旧记录字节保留，新包重产后另留血缘；本次续接未运行验证。
+主张直接带 draft_id、requirement、rule_version、structure_key、duplicate_of 的 document/node/reference；计数只看这些字段，不读 statement。相同标题不表示结构重复。旧记录字节保留，新包重产后另留血缘；本次续接未执行验证。
 
 ## 结构声明与适用条件主张
 
-作者声明只认 famx-applicability@1 的完整 JSON 代码块，scope.section 与原解析章节路径精确相等，descendants:true 明确授权机械继承；不按正文连词、否定词、单位话题或型号词触发条件。模型不进入生产器：在现有 knowledge-contribution 运行中以 code=applicability_claim 提交 data.applicability_claim={entry,field,value,section,evidence}，evidence 为共享 QuoteEvidence（原件摘要、parser/路径、原始 byte span 和逐字 text），source 与该引文一致。Hub 核对锁定根上的具体条目、冻结闭集、构建语法/已知名单、原始字节和章节位置，受理后保存独立判断记录，保留模型/运行/提交/原件身份，不改写原条目的作者条件。字段语义仍是判断，引文存在不证明语义正确。
+作者声明只认 famx-applicability@1 的完整 JSON 代码块，scope.section 与原解析章节路径精确相等，descendants:true 明确授权机械继承；不按正文连词、否定词、单位话题或型号词触发条件。模型不进入生产器：在现有 knowledge-contribution 运行中以 code=applicability_claim 提交 data.applicability_claim={entry,field,value,section,evidence}，evidence 为共享 QuoteEvidence（原件摘要、parser/路径、原始 byte span 和逐字 text），source 与该引文一致。Hub 检查锁定根上的具体条目、冻结闭集、构建语法/已知名单、原始字节和章节位置，受理后保存独立判断记录，保留模型/运行/提交/原件身份，不改写原条目的作者条件。字段语义仍是判断，引文存在不证明语义正确。
 
-FAMX_MODELS、FAMX_PLATFORMS 与已有 FAMX_COMPONENTS、FAMX_LICENSES、FAMX_DEPLOYMENT_FORMS 都是精确部署闭集；空闭集不放行任何成员，大小写、全半角、空白或同义词不映射。构建不增加变量，由原包构建名语法和根中冻结的已知构建记录共同核对；数组保持原声明次序，不从文字推连续区间。内存只接显式字节边界及 inclusive，raw 必须在原引文内，不读“至少/大约/例外”等关系词。
+FAMX_MODELS、FAMX_PLATFORMS 与已有 FAMX_COMPONENTS、FAMX_LICENSES、FAMX_DEPLOYMENT_FORMS 都是精确部署闭集；空闭集不放行任何成员，大小写、全半角、空白或同义词不映射。构建不增加变量，由原包构建名语法和根中冻结的已知构建记录共同检查；数组保持原声明次序，不从文字推连续区间。内存只接显式字节边界及 inclusive，raw 必须在原引文内，不读“至少/大约/例外”等关系词。
 
 读取分开给 declaration_status 与 judgment_status。没有结构声明为 undeclared，没有已核主张为 unjudged，条件值 null 不代表无条件适用；旧条目声明出处未核时明确缺出处，不强填确定状态。分页或保留来源尚未核读完时判断状态保持未知，按 next/回注引用续读或由管理员恢复来源。相互冲突的作者字段和模型值都保留，不能挑有利值合并。主张只用于其受理时的相同组成与校验准则；上下文改变后按新组成重跑回注。
 
-缺原包、闭集或保真范围时走具名管理员请求并带期限；结构声明报错保留 missing/next_action，不以空结果冒充完整生产。旧根和记录不改写；旧关键词规则受影响的适用字段需用新包重产新根、新模型运行并按原件和前驱保留血缘。本次续接未运行验证、测量或真实模型。
+缺原包、闭集或保真范围时走具名管理员请求并带期限；结构声明报错保留 missing/next_action，不以空结果冒充完整生产。旧根和记录不改写；旧关键词规则受影响的适用字段需用新包重产新根、新模型运行并按原件和前驱保留血缘。本次续接未执行验证、测量或真实模型。
 
 ## 发布状态的局部缺口（1.6.2）
 
-缺 release-notes@2 原始 status 不再作为整个构建的 producer incomplete。结构身份可核对的缺陷保留原文引用，status:null、declaration_status:undeclared，并带 missing/next_action；缺身份另记 identity_declaration_status:undeclared，不能从正文数字、标题、标记或文件名猜编号和 fixed/known。HTML 仅从解析后的明确 tracker URL 结构取身份，不从锚文本猜状态。
+缺 release-notes@2 原始 status 不再作为整个构建的 producer incomplete。结构身份可验证的缺陷保留原文引用，status:null、declaration_status:undeclared，并带 missing/next_action；缺身份另记 identity_declaration_status:undeclared，不能从正文数字、标题、标记或文件名猜编号和 fixed/known。HTML 仅从解析后的明确 tracker URL 结构取身份，不从锚文本猜状态。
 
-命令树、手册等独立来源仍照常成根；未声明条目不被追溯状态过滤静默删掉，依赖“已修复”的判断保持未知并请求来源维护者补结构状态后重产。缺陷转用例单列 fixed_status 要求项，其他检查继续独立核对。历史根不改写，本版验证只使用合成 JSON/HTML、临时 PostgreSQL 和脚本化模型，不重跑真实同步。
+命令树、手册等独立来源仍照常成根；未声明条目不被追溯状态过滤静默删掉，依赖“已修复”的判断保持未知并请求来源维护者补结构状态后重产。缺陷转用例单列 fixed_status 要求，其他检查继续独立验证。历史根不改写，本版验证只使用合成 JSON/HTML、临时 PostgreSQL 和脚本化模型，不重跑真实同步。
 
 同步修复：设备显示别名在本轮构建保留集合确定后生成；被不完整结构元数据阻挡的基础构建不留下悬空别名。保留的未发布构建仍声明设备别名，以支持显式 includeUnreleased 同步。闭集命名语法保持原样，不从正文猜别名。
 
@@ -1139,13 +1139,13 @@ systems have not been read or validated; the integrator supplies the actual bran
 
 ## famx-trunk-red 收尾
 
-决定 60 的正文提及、结构命令和声明块条件已统一到生产、链接与合成集成测试。表格按原有单元格结构切分后逐项核对锁定树；Markdown 围栏不再当作命令；示例的提及归入 `reference`，不参与链接。原 adoc 记录中的闭集变量格式失败已修复。FAMX `1.7.23`：全包 632/632、类型检查通过，另链接及产品契约 45/45、生成物 131 文件一致。原因和旧期望的更正依据见[任务页](../../../docs/hub-r4-tasks/famx-trunk-red.md)。
+决定 60 的正文提及、结构命令和声明块条件已统一到生产、链接与合成集成测试。表格按原有单元格结构切分后逐项检查锁定树；Markdown 围栏不再当作命令；示例的提及归入 `reference`，不参与链接。原 adoc 记录中的闭集变量格式失败已修复。FAMX `1.7.23`：全包 632/632、类型检查通过，另链接及产品契约 45/45、生成物 131 文件一致。原因和旧预期的更正依据见[任务页](../../../docs/hub-r4-tasks/famx-trunk-red.md)。
 
 ## adoc 文件组的解析声明
 
 `adoc_famx_files`、`adoc_famy_files` 的成员在产品输入声明中固定 `parser: text@1`。SVN 返回 `application/octet-stream` 时，Hub 按此声明解析并保留 text@1 的 NUL 计数；原件与读取清单仍记服务器原始媒体类型，生产报告注明差异。不按 `.adoc` 扩展名猜测，也不将通用 SVN 文件路由强制为文本。未声明来源继续按媒体类型选择解析器；声明无效时拒绝，不自动回退。FAMX 版本 1.7.25（发布版本补正），变更说明见[任务页](../../../docs/hub-r4-tasks/adoc-declared-text.md)。
 
-文件组原有的子目录清单是辅助成员，也按 text@1 读取。只有父清单的结构字段明确指定该目录身份时，包才对其完整 UTF-8 JSON 原件做结构读取与摘要核对；正文不参与格式判断。子目录缺失、错误 JSON 或摘要不符仍拒绝整组，旧根不动。
+文件组原有的子目录清单是辅助成员，也按 text@1 读取。只有父清单的结构字段明确指定该目录身份时，包才对其完整 UTF-8 JSON 原件做结构读取与摘要验证；正文不参与格式判断。子目录缺失、错误 JSON 或摘要不符仍拒绝整组，旧根不动。
 
 ## 冻结命令规则（command-policy@1）
 

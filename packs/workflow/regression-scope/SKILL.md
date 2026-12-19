@@ -1,11 +1,11 @@
 ---
 name: regression-scope
-description: 对照两构建命令变更找出后一构建回归用例范围时使用：不绑定产品线。
+description: Find target-build regression test cases from two-build command changes without binding a product line. Triggers on Chinese phrases like “计算回归范围” or “查回归用例”.
 ---
 
 # 回归范围
 
-Hub 按两个构建的影响视图直接算出回归范围：后一构建里，放在新增或修改路径上的用例。不需要你提交结果。范围不是缺陷，没有不通过。
+Hub 按两个构建的影响视图直接算出回归范围：后一构建里，放在新增或修改路径上的用例。不需要您提交结果。范围不是缺陷，没有未通过。
 
 ## 知识视图标识
 
@@ -32,6 +32,6 @@ Hub 按两个构建的影响视图直接算出回归范围：后一构建里，�
 4. 可选参数：priorities 只保留列出的优先级；include_added 默认 true，写成 false 时新增路径不进入范围，也不记为未覆盖。一次运行最多纳入 4,000 条用例（超出会被拒绝并说明怎么收窄：先用 priorities）；空范围是合法的空结果。
 5. submit_result 不是必需的。要补充看法时可以提交，看法记为模型转述的判断，不改变 Hub 算出的结论。
 
-6. 客户端必须用 get_nodes 读取本次 inputs.facets 绑定的源（源文件列表中 facets 槽的 src: 引用），检查其 kind=case、by=[commands] 和构建根，同时读取 truncated、unknown_only、unknown_entries、skipped 和 notes。只有 truncated=false 且 skipped=0 才是完整视图；unknown_only=true 时 N 是已知数，另转述“另有 M 个用例的命令归属未知（不是 0 个，也不算未归位），范围是否完整不知道”，M 取 unknown_entries，照 notes 转述下一步；其他 truncated=true 按第 1 步处理，不能披露为完整计数。从 values.commands 为 null 的行取 count 为 N；truncated=false 时没有这行则 N=0，但它只表示已读来源中的数量。skipped=0 时原样转述“有 N 个用例没有解析出命令（未归位），没算进回归范围”。skipped>0 时必须转述“至少 N 个用例没有解析出命令（未归位），没算进回归范围；另有 K 份来源未读，其中的用例不知道”，K 取 skipped；N=0 也不能说没有未归位用例。缺的事实是 K 份未读来源里的用例及命令归属；客户端立即读取 notes 和来源诊断，报告当前用户，请集成者修复或补读这些来源并重新生产根；新根取得后自动重读分面并继续披露。数值仅作线索写进回答，不生成支持或反驳主张，不改变已归位用例的结论。note.message 也按这两个分支披露，但校验结果没有计数主张，不能等校验结果替你列此数。N 大于 0 时，客户端自动从分面 build.root 读取根节点，但本轮最多展示一页 kind=case 且 commands 为空的用例样例，附上该页的下一页引用或游标，供用户选择继续。明确样例不是全量，不能把样例个数与 N 比到相等，也不能自动读完整棵根直到凑齐；需要批量核对时交给集成者在仓库外导出索引分批人工查看。缺少的事实是这些用例的命令归属；请用户查看用例确定归属。Hub 只分发和核验，不生成命令归属、不调用模型。K2 回注通道尚未接入，这一版不提交归位提议。
+6. 客户端必须用 get_nodes 读取本次 inputs.facets 绑定的源（源文件列表中 facets 槽的 src: 引用），检查其 kind=case、by=[commands] 和构建根，同时读取 truncated、unknown_only、unknown_entries、skipped 和 notes。只有 truncated=false 且 skipped=0 才是完整视图；unknown_only=true 时 N 是已知数，另转述“另有 M 个用例的命令归属未知（不是 0 个，也不算未归位），范围是否完整不知道”，M 取 unknown_entries，照 notes 转述下一步；其他 truncated=true 按第 1 步处理，不能披露为完整计数。从 values.commands 为 null 的行取 count 为 N；truncated=false 时没有这行则 N=0，但它只表示已读来源中的数量。skipped=0 时原样转述“有 N 个用例没有解析出命令（未归位），没算进回归范围”。skipped>0 时必须转述“至少 N 个用例没有解析出命令（未归位），没算进回归范围；另有 K 份来源未读，其中的用例不知道”，K 取 skipped；N=0 也不能说没有未归位用例。缺的事实是 K 份未读来源里的用例及命令归属；客户端立即读取 notes 和来源诊断，报告当前用户，请集成者修复或补读这些来源并重新生产根；新根取得后自动重读分面并继续披露。数值仅作线索写进回答，不生成支持或反驳主张，不改变已归位用例的结论。note.message 也按这两个分支披露，但校验结果没有计数主张，不能等校验结果替您列此数。N 大于 0 时，客户端自动从分面 build.root 读取根节点，但本轮最多展示一页 kind=case 且 commands 为空的用例样例，附上该页的下一页引用或游标，供用户选择继续。明确样例不是全量，不能把样例个数与 N 比到相等，也不能自动读完整棵根直到凑齐；需要批量检查时交给集成者在仓库外导出索引分批人工查看。缺少的事实是这些用例的命令归属；请用户查看用例确定归属。Hub 只分发和核验，不生成命令归属、不调用模型。K2 回注通道尚未接入，这一版不提交归位提议。
 
 喂入层：这个包读到的用例、缺陷、构建、规格凡经 Hub 读的都由程序自动进喂入层（带锁定树苗和冻结序号），视图按"锁定树苗 + 冻结序号之前的喂入层"读；版本未声明和矛盾的对象单列计数，不进版本差。Circle 只经 knowledge-contribution 回注补程序填不了的语义（带逐字引文），运行中不问人；结构契约见该包 tables/knowledge-structure.json 或 get_nodes 根路径。

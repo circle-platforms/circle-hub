@@ -17,7 +17,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<合并或上机编号>",
+      "placeholder": "<merge or execution run id>",
       "type": "run"
     },
     {
@@ -25,7 +25,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>",
+      "placeholder": "<new dir>",
       "type": "path"
     },
     {
@@ -48,12 +48,12 @@
         },
         {
           "name": "run",
-          "placeholder": "<合并或上机编号>",
+          "placeholder": "<merge or execution run id>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<新目录>",
+          "placeholder": "<new dir>",
           "optional": false
         },
         {
@@ -73,12 +73,12 @@
         },
         {
           "name": "run",
-          "placeholder": "<脚本合并编号>",
+          "placeholder": "<merge run id>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<新目录>",
+          "placeholder": "<new dir>",
           "optional": false
         },
         {

@@ -102,7 +102,7 @@ test('the test environment card says what an assignment decides', () => {
       occupancy: [{ name: '合成成员甲', since: '2026-11-09T02:00:00.000Z', until: '2026-11-09T03:00:00.000Z', mine: true }],
     }],
   })).text;
-  assert.match(html, /测试环境的分配只决定这里列出哪些测试环境；谁能预订和上机按工作流的分配和预订规则判断。/);
+  assert.match(html, /测试环境的分配只决定这里列出哪些测试环境；谁能预订和测试执行按工作流的分配和预订规则判断。/);
   assert.match(html, /本人占用/);
   assert.match(html, /当前不能做的事/);
   assert.doesNotMatch(html, /已无分配|预览/);
@@ -158,7 +158,7 @@ test('ready=false does not claim proven no environment access', () => {
   })).text;
   assert.match(html, /未知/);
   assert.match(html, /权限端口未就绪/);
-  assert.match(html, /尚未核对/);
+  assert.match(html, /尚未检查/);
   assert.doesNotMatch(html, /没有可用的测试环境|无权使用测试环境/);
 });
 

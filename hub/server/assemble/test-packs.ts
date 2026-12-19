@@ -41,7 +41,7 @@ export default function project(input: unknown): unknown {
     items.push({
       id: document + ':' + (node.id ?? '@' + index),
       label: node.text,
-      summary: node.children.length + ' 个期望结果',
+      summary: node.children.length + ' 个预期结果',
       location: { parser: 'kityminder@1', selector: node.selector },
       fields: { path, title: node.text, tags, expected: node.children.map((c) => nodes[c].text) },
     });
@@ -65,7 +65,7 @@ export function reviewPack(version = '1.0.0'): PackDescription {
         parameters: [],
         product: { catalogs: [] },
         subject: 'map',
-        item_label: '原始用例',
+        item_label: '测试用例',
         projection: { module: 'functions/project.ts' },
       },
       'requirements.json': {
@@ -73,8 +73,8 @@ export function reviewPack(version = '1.0.0'): PackDescription {
         requirements: [
           {
             key: 'titles',
-            name: '标题与期望',
-            description: '每个用例有标题和至少一个期望结果',
+            name: '标题与预期结果',
+            description: '每个用例有标题和至少一个预期结果',
             target: 'item',
             required: true,
             done_rule: 'gating',
@@ -121,9 +121,9 @@ export function reviewPack(version = '1.0.0'): PackDescription {
       'functions/project.ts': PROJECT_SOURCE,
       'tables/titles.json': {
         schema: 'structure@1',
-        origin: '决定：合成测试包 demo-check 的 titles 要求项',
+        origin: '决定：合成测试包 demo-check 的 titles 要求',
         tier: 'blocking',
-        basis: '要求项 titles：每个用例有标题和至少一个期望结果',
+        basis: '要求 titles：每个用例有标题和至少一个预期结果',
         nodes: '$.items[*]',
         item: '/id',
         location: '/location',
@@ -198,7 +198,7 @@ export default function project(input: unknown): unknown {
     items: items.map((item, index) => ({
       id: 'doc-item-' + (index + 1),
       label: String(item.title ?? ''),
-      summary: (Array.isArray(item.expected) ? item.expected.length : 0) + ' 个期望结果',
+      summary: (Array.isArray(item.expected) ? item.expected.length : 0) + ' 个预期结果',
       location: { parser: 'json@1', selector: 'p/items/' + index + '/title' },
       fields: { title: typeof item.title === 'string' ? item.title : '', expected: Array.isArray(item.expected) ? item.expected : [] },
     })),
@@ -240,7 +240,7 @@ export function locatePack(version = '1.0.0'): PackDescription {
     ...review,
     id: LOCATE_PACK,
     title: '合成用例定位',
-    description: '装配测试用的合成工作流包，只有事实要求项',
+    description: '装配测试用的合成工作流包，只有事实要求',
     files: {
       ...(files as PackDescription['files']),
       'requirements.json': { schema: 'requirements@1', requirements },

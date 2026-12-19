@@ -28,13 +28,13 @@ test('--method, --methods and --block answer from run sources, slots.schema and 
   try {
     const method = await run(['--run', runDir, '--method', 'widget-host.shell'], dir);
     assert.equal(method.code, 0, method.stderr);
-    assert.equal(method.stdout.split('\n')[0], '# 方法 widget-host.shell：合约启用，本次配置已开放，可以写进计划。');
+    assert.equal(method.stdout.split('\n')[0], '# Method widget-host.shell: enabled in contract and opened in profile; usable in plans.');
     const sources = JSON.parse(await readFile(join(dir, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string }>;
-    assert.ok(method.stdout.includes(`（src:${sources.find((r) => r.slot === 'contract')!.sha256}/json@1/p/entries/`));
+    assert.ok(method.stdout.includes(`(src:${sources.find((r) => r.slot === 'contract')!.sha256}/json@1/p/entries/`));
     for (const literal of hostLiterals().slice(0, 40)) assert.ok(method.stdout.split('\n').includes(literal));
     const methods = await run(['--run', runDir, '--methods', 'widget-seat'], dir);
-    assert.equal(methods.code, 0); assert.match(methods.stdout, /^# 对象 widget-seat：类型 WidgetSeat，合约状态 enabled。\n/);
-    assert.match((await run(['--run', runDir, '--method', 'widget-seat.conf'], dir)).stdout, /^# 对象 widget-seat 没有方法 conf。/m);
+    assert.equal(methods.code, 0); assert.match(methods.stdout, /^# Object widget-seat: type WidgetSeat, contract status enabled\.\n/);
+    assert.match((await run(['--run', runDir, '--method', 'widget-seat.conf'], dir)).stdout, /^# Object widget-seat has no method conf\./m);
 
     const answers: Array<[string, string]> = [];
     for (const kind of BLOCKS.kinds) answers.push([`--block ${kind.kind}`, (await run(['--run', runDir, '--block', kind.kind], dir)).stdout]);
@@ -44,16 +44,16 @@ test('--method, --methods and --block answer from run sources, slots.schema and 
     assert.ok(answers.find(([l]) => l === '--block SELECT_CELL')![1].split('\n').some((l) => l.startsWith('{"kind":"SELECT_CELL"') && l.includes('"separator":"|"')));
 
     const config = await run(['--run', runDir, '--block', 'CONFIG'], dir);
-    assert.match(config.stdout, /^# 块种类 CONFIG：本次运行冻结的计划结构（run\.json 的 slots\.schema，摘要 [0-9a-f]{12}）里有它；分块表（tables\/blocks-format\.json）标为启用。\n/);
+    assert.match(config.stdout, /^# Block kind CONFIG: present in frozen plan schema \(run\.json slots\.schema, sha256 [0-9a-f]{12}\); tables\/blocks-format\.json marks it enabled\.\n/);
     const sample = JSON.parse(await readFile(new URL('../samples/positive/typed-block-CONFIG.json', import.meta.url), 'utf8')) as { subject: { data: { blocks: Array<{ kind: string }> } } };
     assert.ok(config.stdout.split('\n').includes(JSON.stringify(sample.subject.data.blocks.find((r) => r.kind === 'CONFIG')!)));
-    assert.match((await run(['--run', runDir, '--block', 'CAPT'], dir)).stdout, /^# 以 CAPT 开头的块种类：CAPTURE、CAPTURE_COMPARE。$/m);
-    assert.match((await run(['--run', runDir, '--block', 'block_context'], dir)).stdout, /^# 计划成员 block_context：/m);
+    assert.match((await run(['--run', runDir, '--block', 'CAPT'], dir)).stdout, /^# Block kinds starting with CAPT: CAPTURE, CAPTURE_COMPARE\.$/m);
+    assert.match((await run(['--run', runDir, '--block', 'block_context'], dir)).stdout, /^# Plan member block_context: /m);
     assert.equal((await run(['--run', file, '--block', 'CONFIG'], dir)).code, 1);
 
     for (const argv of [['--method', 'widget-clock.pause'], ['--methods', 'widget-clock'], ['--block', 'SLEEP']]) {
       const proc = spawnSync(process.execPath, [TOOL, '--run', runDir, ...argv], { cwd: dir, encoding: 'utf8', env: { NODE_NO_WARNINGS: '1' }, timeout: 30_000 });
-      assert.equal(proc.status, 0, proc.stderr); assert.match(proc.stdout, /^# (方法|对象|块种类) /);
+      assert.equal(proc.status, 0, proc.stderr); assert.match(proc.stdout, /^# (Method|Object|Block kind) /);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -63,7 +63,7 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   try {
     const r = await run(['--run', plain.run, '--method', 'widget-seat.configure'], plain.dir);
     assert.equal(r.code, 0);
-    assert.match(r.stdout, /^# 引用：合约条目 contract\.json 的 \/entries\/\d+；开放项 profile\.json 的 \/allowed\/\d+；座位 profile\.json 的 \/seats\/0；设备 inventory\.json 的 \/beds\/0\/devices\/\d+。$/m);
+    assert.match(r.stdout, /^# Ref: contract entry contract\.json \/entries\/\d+; allowed profile\.json \/allowed\/\d+; seat profile\.json \/seats\/0; device inventory\.json \/beds\/0\/devices\/\d+\.$/m);
   } finally { await rm(plain.dir, { recursive: true, force: true }); }
 
   const refuse = async (opts: DownloadOptions, argv: string[], pattern: RegExp, after?: (dir: string) => Promise<void>) => {
@@ -79,7 +79,7 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^参数无效：来源文件与清单摘要不一致/);
   await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
   await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json 里没有冻结的 slots\.schema/);
-  await refuse({}, ['--method', 'nothing'], /^参数无效：--method 的值要写成 <对象>\.<方法>/);
+  await refuse({}, ['--method', 'nothing'], /^参数无效：--method 的值要写成 <object>\.<method>/);
   await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods 的值是一个对象名/);
   await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block 的值是一个块种类名/);
   await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*冻结合约/, async (d) => {

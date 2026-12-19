@@ -26,7 +26,7 @@ export function applyApplicabilityJudgments(entry:{entry:string;applicability_fi
   }
   fields[field].judgments=[...new Set(refs)].sort();fields[field].judgment_status=refs.length?'judged':complete&&!unread?'unjudged':null;
   fields[field].conflicted ||= values.size>1;
-  if(!complete||unread)fields[field].missing='本节点回注尚未完全核读；下一步按 next 续读或由管理员恢复保留来源，再逐字段核对';
+  if(!complete||unread)fields[field].missing='本节点回注尚未完全核读；下一步按 next 续读或由管理员恢复保留来源，再逐字段检查';
  }
 }
 

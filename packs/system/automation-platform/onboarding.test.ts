@@ -9,7 +9,7 @@ import type { AutomationBedInventory, AutomationPlatformBacking, CallerIdentity,
 const MEMBER: CallerIdentity = { user_id: 'usr_member', display_name: '成员甲', teams: [], is_admin: false };
 const COLLEAGUE: CallerIdentity = { user_id: 'usr_colleague', display_name: '同事乙', teams: [], is_admin: false };
 const ADMIN: CallerIdentity = { user_id: 'usr_admin', display_name: '管理员', teams: [], is_admin: true };
-const STEPS = ['登录跳板机', '安装上机验证程序', '读出设备', '整理成清单'];
+const STEPS = ['登录跳板机', '安装测试执行验证程序', '读出设备', '整理成清单'];
 const MINE = '192.0.2.77';
 const THEIRS = '192.0.2.99';
 

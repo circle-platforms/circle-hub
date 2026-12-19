@@ -12,7 +12,7 @@
     },
     {
       "id": "candidates",
-      "title": "构建候选与写出名核对",
+      "title": "构建候选与写出名检查",
       "function": { "module": "functions/candidates.ts" },
       "applies": "run",
       "subject": { "module": "functions/subject.ts" },

@@ -542,9 +542,9 @@ relationship is skipped merely because its part uses .RELS or _RELS. External ta
 
 ## R5 A1/B5：安装能力与历史锁
 
-KityMinder 与 XLSX 实现已分别迁到独立的 `packs/skill/mindmap-format` 与 `packs/skill/workbook-format`，不再由核心默认注册表提供。生产程序集以 `createSkillParserRegistry` 按管理员安装记录装载；包函数经现有沙箱调用，消费方使用 `parseDocument` / `recognizeAsync`。核心保留引用语法、原件身份与逐字核对。其余内置格式在 B5 按模板继续迁移。
+KityMinder 与 XLSX 实现已分别迁到独立的 `packs/skill/mindmap-format` 与 `packs/skill/workbook-format`，不再由核心默认注册表提供。生产程序集以 `createSkillParserRegistry` 按管理员安装记录装载；包函数经现有沙箱调用，消费方使用 `parseDocument` / `recognizeAsync`。核心保留引用语法、原件身份与逐字验证。其余内置格式在 B5 按模板继续迁移。
 
-工作包依赖、运行 `skills` 锁及结果锁使用包清单摘要。`forReference` 按当前已安装的团队通用技能包（或授权个人通用技能包）在沙箱内解析内容寻址原件并复核；`forRun` 只使用该运行记录上冻结的 `skills` 摘要（不再读写事后迁移绑定或 `refs.legacy-parser`、`runs.skills` 兼容声明）。未安装或运行未锁定所需解析器时直接返回明确缺失事实及安装或重开运行指引。单元测试显式注入测试解析器，不构成生产自动安装。
+工作包依赖、运行 `skills` 锁及结果锁使用包清单摘要。`forReference` 按当前已安装的团队通用 skill 包（或授权个人通用 skill 包）在沙箱内解析内容寻址原件并复核；`forRun` 只使用该运行记录上冻结的 `skills` 摘要（不再读写事后迁移绑定或 `refs.legacy-parser`、`runs.skills` 兼容声明）。未安装或运行未锁定所需解析器时直接返回明确缺失事实及安装或重开运行指引。单元测试显式注入测试解析器，不构成生产自动安装。
 
 `packs/skill/*/skill.json` 中的 `migration_test` 字段以及 `packs/skill/*/README.md` 中的旧 `bind-legacy` 说明已在新版包中清除并同步更新包版本；`contracts/src/pack.ts`（`SkillParser`）保留可选的 `migration_test` 作为已发布 v1 形状的一部分（Hub 启动重读已发布包版本时需要），运行时没有任何代码读取该字段。
 

@@ -262,7 +262,7 @@ export async function roleProblems(session: SqlSession, role: string): Promise<s
 export function roleFixHint(control: PostgresControl, report: RoleReport): string {
   if (report.fix.length === 0) return '应用角色由 circle-hub init 或 circle-hub restore 建立；检查部署设置里的数据库角色名（database.role）';
   const { user: admin, socketDir, port } = control.target;
-  const steps = report.fix.map((step) => `在数据库 ${step.database} 执行「${step.statements.map((statement) => `${statement};`).join(' ')}」`);
+  const steps = report.fix.map((step) => `在数据库 ${step.database} 执行“${step.statements.map((statement) => `${statement};`).join(' ')}”`);
   const parts = [`${report.stopService ? '先停掉服务（circle-hub service stop），' : ''}以本机账户的角色 ${admin} 连上 PostgreSQL（套接字目录 ${socketDir}，端口 ${port}），${steps.join('，然后')}`];
   if (report.regrant) parts.push('表原先属于应用角色（更早的平台版本建的数据根）：这样处理后它对这些表没有权限，部署新发布时迁移会重新授权（circle-hub deploy）');
   return parts.join('；');

@@ -84,7 +84,7 @@ test('durable recovery reservations survive service restarts and stop a repeated
   assert.equal(actions.filter(action=>action.body.detail.recovery_submission===submission.digest).length,3);
   assert.equal(actions.filter(action=>action.body.detail.submission&&action.body.detail.result).length,0,'no fourth evaluation after a restart');
   const requests=await h.service.listRequests!(h.admin,run.run);
-  assert.ok(JSON.stringify(requests).includes('自动恢复至多三次'),JSON.stringify(requests));
+  assert.ok(JSON.stringify(requests).includes('自动恢复最多三次'),JSON.stringify(requests));
 });
 
 test('fact production also stops after three durable reservations without completion', {skip},async()=>{

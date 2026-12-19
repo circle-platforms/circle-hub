@@ -55,7 +55,7 @@ export async function handleIdentity(
   session: ConsoleSession | null,
 ): Promise<void> {
   const { deps, identityChallenges: states } = options;
-  const unavailable = (status = 403, message = '扫码身份不可用。请使用成员账号登录。', headers: Record<string, string> = {}) => {
+  const unavailable = (status = 403, message = '扫码身份不可用。请使用用户账号登录。', headers: Record<string, string> = {}) => {
     req.resume();
     return sendText(res, status, message, headers);
   };
@@ -102,7 +102,7 @@ export async function handleIdentity(
         if (error instanceof ConflictError || error instanceof AccessError) {
           return unavailable(403, BIND_REFUSED);
         }
-        options.log(`扫码身份绑定失败（成员 ${actor.id}）：${error instanceof Error ? error.message : String(error)}`);
+        options.log(`扫码身份绑定失败（用户 ${actor.id}）：${error instanceof Error ? error.message : String(error)}`);
         return unavailable(503, '服务暂时不可用，请稍后重试');
       }
       return redirect('/console/settings', [clear]);

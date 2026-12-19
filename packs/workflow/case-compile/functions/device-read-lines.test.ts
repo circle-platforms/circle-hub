@@ -62,7 +62,7 @@ test('the note names the files and gives no instruction', () => {
   assert.match(both, /“show widget name”在 device-reads\/show-widget-name\.txt（3 行），“show widget size”读到后在 device-reads\/show-widget-size\.txt；刚发出读取的，稍后没有这个文件就是没读成。/);
   assert.doesNotMatch(both, /必须|一定|不要|不得|禁止|严禁|务必|应当|照抄/);
   assert.equal(deviceReadNote('dev0', [], []), undefined);
-  assert.match(note, /不是期望值的依据$/);
+  assert.match(note, /不是预期结果值的依据$/);
   assert.match(deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 1 }])!, /show-widget-name\.txt（1 行）。/, 'the size of an output is said, so a listing that printed nothing is seen without opening it');
   assert.doesNotMatch(note, /必须|一定|不要|不得|禁止|严禁|务必|应当|照抄/);
 });

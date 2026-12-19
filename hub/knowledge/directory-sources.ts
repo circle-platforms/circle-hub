@@ -41,7 +41,7 @@ let walkSkill: Promise<DirectorySkill> | undefined;
 export function directorySkill(): Promise<DirectorySkill> {
   return (walkSkill ??= (async () => {
     const manifest = JSON.parse(await readFile(join(PACK_DIR, 'pack.json'), 'utf8')) as { id?: unknown; version?: unknown };
-    if (typeof manifest.id !== 'string' || typeof manifest.version !== 'string') throw new Error('目录遍历技能包的清单缺少包名或版本');
+    if (typeof manifest.id !== 'string' || typeof manifest.version !== 'string') throw new Error('目录遍历 skill 包的清单缺少包名或版本');
     return { id: manifest.id, version: manifest.version, module: WALK_MODULE, sha256: sha256Hex(await readFile(join(PACK_DIR, WALK_MODULE))) };
   })());
 }

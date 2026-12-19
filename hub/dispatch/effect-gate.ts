@@ -21,12 +21,12 @@ const refutes=(outcomes:readonly CheckOutcome[]|undefined)=>Array.isArray(outcom
 function noConclusion(clause:2|7,id:string,outcomes:readonly CheckOutcome[]|undefined,row:AllowedEffect):EffectBoundaryError{
  const {check,verdict}=CONCLUSION[clause],all:readonly CheckOutcome[]=Array.isArray(outcomes)?outcomes:[],unknown=all.filter(outcome=>outcome.verdict==='inconc'||outcome.verdict==='error'||outcome.verdict==='none'),first=unknown[0],count=`${unknown.length}/${all.length}`;
  const [what,fix]=!first
-  ?[`没有给出任何结果，未取得${verdict}`,'请 Hub 管理员核对冻结包里该检查的声明和输出后重核同一参数对象']
+  ?[`没有给出任何结果，未取得${verdict}`,'请 Hub 管理员检查冻结包里该检查的声明和输出后重核同一参数对象']
   :first.data?.sandbox==='SANDBOX_UNAVAILABLE'
   ?[`没有运行完：Hub 的沙箱没能运行它（${count} 条结果是未知），未取得${verdict}`,'原样重核同一参数对象；仍出现时请 Hub 管理员按管理员日志里这次重核的沙箱记录处理']
   :[`没有给出${verdict}：${count} 条结果是未知${first.reason?`（${labelOf('reason',first.reason)}）`:''}，缺 ${first.missing??first.statement}`,'补上“缺”的内容后重核同一参数对象；没写下一步的，请 Hub 管理员按管理员日志处理'];
- const publicCause=!first?'没有可采用的检查结果':first.data?.sandbox==='SANDBOX_UNAVAILABLE'?'沙箱未能运行检查':first.reason?labelOf('reason',first.reason):'尚缺核对前提';
- return new EffectBoundaryError({...unconcluded(clause,`${check} ${id} ${what}`,fix,row),member_missing_facts:[{fact:`核对项目 ${id} 尚未取得${verdict}（${publicCause}）`,next_action:'请管理员核对该检查的声明输入与执行记录，补齐前提后重新核对'}]});
+ const publicCause=!first?'没有可采用的检查结果':first.data?.sandbox==='SANDBOX_UNAVAILABLE'?'沙箱未能运行检查':first.reason?labelOf('reason',first.reason):'尚缺检查前提';
+ return new EffectBoundaryError({...unconcluded(clause,`${check} ${id} ${what}`,fix,row),member_missing_facts:[{fact:`检查项目 ${id} 尚未取得${verdict}（${publicCause}）`,next_action:'请管理员检查该检查的声明输入与执行记录，补齐前提后重新检查'}]});
 }
 /** Whether a recorded intent consumes the effect row's budget: in-flight, frozen, disposed, unknown or effective jobs do; attempts proven never to have executed (not_sent, target_rejected, proven_not_executed) do not. */
 export function intentConsumesBudget(intent:Pick<Event,'body'>,events:readonly Event[]):boolean{
@@ -41,7 +41,7 @@ export function intentConsumesBudget(intent:Pick<Event,'body'>,events:readonly E
  return true;
 }
 export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationPort;workflows:Pick<WorkflowStore,'byDigest'>;recheck?:EffectCheckReplay;by:Principal;run:string;executor:string;definition:ExecutorDefinition;resolved_digest:string;now:()=>Date}){
- const detail=await o.runs.getRun(o.by,o.run);if(!detail)throw new Error('运行对当前账户不可用；请核对运行编号和读取权限');
+ const detail=await o.runs.getRun(o.by,o.run);if(!detail)throw new Error('运行对当前账户不可用；请检查运行编号和读取权限');
  const workflow=await o.workflows.byDigest(detail.run.pack_digest);
  const effects=workflow?RequirementsFile.parse(await workflow.readJson('requirements.json')).effects??[]:[];
  const d=o.definition;
@@ -86,18 +86,18 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
    trace.check('release.parameters.keys','派发参数字段集合与核验事实一致',derived?equal(Object.keys(parameters).sort(),Object.keys(derived).sort()):null,[releaseField('parameters.keys',derived?Object.keys(derived).sort():undefined,Object.keys(parameters).sort(),derived?equal(Object.keys(parameters).sort(),Object.keys(derived).sort()):null)],blocked);
    // The field sets are compared above; a build neither side names (a run locked to none) has no value to compare.
    for(const name of ['target','manifest_sha256','build','sha256','items','generator']){if(name==='build'&&derived&&!Object.hasOwn(derived,'build')&&!Object.hasOwn(parameters,'build'))continue;trace.check('release.parameters.'+name,'派发参数与重新读取的核验事实一致',derived?equal(parameters[name],derived[name]):null,[releaseField('parameters.'+name,derived?.[name],parameters[name],derived?equal(parameters[name],derived[name]):null)],blocked);}
-   trace.check('release.artifact','效果行产物要求项等于执行器指定要求项',row.release.artifact===d.proof.requirement,[releaseField('row.release.artifact',d.proof.requirement,row.release.artifact,row.release.artifact===d.proof.requirement)]);
+   trace.check('release.artifact','效果行产物要求等于执行器指定要求',row.release.artifact===d.proof.requirement,[releaseField('row.release.artifact',d.proof.requirement,row.release.artifact,row.release.artifact===d.proof.requirement)]);
    const latest=await trace.read('release.latest.read','当前受理结果读取完成',()=>o.runs.getRun(o.by,o.run));
    trace.check('release.latest.available','当前受理结果存在',!!latest?.latest,[releaseField('latest','present',!!latest?.latest,!!latest?.latest)]);
    for(const [index,key] of row.release.requirements.entries()){
      const requirement=workflow?.requirements.find(requirement=>requirement.key===key);
-     trace.check('release.requirements.'+index+'.declared','效果行的放行要求项在冻结包中声明',!!requirement,[releaseField('row.release.requirements.'+index,key,requirement?.key,!!requirement)]);
+     trace.check('release.requirements.'+index+'.declared','效果行的放行要求在冻结包中声明',!!requirement,[releaseField('row.release.requirements.'+index,key,requirement?.key,!!requirement)]);
      if(requirement?.target==='item'){
        const statuses=latest?.latest?.result.partitions.accepted.map(item=>{const position=item.requirements.findIndex(requirement=>requirement.requirement===key);return {position,status:item.requirements[position]?.status};});
-       trace.check('release.requirements.'+index+'.satisfied','当前受理条目的放行要求项全部满足',statuses?statuses.every(value=>value.status==='satisfied'):null,statuses?.map((value,item)=>releaseField('latest.partitions.accepted.'+item+'.requirements'+(value.position>=0?'.'+value.position+'.status':''),'satisfied',value.status,value.status==='satisfied'))??[]);
+       trace.check('release.requirements.'+index+'.satisfied','当前受理条目的放行要求全部满足',statuses?statuses.every(value=>value.status==='satisfied'):null,statuses?.map((value,item)=>releaseField('latest.partitions.accepted.'+item+'.requirements'+(value.position>=0?'.'+value.position+'.status':''),'satisfied',value.status,value.status==='satisfied'))??[]);
      }else{
        const values=latest?.latest?.result.cross_item.filter(claim=>claim.requirement===key);
-       trace.check('release.requirements.'+index+'.satisfied','当前运行级放行要求项有有效且未过期的通过主张',requirement&&values?values.length>0&&values.every(claim=>claim.statement.verdict==='pass'&&claim.validity.status==='valid'&&(!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())):null,values?.flatMap((claim)=>{const position=latest!.latest!.result.cross_item.indexOf(claim);return [releaseField('latest.cross_item.'+position+'.statement.verdict','pass',claim.statement.verdict,claim.statement.verdict==='pass'),releaseField('latest.cross_item.'+position+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),releaseField('latest.cross_item.'+position+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())];})??[]);
+       trace.check('release.requirements.'+index+'.satisfied','当前运行级放行要求有有效且未过期的通过主张',requirement&&values?values.length>0&&values.every(claim=>claim.statement.verdict==='pass'&&claim.validity.status==='valid'&&(!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())):null,values?.flatMap((claim)=>{const position=latest!.latest!.result.cross_item.indexOf(claim);return [releaseField('latest.cross_item.'+position+'.statement.verdict','pass',claim.statement.verdict,claim.statement.verdict==='pass'),releaseField('latest.cross_item.'+position+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),releaseField('latest.cross_item.'+position+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())];})??[]);
      }
    }
    return {checks:trace.checks,...(proof.input&&trace.checks.every(check=>check.satisfied===true)?{input:proof.input}:{}),latest};
@@ -117,7 +117,7 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
    },
    release:async row=>{
      const report=await inspectRelease(row);
-     if(!report.input)throw new ReleaseDiagnosticError('放行条件核对未完成',report.checks);
+     if(!report.input)throw new ReleaseDiagnosticError('放行条件检查未完成',report.checks);
      detail.latest=report.latest!.latest;
      return report.input;
    },budget,

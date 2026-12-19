@@ -25,7 +25,7 @@ export function checkReturnsFormat(index: unknown, where: string): void {
   if (said === null && !(Array.isArray(index.jobs) && index.jobs.some((job) => isRecord(job) && Array.isArray(job.rows) && job.rows.some(retiredRow)))) return;
   throw new CallFailure(
     'invalid_parameters',
-    `${where} 是升级前的包下载的上机返还（format ${said ?? '没有写'}，现行是 ${RETURNS_FORMAT}）：里面的判定词已经换了，这版不读它，也不替它换算`,
-    '用 download-returns 把这次上机的返还重新下载到新的目录（Hub 里的作业和结论没有变，下载时由 Hub 按现行判定词给出），再接着做',
+    `${where} 是升级前的包下载的测试执行返还（format ${said ?? '没有写'}，现行是 ${RETURNS_FORMAT}）：里面的判定词已经换了，这版不读它，也不替它换算`,
+    '用 download-returns 把这次测试执行的返还重新下载到新的目录（Hub 里的作业和结论没有变，下载时由 Hub 按现行判定词给出），再接着做',
   );
 }

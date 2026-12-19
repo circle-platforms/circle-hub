@@ -2,7 +2,7 @@
   "id": "cited_not_in_case",
   "source": "author",
   "check": "cited_commands",
-  "note": "发现引用了用例里没有的命令行（越界的 999）：那是模型的陈述，不是用例的事实，这里没有要核对的（findings_sources 送回修复）",
+  "note": "发现引用了用例里没有的命令行（越界的 999）：那是模型的陈述，不是用例的事实，这里没有要检查的（findings_sources 送回修复）",
   "subject": {
     "item": "sample:c1",
     "location": "src:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/kityminder@1/n/c1",

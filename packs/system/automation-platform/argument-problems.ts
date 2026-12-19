@@ -33,7 +33,7 @@ function valueAt(input: unknown, path: readonly PropertyKey[]): unknown {
 function bound(issue: { origin?: string; minimum?: unknown; maximum?: unknown }, least: boolean): string {
   const limit = least ? issue.minimum : issue.maximum;
   const unit = issue.origin === 'string' ? ' 个字符' : issue.origin === 'array' || issue.origin === 'set' ? ' 项' : '';
-  return `${least ? '至少' : '至多'} ${String(limit)}${unit}`;
+  return `${least ? '至少' : '最多'} ${String(limit)}${unit}`;
 }
 
 /** The problems of a failed parse of `input`, in the order the schema met them; `root` is the pointer of `input` in the arguments. */

@@ -35,7 +35,7 @@ const nameWritten = (name: string): boolean => documentsField.safeParse({ x: nam
 const WARRANT = /^[^\s\u0000-\u001f\u007f]{1,300}$/u;
 
 const listed = (documents: Readonly<Record<string, string>>): string => Object.entries(documents).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([slot, name]) => `${slot}=${name}`).join('、') || '没有登记';
-const notFound = (id: string): CliError => new CliError(`未找到：没有执行器 ${id}。`, '先用 circle-hub executor list 核对执行器编号。');
+const notFound = (id: string): CliError => new CliError(`未找到：没有执行器 ${id}。`, '先用 circle-hub executor list 检查执行器编号。');
 
 /** `executor show`: the stored definition as JSON (`--json`), or what a repair looks at, with the way to read the rest. */
 export async function showExecutor(output: Output, registry: Pick<ExecutorRegistry, 'readSource'>, id: string, json: boolean): Promise<void> {
@@ -62,9 +62,9 @@ export function documentChange(words: readonly string[], remove: readonly string
   for (const word of words) {
     const at = word.indexOf('=');
     const slot = word.slice(0, at), name = word.slice(at + 1);
-    if (at <= 0 || name === '') throw new UsageError(`参数无效：「${word.slice(0, 80)}」不是 <槽位>=<文档名>。请逐个写成 <槽位>=<文档名>。`);
-    if (!slotWritten(slot)) throw new UsageError(`参数无效：输入槽「${slot.slice(0, 80)}」的写法不对。槽位以小写字母开头，只用小写字母、数字和下划线。`);
-    if (!nameWritten(name)) throw new UsageError(`参数无效：文档名「${name.slice(0, 80)}」的写法不对。文档名以小写字母开头，只用小写字母、数字和连字符，至多 64 个字符。`);
+    if (at <= 0 || name === '') throw new UsageError(`参数无效：“${word.slice(0, 80)}”不是 <槽位>=<文档名>。请逐个写成 <槽位>=<文档名>。`);
+    if (!slotWritten(slot)) throw new UsageError(`参数无效：输入槽“${slot.slice(0, 80)}”的写法不对。槽位以小写字母开头，只用小写字母、数字和下划线。`);
+    if (!nameWritten(name)) throw new UsageError(`参数无效：文档名“${name.slice(0, 80)}”的写法不对。文档名以小写字母开头，只用小写字母、数字和连字符，最多 64 个字符。`);
     if (Object.hasOwn(set, slot)) throw new UsageError(`参数无效：输入槽 ${slot} 写了两次。每个输入槽只写一次。`);
     set[slot] = name;
   }

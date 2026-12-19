@@ -211,7 +211,7 @@ describe('the tag check (checks.ts tagSpelling): tag spellings consistent within
   });
 
   it('is total on odd subjects', () => {
-    // 没有 resource 是未声明，结论是 unknown，不能算已核对通过。
+    // 没有 resource 是未声明，结论是 unknown，不能算已检查通过。
     assert.deepEqual(tagSpelling({ subject: { subjects: [null, { id: 'x', tagVariants: [{ tag: 1 }] }] } }).map((o) => o.verdict), ['inconc']);
     assert.deepEqual(tagSpelling(null), []);
   });

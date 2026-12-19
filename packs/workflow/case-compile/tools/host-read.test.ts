@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import project from '../../test-bed/functions/project.ts';
+import { main } from './host-read.ts';
+import { NotReady, type CallTool, type ToolAnswer } from './open-compile.ts';
+
+function hostReadProjection(args: Record<string, unknown>) {
+  assert.equal(args.pack, 'test-bed');
+  const { inventory } = args.inputs as { inventory: { external: string } };
+  assert.equal(inventory.external, 'doc:doc:bed-topology');
+  const parameters = args.parameters as { booking: string; action: string; device: string; line: string };
+  assert.equal(args.predecessor, parameters.booking);
+  const model = {
+    schema: 'test-bed-manifest@1',
+    beds: [{
+      name: 'bed-a',
+      devices: [
+        { name: 'dev0', type: 'load-balancer', ipv4: ['192.0.2.10/26'], ipv6: [] },
+        { name: 'client0', type: 'client', ipv4: ['192.0.2.20/26'], ipv6: [] },
+      ],
+      services: [],
+      reserved: [],
+    }],
+  };
+  const output = project({
+    inputs: [{ slot: 'inventory', external: inventory.external, parser: 'json@1', sha256: 'a'.repeat(64), model }],
+    parameters,
+    context: { leases: { now: '2026-10-22T02:00:00.000Z', entries: [{ key: 'bed/bed-a/client0', until: null, mine: true }] } },
+  });
+  assert.ok(!('error' in output), JSON.stringify(output));
+  assert.deepEqual(output.items.map((row) => row.fields.action), ['read']);
+}
+
+const BOOKING = 'run_0' + 'a'.repeat(25);
+const observation = (output: string | null, truncated = false) => ({
+  run: {
+    run: 'run_0' + 'b'.repeat(25),
+    device_reads: [{
+      statement: {
+        text: '在 bed-a/client0 上读“uname -sr”：设备输出 2 行',
+        data: { label: 'bed-a/client0', line: 'uname -sr', has_output: output !== null, output, truncated, withheld: false },
+      },
+      qualifier: { epistemic: 'verified', provenance: 'observed', marks: ['target_reported', 'local_ops_not_excluded'], collected_at: '2026-01-02T03:04:05.000Z' },
+    }],
+  },
+});
+
+async function capture(run: () => Promise<number>) {
+  const write = process.stdout.write.bind(process.stdout);
+  const err = process.stderr.write.bind(process.stderr);
+  let out = '', errors = '';
+  process.stdout.write = ((chunk: string) => { out += chunk; return true; }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string) => { errors += chunk; return true; }) as typeof process.stderr.write;
+  try {
+    return { code: await run(), out, errors };
+  } finally {
+    process.stdout.write = write;
+    process.stderr.write = err;
+  }
+}
+
+const answering = (answer: ToolAnswer | Error, seen: Array<{ name: string; args: Record<string, unknown> }> = []) => (): CallTool => async (name, args) => {
+  seen.push({ name, args });
+  hostReadProjection(args);
+  if (answer instanceof Error) throw answer;
+  return answer;
+};
+
+test('host-read calls test-bed read action, creates host-reads directory with 0600 file, and never leaks token', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-'));
+  const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const line = 'uname -sr; which curl nghttp; ss -tlnp';
+  const got = await capture(() => main(
+    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', ` ${line} `, '--out', 'host-reads/env-client0.txt', '--bed', 'bed-a'],
+    async () => 'synthetic-token-1234',
+    answering({ failed: false, text: '合成', envelope: observation('Linux 6.6\n/usr/bin/curl', true) }, seen),
+    dir,
+  ));
+  assert.equal(got.code, 0, got.errors);
+  assert.deepEqual(seen, [{
+    name: 'start_run',
+    args: {
+      pack: 'test-bed',
+      inputs: { inventory: { external: 'doc:doc:bed-topology' } },
+      predecessor: BOOKING,
+      parameters: { action: 'read', booking: BOOKING, device: 'client0', line, bed: 'bed-a' },
+    },
+  }]);
+  assert.deepEqual(JSON.parse(got.out), {
+    read: true,
+    file: 'host-reads/env-client0.txt',
+    host: 'client0',
+    line,
+    lines: 2,
+    chars: 23,
+    truncated: true,
+  });
+  const outPath = join(dir, 'host-reads', 'env-client0.txt');
+  const kept = await readFile(outPath, 'utf8');
+  assert.equal((await stat(outPath)).mode & 0o777, 0o600);
+  assert.match(kept, /^# 主机 client0 对“uname -sr; which curl nghttp; ss -tlnp”的只读输出（2026-01-02T03:04:05\.000Z 读到）；目标自报，未排除本地操作；输出过长，已截断\n/);
+  assert.ok(kept.endsWith('Linux 6.6\n/usr/bin/curl\n'));
+  assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
+});
+
+test('host-read refuses mutating commands and workspace escapes locally before any Hub call', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-bad-'));
+  await mkdir(join(dir, 'existing-dir'), { recursive: true });
+  await writeFile(join(dir, 'real.txt'), 'x\n');
+  await symlink(join(dir, 'real.txt'), join(dir, 'link.txt'));
+  const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const cases: Array<[string[], number]> = [
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'rm -rf /tmp/x', '--out', 'host-reads/a.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr > /tmp/x', '--out', 'host-reads/a.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', '../outside.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'existing-dir'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'link.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', 'nope', '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/a.txt'], 65],
+  ];
+  for (const [argv, code] of cases) {
+    const got = await capture(() => main(argv, async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('ok') }, seen), dir));
+    assert.equal(got.code, code, argv.join(' '));
+    assert.match(got.errors, /^参数无效：/);
+  }
+  assert.deepEqual(seen, []);
+});
+
+test('host-read reports Hub failures or timeouts as {read:false, why} with exit 0 and writes no file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-err-'));
+  for (const [name, answer, pattern] of [
+    ['refused', { failed: true, text: '运行没有开出来', envelope: { errors: [{ code: 'test-bed.not_holder', message: '这台主机不是当前账户预订的', fix: '先预订' }] } }, /这台主机不是当前账户预订的/],
+    ['timeout', new NotReady('Hub 45 秒内没有答复 start_run'), /^Hub 45 秒内没有答复 start_run/],
+  ] as Array<[string, ToolAnswer | Error, RegExp]>) {
+    const rel = `host-reads/${name}.txt`;
+    const got = await capture(() => main(
+      ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', rel],
+      async () => 'synthetic-token-1234',
+      answering(answer),
+      dir,
+    ));
+    assert.equal(got.code, 0, name);
+    const parsed = JSON.parse(got.out) as { read: boolean; why: string };
+    assert.equal(parsed.read, false);
+    assert.match(parsed.why, pattern);
+    assert.equal(existsSync(join(dir, rel)), false, name);
+  }
+});

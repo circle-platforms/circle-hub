@@ -1,8 +1,8 @@
 ---
 name: recompose-adjudication
-description: 需要由独立账号依据冻结原件与真实记录裁定重组分歧或未知项时使用：只作客观证据裁决，不猜测替代答案。
+description: Adjudicate recomposition discrepancies or unknown items from an independent account using only frozen source artifacts and recorded Hub facts. Triggers on Chinese phrases like “裁定重组分歧”, “重组未知项裁决”, or “独立裁定重组结果”.
 ---
 
-# recompose-adjudication
+# Recomposition Adjudication
 
-只使用冻结原件和真实 Hub 记录。缺事实点名在等谁与提交前出口，不猜，不把模型判断当事实。
+Use only frozen original sources and recorded Hub facts. When facts are missing, name who is being waited on and the pre-submission exit condition instead of guessing or treating model judgments as facts.

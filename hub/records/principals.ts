@@ -441,19 +441,19 @@ export class PgPrincipals implements Principals {
         return;
       }
       const match = await this.#db.query('SELECT 1 FROM external_member_identities WHERE issuer=$1 AND subject=$2 AND owner=$3', [issuer, subject, by.id], tx);
-      if (!match.rowCount) throw new ConflictError('此身份或当前成员已有不同绑定');
+      if (!match.rowCount) throw new ConflictError('此身份或当前用户已有不同绑定');
     });
   }
 
   async unbindExternalIdentity(by: Principal, userId: string, issuer?: string): Promise<number> {
-    if (!USER_ID.test(userId)) throw new ConflictError('成员编号格式不对');
+    if (!USER_ID.test(userId)) throw new ConflictError('用户编号格式不对');
     return this.#db.transaction(async (tx) => {
       if (by.id === userId) {
         await this.lockActive(by, tx);
       } else {
         await this.#decider(tx, by, true);
         const found = await this.#db.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId], tx);
-        if (!found.rowCount) throw new ConflictError('成员不存在');
+        if (!found.rowCount) throw new ConflictError('用户不存在');
       }
       const removed = issuer === undefined
         ? await this.#db.query<{ issuer: string; subject: string }>(

@@ -12,11 +12,11 @@ export const MAX_PRIOR_HISTORY_CHARS = 48_000;
 export const MAX_TASK_BRIEF_CHARS = 80_000;
 export const MAX_ANOMALY_LINES = 5;
 
-export const MISSING_STEP_TRUNCATION_MSG = '这一步的设备输出不在保留的末尾 12,000 个字符内';
-export const MISSING_STEP_NOT_FOUND_MSG = '在保留的设备输出里没有找到这一步';
-export const AMBIGUOUS_STEP_MSG = '这一步的输出无法唯一定位';
-export const MISSING_EVIDENCE_CAVEAT = '取不到证据的步骤不要当作正确，也不要当作无关。';
-export const UNCONFIRMED_HYPOTHESIS_NOTE = '以下失败分析结论均标记为未确认假设（confidence: "hypothesis"）；编写或核对前须对照上述原始设备输出独立核对后再采纳或推翻。';
+export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step falls outside the retained trailing 12,000 chars';
+export const MISSING_STEP_NOT_FOUND_MSG = 'step not found in retained device output';
+export const AMBIGUOUS_STEP_MSG = 'step output could not be uniquely located';
+export const MISSING_EVIDENCE_CAVEAT = "Don't treat steps without located evidence as passing or irrelevant.";
+export const UNCONFIRMED_HYPOTHESIS_NOTE = 'All failure-attribution conclusions below are unconfirmed hypotheses (confidence: "hypothesis"); verify independently against the raw device outputs above before adopting or discarding them.';
 
 export interface PlanStepSummary { index: number; object: string; method: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; summary: string }
 export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; target?: string; commandText?: string; summary: string; isCleanup?: boolean }
@@ -168,10 +168,10 @@ function resolvePlanDataObject(
   data: Record<string, unknown>;
 } {
   if (!isRecord(raw)) {
-    throw new CallFailure("invalid_parameters", `${sourceLabel} 不是合法的单条用例计划 JSON 对象（期望 { item, handling, slots: { plan: [{ data: { steps|blocks } }] } } 或单条 data 对象）`, "提供单条计划对象，写成 {item,handling,slots:{plan:[{data:{steps或blocks}}]}} 或单条 data 对象");
+    throw new CallFailure("invalid_parameters", `${sourceLabel} 不是合法的单条测试用例计划 JSON 对象（应为 { item, handling, slots: { plan: [{ data: { steps|blocks } }] } } 或单条 data 对象）`, "提供单条计划对象，写成 {item,handling,slots:{plan:[{data:{steps或blocks}}]}} 或单条 data 对象");
   }
   if (Array.isArray(raw.items)) {
-    throw new CallFailure("invalid_parameters", `${sourceLabel} 是整批 submission.json（含 items 数组），--prior-plans 需要单条用例的计划 JSON（如 plans/01.json）或 plans/ 目录，请勿直接传入整批 submission.json`, "把 --prior-plans 指向 plans/<序号>.json 或 plans/ 目录，不传包含 items 数组的整批提交");
+    throw new CallFailure("invalid_parameters", `${sourceLabel} 是整批 submission.json（含 items 数组），--prior-plans 需要单条测试用例的计划 JSON（如 plans/01.json）或 plans/ 目录，不能直接传入整批 submission.json`, "把 --prior-plans 指向 plans/<序号>.json 或 plans/ 目录，不传包含 items 数组的整批提交");
   }
   const planRun =
     typeof raw.plan_run === 'string' && raw.plan_run.trim()
@@ -234,7 +234,7 @@ function resolvePlanDataObject(
       data: raw,
     };
   }
-  throw new CallFailure("invalid_parameters", `${sourceLabel} 不是合法的单条用例计划 JSON（期望含 slots.plan[0].data.steps/blocks 的 plans/<序号>.json 或计划目录）`, "提供含 slots.plan[0].data.steps 或 blocks 的单条计划文件，或指向该计划所在目录");
+  throw new CallFailure("invalid_parameters", `${sourceLabel} 不是合法的单条测试用例计划 JSON（应为含 slots.plan[0].data.steps/blocks 的 plans/<序号>.json 或计划目录）`, "提供含 slots.plan[0].data.steps 或 blocks 的单条计划文件，或指向该计划所在目录");
 }
 
 function blockCommandText(block: Record<string, unknown>): string {
@@ -268,7 +268,7 @@ export function parsePriorPlanSnapshot(
 ): PriorPlanSnapshot {
   const { item, planRun, handling, text, data } = resolvePlanDataObject(raw, sourceLabel);
   if (item && caseIds.size > 0 && !caseIds.has(item)) {
-    throw new CallFailure("invalid_parameters", `${sourceLabel} 属于原始用例 ${item}，与当前任务目标（${[...caseIds][0]}）不一致。禁止混入其他用例计划`, "选择当前用例 item 对应的单条计划文件，不混入其他用例的历史");
+    throw new CallFailure("invalid_parameters", `${sourceLabel} 属于测试用例 ${item}，与当前任务目标（${[...caseIds][0]}）不一致。不能混入其他测试用例计划`, "选择当前测试用例 item 对应的单条计划文件，不混入其他用例的历史");
   }
 
   const replacementsCount = Array.isArray(data.replacements) ? data.replacements.length : 0;
@@ -337,7 +337,7 @@ export function parsePriorPlanSnapshot(
       ...(target ? { target } : {}),
       ...(commandText ? { commandText } : {}),
       ...(isCleanup ? { isCleanup } : {}),
-      summary: `[块 ${i + 1}] ${bodyParts.join(' | ')}`,
+      summary: `[block ${i + 1}] ${bodyParts.join(' | ')}`,
     };
   });
 
@@ -352,7 +352,7 @@ export function parsePriorPlanSnapshot(
       op ? `op=${op}` : '',
       basis ? `basis=${basis}` : '',
     ].filter(Boolean).join(', ');
-    const summary = `[期望 ${i + 1}] ${flags ? `(${flags}) ` : ''}${JSON.stringify(expText)}`;
+    const summary = `[expect ${i + 1}] ${flags ? `(${flags}) ` : ''}${JSON.stringify(expText)}`;
     return {
       index: i + 1,
       text: expText,
@@ -399,18 +399,18 @@ export function diffPlanSnapshots(prev: PriorPlanSnapshot, curr: PriorPlanSnapsh
   const handlingChanged = prev.handling !== curr.handling ? { from: prev.handling, to: curr.handling } : undefined;
   const replacementsChanged = prev.replacementsCount !== curr.replacementsCount ? { from: prev.replacementsCount, to: prev.replacementsCount } : undefined;
   if (handlingChanged) lines.push(`~ handling: ${handlingChanged.from} -> ${handlingChanged.to}`);
-  if (replacementsChanged) lines.push(`~ replacements 条数: ${replacementsChanged.from} -> ${replacementsChanged.to}`);
+  if (replacementsChanged) lines.push(`~ replacements count: ${replacementsChanged.from} -> ${replacementsChanged.to}`);
   for (let idx = 0; idx < ops.length;) {
     if (ops[idx].kind === 'same') { idx++; continue; }
     const dels: string[] = [], adds: string[] = [];
     while (idx < ops.length && ops[idx].kind !== 'same') { if (ops[idx].kind === 'del') dels.push(ops[idx].line); else adds.push(ops[idx].line); idx++; }
     const paired = Math.min(dels.length, adds.length);
-    for (let k = 0; k < paired; k++) { modified.push(`${dels[k]} ==> ${adds[k]}`); lines.push(`~ 改动: ${dels[k]}  ==>  ${adds[k]}`); }
-    for (let k = paired; k < dels.length; k++) { removed.push(dels[k]); lines.push(`- 删去: ${dels[k]}`); }
-    for (let k = paired; k < adds.length; k++) { added.push(adds[k]); lines.push(`+ 新增: ${adds[k]}`); }
+    for (let k = 0; k < paired; k++) { modified.push(`${dels[k]} ==> ${adds[k]}`); lines.push(`~ changed: ${dels[k]}  ==>  ${adds[k]}`); }
+    for (let k = paired; k < dels.length; k++) { removed.push(dels[k]); lines.push(`- removed: ${dels[k]}`); }
+    for (let k = paired; k < adds.length; k++) { added.push(adds[k]); lines.push(`+ added: ${adds[k]}`); }
   }
   const unchanged = lines.length === 0;
-  if (unchanged) lines.push('（与上一轮相比，steps/blocks/expects/handling 原文未变化）');
+  if (unchanged) lines.push('(no diff in steps/blocks/expects/handling compared with previous round)');
   return { fromRound, toRound, ...(handlingChanged ? { handlingChanged } : {}), ...(replacementsChanged ? { replacementsChanged } : {}), added, removed, modified, unchanged, lines };
 }
 
@@ -483,7 +483,7 @@ function extractExcerptAt(rawLines: readonly string[], matchIndex: number): stri
     end++;
   }
   const sliceText = rawLines.slice(start, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd();
-  return sliceText.length > 1600 ? sliceText.slice(0, 1600) + '\n…（此步后续输出已按长度上限省略，完整原文见对应会话文件）' : sliceText;
+  return sliceText.length > 1600 ? sliceText.slice(0, 1600) + '\n... (step output clipped at length cap; see session file for full text)' : sliceText;
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -565,7 +565,7 @@ function collectCandidateLogLines(logText: string): string[] {
   if (hitIndices.size > 0) {
     return [...hitIndices].sort((a, b) => a - b).slice(0, 24).map((i) => lines[i]);
   }
-  return [...lines.slice(0, 8), '…（中间日志略）', ...lines.slice(-12)];
+  return [...lines.slice(0, 8), '... (middle log lines omitted)', ...lines.slice(-12)];
 }
 
 function inferSessionCandidates(
@@ -612,8 +612,8 @@ export function commandMatchesPlanSet(
   return false;
 }
 
-const RUNNER_OWN_NOTE = '（日志显示这条是执行器在步骤之外自己发的，不在本计划的步骤里）';
-const RUNNER_UNLOGGED_NOTE = '（运行日志里没有发这条命令的记录：是执行器自己发的，例如进出配置模式，不在本计划的步骤里）';
+const RUNNER_OWN_NOTE = ' (log shows executor issued this outside plan steps)';
+const RUNNER_UNLOGGED_NOTE = ' (unlogged in run log: issued by executor itself, e.g. entering/leaving config mode, not a plan step)';
 const runnerNote = (item: { runner_own?: true; unlogged?: true }): string => (item.unlogged ? RUNNER_UNLOGGED_NOTE : item.runner_own ? RUNNER_OWN_NOTE : '');
 
 export function extractCaseDeviceEvidence(params: {
@@ -699,7 +699,7 @@ export function extractCaseDeviceEvidence(params: {
   if (params.priorPlan && (params.priorPlan.steps.length > 0 || params.priorPlan.blocks.length > 0)) {
     const jobPlanRun = typeof matchedJob.plan_run === 'string' ? matchedJob.plan_run.trim() : '';
     if (params.priorPlan.planRun && jobPlanRun && params.priorPlan.planRun !== jobPlanRun) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划与设备返还不属于同一次运行（plan_run 不一致：${params.priorPlan.planRun} != ${jobPlanRun}），拒绝生成失配简报`, "成对选择同一 plan_run 的上一轮计划和设备返还后重新生成简报");
+      throw new CallFailure("invalid_parameters", `传入的上一轮计划与设备回传不属于同一次运行（plan_run 不一致：${params.priorPlan.planRun} != ${jobPlanRun}），拒绝生成失配简报`, "成对选择同一 plan_run 的上一轮计划和设备回传后重新生成简报");
     }
     const sameRun = Boolean(params.priorPlan.planRun && jobPlanRun && params.priorPlan.planRun === jobPlanRun);
     if (!sameRun) {
@@ -710,13 +710,13 @@ export function extractCaseDeviceEvidence(params: {
     const planCmdsUnq = planCmdsNorm.map(unquoteSimpleTokens);
 
     for (const sr of syntaxRejected) if (!sr.runner_own && !commandMatchesPlanSet(sr.command, planCmdsNorm, planCmdsUnq, true)) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备返还（--prior-returns）不属于同一次运行（syntax_rejected 命令“${sr.command}”不在该计划步骤中），拒绝生成简报`, "按 syntax_rejected 所属运行重新选择 --prior-plans 和 --prior-returns，保留原始命令和计划");
+      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（syntax_rejected 命令“${sr.command}”不在该计划步骤中），拒绝生成简报`, "按 syntax_rejected 所属运行重新选择 --prior-plans 和 --prior-returns，保留原始命令和计划");
     }
     for (const er of executionRefused) if (!er.runner_own && !commandMatchesPlanSet(er.command, planCmdsNorm, planCmdsUnq, er.echo_cut === true)) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备返还（--prior-returns）不属于同一次运行（execution_refused 命令“${er.command}”不在该计划步骤中），拒绝生成简报`, "按 execution_refused 所属运行重新选择 --prior-plans 和 --prior-returns，保留原始命令和计划");
+      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（execution_refused 命令“${er.command}”不在该计划步骤中），拒绝生成简报`, "按 execution_refused 所属运行重新选择 --prior-plans 和 --prior-returns，保留原始命令和计划");
     }
     for (const lc of extractExecutedLogCommands(logText)) if (!commandMatchesPlanSet(lc, planCmdsNorm, planCmdsUnq, false)) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备返还（--prior-returns）不属于同一次运行（log.txt 执行命令“${lc}”不在该计划步骤中），拒绝生成简报`, "核对 log.txt 所属运行，成对提供该次执行的原始计划与设备返还");
+      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（log.txt 执行命令“${lc}”不在该计划步骤中），拒绝生成简报`, "检查 log.txt 所属运行，成对提供该次执行的原始计划与设备回传");
     }
     if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts.values()].some((e) => e.text.length >= SESSION_RETENTION_NEAR_CHARS)) {
       const matchedAny = planCmdsNorm.some((cmd) => [...sessionRawLines.values()].some((raw) => findCommandCandidatesInSession(raw, cmd, planCmdsNorm).length > 0));
@@ -729,7 +729,7 @@ export function extractCaseDeviceEvidence(params: {
             if (info.body.length >= 3 && !leavesMode && !ownMark(info.body).runner_own) otherPromptedCmds.push(info.body);
           });
         }
-        if (otherPromptedCmds.length > 0) throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备返还（--prior-returns）不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“${otherPromptedCmds[0]}”等其他命令），拒绝生成简报`, "核对设备会话所属运行，提供与上一轮计划对应的未截断返还，不改写原始命令");
+        if (otherPromptedCmds.length > 0) throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“${otherPromptedCmds[0]}”等其他命令），拒绝生成简报`, "检查设备会话所属运行，提供与上一轮计划对应的未截断回传，不改写原始命令");
       }
     }
     }
@@ -819,7 +819,7 @@ export function extractCaseDeviceEvidence(params: {
   const resolvedExcerpts: Array<StepDeviceExcerpt | null> = new Array(locateTargets.length).fill(null);
 
   if (!hasSavedSessions) {
-    for (const t of locateTargets) if (t.source !== 'plan_step' || t.important) resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, found: false, missingNotice: '本次返还目录中未保存该用例的设备会话文本，无法逐行核对这一步的终端输出' };
+    for (const t of locateTargets) if (t.source !== 'plan_step' || t.important) resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, found: false, missingNotice: 'No device session text was saved in this returns directory; terminal output for this step cannot be inspected line-by-line.' };
   } else {
     const candidatesPerTargetSession = locateTargets.map((t) => new Map(sessionNames.map((s) => [s, findCommandCandidatesInSession(sessionRawLines.get(s)!, t.commandText, allCompetingCommands)])));
     const learnedObjectSession = new Map<string, string>(), byObjKey = new Map<string, Map<string, number>>();
@@ -972,8 +972,8 @@ export function extractCaseDeviceEvidence(params: {
     }
     const prefixNote =
       cleanText.length > INLINE_TAIL_CHARS
-        ? `[${primaryName} 仅展示解码后末尾 ${slice.length} / ${cleanText.length} 字符] `
-        : `[${primaryName} 共 ${cleanText.length} 字符（原始 ${primary.text.length} 字符）] `;
+        ? `[${primaryName}: showing decoded tail ${slice.length} / ${cleanText.length} chars] `
+        : `[${primaryName}: ${cleanText.length} chars (raw ${primary.text.length} chars)] `;
     const candidateTail = `${prefixNote}\n${slice}`;
     inlineTail =
       candidateTail.length > INLINE_TAIL_CHARS
@@ -1017,7 +1017,7 @@ export function extractCaseDeviceEvidence(params: {
   if (Array.isArray(params.returnsIndex.withheld)) {
     for (const e of params.returnsIndex.withheld) if (typeof e === 'string' && [...params.caseIds].some((id) => e.includes(id))) withheldNotes.push(e);
   }
-  for (const [sName, pathVal] of Object.entries(sessionFiles)) if (pathVal === null) withheldNotes.push(`会话 ${sName} 未保存或无权读取（sessions[${sName}]=null）`);
+  for (const [sName, pathVal] of Object.entries(sessionFiles)) if (pathVal === null) withheldNotes.push(`Session ${sName} unsaved or unreadable (sessions[${sName}]=null)`);
 
   const errorSignatures: string[] = [];
   const pushSig = (sig: string) => { if (sig && !errorSignatures.includes(sig)) errorSignatures.push(sig); };
@@ -1478,19 +1478,19 @@ function clipTextHeadTail(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   if (maxChars <= 60) return text.slice(0, maxChars);
   const headLen = Math.floor(maxChars * 0.58), tailLen = Math.max(0, maxChars - headLen - 24);
-  return `${text.slice(0, headLen)}\n…（中间省略 ${text.length - headLen - tailLen} 字符）\n${text.slice(text.length - tailLen)}`;
+  return `${text.slice(0, headLen)}\n... (${text.length - headLen - tailLen} chars omitted)\n${text.slice(text.length - tailLen)}`;
 }
 
-const clipTextTail = (text: string, maxChars: number): string => (text.length <= maxChars ? text : `…（前略 ${text.length - maxChars} 字符）\n${text.slice(text.length - maxChars)}`);
+const clipTextTail = (text: string, maxChars: number): string => (text.length <= maxChars ? text : `... (${text.length - maxChars} leading chars omitted)\n${text.slice(text.length - maxChars)}`);
 
 function renderAttributionLines(attr: PriorAttributionItem, heading: string): string[] {
-  const lines: string[] = ['', heading, `- 注意：${UNCONFIRMED_HYPOTHESIS_NOTE}`, `- 来源文件：${attr.sourceFile}`];
-  if (attr.layer || attr.disposition) lines.push(`- 排查层级 / 处置：${[attr.layer, attr.disposition].filter(Boolean).join(' / ')}`);
-  if (attr.judged) lines.push(...wrapProseLine('- 失败分析结论（未确认）：', attr.judged));
-  if (attr.remedy) lines.push(...wrapProseLine('- 建议下一步：', attr.remedy));
-  for (const q of attr.evidenceQuotes) lines.push(`- 引用证据原句：${q}`);
-  if (attr.defectCandidate) lines.push(`- 曾提出的 defect_candidate（待证）：期望=${attr.defectCandidate.expected}；实际=${attr.defectCandidate.actual}`);
-  if (attr.authorConflict) lines.push(`- 曾提出的 author_conflict（待证）：作者=${attr.authorConflict.author}；手册=${attr.authorConflict.manual}`);
+  const lines: string[] = ['', heading, `- Note: ${UNCONFIRMED_HYPOTHESIS_NOTE}`, `- Source file: ${attr.sourceFile}`];
+  if (attr.layer || attr.disposition) lines.push(`- Layer / disposition: ${[attr.layer, attr.disposition].filter(Boolean).join(' / ')}`);
+  if (attr.judged) lines.push(...wrapProseLine('- Attribution conclusion (unconfirmed): ', attr.judged));
+  if (attr.remedy) lines.push(...wrapProseLine('- Suggested next step: ', attr.remedy));
+  for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${q}`);
+  if (attr.defectCandidate) lines.push(`- Prior defect_candidate (unverified): expected=${attr.defectCandidate.expected}; actual=${attr.defectCandidate.actual}`);
+  if (attr.authorConflict) lines.push(`- Prior author_conflict (unverified): author=${attr.authorConflict.author}; manual=${attr.authorConflict.manual}`);
   return lines;
 }
 
@@ -1501,43 +1501,43 @@ export function renderPriorRoundsMarkdown(params: {
   interface RenderState { inlineTailMode: 'full' | 'trim' | 'omit'; logMode: 'full' | 'trim' | 'omit'; excerptMaxChars: number | 'omit'; planMode: 'full' | 'compact' | 'omit'; keepHistoryFromIndex: number; gateLimit: number }
   const assemble = (state: RenderState): { text: string; omissions: string[] } => {
     const omissions: string[] = [], headerLines: string[] = [
-      '## 上一轮与连续错误历史（同一原始用例，仅本案，程序生成）',
-      `- 当前轮次：第 ${params.currentRound} 轮（上限 ${params.streak.attemptLimit} 轮，剩余机会 ${params.streak.remainingAttempts} 次${params.streak.finalAttempt ? '；最后一次机会（已达本案重试上限，须充分核查再重交）' : ''}）`,
+      '## Prior rounds and recurring error history (this test case only, generated)',
+      `- Current round: ${params.currentRound} (limit ${params.streak.attemptLimit}, remaining attempts ${params.streak.remainingAttempts}${params.streak.finalAttempt ? '; final attempt—verify thoroughly before resubmitting' : ''})`,
     ];
-    if (params.streak.consecutiveSameError >= 2) headerLines.push(`- ⚠️ 连续同类错误提醒：同一原始用例已连续 ${params.streak.consecutiveSameError} 轮命中同类错误（${params.streak.repeatedSignature ?? params.streak.repeatedCategory ?? '未知类别'}）。下方仅原样列出历轮实际改动与报错对照，不替代编写模型/分析模型的独立判断。`);
-    if (params.streak.varyFormRequired) headerLines.push('- 须改换实现路径：连续两轮触发同码机械规则未受理或失败分析标记为已冻结，本轮须核查手册命令形态或前置条件后改换做法，勿仅微调字词重试。');
+    if (params.streak.consecutiveSameError >= 2) headerLines.push(`- Warning — recurring error: this test case hit the same error category ${params.streak.consecutiveSameError} rounds in a row (${params.streak.repeatedSignature ?? params.streak.repeatedCategory ?? 'unknown'}). Below are verbatim diffs and errors across rounds; judge independently.`);
+    if (params.streak.varyFormRequired) headerLines.push('- Change approach: the same mechanical gate code recurred for two rounds or prior attribution is frozen—check manual command forms and prerequisites instead of minor tweaks.');
 
     const historyLines: string[] = [];
     if (ordered.length > 0) {
-      historyLines.push('', '### 历轮变更与失败摘要（仅同一原始用例，按轮次顺序）');
+      historyLines.push('', '### Round-by-round changes and failure summary (this test case, chronological)');
       const startIdx = Math.min(state.keepHistoryFromIndex, ordered.length - 1);
-      if (startIdx > 0) omissions.push(`早期轮次变更摘要：${ordered.slice(0, startIdx).map((r) => `第 ${r.round} 轮`).join('、')}（共 ${startIdx} 轮）`);
+      if (startIdx > 0) omissions.push(`earlier round summaries: ${ordered.slice(0, startIdx).map((r) => `round ${r.round}`).join(', ')} (${startIdx} round(s))`);
       for (let idx = startIdx; idx < ordered.length; idx++) {
-        const r = ordered[idx], errLabel = r.errorSignatures.length ? r.errorSignatures.join('；') : '未记录报错签名';
-        historyLines.push(`- 第 ${r.round} 轮（${r.planSource ? `计划 ${r.planSource}` : '未附计划文件'}）：报错标识 ${errLabel}`);
+        const r = ordered[idx], errLabel = r.errorSignatures.length ? r.errorSignatures.join('; ') : 'no error signature recorded';
+        historyLines.push(`- Round ${r.round} (${r.planSource ? `plan ${r.planSource}` : 'no plan attached'}): errors ${errLabel}`);
         if (idx === startIdx && r.plan) {
           const entries = r.plan.isBlocks ? r.plan.blocks.map((b) => b.summary) : r.plan.steps.map((s) => s.summary);
-          for (const line of entries.slice(0, 12)) historyLines.push(`  · 初始步骤 ${line}`);
-          if (entries.length > 12) historyLines.push(`  · …（共 ${entries.length} 步，仅摘前 12 步）`);
-          for (const exp of r.plan.expects.slice(0, 8)) historyLines.push(`  · 初始期望 ${exp.summary}`);
+          for (const line of entries.slice(0, 12)) historyLines.push(`  · initial step ${line}`);
+          if (entries.length > 12) historyLines.push(`  · ... (${entries.length} steps total, first 12 shown)`);
+          for (const exp of r.plan.expects.slice(0, 8)) historyLines.push(`  · initial expect ${exp.summary}`);
         } else {
           const diff = params.streak.roundChanges.find((d) => d.toRound === r.round);
           if (diff) for (const line of diff.lines) historyLines.push(`  ${line}`);
-          else if (r.plan) historyLines.push(`  · 计划摘要：handling=${r.plan.handling}，共 ${r.plan.isBlocks ? r.plan.blocks.length + ' 块' : r.plan.steps.length + ' 步'}，${r.plan.expects.length} 条期望`);
+          else if (r.plan) historyLines.push(`  · plan summary: handling=${r.plan.handling}, ${r.plan.isBlocks ? r.plan.blocks.length + ' block(s)' : r.plan.steps.length + ' step(s)'}, ${r.plan.expects.length} expect(s)`);
         }
         const acceptedNotices = r.acceptedNotices ?? [];
         if (r === latest) {
-          if (r.gateRefusals.length > 0) historyLines.push(`  · Hub 没有受理，原因（共 ${r.gateRefusals.length} 条：${[...new Set(r.gateRefusals.map((g) => g.code))].join('、')}，详见下方）`);
-          if (acceptedNotices.length > 0) historyLines.push(`  · Hub 已受理，还缺（共 ${acceptedNotices.length} 项：${[...new Set(acceptedNotices.map((g) => g.code))].join('、')}，详见下方）`);
+          if (r.gateRefusals.length > 0) historyLines.push(`  · Hub did not accept (${r.gateRefusals.length}: ${[...new Set(r.gateRefusals.map((g) => g.code))].join(', ')}; see below)`);
+          if (acceptedNotices.length > 0) historyLines.push(`  · Hub accepted with pending items (${acceptedNotices.length}: ${[...new Set(acceptedNotices.map((g) => g.code))].join(', ')}; see below)`);
         } else {
           const pushHist = (list: readonly GateRefusalItem[], title: string, fixWord: string, omitWord: string) => {
             if (!list.length) return;
             const limit = Math.min(state.gateLimit, list.length);
-            for (const g of list.slice(0, limit)) historyLines.push(`  · ${title} [${g.code}${g.path ? ` @ ${g.path}` : ''}]：${g.message}${g.fix ? `（${fixWord}：${g.fix}）` : ''}`);
-            if (list.length > limit) omissions.push(`第 ${r.round} 轮历轮摘要内${omitWord}：保留前 ${limit} 条，省略 ${list.length - limit} 条`);
+            for (const g of list.slice(0, limit)) historyLines.push(`  · ${title} [${g.code}${g.path ? ` @ ${g.path}` : ''}]: ${g.message}${g.fix ? ` (${fixWord}: ${g.fix})` : ''}`);
+            if (list.length > limit) omissions.push(`round ${r.round} ${omitWord}: kept first ${limit}, omitted ${list.length - limit}`);
           };
-          pushHist(r.gateRefusals, 'Hub 没有受理，原因', '修复', '未受理原因');
-          pushHist(acceptedNotices, 'Hub 已受理，还缺', '待补', '已受理待补项');
+          pushHist(r.gateRefusals, 'Hub did not accept', 'fix', 'refusals');
+          pushHist(acceptedNotices, 'Hub accepted with pending items', 'pending', 'accepted notices');
         }
       }
     }
@@ -1546,81 +1546,81 @@ export function renderPriorRoundsMarkdown(params: {
     if (latest?.plan) {
       const plan = latest.plan, list = plan.isBlocks ? plan.blocks.map((b) => b.summary) : plan.steps.map((s) => s.summary);
       const fullPlanLines = [
-        '', `### 上一轮（第 ${latest.round} 轮）自动化用例全文摘要`,
-        `- handling: ${plan.handling}${plan.text ? `；计划说明：${plan.text}` : ''}；replacements=${plan.replacementsCount}`,
-        plan.isBlocks ? '- 分块列表（blocks）：' : '- 顺序步骤（steps）：', ...(list.length ? list.map((l) => `  ${l}`) : ['  （无步骤）']),
-        '- 断言期望（expects）：', ...(plan.expects.length ? plan.expects.map((e) => `  ${e.summary}`) : ['  （无期望）']),
+        '', `### Previous round (round ${latest.round}) full plan summary`,
+        `- handling: ${plan.handling}${plan.text ? `; note: ${plan.text}` : ''}; replacements=${plan.replacementsCount}`,
+        plan.isBlocks ? '- Blocks (blocks):' : '- Steps (steps):', ...(list.length ? list.map((l) => `  ${l}`) : ['  (no steps)']),
+        '- Assertions / expectations (expects):', ...(plan.expects.length ? plan.expects.map((e) => `  ${e.summary}`) : ['  (no expects)']),
       ];
-      if (state.planMode === 'omit') omissions.push(`上一轮自动化用例全文摘要（原 ${fullPlanLines.join('\n').length} 字符）`);
+      if (state.planMode === 'omit') omissions.push(`previous round full plan summary (${fullPlanLines.join('\n').length} chars)`);
       else if (state.planMode === 'compact') {
         const keptSteps = list.slice(0, 8), keptExpects = plan.expects.slice(0, 5);
-        planLines.push('', `### 上一轮（第 ${latest.round} 轮）自动化用例摘要（已压缩）`, `- handling: ${plan.handling}；总计 ${list.length} 项、${plan.expects.length} 条期望`,
-          ...keptSteps.map((l) => `  ${l}`), ...(list.length > keptSteps.length ? [`  …（省略其余 ${list.length - keptSteps.length} 项）`] : []),
-          ...keptExpects.map((e) => `  ${e.summary}`), ...(plan.expects.length > keptExpects.length ? [`  …（省略其余 ${plan.expects.length - keptExpects.length} 条期望）`] : []));
+        planLines.push('', `### Previous round (round ${latest.round}) plan summary (compact)`, `- handling: ${plan.handling}; ${list.length} item(s), ${plan.expects.length} expect(s)`,
+          ...keptSteps.map((l) => `  ${l}`), ...(list.length > keptSteps.length ? [`  ... (${list.length - keptSteps.length} more omitted)`] : []),
+          ...keptExpects.map((e) => `  ${e.summary}`), ...(plan.expects.length > keptExpects.length ? [`  ... (${plan.expects.length - keptExpects.length} more expects omitted)`] : []));
         const origChars = fullPlanLines.join('\n').length, keptChars = planLines.join('\n').length;
-        if (origChars > keptChars) omissions.push(`上一轮自动化用例步骤与期望（原 ${origChars} 字符 -> 保留 ${keptChars} 字符，省略 ${origChars - keptChars} 字符）`);
+        if (origChars > keptChars) omissions.push(`previous round steps/expects (${origChars} -> ${keptChars} chars, omitted ${origChars - keptChars})`);
       } else planLines.push(...fullPlanLines);
     }
 
     const deviceLines: string[] = [];
     if (latest?.deviceEvidence) {
       const dev = latest.deviceEvidence;
-      deviceLines.push('', `### 上一轮（第 ${latest.round} 轮）上机验证设备返回与报错步逐字输出`,
-        `- index.json 结论：run=${dev.verificationRun}，job=${dev.job}，verdict=${dev.verdict}${dev.runnerVerdict ? `，runner_verdict=${dev.runnerVerdict}` : ''}${dev.logFile ? `，log=${dev.logFile}` : ''}`,
-        ...(dev.notExecuted ? [`- 本轮没有在设备上执行，不算一次上机：${dev.notExecuted.reason}${dev.notExecuted.next_action ? `。下一步：${dev.notExecuted.next_action}` : ''}`] : []),
-        `- 证据边界：${MISSING_EVIDENCE_CAVEAT}`, ...(dev.passReview ? [`- pass_review 降级依据：${dev.passReview.where} -> ${dev.passReview.line}`] : []));
-      if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- 已保存设备会话长度（网关上限保留末尾 ${SESSION_RETAINED_CHARS} 字符）：${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} 字符`).join('、')}`);
-      if (dev.syntaxRejected.length > 0) deviceLines.push('- 语法拒绝（syntax_rejected）：', ...dev.syntaxRejected.map((sr) => `  · [${sr.session ?? '未知会话'}] ${sr.prompt ?? '(未知提示符)'} ${sr.command}${sr.token ? `（脱字符指向：${sr.token}）` : ''}${runnerNote(sr)}`));
-      if (dev.executionRefused.length > 0) deviceLines.push('- 执行拒绝（execution_refused）：', ...dev.executionRefused.map((er) => `  · [${er.session ?? '未知会话'}] ${er.prompt} ${er.command}${er.echo_cut ? ' [长命令回显被终端重绘截断]' : ''}${runnerNote(er)} => ${er.reply.join(' | ')}`));
-      if (dev.anomalyLines.length > 0) deviceLines.push('- 关键异常行（最多 5 条）：', ...dev.anomalyLines.map((l) => `  · ${l}`));
+      deviceLines.push('', `### Previous round (round ${latest.round}) test-execution returns and verbatim step outputs`,
+        `- index.json result: run=${dev.verificationRun}, job=${dev.job}, verdict=${dev.verdict}${dev.runnerVerdict ? `, runner_verdict=${dev.runnerVerdict}` : ''}${dev.logFile ? `, log=${dev.logFile}` : ''}`,
+        ...(dev.notExecuted ? [`- Not executed on device (does not count as a test-execution round): ${dev.notExecuted.reason}${dev.notExecuted.next_action ? `. Next: ${dev.notExecuted.next_action}` : ''}`] : []),
+        `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`, ...(dev.passReview ? [`- pass_review downgrade basis: ${dev.passReview.where} -> ${dev.passReview.line}`] : []));
+      if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths (gateway retains trailing ${SESSION_RETAINED_CHARS} chars): ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
+      if (dev.syntaxRejected.length > 0) deviceLines.push('- Syntax rejections (syntax_rejected):', ...dev.syntaxRejected.map((sr) => `  · [${sr.session ?? 'unknown session'}] ${sr.prompt ?? '(unknown prompt)'} ${sr.command}${sr.token ? ` (caret at: ${sr.token})` : ''}${runnerNote(sr)}`));
+      if (dev.executionRefused.length > 0) deviceLines.push('- Execution refusals (execution_refused):', ...dev.executionRefused.map((er) => `  · [${er.session ?? 'unknown session'}] ${er.prompt} ${er.command}${er.echo_cut ? ' [long command echo cut by terminal redraw]' : ''}${runnerNote(er)} => ${er.reply.join(' | ')}`));
+      if (dev.anomalyLines.length > 0) deviceLines.push('- Key anomaly lines (up to 5):', ...dev.anomalyLines.map((l) => `  · ${l}`));
       if (dev.stepExcerpts.length > 0) {
-        deviceLines.push('- 各关键步骤/命令在设备会话中的逐字摘录（区分 12,000 字符保留截断、输出无法唯一定位与未找到命令）：');
+        deviceLines.push('- Verbatim session excerpts per key step/command (distinguishing 12,000-char retention truncation, ambiguous location, and not found):');
         let excerptOmittedChars = 0, excerptTrimmedCount = 0;
         for (const step of dev.stepExcerpts) {
-          const hdr = step.stepIndex !== undefined ? `第 ${step.stepIndex} 步` : step.source;
+          const hdr = step.stepIndex !== undefined ? `Step ${step.stepIndex}` : step.source;
           if (step.found && step.excerpt) {
-            if (state.excerptMaxChars === 'omit') { excerptOmittedChars += step.excerpt.length; excerptTrimmedCount++; deviceLines.push(`  · ${hdr} \`${step.commandText}\`（来自 ${step.sessionName}）：已省略原文 ${step.excerpt.length} 字符`); }
-            else if (step.excerpt.length > state.excerptMaxChars) { const c = clipTextHeadTail(step.excerpt, state.excerptMaxChars); excerptOmittedChars += step.excerpt.length - c.length; excerptTrimmedCount++; deviceLines.push(`  · ${hdr} \`${step.commandText}\`（来自 ${step.sessionName}）：`, '```text', c, '```'); }
-            else deviceLines.push(`  · ${hdr} \`${step.commandText}\`（来自 ${step.sessionName}）：`, '```text', step.excerpt, '```');
-          } else deviceLines.push(`  · ${hdr} \`${step.commandText}\`：${step.missingNotice ?? MISSING_STEP_NOT_FOUND_MSG}`);
+            if (state.excerptMaxChars === 'omit') { excerptOmittedChars += step.excerpt.length; excerptTrimmedCount++; deviceLines.push(`  · ${hdr} \`${step.commandText}\` (from ${step.sessionName}): omitted ${step.excerpt.length} chars`); }
+            else if (step.excerpt.length > state.excerptMaxChars) { const c = clipTextHeadTail(step.excerpt, state.excerptMaxChars); excerptOmittedChars += step.excerpt.length - c.length; excerptTrimmedCount++; deviceLines.push(`  · ${hdr} \`${step.commandText}\` (from ${step.sessionName}):`, '```text', c, '```'); }
+            else deviceLines.push(`  · ${hdr} \`${step.commandText}\` (from ${step.sessionName}):`, '```text', step.excerpt, '```');
+          } else deviceLines.push(`  · ${hdr} \`${step.commandText}\`: ${step.missingNotice ?? MISSING_STEP_NOT_FOUND_MSG}`);
         }
-        if (excerptOmittedChars > 0) omissions.push(`关键步骤设备逐字摘录（共 ${excerptTrimmedCount} 步，省略 ${excerptOmittedChars} 字符）`);
+        if (excerptOmittedChars > 0) omissions.push(`key step verbatim excerpts (${excerptTrimmedCount} step(s), omitted ${excerptOmittedChars} chars)`);
       }
     const pushClipped = (label: string, text: string, mode: 'full' | 'trim' | 'omit', limit: number, headingLine: string) => {
       if (!text) return;
-      if (mode === 'omit') { omissions.push(`${label}（原 ${text.length} 字符）`); return; }
+      if (mode === 'omit') { omissions.push(`${label} (${text.length} chars)`); return; }
       const c = mode === 'trim' && text.length > limit ? clipTextTail(text, limit) : text;
-      if (c !== text) omissions.push(`${label}（原 ${text.length} 字符 -> 保留 ${c.length} 字符）`);
+      if (c !== text) omissions.push(`${label} (${text.length} -> ${c.length} chars)`);
       deviceLines.push(headingLine, '```text', c, '```');
     };
-    pushClipped('上一轮 log.txt 摘要', dev.logExcerpt, state.logMode, 1500, '- log.txt 摘要：');
-    pushClipped('设备会话末尾原话摘录', dev.inlineTail, state.inlineTailMode, 1200, '- 设备会话末尾原话摘录（仅作上下文对照）：');
-    if (dev.withheldNotes.length > 0) deviceLines.push('- 权限受限或未保存的返回项：', ...dev.withheldNotes.map((w) => `  · ${w}`));
+    pushClipped('previous round log.txt excerpt', dev.logExcerpt, state.logMode, 1500, '- log.txt excerpt:');
+    pushClipped('device session tail excerpt', dev.inlineTail, state.inlineTailMode, 1200, '- Device session tail excerpt (context only):');
+    if (dev.withheldNotes.length > 0) deviceLines.push('- Withheld or unsaved return items:', ...dev.withheldNotes.map((w) => `  · ${w}`));
   } else if (latest && latest.gateRefusals.length === 0) {
-    deviceLines.push('', `### 上一轮（第 ${latest.round} 轮）设备返回`, '- 未传入上一轮设备返还目录（returns），无法展示设备终端输出。', `- 证据边界：${MISSING_EVIDENCE_CAVEAT}`);
-  } else if (!latest) deviceLines.push(`- 证据边界：${MISSING_EVIDENCE_CAVEAT}`);
+    deviceLines.push('', `### Previous round (round ${latest.round}) device returns`, '- No prior returns directory provided; device terminal output unavailable.', `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
+  } else if (!latest) deviceLines.push(`- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
 
   const gateLines: string[] = [];
   const pushNotices = (items: readonly GateRefusalItem[], title: string, fixLabel: string, omitLabel: string) => {
     if (!latest || !items.length) return;
-    gateLines.push('', `### 上一轮（第 ${latest.round} 轮）${title}`);
+    gateLines.push('', `### Previous round (round ${latest.round}) ${title}`);
     const limit = Math.min(state.gateLimit, items.length);
-    for (const g of items.slice(0, limit)) gateLines.push(`- [${g.code}]${g.path ? ` 路径 ${g.path}` : ''}：${g.message}${g.fix ? `；${fixLabel}：${g.fix}` : ''}`);
-    if (items.length > limit) omissions.push(`${omitLabel}（保留前 ${limit} 条，省略 ${items.length - limit} 条）`);
+    for (const g of items.slice(0, limit)) gateLines.push(`- [${g.code}]${g.path ? ` path ${g.path}` : ''}: ${g.message}${g.fix ? `; ${fixLabel}: ${g.fix}` : ''}`);
+    if (items.length > limit) omissions.push(`${omitLabel} (kept first ${limit}, omitted ${items.length - limit})`);
   };
-  if (latest) pushNotices(latest.gateRefusals, 'Hub 没有受理，原因', '修复要求', '上一轮 Hub 没有受理原因');
-  if (latest) pushNotices(latest.acceptedNotices ?? [], 'Hub 已受理，还缺', '待补说明', '上一轮 Hub 已受理待补项');
+  if (latest) pushNotices(latest.gateRefusals, 'Hub did not accept', 'fix', 'previous round Hub refusals');
+  if (latest) pushNotices(latest.acceptedNotices ?? [], 'Hub accepted with pending items', 'pending', 'previous round accepted notices');
 
   const attrLines: string[] = [];
   if (latest?.attribution) {
-    const a = latest.attribution, h = a.roundRecorded !== false && a.round !== null ? `### 上一轮（第 ${a.round} 轮）失败分析结论与下一步（confidence: "${a.confidence}"，未确认假设）` : `### 最近一次失败分析（轮次未记录）（confidence: "${a.confidence}"，未确认假设）`;
+    const a = latest.attribution, h = a.roundRecorded !== false && a.round !== null ? `### Previous round (round ${a.round}) failure attribution (confidence: "${a.confidence}", unconfirmed hypothesis)` : `### Latest failure attribution (round unrecorded) (confidence: "${a.confidence}", unconfirmed hypothesis)`;
     attrLines.push(...renderAttributionLines(a, h));
   }
   if (params.unrecordedAttribution && !(latest?.attribution && latest.attribution.sourceFile === params.unrecordedAttribution.sourceFile && latest.attribution.judged === params.unrecordedAttribution.judged)) {
-    attrLines.push(...renderAttributionLines(params.unrecordedAttribution, `### 最近一次失败分析（轮次未记录）（confidence: "${params.unrecordedAttribution.confidence}"，未确认假设）`));
+    attrLines.push(...renderAttributionLines(params.unrecordedAttribution, `### Latest failure attribution (round unrecorded) (confidence: "${params.unrecordedAttribution.confidence}", unconfirmed hypothesis)`));
   }
   const allLines = [...headerLines, ...historyLines, ...planLines, ...deviceLines, ...gateLines, ...attrLines];
-  if (omissions.length > 0) allLines.push('', `### 历史上下文篇幅控制与省略披露（上限 ${budget} 字符）`, '- 触发篇幅上限，已按固定顺序缩减以下低优先级原文（关键报错、机械规则未受理条文与待证失败分析已优先保留）：', ...omissions.map((o) => `- 已省略/缩减：${o}`));
+  if (omissions.length > 0) allLines.push('', `### History context budget and omissions disclosure (cap ${budget} chars)`, '- Budget reached; trimmed lower-priority raw text in fixed order (key errors, mechanical gate refusals, and unconfirmed attribution preserved):', ...omissions.map((o) => `- Omitted/trimmed: ${o}`));
   return { text: allLines.join('\n'), omissions };
   };
 
@@ -1635,7 +1635,7 @@ export function renderPriorRoundsMarkdown(params: {
     () => { state.gateLimit = 5; }, () => { state.gateLimit = 2; },
   ];
   for (const applyStep of steps) { applyStep(); rendered = assemble(state); if (rendered.text.length <= budget) return rendered.text; }
-  const marker = `\n…（已达篇幅上限 ${budget} 字符，截断 ${Math.max(0, rendered.text.length - budget + 48)} 字符）`;
+  const marker = `\n... (reached ${budget}-char budget; truncated ${Math.max(0, rendered.text.length - budget + 48)} chars)`;
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 

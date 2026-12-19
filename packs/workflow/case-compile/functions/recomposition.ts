@@ -54,7 +54,7 @@ function diagnose(runInput: any, resultInput: any, context: any, source: string,
     const targetOf = () => run.body.items?.find((i: any) => i.fields?.source_ref === source && i.fields?.node === node);
     if (late) {
         if (run.body.run !== late.run) return problem(`recomposition_run 是重组运行 ${run.body.run} 的运行记录，recomposition_result 绑的却是重组运行 ${late.run}；两个槽写同一个重组运行，用 open-compile 重开计划运行`);
-        if (!acceptsPack(run.body.pack, T.packs.stage)) return problem('这份重组后的用例使用的技能版本不受支持；请使用当前技能重新做用例重组');
+        if (!acceptsPack(run.body.pack, T.packs.stage)) return problem('这份重组后的用例使用的 skill 版本不受支持；请使用当前 skill 重新做用例重组');
         if (run.body.product !== context.product || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品或产品包与本运行不同；按本运行的产品和构建重新重组`);
         if (!targetOf()) return problem(`重组运行 ${run.body.run} 里没有这条用例（脑图节点 ${node}）；用同一份脑图原件重组`);
     }
@@ -63,22 +63,22 @@ function diagnose(runInput: any, resultInput: any, context: any, source: string,
         if (late && resultInput == null) return { text: `重组运行 ${late.run} 还没有已受理提交${late.missing ? `（Hub 的答复：${late.missing}）` : ''}；等这一条在重组运行 ${late.run} 单条提交并被受理`, waiting: 'no_result', item: target?.id ?? null };
         return problem(`recomposition_result 绑的是 ${kindOf(resultInput)} ${named(resultInput)}，不是重组运行已受理的结果；${how}`);
     }
-    if (!acceptsPack(run.body.pack, T.packs.stage)) return problem('这份重组后的用例使用的技能版本不受支持；请使用当前技能重新做用例重组');
+    if (!acceptsPack(run.body.pack, T.packs.stage)) return problem('这份重组后的用例使用的 skill 版本不受支持；请使用当前 skill 重新做用例重组');
     if (result.body.schema !== 'validation@1' || result.body.run !== run.body.run) return problem(`recomposition_result 不是重组运行 ${run.body.run} 的结果（它属于 ${result.body.run}）`);
-    if (result.body.acceptance !== 'accepted') return problem(`重组运行 ${run.body.run} 的这份结果没有被受理；按它的回执改正重交，受理后再绑定`);
+    if (result.body.acceptance !== 'accepted') return problem(`重组运行 ${run.body.run} 的这份结果没有被受理；按它的回执改正重新提交，受理后再绑定`);
     if (result.body.locks?.pack !== run.body.pack || result.body.locks?.pack_digest !== run.body.pack_digest) return problem(`重组结果锁定的包和重组运行 ${run.body.run} 的包不一致`);
     if (run.body.product !== context.product || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品或产品包与本运行不同；按本运行的产品和构建重新重组`);
     if (!target) return problem(`重组运行 ${run.body.run} 里没有这条用例（脑图节点 ${node}）；用同一份脑图原件重组`);
     const row = Object.values(result.body.partitions ?? {}).flatMap((v: any) => Array.isArray(v) ? v : []).find((i: any) => i.item === target.id);
     const status = row?.requirements?.find((r: any) => r.requirement === 'record')?.status;
     if (status !== 'satisfied') {
-        if (!late) return problem(`重组运行 ${run.body.run} 里这条用例的 record 要求项没有满足；按重组回执补齐后重交`);
+        if (!late) return problem(`重组运行 ${run.body.run} 里这条用例的 record 要求没有满足；按重组回执补齐后重新提交`);
         const state = status === 'unsatisfied' ? 'unsatisfied' : status === 'pending' ? 'pending' : 'uncovered';
-        return { text: `重组运行 ${run.body.run} 最近受理的结果 ${result.reference.slice(0, 16)}… 里${state === 'uncovered' ? `没有这一条（条目 ${target.id}）的 record 要求项` : `这一条（条目 ${target.id}）的 record 要求项 status 为 ${state}`}；等这一条在重组运行 ${run.body.run} 单条提交并被受理`, waiting: state, item: target.id };
+        return { text: `重组运行 ${run.body.run} 最近受理的结果 ${result.reference.slice(0, 16)}… 里${state === 'uncovered' ? `没有这一条（条目 ${target.id}）的 record 要求` : `这一条（条目 ${target.id}）的 record 要求 status 为 ${state}`}；等这一条在重组运行 ${run.body.run} 单条提交并被受理`, waiting: state, item: target.id };
     }
     const claim = row.requirements.find((r: any) => r.requirement === 'record').claims?.find((c: any) => c.warrant?.producer === 'model' && c.validity?.status === 'valid' && c.statement?.data?.schema === T.record && c.statement.data.test_case_identifier?.source_ref === source && c.statement.data.test_case_identifier?.node === node);
     if (late && claim?.statement.data.status === 'inconc') return { text: `重组运行 ${run.body.run} 最近受理的结果 ${result.reference.slice(0, 16)}… 里这一条（条目 ${target.id}）的记录 status 为 inconc；等这一条补齐后在重组运行 ${run.body.run} 单条提交并被受理`, waiting: 'inconc', item: target.id };
-    return problem('重组记录不完整，或它的前驱与重组运行不同；按重组回执补齐后重交');
+    return problem('重组记录不完整，或它的前驱与重组运行不同；按重组回执补齐后重新提交');
 }
 
 const DECLARED = PLAN_DATA + '/recomposition';
@@ -105,8 +105,8 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
         : (where.item === undefined ? '冻结条目文件 items/<序号>.json ' : `冻结条目文件 items/<序号>.json（里面的 id 是 ${where.item}）`);
     const at = late ? LATE_DISCLOSED : DISCLOSED;
     const disclosed = late
-        ? `${file}${at}（late.json 由 download-run.ts 或 refresh-late.ts 写，是 Hub 这次核对时取的最近受理的重组结果）：record_sha256 在 ${at}/record_sha256，case_id 在 ${at}/record/test_case_identifier/id，期望判断依据在 ${at}/record/expected_results/slots，receipt 在 ${at}/receipt（只披露，不核对）`
-        : `${file}的 ${DISCLOSED}：receipt 在 ${DISCLOSED}/receipt，case_id 在 ${DISCLOSED}/record/test_case_identifier/id，期望判断依据在 ${DISCLOSED}/record/expected_results/slots`;
+        ? `${file}${at}（late.json 由 download-run.ts 或 refresh-late.ts 写，是 Hub 这次检查时取的最近受理的重组结果）：record_sha256 在 ${at}/record_sha256，case_id 在 ${at}/record/test_case_identifier/id，预期结果判断依据在 ${at}/record/expected_results/slots，receipt 在 ${at}/receipt（只披露，不检查）`
+        : `${file}的 ${DISCLOSED}：receipt 在 ${DISCLOSED}/receipt，case_id 在 ${DISCLOSED}/record/test_case_identifier/id，预期结果判断依据在 ${DISCLOSED}/record/expected_results/slots`;
     const sentence = (slot: any) => { const atom = atomOf(slot); return `reference ${shownValue(atom?.quote_ref)}，text ${shownValue(atom?.text)}`; };
     if (!use) {
         const rows = slotsRead().map(slot => ({ slot: slot.slot_id, assertions: serving(slot), sentence: sentence(slot) }));
@@ -117,7 +117,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
             seen: '没有这个字段',
             also: [
                 `值都在${disclosed}；编写简报 briefs/<序号>.md 的计划文件外壳里已经填好同样的 recomposition`,
-                `各期望判断依据可用的断言 id（引文与它的用例原句相同，平面计划是 expects 从 1 起的序号写成字符串，分块计划是断言自己的 id）：${rows.map(row => row.assertions.length ? `${row.slot} 用 ${listed(row.assertions)}` : `${row.slot} 本计划没有断言引用它的用例原句（${row.sentence}），先写这样的断言`).join('，')}`,
+                `各预期结果判断依据可用的断言 id（引文与它的用例原句相同，平面计划是 expects 从 1 起的序号写成字符串，分块计划是断言自己的 id）：${rows.map(row => row.assertions.length ? `${row.slot} 用 ${listed(row.assertions)}` : `${row.slot} 本计划没有断言引用它的用例原句（${row.sentence}），先写这样的断言`).join('，')}`,
             ],
             next: `在 ${PLAN_DATA} 里加上 "recomposition": ${declaration}`,
         }));
@@ -134,7 +134,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
             place: [wrongReceipt ? `${DECLARED}/receipt` : '', wrongDigest ? `${DECLARED}/record_sha256` : '', wrongCase ? `${DECLARED}/case_id` : ''].filter(Boolean).join('、'),
             seen: [wrongReceipt ? `receipt ${shownValue(use.receipt)}` : '', wrongDigest ? `record_sha256 ${shownValue(use.record_sha256)}` : '', wrongCase ? `case_id ${shownValue(use.case_id)}` : ''].filter(Boolean).join('，'),
             allowed: [wrongReceipt ? `receipt 只能是 ${shownValue(proof.receipt)}` : '', wrongDigest ? `record_sha256 只能是 ${shownValue(digest)}` : '', wrongCase ? `case_id 只能是 ${shownValue(caseId)}` : ''].filter(Boolean),
-            also: [`这些值披露在${disclosed}`, ...(late && wrongDigest ? ['这一条的重组记录按 record_sha256 核对：同一重组运行里别的用例被受理只换 receipt，不换这个值；这个值变了，说明这一条的重组记录重新被受理过，计划要按新记录核对改写'] : [])],
+            also: [`这些值披露在${disclosed}`, ...(late && wrongDigest ? ['这一条的重组记录按 record_sha256 检查：同一重组运行里别的用例被受理只换 receipt，不换这个值；这个值变了，说明这一条的重组记录重新被受理过，计划要按新记录检查改写'] : [])],
             next: '照允许的值改写',
         }), 'fail');
         return issues;
@@ -144,19 +144,19 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
     for (const [i, row] of use.slots.entries()) {
         if (!recordSlots.some((s: any) => s.slot_id === row.slot))
             note(refusalText({
-                what: '对应关系里有重组记录之外的期望判断依据',
+                what: '对应关系里有重组记录之外的预期结果判断依据',
                 place: `${DECLARED}/slots/${i}/slot`,
                 seen: shownValue(row.slot),
                 allowed: slotIds,
-                next: '改成允许的期望判断依据，或删去这一行',
+                next: '改成允许的预期结果判断依据，或删去这一行',
             }), 'fail');
         for (const [j, id] of row.assertions.entries()) {
             if (assigned.has(id))
                 note(refusalText({
-                    what: '不同的期望判断依据不能共用一个断言',
+                    what: '不同的预期结果判断依据不能共用一个断言',
                     place: `${DECLARED}/slots/${i}/assertions/${j}`,
                     seen: `断言 ${shownValue(id)} 已经列在 ${assigned.get(id)} 下，又列在 ${row.slot} 下`,
-                    next: `每个断言只列在一个期望判断依据下；${row.slot} 另选断言 id（本计划的断言 id：${listed(expects.map(e => e.identity))}）`,
+                    next: `每个断言只列在一个预期结果判断依据下；${row.slot} 另选断言 id（本计划的断言 id：${listed(expects.map(e => e.identity))}）`,
                 }), 'fail');
             else
                 assigned.set(id, row.slot);
@@ -167,7 +167,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
         if (rows.length !== 1 || !rows[0].assertions.length) {
             const offered = serving(slot);
             note(refusalText({
-                what: `重组记录里的期望判断依据 ${slot.slot_id} 还没有自己的断言`,
+                what: `重组记录里的预期结果判断依据 ${slot.slot_id} 还没有自己的断言`,
                 place: `${DECLARED}/slots`,
                 seen: rows.length === 1 ? `${slot.slot_id} 的一行 assertions 是空的` : `${slot.slot_id} 写了 ${rows.length} 行`,
                 allowed: offered,
@@ -183,7 +183,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                 const offered = serving(slot);
                 if (!e)
                     note(refusalText({
-                        what: `期望判断依据 ${slot.slot_id} 列的断言不在本计划里`,
+                        what: `预期结果判断依据 ${slot.slot_id} 列的断言不在本计划里`,
                         place: `${DECLARED}/slots/${rowIndex}/assertions/${j}`,
                         seen: shownValue(id),
                         allowed: expects.map(x => x.identity),
@@ -197,7 +197,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                         slot.criterion_id !== undefined && e.criterion !== slot.criterion_id ? `criterion 是 ${shownValue(e.criterion)}，应是 ${shownValue(slot.criterion_id)}` : '',
                     ].filter(Boolean);
                     note(refusalText({
-                        what: `期望判断依据 ${slot.slot_id} 的断言 ${shownValue(id)} 与它的用例原句对不上`,
+                        what: `预期结果判断依据 ${slot.slot_id} 的断言 ${shownValue(id)} 与它的用例原句对不上`,
                         place: `${PLAN_DATA}${e.origin ?? `/expects/${e.index}`}/quote`,
                         seen: differs.join('，'),
                         next: `把这条断言的引文改成 ${slot.slot_id} 的用例原句（${sentence(slot)}），或在 recomposition 里为 ${slot.slot_id} 改列引文已经是它的断言${offered.length ? `：${listed(offered)}` : ''}`,

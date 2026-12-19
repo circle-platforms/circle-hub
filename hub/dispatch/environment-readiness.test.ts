@@ -6,7 +6,7 @@ import type { ExecutorRegistry, RegisteredExecutor } from './executors.ts';
 import { definition } from './testing/definition.ts';
 import { readEnvironmentReadiness, createEnvironmentReadiness, type EnvironmentReadinessSources } from './environment-readiness.ts';
 
-const member: Principal = { id: 'usr_' + '0'.repeat(26), role: 'user', name: '合成成员' };
+const member: Principal = { id: 'usr_' + '0'.repeat(26), role: 'user', name: '合成用户' };
 const instant = '2026-11-14T00:00:00.000Z';
 const bytes = Buffer.from('synthetic-local-evidence'), hash = sha256Hex(bytes);
 function fixture() {
@@ -31,7 +31,8 @@ test('local readiness verifies actor-readable SHA evidence without probing, secr
   const report = await readEnvironmentReadiness(f.sources, { ...member, role: 'admin' }, 'synthetic-target');
   assert.equal(report.observed_at, instant); assert.equal(report.target, 'synthetic-target');
   assert.equal(verdict(report, 'manifest'), true); assert.equal(verdict(report, 'evidence.0.0'), true);
-  assert.equal(verdict(report, 'manifest_freshness'), null); assert.equal(verdict(report, 'baseline'), null);
+  assert.equal(verdict(report, 'manifest_freshness'), null);
+  assert.equal(report.executors[0].checks.some(check => check.condition === 'baseline' || check.condition.startsWith('baseline.')), false);
   assert.equal(verdict(report, 'local_leases_clear'), true); assert.deepEqual(report.executors[0].occupancy, []);
   assert.deepEqual(f.reads, [hash, hash]);
   assert.ok(report.limitations.some(line => line.includes('不表示物理环境空闲')));
@@ -96,19 +97,15 @@ test('local lease occupancy never returns holder identities and a failed read st
   assert.equal(failed.executors[0].occupancy, null); assert.equal(verdict(failed, 'local_leases_clear'), null);
 });
 
-test('baseline registration is metadata-only, absent is false and failed metadata reads are unknown', async () => {
+// Owner decision: bed baseline registration check is removed from readiness; unregistered bed_state probes must not fail readiness or leak probe details.
+test('unregistered bed_state probes do not add failing baseline checks or disclose private probe details', async () => {
   const f = fixture(), current = f.candidates[0].definition;
   current.bed_state = ExecutorDefinition.parse({ ...current, allowed_tools: [...current.allowed_tools, 'inspect_baseline'], bed_state: { items: [{ id: 'private-probe-name', call: { tool: 'inspect_baseline', arguments: { ticket: { $value: 'lease_id' } } }, parser: { kind: 'address_table', rows: '/rows', address: '/address', manifest_devices: '/devices', manifest_lists: ['/addresses'] }, cleanup: { actor: 'private-owner', command: 'private-cleanup' } }] } }).bed_state;
-  f.sources.baseline = async () => ({ recorded_at: instant, get text() { throw new Error('baseline text must never be read'); } });
-  const report = await readEnvironmentReadiness(f.sources, member, 'synthetic-target');
-  assert.equal(verdict(report, 'baseline.0'), true);
-  assert.deepEqual(report.executors[0].baseline_registrations, [{ ordinal: 1, recorded_at: instant }]);
-  assert.doesNotMatch(JSON.stringify(report), /private-probe|private-owner|private-cleanup/);
   f.sources.baseline = async () => null;
-  assert.equal(verdict(await readEnvironmentReadiness(f.sources, member, 'synthetic-target'), 'baseline.0'), false);
-  f.sources.baseline = async () => { throw new Error('private-error'); };
-  const unknown = await readEnvironmentReadiness(f.sources, member, 'synthetic-target');
-  assert.equal(verdict(unknown, 'baseline.0'), null); assert.doesNotMatch(JSON.stringify(unknown), /private-error/);
+  const report = await readEnvironmentReadiness(f.sources, member, 'synthetic-target');
+  assert.equal(report.executors[0].checks.some(check => check.condition === 'baseline' || check.condition.startsWith('baseline.')), false);
+  assert.deepEqual(report.executors[0].baseline_registrations, []);
+  assert.doesNotMatch(JSON.stringify(report), /private-probe|private-owner|private-cleanup/);
 });
 
 test('missing configuration and permission reads stay neutral without disclosing hidden source references', async () => {
@@ -149,7 +146,7 @@ test('assembly adapter paginates configuration identities and reads only actor-a
   assert.equal(calls.filter(call => call[0] === 'history').length, 2);
   assert.equal(calls.filter(call => call[0] === 'source').length, 4);
   for (const call of calls.filter(call => call[0] === 'source')) assert.deepEqual(call.slice(1), [{ ...member, disabled: false, deleted_at: null }, hash, { consumer: 'function' }]);
-  assert.deepEqual(report.executors.map(row => row.baseline_registrations), [[{ ordinal: 1, recorded_at: instant }], [{ ordinal: 1, recorded_at: instant }]]);
+  assert.deepEqual(report.executors.map(row => row.baseline_registrations), [[], []]);
   assert.doesNotMatch(JSON.stringify(report), /exe-a|exe-b|private-owner|private-cleanup/);
 });
 

@@ -2,7 +2,7 @@
   "id": "negative_source",
   "source": "author",
   "check": "review_form",
-  "note": "无关来源不得替代",
+  "note": "无关来源不能替代",
   "subject": {
     "id": "criterion-0",
     "label": "合成声明",

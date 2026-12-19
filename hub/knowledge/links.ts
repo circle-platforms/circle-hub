@@ -86,7 +86,7 @@ export function resolveLiteral(rule:Rule,literal:string,nodes:RelationNodes){ret
 export function relationFacts(root:string,declarations:readonly Rule[],nodes:RelationNodes,sources:readonly LiteralSource[]):RelationFacts {
   const rules=rulesOf(declarations),links:LinkEdge[]=[],groups=new Map<string,LinkDrift>(),entries=new Set<string>(),diagnostics:LinkDiagnostic[]=[],rule_diagnostics:LinkRuleDiagnostic[]=[],unchecked:UncheckedLiteral[]=[];let literals=0;
   const available=new Map(rules.map(rule=>[rule.id,targetsAvailable(rule,nodes)]));
-  for(const rule of rules)if(!available.get(rule.id))rule_diagnostics.push({rule:rule.id,namespace:rule.namespace,reason:REASON.find(reason=>reason==='no_check')!,message:'链接声明 '+rule.id+' 的目标命名空间 '+rule.namespace+' 缺少符合声明种类和生产器的可用目标，字面尚未核对',next_action:'补齐有效目标来源，按此声明重新生产这条线后自动重新核对',unchecked_literals:0});
+  for(const rule of rules)if(!available.get(rule.id))rule_diagnostics.push({rule:rule.id,namespace:rule.namespace,reason:REASON.find(reason=>reason==='no_check')!,message:'链接声明 '+rule.id+' 的目标命名空间 '+rule.namespace+' 缺少符合声明种类和生产器的可用目标，字面尚未检查',next_action:'补齐有效目标来源，按此声明重新生产这条线后自动重新检查',unchecked_literals:0});
   const resolvers=new Map(rules.map(rule=>[rule.id,resolverOf(rule,nodes)]));
   for(const source of new Map(sources.map(s=>[s.path+'\0'+s.entry,s])).values())for(const rule of rules){
     if(rule.source_producers!==undefined&&!rule.source_producers.some(producer=>source.producers?.includes(producer)))continue;

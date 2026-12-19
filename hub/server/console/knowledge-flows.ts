@@ -52,8 +52,8 @@ export async function flowsPage(ctx: PageContext): Promise<PageResult> {
       html`${chip(wording(row.visibility), row.visibility === 'public' ? 'pass' : 'plain')}${row.asked_visibility === 'public' && row.visibility !== 'public' ? html`<br><span class="ch-meta">维护人申请设成通用，等你决定</span>` : ''}${row.decided_at === null ? '' : html`<br><span class="ch-meta">${names.get(row.decided_by ?? '') ?? '管理员'} 于 ${when(row.decided_at)} 决定</span>`}`,
       decide(row),
     ]),
-    '还没有成员建过知识库',
+    '还没有用户建过知识库',
   );
-  const content = html`${knowledgeTabs(ctx)}${knowledgePanel({ title: '成员建的知识库', meta: '这里只看得到有哪些、谁维护、谁能用；知识库里的内容管理员读不到。成员建好的知识库只有他自己用，设成通用后，大家按各自读产品的权限读得到、问得到。' }, body)}`;
-  return { status: 200, body: page(ctx.chrome('知识库', { active: 'knowledge', hint: '成员用知识库工作流建自己的知识库，谁建谁维护；是否通用由管理员决定' }), await spaceLayout(ctx, pageLayout(content, { inspector: null }))) };
+  const content = html`${knowledgeTabs(ctx)}${knowledgePanel({ title: '用户建的知识库', meta: '这里只看得到有哪些、谁维护、谁能用；知识库里的内容管理员读不到。用户建好的知识库只有他自己用，设成通用后，大家按各自读产品的权限读得到、问得到。' }, body)}`;
+  return { status: 200, body: page(ctx.chrome('知识库', { active: 'knowledge', hint: '用户用知识库工作流建自己的知识库，谁建谁维护；是否通用由管理员决定' }), await spaceLayout(ctx, pageLayout(content, { inspector: null }))) };
 }

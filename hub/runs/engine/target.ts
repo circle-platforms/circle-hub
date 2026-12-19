@@ -137,7 +137,7 @@ function noBuildToList(product: ProductHandle, known: readonly KnownBuild[], lin
   if (ensured && ensured.searched.length > 0) {
     return {
       missing: `没有${scope}的资料（手册、命令树）：${lacking}`,
-      fix: `没有该版本的资料（手册、命令树）${searchedNote}；请核对产品或版本号，或选择等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续`,
+      fix: `没有该版本的资料（手册、命令树）${searchedNote}；请检查产品或版本号，或选择等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续`,
     };
   }
   const command = syncCommand(product, line);
@@ -403,7 +403,7 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
         const empty = noBuildToList(product, all, requestedLine, ensuredVersion);
         throw unresolved('/build', message, options, empty.fix, { ...extra, missing: empty.missing }, readingAdminNote(ensuredVersion));
       }
-      throw unresolved('/build', message, options, searched ? '这个版本没有资料（手册、命令树）；请核对 build 名称或改用下面列出的一个构建，若尚未发布官方手册也可指定研发 Spec 或 SVN 路径继续' : '把 build 改成下面列出的一个名字，照原样抄写', extra, readingAdminNote(ensuredVersion));
+      throw unresolved('/build', message, options, searched ? '这个版本没有资料（手册、命令树）；请检查 build 名称或改用下面列出的一个构建，若尚未发布官方手册也可指定研发 Spec 或 SVN 路径继续' : '把 build 改成下面列出的一个名字，照原样抄写', extra, readingAdminNote(ensuredVersion));
     }
     if (input.version !== undefined && found.line !== input.version) {
       const [options, extra] = withBuilds(await withRoot(), `版本线 ${input.version} 里可以锁定知识根的构建`, { warrant: NAME_RULE, provenance: 'projected', collected_at: at });

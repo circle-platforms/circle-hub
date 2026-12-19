@@ -2,7 +2,7 @@
   "id": "reading_unsupported_entity",
   "source": "author",
   "check": "grounded_reading",
-  "note": "期望文字不是自身引文的逐字片段",
+  "note": "预期结果文字不是自身引文的逐字片段",
   "subject": {
     "item": "74001",
     "slots": {

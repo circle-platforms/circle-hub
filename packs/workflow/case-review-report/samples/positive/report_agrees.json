@@ -53,7 +53,7 @@
     "cross_item": [
       {
         "epistemic": "model_judgment",
-        "statement": "终稿（中文全文略）：两块合成，发现逐条核对，B 块一条部分正确、一条新增",
+        "statement": "终稿（中文全文略）：两块合成，发现逐条检查，B 块一条部分正确、一条新增",
         "grounds": [],
         "code": "PARTIAL",
         "rank": "P5"

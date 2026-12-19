@@ -805,7 +805,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     produceTree: (input) => produceTree(context, input),
     syncProduct: (product, syncOptions = {}) => syncOne(product, syncOptions),
     scheduleSync(product,options){
-      return scheduleSync(signal=>syncOne(product,{...options.sync,signal}),{intervalMs:options.intervalMs,onReport:options.onReport,onError:async()=>{await requestKnowledgeFact(context,{kind:'repair',subject:product.product.id,missing:'定时知识同步未能完成',action:'管理员核对该产品同步动作的错误并修复后重新同步',inputs:[]});}});
+      return scheduleSync(signal=>syncOne(product,{...options.sync,signal}),{intervalMs:options.intervalMs,onReport:options.onReport,onError:async()=>{await requestKnowledgeFact(context,{kind:'repair',subject:product.product.id,missing:'定时知识同步未能完成',action:'管理员检查该产品同步动作的错误并修复后重新同步',inputs:[]});}});
     },
     lockRoot: async (product, target) => (await rootForRead(product, target))?.info ?? null,
     moveRoot: (product, line, expected, root, cause, moveOptions) => builds.moveRoot(product, line, expected, root, cause, moveOptions),

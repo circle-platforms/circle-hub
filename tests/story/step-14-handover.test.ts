@@ -210,7 +210,7 @@ test('S14-6 有人离职：他的历史运行记录还在，管理员仍能在�
     assert.equal(page.status, 200, `the page of run ${run} opens`);
     const text = visibleText(page.body);
     assert.match(text, /已受理/, `and still shows the run's result, not an empty page:\n${text.slice(0, 600)}`);
-    assert.ok(text.includes('自动化测试环境'), 'and the workflow it ran');
+    assert.ok(text.includes('测试环境'), 'and the workflow it ran');
   }
 });
 

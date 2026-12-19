@@ -7,7 +7,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<原件>",
+      "placeholder": "<source_file>",
       "type": "path"
     },
     {
@@ -15,7 +15,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<模型文件>",
+      "placeholder": "<model_json>",
       "type": "path"
     }
   ]

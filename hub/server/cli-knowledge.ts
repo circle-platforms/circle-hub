@@ -78,7 +78,7 @@ export async function knowledgeCommand(session: Session, args: readonly string[]
     if (!values.out) throw new UsageError('knowledge view 要用 --out 指定新文件');
     const viewer = await session.viewer(values.as, true).catch(error => {
       if (error instanceof CliError || error instanceof UsageError) throw error;
-      throw new CliError('无法核对知识视图读取账号', '检查管理员身份及记录库连接后重试；原始异常不输出到终端');
+      throw new CliError('无法验证知识视图读取账号', '检查管理员身份及记录库连接后重试；原始异常不输出到终端');
     });
     if (!isAdmin(viewer)) throw new CliError('只有管理员能导出知识视图');
     const target = resolve(values.out);
@@ -94,7 +94,7 @@ export async function knowledgeCommand(session: Session, args: readonly string[]
         return await createKnowledgeReader(hub.knowledge).read(external, { principal: viewer, run: null, purpose: 'administrator view export' });
       } catch { throw new CliError('知识视图计算未完成', '检查装配、来源和视图计算后重试；原始异常不输出到终端'); }
     })();
-    if (!result.ok) throw new CliError('未能读取指定知识视图', '核对产品、构建、权限和视图参数后重试；原始读取说明不输出到终端');
+    if (!result.ok) throw new CliError('未能读取指定知识视图', '检查产品、构建、权限和视图参数后重试；原始读取说明不输出到终端');
     const artifact = result.artifacts.find(a => a.name === 'original');
     const kit = await session.records();
     const bytes = artifact ? await kit.artifacts.trustedBytes(artifact.artifact.body.sha256).catch(() => { throw new CliError('知识视图字节读取失败', '修复原件存储后重新导出；原始异常不输出到终端'); }) : null;
@@ -232,7 +232,7 @@ export async function knowledgeCommand(session: Session, args: readonly string[]
   if (sub === 'flows') {
     const { values } = parse(rest, { json: { type: 'boolean' }, as: { type: 'string' } }, 0);
     const viewer = await session.viewer(values.as);
-    if (!isAdmin(viewer)) throw new CliError('只有管理员能看成员建了哪些知识库');
+    if (!isAdmin(viewer)) throw new CliError('只有管理员能看用户建了哪些知识库');
     const hub = await session.hub();
     const flows = hub.knowledge.flows;
     if (flows === undefined) throw new CliError('Hub 没有装上自建知识库', '用当前版本装配 Hub 后重试');
@@ -245,7 +245,7 @@ export async function knowledgeCommand(session: Session, args: readonly string[]
       session.out(JSON.stringify(rows.map((row) => ({ ...row, maintainer_name: nameOf(row.maintainer), decided_by_name: nameOf(row.decided_by) }))));
       return 0;
     }
-    session.out(`成员建的知识库 ${rows.length} 个：这里只看得到有哪些、谁维护、谁能用，知识库里的内容管理员读不到`);
+    session.out(`用户建的知识库 ${rows.length} 个：这里只看得到有哪些、谁维护、谁能用，知识库里的内容管理员读不到`);
     for (const row of rows) {
       const asked = row.asked_visibility === 'public' && row.visibility !== 'public' ? '；维护人申请设成通用，等管理员决定' : '';
       session.out([row.id, row.title, `维护人 ${nameOf(row.maintainer) ?? '账户已不存在'}`, flowKindLabel(row.kind), (row.visibility === 'public' ? '通用' : '只给维护人自己用') + asked].join('\t'));

@@ -70,7 +70,7 @@ export class MaskingRules {
     const rule = checkMaskingRule(input);
     reason = validateChangeReason(reason);
     const current = (await this.#read()).rules, at = current.findIndex((existing) => existing.name === rule.name);
-    if (at < 0 && current.length >= MAX_MASKING_RULES) throw new MaskingRuleError(`规则至多 ${MAX_MASKING_RULES} 条；先删除不用的规则`);
+    if (at < 0 && current.length >= MAX_MASKING_RULES) throw new MaskingRuleError(`规则最多 ${MAX_MASKING_RULES} 条；先删除不用的规则`);
     const rules = at < 0 ? [...current, rule] : current.map((existing, index) => (index === at ? rule : existing));
     return { ...(await this.#write(by, rules, reason)), created: at < 0 };
   }

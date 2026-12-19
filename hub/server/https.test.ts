@@ -110,7 +110,7 @@ test('the HTTPS listener serves the same routes with its own authorities, secure
     assert.equal(login.status, 200);
     assert.equal(login.headers['strict-transport-security'], undefined);
     assert.ok(login.body.includes(fingerprint), 'HTTPS login page displays the server certificate SHA-256 fingerprint');
-    assert.match(login.body, /首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可.*无需导出或安装 ca\.crt.*无需重启/);
+    assert.match(login.body, /首次在浏览器打开和首次在 Circle 连接各检查并确认一次即可.*无需导出或安装 ca\.crt.*无需重启/);
     assert.doesNotMatch(login.body, /钥匙串访问|update-ca-certificates|受信任的根证书颁发机构/);
     assert.ok(login.cookies.some((cookie) => cookie.startsWith('__Secure-circle_hub_login=') && /; Secure/.test(cookie)), 'a console reached over TLS gets Secure cookies');
 
@@ -118,7 +118,7 @@ test('the HTTPS listener serves the same routes with its own authorities, secure
     assert.equal(setup.status, 200);
     assert.equal(setup.headers['strict-transport-security'], undefined);
     assert.ok(setup.body.includes(fingerprint), 'HTTPS setup page displays the server certificate SHA-256 fingerprint');
-    assert.match(setup.body, /首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可/);
+    assert.match(setup.body, /首次在浏览器打开和首次在 Circle 连接各检查并确认一次即可/);
 
     const direct = await plain(httpPort, `127.0.0.1:${httpPort}`, '/console/login');
     assert.doesNotMatch(direct.body, /HTTPS 证书确认说明/);
@@ -134,7 +134,7 @@ test('the HTTPS listener serves the same routes with its own authorities, secure
 
 test('trustSteps explains confirm-once without manual CA import or restart and renders an optional SHA-256 fingerprint', () => {
   const withoutDigest = trustSteps().text;
-  assert.match(withoutDigest, /首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可.*无需导出或安装 ca\.crt.*无需重启/);
+  assert.match(withoutDigest, /首次在浏览器打开和首次在 Circle 连接各检查并确认一次即可.*无需导出或安装 ca\.crt.*无需重启/);
   assert.doesNotMatch(withoutDigest, /钥匙串访问|update-ca-certificates|受信任的根证书颁发机构|服务器证书 SHA-256 指纹：/);
   const withDigest = trustSteps('AA:BB:CC').text;
   assert.match(withDigest, /服务器证书 SHA-256 指纹：.*AA:BB:CC/);

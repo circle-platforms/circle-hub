@@ -137,7 +137,7 @@ possible compensation become expressible):
 ```
 
 Declared `unsafe` on purpose: resend without a server-side key duplicates the message, so a lost reply goes to the
-six dispositions (核对 first: read the target's own request records / `invaliduser`, per B07 R[3]). `reversible: true`
+six dispositions (检查 first: read the target's own request records / `invaliduser`, per B07 R[3]). `reversible: true`
 only if the recall route is certified; `/invaliduser` is where a partial audience refusal appears.
 
 C. in-session reply only (no Hub-initiated push at all; the host answers within the frame it was asked in):

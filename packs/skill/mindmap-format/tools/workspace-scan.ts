@@ -67,7 +67,7 @@ function assertCleanRelativePath(userPath: string): void {
   if (normalized === '..' || normalized.startsWith('../')) {
     throw new MindmapCallError(
       'permission_denied',
-      `工作区脑图路径不得使用 .. 跳出工作区（${userPath.slice(0, 80)}）`,
+      `工作区脑图路径不能使用 .. 跳出工作区（${userPath.slice(0, 80)}）`,
       '请改用工作区内的相对路径后重试',
     );
   }
@@ -141,7 +141,7 @@ export async function readWorkspaceMindmaps(input: {
     throw new MindmapCallError(
       code === 'ENOENT' ? 'not_found' : 'permission_denied',
       '工作区根目录不存在或无法读取',
-      '请在工作区目录下运行或核对工作区路径权限后重试',
+      '请在工作区目录下运行或检查工作区路径权限后重试',
     );
   }
 
@@ -157,7 +157,7 @@ export async function readWorkspaceMindmaps(input: {
     if (code === 'ENOENT' || code === 'ENOTDIR') {
       throw new MindmapCallError('not_found', `工作区路径不存在：${relRequested}`, '确认工作区内目标目录或文件是否存在后重试');
     }
-    throw new MindmapCallError('permission_denied', `无权读取工作区路径：${relRequested}`, '核对工作区目录权限后重试');
+    throw new MindmapCallError('permission_denied', `无权读取工作区路径：${relRequested}`, '检查工作区目录权限后重试');
   }
 
   if (!isInsideRoot(rootReal, targetReal)) {

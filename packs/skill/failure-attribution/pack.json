@@ -1,30 +1,30 @@
 {
   "schema": "pack@1",
   "id": "failure-attribution",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "kind": "skill",
-  "title": "上机失败归因分析",
-  "description": "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表核对模型失败分析结论与逐字引文",
+  "title": "测试执行失败归因分析",
+  "description": "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表检查模型失败分析结论与逐字引文",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "aaa23a21b7a3d692034c3586c3cea3dac115909d63dc89205e12b10e3d08e752",
-      "size": 1229
+      "sha256": "64f9e6550467bfc0e55554e877262e91d7211f72c948b3086e51bd27464ce37a",
+      "size": 1803
     },
     {
       "path": "agents/failure-attributor.md",
-      "sha256": "83ef34cff44826e8947824757803668e641906354339da7a14a32377abe097a8",
-      "size": 5575
+      "sha256": "b323a34baf09490c13ccc4de47566fda24075709c827cf0b2c4c0aa519e23421",
+      "size": 7745
     },
     {
       "path": "functions/modules/attribution/agent.ts",
-      "sha256": "e5ca61c3a6396759147ef2c0ce5aaa063f7b7ca517a20508893cf8d97cbee436",
-      "size": 6226
+      "sha256": "7efa0c79364645d2956e3e62f62bed1ced037123c65e28e20a3353c9f8169f1b",
+      "size": 8860
     },
     {
       "path": "functions/modules/attribution/core.ts",
-      "sha256": "c5ec6658245cb7cee75f0393b8f7d21c7ed80adc79c8392cf037054c9e6958ac",
-      "size": 23441
+      "sha256": "25e53c7f65f5155ec0c0e6ad2561b97afefefaaede79e427e965e56bd34c32dc",
+      "size": 23487
     },
     {
       "path": "functions/modules/attribution/index.ts",
@@ -33,12 +33,12 @@
     },
     {
       "path": "functions/modules/attribution/vocabulary.ts",
-      "sha256": "2a2e327f23223502835a1ab4efd1f622e5f60dc16790f2f6c66fc53842a19e1a",
-      "size": 2306
+      "sha256": "e23f60aceb5563a82f3e7885a54c01f31ae090a58e56baffd9f1d0e85ab47191",
+      "size": 2315
     },
     {
       "path": "skill.json",
-      "sha256": "6e7ab33fd2e8156c3c00cfba2546d8d25cf75d39188466471273c5f21a700404",
+      "sha256": "cbe5fc1b0ef47a8d47865601f588ce72848a09345e187439a4d7fc910a1ad6c1",
       "size": 322
     },
     {
@@ -48,18 +48,18 @@
     },
     {
       "path": "tables/failure-analysis.output.schema.json",
-      "sha256": "02148ad246d6459235a3b8119ed36679f362670e03b5bd9bc06321c5b1b1c2c8",
+      "sha256": "42a50e82d01227403efc8485abd04f2b6103f5c4a2c894ce53d4263d901f6246",
       "size": 729
     },
     {
       "path": "tools/attribute-failure.cli.json",
-      "sha256": "f442f7d1c154310d56ac763ae91b0b389106f5456e8101f0bbdd1040db3201d2",
-      "size": 1175
+      "sha256": "20657a6672a928e34354576a327622ed1efd3aa9f2a63ff7a686615cb44470b3",
+      "size": 1157
     },
     {
       "path": "tools/attribute-failure.ts",
-      "sha256": "99da52080824cbf1ad6f3e84d812cca47c5688329c22b0e94c89f3c5cf07c161",
-      "size": 6076
+      "sha256": "eceea72dbcba15ff16fb2dcf34d01e522a398d4e29982d47ce9aefef86e245d8",
+      "size": 6075
     }
   ]
 }

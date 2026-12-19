@@ -40,7 +40,7 @@ export function paramOf(row: readonly string[]): Param | string {
     let values:unknown;try{values=JSON.parse(raw);}catch{return '枚举不是完整 JSON 字符串数组';}
     if(!Array.isArray(values)||!values.length||values.some(v=>typeof v!=='string'||v.length===0)||new Set(values).size!==values.length)return '枚举值为空、重复或不是字符串';
     base.values=values;
-  }else if(raw!=='')return '非枚举参数不得填 values';
+  }else if(raw!=='')return '非枚举参数不能填 values';
   return base;
 }
 

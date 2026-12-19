@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "scenario-fidelity-brief@2",
+  "$id": "scenario-fidelity-brief@3",
   "title": "场景保真盲审简报输出",
   "description": "Digest-locked blind scenario-fidelity audit brief.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "item", "intent", "author_steps", "expectations", "blocks", "replacements", "rebindings", "literal_lengths", "mechanical", "verdicts", "policy", "rules", "brief_sha256"],
   "properties": {
-    "schema": { "const": "scenario-fidelity-brief@2" },
+    "schema": { "const": "scenario-fidelity-brief@3" },
     "item": { "type": "string", "minLength": 1 },
     "intent": { "type": "string" },
     "author_steps": {

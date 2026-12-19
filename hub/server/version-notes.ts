@@ -22,11 +22,11 @@ export function versionNoticeLines(manual: ManualState | null, product: string, 
     } else if (manual.state === 'published') {
       lines.push(`${which}的手册现在在${system}上读得到，可 Hub 里这个版本的知识还没有它；状态未知；原因缺资料；下一步由管理员重新同步这个版本。`);
     } else {
-      lines.push(`${which}的手册没有读到，也没能确认${system}上有没有；状态未知；原因缺资料；下一步由管理员核对${system}的连接。`);
+      lines.push(`${which}的手册没有读到，也没能确认${system}上有没有；状态未知；原因缺资料；下一步由管理员检查${system}的连接。`);
     }
   }
   if (attached.length > 0) {
-    lines.push(`你为这个版本设了补充来源「${attached.map((row) => row.title).join('」「')}」：读这个版本的知识时带着它，只有你用得到，不是正式发布的手册。`);
+    lines.push(`你为这个版本设了补充来源“${attached.map((row) => row.title).join('”“')}”：读这个版本的知识时带着它，只有你用得到，不是正式发布的手册。`);
   }
   return lines;
 }

@@ -18,7 +18,7 @@ const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'precond
 const FULL_SCHEMA_KEYS = new Set(['schema', 'test_case_identifier', 'test_objective', 'traceability', 'test_inputs', 'expected_results', 'case', 'contract', 'atoms', 'expectation_slots', 'coverage', 'ledgers', 'sources']);
 const RECOMPOSE_METHOD_KINDS: readonly string[] = RECOMPOSE_FORMAT.method_kinds;
 const LITE_SHAPE_HINT =
-  '{"item":"<下载文件中的 id>","method":{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}}（可选字段仅 slots/preconditions/adapted/parameter_bindings/postconditions/open_issues），严禁写完整 schema 字段或 "handling"';
+  '{"item":"<下载文件中的 id>","method":{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}}（可选字段仅 slots/preconditions/adapted/parameter_bindings/postconditions/open_issues），不要写完整 schema 字段或 "handling"';
 
 export function assertValidRecomposeShape(value: unknown, contextLabel: string, requireItem: boolean): Row {
   if (!isRecord(value)) {
@@ -28,7 +28,7 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
   if (extraKeys.length > 0) {
     const hasFullSchema = extraKeys.some((key) => FULL_SCHEMA_KEYS.has(key));
     const kindNote = hasFullSchema
-      ? '不得使用完整的 recompose-record@2 结构，'
+      ? '不能使用完整的 recompose-record@2 结构，'
       : '';
     throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（${kindNote}不允许顶层字段 ${extraKeys.join('、')}）。请按单一精简格式改写为 ${LITE_SHAPE_HINT}`, "移除不允许的顶层字段，仅提交精简重组形状；完整机械字段由工具生成");
   }
@@ -59,12 +59,12 @@ const statusFromState = (state: string | undefined): 'declared' | 'missing' | 'u
 export function recordFor(item: Row, file: Row, model: string): Row {
   const fields = item.fields ?? {}, atoms = list(fields.atoms);
   const named = [fields.case_id, atoms.find((a) => a.kind === 'intent')?.text].filter(Boolean).join(' ') || '编号和标题未知';
-  assertValidRecomposeShape(file, `原始用例 ${named}`, false);
+  assertValidRecomposeShape(file, `测试用例 ${named}`, false);
   const atom = (id: unknown) => atoms.find((a) => a.id === id);
   const quote = (a: Row | undefined) => a === undefined ? undefined : { text: a.text, quote_ref: a.reference, verbatim: true };
   const expectations = atoms.filter((a) => a.kind === 'expectation');
   const given = new Map(list(file.slots).map((slot) => [slot.atom_id ?? slot.atom, slot]));
-  for (const id of given.keys()) if (!expectations.some((a) => a.id === id)) throw new CallFailure("invalid_parameters", `原始用例 ${named} 的期望不是这条原始用例的原句，请从原始用例逐字复制`, "把 slots 中的 atom_id 改为当前原始用例的期望原句身份，勿引用其他用例");
+  for (const id of given.keys()) if (!expectations.some((a) => a.id === id)) throw new CallFailure("invalid_parameters", `测试用例 ${named} 的预期结果不是这条测试用例的原句，请从测试用例逐字复制`, "把 slots 中的 atom_id 改为当前测试用例的预期结果原句身份，勿引用其他用例");
   const slots = expectations.map((a, index) => {
     const raw = given.get(a.id);
     const evidence = Array.isArray(raw?.evidence_refs) ? raw.evidence_refs : Array.isArray(raw?.evidence) ? raw.evidence : [];
@@ -88,7 +88,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   for (const pre of list(file.preconditions)) {
     const aid = pre.atom_id ?? pre.atom;
     if (aid !== undefined) {
-      if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条原句，请从原始用例逐字复制`, "把 preconditions 中的 atom_id 改为当前原始用例已有的原句身份");
+      if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `测试用例 ${named} 没有这条原句，请从测试用例逐字复制`, "把 preconditions 中的 atom_id 改为当前测试用例已有的原句身份");
       preByAtom.set(aid, pre);
     } else extraPre.push(pre);
   }
@@ -97,7 +97,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const adaptedByAtom = new Map<string, Row>();
   for (const row of list(file.adapted)) {
     const aid = row.atom_id ?? row.atom;
-    if (!actionAtoms.some((a) => a.id === aid)) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条动作原句`, "把 adapted 中的 atom 改为当前原始用例已有的动作原句身份");
+    if (!actionAtoms.some((a) => a.id === aid)) throw new CallFailure("invalid_parameters", `测试用例 ${named} 没有这条动作原句`, "把 adapted 中的 atom 改为当前测试用例已有的动作原句身份");
     const { atom: _a, atom_id: _aid, text: adText, ...rest } = row;
     adaptedByAtom.set(aid, { commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(aid)?.reference, ...(adText !== undefined ? { adapted_text: adText } : {}), ...rest });
   }
@@ -105,7 +105,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const defaultActionId = actionAtoms[0]?.id ?? atoms[0]?.id;
   for (const row of list(file.parameter_bindings)) {
     const aid = row.atom_id ?? row.atom ?? defaultActionId;
-    if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条原句，请从原始用例逐字复制`, "把 parameter_bindings 中的 atom_id 改为当前原始用例已有的原句身份");
+    if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `测试用例 ${named} 没有这条原句，请从测试用例逐字复制`, "把 parameter_bindings 中的 atom_id 改为当前测试用例已有的原句身份");
     const { atom: _a, atom_id: _aid, ...rest } = row;
     const kind = rest.kind ?? (rest.seat ? 'seat_address' : 'catalog_value');
     const binding = kind === 'seat_address'
@@ -185,11 +185,11 @@ export function submissionFor(run: Row, files: Row[], model: string, partial = f
   const items = list(run.items), byId = new Map(items.map((item) => [item.id, item]));
   const byFile = new Map<string, Row>();
   for (const file of files) {
-    if (!byId.has(file.item)) throw new CallFailure("invalid_parameters", `自动化用例文件不属于本次用例重组的原始用例`, "只提交本次下载运行 items 中的原始用例，其他运行另行重组");
+    if (!byId.has(file.item)) throw new CallFailure("invalid_parameters", `自动化用例文件不属于本次用例重组的测试用例`, "只提交本次下载运行 items 中的测试用例，其他运行另行重组");
     byFile.set(file.item, file);
   }
   const missingCount = items.filter((item) => !byFile.has(item.id)).length;
-  if (missingCount && !partial) throw new CallFailure("invalid_parameters", `还有 ${missingCount} 条原始用例没有重组后的用例；请每条原始用例写一个文件，一起交给 Hub 核对`, "为缺失的每条原始用例补一份精简重组记录，完整覆盖当前运行后再提交；逐条流水线里单条提交时加 --partial yes");
+  if (missingCount && !partial) throw new CallFailure("invalid_parameters", `还有 ${missingCount} 条测试用例没有重组后的用例；请每条测试用例写一个文件，一起交给 Hub 检查`, "为缺失的每条测试用例补一份精简重组记录，完整覆盖当前运行后再提交；逐条流水线里单条提交时加 --partial yes");
   return {
     run: run.run, model,
     // Retain every frozen item in order so incremental --partial submissions satisfy W07 firstDeclarationGrowth without spending repair rounds.
@@ -237,12 +237,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const bearer = await requireBearerToken(readToken);
     const bytes = await getRetrying(`${origin}/run-export/${args.run}/run`, bearer, retry);
     let exported: any;
-    try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw new CallFailure('temporarily_unavailable', '原始用例导出不是完整的 UTF-8 JSON', '请维护者恢复完整运行导出，再按同一请求读取原始用例'); }
-    if (exported?.schema !== 'run-export@1' || exported.run?.run !== args.run) throw new CallFailure("temporarily_unavailable", 'Hub 返回的原始用例不完整', "请维护者核对运行导出的 schema 与运行身份，恢复完整原件后按同一请求读取");
+    try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw new CallFailure('temporarily_unavailable', '测试用例导出不是完整的 UTF-8 JSON', '请维护者恢复完整运行导出，再按同一请求读取测试用例'); }
+    if (exported?.schema !== 'run-export@1' || exported.run?.run !== args.run) throw new CallFailure("temporarily_unavailable", 'Hub 返回的测试用例不完整', "请维护者检查运行导出的 schema 与运行身份，恢复完整原件后按同一请求读取");
     const { text, failed } = await submitResultRetrying(origin, bearer, submissionFor(exported.run, files, args.model, args.partial === 'yes'), retry);
     const path = join(args.records, `answer-${Date.now()}-${process.pid}.txt`);
     await writeFile(path, Buffer.from(text), { flag: 'wx', mode: 0o600 });
-    process.stdout.write(`${files.length} 条重组后的用例已交给 Hub 核对\n${text.slice(0, SHOWN_CHARS)}\n${text.length > SHOWN_CHARS ? `Hub 答复共 ${text.length} 字符，全文在 ${path}，请分段读完\n` : `全文在 ${path}\n`}`);
+    process.stdout.write(`${files.length} 条重组后的用例已交给 Hub 检查\n${text.slice(0, SHOWN_CHARS)}\n${text.length > SHOWN_CHARS ? `Hub 答复共 ${text.length} 字符，全文在 ${path}，请分段读完\n` : `全文在 ${path}\n`}`);
     return failed ? 1 : 0;
     }, lockOptions);
   } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }

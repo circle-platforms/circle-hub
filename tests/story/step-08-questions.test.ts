@@ -121,7 +121,7 @@ test('S08-1 他问的是通用组件怎么用（加 Hub 成员、连 PLM、搭�
   assert.equal(listed.kind, 'skill');
   assert.deepEqual(
     lacks(listed.title + '\n' + listed.description, {
-      '加 Hub 成员': /成员/,
+      '加 Hub 用户': /用户/,
       '连业务系统（PLM）': /PLM|业务系统/,
       '搭和接自动化测试环境': /测试环境|自动化/,
     }),

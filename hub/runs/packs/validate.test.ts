@@ -89,7 +89,7 @@ test('a blocking check names its contract clause (C05 R[1])', async () => {
     { 'functions/check.ts': 'export default function check(_input: unknown): unknown {\n  return [];\n}\n' },
   );
   await refused(withFunction, 'checks.blocking_without_basis', { field: '/checks/2/tier' });
-  const result = await accepted(editJson<Json>(withFunction, 'checks.json', (f) => void (f.checks[2].basis = '要求项 titles 的合同条款')));
+  const result = await accepted(editJson<Json>(withFunction, 'checks.json', (f) => void (f.checks[2].basis = '要求 titles 的合同条款')));
   // Listed by no requirement: a warning, not a refusal.
   assert.ok(result.pack.warnings.some((w) => w.rule === 'checks.unused' && w.field === '/checks/2/id'));
 });
@@ -257,7 +257,7 @@ test('a reject row belongs to a requirement with a blocking check on the artifac
       'checks.json',
       (c) => {
         c.checks[1].tier = 'blocking';
-        c.checks[1].basis = '要求项 findings：发现码来自声明的集合';
+        c.checks[1].basis = '要求 findings：发现码来自声明的集合';
       },
     ),
   );

@@ -410,7 +410,7 @@ function commandUnchanged(subject: unknown): Outcome[] {
     }
     if (missingRows.length > 0) {
       const digests = [...new Set(missingRows.flatMap((reason) => details[reason.detail].missing ?? []))];
-      const statement = `影响视图没有带出用例 ${item.id} 所在命令定义的条目（${digests.map((digest) => digest.slice(0, 12)).join('、')}），两边是否一致无从核对`;
+      const statement = `影响视图没有带出用例 ${item.id} 所在命令定义的条目（${digests.map((digest) => digest.slice(0, 12)).join('、')}），两边是否一致无从比较`;
       out.push({
         verdict: 'inconc',
         missing: '尚未取得本检查所需的事实：' + statement + '；下一步：不带 attached_fields 瘦身重读影响视图或提高视图上限，补全该条目后重跑巡检',

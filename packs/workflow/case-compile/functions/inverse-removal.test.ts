@@ -37,7 +37,7 @@ for (const [shape, policy] of shapes) {
 test('an inverse the product never declared for the command that follows is not a removal of it', () => {
   const none = { ...(directed as object), inverse_rules: [] };
   const text = statements(fixture(['no demo pool add one', 'demo pool add one 10', cleanup('no demo pool add one')], none));
-  assert.match(text, /缺唯一的产品逆操作规则/);
+  assert.match(text, /缺唯一的产品撤销命令规则/);
   assert.deepEqual(named(text).sort(), ['/commands/demo/pool/add', '/commands/no/demo/pool/add']);
 });
 

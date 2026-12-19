@@ -6,7 +6,7 @@ import { readMindmapDocumentBytes, type MindmapFormatOption, type ReadMindmapDoc
 import { readWorkspaceMindmaps } from './workspace-scan.ts';
 
 const TIMEOUT_MS = 120_000;
-const USAGE = "read-mindmap.ts (file --source <导出文件> [--format auto|kityminder|xmind|markdown] | workspace [--workspace-path <相对路径>] [--format auto|kityminder|xmind|markdown] | hub --hub <MCP地址> (--id <文档号> | --subject <脑图外部标识>)) [--rule marked|tagged] [--autoid-pattern <正则>] [--autoid <autoid>] [--depths <深度>] [--normalize-out <规整文件>] [--out <结果.json>]";
+const USAGE = "read-mindmap.ts (file --source <export_file> [--format auto|kityminder|xmind|markdown] | workspace [--workspace-path <relative_path>] [--format auto|kityminder|xmind|markdown] | hub --hub %HUB_URL% (--id <doc_id> | --subject <mindmap_external_id>)) [--rule marked|tagged] [--autoid-pattern <regex>] [--autoid <autoid>] [--depths <depths>] [--normalize-out <normalized_file>] [--out <result_json>]";
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const sha256 = (v: Uint8Array) => createHash('sha256').update(v).digest('hex');
 
@@ -14,10 +14,10 @@ function formatErr(error: unknown): string {
   if (error instanceof MindmapCallError) return error.message;
   if (error instanceof Error) {
     const { code, path } = error as Error & { code?: unknown; path?: unknown }, p = typeof path === 'string' ? `：${path}` : '';
-    if (code === 'ENOENT' || code === 'ENOTDIR') return formatMindmapError('not_found', `文件位置不存在${p}`, '核对文件路径后重试');
-    if (code === 'EACCES' || code === 'EPERM') return formatMindmapError('permission_denied', `系统权限拒绝访问${p}`, '核对文件读取或写入权限后重试');
+    if (code === 'ENOENT' || code === 'ENOTDIR') return formatMindmapError('not_found', `文件位置不存在${p}`, '检查文件路径后重试');
+    if (code === 'EACCES' || code === 'EPERM') return formatMindmapError('permission_denied', `系统权限拒绝访问${p}`, '检查文件读取或写入权限后重试');
     if (code === 'EEXIST' || code === 'EBUSY') return formatMindmapError('occupied', `输出位置已存在或被占用${p}`, '另选未占用的新文件名后重试');
-    if (typeof code === 'string' && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return formatMindmapError('temporarily_unavailable', `连接服务失败（${code}）`, '核对网络与服务地址后重试');
+    if (typeof code === 'string' && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return formatMindmapError('temporarily_unavailable', `连接服务失败（${code}）`, '检查网络与服务地址后重试');
   }
   return formatMindmapError('invalid_parameters', error instanceof Error ? error.message : String(error), `请按 ${USAGE} 检查输入后重试`);
 }
@@ -69,23 +69,23 @@ export async function readMindmapFromHub(input: { hub: string; bearer: string; s
   const origin = parseHubOrigin(input.hub), slotInput = input.subject.startsWith('src:') ? { reference: input.subject } : { external: input.subject };
   let reply: Response, body: string;
   try { reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${input.bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_run', arguments: { pack: 'source-read', inputs: { mindmap: slotInput } } } }), signal: AbortSignal.timeout(TIMEOUT_MS) }); body = await reply.text(); }
-  catch (error) { throw new MindmapCallError('temporarily_unavailable', `连接 Hub 失败（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）`, '核对 --hub 和网络可达后重试'); }
-  if (!reply.ok) throw new MindmapCallError(hubHttpCategory(reply.status), `Hub 返回 HTTP ${reply.status}：${body.trim().slice(0, 200)}`, '核对令牌与请求后重试');
-  let rpc: unknown; try { rpc = JSON.parse(body); } catch { throw new MindmapCallError('temporarily_unavailable', 'Hub 的应答不是有效 JSON', '核对 --hub 服务状态后重试'); }
+  catch (error) { throw new MindmapCallError('temporarily_unavailable', `连接 Hub 失败（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）`, '检查 --hub 和网络可达后重试'); }
+  if (!reply.ok) throw new MindmapCallError(hubHttpCategory(reply.status), `Hub 返回 HTTP ${reply.status}：${body.trim().slice(0, 200)}`, '检查令牌与请求后重试');
+  let rpc: unknown; try { rpc = JSON.parse(body); } catch { throw new MindmapCallError('temporarily_unavailable', 'Hub 的应答不是有效 JSON', '检查 --hub 服务状态后重试'); }
   const res = isRecord(rpc) && isRecord(rpc.result) ? rpc.result : null, text = (Array.isArray(res?.content) ? res.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n'), env = envelopeOf(text);
   if (res?.isError === true) {
     const err = Array.isArray(env?.errors) ? env.errors.find(isRecord) : undefined;
-    throw new MindmapCallError(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'INVALID_ARGUMENT' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? text.split('\n')[0] ?? '读取脑图失败'), String(err?.fix ?? '核对文档号、资源启用状态和读取权限后重试'));
+    throw new MindmapCallError(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'INVALID_ARGUMENT' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? text.split('\n')[0] ?? '读取脑图失败'), String(err?.fix ?? '检查文档号、资源启用状态和读取权限后重试'));
   }
   const run = isRecord(env?.run) ? env.run : null, runId = typeof run?.run === 'string' ? run.run : null, sources = Array.isArray(run?.sources) ? run.sources.filter(isRecord) : [];
   const bound = sources.find((s) => s.slot === 'mindmap' && typeof s.reference === 'string') ?? sources.find((s) => typeof s.reference === 'string' && s.reference.startsWith('src:'));
   const m = typeof bound?.reference === 'string' ? /^src:([0-9a-f]{64})(?:\/|$)/.exec(bound.reference) : null;
-  if (!runId || !m) throw new MindmapCallError('temporarily_unavailable', 'source-read 运行没有返回有效的原件引用', '核对 agile:mindmap 来源读取回执后重试');
+  if (!runId || !m) throw new MindmapCallError('temporarily_unavailable', 'source-read 运行没有返回有效的原件引用', '检查 agile:mindmap 来源读取回执后重试');
   let rawRes: Response, rawBytes: Uint8Array;
   try { rawRes = await fetchFn(`${origin}/run-export/${runId}/sources/${m[1]}`, { headers: { authorization: `Bearer ${input.bearer}` }, signal: AbortSignal.timeout(TIMEOUT_MS) }); rawBytes = new Uint8Array(await rawRes.arrayBuffer()); }
-  catch (error) { throw new MindmapCallError('temporarily_unavailable', `下载原件字节失败（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）`, '核对网络与服务状态后重试'); }
-  if (!rawRes.ok) throw new MindmapCallError(hubHttpCategory(rawRes.status), `下载原件返回 HTTP ${rawRes.status}`, '核对读取权限或运行号后重试');
-  if (sha256(rawBytes) !== m[1]) throw new MindmapCallError('temporarily_unavailable', '下载的原件字节与引用摘要不一致', '重读原件并核对传输完整性');
+  catch (error) { throw new MindmapCallError('temporarily_unavailable', `下载原件字节失败（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）`, '检查网络与服务状态后重试'); }
+  if (!rawRes.ok) throw new MindmapCallError(hubHttpCategory(rawRes.status), `下载原件返回 HTTP ${rawRes.status}`, '检查读取权限或运行号后重试');
+  if (sha256(rawBytes) !== m[1]) throw new MindmapCallError('temporarily_unavailable', '下载的原件字节与引用摘要不一致', '重读原件并检查传输完整性');
   const ext = typeof bound?.external === 'string' ? bound.external : input.subject.startsWith('agile:mindmap:') ? input.subject : null;
   return { ...(await readMindmapBytes(rawBytes, { external: ext, rule: input.rule, depths: input.depths, autoidPattern: input.autoidPattern, autoid: input.autoid })), run: runId };
 }

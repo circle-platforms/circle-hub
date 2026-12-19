@@ -330,12 +330,12 @@ describe('list_task_packs', () => {
     assert.equal(ids.length, 2);
     const exact = await client.call('list_task_packs', { pack_id: 'review' });
     assert.deepEqual((exact.structuredContent.packs as { id: string }[]).map((pack) => pack.id), ['review']);
-    assert.match(exact.content[0].text ?? '', /^当前账户可用的工作流和技能共 1 个。\n合成评审\n合成评审，合成评审（合成）/);
+    assert.match(exact.content[0].text ?? '', /^当前账户可用的工作流和 skill 共 1 个。\n合成评审\n合成评审，合成评审（合成）/);
     const prefix = await client.call('list_task_packs', { pack_id: 'revie' });
     assert.equal(prefix.isError, true);
     assert.equal(firstError(prefix).code, 'SOURCE_ABSENT');
     assert.equal(firstError(prefix).path, '/pack_id');
-    assert.match(prefix.content[0].text ?? '', /不存在：Hub 里没有名为「revie」的工作流或技能/);
+    assert.match(prefix.content[0].text ?? '', /不存在：Hub 里没有名为“revie”的工作流或 skill/);
     const incompatibleKind = await client.call('list_task_packs', { kind: 'product', pack_id: 'review' });
     assert.equal(incompatibleKind.isError, false);
     assert.deepEqual(incompatibleKind.structuredContent.packs, []);
@@ -354,12 +354,12 @@ describe('list_task_packs', () => {
     assert.equal(unavailable.isError, true);
     assert.equal(firstError(unavailable).code, 'SOURCE_NOT_PERMITTED');
     assert.equal(firstError(unavailable).path, '/pack_id');
-    assert.match(unavailable.content[0].text ?? '', /无权限：当前账户未获授权使用工作流「local-review」/);
+    assert.match(unavailable.content[0].text ?? '', /无权限：当前账户未获授权使用工作流“local-review”/);
     assert.doesNotMatch(unavailable.content[0].text ?? '', /共 0 个|任务包|没有分配给你/);
     assert.equal(absent.isError, true);
     assert.equal(firstError(absent).code, 'SOURCE_ABSENT');
     assert.equal(firstError(absent).path, '/pack_id');
-    assert.match(absent.content[0].text ?? '', /不存在：Hub 里没有名为「not-a-pack」的工作流或技能/);
+    assert.match(absent.content[0].text ?? '', /不存在：Hub 里没有名为“not-a-pack”的工作流或 skill/);
     assert.notDeepEqual(comparable(unavailable), comparable(absent));
     await limited.close();
   });
@@ -370,11 +370,12 @@ describe('list_task_packs', () => {
     const all = await client.call('list_task_packs', {});
     assert.equal(all.isError, false);
     assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review', 'write-agent-messages']);
-    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 5 个。/);
-    // The version of the bundled documentation skill is its manifest's: it moves when the skill's text does.
+    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和 skill 共 5 个。/);
+    // The versions of the bundled skills are their manifests': they move when a skill's text does.
     const hubDocVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-doc/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
+    const hubObsVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-observability/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
     assert.match(all.content[1].text ?? '', new RegExp('hub-doc@' + hubDocVersion.replaceAll('.', '\\.')));
-    assert.match(all.content[1].text ?? '', /hub-observability@1\.0\.0/);
+    assert.match(all.content[1].text ?? '', new RegExp('hub-observability@' + hubObsVersion.replaceAll('.', '\\.')));
     const products = await client.call('list_task_packs', { kind: 'product' });
     assert.deepEqual(products.structuredContent.packs, []);
     const bad = await client.call('list_task_packs', { kind: 'plugin' });
@@ -630,7 +631,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(summary.items.length, 3);
     assert.equal(summary.session, 'sess-start-1', 'the service got the session id from the header');
     assert.equal(summary.root, ROOT_1);
-    assert.match(run.content[0].text ?? '', /^资料已读取，本次核对采用构建 b-2.1-7。/);
+    assert.match(run.content[0].text ?? '', /^资料已读取，本次检查采用构建 b-2.1-7。/);
     assert.equal((modelReference(run).run as { instructions: string }).instructions, '按规程逐条评审每个合成用例。');
     const external = await client.call('start_run', { pack: 'review', inputs: { subject: { external: 'tracker:document:42' } } });
     assert.equal(external.isError, false);
@@ -733,7 +734,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     const resolved = await client.call('resolve_reference', { run: run.run, text: '合成用例一' });
     assert.equal(resolved.isError, false);
     assert.equal(resolved.structuredContent.resolution, 'resolved');
-    assert.match(resolved.content[0].text ?? '', /^原句核对状态已确认。\n合成用例一$/);
+    assert.match(resolved.content[0].text ?? '', /^原句检查状态已确认。\n合成用例一$/);
     const unresolved = await client.call('resolve_reference', { run: run.run, text: '不存在的值' });
     assert.equal(unresolved.isError, false, 'unresolved is an answer, not an error');
     assert.equal(unresolved.structuredContent.resolution, 'unresolved');
@@ -763,7 +764,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(accepted.structuredContent.acceptance, 'accepted');
     SubmitResultOutput.parse(accepted.structuredContent);
     assert.deepEqual(accepted.structuredContent.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 1, unknown: 2 });
-    assert.equal(accepted.content[0].text?.split('\n')[0], '核对已完成。');
+    assert.equal(accepted.content[0].text?.split('\n')[0], '检查已完成。');
     const repeat = await client.call('submit_result', submission);
     assert.deepEqual((repeat.structuredContent.result as { submission: string }).submission, (accepted.structuredContent.result as { submission: string }).submission);
 
@@ -772,7 +773,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(refused.structuredContent.acceptance, 'not_accepted');
     assert.equal(firstError(refused).code, 'QUOTE_MISMATCH');
     assert.ok(refused.structuredContent.result, 'a submission refused against a run it may use carries its result');
-    assert.match(refused.content[0].text ?? '', /^核对有错误。/);
+    assert.match(refused.content[0].text ?? '', /^检查有错误。/);
 
     const malformed = await client.call('submit_result', { ...submission, run: 'run_123' });
     assert.equal(malformed.isError, true);
@@ -811,7 +812,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     server.fakes.runs.script.answerNext('getResult',null);server.fakes.runs.script.answerNext('getResult',null);
     const exhausted=await client.call('submit_result',submission(3));assert.equal(exhausted.structuredContent.acceptance,'accepted');
     assert.equal(exhausted.structuredContent.record, undefined);
-    assert.match(exhausted.content[0].text ?? '', /暂时不可用：核对结果的读取资料尚未取回/);
+    assert.match(exhausted.content[0].text ?? '', /暂时不可用：检查结果的读取资料尚未取回/);
     assert.doesNotMatch(exhausted.content[0].text ?? '', /rec:|run_|[0-9a-f]{64}|console\/runs\//);
     assert.ok((exhausted.structuredContent.errors as Array<{code:string}>).some(error=>error.code==='SOURCE_RETRYABLE'));
     const found = await client.call('submit_result', submission(3));
@@ -876,7 +877,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
       const started = await startRun(client, reference);
       const text = started.content[0].text ?? '';
       const summary = started.structuredContent.run as { items: Array<{ id: string; label: string; summary: string; location: string }>; slots: { sha256: string; schema: { properties: Record<string, unknown> } } };
-      for (const i of [0, 49, 50, 59]) assert.ok(text.split('\n').includes(`原始用例 合成用例 ${i}，摘要 ${i}；状态未知；原因缺资料；下一步由模型按说明核对原始用例；决定者程序`), `original case ${i} keeps its summary`);
+      for (const i of [0, 49, 50, 59]) assert.ok(text.split('\n').includes(`原始用例 合成用例 ${i}，摘要 ${i}；状态未知；原因缺资料；下一步由模型按说明检查原始用例；决定者程序`), `original case ${i} keeps its summary`);
       assert.ok(summary.items.every((item) => item.location === reference), 'every machine-readable item keeps its location');
       assert.deepEqual(summary.items.map((item) => [item.id, item.label, item.summary]), Array.from({ length: 60 }, (_, i) => [`doc-9:n${i}`, `合成用例 ${i}`, `摘要 ${i}`]));
       assert.match(summary.slots.sha256, /^[0-9a-f]{64}$/);
@@ -891,7 +892,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
       server.fakes.runs.items = null;
     }
     const short = await startRun(client, reference);
-    assert.match(short.content[0].text ?? '', /\n原始用例 合成用例一，等待核对；状态未知；/);
+    assert.match(short.content[0].text ?? '', /\n原始用例 合成用例一，等待检查；状态未知；/);
     const runId = (short.structuredContent.run as { run: string }).run;
     const submitted = await client.call('submit_result', { run: runId, model: 'scripted-model@test', items: [{ item: 'doc-1:n1', handling: 'handled', slots: { findings: [{ text: '期望结果缺失' }] } }] });
     const lines = (submitted.content[0].text ?? '').split('\n');
@@ -1047,7 +1048,7 @@ describe('start_run with the engine\'s detail', () => {
       const production = other.fakes.runs.runs.get(run)!.production!;
       assert.deepEqual(started.structuredContent.result, { reference: production.reference, counts: production.counts });
       const lines = (started.content[0].text ?? '').split('\n');
-      assert.equal(lines[1], '原始用例 合成用例一：已按要求核对；状态已确认；判断正确；决定者程序');
+      assert.equal(lines[1], '原始用例 合成用例一：已按要求检查；状态已确认；判断正确；决定者程序');
       assert.deepEqual(production.counts, { accepted: 3, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
       assert.deepEqual(production.result.partitions.accepted.map((item) => item.requirements.map((requirement) => [requirement.requirement, requirement.status, requirement.layers.map((layer) => [layer.layer, layer.verdict, layer.tier])])), [
         [['structure', 'satisfied', [['static', 'pass', undefined]]]],
@@ -1056,13 +1057,13 @@ describe('start_run with the engine\'s detail', () => {
       ]);
       const problem = lines.findIndex((line) => line.startsWith('原始用例 合成用例二：'));
       assert.equal(problem, 2, 'the error stays with its original case in order');
-      assert.match(lines[problem], /状态已确认；判断错误；原因原始用例的问题；下一步/);
+      assert.match(lines[problem], /状态已确认；判断错误；原因测试用例的问题；下一步/);
       assert.deepEqual(itemLabels(lines.join('\n')), ['合成用例一', '合成用例二', '合成用例三']);
       assert.doesNotMatch(lines.join('\n'), /分区：|静态：|动态：|本层不适用|rec:|run_/);
       const read = await client.call('get_nodes', { reference: production.reference });
       assert.equal(read.isError, false, 'the whole result is readable by its reference');
       assert.deepEqual(itemLabels(read.content[0].text ?? ''), ['合成用例一', '合成用例二', '合成用例三']);
-      assert.match(read.content[0].text ?? '', /原始用例 合成用例二：[^\n]*状态已确认；判断错误；原因原始用例的问题/);
+      assert.match(read.content[0].text ?? '', /原始用例 合成用例二：[^\n]*状态已确认；判断错误；原因测试用例的问题/);
       await client.close();
     } finally {
       await other.close();
@@ -1089,7 +1090,7 @@ describe('start_run with the engine\'s detail', () => {
       const run = (started.structuredContent.run as { run: string }).run;
       const result = started.structuredContent.result as { reference: string };
       const lines = (started.content[0].text ?? '').split('\n');
-      assert.equal(lines[0], '答复正文未能显示；状态未知；原因临时故障；下一步由使用者查看机器可读答复，或请管理员检查。');
+      assert.equal(lines[0], '答复正文未能显示；状态未知；原因临时故障；下一步由用户查看机器可读答复，或请管理员检查。');
       assert.match(run, /^run_/);
       assert.match(result.reference, /^rec:[0-9a-f]{64}$/);
       assert.doesNotMatch(lines.join('\n'), /追踪|run_|rec:/);
@@ -1111,7 +1112,7 @@ describe('start_run with the engine\'s detail', () => {
       const started = await startRun(client, reference);
       const text = started.content[0].text ?? '';
       assert.deepEqual(modelReference(started).source_context, server.fakes.runs.gaps);
-      assert.ok(text.split('\n').includes('状态未知；原因缺资料；下一步由使用者提供可读取的资料。'));
+      assert.ok(text.split('\n').includes('状态未知；原因缺资料；下一步由用户提供可读取的资料。'));
       assert.ok(!text.includes('期望来源函数没有给出结果（合成）'));
       assert.doesNotMatch(text, /tracker:document:404|review.expected_failed/);
     } finally {
@@ -1646,7 +1647,7 @@ describe('the words of an answer: the item word its workflow declares, and what 
         const started = await client.call('start_run', { pack, inputs: { subject: { reference } } });
         assert.equal(started.isError, false, started.content[0].text);
         const text = started.content[0].text ?? '';
-        assert.equal(text.split('\n')[1], `${word} 合成用例一：已按要求核对；状态已确认；判断正确；决定者程序`, pack);
+        assert.equal(text.split('\n')[1], `${word} 合成用例一：已按要求检查；状态已确认；判断正确；决定者程序`, pack);
         assert.doesNotMatch(text, /^原始用例 /m, pack);
         const result = started.structuredContent.result as { reference: string };
         const read = await client.call('get_nodes', { reference: result.reference });

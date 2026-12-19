@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  authorStepCoverage, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
+  authorStepCoverage, briefDigestV2, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
   fidelityProblems, formatBlockForFidelity, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
   shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
@@ -32,7 +32,14 @@ test('fidelityBrief handles both human-written standalone cases and structured r
     steps: [{ object: 'dut0', method: 'cmd_config', args: ['service enable'], keywords: {}, author_step_refs: ['1'] }, { object: 'dut0', method: 'cmd_show', args: ['show service'], keywords: {}, author_step_refs: ['s2'] }],
     expects: [{ text: 'normal', after: 2 }],
   })!;
-  assert.equal(human.schema, 'scenario-fidelity-brief@2');
+  assert.equal(human.schema, 'scenario-fidelity-brief@3');
+  assert.equal(
+    briefDigestV2('h-1', { intent: '人工用例测试', author_steps: ['开启服务', { n: 's2', text: '校验回显' }], expectations: ['状态正常'] }, {
+      steps: [{ object: 'dut0', method: 'cmd_config', args: ['service enable'], keywords: {}, author_step_refs: ['1'] }, { object: 'dut0', method: 'cmd_show', args: ['show service'], keywords: {}, author_step_refs: ['s2'] }],
+      expects: [{ text: 'normal', after: 2 }],
+    }),
+    'a9fa6956b20d59e56611905674db0bf16fb3e0f1f65d09e5e872a29fd8b74360',
+  );
   assert.deepEqual(human.author_steps.map((s) => s.n), ['1', 's2']);
   assert.deepEqual(unknownAuthorStepRefs(human, { blocks: [], steps: [{ author_step_refs: ['missing'] }] }), [{ pointer: '/steps/0/author_step_refs/0', value: 'missing' }]);
   const cov = authorStepCoverage(human, { steps: [{ author_step_refs: ['1'] }] });
@@ -63,7 +70,16 @@ test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale diges
   assert.deepEqual(fidelityJudgmentProblems(brief, j).problems.map((p) => p.code), ['scenario_changed', 'author_step_unbound']);
   const env = embedFidelity(brief, j);
   assert.equal(env.brief_sha256, brief.brief_sha256);
+  const v2Digest = briefDigestV2('doc:1', RECORD, plan);
+  assert.equal(v2Digest, '2b5c3c2b0768062834a54fc37817310fac36075ac81de7ff37d39289bddfa98d');
+  assert.deepEqual(
+    fidelityProblems(brief, { brief_sha256: v2Digest, steps: [{ n: 'a1', verdict: 'preserved', step_indices: [2], rationale: 'ok' }, { n: 'a2', verdict: 'preserved', step_indices: [2], rationale: 'ok' }], disclosure: '汇总' }).problems,
+    [],
+  );
+  assert.ok(validateModelDisclosure({ status: 'unconfirmed', decided_by: 'model', model_version: 'm1' }, '/md').ok);
   assert.ok(validateModelDisclosure({ status: '未确认', decided_by: '模型', model_version: 'm1' }, '/md').ok);
+  assert.ok(validateModelJudgment({ status: 'unconfirmed', decided_by: 'model', model_version: 'm1', task: 'sequence', choice: 'preserved', confidence: 0.9 }, '/mj').ok);
+  assert.ok(validateModelJudgment({ status: '未确认', decided_by: '模型', model_version: 'm1', task: 'sequence', choice: '保持', confidence: 0.9 }, '/mj').ok);
   assert.ok(!validateModelJudgment({ status: '已确认', decided_by: '模型', model_version: 'm1', task: 'sequence', choice: '保持', confidence: 0.9 }, '/mj').ok);
 });
 
@@ -82,7 +98,7 @@ test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-
   const repSteps = Array.from({ length: 60 }, (_, i) => ({ object: 'dut1', method: 'cmd_config', args: [i % 4 === 0 ? `host "${LONG_NAME}" 60` : `feature ${i} option ${i * 7} profile ${i * 13}`], keywords: {}, author_step_refs: [String((i % 2) + 1)] }));
   const rep = fidelityBrief('doc:rep', { traceability: { source_atoms: [{ id: '1', kind: 'action', text: '配域名' }, { id: '2', kind: 'action', text: '启功能' }] } }, { steps: repSteps })!;
   const folded = renderFidelityStepState(rep, 1, partitionFidelityBlocks(rep));
-  assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[长字面量对照]') && folded.state.split(LONG_NAME).length - 1 === 1);
+  assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[Long literal legend]') && folded.state.split(LONG_NAME).length - 1 === 1);
 
   const huge = fidelityBrief('doc:huge', RECORD, { steps: [{ object: 'dut1', method: 'cmd_config', args: ['cmd ' + 'longtoken '.repeat(900)], keywords: {} }] })!;
   const ov = renderFidelityStepState(huge, 0, partitionFidelityBlocks(huge));

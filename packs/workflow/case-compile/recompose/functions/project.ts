@@ -55,7 +55,7 @@ export default function (input: any): RecomposeProjection {
     const available = new Set(allSelected.map((c) => c.autoid as string));
     const missing = (scopeAsked.cases as string[]).filter((id) => !available.has(id));
     if (missing.length > 0) {
-      return fail(`scope.cases 里的 ${missing.slice(0, 5).join('、')} 在脑图可选的带 autoid 自动化用例里找不到`, '核对完整脑图和 autoid 原文后重新开始重组运行', '/parameters/scope/cases');
+      return fail(`scope.cases 里的 ${missing.slice(0, 5).join('、')} 在脑图可选的带 autoid 自动化用例里找不到`, '检查完整脑图和 autoid 原文后重新开始重组运行', '/parameters/scope/cases');
     }
     frozenScope = { words: scopeAsked.words.trim(), cases: [...(scopeAsked.cases as string[])] };
     scoped = new Set(frozenScope.cases);

@@ -2,7 +2,7 @@
   "id": "expected_quality_exact",
   "source": "author",
   "check": "expected_quality_evidence",
-  "note": "全部期望叶子的逐字身份匹配",
+  "note": "全部预期结果叶子的逐字身份匹配",
   "subject": {
     "item": "sample:c1",
     "location": "src:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/kityminder@1/n/c1",

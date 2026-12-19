@@ -30,7 +30,7 @@ async function memoryRefusals(ctx:PageContext,path:string,user?:string,from?:str
    const upper=to?await store.countIndexed({kind:'action',index,since:new Date(Date.parse(to)+1).toISOString(),cap:100_000}):{count:0,capped:false};
    total+=Math.max(0,lower.count-upper.count);capped||=lower.capped||upper.capped;
   }
-  return card({title,hint:'按记录创建时间和成员筛选统计；只计数，不读取或显示拒收码、字段、行或正文'},capped?'统计超过上限':html`<p>${count(total)} 次</p>`);
+  return card({title,hint:'按记录创建时间和用户筛选统计；只计数，不读取或显示拒收码、字段、行或正文'},capped?'统计超过上限':html`<p>${count(total)} 次</p>`);
  }
  const cursor='memory_refusals',page=await store.find({kind:'action',key:'memory.refusal.by',value:ctx.principal.id,newestFirst:true,limit:PAGE_SIZE,cursor:ctx.url.searchParams.get(cursor)}),rows=[];
  const fields={title:MemoryFieldSchema.enum.document_title,path:MemoryFieldSchema.enum.directory_path,markdown:MemoryFieldSchema.enum.markdown_text};
@@ -97,7 +97,7 @@ export async function spaceRecords(ctx: PageContext, path: string, user?: string
       const target = body.audience === KnowledgeGranteeSchema.enum.administrators ? uiLabelOf('knowledge_grantee', body.audience) : `${uiLabelOf('knowledge_grantee', body.audience)}：${await ctx.userName(body.member)}`;
       return [when(body.at), await ctx.userName(body.by), 'pack' in body ? technicalCode(body.pack) : directory(body.path), target, uiLabelOf('knowledge_grant_action', body.action)];
     }));
-    cards.push(card({ title: kind.title, hint: ctx.admin ? '列出本人发出、本人收到及分享给全体管理员的记录；其他成员之间的分享设置不显示' : '仅列出本人发出或本人收到的分享设置版本记录；收回不删除版本记录' }, html`${rowsOrNote(['时间', '分享人', '对象', '受众', '操作'], rows, '本页没有匹配的分享设置记录')}${pages.map((page, i) => page.next ? more(sources[i].cursor, page.next, sources[i].label) : '')}`));
+    cards.push(card({ title: kind.title, hint: ctx.admin ? '列出本人发出、本人收到及分享给全体管理员的记录；其他用户之间的分享设置不显示' : '仅列出本人发出或本人收到的分享设置版本记录；收回不删除版本记录' }, html`${rowsOrNote(['时间', '分享人', '对象', '受众', '操作'], rows, '本页没有匹配的分享设置记录')}${pages.map((page, i) => page.next ? more(sources[i].cursor, page.next, sources[i].label) : '')}`));
   }
   const clearedMemo = new Map<string, Promise<boolean>>();
   const isCleared = (root: string) => clearedMemo.get(root) ?? clearedMemo.set(root, personalOriginCleared(ctx, root)).get(root)!;
@@ -109,10 +109,10 @@ export async function spaceRecords(ctx: PageContext, path: string, user?: string
   }));
   const teamShareCard = (title: string, hint: string, lastCol: string, bodyRows: unknown[][], next: string | null, cursorName: string) =>
     card({ title, hint }, html`${rowsOrNote(['时间', '分享人', '公共空间文件夹', '状态', '拒收码', '说明', lastCol], bodyRows, '本页没有匹配的分享到公共空间记录')}${next ? more(cursorName, next, '更早的分享到公共空间') : ''}`);
-  cards.push(teamShareCard('分享到公共空间记录', ctx.admin ? '管理员可见全部分享到公共空间的安全核对记录；不包含私人原文或分享内容' : '仅显示本人分享到公共空间的安全核对记录，拒收后我的原条目保留', '来源条目', rows, shares.next, 'knowledge_shares'));
+  cards.push(teamShareCard('分享到公共空间记录', ctx.admin ? '管理员可见全部分享到公共空间的安全检查记录；不包含私人原文或分享内容' : '仅显示本人分享到公共空间的安全检查记录，拒收后我的原条目保留', '来源条目', rows, shares.next, 'knowledge_shares'));
   const memoryRows = await Promise.all(memoryBodies.map(async (body) => [
     when(body.at), await ctx.userName(body.by), body.target_path ? directory(body.target_path, true) : '未记录', uiLabelOf('knowledge_share_status', body.status), body.code ?? '无', body.message, body.team_document ? link('/console/knowledge', uiLabelOf('knowledge_view', 'memory'), { view: 'memory', document: body.team_document, scope: 'team' }) : '无',
   ]));
-  cards.push(teamShareCard(uiLabelOf('knowledge_view', 'memory') + '分享到公共空间记录', '只列安全核对记录，不显示私人记忆标题或正文', '公共空间文档', memoryRows, memoryShares.next, 'memory_shares'));
+  cards.push(teamShareCard(uiLabelOf('knowledge_view', 'memory') + '分享到公共空间记录', '只列安全检查记录，不显示私人记忆标题或正文', '公共空间文档', memoryRows, memoryShares.next, 'memory_shares'));
   return html`${cards}${await memoryRefusals(ctx,path,user,from,to)}`;
 }

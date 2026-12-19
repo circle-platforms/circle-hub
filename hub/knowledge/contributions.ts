@@ -152,7 +152,7 @@ export class ContributionLayer {
 
   async prepare(reader: Principal, raw: unknown, scope: ContributionScope): Promise<PreparedContribution> {
     const checked = ContributionInput.safeParse(raw);
-    if (!checked.success) return fail('回注结构不合格：只收产出种类、陈述、根、路径、原文引文和关系；适用条件主张只收生成结构；不得自报来源类型、依据等级或改写原条目条件；按 start_run 的槽位 schema 修正后重交');
+    if (!checked.success) return fail('回注结构不合格：只收产出种类、陈述、根、路径、原文引文和关系；适用条件主张只收生成结构；不能自报来源类型、依据等级或改写原条目条件；按 start_run 的槽位 schema 修正后重新提交');
     const input = checked.data;
     const cacheScope = scope;
     const additional = scope.additionalRoots?.find(lock => lock.root === input.root);
@@ -162,7 +162,7 @@ export class ContributionLayer {
     if(input.feeding!==undefined){
       const layer=this.#context.feeding;if(!layer)return fail('缺喂入核验服务；管理员恢复后重试');
       const value=await layer.prepare(reader,input.feeding,{composition:scope.composition,product:scope.product,root:scope.root,run:scope.run,classifications:scope.classifications});
-      if(value.schema==='retraction@1')return fail('撤回请使用管理员喂入撤回入口，不得伪装对象回注');
+      if(value.schema==='retraction@1')return fail('撤回请使用管理员喂入撤回入口，不能伪装对象回注');
       if(operationRecord(value.schema)&&input.kind!=='assertion')return fail('操作记录的产出种类只能是声明（assertion）；观察、步骤和常见误区写在 feeding 里');
       const ref=parseReference(input.source.reference);
       const same=ref.scheme==='src'&&ref.sha256===value.source.bytes;
@@ -170,7 +170,7 @@ export class ContributionLayer {
       if(!same&&!(ref.scheme==='src'&&operationRecord(value.schema)))return fail('回注主引文必须指向同一喂入原件');
       await layer.quote(reader,{reference:input.source.reference,text:input.source.quote});
       const pinned=same?await layer.originalRecord(reader,value,{run:scope.run}):(await this.#context.records.artifacts.readable(reader,ref.sha256))?.digest;
-      const original=pinned?await this.#context.records.artifacts.source(reader,ref.sha256,{consumer:'model',record:pinned}):null;if(!original?.bytes)return fail('缺当前可读的原件；恢复来源后重交');
+      const original=pinned?await this.#context.records.artifacts.source(reader,ref.sha256,{consumer:'model',record:pinned}):null;if(!original?.bytes)return fail('缺当前可读的原件；恢复来源后重新提交');
       if(same&&operationRecord(value.schema)&&original.artifact.body.provenance_type!=='client_captured')return fail('操作记录的根据必须是出处为 client_captured 的上传原件；其他出处仍拒收');
       if(!same&&original.artifact.body.provenance_type!=='observed'&&original.artifact.body.provenance_type!=='projected')return fail('现象引文必须出自问题单原件');
       const node=await this.#reading.nodeAt(input.root,pathSegments(input.path));if(!node)return fail('归位路径在锁定树苗中不存在');
@@ -183,9 +183,9 @@ export class ContributionLayer {
     }
     const {composition, compositions, originals, lineage, custodian, fragments} = await this.#preparation(scope, reader, cacheScope);
     let segments:string[];
-    try{segments=pathSegments(input.path);}catch(error){if(error instanceof ReferenceSyntaxError)return fail(`归位路径不是规范写法：${error.message}；按 get_nodes 返回的 path 原样填写后重交`,'REFERENCE_UNRESOLVED');throw error;}
+    try{segments=pathSegments(input.path);}catch(error){if(error instanceof ReferenceSyntaxError)return fail(`归位路径不是规范写法：${error.message}；按 get_nodes 返回的 path 原样填写后重新提交`,'REFERENCE_UNRESOLVED');throw error;}
     const node = await this.#reading.nodeAt(input.root, segments);
-    if (node === null) return fail(`归位路径在锁定的根里解析不出：${input.path}；缺少这个路径的节点，按 get_nodes 返回的现有 path 修正后重交`,'REFERENCE_UNRESOLVED');
+    if (node === null) return fail(`归位路径在锁定的根里解析不出：${input.path}；缺少这个路径的节点，按 get_nodes 返回的现有 path 修正后重新提交`,'REFERENCE_UNRESOLVED');
     const inspect = async (record: SourceArtifact, seen: ReadonlySet<string> = new Set()): Promise<void> => {
       if (seen.has(record.digest)) return refuse("core.contribution.lineage_unproven", '来源血缘成环，缺少可追溯的 Hub 原件');
       if (seen.size >= 64) return refuse("core.contribution.lineage_unproven", '来源血缘超过 64 环的核验上限，缺少可完整核验的生成链');
@@ -220,14 +220,14 @@ export class ContributionLayer {
     };
     const quote = async (quoted: ContributionInput['source']): Promise<import('zod').z.infer<typeof ContributionSource>> => {
       const resolved = await scope.resolve(quoted.reference);
-      if (!resolved.ok) return fail(`${resolved.message}；缺少可核对的运行内原文。恢复读取条件后重交；未绑定该源或根时另开运行绑定它，片段不存在时用 get_nodes 返回的引用修正`, resolved.code ?? 'REFERENCE_UNRESOLVED');
-      if (resolved.value.text === null || !quoteMatches(resolved.value.text, quoted.quote)) return fail(`引文没有逐字出自所引片段 ${resolved.value.reference}；用 get_nodes 重新读取这个引用，逐字修正引文后重交`, 'QUOTE_MISMATCH');
+      if (!resolved.ok) return fail(`${resolved.message}；缺少可验证的运行内原文。恢复读取条件后重新提交；未绑定该源或根时另开运行绑定它，片段不存在时用 get_nodes 返回的引用修正`, resolved.code ?? 'REFERENCE_UNRESOLVED');
+      if (resolved.value.text === null || !quoteMatches(resolved.value.text, quoted.quote)) return fail(`引文没有逐字出自所引片段 ${resolved.value.reference}；用 get_nodes 重新读取这个引用，逐字修正引文后重新提交`, 'QUOTE_MISMATCH');
       const ref = parseReference(resolved.value.reference);
       let shas: string[] = [];
       if (ref.scheme === 'src') {
         const actual=await this.#context.records.artifacts.readable(reader,ref.sha256);
         // Not found or no permission (D05 R[3], decision 112).
-        if(actual===null){const existence=disclosedExistence(reader.id,await this.#context.records.artifacts.records(ref.sha256));if(existence==='neutral')return fail(`引用的原件 ${ref.sha256} 对你不可用；核对引用，或换一份你能读的原件后重交`,'SOURCE_UNAVAILABLE');const exists=existence==='exists';return fail(exists?`引用的原件 ${ref.sha256} 存在，你没有读取权限；请上传者或管理员分享后重交`:`Hub 里没有引用的原件 ${ref.sha256}；先用 upload_file 上传，再按它返回的引用重交`,exists?'SOURCE_NOT_PERMITTED':'SOURCE_ABSENT');}
+        if(actual===null){const existence=disclosedExistence(reader.id,await this.#context.records.artifacts.records(ref.sha256));if(existence==='neutral')return fail(`引用的原件 ${ref.sha256} 对你不可用；检查引用，或换一份你能读的原件后重新提交`,'SOURCE_UNAVAILABLE');const exists=existence==='exists';return fail(exists?`引用的原件 ${ref.sha256} 存在，你没有读取权限；请上传者或管理员分享后重新提交`:`Hub 里没有引用的原件 ${ref.sha256}；先用 upload_file 上传，再按它返回的引用重新提交`,exists?'SOURCE_NOT_PERMITTED':'SOURCE_ABSENT');}
         if(actual.body.provenance_type==='client_captured')return fail(CAPTURED_GROUND+'。改交观察、步骤或常见误区，或改引锁定根里的原文。');
         await inspect(actual); // distinguish a session declaration from an outside-root Hub original
         shas = [ref.sha256];
@@ -257,7 +257,7 @@ export class ContributionLayer {
         const source = originals.get(sha);
         if (source === undefined) return refuse("core.contribution.source_outside_root", OUTSIDE);
         const record = await this.#context.records.store.get(source.artifact);
-        if (record?.kind !== 'source_artifact') return fail('原件的来源记录找不到；请管理员从备份恢复后重交', 'SOURCE_INTEGRITY_UNPROVEN');
+        if (record?.kind !== 'source_artifact') return fail('原件的来源记录找不到；请管理员从备份恢复后重新提交', 'SOURCE_INTEGRITY_UNPROVEN');
         let promise = lineage.get(record.digest);
         if (promise === undefined) { promise = inspect(record as SourceArtifact); lineage.set(record.digest, promise); }
         await promise;
@@ -280,11 +280,11 @@ export class ContributionLayer {
         : ref.scheme==='src' && row.fragments.some(fragment=>fragment===input.source.reference || (input.source.reference===`src:${ref.sha256}` && fragment.startsWith(`src:${ref.sha256}/`)));
       for await(const row of composition.rows()) if(matches(row))row.producers.forEach(id=>producers.add(id));
       for await(const row of composition.unplacedRows())if(matches(row))row.producers.forEach(id=>producers.add(id));
-      if(producers.size===0)return fail('归位提议缺少可定位到生产器的原条目或原文片段；用 get_nodes 返回的条目引用重交','REFERENCE_UNRESOLVED');
+      if(producers.size===0)return fail('归位提议缺少可定位到生产器的原条目或原文片段；用 get_nodes 返回的条目引用重新提交','REFERENCE_UNRESOLVED');
       const producer=composition.body.producer;
       const pack=await this.#context.packs.pack(`${producer.pack}@${producer.version}`);
-      if(pack===null||pack.digest!==producer.digest)return fail('缺少产出此组成的原包版本；恢复该版本后重交','REFERENCE_UNRESOLVED');
-      if(pack.kind!=='product')return fail('原条目的生产器包不是产品包，没有可核验的生产器声明；恢复该包版本后重交','REFERENCE_UNRESOLVED');
+      if(pack===null||pack.digest!==producer.digest)return fail('缺少产出此组成的原包版本；恢复该版本后重新提交','REFERENCE_UNRESOLVED');
+      if(pack.kind!=='product')return fail('原条目的生产器包不是产品包，没有可核验的生产器声明；恢复该包版本后重新提交','REFERENCE_UNRESOLVED');
       let raw:unknown;
       try {
         const current=await this.#context.packs.productById(producer.pack);
@@ -296,9 +296,9 @@ export class ContributionLayer {
           if(!file)throw new Error('missing product declaration');
           raw=JSON.parse(Buffer.from(file.bytes).toString('utf8'));
         }
-      } catch { return fail('缺少与原包版本及摘要一致的已核验产品声明；请管理员恢复该版本的完整包后重交','REFERENCE_UNRESOLVED'); }
+      } catch { return fail('缺少与原包版本及摘要一致的已核验产品声明；请管理员恢复该版本的完整包后重新提交','REFERENCE_UNRESOLVED'); }
       const parsed=ProductDeclaration.safeParse(raw);
-      if(!parsed.success)return fail('原包的已核验产品声明不符合 product@1；请管理员恢复正确声明后重交','REFERENCE_UNRESOLVED');
+      if(!parsed.success)return fail('原包的已核验产品声明不符合 product@1；请管理员恢复正确声明后重新提交','REFERENCE_UNRESOLVED');
       const declaration=parsed.data;
       if([...producers].some(id=>declaration.producers.find(p=>p.id===id)?.placement!=='judgment_allowed'))
         return fail('原条目的生产器未允许 bot 提议归位；仅接受声明 judgment_allowed 的生产器所产出的条目');
@@ -315,9 +315,9 @@ export class ContributionLayer {
     const fragment = await fragments.get(input.path)!;
     if (fragment === null) {
       const trees = this.#reading.treeReader({composition:composition.record});
-      if (await trees.hasRoot?.(input.root, { user: reader.id, role: reader.role })) return fail(`知识树根 ${input.root} 里没有路径 ${input.path}；按 get_nodes 给出的路径重交`, 'REFERENCE_UNRESOLVED');
+      if (await trees.hasRoot?.(input.root, { user: reader.id, role: reader.role })) return fail(`知识树根 ${input.root} 里没有路径 ${input.path}；按 get_nodes 给出的路径重新提交`, 'REFERENCE_UNRESOLVED');
       const exists = await trees.rootExists?.(input.root);
-      return exists === undefined || exists === null ? fail('被归位节点此刻读不到；请管理员按管理员记录恢复读取后重交', 'SOURCE_UNAVAILABLE') : fail(exists ? `知识树根 ${input.root} 存在，当前账户没有读取权限；请联系管理员为该账户分配绑定这条产品线的工作流或技能后重交` : `Hub 里没有知识树根 ${input.root}；按 get_nodes 给出的根重交`, exists ? 'SOURCE_NOT_PERMITTED' : 'SOURCE_ABSENT');
+      return exists === undefined || exists === null ? fail('被归位节点此刻读不到；请管理员按管理员记录恢复读取后重新提交', 'SOURCE_UNAVAILABLE') : fail(exists ? `知识树根 ${input.root} 存在，当前账户没有读取权限；请联系管理员为该账户分配绑定这条产品线的工作流或 skill 后重新提交` : `Hub 里没有知识树根 ${input.root}；按 get_nodes 给出的根重新提交`, exists ? 'SOURCE_NOT_PERMITTED' : 'SOURCE_ABSENT');
     }
     return { layer: 'contribution', product: scope.product, root: input.root, path: input.path,
       cited_fragment: fragment, kind: input.kind, statement: input.statement, source,

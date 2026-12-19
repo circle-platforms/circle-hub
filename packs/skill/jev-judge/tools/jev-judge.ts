@@ -35,7 +35,7 @@ export interface CliIo {
 }
 
 const HELP_TEXT = [
-  '用法: node <技能目录>/tools/jev-judge.ts ask --input <请求JSON> --out <输出目录> [--model <模型>] [--timeout-ms <毫秒>] --key-stdin',
+  '用法: node <skill 目录>/tools/jev-judge.ts ask --input <请求JSON> --out <输出目录> [--model <模型>] [--timeout-ms <毫秒>] --key-stdin',
   '',
   '子命令:',
   '  ask    把 state 和几道是非、单选或评分题交给 Jev，答案写进输出目录',
@@ -192,7 +192,7 @@ function summary(response: JevResponse, answersPath: string, auditPath: string, 
     ...ids.map((id) => describe(id, response.answers[id]!)),
     `用量（token，模型计费的文本单位）：输入 ${response.usage.input_tokens}、输出 ${response.usage.output_tokens}。`,
     written ? `答案写入 ${answersPath}，审计记录写入 ${auditPath}。` : `答案没能写进 ${answersPath}；审计记录在 ${auditPath}。`,
-    '这是模型判断，状态未确认；没有为任何用途校准过阈值，confidence 是概率的集中度而不是答对的概率；只作核对时的参考，不当作已核准的结论。',
+    '这是模型判断，状态未确认；没有为任何用途校准过阈值，confidence 是概率的集中度而不是答对的概率；只作检查时的参考，不当作已核准的结论。',
   ];
 }
 
@@ -230,14 +230,14 @@ export async function runJevJudgeCli(argv: readonly string[], io: CliIo = {}): P
       throw new ToolFailure(
         '无权限',
         `标准输入第一行还是占位符 ${line}，客户端没有把它展开成密钥；${local}`,
-        line === KEY_PLACEHOLDER ? '请使用者在客户端用 /secrets JEV_API_KEY 存好密钥后重试' : `这个工具的密钥占位符是 ${KEY_PLACEHOLDER}；请改正命令后重试`,
+        line === KEY_PLACEHOLDER ? '请用户在客户端用 /secrets JEV_API_KEY 存好密钥后重试' : `这个工具的密钥占位符是 ${KEY_PLACEHOLDER}；请改正命令后重试`,
       );
     }
     key = line;
 
     const parsedInput = parseJevJson(await readRegularText(inputPath, '--input'));
     if (!parsedInput.ok) {
-      throw new ToolFailure('参数无效', parsedInput.problem === 'duplicate_key' ? '--input 的文件里同一个对象有重复的键（例如同一个题目标识写了两次）' : '--input 的文件不是合法 JSON', '请核对文件内容后重试');
+      throw new ToolFailure('参数无效', parsedInput.problem === 'duplicate_key' ? '--input 的文件里同一个对象有重复的键（例如同一个题目标识写了两次）' : '--input 的文件不是合法 JSON', '请检查文件内容后重试');
     }
     const body = parsedInput.value;
     if (!isPlainObject(body)) throw new ToolFailure('参数无效', '--input 的文件必须是 JSON 对象', '请写成 {"state": …, "questions": {…}}');

@@ -1,7 +1,7 @@
 {
   "schema": "traceability.codes@1",
   "origin": "决定：traceability 任务包按任务页 docs/hub-r4-tasks/traceability.md 声明的码",
-  "description": "任务包函数给出的拒绝码、警告码和不通过码；函数代码里的码与这里一致（pack.test.ts 核对）",
+  "description": "任务包函数给出的拒绝码、警告码和未通过码；函数代码里的码与这里一致（pack.test.ts 检查）",
   "violations": [
     {
       "code": "traceability.status_conflict",

@@ -2,7 +2,7 @@
   "id": "verdict_pass_location_only",
   "source": "author",
   "check": "verdict",
-  "note": "PASS，处置的位置在被复核脑图里，引文却只引了规格书：位置是谁都能从条目列表抄的引用，不算复核方核对过被复核对象",
+  "note": "PASS，处置的位置在被复核脑图里，引文却只引了规格书：位置是谁都能从条目列表抄的引用，不算复核方验证过被复核对象",
   "subject": {
     "items": [
       {

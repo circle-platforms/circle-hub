@@ -24,7 +24,7 @@ import type { Session } from './cli-session.ts';
 import { staleExecutorLines } from './cli-job.ts';
 import { followDependencies, followSkill, followSystem, followWorkflow } from './publication-follow.ts';
 export const PACK_USAGE =
-  'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | transfer <包> <用户> [--reason=<理由>] | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
+  'pack install <通用 skill@版本> | uninstall <通用 skill> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | transfer <包> <用户> [--reason=<理由>] | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
 function problemLine(problem: PackProblem): string {
   const where = [problem.file, problem.field ?? (problem.line === undefined ? '' : `第 ${problem.line} 行`)].filter((part) => part !== '').join(' ');
   return `- [${problem.rule}] ${where}：${problem.message}（处理：${problem.fix}）`;
@@ -97,12 +97,12 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
     case 'install': {
       const {positionals}=parse(rest,{},1);const by=await session.admin();const hub=await session.hub();
       const decision=await decided(()=>hub.registry.install(by,positionals[0]));
-      session.out(`通用技能已安装；决定 ${decision.digest}`);return 0;
+      session.out(`通用 skill 已安装；决定 ${decision.digest}`);return 0;
     }
     case 'uninstall': {
       const {positionals}=parse(rest,{},1);const by=await session.admin();const hub=await session.hub();
       const decision=await decided(()=>hub.registry.uninstall(by,positionals[0]));
-      session.out(`通用技能已卸载；旧运行仍按冻结摘要复核；决定 ${decision.digest}`);return 0;
+      session.out(`通用 skill 已卸载；旧运行仍按冻结摘要复核；决定 ${decision.digest}`);return 0;
     }
     case 'shapes': {
       const {positionals,values}=parse(rest,{as:{type:'string'}},1);
@@ -253,13 +253,13 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
         if (values['answer-request']?.length) session.out(`请求作答：发布记录 rec:${version.record} 对应 ${new Set(values['answer-request']).size} 个指定请求（重复作答不增写）`);
         for (const warning of outcome.report.warnings) session.err(`注意：${problemLine(warning).slice(2)}`);
         if (version.kind === 'product' && !(await hub.registry.isActive(version.id))) session.out(`产品知识来源启用后才生效：circle-hub pack activate ${version.id}`);
-        if (version.kind === 'workflow') session.out(`工作流对启用的管理员默认可用；普通成员分配后可用：circle-hub pack assign <用户> ${version.id}`);
+        if (version.kind === 'workflow') session.out(`工作流对启用的管理员默认可用；普通用户分配后可用：circle-hub pack assign <用户> ${version.id}`);
         if (version.kind === 'skill') {
           // What the publication takes along (decision 204): the installed version of this skill moves to the one just published.
           try {
             for (const line of await followSkill(hub.registry, admin, version)) session.out(line);
           } catch {
-            session.err(`注意：没有读到通用技能的安装状态，已安装的版本没有随这次发布更换；用 circle-hub pack install ${ref} 安装`);
+            session.err(`注意：没有读到通用 skill 的安装状态，已安装的版本没有随这次发布更换；用 circle-hub pack install ${ref} 安装`);
           }
         }
         if (version.kind === 'workflow') {
@@ -271,7 +271,7 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
             if (opened !== null) for (const line of [...(await followDependencies(hub.registry, opened, admin)), ...(await followWorkflow(hub.executorRegistry, opened, admin))]) session.out(line);
             else for (const line of await staleExecutorLines(hub.records, admin, version.id, inUse)) session.out(line);
           } catch {
-            session.err('注意：没有读到执行器登记或工作流现行的版本，没有核对执行器指定的核验函数是不是现行版本的；用 circle-hub executor list 核对');
+            session.err('注意：没有读到执行器登记或工作流现行的版本，没有检查执行器指定的核验函数是不是现行版本的；用 circle-hub executor list 检查');
           }
         }
         if (version.kind === 'system') {
@@ -286,7 +286,7 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
               stranded += followed.left;
             }
           } catch {
-            session.err('注意：没有读到资源的登记或业务系统接入现行的版本，没有核对资源用的是不是现行版本；用 circle-hub resource list 核对');
+            session.err('注意：没有读到资源的登记或业务系统接入现行的版本，没有检查资源用的是不是现行版本；用 circle-hub resource list 检查');
           }
         }
       }

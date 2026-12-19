@@ -18,7 +18,7 @@ export { contractFailureMarkers, generateWorkbookFile, passReviewInputs, satisfi
 
 export async function main(argv: string[]): Promise<number> {
   try {
-    const args = parseCliOptions(argv, { run: true, result: true, submission: true, out: true, contract: false, profile: false, inventory: false }, 'node <技能目录>/tools/generate-workbook.ts --run <运行目录> --result <运行目录>/result.json --submission <运行目录>/submission.json --out <目标.xlsx>');
+    const args = parseCliOptions(argv, { run: true, result: true, submission: true, out: true, contract: false, profile: false, inventory: false }, 'node <skill目录>/tools/generate-workbook.ts --run <运行目录> --result <运行目录>/result.json --submission <运行目录>/submission.json --out <目标.xlsx>');
     const out = await generateWorkbookFile({
       runDir: args.run!,
       resultPath: args.result!,

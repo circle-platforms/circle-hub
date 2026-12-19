@@ -189,7 +189,7 @@ test('a table row whose cells were not verified is reported and does not borrow 
   for (const cell of table.rows.body[1]!) cell.origins = [];
   const mapped = toK1Model(model, out.composition, 'cli-famx');
   assert.ok(
-    mapped.uncited.some((one) => one.kind === 'table' && one.file === 'commands.adoc' && one.reason.includes('没有已核对的单元格')),
+    mapped.uncited.some((one) => one.kind === 'table' && one.file === 'commands.adoc' && one.reason.includes('没有已验证的单元格')),
     JSON.stringify(mapped.uncited),
   );
   assert.ok(mapped.model.blocks.every((block) => !block.text.includes('删除成员')), 'the uncited row stays out of the mapped text');

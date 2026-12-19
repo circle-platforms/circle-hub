@@ -53,7 +53,7 @@ export async function readFacts(component: HostedComponent, caller: Principal, l
     if (!Array.isArray(given)) throw new TypeError('not a list');
     return given.slice(0, MAX_FACTS).flatMap(shaped);
   } catch (error) {
-    log(`组件「${component.id}」没有给出自己的几项数字：${error instanceof Error ? error.name : 'Error'}`);
+    log(`组件“${component.id}”没有给出自己的几项数字：${error instanceof Error ? error.name : 'Error'}`);
     return null;
   }
 }

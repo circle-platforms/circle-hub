@@ -174,7 +174,7 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     const elsewhere=publish.replace(ROOT,'e'.repeat(64));
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:elsewhere,text:PUBLISH},{reference:publish,text:PUBLISH}]),viewOf());
     assert.deepEqual(own.outcomes.map(row=>row.verdict),['pass']);
-    assert.deepEqual(own.unread.map(row=>[row.reference,row.why]),[[elsewhere,'这个引用写的不是下载目录里这棵树的根，本地不核对它，由 Hub 核对']]);
+    assert.deepEqual(own.unread.map(row=>[row.reference,row.why]),[[elsewhere,'这个引用写的不是下载目录里这棵树的根，本地不检查它，由 Hub 检查']]);
   });
   test('without the downloaded tree a tree reference is not read, of the locked root or of another',()=>{
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,texts:new Map()});

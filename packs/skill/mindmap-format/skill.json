@@ -25,7 +25,7 @@
     {
       "id": "case-structure",
       "title": "脑图用例读取",
-      "family": "KityMinder 测试脑图：按树位置和声明字段读出用例、前置、动作和期望"
+      "family": "KityMinder 测试脑图：按树位置和声明字段读出用例、预置条件、动作和预期结果"
     }
   ]
 }

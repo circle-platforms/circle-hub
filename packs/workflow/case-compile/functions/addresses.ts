@@ -6,7 +6,7 @@ export interface LiteralAddress { text: string; at: number; key: string | null }
 export interface AddressSpan { start: number; end: number; literal: string }
 export class AddressSpanError extends Error {
   readonly reason: string;
-  constructor(reason: string) { super('结构地址跨度或替换映射不符合已声明原文；不得重新扫描文字猜位置'); this.name = 'AddressSpanError'; this.reason = reason; }
+  constructor(reason: string) { super('结构地址跨度或替换映射不符合已声明原文；不能重新扫描文字猜位置'); this.name = 'AddressSpanError'; this.reason = reason; }
 }
 /** Rewrites explicitly selected address positions only. No supplied position means no replacement, even for IP-shaped text. */
 export function replacedQuote(text: string, replacements: readonly Replacement[], spans: readonly AddressSpan[] = []): string {

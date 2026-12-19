@@ -41,12 +41,12 @@ export function readinessReportCard(report: EnvironmentReadiness): Html {
   if (report.target === null) {
     return box(
       { title: '测试环境就绪', meta: when(report.observed_at) },
-      html`${readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '核对目标配置与账户分配后重读')}
+      html`${readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '检查目标配置与账户分配后重读')}
 ${report.limitations.map((line) => html`<p class="ch-meta">${line}</p>`)}`,
     );
   }
   return box(
-    { title: report.target, meta: html`观察 ${when(report.observed_at)}`, hint: '只读观察，不作上机或预订许可' },
+    { title: report.target, meta: html`观察 ${when(report.observed_at)}`, hint: '只读观察，不作测试执行或预订许可' },
     html`${report.executors.map(executorBlock)}
 ${report.missing_fact || report.next_action ? html`<p class="ch-meta">缺什么：${report.missing_fact ?? '未说明'}；下一步：${report.next_action ?? '未说明'}</p>` : ''}
 ${report.limitations.map((line) => html`<p class="ch-meta">${line}</p>`)}`,

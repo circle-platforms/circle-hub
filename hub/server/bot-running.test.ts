@@ -24,8 +24,8 @@ const minute = (iso: string): string => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
 };
 
-const NEXT_WHILE_RUNNING = '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。';
-const NEXT_UNANSWERED = '请管理员检查机器人宿主（「Bot 管理」页上的运行状态），宿主回答以后再试。';
+const NEXT_WHILE_RUNNING = '请等任务结束后再试；用户自己可以停止他的任务，停止后就可以取消。';
+const NEXT_UNANSWERED = '请管理员检查机器人宿主（“Bot 管理”页上的运行状态），宿主回答以后再试。';
 type Code = 'BOT_CONFLICT' | 'BOT_UPSTREAM_UNAVAILABLE';
 const category = (code: Code): string => labelOf('call_error_category', code === 'BOT_CONFLICT' ? 'occupied' : 'temporarily_unavailable');
 
@@ -128,9 +128,9 @@ test('no host on this machine is told from a socket nobody answers on (a host ta
 
 test('a host that is there and gives no usable answer is a host that did not answer, and the reason says which kind of silence it was', async () => {
   const cases: Array<[string, () => Promise<HostAnswer>, string]> = [
-    ['answers 200 with no list of members', async () => ({ status: 200, body: { ok: true } }), '它的回答里没有成员清单'],
-    ['answers 200 with a list that is not one', async () => ({ status: 200, body: { members: 'everybody' } }), '它的回答里没有成员清单'],
-    ['answers 200 with nothing', async () => ({ status: 200, body: null }), '它的回答里没有成员清单'],
+    ['answers 200 with no list of members', async () => ({ status: 200, body: { ok: true } }), '它的回答里没有用户清单'],
+    ['answers 200 with a list that is not one', async () => ({ status: 200, body: { members: 'everybody' } }), '它的回答里没有用户清单'],
+    ['answers 200 with nothing', async () => ({ status: 200, body: null }), '它的回答里没有用户清单'],
     ['answers an error (an older host does not know the question)', async () => ({ status: 400, body: { code: 'invalid_request' } }), '它回答了错误，状态 400'],
     ['answers a failure', async () => ({ status: 500, body: { message: 'secret-host-text' } }), '它回答了错误，状态 500'],
     ['could not be reached, or whose answer is no JSON', async () => ({ status: 503, body: {}, adminDetail: 'connection reset' }), '没有连上它，或它的回答不能用'],
@@ -155,7 +155,7 @@ test('one member\'s bot is not cancelled while the host says it runs a task: the
   ]);
   const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
   assert.ok(error instanceof ConflictError);
-  words(error, 'BOT_CONFLICT', `成员 合成成员甲 的机器人正在运行任务，Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:41:10.000Z')}，这次操作会取消它`, NEXT_WHILE_RUNNING);
+  words(error, 'BOT_CONFLICT', `用户 合成成员甲 的机器人正在运行任务，Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:41:10.000Z')}，这次操作会取消它`, NEXT_WHILE_RUNNING);
   assert.deepEqual(w.asked, [{ owner: '_hub', op: { action: 'working' } }], 'the host was asked once, and nothing else was told to it');
 });
 
@@ -163,12 +163,12 @@ test('the wording of the refusal, in full, as the administrator reads it', async
   const w = world({ host: answered(ALICE) });
   w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:41:10.000Z' }]);
   const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
-  assert.equal(error.message, '已被占用：成员 合成成员甲 的机器人正在运行任务，Hub 最近一次记下它在运行是 ' + minute('2026-11-29T10:41:10.000Z') + '，这次操作会取消它。');
-  assert.equal(error.fix, '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。');
+  assert.equal(error.message, '已被占用：用户 合成成员甲 的机器人正在运行任务，Hub 最近一次记下它在运行是 ' + minute('2026-11-29T10:41:10.000Z') + '，这次操作会取消它。');
+  assert.equal(error.fix, '请等任务结束后再试；用户自己可以停止他的任务，停止后就可以取消。');
   const silent = world({ host: { status: 500, body: {} } });
   const unanswered = await refusal(refuseWhileRunning(silent.scene, ALICE_ASKED));
-  assert.equal(unanswered.message, '暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道成员 合成成员甲 的机器人是不是正在运行任务，所以没有取消它。');
-  assert.equal(unanswered.fix, '请管理员检查机器人宿主（「Bot 管理」页上的运行状态），宿主回答以后再试。');
+  assert.equal(unanswered.message, '暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道用户 合成成员甲 的机器人是不是正在运行任务，所以没有取消它。');
+  assert.equal(unanswered.fix, '请管理员检查机器人宿主（“Bot 管理”页上的运行状态），宿主回答以后再试。');
 });
 
 test('a queued request and one that waits for his decision count as the bot at work: the host names him, and the Hub dates it by what it recorded', async () => {
@@ -184,7 +184,7 @@ test('when the Hub recorded nothing of his conversation running, the answer says
   const w = world({ host: answered(ALICE) });
   w.kept.set(ALICE, [{ status: 'idle', updated_at: '2026-11-29T09:00:00.000Z' }]);
   const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
-  words(error, 'BOT_CONFLICT', '成员 合成成员甲 的机器人正在运行任务，Hub 没有记下它是什么时候开始运行的，这次操作会取消它', NEXT_WHILE_RUNNING);
+  words(error, 'BOT_CONFLICT', '用户 合成成员甲 的机器人正在运行任务，Hub 没有记下它是什么时候开始运行的，这次操作会取消它', NEXT_WHILE_RUNNING);
 });
 
 test('his bot is cancelled when the host does not name him, whoever else it names, and the host is asked once', async () => {
@@ -205,14 +205,14 @@ test('what the Hub recorded long ago does not hold a bot: the host decides wheth
 test('a host that does not answer leaves the Hub not knowing: the bot is not cancelled, and the answer names the missing fact and the next step', async () => {
   const silences: Array<[HostAnswer, string]> = [
     [{ status: 500, body: {} }, '它回答了错误，状态 500'],
-    [{ status: 200, body: { ok: true } }, '它的回答里没有成员清单'],
+    [{ status: 200, body: { ok: true } }, '它的回答里没有用户清单'],
     [{ status: 503, body: {}, adminDetail: 'x' }, '没有连上它，或它的回答不能用'],
   ];
   for (const [host, why] of silences) {
     const w = world({ host });
     w.kept.set(ALICE, [{ status: 'idle', updated_at: '2026-11-29T09:00:00.000Z' }]);
     const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
-    words(error, 'BOT_UPSTREAM_UNAVAILABLE', `机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（${why}），Hub 不知道成员 合成成员甲 的机器人是不是正在运行任务，所以没有取消它`, NEXT_UNANSWERED);
+    words(error, 'BOT_UPSTREAM_UNAVAILABLE', `机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（${why}），Hub 不知道用户 合成成员甲 的机器人是不是正在运行任务，所以没有取消它`, NEXT_UNANSWERED);
   }
 });
 
@@ -251,7 +251,7 @@ test('the scope "only the members enabled one by one" takes the bot from every m
   words(
     error,
     'BOT_CONFLICT',
-    `成员 合成成员乙 的机器人正在运行任务，Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:12:30.000Z')}，这次操作会取消它`,
+    `用户 合成成员乙 的机器人正在运行任务，Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:12:30.000Z')}，这次操作会取消它`,
     NEXT_WHILE_RUNNING,
   );
   // alice is enabled one by one, carol is off already, dave and ellen have no account to use it with: none of them is named
@@ -279,7 +279,7 @@ test('removing the model connection takes the bot from every member who has it: 
   words(
     error,
     'BOT_CONFLICT',
-    `这 2 位成员的机器人正在运行任务，这次操作会取消它们：合成成员甲（Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:12:30.000Z')}）、合成成员丙（Hub 没有记下它是什么时候开始运行的）`,
+    `这 2 位用户的机器人正在运行任务，这次操作会取消它们：合成成员甲（Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:12:30.000Z')}）、合成成员丙（Hub 没有记下它是什么时候开始运行的）`,
     NEXT_WHILE_RUNNING,
   );
 });
@@ -291,7 +291,7 @@ test('a host that does not answer stops the narrower scope and the removal of th
     words(
       error,
       'BOT_UPSTREAM_UNAVAILABLE',
-      '机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道有没有成员的机器人正在运行任务，所以没有做这次操作',
+      '机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道有没有用户的机器人正在运行任务，所以没有做这次操作',
       NEXT_UNANSWERED,
     );
   }
@@ -330,7 +330,7 @@ test('the host says since when a member\'s task runs: the refusal gives that tim
   w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:41:10.000Z' }]);
   const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
   assert.ok(error instanceof ConflictError);
-  words(error, 'BOT_CONFLICT', `成员 合成成员甲 的机器人正在运行任务，它从 ${minute(HOST_SINCE)} 开始运行，这次操作会取消它`, NEXT_WHILE_RUNNING);
+  words(error, 'BOT_CONFLICT', `用户 合成成员甲 的机器人正在运行任务，它从 ${minute(HOST_SINCE)} 开始运行，这次操作会取消它`, NEXT_WHILE_RUNNING);
   assert.doesNotMatch(error.message, /最近一次记下/, 'the time of the host replaces the time of the last report');
 });
 
@@ -342,7 +342,7 @@ test('each member is dated by what there is for him: the start the host gave, el
   words(
     error,
     'BOT_CONFLICT',
-    `这 3 位成员的机器人正在运行任务，这次操作会取消它们：合成成员甲（它从 ${minute(HOST_SINCE)} 开始运行）、合成成员乙（Hub 没有记下它是什么时候开始运行的）、合成成员丙（Hub 最近一次记下它在运行是 ${minute('2026-11-29T09:05:00.000Z')}）`,
+    `这 3 位用户的机器人正在运行任务，这次操作会取消它们：合成成员甲（它从 ${minute(HOST_SINCE)} 开始运行）、合成成员乙（Hub 没有记下它是什么时候开始运行的）、合成成员丙（Hub 最近一次记下它在运行是 ${minute('2026-11-29T09:05:00.000Z')}）`,
     NEXT_WHILE_RUNNING,
   );
 });
@@ -380,7 +380,7 @@ test('bot set, user disable, user delete and reset are refused while the bot wor
     const w = world({ host: answeredSince({ [ALICE]: HOST_SINCE }, ALICE) });
     const error = await refusal(refuseWhileRunning(w.scene, cancelling));
     assert.ok(error instanceof ConflictError, what);
-    words(error, 'BOT_CONFLICT', `成员 合成成员甲 的机器人正在运行任务，它从 ${minute(HOST_SINCE)} 开始运行，${effect}`, `请等任务结束后再试；成员自己可以停止他的任务，停止后就可以${verb}。`);
+    words(error, 'BOT_CONFLICT', `用户 合成成员甲 的机器人正在运行任务，它从 ${minute(HOST_SINCE)} 开始运行，${effect}`, `请等任务结束后再试；用户自己可以停止他的任务，停止后就可以${verb}。`);
     assert.deepEqual(w.asked, [{ owner: '_hub', op: { action: 'working' } }], what + '：the host was asked once, and nothing else was told to it');
   }
 });
@@ -391,15 +391,15 @@ test('bot set and a reset name every member who works, in one answer, in the ord
   words(
     set,
     'BOT_CONFLICT',
-    `这 2 位成员的机器人正在运行任务，这次操作会换掉它们正在用的模型连接：合成成员甲（Hub 没有记下它是什么时候开始运行的）、合成成员丙（它从 ${minute(HOST_SINCE)} 开始运行）`,
-    '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以换模型连接。',
+    `这 2 位用户的机器人正在运行任务，这次操作会换掉它们正在用的模型连接：合成成员甲（Hub 没有记下它是什么时候开始运行的）、合成成员丙（它从 ${minute(HOST_SINCE)} 开始运行）`,
+    '请等任务结束后再试；用户自己可以停止他的任务，停止后就可以换模型连接。',
   );
   const reset = await refusal(refuseWhileRunning(w.scene, { what: 'reset' }));
   words(
     reset,
     'BOT_CONFLICT',
-    `这 2 位成员的机器人正在运行任务，这次重置会先停掉 Hub，它们用的凭据随之失效：合成成员甲（Hub 没有记下它是什么时候开始运行的）、合成成员丙（它从 ${minute(HOST_SINCE)} 开始运行）`,
-    '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。',
+    `这 2 位用户的机器人正在运行任务，这次重置会先停掉 Hub，它们用的凭据随之失效：合成成员甲（Hub 没有记下它是什么时候开始运行的）、合成成员丙（它从 ${minute(HOST_SINCE)} 开始运行）`,
+    '请等任务结束后再试；用户自己可以停止他的任务，停止后就可以重置。',
   );
 });
 
@@ -414,10 +414,10 @@ test('the account of a member whose bot does not work is stopped and deleted as 
 
 test('a host that does not answer holds back these too, and the answer says what was left undone', async () => {
   const undone: Record<string, string> = {
-    'bot set': 'Hub 不知道有没有成员的机器人正在运行任务，所以没有换模型连接',
-    'user disable': 'Hub 不知道成员 合成成员甲 的机器人是不是正在运行任务，所以没有停用他的账号',
-    'user delete': 'Hub 不知道成员 合成成员甲 的机器人是不是正在运行任务，所以没有删除他的账号',
-    reset: 'Hub 不知道有没有成员的机器人正在运行任务，所以没有重置',
+    'bot set': 'Hub 不知道有没有用户的机器人正在运行任务，所以没有换模型连接',
+    'user disable': 'Hub 不知道用户 合成成员甲 的机器人是不是正在运行任务，所以没有停用他的账号',
+    'user delete': 'Hub 不知道用户 合成成员甲 的机器人是不是正在运行任务，所以没有删除他的账号',
+    reset: 'Hub 不知道有没有用户的机器人正在运行任务，所以没有重置',
   };
   for (const [what, cancelling] of ADDED) {
     const w = world({ host: { status: 500, body: {} } });
@@ -454,8 +454,8 @@ test('a reset is held back by every member the host names, whatever the stores s
   words(
     error,
     'BOT_CONFLICT',
-    `这 4 位成员的机器人正在运行任务，这次重置会先停掉 Hub，它们用的凭据随之失效：合成成员乙（Hub 最近一次记下它在运行是 ${minute('2026-11-29T07:20:00.000Z')}）、合成成员丁（Hub 没有记下它是什么时候开始运行的）、${uiLabelOf('account_display_name', 'deleted_member')}（Hub 没有记下它是什么时候开始运行的）、一位 Hub 里找不到账号的成员（Hub 没有记下它是什么时候开始运行的）`,
-    '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。',
+    `这 4 位用户的机器人正在运行任务，这次重置会先停掉 Hub，它们用的凭据随之失效：合成成员乙（Hub 最近一次记下它在运行是 ${minute('2026-11-29T07:20:00.000Z')}）、合成成员丁（Hub 没有记下它是什么时候开始运行的）、${uiLabelOf('account_display_name', 'deleted_member')}（Hub 没有记下它是什么时候开始运行的）、一位 Hub 里找不到账号的用户（Hub 没有记下它是什么时候开始运行的）`,
+    '请等任务结束后再试；用户自己可以停止他的任务，停止后就可以重置。',
   );
   assert.equal(w.asked.length, 1, 'asked even with no model connection: a reset does not decide by the stores');
   const nobody = world({ host: answered() });

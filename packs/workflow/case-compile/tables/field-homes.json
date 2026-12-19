@@ -6,7 +6,7 @@
       "field": "precondition_source",
       "declared_at": "/steps/<序号>/precondition_source",
       "instead": "/block_context/preconditions",
-      "says": "分块计划（blocks 非空）的前置来源写成 block_context.preconditions 里的一行（id、state、for、established_by、quote），不写在块上"
+      "says": "分块计划（blocks 非空）的预置条件来源写成 block_context.preconditions 里的一行（id、state、for、established_by、quote），不写在块上"
     }
   ]
 }

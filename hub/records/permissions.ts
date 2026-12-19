@@ -59,11 +59,11 @@ export async function memberCapabilities(
     const result: MemberCapabilities = {
       member: { name: target.name, enabled: !target.disabled && !target.deleted_at },
       teams: [], workflows: [], unassigned_workflows_count: 0, skills: [], connections: [], environments: [],
-      environmentAccess: { ready: false, missing: '尚未核对测试环境使用权限', nextAction: '请管理员核对测试环境使用权限接线' },
+      environmentAccess: { ready: false, missing: '尚未检查测试环境使用权限', nextAction: '请管理员检查测试环境使用权限接线' },
       denials: [],
     };
     if (!result.member.enabled) {
-      result.denials.push({ reason: '账户已停用或删除', nextAction: '由管理员核对账户状态；未启用前不能使用分配' });
+      result.denials.push({ reason: '账户已停用或删除', nextAction: '由管理员检查账户状态；未启用前不能使用分配' });
       return result;
     }
     result.teams = (await records.teams.memberships(actor, target.id)).map(team => team.name).sort();
@@ -88,7 +88,7 @@ export async function memberCapabilities(
     for (const connection of await sources.connections(target)) {
       if (!await records.authorizations.canUseResource(target.id, connection.id)) continue;
       if (!connection.enabled) {
-        result.denials.push({ reason: `业务系统「${connection.name}」已停用`, nextAction: '请管理员核对并启用已分配的业务系统' });
+        result.denials.push({ reason: `业务系统“${connection.name}”已停用`, nextAction: '请管理员检查并启用已分配的业务系统' });
         continue;
       }
       result.connections.push({ name: connection.name, systemPack: connection.systemPack, environment: connection.environment });
@@ -109,7 +109,7 @@ export async function memberCapabilities(
     result.skills.sort((a, b) => a.ref.localeCompare(b.ref));
     result.connections.sort((a, b) => a.name.localeCompare(b.name));
     if (!result.workflows.length) result.denials.push({ reason: '尚无可用的已分配工作流', nextAction: '请管理员把当前账户加入团队并分配工作流，或直接向账户分配工作流' });
-    if (!result.skills.length) result.denials.push({ reason: '尚无可用的通用技能', nextAction: '请管理员核对通用技能的安装与使用权限' });
+    if (!result.skills.length) result.denials.push({ reason: '尚无可用的通用 skill', nextAction: '请管理员检查通用 skill 的安装与使用权限' });
     if (!result.connections.length) result.denials.push({ reason: '尚无可用的已分配业务系统', nextAction: '请管理员向所属团队或全体账户分配所需业务系统' });
     return result;
   });

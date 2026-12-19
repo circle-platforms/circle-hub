@@ -53,7 +53,7 @@ export function cellSelectionPosition(step:PlanStep,pointer:string,at:string):Ce
  return null;
 }
 const WHERE=/^where ([0-9]+)=([\s\S]*)$/;
-const UNMET='这条期望在 obligations 里写 unmet 并在 missing 写明缺这项取格能力，不自造写法';
+const UNMET='这条预期结果在 obligations 里写 unmet 并在 missing 写明缺这项取格能力，不自造写法';
 
 type RunnerRead='unclosed'|'merged'|'positional'|'unquoted';
 function runnerParts(text:string):string[]|null{
@@ -110,7 +110,7 @@ function runnerRead(field:{pin:string}|{separator:string}):{problem:RunnerRead;r
 const READ_REASON:Record<RunnerRead,(read?:string)=>string>={
  unclosed:()=>'含没有配对的引号；运行器读 G 时引号没闭合就拒绝，它在运行前的预检里就停下，整本工作簿都不运行，同一份里别的用例也跑不了',
  merged:()=>'含反斜杠，会和相邻的参数并在一起；运行器读 G 时反斜杠把后一个字符当作文字，值末尾的反斜杠吞掉分隔下一个参数的逗号，下一个参数被并进这个值',
- positional:()=>'会被运行器读成位置参数；含逗号的值写进 G 要把整个参数加引号，运行器把加了引号的整段读成位置参数，不是关键字',
+ positional:()=>'会被执行器读成位置参数；含逗号的值写入 G 要把整个参数加引号，执行器把加了引号的整段读成位置参数，不是关键字',
  unquoted:read=>`首尾是一对引号；运行器读值时把外面一对引号去掉，读到的是 ${JSON.stringify(read)}，不是你写的值`,
 };
 export function cellSelectionValueProblem(position:CellSelectionPosition,value:string|number):string|null{
@@ -118,7 +118,7 @@ export function cellSelectionValueProblem(position:CellSelectionPosition,value:s
   const parsed=typeof value==='string'?WHERE.exec(value):null;
   if(!parsed)return `看到选行条件 ${shown(value)}；条件要写成 where <列号>=<常量>`;
   const constant=parsed[2];
-  if(!cellSafeText(constant))return `看到条件常量 ${shown(constant)}：${unsafeReason(constant)}；常量要原样写进 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：去掉这些字符`;
+  if(!cellSafeText(constant))return `看到条件常量 ${shown(constant)}：${unsafeReason(constant)}；常量要原样写入 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：去掉这些字符`;
   if(pythonTrim(value as string)!==value)return `看到条件常量 ${shown(constant)}：末尾带空白；运行器读 G 里的位置参数时会去掉首尾空白，实际比较的是 ${JSON.stringify(pythonTrim(constant))}，不是你写的整格文字；下一步：改用不依赖末尾空白的列做条件；没有这样的列时，${UNMET}`;
   const read=runnerRead({pin:value as string});
   if(read!==null)return `看到条件常量 ${shown(constant)}：${READ_REASON[read.problem](read.read)}；下一步：改用不含引号和反斜杠的列做条件；没有这样的列时，${UNMET}`;
@@ -127,7 +127,7 @@ export function cellSelectionValueProblem(position:CellSelectionPosition,value:s
  const name=position.keyword;
  if(name==='separator'){
   if(typeof value!=='string')return `看到分隔符 ${shown(value)}；取格分隔符必须是文字`;
-  if(!cellSafeText(value))return `看到分隔符 ${shown(value)}：${unsafeReason(value)}；分隔符要原样写进 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：改用设备输出里实际出现、不含这些字符的分隔符`;
+  if(!cellSafeText(value))return `看到分隔符 ${shown(value)}：${unsafeReason(value)}；分隔符要原样写入 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：改用设备输出里实际出现、不含这些字符的分隔符`;
   if(pythonTrim(value)!==value)return `看到分隔符 ${shown(value)}：首尾带空白；运行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ${JSON.stringify(pythonTrim(value))}，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时当前取格方法表达不了，${UNMET}`;
   if(/^\p{Number}+$/u.test(value))return `看到分隔符 ${shown(value)}：全是数字；运行器会把全数字的关键字值读成整数，取格分隔符必须是文字；下一步：改用含非数字字符的分隔符，或按设备输出的真实写法换一种取格方式`;
   const read=runnerRead({separator:value});

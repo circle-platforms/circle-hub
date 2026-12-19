@@ -45,7 +45,7 @@ function per10MB(count: number, bytes: number): number {
 describe('10 MB inputs parse within the ceiling and in linear time', () => {
   it('kityminder@1', () => {
     const map = (bytes: number): Uint8Array => {
-      const children = Array.from({ length: per10MB(40_000, bytes) }, (_, i) => ({ data: { id: `c${i}`, text: `用例标题 ${'文字'.repeat(20)} ${i}`, priority: 2, resource: ['smoke'] }, children: [{ data: { id: `e${i}`, text: '期望结果' } }] }));
+      const children = Array.from({ length: per10MB(40_000, bytes) }, (_, i) => ({ data: { id: `c${i}`, text: `用例标题 ${'文字'.repeat(20)} ${i}`, priority: 2, resource: ['smoke'] }, children: [{ data: { id: `e${i}`, text: '预期结果' } }] }));
       return utf8(JSON.stringify({ root: { data: { id: 'r', text: 'root' }, children } }));
     };
     assert.ok(map(10 * MB).length > 8 * MB);

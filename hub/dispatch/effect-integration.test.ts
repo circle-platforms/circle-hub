@@ -80,7 +80,7 @@ const unknownOutcome=(extra:Partial<CheckOutcome>):CheckOutcome=>({verdict:'erro
 const noConclusionCases={
  sandbox:{outcomes:[unknownOutcome({reason:'check_error',missing:'缺少沙箱进程树完整的内存观测；下一步：沙箱恢复后重核',data:{sandbox:'SANDBOX_UNAVAILABLE',phase:'subject'}})],message:[/沙箱没能运行/,/1\/1 条结果是未知/],absent:[/冻结来源/],fix:/原样重核/},
  'missing input':{outcomes:[unknownOutcome({verdict:'inconc',reason:'missing_input',missing:'X',data:{}})],message:[/缺 X/,/缺输入/],absent:[/沙箱/,/冻结来源/],fix:/补上.*缺.*重核/},
- 'no result':{outcomes:[],message:[/没有给出任何结果/],absent:[/沙箱/,/冻结来源/],fix:/核对冻结包里该检查的声明和输出/},
+ 'no result':{outcomes:[],message:[/没有给出任何结果/],absent:[/沙箱/,/冻结来源/],fix:/检查冻结包里该检查的声明和输出/},
 };
 for(const clause of [2,7] as const)for(const [cause,expected] of Object.entries(noConclusionCases))test(`clause ${clause}: a policy check without a conclusion says it was ${cause}, and nothing was sent`,async t=>{
  const c=await setup();t.after(()=>c.close());const row=c.effectDocument.effects[0];

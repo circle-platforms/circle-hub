@@ -180,7 +180,7 @@ async function loadRunCaseItems(runDir: string, filter?: string): Promise<Loaded
     });
   }
   if (filter && loaded.length === 0) {
-    throw plumbFailure('不存在', `--run 目录中找不到匹配 --item ${filter} 的用例`, '请核对条目编号或序号后重试');
+    throw plumbFailure('不存在', `--run 目录中找不到匹配 --item ${filter} 的测试用例`, '请检查条目编号或序号后重试');
   }
   return loaded;
 }
@@ -428,8 +428,8 @@ export async function runCmdSelectPlumb(
             gate: null,
             review_required: false,
             rejected: false,
-            status: '未确认' as const,
-            decided_by: '模型' as const,
+            status: 'unconfirmed' as const,
+            decided_by: 'model' as const,
             model_version: modelVersion,
             stages: [] as StageTrace[],
           };
@@ -462,8 +462,8 @@ export async function runCmdSelectPlumb(
           gate: fr.gate,
           review_required: fr.reviewRequired,
           rejected: fr.rejected,
-          status: '未确认' as const,
-          decided_by: '模型' as const,
+          status: 'unconfirmed' as const,
+          decided_by: 'model' as const,
           model_version: modelVersion,
           stages: fr.stages,
         };
@@ -471,8 +471,8 @@ export async function runCmdSelectPlumb(
 
       const doc = {
         schema: CMD_CANDIDATES_SCHEMA,
-        status: '未确认' as const,
-        decided_by: '模型' as const,
+        status: 'unconfirmed' as const,
+        decided_by: 'model' as const,
         model_version: modelVersion,
         run: ctx?.runMeta.run ?? '',
         item: plan.item.itemId,
@@ -501,8 +501,8 @@ export async function runCmdSelectPlumb(
 
     const summary = {
       schema: 'plumb-cmd-select-summary@1',
-      status: '未确认' as const,
-      decided_by: '模型' as const,
+      status: 'unconfirmed' as const,
+      decided_by: 'model' as const,
       model_version: modelVersion,
       strict_review: strictReview,
       strict_review_failed: strictFailures.length > 0,
@@ -520,7 +520,7 @@ export async function runCmdSelectPlumb(
         stderr: formatPlumbCallError(
           '参数无效',
           `--strict-review 下发现落入 review/reject 区的命令选择：${strictFailures.join('；')}`,
-          '请人工复核候选结果或改写用例步骤后重跑',
+          '请人工复核候选结果或改写测试步骤后重新运行',
         ) + '\n',
       };
     }

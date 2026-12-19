@@ -1,7 +1,12 @@
 ---
 name: run-tools
-description: 工作流内嵌使用，不单独加载：客户端本地工具取运行导出、分文件提交，并共用指数退避、Retry-After 与端点断路器；不判断内容。
+description: Workflow-embedded client modules (not loaded standalone) providing Hub run export downloads, per-file result submission, exponential backoff with Retry-After, and endpoint circuit breakers without evaluating content. Triggers on Chinese phrases like “运行导出下载”, “分文件提交”, or “客户端重试与断路器”.
 ---
 
-# 运行工具
-围绕 Hub 运行与客户端外调提供共享内嵌模块：`hub-client`（下载运行、知识根与分文件提交）及 `http-resilience`（指数退避 Full Jitter、`Retry-After`、HTTP 状态分类、`EndpointCircuitBreaker` 与脱敏格式工具）。所有内容检查仍在 Hub，本包不判断内容。
+# Run tools (`run-tools`)
+
+## Scope
+This skill pack is embedded into workflow packs rather than loaded standalone. It exposes two client-side modules that do not evaluate or verify submission content (all content verification stays on the Hub):
+
+- **`hub-client`**: downloads Hub run exports, bound sources, and locked knowledge roots, and submits per-file payloads with idempotent retry boundaries.
+- **`http-resilience`**: provides full-jitter exponential backoff, `Retry-After` parsing, HTTP status classification, `EndpointCircuitBreaker`, and redacted call-error formatting.

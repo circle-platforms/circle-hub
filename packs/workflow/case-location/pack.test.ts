@@ -66,10 +66,11 @@ describe('the pack files', () => {
     const checks = ChecksFile.parse(json('checks.json')).checks;
     assert.deepEqual(checks, [
       { id: 'locate', title: '按目录树定位', function: { module: 'functions/check.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'subject', tier: 'advisory' },
-      { id: 'candidates', title: '构建候选与写出名核对', function: { module: 'functions/candidates.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'subject', tier: 'advisory' },
+      { id: 'candidates', title: '构建候选与写出名检查', function: { module: 'functions/candidates.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'subject', tier: 'advisory' },
     ]);
     assert.deepEqual(SlotsFile.parse(json('slots.schema.json')), { schema: 'slots@1', item: {}, run: {} });
-    assert.ok(/\p{Script=Han}/u.test(text('SKILL.md')) && text('SKILL.md').length < 3100, 'a short Chinese procedure (it is in every start_run answer)');
+    // Bilingual YAML frontmatter description (2026-12-18 terminology remediation) adds ~250 ASCII chars over the prior Chinese-only description.
+    assert.ok(/\p{Script=Han}/u.test(text('SKILL.md')) && text('SKILL.md').length < 3400, 'a short Chinese procedure (it is in every start_run answer)');
   });
 
   it('declares parameter schemas the engine can enforce (no regular expressions, zod reads them)', () => {

@@ -49,9 +49,9 @@ function quoteOf(value: unknown, bytes: Uint8Array): Quote {
 function targetText(raw: unknown, kind: 'bed' | 'device', token: string): string {
   const declared = text(raw, `invalid_${kind}`, `提案或采集清单的${kind === 'bed' ? '台架' : '设备'}名格式不对`, 200);
   need(declared.trim() === declared && !/[\p{Cc}\p{Cf}]/u.test(declared), `invalid_${kind}`, '目标名不含控制字符或首尾空白');
-  need(!declared.includes(token), 'credential_in_target', `${kind} 含当前 Hub 令牌；清理该字段后重交`);
+  need(!declared.includes(token), 'credential_in_target', `${kind} 含当前 Hub 令牌；清理该字段后重新提交`);
   const checked = scanWithMatches(new TextEncoder().encode(declared));
-  need(checked.complete && checked.scan.inspected && checked.scan.clean && !checked.scan.truncated, 'credential_in_target', `${kind} 未通过完整凭据扫描；清理该字段后重交`);
+  need(checked.complete && checked.scan.inspected && checked.scan.clean && !checked.scan.truncated, 'credential_in_target', `${kind} 未通过完整凭据扫描；清理该字段后重新提交`);
   return declared;
 }
 
@@ -160,7 +160,7 @@ function primaryQuote(row: Prepared): Quote {
 
 /** A proposal holding the token the request carries is refused before a run is started for it (round-six review). */
 function checkTargetTokens(rows: readonly Prepared[], token: string): void {
-  need(!JSON.stringify(rows).includes(token), 'credential_in_request', '提案含当前 Hub 令牌；删掉令牌后重交');
+  need(!JSON.stringify(rows).includes(token), 'credential_in_request', '提案含当前 Hub 令牌；删掉令牌后重新提交');
 }
 
 /** Only validated proposal fields enter this identity; the raw text itself never enters the key. */
@@ -212,7 +212,7 @@ export async function submitProposals(session: string, proposalPath: string, pro
   need(/^[0-9a-f]{64}$/.test(root) && typeof run.pack_digest === 'string' && /^[0-9a-f]{64}$/.test(run.pack_digest), 'invalid_run', '运行根或包摘要格式不对');
   const submission = {
     run: runId,
-    model: `${model}（Circle 技能 operation-capture，${GENERATED.id}@${run.pack_digest}）`,
+    model: `${model}（Circle skill operation-capture，${GENERATED.id}@${run.pack_digest}）`,
     items: rows.map((row, index) => ({
       item: `operation-${index + 1}`,
       handling: 'handled',

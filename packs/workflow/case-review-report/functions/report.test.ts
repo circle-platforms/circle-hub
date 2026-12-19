@@ -127,7 +127,7 @@ describe('the projection of case-review-report', () => {
 
   it('an item delivered in no block refuses the report with the missing item named',()=>{
     const out=run([{result:block({verdict:'PASS',level:'P3',entries:[{item:'c1'}]})},{result:block({verdict:'PASS',level:'P3',partition:'pending',entries:[{item:'c9'}]})}]);
-    assert.equal(out.error?.code,'case-review-report.incomplete_blocks');assert.match(out.error?.message ?? '',/c9/);assert.match(out.error?.fix ?? '',/复核.*重交/);assert.ok(!out.items);
+    assert.equal(out.error?.code,'case-review-report.incomplete_blocks');assert.match(out.error?.message ?? '',/c9/);assert.match(out.error?.fix ?? '',/复核.*重新提交/);assert.ok(!out.items);
   });
 
   it('a rejected-only item also refuses report projection',()=>{
@@ -199,7 +199,7 @@ describe('the projection of case-review-report', () => {
       context: {},
       cross_item: [{
         epistemic: 'model_judgment',
-        statement: '终稿：两块合成，共 45 条处置，推翻 1 条，各块发现逐条核对一致',
+        statement: '终稿：两块合成，共 45 条处置，推翻 1 条，各块发现逐条检查一致',
         grounds: citedRefs,
         code: parsedVerdict,
         rank: parsedLevel,
@@ -240,7 +240,7 @@ describe('the checks of case-review-report', () => {
     cross_item: crossItem,
   });
   // The verdict claim: its code IS the verdict, its rank the level (the verification pack's own final shape).
-  const verdictClaim = (verdict: string, rank: string | undefined, grounds: string[]): Record<string, unknown> => ({ epistemic: 'model_judgment', statement: '终稿（中文全文略）：两块合成，各块发现逐条核对', grounds, code: verdict, ...(rank === undefined ? {} : { rank }) });
+  const verdictClaim = (verdict: string, rank: string | undefined, grounds: string[]): Record<string, unknown> => ({ epistemic: 'model_judgment', statement: '终稿（中文全文略）：两块合成，各块发现逐条检查', grounds, code: verdict, ...(rank === undefined ? {} : { rank }) });
 
   it('the overall check compares the claim code and rank with the computed worst, no text matching', () => {
     const good = subjectWith([verdictClaim('PARTIAL', 'P5', refs)]);
@@ -303,11 +303,11 @@ describe('the table projection binding',()=>{
     assert.equal(report.id,'report');assert.equal(typeof report.fields.review_tables,'string');assert.equal(typeof (report.fields.review_tables_full??report.fields.review_tables),'string');
     assert.ok(report.fields.review_counts);assert.match(report.summary??'',/#\/items\/0\/fields\/review_tables/);
     assert.match(String(report.fields.review_tables_full??report.fields.review_tables),/；前置：准备/);
-    const noPriority=run(blocks(),{scope:scope=>({...scope,parameters:{...scope.parameters,precondition_priority:null}})});assert.match(String(noPriority.items![0].fields.review_tables_full??noPriority.items![0].fields.review_tables),/；期望：准备/);assert.doesNotMatch(String(noPriority.items![0].fields.review_tables_full??noPriority.items![0].fields.review_tables),/；前置：/);
+    const noPriority=run(blocks(),{scope:scope=>({...scope,parameters:{...scope.parameters,precondition_priority:null}})});assert.match(String(noPriority.items![0].fields.review_tables_full??noPriority.items![0].fields.review_tables),/；预期结果：准备/);assert.doesNotMatch(String(noPriority.items![0].fields.review_tables_full??noPriority.items![0].fields.review_tables),/；前置：/);
   });
   it('does not produce tables until missing conclusions and undelivered items are repaired',()=>{
     for(const entries of [[{result:block({verdict:null,level:null,entries:[{item:'c1'}]})}],[{result:block({verdict:'PASS',level:'P3',entries:[{item:'c1'}],partition:'pending'})}]]){
-      const out=run(entries);assert.equal(out.error?.code,'case-review-report.incomplete_blocks');assert.ok(!out.items);assert.match(out.error?.fix??'',/复核.*重交/);
+      const out=run(entries);assert.equal(out.error?.code,'case-review-report.incomplete_blocks');assert.ok(!out.items);assert.match(out.error?.fix??'',/复核.*重新提交/);
     }
   });
 });
@@ -317,7 +317,7 @@ it('an older verification without the original Hub fact snapshot cannot imply no
   for(const requirement of (result.partitions as any).accepted[0].requirements)requirement.claims=requirement.claims.filter((claim:any)=>claim.warrant?.producer!=='function');
   const report=reportItemOf(run([{result}]));
   assert.equal(report.fields.review_tables,undefined);assert.equal(report.fields.overall,null);
-  assert.match(report.summary??'',/^下一步.*新版独立复核.*终稿.*初评 Hub 核对快照/);
+  assert.match(report.summary??'',/^下一步.*新版独立复核.*终稿.*初评 Hub 检查快照/);
 });
 
 it('the initial reviewer procedure ends both single-block and multi-block reviews through the table report',()=>{
@@ -352,7 +352,7 @@ it('a settled independent block may carry an ungraded cross item suggestion',()=
 it('refuses a block still carrying repair errors or an unsatisfied independence requirement',()=>{
   const repair=block({verdict:'PARTIAL',level:'P4',entries:[{item:'c1'}]});repair.errors=[{code:'case-review-verify.suggestion_target_missing',item:'c1',requirement:'verification',rounds_left:2}];
   const independent=block({verdict:'PARTIAL',level:'P4',entries:[{item:'c1'}]});Object.assign((independent.partitions as any).accepted[0].requirements[0],{status:'unsatisfied',unsatisfied_reason:'independence_unknown'});
-  for(const result of [repair,independent]){const out=run([{result}]);assert.equal(out.error?.code,'case-review-report.block_unsettled');assert.match(out.error?.fix??'',/修复.*重交|不同.*家族/);assert.ok(!out.items);}
+  for(const result of [repair,independent]){const out=run([{result}]);assert.equal(out.error?.code,'case-review-report.block_unsettled');assert.match(out.error?.fix??'',/修复.*重新提交|不同.*家族/);assert.ok(!out.items);}
 });
 
 it('tied worst verdicts use the worst declared rank and a stable record reference',()=>{
@@ -392,7 +392,7 @@ it('oversized complete projections return a measured typed refusal and a smaller
 it('modern missing disposition support asks for the current receipt instead of a fictitious upgrade',()=>{
   const result=block({verdict:'PARTIAL',level:'P5',entries:[{item:'c1'}]});(result.locks as any).pack='case-review-verify@1.1.1';
   for(const requirement of (result.partitions as any).accepted[0].requirements)requirement.claims=requirement.claims.filter((claim:any)=>claim.warrant?.producer!=='function');
-  const report=reportItemOf(run([{result}]));assert.equal(report.fields.overall,null);assert.match(report.summary??'',/^下一步：.*处置.*重交/);assert.doesNotMatch(report.summary??'',/新版|升级/);
+  const report=reportItemOf(run([{result}]));assert.equal(report.fields.overall,null);assert.match(report.summary??'',/^下一步：.*处置.*重新提交/);assert.doesNotMatch(report.summary??'',/新版|升级/);
   const checked=overallCheck({subject:{items:[{id:'report',fields:report.fields}],cross_item:[{code:'PARTIAL',rank:'P5'}]}});assert.equal(checked[0].verdict,'fail');assert.equal(checked[0].code,'case-review-report.report_missing');assert.doesNotMatch(checked[0].statement,/新版|升级/);
 });
 
@@ -443,7 +443,7 @@ it('documents report behavior by version without private review narration or com
 it('pending verification names its unsettled layer reason and missing fact before requesting evidence recovery',()=>{
   const result=block({verdict:'PARTIAL',level:'P4',entries:[{item:'c1'}]});
   Object.assign((result.partitions as any).accepted[0].requirements[0],{status:'pending',layers:[{layer:'static',verdict:'inconc',reason:'integrity_unproven'}],claims:[{qualifier:{epistemic:'verified'},statement:{verdict:'inconc',text:'合成目录未声明完整'}}]});
-  const out=run([{result}]);assert.equal(out.error?.code,'case-review-report.block_unsettled');assert.match(out.error?.message??'',/未决.*静态层 未知.*完整性未证明.*合成目录未声明完整/);assert.match(out.error?.fix??'',/复核回答.*缺失事实.*下一步.*重新核对/);assert.doesNotMatch(out.error?.fix??'',/换.*家族|修复并重交/);
+  const out=run([{result}]);assert.equal(out.error?.code,'case-review-report.block_unsettled');assert.match(out.error?.message??'',/未决.*静态层 未知.*完整性未证明.*合成目录未声明完整/);assert.match(out.error?.fix??'',/复核回答.*缺失事实.*下一步.*重新检查/);assert.doesNotMatch(out.error?.fix??'',/换.*家族|修复并重新提交/);
 });
 it('no producer and independence unknown refusals request the missing contribution rather than generic repairs',()=>{
   for(const [reason,expected]of [['no_producer',/提交.*缺失.*判断/],['independence_unknown',/另开会话.*不同模型家族.*复核/]] as const){
@@ -453,12 +453,12 @@ it('no producer and independence unknown refusals request the missing contributi
 });
 it('repair refusals preserve the first stored error corrective action',()=>{
   const result=block({verdict:'PARTIAL',level:'P4',entries:[{item:'c1'}]});result.errors=[{code:'case-review-verify.synthetic_error',fix:'请修正合成位置并保留原文',item:'c1'}];
-  const out=run([{result}]);assert.match(out.error?.fix??'',/请修正合成位置并保留原文.*重交.*复核/);
+  const out=run([{result}]);assert.match(out.error?.fix??'',/请修正合成位置并保留原文.*重新提交.*复核/);
 });
 
 it('pack findings refuses missing block finals and uncovered items before starting a report',()=>{
  for(const result of [block({verdict:null,level:null,entries:[{item:'c1'}]}),block({verdict:'PASS',level:'P4',partition:'pending',entries:[{item:'c9'}]})]){
-  const out=run([{result}]);assert.ok(out.error);assert.match(out.error.message ?? '',/第.*块|条目.*c9/);assert.match(out.error.fix ?? '',/复核|重交/);assert.ok(!out.items);
+  const out=run([{result}]);assert.ok(out.error);assert.match(out.error.message ?? '',/第.*块|条目.*c9/);assert.match(out.error.fix ?? '',/复核|重新提交/);assert.ok(!out.items);
  }
 });
 

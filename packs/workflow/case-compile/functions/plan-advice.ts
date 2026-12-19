@@ -30,6 +30,8 @@ function switchesOf(words: readonly string[], input: PlanAdviceInput): Array<{ p
   return found;
 }
 
+const HOST_PTY_WRAP_CHARS = 56;
+
 export function planAdvice(input: PlanAdviceInput): string[] {
   const advice: string[] = [], said = new Set<string>();
   const device = input.device.map((line) => ({ line, words: commandWords(line), addresses: new Set(addressesOf(line)) }));
@@ -47,6 +49,15 @@ export function planAdvice(input: PlanAdviceInput): string[] {
       const name = prefix.join(' ');
       say('switch ' + name, `主机命令访问 ${address}，这个地址由“${row.words.join(' ')}”配置；本条没有执行“${name} ${pair[0]}”或“${name} ${pair[1]}”，命令树里这两条是“${name}”这组命令的开关。设备在每条用例开始前会被清理`);
     }
+  }
+  const longHost = input.other
+    .map((text) => text.trim())
+    .filter((trimmed) => trimmed.length >= HOST_PTY_WRAP_CHARS && !trimmed.includes('\n') && !/\bbase64\s+-d\b/.test(trimmed));
+  if (longHost.length > 0) {
+    say(
+      'host-pty-length',
+      `主机命令有 ${longHost.length} 条长度达到或超过 ${HOST_PTY_WRAP_CHARS} 字符（最长 ${Math.max(...longHost.map((line) => line.length))} 字符）；80 列 Linux 伪终端加上约 24 字符提示符后会折行重绘提示符，可能让步骤输出错位一行，可删去冗余默认参数（如 dig 的“+time=5 +tries=1”）把单条命令缩短到 ${HOST_PTY_WRAP_CHARS} 字符以内`,
+    );
   }
   return advice;
 }

@@ -172,7 +172,7 @@ async function runAdoc(rawInput: unknown, overrides: Partial<Limits> = {}): Prom
             for(const cell of row){
           const raw = cleanInline(cell,cell.text??'');
           const source = verifyOrigin(raw, 'table_cell', cell.sourceLocation?.lineno, expanded.lines, visible, input, verify);
-          if (!source.origins.length) noteUnverified({ block: at, kind: 'table_cell', reported_line: cell.sourceLocation?.lineno ?? null, reason: source.reason, next_action: '已自动回读候选行但不能逐字唯一核对；本单元格不生成引用，修复定位器后重跑' });
+          if (!source.origins.length) noteUnverified({ block: at, kind: 'table_cell', reported_line: cell.sourceLocation?.lineno ?? null, reason: source.reason, next_action: '已自动回读候选行但不能逐字唯一验证；本单元格不生成引用，修复定位器后重跑' });
           else if (source.chosenAmong > 1) noteDisambiguated({ block: at, kind: 'table_cell', reported_line: cell.sourceLocation?.lineno ?? null, candidates: source.chosenAmong });
           cells.push({ raw, expanded: cell.subAttributes(raw), origins: source.origins, reportedLine: cell.sourceLocation?.lineno ?? null,inline:(await inlineContent(cell)).inline });
             }
@@ -189,7 +189,7 @@ async function runAdoc(rawInput: unknown, overrides: Partial<Limits> = {}): Prom
       if(!start||!end)fail('engine_parse','引擎未闭合定界块的恢复位置不在原件行映射中');
       return {file:start.file,line:start.line,kind:block.kind,delimiter:block.delimiter,end_file:end.file,end_line:end.line};
     });
-    if(reader.unterminated===true&&!recoveries.blocks.length)fail('engine_parse','引擎未闭合标记缺少可核验的恢复范围；请核对固定引擎结构接口后重产');
+    if(reader.unterminated===true&&!recoveries.blocks.length)fail('engine_parse','引擎未闭合标记缺少可核验的恢复范围；请检查固定引擎结构接口后重产');
     const afterWalk = engineStructuralFailure({ messages: logger.messages.filter(message=>!parsed.recoverable.has(message)), unterminated: reader.unterminated });
     if (afterWalk !== null) fail('engine_parse', afterWalk);
     const identity = { schema: 'famx-adoc-composition@1' as const, main: input.main, revision: input.revision, ...(input.directory ? { directory: input.directory } : {}), files: Object.entries(input.files).map(([file, value]) => ({ file, sha256: value.sha256 })), attributes: input.attributes ?? {}, engine: ENGINE, policy: POLICY, limits };
@@ -197,7 +197,7 @@ async function runAdoc(rawInput: unknown, overrides: Partial<Limits> = {}): Prom
     return { ok: true, composition, model: { schema: 'famx-adoc-expanded@1', expanded_text: text, line_map: expanded.lines.map(({ file, line }) => ({ file, line })), blocks }, report };
   } catch (error) {
     if (error instanceof AdocFailure) return { ok: false, error: { code: `famx.adoc.${error.code}`, message: error.message, next_action: '补齐或修正指出的原始事实，按同一修订号重新取得整组文件后重跑；失败结果不能替换旧知识根', ...(error.file ? { file: error.file } : {}), ...(error.line ? { line: error.line } : {}) } };
-    return { ok: false, error: { code: 'famx.adoc.engine_error', message: '引擎无法完成整组展开，未返回部分模型', next_action: '检查输入语法和引擎沙箱错误，修复后按同一修订号重跑；不得应用部分结果' } };
+    return { ok: false, error: { code: 'famx.adoc.engine_error', message: '引擎无法完成整组展开，未返回部分模型', next_action: '检查输入语法和引擎沙箱错误，修复后按同一修订号重跑；不能应用部分结果' } };
   } finally {try{restoreInline();}finally{restoreReader();}}
 }
 export async function compileAdoc(rawInput: unknown, overrides: Partial<Limits> = {}): Promise<AdocResult> {

@@ -170,7 +170,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const registered = await (await door(maker)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
     assert.equal(registered.isError, false, registered.text);
     assert.match(registered.text, new RegExp('登记到 ' + maker.user.name + ' 名下'));
-    assert.match(registered.text, /绑定了验证程序，上机验证可以做了/);
+    assert.match(registered.text, /绑定了验证程序，测试执行可以做了/);
     assert.equal(registered.data.on_device_verification.bound, true);
     const made = (await executorsOf(ENVIRONMENT)).filter((entry) => entry.source.precheck_context.bound_program !== undefined);
     assert.equal(made.length, 1, 'one executor was made for the environment');
@@ -320,7 +320,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const mine = await door(maker);
     const registered = await mine.call('bed/register', { inventory: { ...inventory('bed-without-program', 'http://127.0.0.1:9/mcp'), devices: inventory('bed-without-program', gateway).devices.map((device) => ({ ...device, name: device.name })) } });
     assert.equal(registered.isError, false, registered.text);
-    assert.match(registered.text, /环境 bed-without-program 已登记。现在还不能上机验证：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:9\/mcp 的验证程序/);
+    assert.match(registered.text, /环境 bed-without-program 已登记。现在还不能测试执行：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:9\/mcp 的验证程序/);
     assert.match(registered.text, /缺的是这个验证程序的登记，要管理员来做/);
     assert.equal(registered.data.on_device_verification.bound, false);
     assert.equal((await executorsOf('bed-without-program')).length, 0, 'nothing was made for it');
@@ -537,12 +537,12 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(reachedLocally.data.on_device_verification.install, undefined, 'no command is offered');
     assert.doesNotMatch(reachedLocally.text, /RECEIPT|bed\/program/);
     assert.match(reachedLocally.text, /缺的是这个验证程序的登记，要管理员来做/);
-    assert.match(reachedLocally.text, / 成员自己安装现在也做不了：成员的客户端是经本机地址连到 Hub 的，跳板机用这个地址够不到 Hub。请让客户端改用 Hub 在网络上的地址连接后重新登记，或请管理员登记验证程序。$/);
+    assert.match(reachedLocally.text, / 用户自己安装现在也做不了：用户的客户端是经本机地址连到 Hub 的，跳板机用这个地址够不到 Hub。请让客户端改用 Hub 在网络上的地址连接后重新登记，或请管理员登记验证程序。$/);
     // A jump host that is this machine.
     const onThisMachine = await mine.call('bed/register', { inventory: { ...inventory('bed-kit-b', 'https://192.0.2.250:9/mcp'), jump_host: '127.0.0.1' } });
     assert.equal(onThisMachine.isError, false, onThisMachine.text);
     assert.equal(onThisMachine.data.on_device_verification.install, undefined);
-    assert.match(onThisMachine.text, / 成员自己安装现在也做不了：这套环境登记的跳板机是本机或链路本地地址，Hub 不向这类地址安装和调用验证程序。请把跳板机改成它在网络上的地址后重新登记。$/);
+    assert.match(onThisMachine.text, / 用户自己安装现在也做不了：这套环境登记的跳板机是本机或链路本地地址，Hub 不向这类地址安装和调用验证程序。请把跳板机改成它在网络上的地址后重新登记。$/);
     // Nothing was made for either: no key, no program, no executor.
     for (const environment of ['bed-kit-a', 'bed-kit-b']) {
       assert.equal(await hub().records.vault.secretMetadata(keyNameOf(environment)), null, environment + ': no key was made');
