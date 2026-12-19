@@ -15,9 +15,11 @@ import { ANSWERS_DIRECTORY } from './answer.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 
-/** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, deliver-<n> after it). */
+/** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
 export const NOTES_DIRECTORY = 'notes';
+/** Where the subagent of a failure analysis writes its own copy of the conclusion (workflows/compile-flow.js gives it `analysis/<index>.json` as its output). */
+export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
@@ -25,8 +27,8 @@ export const DELIVERY_PREFIX = 'delivery-';
  * What a compile keeps in its work folder beside its open record, its state with the checkpoint and its two downloaded runs: the directories of the
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
-export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
-export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'deliver-'];
+export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
@@ -37,8 +39,8 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
-  schema: string; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
-  volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; cases: CaseView[];
+  schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
+  volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
 }
 
 export interface ReturnRow {
@@ -63,6 +65,8 @@ export interface Position {
     judge: 'plumb' | 'jev' | 'model';
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
     limits: { device_rounds: number; volumes: number };
+    /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
+    width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
     counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
     device_rounds: number;
@@ -154,6 +158,9 @@ export const roundDirectory = (planDir: string): string => dirname(planDir);
 /** Every round directory of a compile, oldest first: the earlier plan runs the state remembers, then the current one. */
 export const roundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history'>): string[] =>
   [...new Set([...(state.plan_history ?? []).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
+/** The round directories of the plan runs this compile delivers: those since it last went on under a newer pack (renew). */
+export const deliveredRoundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history' | 'renewed'>): string[] =>
+  [...new Set([...(state.plan_history ?? []).slice(typeof state.renewed === 'number' ? state.renewed : 0).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
 
 const reached = (index: unknown): index is Record<string, unknown> => isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined;
 async function readIndex(dir: string): Promise<unknown> {
@@ -300,7 +307,9 @@ export async function position(input: { state: string; open: string; recomposeDi
 
   const merges = await mergesOf(round, state.plan_run);
   const everyRun: string[] = [];
-  for (const row of [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }]) {
+  // The merge runs this compile delivers: those of its plan runs since it last went on under a newer pack (renew). The ones before were made and
+  // checked by the generator of the pack before, and every case was merged and verified again after them.
+  for (const row of [...(state.plan_history ?? []).slice(typeof state.renewed === 'number' ? state.renewed : 0), { run: state.plan_run, dir: state.plan_dir }]) {
     const found = row.run === state.plan_run ? merges : await mergesOf(roundDirectory(row.dir), row.run);
     everyRun.push(...found.flatMap((merge) => (merge.run === null ? [] : [merge.run])));
   }
@@ -365,6 +374,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
+      width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
       device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),

@@ -689,3 +689,31 @@ test('a refusal of another place or another code is not waited for, and a Hub th
   assert.equal(endless.code, 75);
   assert.deepEqual([JSON.parse(endless.out.trimEnd().split('\n').at(-1)!).schema, endless.out.includes('open-compile-decision@1')], ['open-compile-wait@1', false]);
 });
+
+test('open-compile --booking-fallback yes falls back to the active booking when the recorded booking is absent and clears booking_acquired', async () => {
+  const { root, at, read } = await setup();
+  const held = [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: '2099-01-01T00:00:00.000Z', run: BOOKING_B, jobs: [], mine: true }];
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const inner = hub({ list_task_packs: packs(), 'start_run:case-compile': PLANNED }).connect();
+  const connect = () => async (name: string, args: Record<string, unknown>): Promise<ToolAnswer> => {
+    calls.push({ name, args });
+    if (name === 'list_task_packs') {
+      const booking = (args.booking as { run?: string } | undefined)?.run;
+      if (booking === BOOKING) return said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', path: '/booking/run', message: '预订已释放' }] }, true);
+      if (booking === undefined) return said({ call_result: 'ok', packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0', products: ['widget'] }, { pack: 'recompose@1.3.0', id: 'recompose', version: '1.3.0', products: ['widget'] }], context: { leases: [{ prefix: 'bed/', packs: ['test-bed@1.0.0'], registrations: [], held }], observations: [{ label: 'bed-a/dut0', build: 'Fixture_Build_A', base: null, observed_at: 't', packs: [] }] } });
+      assert.equal(booking, BOOKING_B);
+      return packs();
+    }
+    return inner(name, args);
+  };
+  const result = await run(argv(at('fallback.json'), ['--booking-acquired', 'yes', '--booking-fallback', 'yes', '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64), '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile]), connect, root);
+  assert.equal(result.code, 0, result.out);
+  const written = await read('fallback.json');
+  assert.equal(written.booking, BOOKING_B);
+  assert.deepEqual([written.contract, written.inventory, written.profile], [BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile], 'fallback onto another booking resolves that booking\'s bed documents instead of pinning the released booking\'s revisions');
+  assert.equal(Object.hasOwn(written, 'booking_acquired'), false, 'booking_acquired of the released booking is not copied onto the fallback booking');
+  assert.deepEqual(calls.filter((c) => c.name === 'list_task_packs').map((c) => c.args), [{ booking: { run: BOOKING, workflow: 'case-compile' } }, {}, { booking: { run: BOOKING_B, workflow: 'case-compile' } }]);
+  const badFlag = await run(argv(at('bad-fallback.json'), ['--booking-fallback', 'no']), connect, root);
+  assert.equal(badFlag.code, 64);
+  assert.match(badFlag.out, /--booking-fallback 只能写 yes，收到 no/);
+});

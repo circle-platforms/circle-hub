@@ -6,7 +6,7 @@ export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v =
 const TOKEN = /[\x21\x23-\x26\x28-\x5b\x5d-\x5f\x61-\x7e]+/g;
 const LONG_NAME_CHARS = 64, NAME_EDGE_CHARS = 16;
 const NAME_OPENING = /^[(\[{<,;:!?]+/, NAME_CLOSING = /[)\]}>,;:!?]+$/, NAME_DOTS = /\.+$/;
-const CAUSE_MAX = 200, NOTE_MAX = 4000, REPLY_LINES = 6, REPLY_CHARS = 400, CONFLICT_MIN_QUOTE = 4;
+const NOTE_MAX = 4000, REPLY_LINES = 6, REPLY_CHARS = 400, CONFLICT_MIN_QUOTE = 4;
 const NOTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const FAILING_SOURCE = /^>\s{3,}\S/, EXCEPTION_TEXT = /^E\s{3,}\S/, STEP_LINE = /^#{2,}\s+step(\d+):/;
 const PROMPT_LOOKBACK = 8;
@@ -227,11 +227,10 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     if (control >= 0) return failCall('invalid_parameters', `${where}的第 ${control + 1} 个字符是控制字符 U+${given.charCodeAt(control).toString(16).toUpperCase().padStart(4, '0')}，这里只能有换行和制表符`, '去掉这个字符后重试；引用设备输出时逐字复制，制表符照原样保留');
     return said.trim();
   };
-  const sentence = (v: unknown, where: string): string => {
-    const said = readText(v, where);
-    if (said.length > CAUSE_MAX || said.includes('\n')) return failCall('invalid_parameters', `${where}要是一句话：不换行，不超过 ${CAUSE_MAX} 字`, nextHint);
-    return said;
-  };
+  // The cause is shown on one line: a line break in it is written as a space. It is not held to 200 characters and one line any more:
+  // a conclusion was refused for a longer sentence, and the whole analysis was made again for it (2026-12-16: seven of the first 21).
+  // The length every field of a note may have applies to it as to the others.
+  const oneLine = (v: unknown, where: string): string => readText(v, where).replace(/\s*\n\s*/g, ' ');
   const keys = Object.keys(rawCases), missing = undelivered.filter((a) => !keys.includes(a)), extra = keys.filter((a) => !undelivered.includes(a));
   if (extra.length) return failCall('invalid_parameters', `说明要恰好覆盖没有交付的用例：${missing.length ? `缺 ${missing.join('、')}` : ''}${missing.length && extra.length ? '；' : ''}${extra.length ? `多了 ${extra.join('、')}（交付的用例不写说明）` : ''}`, nextHint);
   const cases: Record<string, CaseNote> = {};
@@ -248,7 +247,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     cases[autoid] = {
       judged: readText(note.judged, `用例 ${autoid} 的结论`), remedy: readText(note.remedy, `用例 ${autoid} 的下一步`),
       ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
-      ...(note.cause === undefined ? {} : { cause: sentence(note.cause, `用例 ${autoid} 的一句话原因`) }),
+      ...(note.cause === undefined ? {} : { cause: oneLine(note.cause, `用例 ${autoid} 的一句话原因`) }),
       ...(note.round === undefined ? {} : { round: parseRound(note.round, `用例 ${autoid}`) }),
       ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, `用例 ${autoid} 的设备输出`, true) }),
       ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, `用例 ${autoid} 的期望原句`), actual: readText(candidate.actual, `用例 ${autoid} 的设备输出`, true) } } : {}),

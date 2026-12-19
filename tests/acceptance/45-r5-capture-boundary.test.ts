@@ -10,9 +10,8 @@ import { draft, finding, startReview } from './support/review.ts';
 
 test('a client_captured original cannot become the ground of another workflow', async t => {
   const postgres = await startPostgres();
-  t.after(() => postgres.stop());
   const bed = await openBed({ postgres, syncOneName: false });
-  t.after(() => bed.close());
+  t.after(async () => { await bed.close(); await postgres.stop(); });
   const client = await bed.connect(bed.reviewer, 'sess-capture-boundary');
   const text = fixtureText('review-150.km.json');
   const uploaded = await client.call('upload_file', {
@@ -40,9 +39,8 @@ test('a client_captured original cannot become the ground of another workflow', 
 
 test('a persisted ordinary run with a captured input keeps the declaration-grade refusal', async t => {
   const postgres = await startPostgres();
-  t.after(() => postgres.stop());
   const bed = await openBed({ postgres, syncOneName: false });
-  t.after(() => bed.close());
+  t.after(async () => { await bed.close(); await postgres.stop(); });
   const client = await bed.connect(bed.reviewer, 'sess-legacy-capture-boundary');
   const text = fixtureText('review-150.km.json');
   const file_path = Buffer.from(text).toString('base64');

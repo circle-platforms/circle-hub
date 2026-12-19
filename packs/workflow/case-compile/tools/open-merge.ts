@@ -180,8 +180,9 @@ export async function openMergeStep(
     const frozen = await runRecord(options.origin, options.token, planRun, deps.retry);
     const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
     const record = sources.find((row) => row.slot === 'recomposition_run'), result = sources.find((row) => row.slot === 'recomposition_result' && row.reference !== undefined);
+    // knowledge_of: every later run of a compile reads the knowledge its plan run locked (K01 R[6]).
     const begun = await call('start_run', {
-      pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun,
+      pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun, knowledge_of: planRun,
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch: resolvedBatch.batch },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
@@ -232,7 +233,7 @@ export async function openMergeStep(
     if (typeof record?.reference !== 'string') throw new MergeRefused('脚本编写运行没有绑定用例重组运行的记录，开不了脚本合并运行');
     if (!state.workbook) throw new MergeRefused('合并状态缺少已上传的工作簿引用');
     const started = await call('start_run', {
-      pack: 'case-compile', product: state.product, build: state.build, predecessor: judged,
+      pack: 'case-compile', product: state.product, build: state.build, predecessor: judged, knowledge_of: planRun,
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: judged },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),

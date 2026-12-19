@@ -71,3 +71,26 @@ test('the guard lets pipeline.ts stop --end through as the flow writes it, with 
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the guard lets pipeline.ts renew and open-compile.ts --booking-fallback through with their declared stdin and options, and refuses bad stdin or missing values', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'booking-cli-'));
+  try {
+    const home = join(dir, 'home'); const { workdir } = writeHome({ home, profile: 'ops', hubUrl: 'http://127.0.0.1:7420/mcp' }, endpoint, 'synthetic');
+    const tools = join(home, 'skills', 'case-compile', 'tools'); mkdirSync(tools, { recursive: true }); writeFileSync(join(tools, '..', 'SKILL.md'), '# Synthetic\n');
+    for (const name of ['pipeline', 'open-compile']) {
+      writeFileSync(join(tools, `${name}.ts`), 'export const syntheticEntry = true;');
+      writeFileSync(join(tools, `${name}.cli.json`), readFileSync(new URL(`./${name}.cli.json`, import.meta.url)));
+    }
+    const env = environment(home, workdir, 'ops-allow.declaration.json');
+    const call = async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } })));
+    const threeKeys = '%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%';
+    const renewCmd = (extra: string, stdin = threeKeys) => `node '${join(tools, 'pipeline.ts')}' renew --state 'pipeline.json' --open 'open-compile.json'${extra} --hub %HUB_URL% --plumb %PLUMB_URL% <<'EOF'\n${stdin}\nEOF`;
+    const openFallback = (extra: string) => `node '${join(tools, 'open-compile.ts')}' --hub %HUB_URL% --plumb %PLUMB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'B1' --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'${extra} --out 'open-compile.json' <<'EOF'\n${threeKeys}\nEOF`;
+    const booking = " --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'";
+    for (const command of [renewCmd(''), renewCmd(booking), renewCmd(`${booking} --booking-acquired yes`), openFallback(' --booking-fallback yes')]) assert.deepEqual(await call(command), {}, command);
+    for (const command of [renewCmd('', '%HUB_TOKEN%'), renewCmd(' --booking'), openFallback(' --booking-fallback')]) {
+      const refused = await call(command);
+      assert.equal(refused.decision, 'deny', command);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

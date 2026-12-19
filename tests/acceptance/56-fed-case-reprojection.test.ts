@@ -77,9 +77,8 @@ async function storyIndex(w: World, buildName: string, only: string) {
 
 test('after the seedling pointer moves, a story index answers definitely through story-traceability', { timeout: 600_000 }, async (t) => {
   const postgres = await startPostgres();
-  t.after(() => postgres.stop());
   const w = await seedWorld(postgres);
-  t.after(async () => { await w.knowledge.feeding!.drain(); await w.close(); });
+  t.after(async () => { await w.knowledge.feeding!.drain(); await w.close(); await postgres.stop(); });
   const context = w.knowledge.__context;
 
   const first = await produceSeedling(context, w.knowledge, w.product, { line: LINE, build: FIRST, by: w.admin, basis: '合成第一棵树苗', roles: ROLES });

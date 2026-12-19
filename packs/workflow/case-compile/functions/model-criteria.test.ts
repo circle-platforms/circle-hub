@@ -51,13 +51,19 @@ for(const [name,evidence] of [['nothing is bound',undefined],['the Hub froze an 
  assert.equal(row.tier,'blocking');
 });
 
+// Decision 260: the root a checkpoint was written under is recorded and not compared with the root of the run that judges the plan.
+test('a checkpoint written under another knowledge root is judged like any other',()=>{
+ const data=blockPlan();data.criteria![0].scope_root='e'.repeat(64);
+ const out=check(data);
+ assert.deepEqual(out.map(row=>row.verdict),['pass'],JSON.stringify(out));
+});
+
 test('the checkpoint stays a parsed literal: the assertion and its criterion must name the same checkable value',()=>{
  for(const [name,mutate] of [
   ['another literal in the criterion',(data:PlanSlots)=>{data.criteria![0].literal='SYNTH-KEY';}],
   ['another operator',(data:PlanSlots)=>{data.criteria![0].operator='found';}],
   ['another kind',(data:PlanSlots)=>{data.criteria![0].kind='count';}],
   ['a quote that is not the assertion\'s',(data:PlanSlots)=>{data.criteria![0].quote={reference:EXPECTED_REF,text:'另一句'};}],
-  ['another locked root',(data:PlanSlots)=>{data.criteria![0].scope_root='e'.repeat(64);}],
   ['another expectation',(data:PlanSlots)=>{data.criteria![0].expectation=EXPECTED_REF+'/other';}],
  ] as Array<[string,(data:PlanSlots)=>void]>){
   const data=blockPlan();mutate(data);

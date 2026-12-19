@@ -136,7 +136,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   const row = (n: number, stage: string, attempts: { recompose: number; write: number }, extra: Record<string, unknown> = {}) => ({ k: k(n), autoid: autoid(n), title: `合成用例 ${k(n)}`, recompose: { index: k(n), item: `n/r${k(n)}` }, plan: { index: k(n), item: `doc:${k(n)}` }, stage, attempts, ...extra });
   const state = (cases: unknown[]) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 3, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', cases });
   const STOPPED = '脚本编写 3 次仍未通过：合成停下原因';
-  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), retry: join(base, 'retry'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer') };
+  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), retry: join(base, 'retry'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer') };
   for (const run of ['recompose-run', 'plan-run']) await mkdir(join(dirs.init, run, 'items'), { recursive: true });
   await writeFile(join(dirs.init, 'recompose-run', 'items', '00.json'), JSON.stringify({ id: 'n/r00', fields: { case_id: autoid(0), node: 'n/00' } }));
   await writeFile(join(dirs.init, 'plan-run', 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid: autoid(0), title: '合成用例 00' }, location: { selector: 'n/00' } }));
@@ -158,6 +158,9 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await mkdir(dirs.reopen, { recursive: true });
   await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 3 }, { stopped: STOPPED, retried: RUN_ID_2 })]));
   await cp(join(dirs.rework, 'open-compile.json'), join(dirs.reopen, 'open-compile.json'));
+  await mkdir(dirs.renew, { recursive: true });
+  await writeFile(join(dirs.renew, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
+  await writeFile(join(dirs.renew, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, ...frozenDocuments, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, recompose_record: 'rec:' + 'a'.repeat(64), plan_run: RUN_ID }));
   await mkdir(join(dirs.note, 'returns-1', 'j', 'cases', autoid(0)), { recursive: true });
   await writeFile(join(dirs.note, 'returns-1', 'j', 'cases', autoid(0), 'log.txt'), '步骤 1\n% Unknown command: widget init\n');
   await writeFile(join(dirs.note, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: autoid(0), verdict: 'fail', log: join('j', 'cases', autoid(0), 'log.txt'), sessions: {} }] }] }));
@@ -192,6 +195,11 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `retry 后又停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, excluded: [{ label: `00 ${autoid(0)}`, reason: `retry 后仍停下：${STOPPED}` }] }), stderr: '' },
+      empty: { status: 78, stdout: '' },
+    },
+    {
+      argv: ['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.renew, subcommand: 'renew', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      complete: { status: 65, stdout: '' },
       empty: { status: 78, stdout: '' },
     },
     { argv: ['note', '--dir', 'notes', '--autoid', autoid(0), '--index', '00', '--round', '1', '--returns', 'returns-1', '--result', notePayload], cwd: dirs.note, subcommand: 'note', stdinValues: [], complete: { status: 0, stdout: line({ written: join('notes', '00.json'), autoid: autoid(0), round: 1 }), stderr: '' } },

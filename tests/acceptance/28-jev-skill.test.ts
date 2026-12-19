@@ -19,7 +19,7 @@ import { osIsolationAvailable } from '../../hub/rules/api.ts';
 
 test('scenario 28: Circle skill calibrates places and submits proposals while Hub sees no judgment key',async t=>{
  if(!await osIsolationAvailable()){t.skip('sandbox-exec 不可用；未验证真实 Hub 沙箱验收');return;}
- const postgres=await startPostgres();t.after(()=>postgres.stop());const dir=await mkdtemp(join(tmpdir(),'jev-acceptance-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const postgres=await startPostgres();const dir=await mkdtemp(join(tmpdir(),'jev-acceptance-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const site=await productSite();const parts=/_(\d+)_(\d+)_(\d+)_/.exec(site.RELEASED);assert.ok(parts);const line=parts.slice(1).join('.');assert.ok(Number(parts[1])>=10&&Number(parts[2])>=6);
  const path='/commands/fixture/sample';const paragraphs=Array.from({length:90},(_,i)=>`Synthetic calibration passage number ${i} describes an invariant observable property.`);
  const restrictedText={case:'Synthetic restricted case body marker',defect:'Synthetic restricted defect title marker',observation:'Synthetic restricted observation marker'};
@@ -32,7 +32,7 @@ test('scenario 28: Circle skill calibrates places and submits proposals while Hu
  const fixtureManifest=JSON.parse(await readFile(join(fixturePack,'pack.json'),'utf8'));const version=fixtureManifest.version.split('.').map(Number);version[2]++;fixtureManifest.version=version.join('.');fixtureManifest.files.push({path:'functions/jev-fixture.ts'});fixtureManifest.files.sort((a:any,b:any)=>a.path<b.path?-1:a.path>b.path?1:0);for(const file of fixtureManifest.files){const bytes=await readFile(join(fixturePack,file.path));file.sha256=sha256Hex(bytes);file.size=bytes.length;}await writeFile(join(fixturePack,'pack.json'),JSON.stringify(fixtureManifest));
  // Manual sections are only placed under commands declared by the locked build catalog.
  const buildSite=site.site();const treeFiles=Object.values(buildSite).filter(file=>file.type==='application/xml'&&Buffer.from(file.body).toString()===site.tree());assert.equal(treeFiles.length,1);const fixtureTree=site.tree().replace('</scope>','<menu name="fixture" help_string="Synthetic fixture"><item name="sample" help_string="Synthetic sample"><arguments></arguments><results></results></item></menu></scope>');assert.notEqual(fixtureTree,site.tree());treeFiles[0].body=Buffer.from(fixtureTree);
- const bed=await openBed({postgres,syncOneName:false,packs:[fixturePack],buildSite,webdav:{[`/cli/rel_synthetic_${line.replaceAll('.','_')}/cli_cn/cli_cn.md`]:manual}});t.after(()=>bed.close());
+ const bed=await openBed({postgres,syncOneName:false,packs:[fixturePack],buildSite,webdav:{[`/cli/rel_synthetic_${line.replaceAll('.','_')}/cli_cn/cli_cn.md`]:manual}});t.after(async()=>{await bed.close();await postgres.stop();});
  await bed.hub.assignPack(bed.reviewer.principal,'knowledge-contribution');
  await cp(new URL('../../packs/workflow/knowledge-contribution/tools/jev/',import.meta.url),join(dir,'skill'),{recursive:true});
  const expected=new Map<string,string>();

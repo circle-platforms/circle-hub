@@ -18,6 +18,7 @@ export const meta = {
     'node */tools/pipeline.ts retry *',
     'node */tools/pipeline.ts rework *',
     'node */tools/pipeline.ts reopen *',
+    'node */tools/pipeline.ts renew *',
     'node */tools/pipeline.ts note *',
     'node */tools/pipeline.ts stop *',
     'node */tools/open-merge.ts *',
@@ -56,8 +57,6 @@ const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文
 const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
 const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填；attribution 只写交回格式里列出的原因代码，拿不准就不写。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
-// What the delivery tool says when the generator that checked the compile's plans is not the one installed now: it names the step that can succeed.
-const VERSION_MISMATCH = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写进新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
 
 const given = args ?? {}
@@ -359,7 +358,7 @@ const ANALYSIS = {
   type: 'object', additionalProperties: false,
   properties: {
     judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two sentences, as the model judgment it is (not confirmed). Use the conclusion words the task file names.' },
-    cause: { type: 'string', description: 'One line, at most 200 characters, without line breaks: how the device answered and where that differs from the expectation.' },
+    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one sentence.' },
     remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
     evidence: { type: 'string', description: 'One contiguous passage copied verbatim from ONE device output file of this round for this case (its log.txt or one session file). Do not paraphrase, join, shorten or take it from two files.' },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
@@ -392,7 +391,11 @@ async function analyze(g, s, rows) {
     }
     // A conclusion is noted as soon as its subagent hands it back, one note at a time: a launch that ends before the others have answered keeps what was noted, and the
     // next one analyses the rest. On 2026-12-15 one subagent of 122 ended without its conclusion, the launch ended, and the next one analysed all 122 again.
-    await Promise.all(tasks.map(async ({ row: r, prompt }) => {
+    // No more analyses at a time than the pipeline has subagents at work at a time (the position names the number), as the writers are and as the
+    // reference engine bounds its attributors. All of them at once went past what the model service gives an account in a minute: on 2026-12-16 it
+    // refused 46 of 53, Circle ends an agent the service refuses, and those cases went to the rework without an analysis.
+    const waiting = [...tasks], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
+    const analyseOne = async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
       let answer
       // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
@@ -407,7 +410,8 @@ async function analyze(g, s, rows) {
         } catch (error) { told.set(r.index, '结论没有记下：' + clip(saidBy(error), 300)) }
       })
       await noting
-    }))
+    }
+    await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
   }
   // A subagent Circle cannot make answers for no case at all, in no attempt. Where a call of this launch came back, or a case of this compile has an analysis from this
   // round or an earlier one, the subagent is there, and the cases that got no conclusion are told below like any other.
@@ -457,8 +461,7 @@ async function deliver(pos) {
     const shown = value.hints.slice(0, 5).map((h) => h.autoid + '：' + h.missing).join('；')
     throw new Stop({ status: 'stopped', reason: sentence(WORD.unavailable + '：交付目录还缺 ' + value.hints.length + ' 项（' + clip(shown, 600) + '）') + sentence(DELIVERY_NEXT + (value.hints[0]?.next_action ? '；第一项的下一步：' + value.hints[0].next_action : '')), hints: value.hints, delivery: value.out })
   }
-  // The tool's own words say what a launch again does when the compile's tool version is not the installed one: it compiles from the start. They are the whole of the stop.
-  throw toolStop(ran, 'assemble-delivery.ts', VERSION_MISMATCH.test(ran.output) ? null : again)
+  throw toolStop(ran, 'assemble-delivery.ts', again)
 }
 
 async function stopCompile() {
@@ -504,8 +507,8 @@ const countRefusal = async (g, key, line, batch = 1) => {
 
 const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
-  load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside' },
-  set_aside: NEXT_SELF,
+  load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
+  set_aside: NEXT_SELF, renew: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
   route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
   write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
@@ -546,7 +549,9 @@ async function compile() {
         const opened = g.pos.opened.record ?? {}
         const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', ''))) ? ['scope'] : [])]
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
-        if (asked.changed.length) { g.changed = asked.changed; return { event: 'inputs_changed' } }
+        // The compile workflow published again is no changed input of the compile: what the folder holds is kept and judged again under it (renew). The recomposition
+        // workflow published again still is one: the recomposed cases would have to be judged again in runs of their own, which is not built.
+        if (asked.changed.length) { g.changed = asked.changed; return { event: g.pos.state && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run) ? 'pack_changed' : 'inputs_changed' } }
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
       if (!g.pos.state) return { event: 'need_init' }
@@ -559,6 +564,16 @@ async function compile() {
       const moved = await pipeline(setAsideWords(), '收起上一次的编译')
       log('这个目录里上一次编译用的资料已经更新（' + [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、') + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
       g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
+      return { event: 'next' }
+    },
+    // Decision 261: the compile goes on under the pack that is installed now. A plan run is opened anew, every plan that was ready is carried into it
+    // and the Hub judges it again; what the pack before had stopped or left out is taken in again. The counts of that pack's refusals start over.
+    async renew(g) {
+      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking(recorded)].join(' '), '工作流包有了新版本，带着已写好的接着做', s.judge)
+      if (typeof renewed.message === 'string') log(renewed.message)
+      g.cp = emptyCheckpoint()
+      g.dirty = true; g.lastMark = ''
       return { event: 'next' }
     },
     async open_compile(g) { await openCompile(); g.cp.idempotency[idemKey('compile', 'open_compile', '1')] = ctx.open; g.dirty = true; return { event: 'opened' } },

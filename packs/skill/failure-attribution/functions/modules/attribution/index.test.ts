@@ -47,7 +47,7 @@ test('readNotes, evidenceProblems, authorConflictProblems, and lockedStatements 
   assert.deepEqual(evidenceProblems(notes, { c1: [`;hdr\n${LINE}\n`] }), []);
   assert.equal(evidenceProblems(readNotes({ cases: { c1: { ...NOTE, evidence: LINE.replace(/\t/g, ' ') } } }, ['c1']), { c1: [LINE] }).length, 1);
   assert.throws(() => readNotes({ cases: { c1: { ...NOTE, evidence: 'a\u0001b' } } }, ['c1']), (e: unknown) => e instanceof AttributionCallError && e.category === 'invalid_parameters' && /第 2 个字符是控制字符 U\+0001/.test(e.fact));
-  assert.throws(() => readNotes({ cases: { c1: { ...NOTE, cause: 'a\nb' } } }, ['c1']), /一句话/);
+  assert.equal(readNotes({ cases: { c1: { ...NOTE, cause: 'a\nb' } } }, ['c1']).cases.c1.cause, 'a b', 'a cause of two lines is kept on one (decision 259)');
 
   const ROOT = '1'.repeat(64), ENTRY = `tree:${ROOT}/manual/names@${'2'.repeat(64)}`;
   const batch = Buffer.from([

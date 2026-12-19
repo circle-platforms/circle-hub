@@ -88,9 +88,11 @@ test('too long is said before a control character, and each of the three says it
   assert.equal(refusal({ author_conflict: { author: 'x', manual: 'y', reference: 'z\u0004' } }).fact, '用例 c1 对应的手册的第 2 个字符是控制字符 U+0004，这里只能有换行和制表符');
 });
 
-test('the one-line cause keeps its own rule: one line of at most 200 characters', () => {
+// Decision 260: no length is asked of the cause; its line breaks are written as spaces.
+test('the cause is kept as it was written, on one line', () => {
   assert.equal(read({ cause: '设备拒绝了作者写的名字' }).cause, '设备拒绝了作者写的名字');
-  for (const cause of ['第一行\n第二行', '第一行\r\n第二行', '字'.repeat(201)]) assert.equal(refusal({ cause }).fact, '用例 c1 的一句话原因要是一句话：不换行，不超过 200 字', JSON.stringify(cause).slice(0, 20));
+  for (const cause of ['第一行\n第二行', '第一行\r\n第二行']) assert.equal(read({ cause }).cause, '第一行 第二行', JSON.stringify(cause));
+  assert.equal(read({ cause: '字'.repeat(201) }).cause, '字'.repeat(201));
   assert.equal(refusal({ cause: ' ' }).fact, '用例 c1 的一句话原因没有写', 'a cause with nothing in it is not there');
   assert.equal(refusal({ cause: 'a\u0001' }).fact, '用例 c1 的一句话原因的第 2 个字符是控制字符 U+0001，这里只能有换行和制表符');
 });

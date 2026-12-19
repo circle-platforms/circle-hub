@@ -36,6 +36,8 @@ export interface FlowRun {
   submissions: number[];
   /** The original cases the devices failed during this launch. */
   failed: string[];
+  /** The most failure analyses that were at work at one moment during this launch. */
+  analysing: number;
   /** The knowledge root of the build before and after the newer revision this launch was asked to have (`revision`). */
   roots?: { before: string; after: string };
   /** The knowledge roots the plans of this launch cited an entry of (a writer cites what the plan run it works in locked). */
@@ -132,6 +134,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const slipped = new Map<string, number>();
 
   const commands: FlowRun['commands'] = [], agents: string[] = [], cited = new Set<string>();
+  let analysing = 0, mostAnalysing = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
@@ -210,6 +213,9 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       return 'done';
     }
     if (kind === '失败分析') {
+      // a real analysis takes minutes: this one is at work until the turn after the one it was asked in, so the ones asked for together are seen together
+      mostAnalysing = Math.max(mostAnalysing, ++analysing);
+      try { await new Promise<void>((turn) => { setImmediate(turn); }); } finally { analysing--; }
       // the device output of the case's last run, where the returns of a round keep it: the evidence is the line the device said, word for word
       const autoid = String(caseOf(k).autoid);
       // what the client says when a subagent with a schema ends without its structured output (Circle 1.22.0)
@@ -231,5 +237,5 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
   const result = (await body(guarded(agent), guarded(execute), args, () => undefined, () => undefined)) as Record<string, unknown>;
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }
