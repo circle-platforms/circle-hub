@@ -58,9 +58,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: "rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`))",
-  snippetSha256: '9b54d5045e735a3e3a55dc314df7220a25f690b72fcc049901e330712e9317a9',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。',
+  snippetSha256: 'fa6448e0332b7098b4a161e9e0428212318ce59db1b87d2e054b575deb3f84e4',
+  reviewer: 'Claude', date: '2026-12-19',
+  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：上方新增同目录清理散落计划文件调用，rename 调用本身未变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
