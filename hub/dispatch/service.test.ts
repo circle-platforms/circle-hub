@@ -180,3 +180,43 @@ test('a lost submit reply reconciles via status and result without resending onl
   const events = await c.service.journal.events(state.job);
   assert.ok(events.some(e => e.body.detail.phase === 'reconciled' && e.body.detail.reconciled_by === 'result'));
 });
+
+test('dispatch stores model judgment premises once in objects and references them by judgments_sha256 on reservation claims', async t => {
+  const c = await setup();
+  t.after(() => c.close());
+  const submission = c.detail.latest!.result.submission ?? (c.detail.latest!.result.submission = 'a'.repeat(64));
+  const req = c.detail.latest!.result.partitions.accepted[0].requirements[0];
+  const judgment = {
+    item: c.detail.run.items[0].id,
+    requirement: req.requirement,
+    statement: { verdict: 'pass' as const, text: 'synthetic judgment premise', data: { model: 'synthetic-model', judgment_source: { submission } } },
+    qualifier: { epistemic: 'model_judgment' as const, provenance: 'declared' as const, marks: [] },
+    grounds: [],
+    warrant: { producer: 'model' as const, id: 'synthetic-model' },
+    validity: { status: 'valid' as const, bound: [submission], premises: [] },
+  };
+  req.claims.push(judgment);
+
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'effective');
+  assert.deepEqual(state.qualifier_marks, ['conditional_on_judgment']);
+
+  const reservations = (await c.service.journal.events(state.job)).filter(e => e.body.detail.phase === 'reservation');
+  assert.ok(reservations.length >= 2);
+  const digests = new Set<string>();
+  for (const res of reservations) {
+    const input = (res.body.detail.binding as { input?: { judgments?: unknown; judgments_sha256?: unknown } })?.input;
+    assert.equal(input?.judgments, undefined, 'reservation claims omit inline judgments');
+    assert.match(String(input?.judgments_sha256), /^[a-f0-9]{64}$/);
+    digests.add(String(input!.judgments_sha256));
+  }
+  assert.equal(digests.size, 1, 'every reservation claim points to the same single stored object');
+  const [sha] = [...digests];
+  const bytes = await c.kit.objects.get(sha);
+  assert.ok(bytes);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), [judgment]);
+
+  const hydrated = await c.service.journal.binding(state.job);
+  assert.deepEqual(hydrated.input?.judgments, [judgment]);
+  assert.equal(hydrated.input?.judgments_sha256, undefined);
+});

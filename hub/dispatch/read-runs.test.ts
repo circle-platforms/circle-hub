@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { RecordsKit, Principal } from '../records/api.ts';
+import { IntegrityError, canonicalBytes, sha256Hex, type RecordsKit, type Principal } from '../records/api.ts';
+import { Journal, type JobBinding } from './journal.ts';
 import { activeDispatchJobsForUser, dispatchedRuns, readRunJobs, runReservations, slimReservationBinding, type ReservationBinding } from './read-runs.ts';
 const run='run_00000000000000000000000001',plan='run_00000000000000000000000002';
 const admin:Principal={id:'usr_00000000000000000000000001',name:'合成管理员',role:'admin'};
@@ -152,4 +153,95 @@ test('slimReservationBinding keeps job/run/executor/input fields, drops payload 
 
   const unboundNull = slimReservationBinding({ job, run, input: null });
   assert.deepEqual(unboundNull, { job, run, input: null });
+});
+
+test('readRunJobs reuses events handed back by dispatch.status via onEvents without a second journal query', async () => {
+  const job = 'a'.repeat(64);
+  const history = [{ digest: 'd'.repeat(64), body: { ended_at: '2026-11-19T02:00:00.000Z', detail: { phase: 'complete', done: true } } }];
+  let findManyCalls = 0;
+  const records = {
+    store: {
+      find: async () => ({
+        items: [{ body: { detail: { binding: { job, input: { run, plan_run: plan, item: 'verification', items: ['case-a'], sha256: 'b'.repeat(64) } } } } }],
+        next: null,
+      }),
+      findMany: async () => {
+        findManyCalls += 1;
+        return history;
+      },
+      put: () => { throw new Error('unexpected write'); },
+    },
+  } as unknown as Pick<RecordsKit, 'store'>;
+  const dispatch = {
+    status: async (_by: Principal, id: string, options?: { onEvents?: (events: typeof history) => void }) => {
+      options?.onEvents?.(history);
+      return { job: id, phase: 'complete', outcome: 'effective' as const, frozen: false, events: history.length };
+    },
+  };
+  const jobs = await readRunJobs(records, dispatch as never, admin, run);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].ended, 'done');
+  assert.equal(findManyCalls, 0, 'readRunJobs skips a second dispatch.job query when dispatch.status shares its events');
+});
+
+test('Journal hydrates judgments_sha256 from records.objects, preserves inline judgments, and rejects missing or corrupt objects', async () => {
+  const judgments = [{
+    item: 'case-a',
+    requirement: 'fidelity',
+    statement: { verdict: 'pass', text: 'synthetic' },
+    qualifier: { epistemic: 'model_judgment', provenance: 'declared', marks: [] },
+    grounds: [],
+    warrant: { producer: 'model', id: 'synthetic-model' },
+    validity: { status: 'valid', bound: ['sub-1'], premises: [] },
+  }];
+  const bytes = canonicalBytes(judgments);
+  const sha = sha256Hex(bytes);
+  const objects = new Map<string, Uint8Array>([[sha, bytes]]);
+  const job = 'a'.repeat(64);
+  const baseBinding = {
+    job,
+    initiated_by: admin.id,
+    executor: 'exe_0000000000000000000000000a',
+    executor_digest: 'c'.repeat(64),
+    target_key: 'd'.repeat(64),
+    user: admin.id,
+    resources: ['synthetic/env/a'],
+  };
+  const storedInput = {
+    run,
+    plan_run: plan,
+    user: admin.id,
+    lineage: run,
+    ancestors: [run],
+    item: 'case-a',
+    items: ['case-a'],
+    sha256: 'b'.repeat(64),
+    target: 'synthetic-bed',
+    manifest_sha256: 'e'.repeat(64),
+    generator: 'synthetic@1',
+    result: 'rec:' + 'f'.repeat(64),
+    judgments_sha256: sha,
+  };
+  const records = {
+    store: {
+      findMany: async () => [{ body: { detail: { phase: 'reservation', binding: { ...baseBinding, input: storedInput } } } }],
+    },
+    objects: {
+      get: async (digest: string) => objects.get(digest) ?? null,
+    },
+  } as unknown as RecordsKit;
+  const journal = new Journal(records, () => new Date('2026-12-19T00:00:00.000Z'));
+
+  const hydrated = await journal.binding(job);
+  assert.deepEqual(hydrated.input?.judgments, judgments);
+  assert.equal(hydrated.input?.judgments_sha256, undefined);
+
+  const inline = await journal.hydrateJudgments({ ...baseBinding, input: { ...storedInput, judgments_sha256: undefined, judgments } } as unknown as JobBinding);
+  assert.deepEqual(inline, judgments);
+
+  objects.set(sha, Buffer.from('corrupted', 'utf8'));
+  await assert.rejects(journal.binding(job), IntegrityError);
+
+  objects.delete(sha);
+  await assert.rejects(journal.binding(job), IntegrityError);
 });
