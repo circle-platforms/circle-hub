@@ -48,6 +48,16 @@ export function prefersMinimalReturn(header: string | string[] | undefined): boo
   return first !== undefined && /^return\s*=\s*"?minimal"?$/i.test(first);
 }
 
+/**
+ * The session a request is logged under: the client's own id, else the connection the Hub opened for it at initialize, which every MCP
+ * client sends back. A client that connects again in one conversation gets another connection, so a connection never stands for the
+ * session of a run, by which the independence of a judgment is told.
+ */
+export const CONNECTION_SESSION = 'mcp:';
+export function requestSession(client: string | null, connection: string | null): string | null {
+  return client ?? (connection === null ? null : CONNECTION_SESSION + connection);
+}
+
 /** The client session id of a Circle-Session-Id header: null when absent or empty, `sha256:<hex>` when not short printable ASCII. */
 export function sessionIdOf(header: string | string[] | undefined): string | null {
   const value = Array.isArray(header) ? header.join(', ') : header;

@@ -991,7 +991,7 @@ test('S08-11 管理员仍看得到谁在什么时候调用了什么，但调用�
   const records = await web.get('/console/records?user=' + q.asker.user.user.name);
   assert.equal(records.status, 200);
   const shown = pageText(records.body);
-  assert.match(shown, /synthetic-member-a[^|]{0,40}start_run/, '控制台的记录页一行写着是谁调用了什么：' + shown.slice(0, 600));
+  assert.match(shown, /synthetic-member-a[^|]{0,40}启动任务/, '控制台的记录页一行写着是谁调用了什么：' + shown.slice(0, 600));
   assert.match(shown, /\d{1,2}:\d{2}/, '写着什么时候');
   assert.ok(!records.body.includes(ANSWER_PAGE.words) && !records.body.includes(QUESTION_WORDS), '记录页上没有内容，也没有他自己的提问');
   const listing = await web.get('/console/runs');

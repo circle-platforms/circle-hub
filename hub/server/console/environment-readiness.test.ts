@@ -4,7 +4,7 @@ import type { EnvironmentReadiness } from '../../dispatch/api.ts';
 import type { Principal } from '../../records/api.ts';
 import {
   loadReadinessReports,
-  readinessCheckBlock,
+  readinessChecks,
   readinessReportCard,
   readinessSatisfiedChip,
   readinessUnknownNotice,
@@ -80,7 +80,7 @@ test('unwired or failed readiness stays unknown without inventing a verdict', as
 });
 
 test('unknown check must surface missing_fact and next_action verbatim', () => {
-  const block = readinessCheckBlock({
+  const block = readinessChecks([{
     condition: 'manifest_freshness',
     label: '清单时效',
     satisfied: null,
@@ -88,7 +88,7 @@ test('unknown check must surface missing_fact and next_action verbatim', () => {
     references: ['src:' + 'a'.repeat(64)],
     missing_fact: '没有足以判定过期的版本或期限依据；未连接目标核对当前清单',
     next_action: '请管理员核对该项声明与可读依据后重读',
-  }).text;
+  }]).text;
   assert.match(block, /清单时效/);
   assert.match(block, /没有足以判定过期的版本或期限依据/);
   assert.match(block, /请管理员核对该项声明与可读依据后重读/);

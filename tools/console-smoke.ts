@@ -52,7 +52,7 @@ const METHOD_NOT_ALLOWED_TITLE = '方法不允许';
 const LOGIN_COOKIE_NAMES = ['__Secure-circle_hub_login', 'circle_hub_login'] as const;
 const SESSION_COOKIE_NAMES = ['__Secure-circle_hub_session', 'circle_hub_session'] as const;
 const WORKFLOW_TITLE = uiLabelOf('pack_kind', 'workflow');
-const SKILLS_TITLE = '技能';
+const SKILLS_TITLE = 'skill';
 const ME_TITLE = '我能做的事';
 
 export type SmokePhase = '未登录' | '管理员' | '普通成员';
@@ -71,12 +71,12 @@ export const ADMIN_GET_ROUTES: readonly RouteProbeSpec[] = [
   { path: `${teamPath()}?tab=clients`, expectedTitle: '团队' },
   { path: teamsPath(), expectedTitle: '团队' },
   { path: workflowsPath(), expectedTitle: WORKFLOW_TITLE },
-  { path: `${workflowsPath()}/-/publish`, expectedTitle: '发布我的工作流或通用技能' },
+  { path: `${workflowsPath()}/-/publish`, expectedTitle: '发布我的工作流或通用 skill' },
   { path: skillsPath(), expectedTitle: SKILLS_TITLE },
   { path: knowledgePath(), expectedTitle: '知识库' },
   { path: `${knowledgePath()}?view=sources`, expectedTitle: '知识库' },
   { path: `${knowledgePath()}?view=memory`, expectedTitle: '知识库' },
-  { path: knowledgeProductsPath(), expectedTitle: '知识库' },
+  { path: knowledgeProductsPath(), expectedTitle: '产品知识来源' },
   { path: `${knowledgeSpacePath()}?space=team`, expectedTitle: '知识库' },
   { path: knowledgeSubmissionsPath(), expectedTitle: '分享到公共空间记录' },
   { path: knowledgeSourcesPath(), expectedTitle: '知识库' },
@@ -88,11 +88,11 @@ export const ADMIN_GET_ROUTES: readonly RouteProbeSpec[] = [
   { path: settingsPath(), expectedTitle: '设置' },
   { path: `${settingsPath()}?tab=hub`, expectedTitle: '设置' },
   { path: botPath(), expectedTitle: 'Bot 管理' },
-  { path: componentsPath(), expectedTitle: '组件' },
+  { path: componentsPath(), expectedTitle: '连接' },
   { path: passwordPath(), expectedTitle: '修改密码' },
   { path: healthPath(), expectedTitle: '运行状况' },
   { path: operationsPath(), expectedTitle: '管理操作' },
-  { path: operationsMemberPath(), expectedTitle: '添加成员' },
+  { path: operationsMemberPath(), expectedTitle: '添加用户' },
   { path: operationsSystemPath(), expectedTitle: '接入业务系统' },
   { path: operationsPackPath(), expectedTitle: WORKFLOW_TITLE === '工作流' ? '发布工作流' : `发布${WORKFLOW_TITLE}` },
   { path: operationsKnowledgePath(), expectedTitle: '导入公共知识' },
@@ -123,7 +123,7 @@ export const MEMBER_COMMON_GET_ROUTES: readonly RouteProbeSpec[] = [
   { path: knowledgePath(), expectedTitle: '知识库' },
   { path: `${knowledgePath()}?view=sources`, expectedTitle: '知识库' },
   { path: `${knowledgePath()}?view=memory`, expectedTitle: '知识库' },
-  { path: knowledgeProductsPath(), expectedTitle: '知识库' },
+  { path: knowledgeProductsPath(), expectedTitle: '产品知识来源' },
   { path: `${knowledgeSpacePath()}?space=team`, expectedTitle: '知识库' },
   { path: knowledgeSubmissionsPath(), expectedTitle: '分享到公共空间记录' },
   { path: knowledgeSourcesPath(), expectedTitle: '知识库' },
@@ -681,7 +681,7 @@ async function runMemberChecks(
     }
     const visible = extractTeamNames(res.body);
     const problems: string[] = [];
-    if (!res.body.includes('只显示当前账户所属团队的名字')) problems.push('缺少普通成员团队隔离提示');
+    if (!res.body.includes('所在的团队') && !res.body.includes('还没有加入团队')) problems.push('缺少普通成员团队隔离提示');
     for (const marker of ['新建团队', '删除团队', '/console/admin/do/team-create', '调整容量']) {
       if (res.body.includes(marker)) problems.push(`普通成员团队页泄露管理员元素「${marker}」`);
     }

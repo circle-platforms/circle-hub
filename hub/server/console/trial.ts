@@ -11,6 +11,7 @@ import { FormError, credentialValues, pairs, word, type Form } from './manage.ts
 import type { PageContext } from './context.ts';
 import { exactSize } from './knowledge-display.ts';
 import { card, chip, duration } from './ui.ts';
+import { BASE } from 'circle-design/base';
 
 /** The trial input of the operation's form; throws FormError for a line it cannot read. */
 export function trialInputOf(form: Form): SystemTrialInput {
@@ -147,13 +148,13 @@ function authLine(report: SystemTrialReport): Html {
       ? chip(auth.kind === 'login_token' ? '登录失败' : '凭据被拒绝', 'fail')
       : chip(auth.kind === 'none' ? '不需要认证' : '未检验', 'unchecked');
   const said = auth.message ?? auth.reason;
-  return html`<p>${state} <span class="ch-meta">${AUTH_KIND[auth.kind]}${auth.ms === null ? '' : ` · 用时 ${duration(auth.ms)}`}${said === null ? '' : ` · ${said}`}</span></p>`;
+  return html`<p>${state} <span class="${BASE.meta}">${AUTH_KIND[auth.kind]}${auth.ms === null ? '' : ` · 用时 ${duration(auth.ms)}`}${said === null ? '' : ` · ${said}`}</span></p>`;
 }
 
 /** The trial's report: authentication, then every route with its result; never a body, a header value or a credential. */
 export function trialCard(report: SystemTrialReport): Html {
   const rows = report.routes.map((route) => [
-    html`<b>${route.route}</b><div class="ch-meta">${route.method} ${route.path}</div>`,
+    html`<b>${route.route}</b><div class="${BASE.meta}">${route.method} ${route.path}</div>`,
     !route.tried ? chip('未尝试读取', 'unchecked') : route.ok === true ? chip('可读取', 'pass') : route.ok === false ? chip('读取失败', 'fail') : chip('结果未知', 'unchecked'),
     route.status === null ? (route.tried ? '无应答' : '不适用') : `HTTP ${route.status}`,
     route.ms === null ? (route.tried ? '未记录' : '不适用') : duration(route.ms),

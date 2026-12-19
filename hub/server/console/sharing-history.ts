@@ -1,14 +1,14 @@
-import {evidence} from './presentation.ts';
+import {badge,evidence} from './presentation.ts';
 // A receipt keeps its source identity; display resolves the owner's readable statement instead of a digest.
 import {uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import type {KnowledgeShareReceipt} from '../../../contracts/src/sharing.ts';
 import {parseReference} from '../../refs/api.ts';
-import {html,link,type Html} from './html.ts';
-import {timestamp} from './knowledge-display.ts';
+import {href,type Html} from './html.ts';
 import {directoryName} from './audience.ts';
 import type { PageContext } from './context.ts';
 
-export async function sharingRows(ctx:PageContext,items:readonly KnowledgeShareReceipt[]):Promise<unknown[][]>{
+export interface ShareLine {title:Html|string;href?:string;at:string;status:Html;place:Html|string}
+export async function shareLines(ctx:PageContext,items:readonly KnowledgeShareReceipt[]):Promise<ShareLine[]>{
  const spaces=ctx.deps.knowledge.spaces!;
  const byRoot=new Map<string,Array<{path:string;entry:string}>>();
  for(const row of items)if(row.source){const list=byRoot.get(row.source.root)??[];list.push({path:row.source.path,entry:row.source.entry});byRoot.set(row.source.root,list);}
@@ -20,8 +20,7 @@ export async function sharingRows(ctx:PageContext,items:readonly KnowledgeShareR
  return items.map(row=>{
   const view=row.source?(viewMap.get(`${row.source.root}\0${row.source.path}\0${row.source.entry}`)??null):null;
   const statement=view?.body.content.statement??'条目当前不可读',ref=row.reference?parseReference(row.reference):null;
-  const title=ref?.scheme==='tree'?link('/console/knowledge/space',statement,{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):statement;
-  const location=ref?.scheme==='tree'?link('/console/knowledge/space',directoryName(ref.path),{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):html`${row.code??''}：${row.message}`;
-  return [title,timestamp(row.at),uiLabelOf('knowledge_share_status',row.status),location];
+  const there=ref?.scheme==='tree'?href('/console/knowledge/space',{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):undefined;
+  return {title:statement,...(there===undefined?{}:{href:there}),at:row.at,status:badge(uiLabelOf('knowledge_share_status',row.status),row.status==='merged'?'pass':'fail'),place:ref?.scheme==='tree'?directoryName(ref.path):evidence(row.message)};
  });
 }

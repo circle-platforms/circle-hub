@@ -5,6 +5,7 @@ import {brotliCompressSync,constants,gzipSync} from 'node:zlib';
 import {CSS} from './style.ts';
 import {THEME_SCRIPT} from './theme.ts';
 import {LIVE_SCRIPT} from './script.ts';
+import {fontAt} from './fonts.ts';
 function asset(body:string,extension:'css'|'js'){
  const hash=createHash('sha256').update(body).digest();
  return Object.freeze({body,path:`/console/assets/${hash.toString('hex')}.${extension}`,integrity:`sha256-${hash.toString('base64')}`,type:extension==='css'?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});
@@ -34,6 +35,17 @@ function coded(value:ReturnType<typeof asset>,coding:AssetCoding):Buffer{
  return bytes;
 }
 /**
+ * A font file of the design library: already compressed (WOFF2), so sent as it is, under the same long cache as the
+ * other assets; its validator is its SHA-256.
+ */
+function sendFont(request:IncomingMessage,response:ServerResponse,font:NonNullable<ReturnType<typeof fontAt>>,headers:Record<string,string>):void{
+ if(request.method!=='GET'&&request.method!=='HEAD'){response.writeHead(405,{...headers,allow:'GET, HEAD','cache-control':'no-store'});response.end();return;}
+ const etag=`"sha256-${font.sha256}"`;
+ const cached={...headers,'content-type':'font/woff2','cache-control':'public, max-age=31536000, immutable',etag};
+ if(request.headers['if-none-match']?.split(',').some(tag=>tag.trim()===etag||tag.trim()==='W/'+etag||tag.trim()==='*')){response.writeHead(304,cached);response.end();return;}
+ font.bytes.then(bytes=>{response.writeHead(200,{...cached,'content-length':bytes.length});response.end(request.method==='HEAD'?undefined:bytes);},()=>{response.writeHead(500,{...headers,'cache-control':'no-store'});response.end();});
+}
+/**
  * The coding to answer in, from Accept-Encoding (RFC 9110, 12.5.3): a coding the client names with a weight above zero,
  * or covers with `*`, the preferred one first. None is the bytes as they are, which every client takes.
  */
@@ -50,6 +62,8 @@ export function sendConsoleAsset(request:IncomingMessage,response:ServerResponse
  request.resume();
  const value=assets.get(url.pathname);
  const headers={'x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; frame-ancestors 'none'"};
+ const font=url.search?null:fontAt(url.pathname);
+ if(font){sendFont(request,response,font,headers);return;}
  if(!value||url.search){response.writeHead(404,{...headers,'cache-control':'no-store'});response.end();return;}
  if(request.method!=='GET'&&request.method!=='HEAD'){response.writeHead(405,{...headers,allow:'GET, HEAD','cache-control':'no-store'});response.end();return;}
  // Each coding is its own representation, with its own validator; a cache keeps them apart by Vary.

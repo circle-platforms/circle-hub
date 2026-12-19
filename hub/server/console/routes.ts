@@ -4,10 +4,11 @@ export const overviewPath = (): string => '/console/overview';
 export const mePath = (): string => '/console/me';
 export const searchPath = (): string => '/console/search';
 
+/** A session, by its key or by a run it started (client-sessions.ts): the client's own session id never stands in an address. */
+export const sessionsPath = (): string => '/console/sessions';
+export const sessionPath = (key: string): string => `/console/sessions/${enc(key)}`;
 export const runsPath = (): string => '/console/runs';
 export const runPath = (runId: string): string => `/console/runs/${enc(runId)}`;
-/** The runs of the task one run belongs to. */
-export const taskRunsPath = (runId: string): string => `/console/runs?task=${enc(runId)}`;
 
 export const resultsPath = (): string => '/console/results';
 export const resultPath = (runId: string): string => `/console/results/${enc(runId)}`;

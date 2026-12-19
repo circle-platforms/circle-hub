@@ -332,6 +332,11 @@ export function tableRows(html: string): string[] {
   return [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((row) => pageText(row[1]));
 }
 
+/** The text of every row of every list of a page. */
+export function listRows(html: string): string[] {
+  return [...html.matchAll(/<li class="ch-row\b[^>]*>([\s\S]*?)<\/li>/g)].map((row) => pageText(row[1]));
+}
+
 /** The business-system form of the console: where the 接入 button and the 尝试连接 button send it, and its CSRF token. */
 export function systemForm(html: string): { csrf: string; add: string; tryConnect: string } {
   const at = html.indexOf('name="origins"');

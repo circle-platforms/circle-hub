@@ -31,6 +31,7 @@ import { ParseLimitError, ParseSyntaxError, ParseEncodingError, ReferenceSyntaxE
 import { SandboxError } from '../rules/api.ts';
 import { step, type TraceReader } from '../telemetry/api.ts';
 import type { ServerDeps } from './api.ts';
+import { itemLabelOf } from './item-label.ts';
 import { clipNote, describeError, describeInternalError } from './notes.ts';
 import { recordReaderFor, sourceReaderFor } from './readers.ts';
 import { fixByRole, type CallerRole } from './fix-by-role.ts';
@@ -835,34 +836,6 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
 
 /** A record digest as a rec: reference, or null for anything that is not a digest. */
 const recordReference = (digest: unknown): string | null => (typeof digest === 'string' && isSha256(digest) ? `rec:${digest}` : null);
-
-/** The word a published version declares for its items, by space and digest: a version never changes, so it is read once. */
-const ITEM_LABELS = new WeakMap<object, Map<string, string | null>>();
-const MAX_ITEM_LABELS = 256;
-
-/**
- * What the workflow a run froze calls its items (workflow.json item_label), for the words of the answer. A version that cannot
- * be loaded again, or one that declares none, leaves the model's own word to the text; an answer is never refused for it.
- */
-async function itemLabelOf(deps: ServerDeps, run: { pack_digest: string; pack_space?: string }, note: (reason: string) => void): Promise<string | undefined> {
-  // A run row without a frozen workflow version (or a Hub assembled without workflows) has no word of its own to offer.
-  if (deps.workflows === undefined || !isSha256(run.pack_digest)) return undefined;
-  const known = ITEM_LABELS.get(deps.workflows) ?? new Map<string, string | null>();
-  ITEM_LABELS.set(deps.workflows, known);
-  const key = `${run.pack_space ?? 'team'}/${run.pack_digest}`;
-  const seen = known.get(key);
-  if (seen !== undefined) return seen ?? undefined;
-  try {
-    const loaded = await deps.workflows.byDigest(run.pack_digest, run.pack_space);
-    if (loaded === null) return undefined;
-    if (known.size >= MAX_ITEM_LABELS) known.clear();
-    known.set(key, loaded.workflow.item_label ?? null);
-    return loaded.workflow.item_label;
-  } catch (error) {
-    note(`the item label of the workflow of a run was not read: ${describeError(error)}`.slice(0, 500));
-    return undefined;
-  }
-}
 
 /**
  * start_run through the engine's startRunDetailed when the assembly gives it (ServerDeps.runsDetail), so the text can name the

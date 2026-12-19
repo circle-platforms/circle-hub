@@ -26,7 +26,7 @@ export function auditContrast(spec:Tokens):ContrastSample[]{
    for(const state of ['surface-hover','surface-pressed']){const bg=composite(color(state),base);sample(name+'/'+state+'/helper',color('text-secondary'),bg);sample(name+'/'+state+'/text',color('text-primary'),bg);sample(name+'/'+state+'/edge',color(state==='surface-pressed'?'focus-ring':'line-control'),bg,3);}
   }
   for(const name of ['surface-1','surface-2','surface-3']){const base=color(name);
-   const hit=composite(color('surface-pressed'),base);sample(name+'/source-hit/text',color('text-primary'),hit);sample(name+'/source-hit/edge',color('focus-ring'),hit,3);
+   const knowledge=color('area-knowledge'),hit=composite([knowledge[0],knowledge[1],knowledge[2],.2],base);sample(name+'/source-hit/text',color('text-primary'),hit);sample(name+'/source-hit/edge',color('focus-ring'),hit,3);
    for(const state of spec.color.tokens.filter(token=>/^status-.+-bg$/.test(token.name)).map(token=>token.name.slice(7,-3))){const bg=composite(color('status-'+state+'-bg'),base);sample(name+'/badge-'+state,color('status-'+state+'-text'),bg);}
    for(const area of ['area-knowledge','area-workflow','area-task','text-secondary'])for(const opacity of [.08,.09]){
     const accent=color(area),selected=composite([accent[0],accent[1],accent[2],opacity],base),cell=selected;
@@ -34,6 +34,10 @@ export function auditContrast(spec:Tokens):ContrastSample[]{
    }
   }
   const main=color('surface-1');
+  // The words of a pointed-at or selected row keep the library's colours (decision 321): quiet words and links on the hover
+  // layer over any surface, and on surface-1 a table's selected row (8 %) and pointed at (12 %) and a list's selected row (9 %).
+  for(const name of surfaces){const bg=composite(color('surface-hover'),color(name));sample(name+'/surface-hover/quiet',color('text-tertiary'),bg);sample(name+'/surface-hover/link',color('text-link'),bg);}
+  for(const area of ['area-knowledge','area-workflow','area-task','text-secondary'])for(const opacity of [.08,.09,.12]){const accent=color(area),tint=composite([accent[0],accent[1],accent[2],opacity],main);sample('surface-1/'+area+'/'+opacity+'/quiet',color('text-tertiary'),tint);sample('surface-1/'+area+'/'+opacity+'/link',color('text-link'),tint);}
   for(const name of ['chart-1','chart-2','chart-3','chart-4']){const fg=color(name);sample('chart/'+name,fg,main,3);sample('chart/'+name+'/hover-other',[fg[0],fg[1],fg[2],.9],main,3);sample('chart/'+name+'/loading',[fg[0],fg[1],fg[2],.9],main,3);}
   for(const name of ['status-pass','status-fail','status-warn','status-info','status-muted'])sample('parts/'+name,color(name),main,3);
   for(const name of ['text-primary','text-secondary','text-tertiary']){const fg=color(name);sample('loading/'+name,[fg[0],fg[1],fg[2],.9],main);}

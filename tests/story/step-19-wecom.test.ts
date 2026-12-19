@@ -598,7 +598,7 @@ test('S19-7 他离职，管理员在成员页上解除他的企业微信绑定�
   const form = formsOf(page.body).find((candidate) => candidate.action.endsWith('bot-identity-unbind'));
   assert.ok(form && /解除/.test(form.text), '管理员在成员页上能解除他的外部身份绑定');
   const done = await submit(admin, form, {});
-  assert.equal(done.status, 200, done.body.slice(0, 300));
+  assert.equal(done.status, 303, done.body.slice(0, 300));
   const after = await answers(story, adapter, 'wecom-user-a', '解除以后说的话');
   assert.equal(after.authorize.status, 403, after.authorize.said);
   assert.equal(after.inbound.status, 403, after.inbound.said);

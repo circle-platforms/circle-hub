@@ -10,7 +10,7 @@ import { authorizePage, authorizeRefusal, devicePage } from './authorize-page.ts
 import { api } from './console-api-http.ts';
 import { type ConsoleOptions, ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME, sendHtml, redirect, anonymous, pageContext, principalOfConsoleSession, signInAddress } from './console-http.ts';
 import { MEMBER_POSTS, handleAuthenticatedConsole } from './console-posts.ts';
-import { FAVICON_SVG, html, page } from './html.ts';
+import { FAVICON_SVG, countingTipIds, html, page } from './html.ts';
 import { login, loginPage, logout, passwordPage, setup, setupPage } from './login-pages.ts';
 import { handleIdentity } from './member-identity.ts';
 import { SESSION_COOKIE, SECURE_SESSION_COOKIE, cookie, safeNext } from './session.ts';
@@ -19,7 +19,12 @@ export type { ConsoleOptions } from './console-http.ts';
 export { authorizeRefusal };
 
 /** Handles every path under /console. */
-export async function handleConsole(request: IncomingMessage, response: ServerResponse, url: URL, options: ConsoleOptions): Promise<void> {
+/** Every request counts its own tooltip ids, so the ids of one page never repeat (html.ts, tipId). */
+export function handleConsole(request: IncomingMessage, response: ServerResponse, url: URL, options: ConsoleOptions): Promise<void> {
+  return countingTipIds(() => handleConsoleRequest(request, response, url, options));
+}
+
+async function handleConsoleRequest(request: IncomingMessage, response: ServerResponse, url: URL, options: ConsoleOptions): Promise<void> {
   if (url.pathname.startsWith('/console/assets/')) return sendConsoleAsset(request, response, url);
   const segments = url.pathname.split('/').slice(2).filter((s) => s.length > 0);
   const secure = options.secureRequest(request);
@@ -104,7 +109,7 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
     // After signing in, a page leads back to itself (an action to its page, not to the form's target).
     return toLogin(isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : `${url.pathname}${url.search}`);
   }
-  if (segments.length === 0) return redirect(response, principal.role === 'admin' ? HOME : '/console/me');
+  if (segments.length === 0) return redirect(response, HOME);
   // The full name the account wrote on its personal settings, shown with the account at the foot of the navigation.
   const fullName = (await options.deps.records.principals.fullNames?.([principal.id]).catch(() => null))?.get(principal.id) ?? null;
   const ctx = pageContext(options, request, url, principal, session!, secure, fullName);

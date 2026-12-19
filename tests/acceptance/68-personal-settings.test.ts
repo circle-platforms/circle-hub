@@ -32,6 +32,10 @@ const navFoot = (html: string): { text: string; title: string } => {
 const rowsWith = (html: string, text: string): string[] =>
   [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((found) => pageText(found[0])).filter((row) => row.includes(text));
 
+/** The lines of the lists of a page that name `text`, as a reader sees them. */
+const feedWith = (html: string, text: string): string[] =>
+  [...html.matchAll(/<li\b[^>]*>[\s\S]*?<\/li>/g)].map((found) => pageText(found[0])).filter((row) => row.includes(text));
+
 test('姓名：成员在个人设置填写后，个人设置和侧边栏显示姓名；管理员在团队页、成员详情、「我能做的事」和按姓名搜索的结果里看到姓名，用户名还在', SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
@@ -51,15 +55,15 @@ test('姓名：成员在个人设置填写后，个人设置和侧边栏显示�
   const listed = rowsWith((await admin.get('/console/team?tab=members')).body, A);
   assert.equal(listed.length, 1, '团队页成员表里他有一行');
   assert.match(listed[0]!, new RegExp(FULL_NAME));
-  assert.match(pageText((await admin.get('/console/team/' + member.user.id)).body), new RegExp('姓名：\\s*' + FULL_NAME));
+  assert.match(pageText((await admin.get('/console/team/' + member.user.id)).body), new RegExp('姓名\\s*' + FULL_NAME));
   assert.match(pageText((await admin.get('/console/me?user=' + member.user.id)).body), new RegExp(FULL_NAME));
-  const found = rowsWith((await admin.get('/console/search?q=' + encodeURIComponent(FULL_NAME))).body, A);
+  const found = feedWith((await admin.get('/console/search?q=' + encodeURIComponent(FULL_NAME))).body, A);
   assert.equal(found.length, 1, '按姓名搜得到他');
   assert.match(found[0]!, new RegExp(FULL_NAME));
   assert.ok(nameForm((await mySettings(admin)).html), '管理员的个人设置上也能填写姓名');
 });
 
-test('清空姓名：个人设置的输入框空了，侧边栏回到用户名，团队页写「未填写」', SLOW, async (t) => {
+test('清空姓名：个人设置的输入框空了，侧边栏回到用户名，团队页上也没有了', SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
   const member = await story.member(A);
   const web = await story.console(member);
@@ -72,7 +76,8 @@ test('清空姓名：个人设置的输入框空了，侧边栏回到用户名�
   assert.match(navFoot(mine.html).text, new RegExp(A));
   assert.doesNotMatch(navFoot(mine.html).text, new RegExp(FULL_NAME));
   const listed = rowsWith((await (await story.console()).get('/console/team?tab=members')).body, A);
-  assert.match(listed[0] ?? '', /未填写/);
+  assert.equal(listed.length, 1);
+  assert.doesNotMatch(listed[0]!, new RegExp(FULL_NAME));
 });
 
 test('姓名不合规则：101 个字符或带换行的值被拒绝（400，参数无效，写明上限和这次的长度），什么都没存；正好 100 个字符可以', SLOW, async (t) => {
@@ -111,7 +116,7 @@ test('只改本人的姓名：伪造的 csrf 和别的来源提交被拒绝（40
   assert.equal(nameForm((await mySettings(otherWeb)).html)?.fields.full_name, '合成姓名乙');
 });
 
-test('企业微信：配好扫码登录应用后，个人设置显示「未绑定」和扫码按钮，「机器人」标签和 Bot 管理页上没有；扫码绑定后显示「已绑定」和绑定时间，可以解除', SLOW, async (t) => {
+test('企业微信：配好扫码登录应用后，个人设置显示“未绑定”和扫码按钮，Bot 管理页上没有；扫码绑定后显示“已绑定”和绑定时间，可以解除', SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter);
   const member = await story.member(A);
@@ -121,9 +126,7 @@ test('企业微信：配好扫码登录应用后，个人设置显示「未绑�
   assert.ok(bindForm(before.html), '没绑定时有扫码绑定的按钮');
   assert.equal(unbindForm(before.html), undefined);
   const admin = await story.console();
-  for (const path of ['/console/settings?tab=bot', '/console/bot']) {
-    assert.equal(bindForm((await admin.get(path)).body), undefined, path + ' 上不再有扫码绑定的按钮');
-  }
+  assert.equal(bindForm((await admin.get('/console/bot')).body), undefined, 'Bot 管理页上不再有扫码绑定的按钮');
   assert.ok(bindForm((await mySettings(admin)).html), '管理员在自己的个人设置里扫码绑定');
   const scan = await bindByScan(web, adapter, 'wecom-user-a');
   assert.equal(scan.callback.status, 303);
@@ -153,6 +156,6 @@ test('本人解除绑定：个人设置回到「未绑定」；同一个企业�
   }
   assert.deepEqual(host.calls('inbound').map((frame) => frame.op.text), ['解除之前说的话'], '解除以后他的话没有到机器人');
   const page = (await (await story.console()).get('/console/team/' + member.user.id)).body;
-  const changes = rowsWith(page, '解除绑定');
+  const changes = feedWith(page, '解除绑定');
   assert.ok(changes.some((row) => row.includes(member.user.name)), '外部身份变更记录里有一行解除绑定，操作人是他本人：' + changes.join(' | '));
 });

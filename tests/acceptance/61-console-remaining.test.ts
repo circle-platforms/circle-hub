@@ -14,7 +14,8 @@ let admin: ConsoleClient;
 let member: ConsoleClient;
 
 const csrf = (body: string) => /name="csrf" value="([^"]+)"/.exec(body)?.[1] ?? '';
-const context = (body: string) => /<p class="ch-meta" data-knowledge-context>([^<]*)<\/p>/.exec(body)?.[1] ?? '';
+/** Where the reader is: the place marked in the navigation, the kind of content marked in the tabs. */
+const placeOf = (body: string) => [/<a class="ch-nav-subitem" href="[^"]*scope=(\w+)[^"]*" aria-current="page"/.exec(body)?.[1], /aria-label="知识库内容">(?:(?!<\/nav>)[\s\S])*?aria-current="page">([^<]+)</.exec(body)?.[1]];
 
 before(async () => {
   postgres = await startPostgres();
@@ -35,15 +36,15 @@ describe('the knowledge base says where the reader is, at the same place on ever
     await spaces.write(bed.reviewer.principal, { path: '/方法/步骤', kind: 'observation', statement: '合成条目：上下文要说全' });
     const home = await member.get('/console/knowledge?scope=personal');
     assert.equal(home.status, 200);
-    assert.equal(context(home.body), '范围：我的 · 内容：知识');
-    assert.equal(context((await member.get('/console/knowledge?scope=team')).body), '范围：公共空间 · 内容：知识');
-    assert.equal(context((await member.get('/console/knowledge?view=memory&scope=personal')).body), '范围：我的 · 内容：记忆');
-    assert.equal(context((await member.get('/console/knowledge?view=sources&scope=personal')).body), '范围：我的 · 内容：原文');
+    assert.deepEqual(placeOf(home.body), ['personal', '知识']);
+    assert.deepEqual(placeOf((await member.get('/console/knowledge?scope=team')).body), ['team', '知识']);
+    assert.deepEqual(placeOf((await member.get('/console/knowledge?view=memory&scope=personal')).body), ['personal', '记忆']);
+    assert.deepEqual(placeOf((await member.get('/console/knowledge?view=sources&scope=personal')).body), ['personal', '原文']);
     const folder = await member.get('/console/knowledge/space?' + new URLSearchParams({ space: bed.reviewer.user.id, path: '/方法/步骤', scope: 'personal' }));
-    assert.equal(context(folder.body), '范围：我的 · 内容：知识 · 位置：方法 › 步骤');
-    // One line a reader can open says what the three kinds are; it is closed until asked for, and only on the home.
-    assert.match(home.body, /<details class="ch-section" data-knowledge-guide><summary>知识、记忆和原文有什么不同<\/summary><p class="ch-meta">知识是带来源的陈述，可以分享到公共空间，供任务引用。记忆是客户端会话用的偏好和习惯，不作为任务的来源。原文是上传或读取到的原始文件，供知识逐字引用。左侧按内容属于谁来选：本人的、其他用户分享的、公共空间的。<\/p><\/details>/);
-    assert.doesNotMatch(folder.body, /data-knowledge-guide/);
+    assert.deepEqual(placeOf(folder.body), ['personal', '知识']);
+    assert.match(folder.body, /<nav class="ch-crumbs" aria-label="位置">(?:(?!<\/nav>)[\s\S])*>我的<(?:(?!<\/nav>)[\s\S])*>方法<(?:(?!<\/nav>)[\s\S])*aria-current="page">步骤</);
+    // What the three kinds are is the title's hint.
+    assert.match(home.body, /id="page-hint" role="tooltip"[^>]*>知识是带来源的陈述，可以分享到公共空间，供任务引用。记忆是客户端会话用的偏好和习惯，不作为任务的来源。原文是上传或读取到的文件，供知识逐字引用。/);
     assert.deepEqual(wordingProblems(home.body), []);
   });
 });
@@ -52,11 +53,10 @@ describe('a source is chosen by the name of an original, and an empty list names
   it('offers the folder\'s originals for the first source, saves a picked one, and lets a typed reference win', async () => {
     const spaces = bed.hub.hub.knowledge.spaces!, owner = bed.reviewer;
     const place = { space: owner.user.id, path: '/来源', scope: 'personal' };
-    // Before any original is in the folder: its empty state names the folder, and there is nothing to pick from.
+    // Before any original is in the folder there is nothing to pick from.
     await spaces.write(owner.principal, { path: '/来源', kind: 'observation', statement: '合成条目：占一个文件夹' });
     const empty = await member.get('/console/knowledge/space?' + new URLSearchParams(place));
-    assert.match(empty.body, /来源 中还没有原文/);
-    assert.doesNotMatch(empty.body, /这个文件夹还没有原文/);
+    assert.equal(empty.status, 200);
     assert.doesNotMatch((await member.get('/console/knowledge/space?' + new URLSearchParams({ ...place, edit: '1' }))).body, /name="source_pick_0"/);
     const quoted = '合成原文里可以逐字引用的一句话';
     const source = await spaces.importFile(owner.principal, Buffer.from(`第一行\n${quoted}\n第三行`), 'text/plain', '合成说明.txt', '/来源');
@@ -67,8 +67,8 @@ describe('a source is chosen by the name of an original, and an empty list names
     assert.match(picker, new RegExp(`<option value="">不从原文中选</option><option value="src:${source.body.sha256}">合成说明\\.txt</option>`));
     assert.ok(editor.body.indexOf('name="statement"') < editor.body.indexOf('name="source_pick_0"'));
     assert.ok(editor.body.indexOf('name="source_pick_0"') < editor.body.indexOf('name="ground_0"'));
-    assert.match(editor.body, /<details data-editor-advanced data-wide-field><summary>结构化数据与适用条件<\/summary>/);
-    assert.match(editor.body, /<details data-editor-sources data-wide-field><summary>更多来源与逐字引文<\/summary>/);
+    assert.match(editor.body, /<details class="ch-form-fold" data-editor-advanced><summary>.*?<span class="ch-form-fold-title">结构化数据与适用条件<\/span><\/summary>/);
+    assert.match(editor.body, /<details class="ch-form-fold" data-editor-sources><summary>.*?<span class="ch-form-fold-title">更多来源与逐字引文<\/span><\/summary>/);
     const fields = { csrf: csrf(editor.body), space: owner.user.id, path: '/来源', kind: 'observation', statement: '合成条目：来源按名字选', data: '', applicability: '', reason: '我的条目写入', source_pick_0: `src:${source.body.sha256}`, ground_0: '', quotation_0: quoted };
     const saved = await member.post('/console/knowledge/do/entry', fields);
     assert.ok(saved.status === 303 || saved.status === 200, `${saved.status} ${saved.body.slice(0, 300)}`);
@@ -103,10 +103,10 @@ describe('a source is chosen by the name of an original, and an empty list names
 
 describe('the administrator\'s entries say what they are for (issues 219, 220, 238)', () => {
   it('marks the publish entry the page is on among the purposes', async () => {
-    for (const [kind, text] of [['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ['system', '接入业务系统'], ['product', '提供产品知识来源']] as const) {
+    for (const [kind, text] of [['workflow', '工作流'], ['skill', '通用 skill'], ['system', '业务系统接入'], ['product', '产品知识来源']] as const) {
       const page = await admin.get('/console/operations/pack?kind=' + kind);
       assert.equal(page.status, 200, kind);
-      const nav = /<nav class="ch-seg" aria-label="发布用途">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';
+      const nav = /<nav class="ch-page-tabs" aria-label="发布什么">(.*?)<\/nav>/s.exec(page.body)?.[1] ?? '';
       const current = [...nav.matchAll(/<a href="[^"]*kind=([a-z]+)"( aria-current="page")?>([^<]+)<\/a>/g)].filter((link) => link[2] !== undefined).map((link) => [link[1], link[3]]);
       assert.deepEqual(current, [[kind, text]], kind);
     }
@@ -115,12 +115,11 @@ describe('the administrator\'s entries say what they are for (issues 219, 220, 2
   it('lists what each enabled product source imports, by the titles its own pack declares, and keeps no planned card', async () => {
     const page = await admin.get('/console/operations/knowledge');
     assert.equal(page.status, 200);
-    const materials = /<div data-product-materials>(.*?)<\/div><\/div>/s.exec(page.body)?.[0] ?? '';
-    assert.match(materials, /各产品来源导入的内容，由产品包自己声明：/);
-    const rows = [...materials.matchAll(/<tr[^>]*><td><b>([^<]+)<\/b> <code>([^<]+)<\/code><\/td><td><ul class="ch-plain-list">((?:<li>[^<]+<\/li>)+)<\/ul><\/td><\/tr>/g)];
-    assert.ok(rows.length > 0, materials.slice(0, 400));
-    const offered = [...(/<select name="product">(.*?)<\/select>/s.exec(page.body)?.[1] ?? '').matchAll(/<option value="([^"]+)">/g)].map((option) => option[1]).filter((value) => value.length > 0);
-    assert.deepEqual(rows.map((row) => row[2]).sort(), [...offered].sort());
+    const materials = /<div data-product-materials>(.*?)<\/ul>/s.exec(page.body)?.[0] ?? '';
+    const rows = [...materials.matchAll(/<li class="ch-row"><div class="ch-row-body"><span class="ch-row-title">([^<]+)<\/span><div class="ch-row-meta">((?:<span>[^<]+<\/span>)+)<\/div>/g)];
+    const offered = [...(/<select name="product">(.*?)<\/select>/s.exec(page.body)?.[1] ?? '').matchAll(/<option value="[^"]+">([^<]+)</g)].map((option) => option[1]);
+    assert.ok(offered.length > 0);
+    assert.deepEqual(rows.map((row) => row[1]).sort(), [...offered].sort());
     // The general card assumes no kind of material; a planned module no longer takes a card of its own.
     assert.doesNotMatch(page.body, /例如构建、手册、命令树|规划中|上传文档导入/);
     assert.deepEqual(wordingProblems(page.body), []);

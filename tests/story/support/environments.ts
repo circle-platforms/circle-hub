@@ -21,7 +21,7 @@ import { startEndpoint } from '../../../hub/dispatch/testing/server.ts';
 import type { TestUser } from '../../../hub/server/testing-real.ts';
 import type { Answer, McpClient, Outputs } from '../../acceptance/support/mcp.ts';
 import { openWorld, type Cli, type World } from './s05-14/world.ts';
-import { tableRows } from './story-hub.ts';
+import { listRows, tableRows } from './story-hub.ts';
 
 // ---------------------------------------------------------------- a clock the test moves
 
@@ -435,7 +435,7 @@ export async function openLab(options: { start?: string } = {}): Promise<Lab> {
       },
       async pageRow(as, bed) {
         const page = await (await world.console(as)).get('/console/me');
-        return tableRows(page.body).find((row) => row === bed || row.startsWith(`${bed} `)) ?? null;
+        return listRows(page.body).find((row) => row === bed || row.startsWith(`${bed} `)) ?? null;
       },
       async tasksOf(who) {
         const page = await (await world.console(admin)).get('/console/runs');
