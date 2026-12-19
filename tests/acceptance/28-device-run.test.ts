@@ -7,7 +7,7 @@ import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgre
 import { osIsolationAvailable } from '../../hub/rules/api.ts';
 import { recognize } from '../../hub/refs/api.ts';
 import { newId, sha256Hex, type ActionBody } from '../../hub/records/api.ts';
-import { ExecutorDefinition, readRunJobs, staleWarrant, type JobStatus, type DispatchNote } from '../../hub/dispatch/api.ts';
+import { ExecutorDefinition, activeDispatchRuns, readRunJobs, staleWarrant, type JobStatus, type DispatchNote } from '../../hub/dispatch/api.ts';
 import { definition } from '../../hub/dispatch/testing/definition.ts';
 import { startEndpoint } from '../../hub/dispatch/testing/server.ts';
 import { CONTRACT_DOC as BASE_CONTRACT, PROFILE_DOC as BASE_PROFILE, MANIFEST_DOC as BASE_MANIFEST, goodData } from '../../packs/workflow/case-compile/functions/test-support.ts';
@@ -628,6 +628,133 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     } finally {
       bed.hub.records.store.put = put;
       await registry.update(admin, executor, base.source);
+      await release(booked);
+    }
+  });
+  test('second dispatch, job poll, and transactional publish check avoid historical reservation and duplicate journal reads', async t => {
+    const booked = await booking();
+    const store = bed.hub.records.store;
+    const origFind = store.find.bind(store);
+    const origFindMany = store.findMany.bind(store);
+    const origExportRun = bed.hub.deps.runs.exportRun?.bind(bed.hub.deps.runs);
+    const origExportJobs = bed.hub.deps.runs.exportJobs?.bind(bed.hub.deps.runs);
+    t.after(() => {
+      store.find = origFind;
+      store.findMany = origFindMany;
+      if (origExportRun) bed.hub.deps.runs.exportRun = origExportRun;
+      if (origExportJobs) bed.hub.deps.runs.exportJobs = origExportJobs;
+    });
+    try {
+      const waitForRelease = async (job: string) => {
+        for (let i = 0; i < 200; i++) {
+          const evs = await dispatch().journal.events(job);
+          if (evs.some(e => e.body.detail.phase === 'release.response' || e.body.detail.phase === 'release')) return;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      };
+      const first = await verify(await plan(booked, 0), 0);
+      const firstJob = await settled(first);
+      assert.equal(firstJob.outcome, 'effective');
+      await waitForRelease(firstJob.job);
+      // Flush incremental run maintenance so the 60s background timer does not sweep firstJob during second dispatch.
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      // Warm the incremental follower and clear any post-boot dirty jobs before measuring steady-state counts.
+      assert.deepEqual(await dispatch().journal.blockers(executor, 'bed-a', new URL(endpoint.endpoint).origin, MANIFEST_DOC.beds[0].devices.map(d => `bed/bed-a/${d.name}`)), []);
+      await activeDispatchRuns(store);
+
+      let reservationPhaseScans = 0;
+      let exportRunCalls = 0;
+      let exportJobsCalls = 0;
+      const jobJournalReads = new Map<string, number>();
+      const resetCounters = () => {
+        reservationPhaseScans = 0;
+        exportRunCalls = 0;
+        exportJobsCalls = 0;
+        jobJournalReads.clear();
+      };
+      store.find = (async (query: Parameters<typeof origFind>[0], tx?: Parameters<typeof origFind>[1]) => {
+        if (query.key === 'dispatch.phase' && query.value === 'reservation') reservationPhaseScans += 1;
+        return origFind(query, tx);
+      }) as typeof store.find;
+      store.findMany = (async (query: Parameters<typeof origFindMany>[0], tx?: Parameters<typeof origFindMany>[1]) => {
+        if (query.key === 'dispatch.phase' && query.values.includes('reservation')) reservationPhaseScans += 1;
+        if (query.key === 'dispatch.job') {
+          for (const job of query.values) {
+            jobJournalReads.set(job, (jobJournalReads.get(job) ?? 0) + 1);
+          }
+        }
+        return origFindMany(query, tx);
+      }) as typeof store.findMany;
+      if (origExportRun) {
+        bed.hub.deps.runs.exportRun = (async (...args: Parameters<typeof origExportRun>) => {
+          exportRunCalls += 1;
+          return origExportRun(...args);
+        }) as typeof origExportRun;
+      }
+      if (origExportJobs) {
+        bed.hub.deps.runs.exportJobs = (async (...args: Parameters<typeof origExportJobs>) => {
+          exportJobsCalls += 1;
+          return origExportJobs(...args);
+        }) as typeof origExportJobs;
+      }
+
+      // 1. A second device dispatch must not rescan reservation history or re-read the settled first job's journal.
+      const secondPlan = await plan(booked, 1);
+      resetCounters();
+      const second = await verify(secondPlan, 1);
+      const secondJob = await settled(second);
+      assert.equal(secondJob.outcome, 'effective');
+      assert.equal(reservationPhaseScans, 0, 'second dispatch performs zero full dispatch.phase=reservation scans');
+      assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0, 'second dispatch never re-reads the settled first job journal');
+
+      await waitForRelease(secondJob.job);
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      // 2. Polling /run-export/<run>/jobs reads the run view once (exportJobs only, no exportRun) and the job journal once.
+      resetCounters();
+      const pollResponse = await fetch(`${bed.hub.url}/run-export/${second.run}/jobs`, {
+        headers: { authorization: `Bearer ${bed.reviewer.token}` },
+      });
+      assert.equal(pollResponse.status, 200);
+      const polledBody = await pollResponse.json() as { jobs: Array<{ job: string; outcome: string }> };
+      assert.equal(polledBody.jobs.length, 1);
+      assert.equal(polledBody.jobs[0].job, secondJob.job);
+      assert.equal(reservationPhaseScans, 0, 'poll performs zero full reservation scans');
+      assert.equal(jobJournalReads.get(secondJob.job) ?? 0, 1, 'poll reads the job journal once');
+      assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0, 'poll never reads another job journal');
+      assert.equal(exportRunCalls, 0, 'poll /jobs skips redundant exportRun view read');
+      assert.equal(exportJobsCalls, 1, 'poll /jobs reads exportJobs once');
+
+      // 3. Transactional activeDispatchRuns avoids historical scans while seeing uncommitted reservations inside tx.
+      await activeDispatchRuns(store);
+      const baseBinding = await dispatch().journal.binding(secondJob.job);
+      resetCounters();
+      const sentinel = new Error('rollback synthetic uncommitted reservation');
+      await assert.rejects(
+        store.withTransaction(async (tx) => {
+          const idleActive = await activeDispatchRuns(store, tx);
+          assert.equal(idleActive.has(second.run), false);
+          assert.equal(reservationPhaseScans, 0, 'transactional activeDispatchRuns performs zero full reservation scans');
+          assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0);
+          assert.equal(jobJournalReads.get(secondJob.job) ?? 0, 0);
+
+          const uncommitted = { ...baseBinding, job: sha256Hex(newId('job')) };
+          await dispatch().journal.append(uncommitted, 'reservation', 'validate', 'completed', { binding: uncommitted }, [], undefined, tx);
+          const txActive = await activeDispatchRuns(store, tx);
+          assert.deepEqual(txActive.get(second.run), [uncommitted.job], 'transactional activeDispatchRuns observes uncommitted reservations in tx');
+          assert.equal(reservationPhaseScans, 0, 'observing tx delta still avoids full reservation scans');
+          assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0);
+          assert.equal(jobJournalReads.get(secondJob.job) ?? 0, 0);
+          throw sentinel;
+        }),
+        (err) => err === sentinel,
+      );
+    } finally {
+      store.find = origFind;
+      store.findMany = origFindMany;
+      if (origExportRun) bed.hub.deps.runs.exportRun = origExportRun;
+      if (origExportJobs) bed.hub.deps.runs.exportJobs = origExportJobs;
       await release(booked);
     }
   });

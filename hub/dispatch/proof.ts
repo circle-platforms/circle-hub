@@ -9,6 +9,8 @@ import { versionsApart } from './warrant-version.ts';
 export type VerificationPort = Pick<RunsService, 'getRun'> & Partial<Pick<RunsService, 'exportRun' | 'exportSuccessors'>>;
 export interface VerifiedInput {
   judgments?:Claim[];
+  /** Content-addressed SHA-256 of canonical `judgments` JSON in `records.objects`, used in stored reservation claims. */
+  judgments_sha256?: string;
   product?: string; root?: string; build_base?: string;
   run: string; user: string; lineage: string; ancestors: string[]; item: string; items: string[];
   plan_run: string; sha256: string; target: string; manifest_sha256: string; generator: unknown; result: string;

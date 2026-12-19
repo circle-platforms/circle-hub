@@ -27,6 +27,7 @@ import { background, toolLocalMinute } from '../telemetry/api.ts';
 import { resolveExecutor } from './source.ts';
 import { ExecutorRegistry, ExecutorAccessError, lockExecutorConfiguration, containsSecret, type RegisteredExecutor } from './executors.ts';
 import { Journal, digestOfValue, eventOf, receiptOf, openRequests, isDone, isFrozen, newJob, type JobBinding, type Event } from './journal.ts';
+import { activeReservationCandidates, reservationChainHeads } from './read-runs.ts';
 import { RpcClient, CapabilityPolicyError, HttpReplyError, IncompleteReplyError, InvocationDefinitionError, ResponseStorageError, RpcReplyError, SubmissionNotSentError, ToolReplyError, object, type Exchange } from './transport.ts';
 import { type BuildKnowledge, type SeatEcho } from './probes.ts';
 import { leaseGeneration, leasesLive } from './probe-replay.ts';
@@ -175,10 +176,11 @@ export class DispatchService {
     this.registry = options.executorRegistry ?? new ExecutorRegistry(options.records); this.journal = new Journal(options.records, this.now);
   }
   async close(): Promise<void> { await (this.#closing ??= this.options.close?.() ?? Promise.resolve()); }
-  async status(by: Principal, job: string): Promise<JobStatus> {
+  async status(by: Principal, job: string, options?: { onEvents?: (events: Event[]) => void }): Promise<JobStatus> {
     await this.registry.admin(by); const events = await this.journal.events(job);
     if (!events.length) throw new Error('作业对当前账户不可用');
-    const modelPremises=(events.find(event=>event.body.detail.phase==='reservation')?.body.detail.binding as JobBinding|undefined)?.input?.judgments;
+    options?.onEvents?.(events);
+    const modelPremises = await this.journal.hydrateJudgments(events.find(event=>event.body.detail.phase==='reservation')?.body.detail.binding as JobBinding|undefined);
     const probeIntent=eventOf(events,'probe_intent');
     const missingReceipt = !events.some(e => e.body.detail.done === true && (probeIntent && e.body.detail.effect_accounted===true || retrySafeOutcome(e.body.detail.outcome) || e.body.detail.outcome==='not_dispatched' && e.body.detail.submit_invoked===false)) && !!(eventOf(events, 'intent') ?? probeIntent) && !receiptOf(events) && !events.some(e => e.body.detail.unfreeze === true);
     const unknown = isFrozen(events); const result = projectedResult(events); const end = eventOf(events, 'complete')??eventOf(events,'boundary_refused');
@@ -285,7 +287,45 @@ export class DispatchService {
   /** Trusted lease boundary: unresolved effects block local release even after a terminal observation. */
   async activeLeaseJobs(keys: readonly string[]): Promise<Array<{key:string;job:string}>> {
     if (!keys.length) return [];
-    const keysSet=new Set(keys);const events=await this.journal.targets(keys);
+    const keysSet=new Set(keys);
+    if (this.journal.targets === Journal.prototype.targets) {
+      const followed = await activeReservationCandidates(this.options.records.store, { openTries: 2, openWaitMs: 20 });
+      if (followed !== null) {
+        if (followed.unreserved.length > 0) {
+          const unreservedSet = new Set(followed.unreserved);
+          const targetEvents = await this.journal.targets(keys);
+          const unreservedMatching = [
+            ...new Set(targetEvents.map((e) => String(e.body.detail.job)).filter((job) => unreservedSet.has(job))),
+          ].sort();
+          if (unreservedMatching.length > 0) {
+            const unreservedHistories = await this.journal.histories(unreservedMatching);
+            for (const job of unreservedMatching) {
+              const history = unreservedHistories.get(job) ?? [];
+              const reservation = history.find((e) => e.body.detail.phase === 'reservation');
+              const binding = reservation?.body.detail.binding as JobBinding | undefined;
+              if (!binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
+            }
+          }
+        }
+        const candidateJobs = followed.active
+          .filter((candidate) => candidate.resources.some((key) => keysSet.has(key)))
+          .map((candidate) => candidate.job)
+          .sort();
+        if (candidateJobs.length === 0) return [];
+        const histories = await this.journal.histories(candidateJobs);
+        const rows: Array<{ key: string; job: string }> = [];
+        for (const job of candidateJobs) {
+          const history = histories.get(job) ?? [];
+          const reservation = history.find((e) => e.body.detail.phase === 'reservation');
+          const binding = reservation?.body.detail.binding as JobBinding | undefined;
+          if (!binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
+          if (reservation?.body.detail.read_only === true || (isDone(history) && !isFrozen(history))) continue;
+          for (const key of binding.resources) if (keysSet.has(key)) rows.push({ key, job });
+        }
+        return rows.sort((a, b) => a.key.localeCompare(b.key) || a.job.localeCompare(b.job));
+      }
+    }
+    const events=await this.journal.targets(keys);
     const jobs=[...new Set(events.map(e=>String(e.body.detail.job)))].sort(),histories=await this.journal.histories(jobs);
     const rows:Array<{key:string;job:string}>=[];
     for(const job of jobs){
@@ -316,11 +356,12 @@ export class DispatchService {
       const jobs = await this.journal.blockers(executor, current.definition.target, new URL(current.definition.endpoint).origin, current.definition.resources);
       const held: EnvironmentJob[] = [];
       for (const job of jobs) {
-        const status = await this.status(by, job);
-        const binding = await this.journal.binding(job).catch(() => null);
+        let jobEvents: Event[] = [];
+        const status = await this.status(by, job, { onEvents: (events) => { jobEvents = events; } });
+        const rawBinding = jobEvents.find((event) => event.body.detail.phase === 'reservation')?.body.detail.binding ?? null;
         // Frozen is an open uncertain request (isFrozen), not JobStatus.frozen, which also counts an intent still waiting
         // for its receipt: a dispatch under way holds the environment without freezing it.
-        held.push({ job, run: bindingRun(binding), frozen: isFrozen(await this.journal.events(job)), outcome: status.outcome, phase: status.phase });
+        held.push({ job, run: bindingRun(rawBinding), frozen: isFrozen(jobEvents), outcome: status.outcome, phase: status.phase });
       }
       holding = held.sort((left, right) => Number(right.frozen) - Number(left.frozen) || left.job.localeCompare(right.job));
     } catch {
@@ -346,8 +387,9 @@ export class DispatchService {
     if (scan?.reservation) {
       try {
         const job = String(scan.reservation.body.detail.job);
-        const status = await this.status(by, job);
-        latest = { job, run: bindingRun(scan.reservation.body.detail.binding), at: scan.reservation.created_at, outcome: status.outcome, frozen: isFrozen(await this.journal.events(job)) };
+        let latestEvents: Event[] = [];
+        const status = await this.status(by, job, { onEvents: (events) => { latestEvents = events; } });
+        latest = { job, run: bindingRun(scan.reservation.body.detail.binding), at: scan.reservation.created_at, outcome: status.outcome, frozen: isFrozen(latestEvents) };
         latestKnown = true;
       } catch {
         latest = null;
@@ -1090,11 +1132,22 @@ export class DispatchService {
     await this.assertNoSecrets(binding);
     if(binding.fences?.length && !this.sameFences(binding.fences,await this.options.leases.holderSnapshot(binding.resources,tx)))throw new Error('预留前围栏或血缘已改变，尚未提交；重新读取登记和租约后重开核验');
     const definition=await this.pinned(binding);
+    const followOptions = tx ? { openTries: 2, openWaitMs: 20 } : undefined;
     // Read the CAS heads before checking occupancy. A reservation committed during
     // that check must either be observed as a blocker or invalidate our CAS head.
-    const history=await this.options.records.store.findMany<ActionBody>({kind:'action',key:'dispatch.phase',values:['reservation']});
-    const blocked=await this.journal.blockers(binding.executor,definition.target,new URL(definition.endpoint).origin,binding.resources);
+    const heads = await reservationChainHeads(this.options.records.store, followOptions);
+    const blocked=await this.journal.blockers(binding.executor,definition.target,new URL(definition.endpoint).origin,binding.resources,followOptions);
     if(blocked.length){const actions=await Promise.all(blocked.map(async job=>isFrozen(await this.journal.events(job))?`circle-hub job dispose ${job} --reconcile <原远端编号>`:`circle-hub job resume ${job}`));throw new TargetOccupiedError(blocked,`物理目标被作业 ${blocked.join('、')} 占用；下一步：${actions.join('；')}`);}
+    let storedBinding: JobBinding = binding;
+    if (binding.input && binding.input.judgments !== undefined) {
+      const { judgments, ...restInput } = binding.input;
+      if (judgments.length > 0) {
+        const stored = await this.options.records.objects.put(canonicalBytes(judgments), 'application/json');
+        storedBinding = { ...binding, input: { ...restInput, judgments_sha256: stored.sha256 } };
+      } else {
+        storedBinding = { ...binding, input: restInput };
+      }
+    }
     const resources = binding.resources.map(r => sha256Hex(r)).sort();
     const identities=[['executor',binding.executor],['target',definition.target],['origin',new URL(definition.endpoint).origin]].map(digestOfValue).sort();
     await this.options.records.store.withTransaction(async tx => {
@@ -1102,13 +1155,13 @@ export class DispatchService {
       const config=await this.options.records.store.find<AuthorizationRecord['body']>({key:'authz.key',value:`resource_config|${WHOLE_HUB}|executor.${binding.executor}`,kind:'authorization',newestFirst:true,limit:1},tx);
       if(config.items[0]?.body.revoked||config.items[0]?.body.bound!==(binding.executor_source_digest??binding.executor_digest))throw new PrecheckFactError('执行器配置已变；未提交，请按当前配置重新核验','用当前配置重新核验后再派发；没有提交');
       for(const identity of identities) {
-        const previous=[...history].reverse().find(e=>e.body.detail.reserved_identity===identity);
-        const claim=await this.journal.append(binding,'reservation','validate','completed',{binding,reserved_identity:identity,previous_reservation:previous?.digest??null},previous?[`rec:${previous.digest}`]:[],`dispatch.reserve.identity:${identity}:${previous?.digest??'first'}`,tx);
+        const previous = heads.identityHeads.get(identity) ?? null;
+        const claim=await this.journal.append(storedBinding,'reservation','validate','completed',{binding:storedBinding,reserved_identity:identity,previous_reservation:previous},previous?[`rec:${previous}`]:[],`dispatch.reserve.identity:${identity}:${previous??'first'}`,tx);
         if(!claim.created)throw new Error('另一进程已经预留执行器或目标；未提交');
       }
       for (const resource of resources) {
-        const previous = [...history].reverse().find(e => e.body.detail.phase === 'reservation' && e.body.detail.reserved_resource === resource);
-        const claim = await this.journal.append(binding, 'reservation', 'validate', 'completed', { binding, reserved_resource: resource, previous_reservation: previous?.digest ?? null }, previous ? [`rec:${previous.digest}`] : [], `dispatch.reserve:${resource}:${previous?.digest ?? 'first'}`, tx);
+        const previous = heads.resourceHeads.get(resource) ?? null;
+        const claim = await this.journal.append(storedBinding, 'reservation', 'validate', 'completed', { binding: storedBinding, reserved_resource: resource, previous_reservation: previous }, previous ? [`rec:${previous}`] : [], `dispatch.reserve:${resource}:${previous ?? 'first'}`, tx);
         if (!claim.created) throw new Error('另一进程已经预留物理目标；未提交');
       }
     });
