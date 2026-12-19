@@ -152,11 +152,15 @@ export async function makeWorld(options: Options = {}) {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
         if (decided) return decided;
         if (existsSync(out)) return { code: SYSEXITS.EX_TEMPFAIL, output: '已被占用：--out ' + out + ' 已经存在，不覆盖。另给一个新文件名' };
-        if (!argv.includes('--judge') && !(options.plumbReady?.() ?? true)) return { code: SYSEXITS.EX_UNAVAILABLE, output: '无法编译：Plumb 判定服务没有就绪（status=waking，phase=loading）；下一步：唤醒 Plumb，等状态为 ready 后重跑' };
+        if (!argv.includes('--judge') && !(options.plumbReady?.() ?? true)) {
+          const msg = 'Plumb 判断服务没有就绪（status=waking，phase=loading）；下一步：唤醒 Plumb，等状态为 ready 后重跑';
+          return { code: SYSEXITS.EX_UNAVAILABLE, output: `无法编译：${msg}\n${JSON.stringify({ schema: 'open-compile-error@1', code: 'plumb_not_ready', message: msg })}` };
+        }
         opens++;
         const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
-        return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8')].join('\n') };
+        const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens) });
+        return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') + '\n' + readySignal].join('\n') };
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
       if (tool === 'open-merge.ts') {
@@ -255,7 +259,7 @@ export async function makeWorld(options: Options = {}) {
         const made = options.assemble?.({ words: argv, notes }), out = at(argv, '--out')!;
         if (made === undefined || made.code === 0) await mkdir(out, { recursive: true });
         if (made) return { code: made.code, output: made.out };
-        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + count + ' 条用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
+        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + count + ' 条测试用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
       }
       throw new Error('the world has no tool ' + tool);
     } finally { inCommand = false; }

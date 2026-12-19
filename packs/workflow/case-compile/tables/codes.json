@@ -1,6 +1,6 @@
 {
   "schema": "case-compile.codes@1",
-  "origin": "编译包 2.0：只核验原运行器合约、发布配置与受限槽位",
+  "origin": "编译包 2.0：只检查原执行器规则、发布配置与受限槽位",
   "description": "模型可修复的反驳码均有修复行，最多两轮；文档和身份错误拒绝开始运行",
   "violations": [
     {
@@ -10,8 +10,8 @@
     },
     {
       "code": "case-compile.method_forbidden",
-      "when": "组合不是合约启用条目，或计划未满足位置约束/清理义务（如把执行器收尾自动清理或保存写入了 cleanup:true）",
-      "fix": "只用合约启用且非内部、非认证候选的组合；cleanup:true 只放由本用例自行配置且未被执行器自动清理覆盖的同设备逆序撤销命令，由执行器收尾执行的保存或整模块清理从 cleanup:true 删除（需在用例中保存时改放主步骤 main）"
+      "when": "组合不是执行器规则启用条目，或计划未满足位置约束/清理义务（如把执行器收尾自动清理或保存写入了 cleanup:true）",
+      "fix": "只用执行器规则启用且非内部、非认证候选的组合；cleanup:true 只放由本用例自行配置且未被执行器自动清理覆盖的同设备逆序撤销命令，由执行器收尾执行的保存或整模块清理从 cleanup:true 删除（需在用例中保存时改放主步骤 main）"
     },
     {
       "code": "case-compile.param_arity",
@@ -125,7 +125,7 @@
     },
     {
       "code": "case-compile.method_not_allowed",
-      "when": "合约启用但运行环境配置没有开放的组合",
+      "when": "执行器规则启用但测试环境配置没有开放的组合",
       "fix": "换用配置已开放的组合；需要扩展时由集成者补角色和检查，重新发布配置并开始新运行"
     },
     {
@@ -192,12 +192,12 @@
     },
     {
       "code": "case-compile.no_contract",
-      "when": "没有运行器原格式合约",
-      "fix": "绑定发布的合约命名文档"
+      "when": "没有执行器原格式规则",
+      "fix": "绑定发布的执行器规则命名文档"
     },
     {
       "code": "case-compile.contract_invalid",
-      "when": "原合约形状或重算身份不符",
+      "when": "原执行器规则形状或重算身份不符",
       "fix": "按逐条 JSON 指针修正并重新发布"
     },
     {
@@ -212,7 +212,7 @@
     },
     {
       "code": "case-compile.no_profile",
-      "when": "没有运行环境配置",
+      "when": "没有测试环境配置",
       "fix": "绑定 runtime-profile@1 命名文档"
     },
     {
@@ -252,7 +252,7 @@
     },
     {
       "code": "case-compile.workbook_input",
-      "when": "绑定自动化用例 Excel 不是完整的 xlsx@1 原件，或解析模型超过核验预算",
+      "when": "绑定自动化用例 Excel 不是完整的 xlsx@1 原件，或解析模型超过检查预算",
       "fix": "上传原始 xlsx 并按返回的 src: 绑定；超预算时减少用例的非必要内容，或把脑图拆成几份分别上传、各开一次运行后重新生成，不截断模型或删除执行行"
     },
     {
@@ -279,7 +279,7 @@
     },
     {
       "code": "case-compile.contract_problem",
-      "when": "原格式合约的逐条问题",
+      "when": "原格式执行器规则的逐条问题",
       "fix": "按指针处理"
     },
     {
@@ -289,7 +289,7 @@
     },
     {
       "code": "case-compile.profile_problem",
-      "when": "运行环境配置逐条问题",
+      "when": "测试环境配置逐条问题",
       "fix": "按指针处理"
     },
     {

@@ -23,24 +23,24 @@ export async function readKnowledgeNodes(runDir: string, run: Row): Promise<Know
   const file = join(runDir, 'knowledge', 'nodes.jsonl');
   const info = await lstat(file).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' || error.code === 'ENOTDIR' ? null : Promise.reject(error)));
   if (info === null) {
-    throw new CallFailure('not_found', `找不到命令树 ${file}：Hub 用本次运行锁定的命令树检查改写后的命令，没有它就不是 Hub 看到的同一份输入`, '用 download-run.ts 重新下载完整运行目录（含 knowledge/nodes.jsonl）后，再用 --run 指定它', { path: file });
+    throw new CallFailure('not_found', `Command tree not found: ${file}; Hub checks adapted commands against the run's locked tree`, 'Re-download full run directory with download-run.ts (including knowledge/nodes.jsonl), then pass it to --run', { path: file });
   }
   if (info.isSymbolicLink() || !info.isFile()) {
-    throw new CallFailure('invalid_parameters', `命令树 ${file} 不是普通文件`, '用 download-run.ts 重新下载完整运行目录，不用符号链接或目录代替', { path: file });
+    throw new CallFailure('invalid_parameters', `Command tree ${file} is not a regular file`, 'Re-download full run directory with download-run.ts instead of a symlink or directory', { path: file });
   }
   if (info.size > MAX_KNOWLEDGE_BYTES) {
-    throw new CallFailure('invalid_parameters', `命令树 ${file} 超过 512 MiB 上限（实际 ${info.size} 字节）`, '重新下载本次运行的完整命令树；仍超限时请维护者检查运行导出', { path: file });
+    throw new CallFailure('invalid_parameters', `Command tree ${file} exceeds 512 MiB limit (${info.size} bytes)`, 'Re-download the run command tree; if still over limit, ask maintainer to check run export', { path: file });
   }
   const rows: unknown[] = [];
   try {
     for (const line of (await readFile(file, 'utf8')).split('\n')) if (line !== '') rows.push(JSON.parse(line));
   } catch {
-    throw new CallFailure('invalid_parameters', `命令树 ${file} 不是逐行 JSON`, '重新下载本次运行完整的 knowledge/nodes.jsonl', { path: file });
+    throw new CallFailure('invalid_parameters', `Command tree ${file} is not valid JSONL`, 'Re-download knowledge/nodes.jsonl for this run', { path: file });
   }
   const [head, ...nodes] = rows;
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run.run || head.root !== run.root || head.nodes !== nodes.length) {
-    const named = isRecord(head) ? `运行 ${String(head.run)}、根 ${String(head.root)}、${String(head.nodes)} 个节点` : '没有首行';
-    throw new CallFailure('invalid_parameters', `命令树 ${file} 不是运行 ${String(run.run)} 锁定根 ${String(run.root)} 的完整下载（它写的是${named}，实际 ${nodes.length} 行）`, '重新下载本次运行完整的 knowledge/nodes.jsonl，不拼接其他运行的命令树', { path: file });
+    const named = isRecord(head) ? `run ${String(head.run)}, root ${String(head.root)}, ${String(head.nodes)} nodes` : 'no header line';
+    throw new CallFailure('invalid_parameters', `Command tree ${file} does not match run ${String(run.run)} locked root ${String(run.root)} (header: ${named}; actual: ${nodes.length} lines)`, 'Re-download knowledge/nodes.jsonl for this run without mixing other runs', { path: file });
   }
   return new Map(nodes.filter(isRecord).filter((node) => typeof node.path === 'string').map((node) => [node.path as string, node]));
 }
@@ -167,11 +167,11 @@ const WIRED: Readonly<Record<string, (input: any) => unknown>> = {
   'functions/seal.ts#default': seal,
 };
 const wiredFunction = (target: { module: string; export?: string }): ((input: any) => unknown) | undefined => WIRED[`${target.module}#${target.export ?? 'default'}`];
-const named = (target: { module: string; export?: string }): string => `${target.module} 的 ${target.export ?? 'default'}`;
+const named = (target: { module: string; export?: string }): string => `${target.module}#${target.export ?? 'default'}`;
 
 async function call(target: { module: string; export?: string }, input: unknown): Promise<unknown> {
   const run = wiredFunction(target);
-  if (run === undefined) throw new TypeError(`${named(target)} 没有接入本地检查`);
+  if (run === undefined) throw new TypeError(`${named(target)} is not wired into local checks`);
   return await run(wire(input));
 }
 
@@ -199,7 +199,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       return hubOutcomes(check.id, await run(), pack);
     } catch (error) {
       const own = error instanceof TypeError || error instanceof RangeError;
-      const detail = own ? `包内函数 ${check.id} 无法运行：${error.message}` : `包内函数 ${check.id} 无法运行（内部错误）`;
+      const detail = own ? `Pack function ${check.id} failed to run: ${error.message}` : `Pack function ${check.id} failed to run (internal error)`;
       return [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
     }
   };
@@ -208,14 +208,14 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
   const refused = new Set<string>();
   for (const [key, declaration] of Object.entries(declaredSlots)) {
     if (!isRecord(declaration) || declaration.data === undefined) continue;
-    result.structure.push(`slots.schema.json 里要求 ${key} 的 data 形状`);
+    result.structure.push(`slots.schema.json data shape for ${key}`);
     for (const entry of input.items) {
       for (const [index, claim] of (Array.isArray(entry.slots[key]) ? entry.slots[key] : []).entries()) {
         for (const issue of shapeIssues(declaration.data, claim?.data ?? {})) {
           refused.add(entry.item);
           const field = LITE_FIELD.find(([prefix]) => issue.pointer === prefix || issue.pointer.startsWith(prefix + '/'));
-          const where = field ? `${field[1]}（记录里的 ${issue.pointer}）` : issue.pointer === '' ? '整条记录' : `记录里的 ${issue.pointer}`;
-          const statement = `${where}：${issue.found}；工作流声明的形状要的是 ${issue.expected}；改成允许的写法后重新自检`;
+          const where = field ? `${field[1]} (${issue.pointer})` : issue.pointer === '' ? 'record' : issue.pointer;
+          const statement = `${where}: ${issue.found}; expected ${issue.expected}. Fix and re-check`;
           result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
         }
       }
@@ -225,17 +225,17 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
 
   for (const check of declared) {
     if (check.function === undefined) {
-      result.not_run.push({ check: check.id, why: `核心解释器 ${check.interpreter} 只在 Hub 里运行，本地没有它；它检查每段引文是否逐字出现在所引片段里。交给 Hub 的引文只取自下载里冻结的原句，record 检查另检查记录里的原句逐字等于它们` });
+      result.not_run.push({ check: check.id, why: `Core interpreter ${check.interpreter} runs on Hub only (verifies verbatim quotes); local record check verifies source_atoms match frozen sentences` });
       continue;
     }
     const missing = unwired(check);
     if (missing.length > 0) {
-      result.not_run.push({ check: check.id, why: `它用到的 ${missing.join('、')} 没有接入本地检查，本地不能代 Hub 运行它；先把它接入 functions/local-checks.ts` });
+      result.not_run.push({ check: check.id, why: `Uses ${missing.join(', ')} not wired into functions/local-checks.ts; cannot run locally` });
       continue;
     }
     if (check.applies === 'item') {
       if (check.catalog !== undefined && check.catalog_select === undefined) {
-        result.not_run.push({ check: check.id, why: '它读整份目录而不是按条目选取，本地的命令树下载没有按 Hub 的整份目录视图建好，不能冒充' });
+        result.not_run.push({ check: check.id, why: 'Reads full catalog instead of per-item selection; local command tree lacks Hub full-catalog view' });
         continue;
       }
       for (const entry of checked) {
@@ -263,12 +263,12 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       result.checks.push(check.id);
     } else if (check.applies === 'run') {
       if (input.complete !== true || refused.size > 0) {
-        result.not_run.push({ check: check.id, why: input.complete !== true ? input.complete : '还有记录没有通过工作流声明的形状检查，整批封批无从检查' });
+        result.not_run.push({ check: check.id, why: input.complete !== true ? input.complete : 'Records failed workflow schema check; skipped batch closure check' });
         continue;
       }
       const targets = requirements.filter((row) => Array.isArray(row.checks) && row.checks.includes(check.id));
       if (targets.some((row) => row.target === 'item')) {
-        result.not_run.push({ check: check.id, why: '它是对条目要求的整批检查，本地只检查目标是整批的整批检查' });
+        result.not_run.push({ check: check.id, why: 'Run-level check targeting item requirements; local runner only runs batch-target run checks' });
         continue;
       }
       const bySlots = new Map(input.items.map((entry) => [entry.item, entry.slots]));
@@ -281,7 +281,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       for (const outcome of outcomes) result.outcomes.push({ check: check.id, item: typeof outcome.item === 'string' ? outcome.item : null, outcome });
       result.checks.push(check.id);
     } else {
-      result.not_run.push({ check: check.id, why: `它的作用范围 ${String(check.applies)} 本地不认识` });
+      result.not_run.push({ check: check.id, why: `Unknown check scope: ${String(check.applies)}` });
     }
   }
   return result;

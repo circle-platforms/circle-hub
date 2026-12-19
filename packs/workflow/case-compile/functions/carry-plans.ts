@@ -76,12 +76,13 @@ interface PlannedWrite {
 }
 
 const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+const CARRY_NEXT = 'Check source/target run identity, scope, and plan mapping, then retry carry-plans.ts';
 
 function parseIdList(raw: readonly string[] | undefined, flag: string): Set<string> {
   if (raw === undefined) return new Set();
   const tokens = raw.map((s) => s.trim());
   if (tokens.some((s) => !s)) {
-    throw new CallFailure('invalid_parameters', `参数无效：${flag} 必须是非空标识列表`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试结转");
+    throw new CallFailure('invalid_parameters', `${flag} expects a non-empty list of IDs`, CARRY_NEXT);
   }
   return new Set(tokens);
 }
@@ -90,7 +91,7 @@ function optionalStringField(obj: Record<string, unknown>, key: string): string 
   const val = obj[key];
   if (val === undefined || val === null) return null;
   if (typeof val !== 'string' || !val.trim()) {
-    throw new CallFailure('invalid_parameters', `参数无效：run.json 字段 ${key} 格式无效`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('invalid_parameters', `Invalid run.json field ${key}`, CARRY_NEXT);
   }
   return val;
 }
@@ -99,7 +100,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
   const file = resolveExistingFileInsideCwd(cwd, join(dirRel, 'run.json'), `${label}/run.json`);
   const raw = parsedPlanFile(`${label}/run.json`, await readFile(file.canonical));
   if (!isRecord(raw) || typeof raw.run !== 'string' || !RUN_ID.test(raw.run) || !Array.isArray(raw.items)) {
-    throw new CallFailure('invalid_parameters', `参数无效：${label}/run.json 不是有效的运行记录`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('invalid_parameters', `${label}/run.json is not a valid run record`, CARRY_NEXT);
   }
   const params = isRecord(raw.parameters) ? raw.parameters : {};
   const excluded = new Set<string>(
@@ -113,7 +114,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
       !params.scope.cases.length ||
       params.scope.cases.some((c) => typeof c !== 'string' || !c)
     ) {
-      throw new CallFailure('invalid_parameters', `参数无效：${label}/run.json 的 parameters.scope 无效`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+      throw new CallFailure('invalid_parameters', `${label}/run.json has invalid parameters.scope`, CARRY_NEXT);
     }
     scopeCases = new Set(params.scope.cases as string[]);
   }
@@ -123,10 +124,10 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
   const late = readLateFile(dirname(file.canonical), raw.run);
   for (const item of raw.items) {
     if (!isRecord(item) || typeof item.id !== 'string' || !item.id) {
-      throw new CallFailure('invalid_parameters', `参数无效：${label}/run.json 中存在缺少 id 的条目`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+      throw new CallFailure('invalid_parameters', `${label}/run.json contains an item without id`, CARRY_NEXT);
     }
     if (byId.has(item.id)) {
-      throw new CallFailure('invalid_parameters', `参数无效：${label}/run.json 存在重复条目 ${item.id}`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+      throw new CallFailure('invalid_parameters', `${label}/run.json has duplicate item ${item.id}`, CARRY_NEXT);
     }
     const fields = isRecord(item.fields) ? item.fields : {};
     const autoid =
@@ -137,7 +138,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
           : null;
     if (autoid) {
       if (seenAutoids.has(autoid)) {
-        throw new CallFailure('invalid_parameters', `参数无效：${label}/run.json 存在重复 autoid ${autoid}`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+        throw new CallFailure('invalid_parameters', `${label}/run.json has duplicate autoid ${autoid}`, CARRY_NEXT);
       }
       seenAutoids.add(autoid);
     }
@@ -159,13 +160,13 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
 
 function assertCompatibleRuns(source: ParsedRun, target: ParsedRun): void {
   if (source.run === target.run) {
-    throw new CallFailure('invalid_parameters', `参数无效：--source 与 --target 指向同一个运行 ${source.run}，同一运行直接重新提交即可，无需结转`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('invalid_parameters', `--source and --target point to the same run ${source.run}; resubmit directly instead of carrying`, CARRY_NEXT);
   }
   if (source.product !== target.product) {
-    throw new CallFailure('invalid_parameters', `参数无效：--source（product=${source.product ?? '无'}）与 --target（product=${target.product ?? '无'}）产品不一致，拒绝结转`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('invalid_parameters', `Product mismatch: --source has product=${source.product ?? 'none'}, --target has product=${target.product ?? 'none'}`, CARRY_NEXT);
   }
   if (source.build !== target.build) {
-    throw new CallFailure('invalid_parameters', `参数无效：--source（build=${source.build ?? '无'}）与 --target（build=${target.build ?? '无'}）构建不一致，拒绝结转`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('invalid_parameters', `Build mismatch: --source has build=${source.build ?? 'none'}, --target has build=${target.build ?? 'none'}`, CARRY_NEXT);
   }
 }
 
@@ -292,9 +293,9 @@ async function stageWrite(
   stagedPaths: Set<string>,
 ): Promise<PlannedWrite> {
   const relArg = join(dirRelative, fileName);
-  const target = resolveInsideCwd(cwd, relArg, '输出目标');
+  const target = resolveInsideCwd(cwd, relArg, 'output target');
   if (stagedPaths.has(target.canonical)) {
-    throw new CallFailure('occupied', `已被占用：两个条目要写同一个输出文件 ${target.relative}。请检查来源条目后重试`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('occupied', `Two items map to the same output file ${target.relative}`, CARRY_NEXT);
   }
   stagedPaths.add(target.canonical);
   const existing = await lstat(target.lexical).catch((error: NodeJS.ErrnoException) => {
@@ -302,7 +303,7 @@ async function stageWrite(
     throw error;
   });
   if (existing !== null) {
-    throw new CallFailure('occupied', `已被占用：输出文件 ${target.relative} 已存在，不覆盖。请另选新目录或清理后再结转`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+    throw new CallFailure('occupied', `Output file ${target.relative} already exists; will not overwrite`, CARRY_NEXT);
   }
   return {
     canonical: target.canonical,
@@ -321,7 +322,7 @@ async function resolveDestDir(cwd: ResolvedCwd, arg: string, label: string): Pro
   });
   if (st !== null) {
     if (st.isSymbolicLink() || !st.isDirectory()) {
-      throw new CallFailure('invalid_parameters', `参数无效：${label} ${arg} 必须是普通目录且不能是符号链接`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+      throw new CallFailure('invalid_parameters', `${label} ${arg} expects a regular directory, not a symlink`, CARRY_NEXT);
     }
   }
   return { canonical: checked.canonical, relative: checked.relative };
@@ -329,21 +330,21 @@ async function resolveDestDir(cwd: ResolvedCwd, arg: string, label: string): Pro
 
 export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}): Promise<CarryManifest> {
   if ((input.briefs !== undefined) !== (input.sourceBriefs !== undefined)) {
-    throw new CallFailure('invalid_parameters', '参数无效：传入 briefs 与 sourceBriefs 时必须成对提供', "请检查源目标运行的身份、范围和计划对应关系，修正后重试结转");
+    throw new CallFailure('invalid_parameters', 'briefs and sourceBriefs are required as a pair', CARRY_NEXT);
   }
 
   const cwd = resolveCwdRoots();
   const sourceDir = resolveExistingDirInsideCwd(cwd, input.source, 'source');
   const targetDir = resolveExistingDirInsideCwd(cwd, input.target, 'target');
   if (sourceDir.canonical === targetDir.canonical) {
-    throw new CallFailure('invalid_parameters', '参数无效：source 与 target 不能是同一个目录', "请检查源目标运行的身份、范围和计划对应关系，修正后重试结转");
+    throw new CallFailure('invalid_parameters', 'source and target cannot be the same directory', CARRY_NEXT);
   }
 
   const sourcePlansArg = input.sourcePlans ?? join(sourceDir.relative, 'plans');
   const sourcePlans = resolveExistingDirInsideCwd(cwd, sourcePlansArg, 'sourcePlans');
   const destPlans = await resolveDestDir(cwd, input.plans, 'plans');
   if (sourcePlans.canonical === destPlans.canonical) {
-    throw new CallFailure('invalid_parameters', '参数无效：sourcePlans 与 plans 不能是同一个目录', "请检查源目标运行的身份、范围和计划对应关系，修正后重试结转");
+    throw new CallFailure('invalid_parameters', 'sourcePlans and plans cannot be the same directory', CARRY_NEXT);
   }
 
   const sourceBriefs = input.sourceBriefs
@@ -351,7 +352,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
     : null;
   const destBriefs = input.briefs ? await resolveDestDir(cwd, input.briefs, 'briefs') : null;
   if (sourceBriefs && destBriefs && sourceBriefs.canonical === destBriefs.canonical) {
-    throw new CallFailure('invalid_parameters', '参数无效：sourceBriefs 与 briefs 不能是同一个目录', "请检查源目标运行的身份、范围和计划对应关系，修正后重试结转");
+    throw new CallFailure('invalid_parameters', 'sourceBriefs and briefs cannot be the same directory', CARRY_NEXT);
   }
 
   const sourceRun = await readRunRecord(cwd, sourceDir.relative, '--source');
@@ -364,7 +365,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
 
     const names = (await readdir(sourcePlans.canonical)).filter((n) => n.endsWith('.json')).sort();
     if (!names.length) {
-      throw new CallFailure('not_found', `不存在：${sourcePlans.relative} 中没有任何自动化用例 .json 文件`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+      throw new CallFailure('not_found', `No plan .json files found in ${sourcePlans.relative}`, CARRY_NEXT);
     }
 
     const seenSourceItems = new Set<string>();
@@ -396,10 +397,10 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       const rawBytes = Buffer.from(await readFile(srcFile.canonical));
       const parsed = parsedPlanFile(fileName, rawBytes);
       if (!isRecord(parsed) || typeof parsed.item !== 'string' || !parsed.item || typeof parsed.handling !== 'string') {
-        throw new CallFailure('invalid_parameters', `参数无效：${srcFile.relative} 不是合法的单条自动化用例 JSON`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+        throw new CallFailure('invalid_parameters', `${srcFile.relative} is not a valid single-case plan JSON`, CARRY_NEXT);
       }
       if (seenSourceItems.has(parsed.item)) {
-        throw new CallFailure('invalid_parameters', `参数无效：--source-plans 中条目 ${parsed.item} 存在多份自动化用例文件。请只保留一份后重试`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+        throw new CallFailure('invalid_parameters', `Duplicate plan files for item ${parsed.item} in --source-plans; keep only one`, CARRY_NEXT);
       }
       seenSourceItems.add(parsed.item);
 
@@ -410,7 +411,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
         continue;
       }
       if (sourceItem && sourceItem.autoid !== targetItem.autoid) {
-        throw new CallFailure('invalid_parameters', `参数无效：条目 ${parsed.item} 在源/目标运行间的 autoid 不一致`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+        throw new CallFailure('invalid_parameters', `Item ${parsed.item} autoid differs between source and target runs`, CARRY_NEXT);
       }
       const key = targetItem.autoid ?? targetItem.id;
 
@@ -518,7 +519,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       await writeExclusive(write.canonical, write.bytes);
       const st = await lstat(write.canonical);
       if (st.isSymbolicLink() || !st.isFile()) {
-        throw new CallFailure('temporarily_unavailable', `暂时不可用：写入后重读发现 ${write.relative} 不是普通文件。请检查目标磁盘与目录状态后重试`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+        throw new CallFailure('temporarily_unavailable', `Post-write readback found ${write.relative} is not a regular file; check disk and directory state`, CARRY_NEXT);
       }
       const diskBytes = await readBack(write.canonical);
       if (
@@ -526,7 +527,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
         Buffer.compare(Buffer.from(diskBytes), write.bytes) !== 0 ||
         sha256Hex(diskBytes) !== write.sha256
       ) {
-        throw new CallFailure('temporarily_unavailable', `暂时不可用：写入后重读 ${write.relative} 的字节或 SHA-256 与预期不符。请检查目标磁盘与目录状态后重试`, "请检查源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+        throw new CallFailure('temporarily_unavailable', `Post-write readback of ${write.relative} failed byte or SHA-256 verification; check disk and directory state`, CARRY_NEXT);
       }
     }
 

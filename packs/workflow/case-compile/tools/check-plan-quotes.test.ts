@@ -30,16 +30,16 @@ test('a quote the entry it cites holds passes, and the plan check says it ran th
  const result=check([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH},{reference:ref(CHAPTER,HOST_ROW),text:'该参数指定一个已存在的演示域名。'}]);
  assert.deepEqual(result.problems,[],JSON.stringify(result.problems));assert.equal(result.ok,true);
  const row=result.hub_checks!.find(value=>value.check==='expected_quotes')!;assert.equal(row.ran,true,JSON.stringify(row));
- assert.deepEqual(row.unread!.map(value=>value.pointer),['冻结条目的 /fields/expected_nodes/0'],JSON.stringify(row));
+ assert.deepEqual(row.unread!.map(value=>value.pointer),['frozen item /fields/expected_nodes/0'],JSON.stringify(row));
  assert.match(result.disclosure!,/expected_quotes/);
 });
 
 test('the quotes the claim itself carries are the Hub\'s own step when it takes a submission: the plan check says it does not run it, and says nothing when the claim has none',()=>{
  const withQuotes=check([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH}]);
- assert.match(withQuotes.disclosure!,/计划记录自己写的 quotes（1 条）由 Hub 受理提交时另外逐条检查，原文不在所引片段里会整份不受理；这里没有检查这一步，以提交回执为准/);
+ assert.match(withQuotes.disclosure!,/1 top-level claim quote\(s\) are checked by Hub on submission/);
  const plan=planOf([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH}]);delete (plan.slots.plan[0] as Record<string,unknown>).quotes;
  const without=checkPlanObject('plan.json',plan,run(),lockedTreeOf(CATALOG),undefined,undefined,cg.objects);
- assert.equal(without.ok,true);assert.ok(!without.disclosure!.includes('计划记录自己写的 quotes'),without.disclosure);
+ assert.equal(without.ok,true);assert.ok(!without.disclosure!.includes('top-level claim quote'),without.disclosure);
 });
 
 test('the sentence of one entry cited with the reference of the entry beside it is refused with the Hub\'s words and the reference that holds it (round 37)',()=>{

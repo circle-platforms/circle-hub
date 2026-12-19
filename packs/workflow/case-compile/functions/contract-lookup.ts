@@ -27,7 +27,7 @@ export const CONTRACT_BOUNDS = {
   kinds: 40,
 } as const;
 
-const RETRY = '重新下载本次运行完整的 run.json、sources.json 和 sources/，不拼接其他运行的文件';
+const RETRY = 'Re-download run.json, sources.json, and sources/ for this run without mixing files across runs';
 
 export interface SourceFile { file: string; reference: string | null }
 export interface MethodSource {
@@ -42,22 +42,23 @@ const firstProblem = (problems: readonly Problem[]): string => (problems[0] === 
 
 export function methodSourceOf(documents: { contract: unknown; profile: unknown; inventory: unknown }, files: MethodSource['files']): MethodSource {
   const contract = parseRuntimeContract(documents.contract);
-  if (!contract.ok) throw new CallFailure('invalid_parameters', `${files.contract.file} 不是有效的冻结合约：${firstProblem(contract.problems)}`, RETRY);
+  if (!contract.ok) throw new CallFailure('invalid_parameters', `${files.contract.file} is not a valid frozen contract: ${firstProblem(contract.problems)}`, RETRY);
   const manifest = parseManifest(documents.inventory);
-  if (!manifest.ok) throw new CallFailure('invalid_parameters', `${files.inventory.file} 不是有效的测试环境清单：${firstProblem(manifest.problems)}`, RETRY);
+  if (!manifest.ok) throw new CallFailure('invalid_parameters', `${files.inventory.file} is not a valid test-environment inventory: ${firstProblem(manifest.problems)}`, RETRY);
   const profile = parseProfile(documents.profile, contract.contract, manifest.beds);
-  if (!profile.ok) throw new CallFailure('invalid_parameters', `${files.profile.file} 不是和冻结合约、清单一致的运行环境配置：${firstProblem(profile.problems)}`, RETRY);
+  if (!profile.ok) throw new CallFailure('invalid_parameters', `${files.profile.file} is not a test-environment profile consistent with the frozen contract and inventory: ${firstProblem(profile.problems)}`, RETRY);
   return { contract: contract.contract, profile: profile.profile, profileDoc: documents.profile as Row, beds: manifest.beds, files };
 }
 
 type State = 'usable' | 'unopened' | 'candidate' | 'disabled' | 'internal';
-const TAG: Readonly<Record<State, string>> = {
-  usable: 'usable in plan',
-  unopened: 'enabled in contract, not opened in profile',
-  candidate: 'certification candidate, not promoted',
+const STATE_TAG: Readonly<Record<State, string>> = {
+  usable: 'usable',
+  unopened: 'unopened in profile',
+  candidate: 'unpromoted candidate',
   disabled: 'disabled',
   internal: 'internal',
 };
+const stateTag = (state: State): string => STATE_TAG[state];
 
 interface Method { object: string; name: string; index: number; entry: Row; state: State }
 interface ObjectRow { name: string; raw: Row; methods: Method[] }
@@ -109,10 +110,9 @@ class Cuts {
   readonly list: string[] = [];
   note(text: string): void { this.list.push(text); }
 }
-function limits(cuts: Cuts, shown: string): string {
-  return `# Limits: ${shown}; ${cuts.list.length === 0 ? 'no truncation' : `truncated: ${cuts.list.join('; ')}`}.`;
+function truncationLines(cuts: Cuts): string[] {
+  return cuts.list.length === 0 ? [] : [`# Truncated: ${cuts.list.join('; ')}.`];
 }
-const METHOD_LIMITS = `up to ${CONTRACT_BOUNDS.parameters} parameters, ${CONTRACT_BOUNDS.effects} effects, ${CONTRACT_BOUNDS.commands} explicit commands, ${CONTRACT_BOUNDS.literals} literal commands (${CONTRACT_BOUNDS.literalChars} chars each), ${CONTRACT_BOUNDS.addresses} addresses per family, ${CONTRACT_BOUNDS.methods} methods per group, ${CONTRACT_BOUNDS.near} near names, ${CONTRACT_BOUNDS.objects} objects`;
 
 const WORD = /^[^\s'"`.]+$/u;
 
@@ -287,34 +287,24 @@ function missObjectLines(index: Index, typed: string, cuts: Cuts, next: string):
   ];
 }
 
-const NEXT_STEP = (object: string): string => `# Next: run --methods '${object}' to list usable methods on this object; fulfill the requirement using an opened method and note the mapping in the plan.`;
-
-const stateSentence = (state: State): string => {
-  switch (state) {
-    case 'usable': return 'enabled in contract and opened in profile; usable in plans.';
-    case 'unopened': return 'enabled in contract but not opened in this profile; Hub rejects plans calling it.';
-    case 'candidate': return 'certification_candidate not promoted in contract; Hub rejects plans calling it.';
-    case 'disabled': return 'disabled in contract; cannot be used in plans.';
-    case 'internal': return 'marked internal in contract; cannot be used in plans.';
-  }
-};
+const NEXT_STEP = (object: string): string => `# Next: run --methods '${object}' to pick an opened method.`;
 
 export function lookupMethod(source: MethodSource, query: string): string {
   const text = query.trim();
   const index = indexOf(source);
   const cuts = new Cuts();
-  const usage = "写法：--method '<object>.<method>'";
-  if (text === '' || /\s/u.test(text) || /['"`]/.test(text) || text.startsWith('.') || text.endsWith('.')) throw new CallFailure('invalid_parameters', `--method 的值要写成 <object>.<method>，不含空白和引号（现在是 ${JSON.stringify(query)}）`, usage);
+  const usage = "Use --method '<object>.<method>'";
+  if (text === '' || /\s/u.test(text) || /['"`]/.test(text) || text.startsWith('.') || text.endsWith('.')) throw new CallFailure('invalid_parameters', `--method expects <object>.<method> without whitespace or quotes (got ${JSON.stringify(query)})`, usage);
   const dot = text.indexOf('.');
   if (dot < 0) {
     const named = index.byMethod.get(text);
-    if (named !== undefined) return `${[`# ${text} is not in <object>.<method> form; method ${text} exists on: ${list(named.map((row) => `${row.object} (${TAG[row.state]})`))}.`, "# Next: run --method '<object>.<method>' to inspect one.", limits(cuts, METHOD_LIMITS)].join('\n')}\n`;
-    if (index.byName.has(text)) return `${[`# ${text} is a contract object (expected <object>.<method>); run --methods '${text}' to list its methods.`, limits(cuts, METHOD_LIMITS)].join('\n')}\n`;
-    throw new CallFailure('invalid_parameters', `--method 的值要写成 <object>.<method>（${JSON.stringify(text)} 没有点，它既不是合约里的对象，也不是任何对象的方法名）`, usage);
+    if (named !== undefined) return `${[`# ${text} is not in <object>.<method> form; method ${text} exists on: ${list(named.map((row) => `${row.object} (${stateTag(row.state)})`))}.`, "# Next: run --method '<object>.<method>' to inspect one.", ...truncationLines(cuts)].join('\n')}\n`;
+    if (index.byName.has(text)) return `${[`# ${text} is a contract object (expected <object>.<method>); run --methods '${text}' to list its methods.`, ...truncationLines(cuts)].join('\n')}\n`;
+    throw new CallFailure('invalid_parameters', `--method expects <object>.<method> (${JSON.stringify(text)} has no dot and matches no contract object or method)`, usage);
   }
   const objectName = text.slice(0, dot), methodName = text.slice(dot + 1);
   const object = index.byName.get(objectName);
-  if (object === undefined) return `${[...missObjectLines(index, objectName, cuts, "# Next: run --methods '<object>' to list usable methods on an object."), limits(cuts, METHOD_LIMITS)].join('\n')}\n`;
+  if (object === undefined) return `${[...missObjectLines(index, objectName, cuts, "# Next: run --methods '<object>' to list usable methods on an object."), ...truncationLines(cuts)].join('\n')}\n`;
   const method = object.methods.find((row) => row.name === methodName);
   if (method === undefined) {
     const { starts, caseOnly } = sameStart(object.methods, (row) => row.name, methodName);
@@ -323,9 +313,9 @@ export function lookupMethod(source: MethodSource, query: string): string {
     const lines = [
       `# Object ${objectName} has no method ${methodName}.`,
       ...(caseOnly.length > 0 ? [`# Method names are case-sensitive: contract has ${list(caseOnly)}, got ${methodName}.`] : []),
-      `# Methods starting with ${methodName}: ${starts.length === 0 ? 'none' : list(shown.map((row) => `${objectName}.${row.name} (${TAG[row.state]})`))}${starts.length > shown.length ? ` (${starts.length} total, first ${shown.length} shown)` : ''}.`,
+      `# Methods starting with ${methodName}: ${starts.length === 0 ? 'none' : list(shown.map((row) => `${objectName}.${row.name} (${stateTag(row.state)})`))}${starts.length > shown.length ? ` (${starts.length} total, first ${shown.length} shown)` : ''}.`,
       starts.length === 0 ? `# Next: run --methods '${objectName}' to list usable methods on this object.` : `# Next: run --method '${objectName}.<full method>' to inspect one, or --methods '${objectName}' to list usable methods.`,
-      limits(cuts, METHOD_LIMITS),
+      ...truncationLines(cuts),
     ];
     return `${lines.join('\n')}\n`;
   }
@@ -338,7 +328,7 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
   const key = pair(method.object, method.name);
   const header = Array.isArray(source.profile.workbook.header) ? source.profile.workbook.header : [];
   const column = (at: number, letter: string): string => `Column ${letter}${typeof header[at] === 'string' ? ` (${header[at]})` : ''}`;
-  const out: string[] = [`# Method ${method.object}.${method.name}: ${stateSentence(method.state)}`, objectLine(object)];
+  const out: string[] = [`# Method ${method.object}.${method.name} [${stateTag(method.state)}]`, objectLine(object)];
   const status = `# Status authority: ${String(entry.status_authority)}${typeof entry.reason === 'string' && entry.reason !== '' ? `; ${clip(entry.reason, CONTRACT_BOUNDS.reasonChars)}` : ''}`;
   out.push(status);
   const promotion = index.promotions.get(key);
@@ -363,7 +353,7 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
     }
     out.push(`# Signature: ${String(signature.text)}; required: ${required.length === 0 ? 'none' : list(required)}, optional: ${optional.length === 0 ? 'none' : list(optional)}.`);
     out.push(`# Dispatch: ${String(entry.dispatch)}; implementation ${String(entry.python_symbol)} (${String(entry.source?.path)} line ${String(entry.source?.line)}).`);
-    out.push(NEXT_STEP(method.object), `# Ref: ${cites.join('; ')}.`, limits(cuts, METHOD_LIMITS));
+    out.push(NEXT_STEP(method.object), `# Ref: ${cites.join('; ')}.`, ...truncationLines(cuts));
     return out;
   }
 
@@ -401,7 +391,7 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
     if (rows.length > kept.length) cuts.note(`sources: ${rows.length}, showing ${kept.length}`);
     out.push('# Contract-recorded authority sources (copy verbatim):', ...kept);
   }
-  out.push(limits(cuts, METHOD_LIMITS));
+  out.push(...truncationLines(cuts));
   return out;
 }
 
@@ -413,19 +403,21 @@ const commonPrefix = (words: readonly string[]): string => {
 
 export function lookupMethods(source: MethodSource, name: string): string {
   const text = name.trim();
-  if (text === '' || !WORD.test(text)) throw new CallFailure('invalid_parameters', `--methods 的值是一个对象名，不含点、空白和引号（现在是 ${JSON.stringify(name)}）`, "写法：--methods '<object>'");
+  if (text === '' || !WORD.test(text)) throw new CallFailure('invalid_parameters', `--methods expects a contract object name without dot, whitespace, or quotes (got ${JSON.stringify(name)})`, "Use --methods '<object>'");
   const index = indexOf(source);
   const cuts = new Cuts();
   const object = index.byName.get(text);
-  if (object === undefined) return `${[...missObjectLines(index, text, cuts, "# Next: run --methods '<object>' to list usable methods on an object."), limits(cuts, METHOD_LIMITS)].join('\n')}\n`;
+  if (object === undefined) return `${[...missObjectLines(index, text, cuts, "# Next: run --methods '<object>' to list usable methods on an object."), ...truncationLines(cuts)].join('\n')}\n`;
   const out: string[] = [objectLine(object), ...seatOf(source, object.name, null, cuts).map((seat) => seat.line)];
   const count = (state: (method: Method) => boolean) => object.methods.filter(state).length;
   const enabled = object.methods.filter((method) => method.state === 'usable' || method.state === 'unopened' || method.state === 'candidate');
-  out.push(`# Contract defines ${object.methods.length} method(s) on ${object.name}: ${enabled.length} enabled, ${count((method) => method.state === 'disabled')} disabled, ${count((method) => method.state === 'internal')} internal. Breakdown of ${enabled.length} enabled method(s):`);
+  const disabled = count((method) => method.state === 'disabled');
+  const internal = count((method) => method.state === 'internal');
+  out.push(`# Methods on ${object.name}: ${object.methods.length} total (${enabled.length} enabled, ${disabled} disabled, ${internal} internal).`);
   const groups: Array<{ state: State; title: (n: number, shownCount: number) => string; what: string }> = [
-    { state: 'usable', what: 'usable methods', title: (n, k) => `# Usable in plan (enabled in contract and opened in profile, ${n > k ? `${n} total, first ${k} shown` : `${n}`}):` },
-    { state: 'unopened', what: 'unopened methods', title: (n, k) => `# Enabled in contract, not opened in profile (${n > k ? `${n} total, first ${k} shown` : `${n}`}; Hub rejects calls):` },
-    { state: 'candidate', what: 'certification candidates', title: (n, k) => `# Certification candidates, not promoted (${n > k ? `${n} total, first ${k} shown` : `${n}`}; Hub rejects calls):` },
+    { state: 'usable', what: 'usable methods', title: (n, k) => `# Usable (${n > k ? `${n} total, first ${k} shown` : `${n}`}):` },
+    { state: 'unopened', what: 'unopened methods', title: (n, k) => `# Unopened in profile (${n > k ? `${n} total, first ${k} shown` : `${n}`}; rejected by Hub):` },
+    { state: 'candidate', what: 'certification candidates', title: (n, k) => `# Unpromoted candidates (${n > k ? `${n} total, first ${k} shown` : `${n}`}; rejected by Hub):` },
   ];
   for (const group of groups) {
     const rows = object.methods.filter((method) => method.state === group.state);
@@ -445,7 +437,7 @@ export function lookupMethods(source: MethodSource, name: string): string {
     }
   }
   if (enabled.length === 0) out.push('# No enabled methods: this object has no usable methods in this profile.');
-  out.push(`# ${count((method) => method.state === 'disabled')} disabled and ${count((method) => method.state === 'internal')} internal method(s) omitted; run --method '${object.name}.<method>' to inspect one.`, objectsLine(index, cuts), limits(cuts, METHOD_LIMITS));
+  out.push(`# ${disabled} disabled and ${internal} internal method(s) omitted; run --method '${object.name}.<method>' to inspect one.`, objectsLine(index, cuts), ...truncationLines(cuts));
   return `${out.join('\n')}\n`;
 }
 
@@ -457,7 +449,6 @@ export interface BlockSource {
   example: (kind: string) => BlockExample | null;
 }
 
-const BLOCK_LIMITS = `up to ${CONTRACT_BOUNDS.fields} fields, ${CONTRACT_BOUNDS.fieldChars} chars per field description, ${CONTRACT_BOUNDS.exampleChars} chars per example, ${CONTRACT_BOUNDS.kinds} block kinds`;
 const CLOSED_FIELDS: Readonly<Record<string, string>> = {
   'CAPTURE_COMPARE:relation': 'relations',
   'EXPECT_FROM:op': 'assertion_ops',
@@ -545,7 +536,7 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
   const at = (node: unknown, ...path: string[]): unknown => path.reduce<unknown>((current, key) => (isRecord(current) ? current[key] : undefined), node);
   const data = at(schema, 'properties', 'plan', 'items', 'properties', 'data');
   const arms = at(data, 'properties', 'blocks', 'items', 'anyOf');
-  if (!Array.isArray(arms) || !isRecord(at(data, 'properties'))) throw new CallFailure('invalid_parameters', 'run.json 里冻结的 slots.schema 没有 plan 的块种类定义（properties.plan.items.properties.data.properties.blocks.items.anyOf）', '重新下载本次运行完整的 run.json；只有 case-compile 的脚本编写运行有这份定义');
+  if (!Array.isArray(arms) || !isRecord(at(data, 'properties'))) throw new CallFailure('invalid_parameters', 'Frozen slots.schema in run.json has no plan block-kind definitions (properties.plan.items.properties.data.properties.blocks.items.anyOf)', 'Re-download run.json for a case-compile plan-authoring run');
   const kinds = new Map<string, Row>();
   for (const arm of arms) { const kind = isRecord(arm) ? at(arm, 'properties', 'kind', 'const') : undefined; if (typeof kind === 'string' && isRecord(arm)) kinds.set(kind, arm); }
   const members = new Map<string, Row>();
@@ -556,7 +547,7 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
 
 export function lookupBlock(source: BlockSource, query: string): string {
   const typed = query.trim();
-  if (!KIND.test(typed)) throw new CallFailure('invalid_parameters', `--block 的值是一个块种类名或计划成员名（字母、数字、下划线；现在是 ${JSON.stringify(query)}）`, "写法：--block '<block kind>'，例如 --block 'CAPTURE_COMPARE' 或 --block 'block_context'");
+  if (!KIND.test(typed)) throw new CallFailure('invalid_parameters', `--block expects a block kind or plan member name (letters, digits, underscores; got ${JSON.stringify(query)})`, "Use --block '<block kind>', e.g. --block 'CAPTURE_COMPARE' or --block 'block_context'");
   const { arms, members, required: planRequired } = planOf(source.schema);
   const rows = (Array.isArray(source.table.kinds) ? source.table.kinds : []).filter(isRecord) as Row[];
   const declared = (kind: string): Row | undefined => rows.find((row) => row.kind === kind);
@@ -584,7 +575,7 @@ export function lookupBlock(source: BlockSource, query: string): string {
       `# All block kinds (${kinds.length}): ${list(all.map((name) => (declared(name)?.enabled === false ? `${name} (disabled)` : name)))}.`,
       `# All plan members (${names.length}): ${list(names)}.`,
       "# Next: run --block '<block kind or plan member>' to inspect its required and optional fields.",
-      limits(cuts, BLOCK_LIMITS),
+      ...truncationLines(cuts),
     ];
     return `${lines.join('\n')}\n`;
   }
@@ -643,6 +634,6 @@ export function lookupBlock(source: BlockSource, query: string): string {
       if (line.length > CONTRACT_BOUNDS.exampleChars) cuts.note(`example: ${line.length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`);
     }
   }
-  out.push(limits(cuts, BLOCK_LIMITS));
+  out.push(...truncationLines(cuts));
   return `${out.join('\n')}\n`;
 }

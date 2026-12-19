@@ -143,7 +143,7 @@ test('collapseJsonText hands back the text itself unless the collapsed one is JS
 
 // The shape of a real run: the name with the length that was meant stands alone and inside longer tokens, and a name of another
 // length that has the same fixed parts stands only inside a longer token, so that nothing else says what its fixed parts are.
-const NEXT_STEP = '本意是同一个名字就用同一个定长占位；本意不同就保留';
+const NEXT_STEP = 'Use one placeholder if they name the same object, or keep them distinct if intentional.';
 const placeholderFor = (kind: string, length: number, prefix: string, suffix: string) => `{{${kind}:${length}${suffix ? `|${prefix}|${suffix}` : prefix ? `|${prefix}` : ''}}}`;
 
 test('a name of another length that stands only inside longer tokens is written with the fixed parts of the name found elsewhere', () => {
@@ -257,6 +257,6 @@ test('for the shape of a real run, generated, the name of another length is writ
     assert.equal(expandText(done.text).text, text);
     const places = [['/p/0', '/p/1'], ['/p/2']], rows = first < second ? [[first, one, places[0]], [second, two, places[1]]] : [[second, two, places[1]], [first, one, places[0]]];
     assert.deepEqual(lengthAdvice([{ pointer: '/p/0', text: `show ${base}` }, { pointer: '/p/1', text: `show ${before[0]}${base}` }, { pointer: '/p/2', text: `show ${before[1]}${other}` }]),
-      [`固定部分相同的定长名字有 2 种长度：${rows.map(([length, placeholder, where]) => `${length} 字符（${placeholder}）用在 ${(where as string[]).join('、')}`).join('；')}；${NEXT_STEP}`]);
+      [`Fixed-length names with identical fixed parts appear in 2 lengths: ${rows.map(([length, placeholder, where]) => `${length} chars (${placeholder}) at ${(where as string[]).join(', ')}`).join('; ')}. ${NEXT_STEP}`]);
   }
 });

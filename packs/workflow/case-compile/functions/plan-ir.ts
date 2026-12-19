@@ -77,7 +77,7 @@ export function configuringLine(policy: CommandPolicy | null, catalog: LockedTre
 
 export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; problems: PlanLoweringProblem[] } {
   const { run, item, catalog, late, objects } = params, g = resolveGroupInputs(run, objects);
-  if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: '缺少唯一的 case-compile 组或冻结合约/清单/配置，无法下沉计划 IR' }] };
+  if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: 'Missing a unique case-compile group or frozen contract/inventory/profile; cannot lower plan-ir@1' }] };
   const bed = g.beds.find((b) => b.name === g.profile.bed), leases = isRecord(g.group.leases) ? g.group.leases : {};
   const recomp = item ? recompositionOf(item, late) : undefined, rec = item ? recompositionRecordOf(item, late) : undefined;
   const rawAtoms = isRecord(item?.fields) && Array.isArray(item!.fields.atoms) ? item!.fields.atoms : isRecord(rec) && isRecord(rec.traceability) && Array.isArray(rec.traceability.source_atoms) ? rec.traceability.source_atoms : [];
@@ -130,7 +130,7 @@ const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTre
 
 export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], retry?: RetryControl): Promise<void> {
   const rawRun = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${runId}/run`, bearer, retry)));
-  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，无法下沉 plan-ir@1', '请重试 submit-plans.ts');
+  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts');
   const runRecord = rawRun.run, late = await fetchLate(origin, bearer, runId, retry);
   let catalog: LockedTree | undefined;
   try {
@@ -161,10 +161,10 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     const raw = items[i]!;
     if (!isPlanIr(raw)) continue;
     let expandedIr: unknown = raw;
-    try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}：${error instanceof Error ? error.message : '长度占位无法展开'}`, '请修正计划 IR 后重试 submit-plans.ts'); }
+    try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}: ${error instanceof Error ? error.message : 'Unable to expand length placeholder'}`, 'Fix the plan IR and retry submit-plans.ts'); }
     if (!isRecord(expandedIr)) continue;
     const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
-    if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}：${lowered.problems.map((p) => p.message).join('；')}`, '请修正计划 IR 后重试 submit-plans.ts');
+    if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}: ${lowered.problems.map((p) => p.message).join('; ')}`, 'Fix the plan IR and retry submit-plans.ts');
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }
 }
@@ -194,9 +194,9 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? (k.enum as string[]).join('/') : '');
     const ops = enumOf(bProps.op), rels = enumOf(bProps.relation), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
-      `- 本运行特化 \`plan-ir@1\`（严格枚举，禁止手写 \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`/RFC 3849/清单 IP）：`,
-      ...(calls.length ? [`  · 允许 call(${calls.length}): ${calls.join('、')}`] : []),
-      ...(ops || rels || fmts ? [`  · 允许枚举：${ops ? `op=[${ops}] ` : ''}${rels ? `relation=[${rels}] ` : ''}${fmts ? `table.format=[${fmts}]` : ''}`] : []),
+      `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
+      ...(calls.length ? [`  · Allowed calls (${calls.length}): ${calls.join(', ')}`] : []),
+      ...(ops || rels || fmts ? [`  · Allowed enums: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
     ].join('\n');
   } catch { return null; }
 }

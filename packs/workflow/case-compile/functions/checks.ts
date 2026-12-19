@@ -42,7 +42,7 @@ function prerequisites(s: CheckSubject): Outcome[] | null {
   if (s.problems.some(problem=>problem.capacityExceeded))return s.problems.filter(problem=>problem.capacityExceeded).map(problem=>refute(s,'bed_unknown',problem.message,'/profile'+problem.pointer));
   if (s.contract && s.profile) return null;
   const details = s.problems.map((v) => `${v.document}${v.pointer}：${v.message}`);
-  const statement = `这一条在等某一步：冻结输入无法重算，缺少可核验的 ${[...new Set(s.problems.map((v) => v.document))].join('、')}；等管理员按这些文档和指针修复并重新绑定后，开始新运行重算。${details.slice(0, 5).join('；')}；在等的那一步完成之前不证明在真实设备上跑得通。`;
+  const statement = `这一条在等某一步：冻结输入无法重算，缺少可检查的 ${[...new Set(s.problems.map((v) => v.document))].join('、')}；等管理员按这些文档和指针修复并重新绑定后，开始新运行重算。${details.slice(0, 5).join('；')}；在等的那一步完成之前不证明在真实设备上跑得通。`;
   return [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason: 'missing_input', statement, grounds: [], tier: TIER, item: s.item, data: { problems: s.problems, waiting_for: { step: '管理员按这些文档和指针修复并重新绑定，开始新运行', documents: [...new Set(s.problems.map((v) => v.document))] } } }];
 }
 function slotsOf(s: CheckSubject): { slots: PlanSlots; errors: null } | { slots: null; errors: Outcome[] } {
@@ -109,17 +109,17 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   const c = contract.cleanup;
   if (!c || covered.length === 0) return '';
   const listed = covered.slice(0, 5).map((row) => `${row.object} 的“${row.line}”（规则 ${row.rule + 1}${row.source_line !== null ? `，${c.source} 第 ${row.source_line} 行` : ''}，前缀“${row.prefix}”${row.clears?.length ? `，触发 ${row.clears.map((cmd) => `“${cmd}”`).join('、')}` : ''}）`).join('、');
-  const pinned = c.pinned ? '原合约的源文件摘要表记了同一摘要' : '原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查';
+  const pinned = c.pinned ? '原执行器规则的源文件摘要表记了同一摘要' : '原执行器规则的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查';
   const tailText = c.order?.tail.length ? `；${c.order.tail.map((t) => `“${t}”`).join('、')} 放在收尾末尾` : '';
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
-  return `；其中 ${covered.length} 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
+  return `；其中 ${covered.length} 条配置命令由执行器自己的清理收尾，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
   const d = contract.destructive;
   if (!d) return '';
   const parts = [d.exact.length ? `命令 ${d.exact.join('、')}` : '', d.prefixes.length ? `${d.prefixes.join('、')} 及其下的命令` : '', d.segments.length ? `路径里带 ${d.segments.join('、')} 的命令` : ''].filter(Boolean).join('；');
-  return `；设备命令按锁定命令树放行，只拒运行器合约声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
+  return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
 }
 export function checkContractShape(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
@@ -130,7 +130,7 @@ export function checkContractShape(input: unknown): Outcome[] {
   for (const [i, step] of read.slots.steps.entries()) {
     const at = `/data/steps/${i}`; const beforeStep=out.length;
     const method = runtimeMethod(s.contract!, step.object, step.method);
-    if (!method) { out.push(refute(s, 'method_forbidden', `第 ${i + 1} 步不是合约启用的组合`, at)); continue; }
+    if (!method) { out.push(refute(s, 'method_forbidden', `第 ${i + 1} 步不是执行器规则启用的组合`, at)); continue; }
     const allowed=allowedCall(s.profile!,step.object,step.method);if(!allowed){out.push(refute(s,'method_not_allowed','该启用组合当前未开；换用配置已开放的组合。扩展角色须由集成者另写一页、重新发布后新建运行',at,{unassigned_parameters:method.parameters.map(p=>p.name)}));continue;}
     if (Object.values(allowed.parameters).some((role) => role === 'literal_assertion')) { out.push(refute(s, 'assertion_in_steps', '断言写入 expects，带引文和 after', at)); continue; }
     const bound = bindArguments(method, step, at);
@@ -147,7 +147,7 @@ export function checkContractShape(input: unknown): Outcome[] {
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,at+'/G')); else throw error; }
   }
   const cleanup = s.contract!.cleanup;
-  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用合约，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
 export function checkAddresses(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
@@ -155,7 +155,7 @@ export function checkAddresses(input: unknown): Outcome[] {
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const bed = s.beds.find((v) => v.name === slots.bucket);
   const triggerTypes = triggerTypesOf(s.profile!.trigger_types);
-  if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是运行环境配置选定的清单测试环境', '/data/bucket')];
+  if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是测试环境配置选定的清单测试环境', '/data/bucket')];
   const out:Outcome[]=[];
   const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog);
   const sourceIdentities=Array.isArray(s.command_identities)?s.command_identities:[];
@@ -231,7 +231,7 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
     const command = [...step.args.map(String), ...Object.values(step.keywords ?? {}).map(String)];
     if (!command.some((text) => text.includes(expect.text))) continue;
     const pointer = blockMeta(slots) && expect.origin ? '/data' + expect.origin : `/data/expects/${i}`;
-    out.push(refute(s, 'assertion_in_command', `断言文字“${expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text}”就在它读取的第 ${expect.after} 步命令里；运行器读取的输出以命令回显开头，这条断言无论设备回什么都能找到（找不到型则必然失败），分不出成败。下一步：改成只会出现在设备输出数据行里的文字（计数、状态值、应答记录等），或换一条不含该文字的观察命令`, `${pointer}/text`));
+    out.push(refute(s, 'assertion_in_command', `断言文字“${expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text}”就在它读取的第 ${expect.after} 步命令里；执行器读取的输出以命令回显开头，这条断言无论设备回什么都能找到（找不到型则必然失败），分不出成败。下一步：改成只会出现在设备输出数据行里的文字（计数、状态值、应答记录等），或换一条不含该文字的观察命令`, `${pointer}/text`));
   }
   return out;
 }
@@ -287,7 +287,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
       // frozen bytes to compare with. The scheme of a declared reference decides this, never a word in any text.
       out.push(refute(s, 'expect_not_in_criterion', `预期结果引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自预期来源的引文`, `${pointer}/quote/reference`));
     } else if (!quoteMatches(replacedQuote(expect.quote.text, slots.replacements), expect.text)) {
-      out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言合约', `${pointer}/text`));
+      out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言的执行器规则', `${pointer}/text`));
     }
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
@@ -303,7 +303,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     : `${slots.expects.length} 个预期结果都有逐字来源：${slots.expects.length - byCriterion.length} 条出自替换后引文，${byCriterion.length} 条逐字取自冻结的已受理判据声明（${accepted.map((row) => `声明 ${row.declaration}，复核 ${row.review}，复核人 ${row.reviewer}，预期结果 ${row.expects.map((at) => at + 1).join('/')} 条`).join('；')}）；新判据的引文在本次运行边界上另行逐字检查`;
   const configuredData=configured.length?{configured_expectations:configured.map(row=>({expect:row.at+1,configured_step:row.source.configured+1,inverse_step:row.source.inverse+1,object:row.source.object}))}:{};
   const judgments=slots.expects.flatMap((expect,index)=>expect.basis==='model_judgment'?[{index,...expect}]:[]);
-  if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已核验：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
+  if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已检查：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
   return [support(s, told, { replacements: slots.replacements, ...(accepted.length ? { accepted_criteria: accepted } : {}),...configuredData })];
 }
 

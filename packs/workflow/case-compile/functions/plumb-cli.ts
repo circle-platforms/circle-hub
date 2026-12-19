@@ -11,6 +11,7 @@ import {
   CircuitOpenError, EndpointCircuitBreaker, fetchWithResilience,
   formatCallError as formatHttpCallError, redactSecret, sha256Hex, stableStringify,
 } from './generated/skills/run-tools/http-resilience/index.ts';
+import { SYSEXITS, type SysExitCode } from './sysexits.ts';
 import { CallFailure, formatCallError, isRecord } from './text.ts';
 
 export { DEFAULT_JEV_ENDPOINT, JEV_EXACT_VERSION, sha256Hex, stableStringify, writeJudgmentPrivateFile as writePrivateFile };
@@ -124,6 +125,74 @@ export function formatPlumbCliError(error: unknown): string {
   if (error instanceof JudgeCallError || error instanceof CircuitOpenError) return error.message;
   if (error instanceof Error && /^(?:参数无效|无权限|不存在|已被占用|暂时不可用)：/u.test(error.message)) return error.message;
   return formatCallError(error);
+}
+
+export type PlumbGateErrorCode =
+  | 'jev_key_refused'
+  | 'jev_key_unusable'
+  | 'jev_log_failed'
+  | 'temporarily_unavailable'
+  | 'invalid_parameters'
+  | 'permission_denied'
+  | 'not_found'
+  | 'occupied'
+  | 'internal_error';
+
+export interface PlumbGateErrorPayload {
+  schema: 'plumb-gate-error@1';
+  code: PlumbGateErrorCode;
+  message: string;
+}
+
+export function plumbGatePayloadError(
+  code: PlumbGateErrorCode,
+  exitCode: SysExitCode,
+  message: string,
+  stdout = '',
+): { code: number; stdout: string; stderr: string } {
+  const payload: PlumbGateErrorPayload = { schema: 'plumb-gate-error@1', code, message };
+  return { code: exitCode, stdout, stderr: `${message}\n${JSON.stringify(payload)}\n` };
+}
+
+export function plumbGateErrorResult(error: unknown, judge?: JudgeName): { code: number; stdout: string; stderr: string } {
+  const message = formatPlumbCliError(error);
+  if (error instanceof JevJudgeFailure) {
+    if (error.code === 'audit_failed') return plumbGatePayloadError('jev_log_failed', error.category === 'temporarily_unavailable' ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR, message);
+    if (error.code === 'invalid_key') return plumbGatePayloadError('jev_key_unusable', SYSEXITS.EX_NOPERM, message);
+    if (error.category === 'permission_denied') return plumbGatePayloadError('jev_key_refused', SYSEXITS.EX_NOPERM, message);
+    if (error.category === 'temporarily_unavailable') return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, message);
+    if (error.category === 'invalid_parameters') return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, message);
+    return plumbGatePayloadError('internal_error', SYSEXITS.EX_SOFTWARE, message);
+  }
+  if (error instanceof CircuitOpenError) return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, message);
+  if (error instanceof JudgeCallError) {
+    if (error.code === 'audit_failed') return plumbGatePayloadError('jev_log_failed', error.category === 'temporarily_unavailable' ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR, message);
+    if (error.code === 'invalid_key') return plumbGatePayloadError('jev_key_unusable', SYSEXITS.EX_NOPERM, message);
+    if (error.category === 'permission_denied') return plumbGatePayloadError(judge === 'jev' ? 'jev_key_refused' : 'permission_denied', SYSEXITS.EX_NOPERM, message);
+    if (error.category === 'temporarily_unavailable') return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, message);
+    if (error.category === 'invalid_parameters') return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, message);
+    return plumbGatePayloadError('internal_error', SYSEXITS.EX_SOFTWARE, message);
+  }
+  if (error instanceof CallFailure) {
+    if (error.category === 'permission_denied') return plumbGatePayloadError(judge === 'jev' ? 'jev_key_refused' : 'permission_denied', SYSEXITS.EX_NOPERM, message);
+    if (error.category === 'temporarily_unavailable') return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, message);
+    if (error.category === 'invalid_parameters') return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, message);
+    if (error.category === 'not_found') return plumbGatePayloadError('not_found', SYSEXITS.EX_DATAERR, message);
+    if (error.category === 'occupied') return plumbGatePayloadError('occupied', SYSEXITS.EX_TEMPFAIL, message);
+  }
+  return plumbGatePayloadError('internal_error', SYSEXITS.EX_SOFTWARE, message);
+}
+
+export function parsePlumbGateError(stderr: string): PlumbGateErrorPayload | null {
+  const line = stderr.split(/\r?\n/u).map((l) => l.trim()).findLast((l) => l.startsWith('{'));
+  if (!line) return null;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    if (isRecord(parsed) && parsed.schema === 'plumb-gate-error@1' && typeof parsed.code === 'string' && typeof parsed.message === 'string') {
+      return parsed as unknown as PlumbGateErrorPayload;
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 
 const MAX_STDIN_BYTES = 64 * 1024, FORBIDDEN_SECRET_FLAGS = new Set(['--api-key', '--token', '--claim-code']), KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/u;

@@ -24,7 +24,7 @@ export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
 - **Syntax rejection** (\`syntax_rejected\`): A CLI line rejected by the device with a caret (\`^\`) before execution.
 - **Execution refusal** (\`execution_refused\`): A device reply matching declared refusal markers after a command runs.
 - **Long-name measurement**: Tool-measured length reported in \`index.json\` for identifiers of 64 or more characters (see rule 3).
-- **Hypothesis** (\`"confidence": "hypothesis"\`): An unconfirmed model diagnosis that remains unverified until a revised test execution confirms it.
+- **Unconfirmed judgment**: Any failure diagnosis is an unconfirmed model judgment until a revised test execution confirms it.
 
 ## Evidence & Tool Rules
 1. **Paths & tools**: Use relative paths under the current working directory (\`.\`, no \`/tmp\`) and the read-only skill directory listed in the task brief. ${TOOL_FORMAT_BOUNDARY}
@@ -39,8 +39,9 @@ Check these four layers in order and stop advancing when an earlier layer explai
 4. **Consider device issues (\`defect_candidate\`) last**: Propose \`defect_candidate\` only when the original expected result is faithfully implemented, manual and example preconditions are all present, the observation target and method are right, no syntax rejection occurred, and no untested manual or example hypothesis remains. If unsure, keep the verdict unknown with cause “${labelOf('attribution', 'unattributed')}” and suggest adding a read-only observation before the tested command.
 
 ## Output Requirements
-- Explicitly mark every failure analysis with \`"confidence": "hypothesis"\` (unconfirmed model judgment).
-- Record the diagnostic layer order checked, the verdict (using only Chinese registered labels: ${labelOf('verdict', 'pass')}, ${labelOf('verdict', 'fail')}, or ${labelOf('verdict', 'inconc')}), the standard attribution label (${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('、')}), disposition and fix direction, and verbatim device evidence excerpts for independent verification.
+- \`judged\`, \`cause\`, and \`remedy\` are read by Chinese end users: write them in natural Chinese using canonical terms (verdicts: ${labelOf('verdict', 'pass')}/${labelOf('verdict', 'fail')}/${labelOf('verdict', 'inconc')}; standard attributions: ${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('/')}; terms: 测试环境, 测试用例, 测试执行, 执行器; curved quotes “”; state in Chinese that the conclusion is an unconfirmed model judgment, such as “（模型的判断，未经确认）”).
+- Never include \`run_*\` IDs, \`tree:\`/\`src:\` references, internal filenames (\`delivery.md\`, \`log.txt\`, \`index.json\`), JSON keys (\`defect_candidate\`, \`author_conflict\`), or English enum tokens (\`hypothesis\`, \`fail\`, \`inconc\`) in \`judged\`, \`cause\`, or \`remedy\`.
+- Record the diagnostic layer order checked, the standard attribution label, disposition and fix direction, and verbatim device evidence excerpts for independent verification.
 - Include concrete untested fixes supported by locked manual text or examples in \`remedy\` / \`fix_direction\` (for the next round if rounds remain, or for the user's decision if rounds are exhausted); don't omit a supported hypothesis behind “${labelOf('attribution', 'data_gap')}” or “one attempt left”.
 - Don't present any failure diagnosis as confirmed fact until a revised test execution confirms it.`,
 };

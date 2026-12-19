@@ -3,7 +3,7 @@
   "checks": [
     {
       "id": "contract_shape",
-      "title": "步骤的（对象，方法）和参数符合合约",
+      "title": "步骤的（对象，方法）和参数符合执行器规则",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkContractShape"
@@ -15,7 +15,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "检查原始执行器签名、合约启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器收尾执行的清理/存盘命令）",
+      "basis": "检查原始执行器签名、执行器规则启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器收尾执行的清理/存盘命令）",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -158,7 +158,7 @@
     },
     {
       "id": "dispatch_policy",
-      "title": "派发参数绑定核验字节",
+      "title": "派发参数绑定检查字节",
       "function": {
         "module": "functions/dispatch-policy.ts"
       },

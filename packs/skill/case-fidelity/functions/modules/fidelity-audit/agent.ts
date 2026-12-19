@@ -21,7 +21,7 @@ export const FIDELITY_AUDITOR_ROLE: AuditorRoleDefinition = {
 ## Terms
 - **Blind brief** (\`.brief.json\`): Digest-locked audit input containing \`author_steps\`, \`expectations\`, \`blocks\`, \`literal_lengths\`, \`mechanical.exemptions\`, and \`rules\`.
 - **Precondition exemption** (\`added_precondition\`): An entry in \`mechanical.exemptions\` grounding an added setup step or paired \`cleanup: true\` undo step.
-- **Verdict file** (\`.verdict.json\`): Output JSON containing \`steps\` and a Chinese \`disclosure\` summary for users.
+- **Verdict file** (\`.verdict.json\`): Output JSON containing \`steps\` and a Chinese \`disclosure\` summary for users. Write \`disclosure\` in natural Chinese using canonical terms (\`测试环境\`, \`测试用例\`, \`测试执行\`, and curved quotes \`“”\`), without \`run_*\` IDs, \`tree:\`/\`src:\` refs, internal JSON field names, file names, or English verdict tokens.
 
 ## Audit Rules & Information Isolation
 1. **Stay strictly blind**: Read only the \`<audit_dir>/<prefix>.<8-char-digest>.brief.json\` files listed in the task brief. Don't read original implementation files, external documentation, device output, or authoring logs because outside context invalidates independent review.

@@ -13,8 +13,8 @@
     },
     {
       "path": "functions/call-error.ts",
-      "sha256": "63bace9745b3dd128c6fdb94e927ca68867e20465529ae6132566213cbe7ff7f",
-      "size": 3322
+      "sha256": "30e17fb05e5a5c92c3abca5d26f39a96dfe6ddc14182c1fefa031f72ad95504f",
+      "size": 3619
     },
     {
       "path": "functions/format.ts",
@@ -103,8 +103,8 @@
     },
     {
       "path": "tools/locate-quotes.ts",
-      "sha256": "33e3d18f05fc4459a61db515905e61dc3a709556b435c836bfbc2c22c6a93910",
-      "size": 2815
+      "sha256": "53d63139b84bc75ad2cb637730cdcd38039c4ac368b9737c4687001e0aae9773",
+      "size": 2942
     },
     {
       "path": "tools/parse-model.cli.json",
@@ -113,13 +113,13 @@
     },
     {
       "path": "tools/parse-model.ts",
-      "sha256": "8e2cb15eef4571a781d08843042a77db2783127fa1711322bf8d74ac7bc5ef02",
-      "size": 1176
+      "sha256": "89556a6b25664c035f5951666cc85bcd790682d106edc311f12f6d614d7017df",
+      "size": 1250
     },
     {
       "path": "tools/raw-spans.ts",
-      "sha256": "bb20eb9cbc0971bffba0614655db1b616569e53db0d0b36d871d5ece1775f9f6",
-      "size": 5877
+      "sha256": "3469c48ea846b303994042f266da9693bd69926165a35d63fc9c4b9ff1d2cb90",
+      "size": 5898
     },
     {
       "path": "tools/read-mindmap.cli.json",
@@ -128,13 +128,13 @@
     },
     {
       "path": "tools/read-mindmap.ts",
-      "sha256": "fc5e79ac0b451e16ea0fd9e961be958472cbd1d62e74797ea75b0bc887c260f0",
-      "size": 13486
+      "sha256": "f40bc5baa572553620fc0c10c718a0c39c0bd17e2e900197681fee9d1652e558",
+      "size": 13623
     },
     {
       "path": "tools/workspace-scan.ts",
-      "sha256": "31fbd0b7e4d796d404e8b4913d3539cd55d59b64413d0b860b138b8aebc0eef3",
-      "size": 13545
+      "sha256": "75791d4263ed5cde52644d02c572f76ad94d4158cccaa1aa0fcb74fea8a78b55",
+      "size": 13625
     }
   ]
 }

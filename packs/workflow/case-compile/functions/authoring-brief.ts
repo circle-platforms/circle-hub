@@ -400,7 +400,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   for (const path of commands) {
     const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
-    for (const secret of policy?.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`Password slot (口令位): parameter #${secret.parameter + 1} of this command is a product-declared credential slot (source: ${secret.source}); don't send commands using this parameter to devices.`);
+    for (const secret of policy?.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`Password slot: parameter #${secret.parameter + 1} of this command is a product-declared credential slot (source: ${secret.source}); don't send commands using this parameter to devices.`);
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
       : cmd.inverse.kind === 'runner_cleanup' ? `Executor tail cleanup (no manual cleanup:true): ${cmd.inverse.detail}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
@@ -892,12 +892,12 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
 
 export function validateCompileBrief(value: unknown, expectedItem?: unknown): { ok: boolean; problems: string[] } {
   const problems: string[] = [];
-  if (!isRecord(value)) return { ok: false, problems: ['简报不是 JSON 对象'] };
-  for (const key of Object.keys(value)) if (!KNOWN_TOP_KEYS.has(key)) problems.push(`发现未声明的顶层字段：${key}`);
-  if (value.schema !== COMPILE_BRIEF_SCHEMA) problems.push(`schema 必须为 ${COMPILE_BRIEF_SCHEMA}`);
+  if (!isRecord(value)) return { ok: false, problems: ['Brief is not a JSON object'] };
+  for (const key of Object.keys(value)) if (!KNOWN_TOP_KEYS.has(key)) problems.push(`Undeclared top-level field: ${key}`);
+  if (value.schema !== COMPILE_BRIEF_SCHEMA) problems.push(`schema expects ${COMPILE_BRIEF_SCHEMA}`);
 
   const serializedBytes = Buffer.byteLength(JSON.stringify(value), 'utf8');
-  if (serializedBytes > COMPILE_BRIEF_MAX_BYTES) problems.push(`简报体积 ${serializedBytes} 字节超过上限 ${COMPILE_BRIEF_MAX_BYTES} 字节`);
+  if (serializedBytes > COMPILE_BRIEF_MAX_BYTES) problems.push(`Brief size ${serializedBytes} bytes exceeds cap ${COMPILE_BRIEF_MAX_BYTES} bytes`);
 
   const identity = isRecord(value.identity) ? value.identity : null;
   const task = isRecord(value.task) ? value.task : null;
@@ -905,33 +905,33 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   const priorHistory = isRecord(value.prior_device_history) ? value.prior_device_history : null;
   const roundHistory = isRecord(value.round_history) ? value.round_history : null;
   if (!identity || !task || !materials || !priorHistory || !roundHistory) {
-    problems.push('缺少核心顶层区块（identity/task/materials/prior_device_history/round_history）');
+    problems.push('Missing required top-level section(s) (identity/task/materials/prior_device_history/round_history)');
     return { ok: false, problems };
   }
 
   const round = typeof identity.round === 'number' ? identity.round : -1;
   const limit = typeof identity.attempt_limit === 'number' ? identity.attempt_limit : -1;
   const remaining = typeof identity.remaining_attempts === 'number' ? identity.remaining_attempts : -1;
-  if (!Number.isInteger(round) || round < 1) problems.push('identity.round 必须为正整数');
-  if (!Number.isInteger(limit) || limit < 1) problems.push('identity.attempt_limit 必须为正整数');
-  if (round >= 1 && limit >= 1 && remaining !== Math.max(0, limit - round)) problems.push('identity.remaining_attempts 必须等于 max(0, attempt_limit - round)');
+  if (!Number.isInteger(round) || round < 1) problems.push('identity.round expects a positive integer');
+  if (!Number.isInteger(limit) || limit < 1) problems.push('identity.attempt_limit expects a positive integer');
+  if (round >= 1 && limit >= 1 && remaining !== Math.max(0, limit - round)) problems.push('identity.remaining_attempts does not equal max(0, attempt_limit - round)');
 
-  if (typeof value.brief_sha256 !== 'string') problems.push('缺少 brief_sha256');
+  if (typeof value.brief_sha256 !== 'string') problems.push('Missing brief_sha256');
   else {
-    try { if (value.brief_sha256 !== computeCompileBriefSha256(value as unknown as CompileBriefV1)) problems.push('brief_sha256 与规范序列化摘要不一致（简报可能已陈旧或被手工修改）'); }
-    catch { problems.push('brief_sha256 计算失败：简报包含非法 JSON 值'); }
+    try { if (value.brief_sha256 !== computeCompileBriefSha256(value as unknown as CompileBriefV1)) problems.push('brief_sha256 does not match canonical digest (brief may be stale or hand-edited)'); }
+    catch { problems.push('brief_sha256 calculation failed: brief contains invalid JSON value'); }
   }
 
   const orig = isRecord(materials.original_case) ? materials.original_case : null;
   const atoms = orig && Array.isArray(orig.atoms) ? orig.atoms : null;
-  if (!atoms) problems.push('materials.original_case.atoms 必须是数组');
+  if (!atoms) problems.push('materials.original_case.atoms expects an array');
   else if (expectedItem !== undefined) {
     const expectedAtoms = extractOriginalAtoms(expectedItem);
-    if (atoms.length !== expectedAtoms.length) problems.push(`original_case.atoms 条数（${atoms.length}）与原始条目不一致（期望 ${expectedAtoms.length}）`);
+    if (atoms.length !== expectedAtoms.length) problems.push(`original_case.atoms count (${atoms.length}) does not match source item (${expectedAtoms.length})`);
     else {
       for (let i = 0; i < expectedAtoms.length; i++) {
         const a = isRecord(atoms[i]) ? atoms[i] : {};
-        if (a.text !== expectedAtoms[i].text || a.quote_ref !== expectedAtoms[i].quote_ref) { problems.push(`original_case.atoms[${i}] 与原始条目原文或引用不一致`); break; }
+        if (a.text !== expectedAtoms[i].text || a.quote_ref !== expectedAtoms[i].quote_ref) { problems.push(`original_case.atoms[${i}] does not match source item text or quote_ref`); break; }
       }
     }
   }
@@ -941,73 +941,73 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   if (cmdManual) {
     for (const nc of Array.isArray(cmdManual.named_commands) ? cmdManual.named_commands : []) {
       if (!isRecord(nc)) continue;
-      if (isRecord(nc.sibling_syntaxes) && Array.isArray(nc.sibling_syntaxes.shown) && nc.sibling_syntaxes.shown.length > SIBLINGS) problems.push(`sibling_syntaxes.shown 超过 ${SIBLINGS} 条上限`);
+      if (isRecord(nc.sibling_syntaxes) && Array.isArray(nc.sibling_syntaxes.shown) && nc.sibling_syntaxes.shown.length > SIBLINGS) problems.push(`sibling_syntaxes.shown exceeds ${SIBLINGS}-item cap`);
       if (rootHex && Array.isArray(nc.node_block) && nc.node_block.some((line) => typeof line === 'string' && (line.includes('Ref tree:') || line.includes('引用 tree:')) && !line.includes(`tree:${rootHex}/`))) {
-        problems.push(`命令节点引用未锚定当前 knowledge_root ${rootHex}`);
+        problems.push(`Command node reference is not anchored to knowledge_root ${rootHex}`);
       }
     }
     const includedOthers = (Array.isArray(cmdManual.referenced_other_nodes) ? cmdManual.referenced_other_nodes : []).filter((n) => isRecord(n) && n.included === true);
-    if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included 条数超过 ${QUOTED_BLOCKS}`);
-    for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes 单块字节数超过 ${QUOTED_BYTES}`);
+    if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included count exceeds ${QUOTED_BLOCKS}`);
+    for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes block exceeds ${QUOTED_BYTES} bytes`);
     if (cmdManual.plumb_candidates !== undefined) {
       const pc = isRecord(cmdManual.plumb_candidates) ? cmdManual.plumb_candidates : null;
-      if (!pc || (pc.status !== 'unconfirmed' && pc.status !== '未确认') || (pc.decided_by !== 'model' && pc.decided_by !== '模型') || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates 必须标明 status=unconfirmed、decided_by=model 且含 steps 数组');
+      if (!pc || (pc.status !== 'unconfirmed' && pc.status !== '未确认') || (pc.decided_by !== 'model' && pc.decided_by !== '模型') || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates requires status=unconfirmed, decided_by=model, and steps[]');
     }
   }
 
   const prereqs = isRecord(materials.prerequisites) ? materials.prerequisites : null;
-  if (!prereqs) problems.push('缺少 materials.prerequisites');
+  if (!prereqs) problems.push('Missing materials.prerequisites');
   else {
     const hasRecomp = Array.isArray(prereqs.from_recompose_states) && prereqs.from_recompose_states.length > 0;
     const hasCatalog = Array.isArray(prereqs.from_product_catalog) && prereqs.from_product_catalog.length > 0;
     if (!hasRecomp && !hasCatalog) {
       if (prereqs.status === 'recompose_states_unreadable') {
-        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('preconditions')) problems.push('读不到 preconditions 时 prerequisites.status 必须为 recompose_states_unreadable，且 scan_reason 须写明该路径');
-      } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) problems.push('前置为空时 prerequisites.status 必须为 none_declared_or_found_in_recompose 且 manual_scan_required === true');
+        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('preconditions')) problems.push('If preconditions is unreadable, prerequisites.status requires recompose_states_unreadable and scan_reason naming preconditions');
+      } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) problems.push('If prerequisites are empty, prerequisites.status requires none_declared_or_found_in_recompose and manual_scan_required === true');
     }
-    if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('仅重组前置要求 partial_recompose_only 且仍须检查手册');
-    if (hasCatalog && prereqs.status !== 'extracted') problems.push('已提取产品目录前置要求 extracted');
+    if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('If only recomposition prerequisites exist, prerequisites.status requires partial_recompose_only and manual_scan_required === true');
+    if (hasCatalog && prereqs.status !== 'extracted') problems.push('If product-catalog prerequisites exist, prerequisites.status requires extracted');
   }
 
   const entries = Array.isArray(priorHistory.entries) ? priorHistory.entries : null;
-  if (!entries || entries.length > 6) problems.push('prior_device_history.entries 要是不超过 6 条的数组');
-  if (priorHistory.match_key !== 'autoid') problems.push('prior_device_history.match_key 只能是 autoid');
-  if (priorHistory.disclaimer !== PRIOR_DEVICE_HISTORY_DISCLAIMER) problems.push('prior_device_history.disclaimer 不是这个版本的说明句');
-  if (!['unavailable_from_hub', 'none_found', 'available'].includes(String(priorHistory.status))) problems.push('prior_device_history.status 只能是 unavailable_from_hub、none_found 或 available');
-  if (entries && (entries.length === 0) !== (priorHistory.status !== 'available')) problems.push('prior_device_history.status 为 available 时 entries 至少一条，其余状态 entries 为空');
+  if (!entries || entries.length > 6) problems.push('prior_device_history.entries expects an array of at most 6 items');
+  if (priorHistory.match_key !== 'autoid') problems.push('prior_device_history.match_key expects autoid');
+  if (priorHistory.disclaimer !== PRIOR_DEVICE_HISTORY_DISCLAIMER) problems.push('prior_device_history.disclaimer does not match current version');
+  if (!['unavailable_from_hub', 'none_found', 'available'].includes(String(priorHistory.status))) problems.push('prior_device_history.status expects unavailable_from_hub, none_found, or available');
+  if (entries && (entries.length === 0) !== (priorHistory.status !== 'available')) problems.push('prior_device_history.entries requires >= 1 item when status is available, and 0 items otherwise');
   const counted = (v: unknown): boolean => isRecord(v) && Number.isInteger(v.total) && Array.isArray(v.shown) && v.shown.every((r) => isRecord(r) && typeof r.command === 'string');
   for (const [at, entry] of (entries ?? []).entries()) {
     if (!isRecord(entry) || typeof entry.verification_run !== 'string' || typeof entry.verdict !== 'string' || !(entry.log === null || typeof entry.log === 'string') || !Array.isArray(entry.sessions) || !entry.sessions.every((name) => typeof name === 'string')
       || !(entry.device_commands === null || Number.isInteger(entry.device_commands)) || !counted(entry.execution_refused) || !counted(entry.syntax_rejected)) {
-      problems.push(`prior_device_history.entries[${at}] 的形状不对：要有 verification_run、verdict、log、sessions、device_commands、execution_refused 和 syntax_rejected`);
+      problems.push(`prior_device_history.entries[${at}] has invalid shape: requires verification_run, verdict, log, sessions, device_commands, execution_refused, and syntax_rejected`);
     }
-    if (isRecord(entry) && entry.passed_commands !== undefined && !(isRecord(entry.passed_commands) && Number.isInteger(entry.passed_commands.total) && Array.isArray(entry.passed_commands.shown) && entry.passed_commands.shown.every((line) => typeof line === 'string'))) problems.push(`prior_device_history.entries[${at}].passed_commands 要有整数 total 和字符串数组 shown`);
+    if (isRecord(entry) && entry.passed_commands !== undefined && !(isRecord(entry.passed_commands) && Number.isInteger(entry.passed_commands.total) && Array.isArray(entry.passed_commands.shown) && entry.passed_commands.shown.every((line) => typeof line === 'string'))) problems.push(`prior_device_history.entries[${at}].passed_commands requires integer total and string[] shown`);
   }
 
   if (isRecord(roundHistory.device_evidence)) {
     const tail = typeof roundHistory.device_evidence.inline_tail === 'string' ? roundHistory.device_evidence.inline_tail : '';
     const anomalies = Array.isArray(roundHistory.device_evidence.anomaly_lines) ? roundHistory.device_evidence.anomaly_lines : [];
-    if (tail.length > INLINE_TAIL_CHARS) problems.push(`device_evidence.inline_tail 超过 ${INLINE_TAIL_CHARS} 字符上限`);
-    if (anomalies.length > MAX_ANOMALY_LINES) problems.push(`device_evidence.anomaly_lines 超过 ${MAX_ANOMALY_LINES} 条上限`);
+    if (tail.length > INLINE_TAIL_CHARS) problems.push(`device_evidence.inline_tail exceeds ${INLINE_TAIL_CHARS}-char cap`);
+    if (anomalies.length > MAX_ANOMALY_LINES) problems.push(`device_evidence.anomaly_lines exceeds ${MAX_ANOMALY_LINES}-line cap`);
   }
   for (const key of ['prior_attribution', 'unrecorded_attribution'] as const) {
     const attr = roundHistory[key];
-    if (isRecord(attr) && attr.confidence !== 'hypothesis') problems.push(`round_history.${key}.confidence 必须严格为 hypothesis`);
+    if (isRecord(attr) && attr.confidence !== 'hypothesis') problems.push(`round_history.${key}.confidence expects hypothesis`);
   }
 
   if (round > 1 && (task.mode === 'rework_device' || task.mode === 'rework_gate')) {
-    if (roundHistory.status !== 'has_prior_rounds') problems.push('第 2 轮及以上返工时 round_history.status 不能为 first_round_no_history');
+    if (roundHistory.status !== 'has_prior_rounds') problems.push('On round 2+ rework, round_history.status cannot be first_round_no_history');
     const gateCount = Array.isArray(roundHistory.gate_refusals) ? roundHistory.gate_refusals.length : 0;
     const roundsList = Array.isArray(roundHistory.rounds) ? roundHistory.rounds : [];
     const hasUnrecorded = isRecord(roundHistory.unrecorded_attribution);
-    if (gateCount === 0 && roundHistory.device_evidence === null && roundsList.length === 0 && !hasUnrecorded) problems.push('第 2 轮及以上返工简报至少应包含上一轮机械规则未受理、设备证据、历轮计划或未记录轮次失败分析之一');
+    if (gateCount === 0 && roundHistory.device_evidence === null && roundsList.length === 0 && !hasUnrecorded) problems.push('Round 2+ rework brief requires at least one of prior gate refusals, device evidence, prior rounds, or unrecorded attribution');
     const streak = isRecord(roundHistory.streak) ? roundHistory.streak : null;
     const repeatedCodes = Array.isArray(roundHistory.repeated_gate_codes) ? roundHistory.repeated_gate_codes.length : 0;
     const hasFrozen =
       roundsList.some((r) => isRecord(r) && isRecord(r.attribution) && r.attribution.disposition === 'frozen') ||
       (isRecord(roundHistory.unrecorded_attribution) && roundHistory.unrecorded_attribution.disposition === 'frozen');
     if ((repeatedCodes > 0 || hasFrozen || streak?.varyFormRequired === true) && task.vary_form_required !== true) {
-      problems.push('机械规则连续同码未受理或失败分析已冻结时 task.vary_form_required 必须为 true');
+      problems.push('If a gate code repeats or attribution is frozen, task.vary_form_required requires true');
     }
   }
 
@@ -1026,7 +1026,7 @@ function mergeScopeRulings(existing: CompileBriefV1['task']['user_rulings'], rul
   const result = [...existing];
   for (const row of rulings) {
     const prefix = matchUserDecisionPrefix(row.ruling);
-    if (!targets.has(row.target) || prefix === null || !row.ruling.slice(prefix.length).trim()) throw new CallFailure('invalid_parameters', 'scope.md 的裁定未绑定本条身份或明确记录标记', '按本条完整标识和明确记录标记修正后重试');
+    if (!targets.has(row.target) || prefix === null || !row.ruling.slice(prefix.length).trim()) throw new CallFailure('invalid_parameters', 'Ruling from scope.md is not bound to this case ID or lacks a user-decision prefix', 'Fix the case ID and user-decision prefix in scope.md, then retry');
     if (!result.some(old => old.target === row.target && old.ruling === row.ruling)) result.push({source,...row,from_scope:true});
   }
   return result;

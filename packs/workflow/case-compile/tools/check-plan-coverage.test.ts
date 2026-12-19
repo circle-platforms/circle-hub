@@ -122,6 +122,6 @@ test('an author_step_refs that names no author step of the case is refused where
  assert.equal(own(result).length,0,'coverage itself is complete: '+JSON.stringify(result.problems));
  const stray=result.problems.filter(row=>row.pointer==='/steps/1/author_step_refs/1');
  assert.equal(stray.length,1,JSON.stringify(result.problems));
- has(stray[0]!.message,'author_step_refs 写的是 "a5"','本条测试步骤的编号是 a2、a3','不写 author_step_refs');
+ has(stray[0]!.message,'author_step_refs has "a5"','author step ids are a2, a3','omit author_step_refs');
  assert.equal(check(flat([['a2'],['a3'],undefined])).ok,true);
 });

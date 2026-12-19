@@ -127,16 +127,16 @@ test('task-brief rejects missing, header-only, oversized, binary, or escaping sc
     const badRun = (opts: Parameters<typeof buildTaskBrief>[0], err: RegExp) => assert.rejects(buildTaskBrief(opts), err);
     await badRun({ role: 'recompose', caseRef: 'all', briefPath: 'inputs/mindmap.json', outPath: 'recomposed.json', cwd: workDir, packRoot: packDir }, /不存在：找不到 --scope 文件 scope\.md/);
     await writeFile(join(workDir, 'scope.md'), '# 本轮范围\n\n## 备注\n   \n', 'utf8');
-    await badRun({ role: 'recompose', caseRef: 'all', briefPath: 'inputs/mindmap.json', outPath: 'recomposed.json', cwd: workDir, packRoot: packDir }, /为空或只有标题/);
+    await badRun({ role: 'recompose', caseRef: 'all', briefPath: 'inputs/mindmap.json', outPath: 'recomposed.json', cwd: workDir, packRoot: packDir }, /empty or headings-only/);
     await writeFile(join(workDir, 'scope.md'), 'a'.repeat(16_385), 'utf8');
-    await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', cwd: workDir, packRoot: packDir }, /超过 16384 字节上限/);
+    await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', cwd: workDir, packRoot: packDir }, /exceeds 16384 bytes/);
     await writeFile(join(workDir, 'bad-scope.md'), Buffer.from('scope\0text', 'utf8'));
-    await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'bad-scope.md', cwd: workDir, packRoot: packDir }, /包含空字节/);
+    await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'bad-scope.md', cwd: workDir, packRoot: packDir }, /contains NUL bytes/);
     await writeFile(join(workDir, 'real-scope.md'), '全部 3 条用例', 'utf8');
     await writeFile(join(outsideDir, 'outside-scope.md'), 'x', 'utf8');
     await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: '../outside/b.json', outPath: 'audit/c1.verdict.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /超出当前工作目录/);
     await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: 'audit/c1.brief.json', outPath: outsideDir, scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /超出当前工作目录/);
-    await badRun({ role: 'unknown-role', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /未知子代理角色/);
+    await badRun({ role: 'unknown-role', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /Unknown subagent role/);
     try {
       await symlink(join(workDir, 'real-scope.md'), join(workDir, 'link-scope.md'));
     } catch (error) {
@@ -333,7 +333,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
         cwd: workDir,
         packRoot: packDir,
       }),
-      /不能无历史重派/,
+      /cannot dispatch without history/,
     );
 
     await assert.rejects(
@@ -347,7 +347,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
         cwd: workDir,
         packRoot: packDir,
       }),
-      /严格盲审/,
+      /runs blind/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -383,7 +383,7 @@ test('a rework task reads the previous plan with its length placeholders: its st
     assert.ok(!summary.includes(sent), 'the plan is not said by the long name');
     assert.ok(brief.includes('Execution refusals (execution_refused)') && brief.includes('Error: name too long'), 'the device words are all there');
     assert.ok(brief.includes(`widget host ${sent}`), 'and the command is quoted as the device printed it');
-    assert.ok(!brief.includes('不属于同一次运行'));
+    assert.ok(!brief.includes('from different runs'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -610,6 +610,30 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     });
     assert.ok(recAll.includes('A 要求校验 RSA 状态') && recAll.includes('B 专属秘密'));
 
+    await writeFile(join(workDir, 'scope-en-heading.md'), `# User verbatim scope (recorded by main session)\nGlobal rule for all cases.\n\n## ${CASE_B} (B only)\nB secret only\n`, 'utf8');
+    const enScopeBrief = await buildTaskBrief({
+      role: 'write',
+      caseRef: CASE_A,
+      briefPath: 'run/briefs/00.md',
+      outPath: 'plans/00.json',
+      scopePath: 'scope-en-heading.md',
+      cwd: workDir,
+      packRoot: packDir,
+    });
+    assert.ok(enScopeBrief.includes('Global rule for all cases.') && !enScopeBrief.includes('B secret only'));
+
+    await writeFile(join(workDir, 'scope-zh-heading.md'), `# 用户原话\n全局规则原文。\n\n## ${CASE_B}（仅B）\nB 专属内容\n`, 'utf8');
+    const zhScopeBrief = await buildTaskBrief({
+      role: 'write',
+      caseRef: CASE_A,
+      briefPath: 'run/briefs/00.md',
+      outPath: 'plans/00.json',
+      scopePath: 'scope-zh-heading.md',
+      cwd: workDir,
+      packRoot: packDir,
+    });
+    assert.ok(zhScopeBrief.includes('全局规则原文。') && !zhScopeBrief.includes('B 专属内容'));
+
     await writeFile(join(workDir, 'scope-other-only.md'), `# 使用者原话\n\n## ${CASE_B}（仅B）\n只写B的内容\n`, 'utf8');
     await assert.rejects(
       buildTaskBrief({
@@ -621,7 +645,7 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
         cwd: workDir,
         packRoot: packDir,
       }),
-      /未找到当前用例/,
+      /no section for 990000000000000401/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -664,7 +688,7 @@ test('task-brief --help and -h return 0 with complete usage, and missing --brief
         outPath: 'plans/00.json',
         cwd: root,
       }),
-      (error: Error) => /^不存在：找不到.*--brief/.test(error.message) && /0\.md/.test(error.message) && /1\.md/.test(error.message),
+      (error: Error) => error instanceof CallFailure && error.category === 'not_found' && /^--brief file not found/.test(error.message) && /0\.md/.test(error.message) && /1\.md/.test(error.message),
     );
 
     await assert.rejects(
@@ -675,7 +699,7 @@ test('task-brief --help and -h return 0 with complete usage, and missing --brief
         outPath: 'plans',
         cwd: root,
       }),
-      (error: Error) => /--out/.test(error.message) && (/目录/.test(error.message) || /\.json/.test(error.message)),
+      (error: Error) => /--out/.test(error.message) && (/directory/.test(error.message) || /\.json/.test(error.message)),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -845,7 +869,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
         cwd: workDir,
         packRoot: packDir,
       }),
-      /必须是 \.md 文件路径/,
+      /requires a \.md file path/,
     );
     await assert.rejects(
       () => writeTaskBrief({
@@ -857,7 +881,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
         cwd: workDir,
         packRoot: packDir,
       }),
-      /不能与输入、范围或目标输出文件相同/,
+      /cannot collide with brief, scope, or output path/,
     );
     const toolPath = join(packDir, 'tools', 'task-brief.ts');
     const cli = spawnSync(
@@ -899,7 +923,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves a 5000-
         cwd: workDir,
         packRoot: packDir,
       }),
-      /符号链接/,
+      /symlink/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -1102,18 +1126,17 @@ test('--run means one thing in task-brief.ts and cmd-lookup.ts: the run director
     assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('Look up runner contract methods and block kinds offline'));
     let out = '', err = '';
     assert.equal(await lookupMain(['--run', 'plan-run', '--param', 'orbit beacon add'], { out: (text) => { out += text; }, err: (text) => { err += text; }, cwd: workDir }), 0, err);
-    assert.match(out, /^# 命令 orbit beacon add/);
+    assert.match(out, /^# Command: orbit beacon add/);
 
     const refused = await buildTaskBrief({ ...given, runDir: 'plan-run/run.json' }).then(() => null, (error: unknown) => error);
     assert.ok(refused instanceof CallFailure && /^--run plan-run\/run\.json 不是普通目录/.test(refused.fact), String(refused));
     const form = "合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。";
     assert.ok(formatCallError(refused).endsWith(form), formatCallError(refused));
-    const fact = refused.fact.replace(/^参数无效：/, '').replace(/[。.]+$/, '');
     out = ''; err = '';
     assert.equal(await lookupMain(['--run', 'plan-run/run.json', '--param', 'orbit beacon add'], { out: (text) => { out += text; }, err: (text) => { err += text; }, cwd: workDir }), 1);
     assert.equal(out, '');
-    assert.ok(err.startsWith(`参数无效：${fact}。`), err);
-    assert.ok(err.trimEnd().endsWith(form), err);
+    assert.ok(err.startsWith('Invalid parameters: --run plan-run/run.json is not a regular directory.'), err);
+    assert.ok(err.trimEnd().endsWith("Expected: --run '<run dir>' (directory containing run.json, not the run.json file)."), err);
     const cli = spawnSync(process.execPath, [fileURLToPath(new URL('./task-brief.ts', import.meta.url)), '--role', '脚本编写', '--case', 'case-101', '--brief', 'briefs/01.md', '--out', 'plans/01.json', '--task-file', 'tasks/01.md', '--run', 'plan-run/run.json'], { cwd: workDir, encoding: 'utf8', env: { NODE_NO_WARNINGS: '1' } });
     assert.equal(cli.status, 1, cli.stdout);
     assert.ok(cli.stderr.startsWith('参数无效：--run plan-run/run.json 不是普通目录。'), cli.stderr);

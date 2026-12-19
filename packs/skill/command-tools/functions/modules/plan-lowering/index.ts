@@ -141,24 +141,24 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
 /** Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata, quote.text, or rule-derivable manual cleanup. */
 export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string> } = {}): PlanLoweringProblem[] {
   const problems: PlanLoweringProblem[] = [], push = (code: string, pointer: string, message: string) => problems.push({ code, pointer, message });
-  if (!isRecord(ir) || ir.schema !== PLAN_IR_SCHEMA_VERSION) { push('invalid_ir', '', '计划 IR 必须带 schema: "plan-ir@1"'); return problems; }
-  for (const key of FORBIDDEN_ROOT_KEYS) if (Object.hasOwn(ir, key)) push('forbidden_runtime_metadata', `/${key}`, `模型 IR 禁止手写运行期字段 ${key}`);
+  if (!isRecord(ir) || ir.schema !== PLAN_IR_SCHEMA_VERSION) { push('invalid_ir', '', 'Plan IR requires schema: "plan-ir@1"'); return problems; }
+  for (const key of FORBIDDEN_ROOT_KEYS) if (Object.hasOwn(ir, key)) push('forbidden_runtime_metadata', `/${key}`, `Runtime field ${key} is populated by lowering; omit it from model IR`);
   const bedIps = bedAddressSet(options.bed, options.leases, options.now);
   const scan = (node: unknown, ptr: string, checkBed: boolean): void => {
     if (typeof node === 'string') {
       for (const tok of extractIpTokens(node)) {
-        if (isRfc3849Literal(tok)) push('forbidden_rfc3849_literal', ptr, `模型 IR 禁止填写 RFC 3849 保留地址 ${tok}；请改用 address_bindings 与 \${addr:<key>}`);
-        else if (checkBed && (() => { const p = addressKeyOf(tok); return p && bedIps.has(p.key); })()) push('forbidden_bed_literal', ptr, `模型 IR 禁止硬编码测试环境地址 ${tok}；请改用 address_bindings 与 \${addr:<key>}`);
+        if (isRfc3849Literal(tok)) push('forbidden_rfc3849_literal', ptr, `RFC 3849 reserved address ${tok} is not allowed in model IR; use address_bindings and \${addr:<key>}`);
+        else if (checkBed && (() => { const p = addressKeyOf(tok); return p && bedIps.has(p.key); })()) push('forbidden_bed_literal', ptr, `Hardcoded test-environment address ${tok} is not allowed in model IR; use address_bindings and \${addr:<key>}`);
       }
       return;
     }
     if (Array.isArray(node)) { node.forEach((v, i) => scan(v, `${ptr}/${i}`, checkBed)); return; }
     if (!isRecord(node)) return;
-    if (ptr.endsWith('/quote') && typeof node.text === 'string') push('forbidden_quote_literal', ptr, '模型 IR 禁止手写 quote.text；请改写 locator（QuoteLocator）由程序逐字切片');
+    if (ptr.endsWith('/quote') && typeof node.text === 'string') push('forbidden_quote_literal', ptr, 'quote.text is sliced by lowering; provide a QuoteLocator in locator instead');
     for (const [k, v] of Object.entries(node)) {
       if (k === 'author_case_literal') continue;
-      if (k === 'scope_root') push('forbidden_runtime_metadata', `${ptr}/scope_root`, '模型 IR 禁止手写 scope_root');
-      else if (k === 'cleanup' && ir.cleanup_mode !== 'manual') push('forbidden_manual_cleanup', `${ptr}/cleanup`, 'cleanup_mode 为 auto/none 时禁止在步骤里手写 cleanup 字段');
+      if (k === 'scope_root') push('forbidden_runtime_metadata', `${ptr}/scope_root`, 'scope_root is populated by lowering; omit it from model IR');
+      else if (k === 'cleanup' && ir.cleanup_mode !== 'manual') push('forbidden_manual_cleanup', `${ptr}/cleanup`, 'cleanup_mode is auto/none; omit per-step cleanup fields');
       else scan(v, `${ptr}/${k}`, checkBed && !(ptr.startsWith('/address_bindings') && k === 'literal' && node.role === 'custom'));
     }
   };
@@ -173,7 +173,7 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
       const t = isRecord(m) && typeof m.step_or_block_id === 'string' ? targets.get(m.step_or_block_id) : undefined;
       if (!t?.line) return;
       if (isReadOnlyCommand(t.line, options.policy) || deriveInverseCommand(t.line, options.policy, options.catalogPaths) !== null || isRunnerCovered(options.runnerCleanup, t.object, t.line)) {
-        push('manual_cleanup_not_allowed', `/manual_cleanup_blocks/${idx}`, `${m.step_or_block_id} 已有规则可推导撤销命令或执行器清理，不能使用 manual cleanup`);
+        push('manual_cleanup_not_allowed', `/manual_cleanup_blocks/${idx}`, `${m.step_or_block_id} already has a rule-derived undo command or executor cleanup; manual cleanup does not apply`);
       }
     });
   }
@@ -224,10 +224,10 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
     for (const key of [...remaining]) {
       const spec = bindings[key]!;
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
-      if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `同网段引用 ${spec.same_subnet_as} 未声明或成环` });
+      if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `same_subnet_as target ${spec.same_subnet_as} is undeclared or cyclic` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null, pick = pickAddressCandidate(spec, reqSubnet, ctx, seatOrdinal);
-        if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT：找不到满足 ${spec.role}/${spec.family}${reqSubnet ? `（同网段 ${reqSubnet}）` : ''} 的可用测试环境地址` });
+        if (!pick) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
         else {
           resolved.set(key, pick);
           if (spec.author_case_literal) {
@@ -238,13 +238,13 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       }
       remaining.delete(key); progressed = true;
     }
-    if (!progressed) { for (const k of remaining) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${k}`, message: 'address_bindings 存在同网段依赖环' }); break; }
+    if (!progressed) { for (const k of remaining) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${k}`, message: 'address_bindings contains a same_subnet_as dependency cycle' }); break; }
   }
   return { resolved, replacements, problems };
 }
 
 function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, pointer: string, problems: PlanLoweringProblem[]): T {
-  if (typeof value === 'string') return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => resolved.get(k)?.ip ?? (problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` }), m)) as unknown as T;
+  if (typeof value === 'string') return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (m, k: string) => resolved.get(k)?.ip ?? (problems.push({ code: 'address_binding_unresolved', pointer, message: `Undeclared address placeholder \${addr:${k}}` }), m)) as unknown as T;
   if (Array.isArray(value)) return value.map((v, i) => substituteAddressTokens(v, resolved, `${pointer}/${i}`, problems)) as unknown as T;
   if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteAddressTokens(v, resolved, `${pointer}/${k}`, problems)])) as unknown as T;
   return value;
@@ -254,22 +254,22 @@ function resolveQuoteLocator(locator: QuoteLocator, ctx: PlanLoweringContext, po
   let reference = '', source = '';
   if ('atom_id' in locator) {
     const atom = ctx.atoms?.find((a) => a.atom_id === locator.atom_id);
-    if (!atom) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT：找不到 atom_id ${locator.atom_id}` }); return null; }
+    if (!atom) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT: atom_id ${locator.atom_id} not found` }); return null; }
     reference = atom.reference; source = atom.text;
   } else {
     reference = locator.reference;
     const raw = ctx.knowledgeTexts.get(reference);
-    if (raw === undefined) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT：冻结知识里找不到引文 ${reference}` }); return null; }
+    if (raw === undefined) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT: reference ${reference} not found in frozen knowledge` }); return null; }
     source = raw;
     if (locator.line_range) {
       const [s, e] = locator.line_range, lines = source.split(/\r?\n/);
-      if (s < 1 || e < s || e > lines.length) { problems.push({ code: 'quote_locator_out_of_range', pointer, message: `line_range [${s}, ${e}] 超出共 ${lines.length} 行` }); return null; }
+      if (s < 1 || e < s || e > lines.length) { problems.push({ code: 'quote_locator_out_of_range', pointer, message: `line_range [${s}, ${e}] out of range (1..${lines.length})` }); return null; }
       source = lines.slice(s - 1, e).join('\n');
     }
   }
   if (locator.span) {
     const [s, e] = locator.span;
-    if (s < 0 || e <= s || e > source.length) { problems.push({ code: 'quote_locator_out_of_range', pointer, message: `span [${s}, ${e}] 超出共 ${source.length} 字符` }); return null; }
+    if (s < 0 || e <= s || e > source.length) { problems.push({ code: 'quote_locator_out_of_range', pointer, message: `span [${s}, ${e}] out of range (0..${source.length})` }); return null; }
     source = source.slice(s, e);
   }
   return { reference, text: source };
@@ -302,9 +302,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const e = entries[i]!;
       if (!e.line || !isCliCall(e.object, e.method) || isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line) === false) continue;
       const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths), covered = isRunnerCovered(ctx.runnerCleanup, e.object, e.line);
-      if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id}（${e.line}）存在需清理的配置改动，不能设为 cleanup_mode: "none"` }); continue; }
+      if (cleanupMode === 'none') { if (inv?.isPaired || (!covered && ctx.policy)) problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id} (${e.line}) modifies configuration and requires cleanup; cannot use cleanup_mode: "none"` }); continue; }
       if (inv && (inv.isPaired || !covered)) out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: inv.command, refs: e.refs });
-      else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id}（${e.line}）缺声明撤销命令且未被执行器清理覆盖；请在产品规则声明或改用 cleanup_mode: "manual"` });
+      else if (!inv && !covered && ctx.policy) problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}) has no declared undo rule or executor cleanup; declare a product rule or use cleanup_mode: "manual"` });
     }
     return out;
   };

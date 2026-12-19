@@ -54,6 +54,6 @@ test('a history file the previous version wrote is named as one', async t => {
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'history.json'), JSON.stringify(older));
   const prior = await loadPriorDeviceHistory(directory, '1001', directory);
-  assert.match(JSON.stringify(prior), /history\.json 是升级前的包写的/);
-  assert.match(JSON.stringify(prior), /download-run 重新取历次测试执行的回传/);
+  assert.match(JSON.stringify(prior), /history\.json in the run directory was written by an older pack version/);
+  assert.match(JSON.stringify(prior), /download-run --replace/);
 });

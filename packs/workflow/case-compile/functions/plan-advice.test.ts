@@ -17,10 +17,10 @@ test('addresses are read as whole literals', () => {
 test('a host that reaches an address configured under a feature whose switch was never set is told so once', () => {
   const advice = planAdvice({ ...base, device: ['alpha sub enable', 'alpha listen 192.0.2.70', 'alpha sub key "k" 1024', 'alpha sub disable'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.70 other'] });
   assert.equal(advice.length, 1);
-  assert.match(advice[0], /主机命令访问 192\.0\.2\.70/);
-  assert.match(advice[0], /没有执行“alpha on”或“alpha off”/);
-  assert.doesNotMatch(advice[0], /必须|一定|不要|不得|禁止|务必|应当|在这些配置之前|恢复/);
-  assert.match(advice[0], /由“alpha listen”配置/);
+  assert.match(advice[0], /Host command accesses 192\.0\.2\.70/);
+  assert.match(advice[0], /runs neither "alpha on" nor "alpha off"/);
+  assert.doesNotMatch(advice[0], /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
+  assert.match(advice[0], /configured by "alpha listen"/);
 });
 
 test('the switch command itself, with either value, answers the advice', () => {
@@ -30,7 +30,7 @@ test('the switch command itself, with either value, answers the advice', () => {
 test('a nested switch is asked for only by a command under it', () => {
   const advice = planAdvice({ ...base, device: ['alpha on', 'alpha sub key 192.0.2.70'], other: ['probe 192.0.2.70'] });
   assert.equal(advice.length, 1);
-  assert.match(advice[0], /“alpha sub enable”或“alpha sub disable”/);
+  assert.match(advice[0], /"alpha sub enable" nor "alpha sub disable"/);
 });
 
 test('a feature without a switch in the tree gives no advice', () => {
@@ -40,8 +40,8 @@ test('a feature without a switch in the tree gives no advice', () => {
 test('an address no device command of the case configured is named, and the plan is not refused for it', () => {
   const advice = planAdvice({ ...base, device: ['alpha on', 'alpha listen 192.0.2.71'], other: ['probe name @192.0.2.70', 'probe @2001:db8::70 name'] });
   assert.equal(advice.length, 2);
-  assert.match(advice[0], /192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
-  for (const line of advice) assert.doesNotMatch(line, /必须|一定|不要|不得|禁止|务必|应当|先在|再交|不用改|加上|设置开关/);
+  assert.match(advice[0], /192\.0\.2\.70, which does not appear in any device command/);
+  for (const line of advice) assert.doesNotMatch(line, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
   assert.match(advice[1], /2001:db8::70/);
 });
 
@@ -54,9 +54,9 @@ test('an address no device command of the plan holds is said together with the r
   ];
   const advice = planAdvice({ ...base, device: ['alpha sub key "k" 1024'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.99 name'], siblings });
   assert.equal(advice.length, 2);
-  assert.equal(advice[0], '主机命令访问 192.0.2.70；本条的设备命令里没有出现这个地址。设备在每条用例开始前会被清理。同一次编译里已过全部关口的计划 cases/01/ready/01.json、cases/03/ready/03.json 的设备命令里有这个地址');
-  assert.equal(advice[1], '主机命令访问 192.0.2.99；本条的设备命令里没有出现这个地址。设备在每条用例开始前会被清理', 'no ready plan holds this one, so nothing is added');
-  for (const line of advice) assert.doesNotMatch(line, /必须|一定|不要|不得|禁止|务必|应当|照抄|参照/);
+  assert.equal(advice[0], 'Host command accesses 192.0.2.70, which does not appear in any device command of this plan; devices are reset before each case. Ready plans in this compile containing 192.0.2.70: cases/01/ready/01.json, cases/03/ready/03.json.');
+  assert.equal(advice[1], 'Host command accesses 192.0.2.99, which does not appear in any device command of this plan; devices are reset before each case.', 'no ready plan holds this one, so nothing is added');
+  for (const line of advice) assert.doesNotMatch(line, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
 });
 
 test('a plan without host commands or without addresses gives no advice', () => {
@@ -65,7 +65,7 @@ test('a plan without host commands or without addresses gives no advice', () => 
 });
 
 // Long names of a fixed length: the same fixed parts with two lengths in one plan are said once, with where each length is used.
-const NEXT_STEP = '本意是同一个名字就用同一个定长占位；本意不同就保留';
+const NEXT_STEP = 'Use one placeholder if they name the same object, or keep them distinct if intentional.';
 const long = (placeholder: string) => expandText(placeholder).text;
 const at = (path: string) => `/slots/plan/0/data/${path}`;
 
@@ -77,8 +77,8 @@ test('names that share their fixed parts and differ in length are one line: the 
     { pointer: at('steps/3/keywords/name'), text: long('{{domain:204|pfx|sfx}}') },
     { pointer: at('steps/4/args/0'), text: 'show host example.com' },
   ]);
-  assert.deepEqual(advice, [`固定部分相同的定长名字有 2 种长度：200 字符（{{domain:200|pfx|sfx}}）用在 ${at('steps/0/args/0')}、${at('steps/1/args/0')}；204 字符（{{domain:204|pfx|sfx}}）用在 ${at('steps/2/args/0')}、${at('steps/3/keywords/name')}；${NEXT_STEP}`]);
-  assert.doesNotMatch(advice[0]!, /必须|一定|不得|禁止|务必|应当/, 'it says what the plan holds and leaves the decision to the writer');
+  assert.deepEqual(advice, [`Fixed-length names with identical fixed parts appear in 2 lengths: 200 chars ({{domain:200|pfx|sfx}}) at ${at('steps/0/args/0')}, ${at('steps/1/args/0')}; 204 chars ({{domain:204|pfx|sfx}}) at ${at('steps/2/args/0')}, ${at('steps/3/keywords/name')}. ${NEXT_STEP}`]);
+  assert.doesNotMatch(advice[0]!, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i, 'it says what the plan holds and leaves the decision to the writer');
 });
 
 test('one length, other fixed parts, ordinary names and a name used twice in one string give no advice', () => {
@@ -98,10 +98,10 @@ test('each group of names is its own line, in order of their lengths, and a long
     { pointer: '/c', text: long('{{domain:100|pfx|sfx}}') }, { pointer: '/d', text: long('{{domain:101|pfx|sfx}}') },
   ]);
   assert.equal(lines.length, 2);
-  assert.ok(lines[0]!.startsWith('固定部分相同的定长名字有 2 种长度：64 字符（{{name:64|pool_}}）用在 /b；70 字符（{{name:70|pool_}}）用在 /a；'), lines[0]);
-  assert.ok(lines[1]!.includes('100 字符（{{domain:100|pfx|sfx}}）用在 /c；101 字符'), lines[1]);
+  assert.ok(lines[0]!.startsWith('Fixed-length names with identical fixed parts appear in 2 lengths: 64 chars ({{name:64|pool_}}) at /b; 70 chars ({{name:70|pool_}}) at /a.'), lines[0]);
+  assert.ok(lines[1]!.includes('100 chars ({{domain:100|pfx|sfx}}) at /c; 101 chars'), lines[1]);
   const many = lengthAdvice([...Array.from({ length: 8 }, (_, n) => ({ pointer: `/p/${n}`, text: long('{{name:64}}') })), { pointer: '/q', text: long('{{name:65}}') }]);
-  assert.ok(many[0]!.includes('64 字符（{{name:64}}）用在 /p/0、/p/1、/p/2、/p/3、/p/4、/p/5 等共 8 处；65 字符'), many[0]);
+  assert.ok(many[0]!.includes('64 chars ({{name:64}}) at /p/0, /p/1, /p/2, /p/3, /p/4, /p/5 (8 total); 65 chars'), many[0]);
 });
 
 test('the strings a plan sends are found at the place they have in the plan file, for steps as for blocks', () => {
@@ -138,7 +138,7 @@ test('the advice names both lengths of the shape of a real run: the shorter name
     { pointer: at('steps/2/args/0'), text: `widget host x1.${wrong}` },
     { pointer: at('steps/3/args/0'), text: `widget host ${right}` },
   ]);
-  assert.deepEqual(advice, [`固定部分相同的定长名字有 2 种长度：200 字符（{{domain:200|pfx|sfx}}）用在 ${at('steps/0/args/0')}、${at('steps/1/args/0')}、${at('steps/3/args/0')}；204 字符（{{domain:204|pfx|sfx}}）用在 ${at('steps/2/args/0')}；${NEXT_STEP}`]);
+  assert.deepEqual(advice, [`Fixed-length names with identical fixed parts appear in 2 lengths: 200 chars ({{domain:200|pfx|sfx}}) at ${at('steps/0/args/0')}, ${at('steps/1/args/0')}, ${at('steps/3/args/0')}; 204 chars ({{domain:204|pfx|sfx}}) at ${at('steps/2/args/0')}. ${NEXT_STEP}`]);
   assert.equal(lengthAdvice([{ pointer: '/a', text: `x1.${right}` }, { pointer: '/b', text: `x1.${wrong}` }]).length, 1, 'tokens with the same extra characters and no name alone are one group of fixed parts as well');
   assert.deepEqual(lengthAdvice([{ pointer: '/a', text: right }, { pointer: '/b', text: `x1.${right}` }]), [], 'the same name behind other characters is the same name');
   assert.deepEqual(lengthAdvice([{ pointer: '/a', text: right }, { pointer: '/b', text: `z${wrong}` }]), [], 'a name glued to a word is another name');

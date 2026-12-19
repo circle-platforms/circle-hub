@@ -54,12 +54,12 @@ function decodedOffsets(text: string, token: JsonToken): number[] {
 export type QuoteNode = { selector: string; parent: number | null; data: unknown };
 /** Prepare candidates in one selected node; the Hub independently verifies any submitted evidence. */
 export function originalQuoteLocator(raw: string, sha256: string, nodes: QuoteNode[]) {
-  if (createHash('sha256').update(raw, 'utf8').digest('hex') !== sha256) throw new Error('读取的文本不能重算原件摘要；需要原始 UTF-8 字节读取通路');
+  if (createHash('sha256').update(raw, 'utf8').digest('hex') !== sha256) throw new Error('Read text does not match source_sha256; read original UTF-8 bytes directly');
   const bytes = new TextEncoder().encode(raw), offsets = utf8Offsets(raw);
   let token = jsonTokens(raw); let parsed = raw; let rebased: number[] | undefined;
   if (typeof token.value === 'string') { rebased = decodedOffsets(raw, token); parsed = token.value; token = jsonTokens(parsed); }
   const byteAt = (index: number) => offsets[rebased ? rebased[index] : index];
-  const roots = token.object?.get('root'); if (!roots) throw new Error('原件没有 root');
+  const roots = token.object?.get('root'); if (!roots) throw new Error('Source JSON is missing root');
   const ranges: Array<{ start: number; end: number; text: string | null; offsets: number[] | null }> = [];
   const stack = [roots];
   while (stack.length) {
@@ -68,7 +68,7 @@ export function originalQuoteLocator(raw: string, sha256: string, nodes: QuoteNo
     const children = node.object?.get('children')?.array ?? [];
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
   }
-  if (ranges.length !== nodes.length) throw new Error('原件与冻结节点树不一致');
+  if (ranges.length !== nodes.length) throw new Error('Source node count does not match parsed node tree');
   const selectors = new Map(nodes.map((n, i) => [n.selector, i]));
   return (path: string, text: string): QuoteEvidence[] => {
     const field = path.endsWith('/@text');

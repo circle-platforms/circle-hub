@@ -75,7 +75,7 @@ test('plan snapshots refuse cross-case files and compute crisp chronological dif
 
   assert.throws(
     () => parsePriorPlanSnapshot(makePlan(OTHER_CASE_ID, 'show widget', 'show widget', 'ok'), ids, 'plans-r1/01.json'),
-    /不能混入其他测试用例计划/,
+    /cannot mix another case's plan/,
   );
 });
 
@@ -390,7 +390,7 @@ test('D2 & Section 6: short missing steps cite not-found (not 12,000 truncation)
   const nearEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: rDoc, caseIds: ids, sessionTexts: sess(near12kBody), logText: null, logPath: null, priorPlan: plan })!;
   assert.equal(nearEv.stepExcerpts[0]!.missingNotice, MISSING_STEP_TRUNCATION_MSG);
 
-  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('demo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /不属于同一次运行/);
+  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('demo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /from different runs/);
 });
 
 test('the commands a runner types by itself, a mode switch or one its log shows outside the steps, do not make a session look like another run\'s', () => {
@@ -407,10 +407,10 @@ test('the commands a runner types by itself, a mode switch or one its log shows 
   });
   assert.ok(extractCaseDeviceEvidence(given('demo#widget enter\ndemo(config)#widget leave\ndemo#\n', null)), 'a line after which the prompt changes switched the mode');
   assert.ok(extractCaseDeviceEvidence(given('demo#widget enter\ndemo(config)#exit\n', null)), 'a last line after which the session ends left it');
-  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\n', null)), /不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“widget wipe all”等其他命令）/, 'a last command that printed output is still a command of the session');
+  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'a last command that printed output is still a command of the session');
   const log = ['2026-01-01 00:00:01 192.0.2.10 - sends command in config: widget wipe all', '2026-01-01 00:00:02 #######   step1: 合成步骤一', '2026-01-01 00:00:02 192.0.2.10 - sends command in config: widget setup-early'].join('\n');
   assert.ok(extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', log)), 'the log shows the runner sent it before the first step');
-  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', null)), /不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“widget wipe all”等其他命令）/, 'without the log nothing says the runner sent it');
+  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'without the log nothing says the runner sent it');
 });
 
 test('a refused command the runner sent by itself, outside the announced steps, is shown as the runner\'s and is not held against the pair of plan and returns', () => {
@@ -434,9 +434,9 @@ test('a refused command the runner sent by itself, outside the announced steps, 
   const evidence = extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget wipe all', token: 'wipe', prompt: 'demo#' }], execution_refused: [{ session: 'dut0.txt', command: 'widget wipe peers', prompt: 'demo(config)#', reply: ['Failed to execute the command'] }] }, log))!;
   assert.deepEqual(evidence.syntaxRejected.map((item) => [item.command, item.runner_own]), [['widget wipe all', true]]);
   assert.deepEqual(evidence.executionRefused.map((item) => [item.command, item.runner_own]), [['widget wipe peers', true]]);
-  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget wipe all', token: 'wipe', prompt: 'demo#' }] }, null)), /不属于同一次运行（syntax_rejected 命令“widget wipe all”不在该计划步骤中）/);
+  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget wipe all', token: 'wipe', prompt: 'demo#' }] }, null)), /from different runs \(syntax_rejected command "widget wipe all" not in plan steps\)/);
   const otherPlan = log.replace('sends command in enable: show widget summary', 'sends command in config: widget from another plan');
-  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget from another plan', token: 'from', prompt: 'demo#' }] }, otherPlan)), /不属于同一次运行（syntax_rejected 命令“widget from another plan”不在该计划步骤中）/);
+  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget from another plan', token: 'from', prompt: 'demo#' }] }, otherPlan)), /from different runs \(syntax_rejected command "widget from another plan" not in plan steps\)/);
   const beneath = extractCaseDeviceEvidence(given({ execution_refused: [{ session: 'dut0.txt', command: 'widget enter', prompt: 'demo#', reply: ['Someone else holds it.', 'Failed to execute the command'] }], syntax_rejected: [{ session: 'dut0.txt', command: 'widget setup-early', token: 'widget', prompt: 'demo#' }] }, log))!;
   assert.deepEqual(beneath.executionRefused.map((item) => [item.command, item.runner_own, item.unlogged]), [['widget enter', true, true]]);
   assert.deepEqual(beneath.syntaxRejected.map((item) => [item.command, item.runner_own, item.unlogged]), [['widget setup-early', undefined, undefined]], 'a step\'s own command stays the plan\'s');
@@ -445,8 +445,8 @@ test('a refused command the runner sent by itself, outside the announced steps, 
   const job = (run: string, row: Record<string, unknown>) => ({ ...given(row, null), returnsIndex: { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'e'.repeat(64), plan_run: run, rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' }, ...row }] }] } });
   const unexplained = { syntax_rejected: [{ session: 'dut0.txt', command: 'widget nobody accounts for', token: 'nobody', prompt: 'demo#' }] };
   assert.ok(extractCaseDeviceEvidence({ ...job('run_01cccccccccccccccccccccccc', unexplained), priorPlan: ran('run_01cccccccccccccccccccccccc') }));
-  assert.throws(() => extractCaseDeviceEvidence({ ...job('run_01dddddddddddddddddddddddd', unexplained), priorPlan: ran('run_01cccccccccccccccccccccccc') }), /不属于同一次运行（plan_run 不一致：run_01cccccccccccccccccccccccc != run_01dddddddddddddddddddddddd）/);
-  assert.throws(() => extractCaseDeviceEvidence(job('run_01cccccccccccccccccccccccc', unexplained)), /不属于同一次运行（syntax_rejected 命令“widget nobody accounts for”不在该计划步骤中）/, 'a plan that does not say its run is still guessed');
+  assert.throws(() => extractCaseDeviceEvidence({ ...job('run_01dddddddddddddddddddddddd', unexplained), priorPlan: ran('run_01cccccccccccccccccccccccc') }), /from different runs \(plan_run mismatch: run_01cccccccccccccccccccccccc != run_01dddddddddddddddddddddddd\)/);
+  assert.throws(() => extractCaseDeviceEvidence(job('run_01cccccccccccccccccccccccc', unexplained)), /from different runs \(syntax_rejected command "widget nobody accounts for" not in plan steps\)/, 'a plan that does not say its run is still guessed');
   const twice = log.replace('widget wipe all', 'widget setup-early');
   assert.ok(!runnerOwnLogCommands(twice).has('widget setup-early'));
 });

@@ -56,7 +56,7 @@ test('failure-attribution manifest, schemas, role spec, and caller-agnostic CLI 
     });
     assert.equal(cliCheck.declarations, 1);
     assert.equal(await runFailureAttributionCli(['check', '--item', 'c-1', '--notes', 'missing.json'], { cwd: work, out: () => {}, err: (s) => { err = s; } }), 66);
-    assert.match(err, /^不存在：.*。下一步：/);
+    assert.match(err, /^Not found: .*\. Next: /);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

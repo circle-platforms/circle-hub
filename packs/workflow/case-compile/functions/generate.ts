@@ -39,16 +39,16 @@ export function recipeDigest(recipes: unknown[]): string {
 /** Rows are constructed only here; the independent workbook reader does not call this routine to interpret input. */
 export function generateWorkbook(input: GenerationInput): Uint8Array { return generateWorkbookSet([input]); }
 export function generateWorkbookSet(given: GenerationInput[], options: { merged?: boolean } = {}): Uint8Array {
-  if (!given.length) reject('/cases', '至少一个已核验用例才可生成');
+  if (!given.length) reject('/cases', '至少一个已检查用例才可生成');
   const inputs = volumeOrder(given).ordered;
   const first = inputs[0]; const { contract, profile } = first; const many = inputs.length > 1;
   const at = (k: number, pointer: string) => many ? `/cases/${given.indexOf(inputs[k])}${pointer}` : pointer;
-  for (const [k, input] of inputs.entries()) if (input.contract.pinned.identity !== contract.pinned.identity || input.contract.runtimeVersion !== contract.runtimeVersion || canonicalJson(input.profile) !== canonicalJson(profile) || (!options.merged && input.plan_run !== first.plan_run) || input.build !== first.build || input.generator !== first.generator) reject(at(k, '/context'), '同一份工作簿的用例必须共用同一合约、配置、计划运行、构建和生成器');
+  for (const [k, input] of inputs.entries()) if (input.contract.pinned.identity !== contract.pinned.identity || input.contract.runtimeVersion !== contract.runtimeVersion || canonicalJson(input.profile) !== canonicalJson(profile) || (!options.merged && input.plan_run !== first.plan_run) || input.build !== first.build || input.generator !== first.generator) reject(at(k, '/context'), '同一份工作簿的用例必须共用同一执行器规则、配置、计划运行、构建和生成器');
   if (new Set(inputs.map((input) => input.fields.autoid)).size !== inputs.length) reject('/cases', '同一份工作簿里的 autoid 重复');
   if (first.generator !== undefined && first.generator !== GENERATOR) reject('/generator', '生成器版本与当前包版本不符');
   const planRuns = [...new Set(inputs.map((input) => input.plan_run))];
   if (planRuns.some((run) => !run || !run.startsWith('run_') || /[\r\n]/.test(run)) || !first.build || /[\r\n]/.test(first.build)) reject('/context', '缺少已满足的计划运行号或锁定构建');
-  if (contract.pinned.identity !== profile.digest || contract.runtimeVersion !== profile.runtimeVersion) reject('/identity', '合约身份与配置不符');
+  if (contract.pinned.identity !== profile.digest || contract.runtimeVersion !== profile.runtimeVersion) reject('/identity', '执行器规则身份与配置不符');
   if(profile.seats.some(seat=>!Number.isSafeInteger(seat.ordinal)||seat.ordinal<0||seat.ordinal>=profile.device_count))reject('/profile/seats','框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象序号超出冻结预检容量');
   const plans: PlanSlots[] = inputs.map((input, k) => { const read = readSlots(input.slots); if (!read.ok) reject(at(k, '/slots'), read.problems[0].pointer + ' ' + read.problems[0].message); return read.ok ? read.slots : input.slots; });
   const digest = recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
@@ -77,7 +77,7 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
   return (profile.preparation ?? []).map((call, i) => {
     const at = `/profile/preparation/${i}`;
     const method = runtimeMethod(contract, call.object, call.method); const allowed = allowedCall(profile, call.object, call.method);
-    if (!method || !allowed) return reject(at, '测试执行前的调用必须是合约启用且配置了参数角色的调用');
+    if (!method || !allowed) return reject(at, '测试执行前的调用必须是执行器规则启用且配置了参数角色的调用');
     const bound = bindArguments(method, call, at); if (bound.problems.length) reject(bound.problems[0].pointer, bound.problems[0].message);
     for (const value of bound.values) if ((allowed.unsupplied ?? []).includes(value.name) || !Object.hasOwn(allowed.parameters, value.name) || ['executor_return', 'literal_assertion', 'wait'].includes(allowed.parameters[value.name])) reject(value.pointer, '测试执行前的调用只能填写配置了角色的设备命令和执行器选项参数');
     const seat = profile.seats.find((v) => v.object === call.object);
@@ -98,7 +98,7 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
   const steps: WorkbookStepRow[] = [];
   for (const [i, step] of slots.steps.entries()) {
     const method = runtimeMethod(contract, step.object, step.method); const allowed = allowedCall(profile, step.object, step.method);
-    if (!method) reject(at(`/steps/${i}`), '步骤必须是合约启用的调用');
+    if (!method) reject(at(`/steps/${i}`), '步骤必须是执行器规则启用的调用');
     if (!allowed) reject(at(`/steps/${i}`), '启用调用缺少参数角色配置，请先在配置里给参数定角色');
     if (Object.values(allowed!.parameters).some((v) => v === 'literal_assertion')) reject(at(`/steps/${i}`), '断言只写入 expects，不能直接写在 steps');
     const bound = bindArguments(method!, step, at(`/steps/${i}`), new Set(Object.entries(allowed!.parameters).filter(([, role]) => role === 'executor_return').map(([name]) => name))); if (bound.problems.length) reject(bound.problems[0].pointer, bound.problems[0].message);

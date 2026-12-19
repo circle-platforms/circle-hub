@@ -64,7 +64,7 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: 'a2541b593ff30a016295c46eff56711757b02e1483263d075a4f5daeaf4cec23',
+  snippetSha256: '084efecb5cee6fd63ec57ea940332b7d19e636162f46ccaaa68f67094d6cfe09',
   reviewer: 'Claude', date: '2026-12-19',
   reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核：仅同类函数内文案统一，调用本身没有变。',
 }, {

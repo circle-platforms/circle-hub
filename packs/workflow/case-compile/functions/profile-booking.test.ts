@@ -31,8 +31,8 @@ test('a profile of another bed than the booked one is a problem at /bed that nam
   assert.equal(bookingProblem({ bed: 'bed-a' }, { entries: [lease('bed/bed-a/lb1')] }), null);
   const problem = bookingProblem({ bed: 'bed-a' }, { entries: [lease('bed/bed-b/lb1')] });
   assert.equal(problem?.pointer, '/bed');
-  assert.equal(problem?.message, '运行环境配置属于测试环境 bed-a，本谱系预订的是 bed-b');
-  assert.match(problem?.fix ?? '', /绑定属于 bed-b 的运行环境配置命名文档/);
+  assert.equal(problem?.message, '测试环境配置属于测试环境 bed-a，本谱系预订的是 bed-b');
+  assert.match(problem?.fix ?? '', /绑定属于 bed-b 的测试环境配置命名文档/);
   assert.match(problem?.fix ?? '', /请按本次预订的执行器登记重新开编译/);
 });
 
@@ -40,7 +40,7 @@ test('the start refuses a profile of another bed than the booked one, at /inputs
   const refused = projectItems(startInput([lease('bed/bed-other/lb1')])) as { error?: { code: string; message: string; fix: string; pointer?: string } };
   assert.equal(refused.error?.code, 'case-compile.profile_invalid', JSON.stringify(refused).slice(0, 400));
   assert.equal(refused.error?.pointer, '/inputs/profile');
-  assert.match(refused.error!.message, new RegExp(`/bed：运行环境配置属于测试环境 ${profileBed}，本谱系预订的是 bed-other`));
+  assert.match(refused.error!.message, new RegExp(`/bed：测试环境配置属于测试环境 ${profileBed}，本谱系预订的是 bed-other`));
   const booked = projectItems(startInput([lease(`bed/${profileBed}/lb1`)])) as { error?: unknown; items?: unknown[] };
   assert.equal(booked.error, undefined, JSON.stringify(booked).slice(0, 400));
   assert.equal(booked.items?.length, 1);
@@ -55,6 +55,6 @@ test('the start takes a profile whose workbook template was saved with another i
   assert.equal(refused.error?.code, 'case-compile.profile_invalid', JSON.stringify(refused).slice(0, 400));
   assert.equal(refused.error?.pointer, '/inputs/profile');
   assert.match(refused.error!.message, /整份拒绝：\/workbook\/template：/);
-  assert.match(refused.error!.fix, /\/workbook\/template：请管理员换成能读出的运行器模板后重新发布这份配置/);
+  assert.match(refused.error!.fix, /\/workbook\/template：请管理员换成能读出的执行器模板后重新发布这份配置/);
   assert.equal((projectItems(startInput([lease(`bed/${profileBed}/lb1`)])) as { error?: unknown }).error, undefined);
 });

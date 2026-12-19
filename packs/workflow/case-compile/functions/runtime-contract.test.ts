@@ -79,12 +79,12 @@ test('a runtime-contract@2 document declares the pinned original: stripping the 
   const original = runtimeDocument(); const v2 = v2Document(original);
   const read = parseRuntimeContract(v2.document);
   assert.equal(read.ok, true, JSON.stringify(read)); if (!read.ok) return;
-  assert.equal(read.contract.pinned.identity, v2.originalIdentity, '钉住的身份是原合约的规范身份，不是 @2 重算的摘要');
+  assert.equal(read.contract.pinned.identity, v2.originalIdentity, '钉住的身份是原执行器规则的规范身份，不是 @2 重算的摘要');
   assert.notEqual(read.contract.digest, v2.originalIdentity);
   assert.equal(read.contract.pinned.bytes, v2.bytes);
   // Removing the additions recovers the original contract exactly: same canonical bytes, same identity.
   const recovered = stripAdditions(v2.document as Record<string, unknown>)!;
-  assert.equal(contractCanonical(recovered), v2.canonical, '去掉增补后逐字节恢复原合约的规范形式');
+  assert.equal(contractCanonical(recovered), v2.canonical, '去掉增补后逐字节恢复原执行器规则的规范形式');
   assert.equal(runtimeDigest(recovered), v2.originalIdentity);
 });
 test('stripping runtime.block_model recovers the original canonical digest and the @2 document still parses', () => {
@@ -221,7 +221,7 @@ for (const [name, value] of Object.entries({ 'another digest': 'b'.repeat(64), '
   const v2 = v2Document(runtimeDocument());
   const document = signRuntime({ ...v2.document, original: { ...v2.document.original, interface_sha256: value ?? v2.originalIdentity } });
   const read = parseRuntimeContract(document);
-  assert.equal(read.ok, false); if (!read.ok) assert.deepEqual(read.problems.map((problem) => [problem.pointer, problem.message]), [['/original/interface_sha256', '声明的接口身份与按原合约重算的不一致']]);
+  assert.equal(read.ok, false); if (!read.ok) assert.deepEqual(read.problems.map((problem) => [problem.pointer, problem.message]), [['/original/interface_sha256', '声明的接口身份与按原执行器规则重算的不一致']]);
 });
 for (const [name, mutate] of Object.entries({
   missing: (v: any) => { delete v.original; },

@@ -59,16 +59,16 @@ function assertCleanRelativePath(userPath: string): void {
   ) {
     throw new MindmapCallError(
       'permission_denied',
-      `工作区脑图路径必须在工作区相对路径之内（拒绝绝对或越权路径：${userPath.slice(0, 80)}）`,
-      '请提供工作区内的相对路径（如 workspace 或 workspace/cases.xmind）后重试',
+      `Workspace mindmap path must stay inside the workspace (rejected absolute or out-of-bounds path: ${userPath.slice(0, 80)})`,
+      'Pass a relative path inside the workspace (such as workspace or workspace/cases.xmind)',
     );
   }
   const normalized = posix.normalize(userPath);
   if (normalized === '..' || normalized.startsWith('../')) {
     throw new MindmapCallError(
       'permission_denied',
-      `工作区脑图路径不能使用 .. 跳出工作区（${userPath.slice(0, 80)}）`,
-      '请改用工作区内的相对路径后重试',
+      `Workspace mindmap path must not traverse outside the workspace with .. (${userPath.slice(0, 80)})`,
+      'Pass a relative path inside the workspace and retry',
     );
   }
 }
@@ -140,8 +140,8 @@ export async function readWorkspaceMindmaps(input: {
     const code = (error as NodeJS.ErrnoException)?.code;
     throw new MindmapCallError(
       code === 'ENOENT' ? 'not_found' : 'permission_denied',
-      '工作区根目录不存在或无法读取',
-      '请在工作区目录下运行或检查工作区路径权限后重试',
+      'Workspace root directory does not exist or cannot be read',
+      'Run from inside the workspace directory or check permissions and retry',
     );
   }
 
@@ -155,21 +155,21 @@ export async function readWorkspaceMindmaps(input: {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code === 'ENOENT' || code === 'ENOTDIR') {
-      throw new MindmapCallError('not_found', `工作区路径不存在：${relRequested}`, '确认工作区内目标目录或文件是否存在后重试');
+      throw new MindmapCallError('not_found', `Workspace path not found: ${relRequested}`, 'Verify the target directory or file exists inside the workspace and retry');
     }
-    throw new MindmapCallError('permission_denied', `无权读取工作区路径：${relRequested}`, '检查工作区目录权限后重试');
+    throw new MindmapCallError('permission_denied', `Cannot read workspace path: ${relRequested}`, 'Check directory permissions and retry');
   }
 
   if (!isInsideRoot(rootReal, targetReal)) {
-    throw new MindmapCallError('permission_denied', `工作区符号链接或路径指向了工作区之外（${relRequested}）`, '请将脑图放到工作区目录内后重试');
+    throw new MindmapCallError('permission_denied', `Workspace symlink or path points outside the workspace (${relRequested})`, 'Place the mindmap inside the workspace directory and retry');
   }
 
   const targetStat = await lstat(candidatePath);
   if (targetStat.isSymbolicLink()) {
     throw new MindmapCallError(
       'permission_denied',
-      `工作区脑图路径不能是符号链接（${relRequested}）`,
-      '请改用工作区内的真实目录或普通文件后重试',
+      `Workspace mindmap path cannot be a symlink (${relRequested})`,
+      'Use a real directory or regular file inside the workspace and retry',
     );
   }
   const maxDepth = Math.min(MAX_WORKSPACE_DEPTH, Math.max(0, input.maxDepth ?? MAX_WORKSPACE_DEPTH));
@@ -314,7 +314,7 @@ export async function searchMindmapsWithWorkspace(input: {
         location_kind: 'circle_workspace',
         name: targetPath,
         outcome: scan.truncated ? 'truncated' : 'searched',
-        ...(scan.truncated ? { detail: `扫描达到 ${MAX_WORKSPACE_FILES} 份上限` } : {}),
+        ...(scan.truncated ? { detail: `Scan reached the ${MAX_WORKSPACE_FILES}-file limit` } : {}),
       });
       for (const file of scan.files) {
         if (!file.report) continue;
@@ -344,14 +344,14 @@ export async function searchMindmapsWithWorkspace(input: {
           location_kind: 'circle_workspace',
           name: targetPath,
           outcome: 'searched',
-          detail: '目录为空或尚无脑图文件',
+          detail: 'Directory is empty or contains no mindmap files',
         });
       } else {
         searchedLocations.push({
           location_kind: 'circle_workspace',
           name: targetPath,
           outcome: error instanceof MindmapCallError && error.category === 'permission_denied' ? 'permission_denied' : 'unavailable',
-          detail: error instanceof Error ? error.message.slice(0, 200) : '扫描失败',
+          detail: error instanceof Error ? error.message.slice(0, 200) : 'Scan failed',
         });
       }
     }

@@ -53,8 +53,8 @@ export function bookingProblem(value: unknown, leases: unknown): Problem | null 
   if (!booked.length || !isRecord(value) || typeof value.bed !== 'string' || booked.includes(value.bed)) return null;
   return {
     pointer: '/bed',
-    message: `运行环境配置属于测试环境 ${value.bed}，本谱系预订的是 ${booked.join('、')}`,
-    fix: `绑定属于 ${booked.join('、')} 的运行环境配置命名文档；请按本次预订的执行器登记重新开编译`,
+    message: `测试环境配置属于测试环境 ${value.bed}，本谱系预订的是 ${booked.join('、')}`,
+    fix: `绑定属于 ${booked.join('、')} 的测试环境配置命名文档；请按本次预订的执行器登记重新开编译`,
   };
 }
 export function templateProblem(value: unknown): Problem | null {
@@ -65,20 +65,20 @@ export function templateProblem(value: unknown): Problem | null {
     return null;
   } catch (error) {
     if (!(error instanceof TemplateError)) throw error;
-    return { pointer: '/workbook/template', message: error.message, fix: '请管理员换成能读出的运行器模板后重新发布这份配置' };
+    return { pointer: '/workbook/template', message: error.message, fix: '请管理员换成能读出的执行器模板后重新发布这份配置' };
   }
 }
 export function parseProfile(value: unknown, contract: RuntimeContract, beds: readonly ManifestBed[]): ParsedProfile {
   const problems: Problem[] = [];
-  const issue = (pointer: string, message: string) => problems.push({ pointer, message, fix: '管理员按 runtime-profile@1 形状检查配置、启用合约及测试环境清单，重新发布后开始新运行' });
-  if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '运行环境配置不是对象', fix: '绑定发布的 runtime-profile@1 文档' }] };
+  const issue = (pointer: string, message: string) => problems.push({ pointer, message, fix: '管理员按 runtime-profile@1 形状检查配置、启用的执行器规则及测试环境清单，重新发布后开始新运行' });
+  if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '测试环境配置不是对象', fix: '绑定发布的 runtime-profile@1 文档' }] };
   if (value.schema !== FORMAT.profile_schema) issue('/schema', '不是 runtime-profile@1');
   if (typeof value.synthetic !== 'boolean') issue('/synthetic', '没有明确的 synthetic 布尔声明');
   if (value.trigger_types !== undefined) {
     if (!Array.isArray(value.trigger_types) || value.trigger_types.some((type) => typeof type !== 'string' || !FORMAT.trigger_types.includes(type)) || new Set(value.trigger_types).size !== (value.trigger_types as string[]).length) issue('/trigger_types', 'trigger_types 必须是无重复的包声明触发类型子集；显式空数组表示没有触发类型');
   }
   const runtime = isRecord(value.runtime) ? value.runtime : {};
-  if (runtime.minimum_version !== contract.runtimeVersion) issue('/runtime/minimum_version', '运行时版本与合约不符');
+  if (runtime.minimum_version !== contract.runtimeVersion) issue('/runtime/minimum_version', '运行时版本与执行器规则不符');
   for (const key of Object.keys(runtime)) if (key !== 'minimum_version') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version');
   if (!Number.isSafeInteger(value.device_count) || (value.device_count as number) < 1) issue('/device_count', '缺少只读预检的正整数设备数');
   const bed = beds.find((v) => v.name === value.bed);
@@ -90,7 +90,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   const closing = Array.isArray(workbook.closing_row) ? workbook.closing_row : [];
   if (closing.length !== FORMAT.header_columns || closing.some((v) => typeof v !== 'string' || v !== '' && !oneLine(v)) || !closing.some((v) => v !== '')) issue('/workbook/closing_row', '收尾行必须是九格文字，至少一格非空');
   if(closing[2]!==''&&(typeof closing[2]!=='string'||!/^[0-9]+$/.test(closing[2])||!Number.isSafeInteger(Number(closing[2]))||Number(closing[2])===1))problems.push({pointer:'/workbook/closing_row',message:'收尾行的 C 只能为空或不等于 1 的安全非负整数',fix:'管理员按 runtime-profile@1 修正收尾行后重新发布'});
-  if(workbook.template!==undefined&&(!isRecord(workbook.template)||typeof workbook.template.sha256!=='string'||!/^[a-f0-9]{64}$/.test(workbook.template.sha256)||typeof workbook.template.xlsx_base64!=='string'||!workbook.template.xlsx_base64))issue('/workbook/template','运行器模板要写成 {sha256, xlsx_base64}');
+  if(workbook.template!==undefined&&(!isRecord(workbook.template)||typeof workbook.template.sha256!=='string'||!/^[a-f0-9]{64}$/.test(workbook.template.sha256)||typeof workbook.template.xlsx_base64!=='string'||!workbook.template.xlsx_base64))issue('/workbook/template','执行器模板要写成 {sha256, xlsx_base64}');
   if (typeof workbook.autoid_pattern === 'string') {
     try { if (!workbook.autoid_pattern.startsWith('^') || !workbook.autoid_pattern.endsWith('$') || workbook.autoid_pattern.length > 200) throw new Error(); new RegExp(workbook.autoid_pattern, 'u'); } catch { issue('/workbook/autoid_pattern', '用例号形状必须是有首尾锚点的正则表达式，最多 200 字符'); }
   }
@@ -115,7 +115,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   for (const [i, raw] of (Array.isArray(value.hosts) ? value.hosts : []).entries()) {
     const at = `/hosts/${i}`;
     if (!isRecord(raw)) { issue(at, '主机方法不是对象'); continue; }
-    if (typeof raw.object !== 'string' || typeof raw.method !== 'string' || !runtimeMethod(contract, raw.object, raw.method)) issue(at, '主机方法不是合约启用组合');
+    if (typeof raw.object !== 'string' || typeof raw.method !== 'string' || !runtimeMethod(contract, raw.object, raw.method)) issue(at, '主机方法不是执行器规则启用组合');
     const pair = JSON.stringify([raw.object, raw.method]); if (hostPairs.has(pair)) issue(at, '主机方法重复'); hostPairs.add(pair);
     if (typeof raw.device !== 'string' || !bed?.devices.some((d) => d.name === raw.device && d.type !== 'load-balancer' && d.type !== 'console')) issue(`${at}/device`, '主机方法没有指向测试环境的测试主机');
     const device=bed?.devices.find(device=>device.name===raw.device);
@@ -132,7 +132,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     const at = `/allowed/${i}`;
     if (!isRecord(raw)) { issue(at, '允许组合不是对象'); continue; }
     const method = runtimeMethod(contract, String(raw.object), String(raw.method));
-    if (!method) issue(at, '允许组合不在合约启用集合里');
+    if (!method) issue(at, '允许组合不在执行器规则启用集合里');
     const declared=DISPATCH.dispatches.find(v=>v.dispatch===method?.dispatch);
     const listed=isRecord(raw.parameters)?raw.parameters:{};
     const omitted=neverSupplied(raw,method??null,listed);

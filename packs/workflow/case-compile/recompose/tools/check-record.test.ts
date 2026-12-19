@@ -106,7 +106,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     );
     const rFull = await runCli(['--file', fullSchema]);
     assert.equal(rFull.code, 1);
-    assert.match(rFull.out, /不能使用完整的 recompose-record@2 结构/);
+    assert.match(rFull.out, /full recompose-record@2 shape is not accepted/);
 
     const noItem = join(root, 'no-item.json');
     await writeFile(noItem, JSON.stringify({ method: { kind: 'declared' } }), 'utf8');
@@ -139,7 +139,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     await writeFile(join(oneDir, '01.json'), JSON.stringify(lite(frozen.items[0])), 'utf8');
     const rMissingCase = await runCli(['--file', oneDir, '--run', runDir]);
     assert.equal(rMissingCase.code, 1);
-    assert.match(rMissingCase.out, /还有 1 条测试用例没有重组后的用例/);
+    assert.match(rMissingCase.out, /Missing recomposed records for 1 test case\(s\)/);
 
     const rMissing = await runCli(['--file', join(root, 'does-not-exist.json')]);
     assert.equal(rMissing.code, 1);
@@ -157,7 +157,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     }
     const rLink = await runCli(['--file', linkPath]);
     assert.equal(rLink.code, 1);
-    assert.match(rLink.err, /^参数无效：.*符号链接/);
+    assert.match(rLink.err, /^参数无效：.*symlink/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -215,7 +215,7 @@ test('a field outside the closed set the pack declares is refused before the Hub
     assert.equal(refused[0].code, 'SUBMISSION_SCHEMA_VIOLATION');
     assert.equal(refused[0].item, first.id);
     assert.equal(refused[0].pointer, '/slots/record/0/data/expected_results/slots/0/knowledge_location');
-    assert.ok(refused[0].message.includes('slots（记录里的 /expected_results/slots/0/knowledge_location）：写的是 "has_knowledge"'), refused[0].message);
+    assert.ok(refused[0].message.includes('slots (/expected_results/slots/0/knowledge_location): 写的是 "has_knowledge"'), refused[0].message);
     assert.ok(refused[0].message.includes('"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"'), refused[0].message);
     assert.ok(report.problems.some((problem: Row) => problem.check === 'record' && problem.item === second.id));
     assert.deepEqual(report.hub_checks.not_run.map((row: Row) => row.check), ['quotes', 'full_set']);
@@ -288,8 +288,8 @@ test('--run is the run directory: its run.json file, a missing directory and a l
     const runDir = join(root, 'recompose-run');
     await writeFrozenRun(runDir, frozen);
     await symlink(runDir, join(root, 'link-run'), process.platform === 'win32' ? 'junction' : undefined);
-    const form = "合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。";
-    for (const [value, fact] of [[join(runDir, 'run.json'), /^参数无效：--run 路径 .*run\.json 必须是普通目录/], [join(root, 'nothing'), /^不存在：找不到 --run 运行目录 /], [join(root, 'link-run'), /^参数无效：--run 路径 .*link-run 必须是普通目录/]] as const) {
+    const form = "合法写法：--run '<run dir>' (directory containing run.json, not run.json itself)。";
+    for (const [value, fact] of [[join(runDir, 'run.json'), /^参数无效：--run path .*run\.json is not a regular directory/], [join(root, 'nothing'), /^不存在：--run directory not found: /], [join(root, 'link-run'), /^参数无效：--run path .*link-run is not a regular directory/]] as const) {
       const refused = await runCli(['--file', recDir, '--run', value]);
       assert.equal(refused.code, 1, value);
       assert.equal(refused.out, '', value);

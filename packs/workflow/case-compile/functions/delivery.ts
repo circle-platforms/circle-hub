@@ -243,10 +243,10 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
         if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
-        if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('预期结果不是测试用例的原句');
-        if (!(deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, candidate.actual))) wrong.push('设备输出不是最近一次测试执行的原话');
+        if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('预期结果引文与测试用例原句不一致');
+        if (!(deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, candidate.actual))) wrong.push('设备输出引文与最近一次测试执行记录不一致');
         if (!wrong.length) return { ...outcome, rounds: used, closing: 'device_defect' as const };
-        problems.push(`用例 ${outcome.autoid} 判断设备的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`);
+        problems.push(`用例 ${outcome.autoid} 拟判设备的问题，但模型提交的${wrong.join('、')}，该缺陷候选未经确认`);
         return outcome;
       }
       if (used >= MAX_ROUNDS) return { ...outcome, rounds: used, closing: 'authoring_failure' as const };
@@ -524,8 +524,8 @@ export function resultLine(input: ReportInput): string {
   const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, succeeded = input.assembly.totals?.accepted ?? 0;
   const counts = `生成成功 ${succeeded} 条，失败 ${cases - succeeded} 条`;
   return input.scope
-    ? `原始脑图共 ${input.scope.totalCases} 条用例，本次范围 ${cases} 条：${counts}；其余 ${input.scope.outOfScope.length} 条不在本次范围内。`
-    : `原始脑图共 ${cases} 条用例：${counts}。`;
+    ? `测试脑图共 ${input.scope.totalCases} 条测试用例，本次范围 ${cases} 条：${counts}；其余 ${input.scope.outOfScope.length} 条不在本次范围内。`
+    : `测试脑图共 ${cases} 条测试用例：${counts}。`;
 }
 function head(input: ReportInput): string[] {
   const { pass, passRuns, unsuccessful } = input.assembly;
@@ -537,7 +537,7 @@ function head(input: ReportInput): string[] {
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     // Cases verified in several workbooks are delivered in one: the report says how they were verified, and that the one delivered did not run as a whole.
     pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `自动化用例 Excel case.xlsx：${passCount} 条测试用例，分 ${passRuns.length} 份 Excel 测试执行，每份全部通过；合在一起的这一份没有整份测试执行。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
-    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未执行测试。` : '没有其他自动化用例 Excel。',
+    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
   if (input.assembly.totals.accepted === 0 && input.assembly.totals.failed > 0) {

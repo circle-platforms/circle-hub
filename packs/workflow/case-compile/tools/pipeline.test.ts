@@ -10,11 +10,14 @@ import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
+import { plumbGatePayloadError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
+import { SYSEXITS, type SysExitCode } from '../functions/sysexits.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
+const gateErr = (code: PlumbGateErrorCode, message: string, exitCode: SysExitCode = code === 'temporarily_unavailable' ? SYSEXITS.EX_UNAVAILABLE : code === 'jev_key_refused' || code === 'jev_key_unusable' || code === 'permission_denied' ? SYSEXITS.EX_NOPERM : SYSEXITS.EX_DATAERR, stdout = ''): ToolRun => plumbGatePayloadError(code, exitCode, message, stdout);
 const accepted = (item: string, status = 'satisfied') => ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: [{ item, requirements: [{ requirement: 'record', status, claims: status === 'satisfied' ? [] : [{ statement: { text: '合成：缺前置', verdict: 'fail' } }] }] }] } } })}`);
 
 async function world(cases: number) {
@@ -90,7 +93,7 @@ test('resume lists the task of every running case, the one a gate just dispatche
   assert.equal(again.actions[0]!.description, '派发提示 write 990000000000001000');
   assert.equal(again.all_done, false);
   state.cases[2]!.pending = '合成：Hub 暂时收不到';
-  const withWaiting = await resume(state, gates(tools(() => bad('暂时不可用：合成')).run));
+  const withWaiting = await resume(state, gates(tools(() => gateErr('temporarily_unavailable', '暂时不可用：合成')).run));
   assert.ok(!withWaiting.actions.some((a) => a.label === '重组 02'));
   assert.deepEqual(withWaiting.waiting?.map((w) => w.label), ['重组 02']);
   delete state.cases[2]!.pending;
@@ -191,11 +194,11 @@ test('a record the Hub refuses goes back to a recomposer with the Hub words, and
   const first = await next(state, '重组 00', gates(t.run));
   assert.equal(first.actions[0]!.label, '重组 00');
   const note = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /Hub 检查这一条没有通过：这一条在分区 accepted，record 要求为 refuted：合成：缺前置/);
+  assert.match(note[note.indexOf('--note') + 1]!, /Hub check failed: 这一条在分区 accepted，record 要求为 refuted：合成：缺前置/);
   await next(state, '重组 00', gates(t.run));
   const last = await next(state, '重组 00', gates(t.run));
   assert.equal(last.actions.length, 0);
-  assert.match(last.stopped[0]!.reason, /^用例重组 3 次仍未通过：Hub 检查这一条没有通过/);
+  assert.match(last.stopped[0]!.reason, /^用例重组 3 次仍未通过：Hub check failed:/);
   assert.equal(last.all_done, true);
 });
 
@@ -288,7 +291,7 @@ test('when submit-records does not get the record to the Hub its own words go to
   await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', gates(t.run));
   const note = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /submit-records 没有交上去：参数无效：--records 目录下的 07\.json/);
+  assert.match(note[note.indexOf('--note') + 1]!, /submit-records did not submit: 参数无效：--records 目录下的 07\.json/);
 });
 
 test('retry starts a stopped case again with the user\'s decision in every later task, and refuses a case that is not stopped', async () => {
@@ -302,18 +305,18 @@ test('retry starts a stopped case again with the user\'s decision in every later
   assert.deepEqual(step.actions.map((a) => a.label), ['重组 00']);
   assert.deepEqual(atRecompose.attempts, { recompose: 1, write: 0 });
   const note = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.equal(note[note.indexOf('--note') + 1], '重做这一条的依据：按手册改写：去掉冒号；停下前最后一次没有通过：用例重组 3 次仍未通过：合成冲突', 'the first subagent after a retry is told the decision and why the case stopped');
+  assert.equal(note[note.indexOf('--note') + 1], 'Rework basis: 按手册改写：去掉冒号; Prior stop note: 用例重组 3 次仍未通过：合成冲突', 'the first subagent after a retry is told the decision and why the case stopped');
   assert.equal(atRecompose.carry, undefined, 'told once');
   await writeFile(join('plan-run', 'briefs', '01.md'), '合成简报');
   assert.deepEqual((await retry(state, atWrite.autoid, '模型决定：保留原句', { run: t.run })).actions.map((a) => a.label), ['编写 01'], 'a case stopped at writing goes back to a writer');
   const own = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.equal(own[own.indexOf('--note') + 1], '模型决定：保留原句；停下前最后一次没有通过：脚本编写 3 次仍未通过：合成原因', 'a decision the lead made by rule is not called the user\'s');
+  assert.equal(own[own.indexOf('--note') + 1], '模型决定：保留原句; Prior stop note: 脚本编写 3 次仍未通过：合成原因', 'a decision the lead made by rule is not called the user\'s');
   await assert.rejects(retry(state, '00', '再来', { run: t.run }), /子代理还在做；只有停下的和已就绪的条目能 retry/);
   atWrite.stage = 'ready'; atWrite.ready_sha256 = 'a'.repeat(64); atWrite.attempts.write = 2;
   const back = await retry(state, '01', 'Hub 的原话：合成：命令不在锁定命令树里', { run: t.run });
   assert.deepEqual([back.actions.map((a) => a.label), atWrite.stage, atWrite.attempts.write, atWrite.ready_sha256], [['编写 01'], 'writing', 1, undefined]);
   const sentBack = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.equal(sentBack[sentBack.indexOf('--note') + 1], '重做这一条的依据：Hub 的原话：合成：命令不在锁定命令树里');
+  assert.equal(sentBack[sentBack.indexOf('--note') + 1], 'Rework basis: Hub 的原话：合成：命令不在锁定命令树里');
 });
 
 test('a case Plumb cannot judge goes to a blind fidelity review and is ready once its verdict is merged', async () => {
@@ -340,13 +343,13 @@ test('a case Plumb cannot judge goes to a blind fidelity review and is ready onc
 test('a plan no fidelity brief can be made of goes back to a writer with the tool\'s words; another failure of the audit tool stops the case', async () => {
   await world(2);
   const said = '参数无效：author_step_refs 要写本条作者步骤的编号（重组记录里作者步骤的 id），这些不是：00.json（doc:00）：/steps/1/author_step_refs/1 写的是 "a5"；本条作者步骤编号：a2、a3';
-  const t = tools((tool, args) => (tool === 'fidelity-plumb.ts' ? bad(args.join(' ').includes(join('cases', '00')) ? said : '不存在：合成的运行目录读不到') : undefined));
+  const t = tools((tool, args) => (tool === 'fidelity-plumb.ts' ? (args.join(' ').includes(join('cases', '00')) ? gateErr('invalid_parameters', said) : gateErr('not_found', '不存在：合成的运行目录读不到')) : undefined));
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   for (const c of state.cases) { c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `${c.k}.json`), '{}'); }
   const step = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([step.actions.map((a) => a.label), state.cases[0]!.stage, state.cases[0]!.attempts.write, step.stopped.length], [['编写 00'], 'writing', 2, 0]);
   const again = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.ok(again[again.indexOf('--note') + 1]!.startsWith(`上一次没有通过：场景保真审计做不了：${said}`), again[again.indexOf('--note') + 1]);
+  assert.ok(again[again.indexOf('--note') + 1]!.startsWith(`Previous attempt failed: Scenario fidelity audit failed: ${said}`), again[again.indexOf('--note') + 1]);
   await next(state, '编写 01', gates(t.run));
   assert.equal(state.cases[1]!.stage, 'stopped');
   assert.match(state.cases[1]!.stopped!, /^场景保真审计没有做完（Plumb）：不存在：合成的运行目录读不到/);
@@ -373,13 +376,13 @@ test('a completed writer that wrote no plan is replaced with the missing path in
   const ended = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([ended.actions.map((a) => a.label), c.attempts.write], [['编写 00'], 2]);
   const note = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /没有写出 cases[\\/]00[\\/]plan[\\/]00\.json/);
+  assert.match(note[note.indexOf('--note') + 1]!, /Did not write cases[\\/]00[\\/]plan[\\/]00\.json/);
 });
 
 test('a gate Plumb cannot serve wakes the backend, runs once more, and then waits without an attempt until a later next finds Plumb back', async () => {
   await world(2);
   let down = true;
-  const t = tools((tool) => tool === 'cmd-verify-plumb.ts' && down ? bad('暂时不可用：Plumb 网关拒绝（503 backend_down）') : undefined);
+  const t = tools((tool) => tool === 'cmd-verify-plumb.ts' && down ? gateErr('temporarily_unavailable', '暂时不可用：Plumb 网关拒绝（503 backend_down）') : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   for (const [i, c] of state.cases.entries()) { c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `0${i}.json`), '{}'); }
   const first = await next(state, '编写 00', gates(t.run));
@@ -414,7 +417,7 @@ test('a record the Hub accepted is submitted from then on as the bytes the Hub j
 test('a plan whose audit holds a step changed goes back to its writer here, and a ready plan is delivered as it was when it became ready', async () => {
   await world(1);
   let changed = true;
-  const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(changed ? { ready: false, merged: [{ file: '00.json', preserved: 3, changed: 1, unrealized: 0 }], attention: [{ file: '00.json', state: '未确认', message: '审计判作者步骤 a2 的场景被改了：合成理由' }], skipped: [] } : { ready: true, merged: [{ file: '00.json', preserved: 4, changed: 0, unrealized: 0 }], attention: [], skipped: [] })) : undefined);
+  const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(changed ? { ready: false, merged: [{ file: '00.json', preserved: 3, changed: 1, unrealized: 0 }], attention: [{ file: '00.json', state: '未确认', message: '审计判作者步骤 a2 的场景被改了：合成理由' }], skipped: [], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] } : { ready: true, merged: [{ file: '00.json', preserved: 4, changed: 0, unrealized: 0 }], attention: [], skipped: [] })) : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"first"}');
@@ -422,7 +425,7 @@ test('a plan whose audit holds a step changed goes back to its writer here, and 
   const back = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write], [['编写 00'], [], 2]);
   const note = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /场景保真审计没有通过：审计判作者步骤 a2 的场景被改了：合成理由/);
+  assert.match(note[note.indexOf('--note') + 1]!, /Previous attempt failed: Scenario fidelity audit failed: Step a2 marked changed by fidelity auditor/);
   assert.equal(existsSync(join('cases', '00', 'audit')), false, 'the audit files of the plan before are put away with it');
   changed = false;
   await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"second"}');
@@ -541,7 +544,7 @@ test('a device round is reworked by code: a new plan run, what passed carried, w
   assert.deepEqual([opened.args.slice(opened.args.indexOf('--subject')), opened.stdin], [['--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', 'run_01bookingbookingbooking0', '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile, '--recompose-run', OPEN.recompose_run, '--recompose-record', OPENED.recompose_record, '--out', join('rework-2', 'open-compile.json')], 'synthetic-token-1234\nsynthetic-plumb-key\n%JEV_API_KEY%\n'], 'the same mind map, build, booking and recompose run, and the three stdin lines: the Plumb key of a Plumb compile, the placeholder where a Jev key would be');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args, at = (name: string) => task[task.indexOf(name) + 1];
   assert.deepEqual([at('--round'), at('--prior-plans'), at('--prior-returns'), at('--prior-notes'), at('--run'), at('--brief'), at('--task-file')], ['2', join('rework-2', 'prior-plans'), 'returns-1', 'notes', join('rework-2', 'plan-run'), join('rework-2', 'plan-run', 'briefs', '01.md'), join('tasks', 'write', '01-r2-1.md')]);
-  assert.match(at('--note')!, /^停下前最后一次没有通过：测试执行第 1 轮没有通过（判定 inconc）/);
+  assert.match(at('--note')!, /^Prior stop note: Device test execution round 1 did not pass \(verdict: inconc\)/);
   assert.deepEqual([readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8'), state.cases.map((c) => c.device_rounds ?? 0)], ['{"plan":"00 carried"}', [1, 1, 0]], 'a case the runner never reached has not used a device round');
   assert.deepEqual(JSON.parse(readFileSync(join('rework-2', 'prior-plans', '01.json'), 'utf8')), { plan: '01 round 1', plan_run: OPEN.plan_run });
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
@@ -571,7 +574,7 @@ test('after a round in batches the plan that ran is stamped with the run its bat
   const ids = buildCaseIdSet(third!.autoid, { id: third!.plan.item, fields: { autoid: third!.autoid } }), returnsIndex = JSON.parse(readFileSync(join('returns-1-b2', 'index.json'), 'utf8')) as Record<string, unknown>;
   const evidence = (plan: unknown) => extractCaseDeviceEvidence({ round: 1, returnsIndex, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null, priorPlan: parsePriorPlanSnapshot(plan, ids) });
   assert.ok(evidence(stamped));
-  assert.throws(() => evidence({ ...stamped, plan_run: OPEN.plan_run }), /plan_run 不一致/);
+  assert.throws(() => evidence({ ...stamped, plan_run: OPEN.plan_run }), /plan_run mismatch/);
 
   // retried after it stopped, a case whose task the brief tool refuses stops again with the tool's words: the call ends in order, the state is kept, and the case is not retried twice
   const refused = tools((tool) => (tool === 'task-brief.ts' ? undefined : undefined));
@@ -659,7 +662,7 @@ test('what the local check noticed about a plan that did not pass goes into its 
   assert.deepEqual(seen, [`--file ${join('cases', '01', 'plan', '01.json')} --run plan-run`], 'only the plan that did not pass is looked at, against the run it was written for');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.match(note, /测试执行第 1 轮没有通过（判定 fail）；这一轮跑的计划、设备回传和失败分析见任务文件。这份计划自检时看到的事实：主机命令访问 192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
+  assert.match(note, /Device test execution round 1 did not pass \(verdict: fail\); see the task file for this round's plan, device returns, and failure analysis\. Plan check observations: 主机命令访问 192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
 });
 
 test('a rework round whose carry refuses leaves nothing behind, and the saved state opens it again', async () => {
@@ -690,7 +693,7 @@ test('a round with no failure but incomplete reports opens the delivery volume w
   const step = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([step.reworked, step.carried, step.actions.length, state.volume, state.plan_run], [[], ['00'], 0, { n: 1 }, NEXT_PLAN]);
   assert.match(step.message, /^第 1 次交付用的测试执行：2 条不放进自动化用例 Excel（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 1 条，2 条不放进自动化用例 Excel$/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行第 1 轮的报告不完整、没有得出结论（判定 inconc）'], ['excluded', '测试执行第 1 轮的报告不完整、没有得出结论（判定 none）']]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行第 1 轮的报告不完整、没有得出结论（判定：没有得出结论）'], ['excluded', '测试执行第 1 轮的报告不完整、没有得出结论（判定：未执行）']]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'the cases without a verdict are left out of the new run');
   assert.deepEqual(state.cases.map((row) => row.device_rounds ?? 0), [1, 0, 0], 'a case without a verdict used no device round');
@@ -756,7 +759,7 @@ test('a merge the Hub refuses in the merge run is reopened by code: a new plan r
   const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
   assert.deepEqual(carry.slice(-2), ['--rework', b]);
   const task = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.deepEqual([task[task.indexOf('--note') + 1], task[task.indexOf('--brief') + 1]], ['重做这一条的依据：Hub 在脚本合并运行里的原话：合成：工作簿第 3 行和计划不一致', join('reopen-1', 'plan-run', 'briefs', '01.md')]);
+  assert.deepEqual([task[task.indexOf('--note') + 1], task[task.indexOf('--brief') + 1]], ['Rework basis: Hub merge refusal: 合成：工作簿第 3 行和计划不一致', join('reopen-1', 'plan-run', 'briefs', '01.md')]);
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 again"}');
   const written = await next(state, '编写 01', gates(t.run));
   assert.deepEqual(written.ready, ['00', '01', '02']);
@@ -768,11 +771,11 @@ test('a case that used its last round leaves the delivery volume, which is opene
   const [a, b, c] = state.cases.map((row) => row.autoid);
   const ended = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([ended.gave_up.map((g) => g.label.slice(0, 2)), ended.actions.length, ended.carried, ended.all_done], [['01'], 0, ['00', '02'], true]);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['ready', undefined]]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）'], ['ready', undefined]]);
   assert.deepEqual([state.volume, state.plan_run, state.plan_dir, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 1 }, NEXT_PLAN, join('deliver-1', 'plan-run'), [1, 3, 1]]);
   assert.equal(state.open, join('deliver-1', 'open-compile.json'));
   assert.match(ended.message, /^第 1 次交付用的测试执行：1 条不放进自动化用例 Excel（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 2 条，1 条不放进自动化用例 Excel$/);
-  assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '测试执行 3 轮仍未通过（最后一轮判定 fail）' }]);
+  assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '测试执行 3 轮仍未通过（最后一轮判定：未通过）' }]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.deepEqual(opened.slice(opened.indexOf('--exclude'), opened.indexOf('--exclude') + 2), ['--exclude', b], 'the new plan run is opened without the case that did not pass');
   const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
@@ -782,8 +785,8 @@ test('a case that used its last round leaves the delivery volume, which is opene
   assert.deepEqual(download.slice(-2), ['--history-reuse', 'history'], 'the history of the compile is reused, the Hub is not asked again');
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/task-brief.ts'), false, 'nothing is written again');
   const collected = await collect(state, 'plans-v1');
-  assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '测试执行 3 轮仍未通过（最后一轮判定 fail）' }], ['00.json', '02.json']]);
-  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(t.run)), /01 不在交付用的自动化用例 Excel 里（测试执行 3 轮仍未通过（最后一轮判定 fail）），不再重写；它照实进报告/);
+  assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '测试执行 3 轮仍未通过（最后一轮判定：未通过）' }], ['00.json', '02.json']]);
+  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(t.run)), /01 不在交付用的自动化用例 Excel 里（测试执行 3 轮仍未通过（最后一轮判定：未通过）），不再重写；它照实进报告/);
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
   const calls = t.calls.length;
   const verified = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
@@ -800,7 +803,7 @@ test('a delivery volume in which a case fails is opened once more without it; a 
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
   assert.match(second.message, /^第 2 次交付用的测试执行：1 条不放进自动化用例 Excel（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定 fail）']]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定：未通过）']]);
   assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1]], 'a volume verification is no writing round');
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'both cases outside the volume are excluded from the new run');
@@ -997,7 +1000,7 @@ test('judge model: a written case passes the tree-only command check and the bli
   assert.deepEqual(done.ready, ['00']);
   const collected = await collect(state, 'plans');
   assert.equal(collected.reviewed!.length, 1);
-  assert.match(collected.reviewed![0]!.notes[0]!, /^判断方式：这次按用户选定的方式不经 Plumb。命令核验只做了命令树的程序检查；场景保真由独立盲审（通用模型）判断，状态未确认/);
+  assert.match(collected.reviewed![0]!.notes[0]!, /^判断方式：这次按用户选定的方式不经 Plumb。命令验证只做了命令树的程序检查；场景保真由独立盲审（通用模型）判断，状态未确认/);
   assert.match(collected.reviewed![0]!.notes[1]!, /有 2 步命令树检查没有得出结论.*状态未知/);
 });
 
@@ -1005,7 +1008,7 @@ test('judge model: a command the tree refuses goes back to the writer, and the j
   await world(1);
   let verified = 0;
   const t = tools((tool, args) => {
-    if (tool === 'cmd-verify-plumb.ts') return ++verified === 1 ? bad('参数无效：命令核验未通过（阻断 1 处）') : ok(JSON.stringify({ review_required_count: 0 }));
+    if (tool === 'cmd-verify-plumb.ts') return ++verified === 1 ? gateErr('invalid_parameters', '参数无效：命令验证未通过（阻断 1 处）') : ok(JSON.stringify({ review_required_count: 0 }));
     if (tool === 'fidelity-brief.ts') { writeFileSync(join(args[args.indexOf('--out') + 1]!, '00.abcd1234.brief.json'), '{}'); writeFileSync(join(args[args.indexOf('--out') + 1]!, '00.abcd1234.verdict.json'), '{}'); return ok(); }
     return undefined;
   });
@@ -1015,7 +1018,7 @@ test('judge model: a command the tree refuses goes back to the writer, and the j
   const again = await next(state, '编写 00', withoutPlumb(t.run));
   assert.equal(again.actions[0]!.label, '编写 00');
   const note = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /命令核验没有通过/);
+  assert.match(note[note.indexOf('--note') + 1]!, /Command verification failed:/);
   const done = await next(state, '编写 00', withoutPlumb(t.run));
   assert.deepEqual(done.ready, ['00'], 'a verdict already written for this brief is merged without another audit');
   assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1);
@@ -1032,9 +1035,9 @@ test('judge model: a plan the tree check looked at no command of says so in the 
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const notes = () => c.review!.filter((line) => line.startsWith('命令核验：'));
+  const notes = () => c.review!.filter((line) => line.startsWith('命令验证：'));
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes(), ['命令核验：第 1 版计划没有检查任何命令（计划标为跳过），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
+  assert.deepEqual(notes(), ['命令验证：第 1 版计划没有检查任何命令（计划标为跳过），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
   c.stage = 'writing';
   await next(state, '编写 00', withoutPlumb(t.run));
   assert.equal(notes().length, 1, 'the same plan version, checked again, adds nothing');
@@ -1043,7 +1046,7 @@ test('judge model: a plan the tree check looked at no command of says so in the 
   said = { review_required_count: 0, steps_checked: 0, checked: 1 };
   c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes().slice(1), ['命令核验：第 2 版计划没有检查任何命令（计划里没有一步下发设备命令），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
+  assert.deepEqual(notes().slice(1), ['命令验证：第 2 版计划没有检查任何命令（计划里没有一步下发设备命令），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
 
   // A plan the tree did look at says nothing of the kind.
   said = { review_required_count: 0, steps_checked: 2, checked: 1 };
@@ -1063,13 +1066,13 @@ test('judge model: the note about steps the tree could not settle is written onc
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const notes = () => c.review!.filter((line) => /^命令核验：第 \d+ 版计划有 \d+ 步命令树检查没有得出结论/.test(line));
+  const notes = () => c.review!.filter((line) => /^命令验证：第 \d+ 版计划有 \d+ 步命令树检查没有得出结论/.test(line));
   for (let again = 0; again < 3; again++) { c.stage = 'writing'; await next(state, '编写 00', withoutPlumb(t.run)); }
   assert.equal(notes().length, 1, 'three passes of one plan version through the check: one note');
-  assert.match(notes()[0]!, /^命令核验：第 1 版计划有 2 步命令树检查没有得出结论/);
+  assert.match(notes()[0]!, /^命令验证：第 1 版计划有 2 步命令树检查没有得出结论/);
   steps = 1; c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes().map((line) => /^命令核验：第 (\d+) 版计划有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
+  assert.deepEqual(notes().map((line) => /^命令验证：第 (\d+) 版计划有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
   assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1, 'and the judge note stays one');
 });
 
@@ -1145,11 +1148,11 @@ test('the command line asks for the Plumb address and key only when Plumb is the
   const refused = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234']);
   assert.equal(refused.code, 64); assert.match(refused.err, /缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）/);
   const noKey = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234']);
-  assert.equal(noKey.code, 78); assert.match(noKey.err, /缺 Plumb 密钥：标准输入第二行要是 %PLUMB_API_KEY% 展开后的密钥/);
+  assert.equal(noKey.code, 78); assert.match(noKey.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/);
   const unexpanded = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', '%PLUMB_API_KEY%', 'synthetic-jev-key']);
-  assert.equal(unexpanded.code, 78); assert.match(unexpanded.err, /缺 Plumb 密钥：标准输入第二行/); assert.doesNotMatch(unexpanded.err, /标准输入要三行/);
+  assert.equal(unexpanded.code, 78); assert.match(unexpanded.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/); assert.doesNotMatch(unexpanded.err, /标准输入要三行/);
   const blank = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', '', 'synthetic-jev-key']);
-  assert.equal(blank.code, 78); assert.match(blank.err, /缺 Plumb 密钥：标准输入第二行/);
+  assert.equal(blank.code, 78); assert.match(blank.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/);
   const allowed = await said(['resume', '--state', 'model.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234']);
   assert.equal(allowed.code, 0, allowed.out);
 });
@@ -1231,8 +1234,8 @@ test('judge jev: a written case runs the command check and the fidelity audit wi
   assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']], 'what Jev said releases nothing: a second opinion is asked for');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.jev-review.json'], 'the Jev judgment is kept beside the brief under its own name');
   assert.equal(c.review!.length, 3);
-  assert.match(c.review![0]!, /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
-  assert.match(c.review![1]!, /^命令核验：第 1 版计划有 3 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住$/);
+  assert.match(c.review![0]!, /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
+  assert.match(c.review![1]!, /^命令验证：第 1 版计划有 3 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住$/);
   assert.match(c.review![2]!, /^场景保真：第 1 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 cases[\\/]00[\\/]audit[\\/][^）]+\.jev-review\.json）$/);
   assert.ok(c.review!.every((line) => !/Plumb 拿不准/.test(line)), 'no text says Plumb was unsure');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成：盲审判保住' }] }));
@@ -1251,10 +1254,10 @@ test('judge jev: the notes about who judged are written once however often a cas
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   for (let again = 0; again < 3; again++) { c.stage = 'writing'; await next(state, '编写 00', jevGates(t.run)); }
   assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1);
-  assert.equal(c.review!.filter((line) => /^命令核验：第 1 版计划有 2 步命令由 Jev 判断/.test(line)).length, 1);
+  assert.equal(c.review!.filter((line) => /^命令验证：第 1 版计划有 2 步命令由 Jev 判断/.test(line)).length, 1);
   steps = 1; c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', jevGates(t.run));
-  assert.deepEqual(c.review!.filter((line) => line.startsWith('命令核验：')).map((line) => /^命令核验：第 (\d+) 版计划有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
+  assert.deepEqual(c.review!.filter((line) => line.startsWith('命令验证：')).map((line) => /^命令验证：第 (\d+) 版计划有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
   assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1);
 });
 
@@ -1263,20 +1266,20 @@ test('judge jev: a gate Jev cannot serve waits without an attempt and without a 
   const time = clockAt();
   let service: 'down' | 'refused' | 'up' = 'down';
   const refusal = '无权限：Jev 拒绝了密钥（HTTP 401）。请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改。';
-  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (service === 'down' ? bad('暂时不可用：Jev 暂时不可用（HTTP 503）。稍后再启动 compile-flow 重试；计划不用改。') : service === 'refused' ? bad(refusal) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (service === 'down' ? gateErr('temporarily_unavailable', '暂时不可用：Jev 暂时不可用（HTTP 503）。稍后再启动 compile-flow 重试；计划不用改。') : service === 'refused' ? gateErr('jev_key_refused', refusal) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   for (const [i, c] of state.cases.entries()) { c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `0${i}.json`), '{}'); }
   const first = await next(state, '编写 00', jevGates(t.run, time));
   assert.deepEqual(t.calls.map((x) => x.tool.split('/')[1]), ['check-plan.ts', 'cmd-verify-plumb.ts'], 'one try, no wake and no second try');
   assert.deepEqual([first.waiting?.map((w) => w.label), state.cases[0]!.attempts.write, state.cases[0]!.stage], [['编写 00'], 1, 'writing']);
-  assert.match(first.waiting![0]!.reason, /^命令核验暂时做不了：暂时不可用：Jev 暂时不可用（HTTP 503）/);
+  assert.match(first.waiting![0]!.reason, /^命令验证暂时做不了：暂时不可用：Jev 暂时不可用（HTTP 503）/);
 
   service = 'refused';
   time.tick(JEV_ASK_SPACING_MS);
   const stopped = await next(state, '编写 01', jevGates(t.run, time));
   const [zero, one] = state.cases;
   assert.deepEqual([zero!.stage, one!.stage], ['stopped', 'stopped'], 'the waiting case tried again with the same key and was refused too');
-  assert.match(one!.stopped!, new RegExp('^Jev 没有接受密钥，计划没有改：命令核验：' + refusal.slice(0, 20)));
+  assert.match(one!.stopped!, new RegExp('^Jev 没有接受密钥，计划没有改：命令验证：' + refusal.slice(0, 20)));
   assert.deepEqual([one!.attempts.write, stopped.actions.length], [1, 0], 'no attempt was spent and no writer was started');
 
   service = 'up';
@@ -1303,7 +1306,7 @@ const said = (n: number, notBefore: number) => `（Jev 连续第 ${n} 次没有�
 test('judge jev: after an unanswered ask a case is not asked again for a minute, whoever asks; an early pass neither asks nor counts, a pass after the minute asks, and the reason says until when', async () => {
   await world(3);
   const time = clockAt(), began = time();
-  const t = tools((tool, args) => (tool === 'cmd-verify-plumb.ts' && caseOfPlans(args) === '00' ? bad(SILENT) : undefined));
+  const t = tools((tool, args) => (tool === 'cmd-verify-plumb.ts' && caseOfPlans(args) === '00' ? gateErr('temporarily_unavailable', SILENT) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(state);
   const [zero] = state.cases as [CaseState, CaseState, CaseState];
@@ -1343,7 +1346,7 @@ test('judge jev: after an unanswered ask a case is not asked again for a minute,
 test('judge jev: a case Jev leaves unanswered is asked again until the fifth time in a row, a minute apart, then it stops under a sentence in the call-error form with the last reason, spends no attempt and leaves the other cases going', async () => {
   await world(2);
   const time = clockAt(), began = time();
-  const t = tools((tool, args) => (tool === 'cmd-verify-plumb.ts' && caseOfPlans(args) === '00' ? bad(SILENT) : undefined));
+  const t = tools((tool, args) => (tool === 'cmd-verify-plumb.ts' && caseOfPlans(args) === '00' ? gateErr('temporarily_unavailable', SILENT) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(state);
   const [zero, one] = state.cases as [CaseState, CaseState];
@@ -1352,7 +1355,7 @@ test('judge jev: a case Jev leaves unanswered is asked again until the fifth tim
 
   const first = await next(state, '编写 00', g());
   assert.deepEqual([zero.jev_unanswered, asks(), zero.stage, first.waiting?.map((w) => w.label)], [1, 1, 'writing', ['编写 00']]);
-  assert.match(first.waiting![0]!.reason, /^命令核验暂时做不了：暂时不可用：Jev 暂时不可用（timeout）/);
+  assert.match(first.waiting![0]!.reason, /^命令验证暂时做不了：暂时不可用：Jev 暂时不可用（timeout）/);
   assert.ok(first.waiting![0]!.reason.endsWith(said(1, began + JEV_ASK_SPACING_MS)));
 
   // The gate of another case is a later ask of the waiting one too, once the minute has passed.
@@ -1386,7 +1389,7 @@ test('judge jev: a case stopped for Jev\'s silence goes back to its gates on ret
   await world(1);
   const time = clockAt();
   let silent = true;
-  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (silent ? bad(SILENT) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (silent ? gateErr('temporarily_unavailable', SILENT) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(state);
   const c = state.cases[0]!, planFile = join('cases', '00', 'plan', '00.json');
@@ -1424,7 +1427,7 @@ test('judge jev: any end of a pass of the gates but an unanswered one starts the
   await world(1);
   const time = clockAt();
   let silences = 4;
-  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (silences-- > 0 ? bad(SILENT) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (silences-- > 0 ? gateErr('temporarily_unavailable', SILENT) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(state);
   const c = state.cases[0]!;
@@ -1437,7 +1440,7 @@ test('judge jev: any end of a pass of the gates but an unanswered one starts the
   // A refusal is an answer too: the plan goes back to its writer, and the next plan is asked from the first time again.
   await world(1);
   let mode: 'silent' | 'refused' = 'silent';
-  const u = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (mode === 'silent' ? bad(SILENT) : bad('参数无效：Jev 命令核验未通过（阻断 1 处）：合成命令树核对未通过')) : undefined));
+  const u = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (mode === 'silent' ? gateErr('temporarily_unavailable', SILENT) : gateErr('invalid_parameters', '参数无效：Jev 命令验证未通过（阻断 1 处）：合成命令树核对未通过')) : undefined));
   const sent = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(sent);
   const d = sent.cases[0]!;
@@ -1458,7 +1461,7 @@ test('judge jev: any end of a pass of the gates but an unanswered one starts the
 
   // The command check answering is not the pass answering: a case whose audit Jev never answers asks the commands again each time, and stops at the fifth.
   await world(1);
-  const v = tools((tool) => (tool === 'fidelity-plumb.ts' ? bad(SILENT) : tool === 'cmd-verify-plumb.ts' ? ok(JSON.stringify({ judge: 'jev', review_required_count: 1 })) : undefined));
+  const v = tools((tool) => (tool === 'fidelity-plumb.ts' ? gateErr('temporarily_unavailable', SILENT) : tool === 'cmd-verify-plumb.ts' ? ok(JSON.stringify({ judge: 'jev', review_required_count: 1 })) : undefined));
   const half = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(half);
   const e = half.cases[0]!;
@@ -1472,7 +1475,7 @@ test('judge jev: any end of a pass of the gates but an unanswered one starts the
 
 test('judge plumb: waiting for Plumb is neither capped nor spaced: a gate it cannot serve is asked again at every pass, with a wake each time, whatever the clock says, and never stops the case', async () => {
   await world(1);
-  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad('暂时不可用：Plumb 网关拒绝（503 backend_down）') : undefined));
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? gateErr('temporarily_unavailable', '暂时不可用：Plumb 网关拒绝（503 backend_down）') : undefined));
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   await writingCases(state);
   const c = state.cases[0]!, still = clockAt();
@@ -1481,7 +1484,7 @@ test('judge plumb: waiting for Plumb is neither capped nor spaced: a gate it can
   for (let n = 0; n < 11; n++) await resume(state, g());
   const step = await resume(state, g());
   assert.deepEqual([c.stage, c.jev_unanswered, c.jev_not_before, c.attempts.write, step.stopped, step.waiting?.map((w) => w.label)], ['writing', undefined, undefined, 1, [], ['编写 00']]);
-  assert.equal(step.waiting![0]!.reason, '命令核验暂时做不了：暂时不可用：Plumb 网关拒绝（503 backend_down）', 'the reason says nothing of a count or a time');
+  assert.equal(step.waiting![0]!.reason, '命令验证暂时做不了：暂时不可用：Plumb 网关拒绝（503 backend_down）', 'the reason says nothing of a count or a time');
   assert.equal(asksOf(t.calls, 'cmd-verify-plumb.ts', '00'), 2 * 13, 'asked, woken and asked again, thirteen times with the clock standing still: no cap, no spacing');
   assert.equal(t.calls.filter((x) => x.tool === 'plumb/plumb.ts').length, 13);
 });
@@ -1529,13 +1532,13 @@ test('judge jev: the command line needs the Jev key on the third line, a placeho
   for (const stdin of [['synthetic-token-1234'], ['synthetic-token-1234', 'plumb-key'], ['synthetic-token-1234', 'plumb-key', ''], ['synthetic-token-1234', 'plumb-key', '%JEV_API_KEY%']]) {
     const refused = await said(loop, stdin);
     assert.equal(refused.code, 78, JSON.stringify(stdin));
-    assert.match(refused.err, /^无权限：缺 Jev 密钥：标准输入第三行要是 %JEV_API_KEY% 展开后的密钥（这次编译的判断方式是 Jev）/);
+    assert.match(refused.err, /^无权限：Jev 服务未配置（缺密钥 JEV_API_KEY）/);
   }
   const allowed = await said(loop, ['synthetic-token-1234', '%PLUMB_API_KEY%', 'synthetic-jev-key']);
   assert.equal(allowed.code, 0, allowed.out);
   const noToken = await said(loop, []);
   assert.equal(noToken.code, 78);
-  assert.match(noToken.err, /^无权限：标准输入要三行：/);
+  assert.match(noToken.err, /^无权限：缺 Hub 令牌（HUB_TOKEN）/);
   assert.equal((await said(['unknown-sub'], [])).code, 64);
 });
 
@@ -1561,12 +1564,12 @@ test('the words 暂时不可用 inside a tool\'s report, a refusal or a case tit
     const quoted = await next(state, '编写 00', g(t.run));
     assert.deepEqual([quoted.actions.map((a) => a.label), c.attempts.write, c.pending, c.jev_unanswered, woken()], [['编写 00'], 3, undefined, undefined, 0], judge);
 
-    // The tool's own failure line is an outage: the case waits, and Plumb is woken where Plumb is the judge.
-    said = bad('暂时不可用：服务这会儿答不了');
+    // The tool's own structured failure is an outage: the case waits, and Plumb is woken where Plumb is the judge.
+    said = gateErr('temporarily_unavailable', '暂时不可用：服务这会儿答不了');
     c.stage = 'writing';
     const outage = await next(state, '编写 00', g(t.run));
     assert.deepEqual([outage.actions.length, outage.waiting?.map((w) => w.label), c.attempts.write, c.jev_unanswered, woken()], [0, ['编写 00'], 3, judge === 'jev' ? 1 : undefined, judge === 'jev' ? 0 : 1], judge);
-    assert.ok(c.pending!.startsWith('命令核验暂时做不了：暂时不可用：服务这会儿答不了'), judge);
+    assert.ok(c.pending!.startsWith('命令验证暂时做不了：暂时不可用：服务这会儿答不了'), judge);
   }
 });
 
@@ -1614,13 +1617,13 @@ test('judge jev: a key the client finds unusable as written stops the case under
   const time = clockAt();
   let usable = false;
   const local = '无权限：Jev 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求（invalid_key）。请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改。';
-  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (usable ? ok(JSON.stringify({ judge: 'jev', review_required_count: 1 })) : bad(local)) : undefined));
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (usable ? ok(JSON.stringify({ judge: 'jev', review_required_count: 1 })) : gateErr('jev_key_unusable', local)) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(state);
   const c = state.cases[0]!;
   const step = await next(state, '编写 00', jevGates(t.run, time));
   assert.equal(c.stage, 'stopped');
-  assert.ok(c.stopped!.startsWith('Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：命令核验：无权限：Jev 密钥照现在的写法用不了'), c.stopped);
+  assert.ok(c.stopped!.startsWith('Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：命令验证：无权限：Jev 密钥照现在的写法用不了'), c.stopped);
   assert.ok(!c.stopped!.includes('没有接受密钥') && !c.stopped!.includes('拒绝了密钥'), 'the service refused nothing: it was never asked');
   assert.deepEqual([c.attempts.write, step.actions.length], [1, 0], 'no attempt was spent and no writer was started');
   usable = true;
@@ -1630,12 +1633,12 @@ test('judge jev: a key the client finds unusable as written stops the case under
 });
 
 test('judge jev: the note that the text of the case goes to TypeSafe is written when the first Jev request of the case is made, whatever the gates come to', async () => {
-  const JEV_NOTE = /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）/;
+  const JEV_NOTE = /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）/;
   const outcomes: Array<[string, ToolRun, (c: CaseState) => void]> = [
-    ['no answer yet', bad(SILENT), (c) => assert.equal(c.stage, 'writing')],
-    ['the plan is sent back by the command gate', bad('参数无效：Jev 命令核验未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.equal(c.attempts.write, 2)],
-    ['the key is refused', bad('无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）：合成。请使用者向管理员重新领取 Jev 密钥'), (c) => assert.match(c.stopped!, /^Jev 没有接受密钥，计划没有改：命令核验：/)],
-    ['the request log cannot be written', bad('参数无效：Jev 的请求记录没有写成（audit_failed）：合成。先修好请求记录的位置和权限'), (c) => assert.match(c.stopped!, /^Jev 的请求记录没有写成，计划没有改：命令核验：/)],
+    ['no answer yet', gateErr('temporarily_unavailable', SILENT), (c) => assert.equal(c.stage, 'writing')],
+    ['the plan is sent back by the command gate', gateErr('invalid_parameters', '参数无效：Jev 命令验证未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.equal(c.attempts.write, 2)],
+    ['the key is refused', gateErr('jev_key_refused', '无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）：合成。请使用者向管理员重新领取 Jev 密钥'), (c) => assert.match(c.stopped!, /^Jev 没有接受密钥，计划没有改：命令验证：/)],
+    ['the request log cannot be written', gateErr('jev_log_failed', '参数无效：Jev 的请求记录没有写成（audit_failed）：合成。先修好请求记录的位置和权限'), (c) => assert.match(c.stopped!, /^Jev 的请求记录没有写成，计划没有改：命令验证：/)],
   ];
   for (const [what, said, check] of outcomes) {
     await world(1);
@@ -1655,14 +1658,14 @@ test('judge jev: a request log that cannot be written stops the case under its s
     await world(1);
     const time = clockAt();
     let broken = true;
-    const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (broken ? bad(`${head}：Jev 的请求记录没有写成（audit_failed）：审计文件打不开或写不进。先修好请求记录的位置和权限，再启动 compile-flow；计划不用改。`) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
+    const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (broken ? gateErr('jev_log_failed', `${head}：Jev 的请求记录没有写成（audit_failed）：审计文件打不开或写不进。先修好请求记录的位置和权限，再启动 compile-flow；计划不用改。`, head === '暂时不可用' ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
     const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
     await writingCases(state);
     const c = state.cases[0]!, planFile = join('cases', '00', 'plan', '00.json');
     await writeFile(planFile, '{"plan":"as the writer left it"}');
     const step = await next(state, '编写 00', jevGates(t.run, time));
     assert.deepEqual([c.stage, c.attempts.write, c.pending, c.jev_unanswered, c.jev_not_before, step.actions.length, step.waiting], ['stopped', 1, undefined, undefined, undefined, 0, undefined], head);
-    assert.ok(c.stopped!.startsWith('Jev 的请求记录没有写成，计划没有改：命令核验：'), head);
+    assert.ok(c.stopped!.startsWith('Jev 的请求记录没有写成，计划没有改：命令验证：'), head);
     assert.match(c.stopped!, /Jev 的请求记录没有写成（audit_failed）/);
     assert.equal(readFileSync(planFile, 'utf8'), '{"plan":"as the writer left it"}');
     broken = false;
@@ -1687,8 +1690,8 @@ test('judge jev: a question the service rejected is said in the review notes wit
   const step = await next(state, '编写 00', jevGates(t.run, clockAt()));
   assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.jev_unanswered, c.pending], [[['审计 00', 'case-fidelity:fidelity-auditor']], 'auditing', 1, undefined, undefined], 'the blind audit is asked, and nothing goes back to the writer');
   assert.deepEqual(c.review!.slice(1), [
-    `命令核验：第 1 版计划有 2 步 Jev 没有给出答复（${reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`,
-    '命令核验：第 1 版计划有 1 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住',
+    `命令验证：第 1 版计划有 2 步 Jev 没有给出答复（${reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`,
+    '命令验证：第 1 版计划有 1 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住',
     `场景保真：第 1 版计划的步骤 2、3 没有 Jev 的答复（${reason}）；Jev 对它们没有给出判断，这条用例整个交独立盲审给出结论`,
   ]);
   assert.ok(c.review!.every((line) => !/Jev 的判断（未确认）一律只作参考，逐条交独立盲审/.test(line)), 'no note says that Jev judged the case: it did not');
@@ -1794,13 +1797,15 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.equal(kept.file, join('notes', '00.json'));
   const sessionNote = await recordNote({ dir: 'notes', autoid, index: '00', round: 2, result: { ...result, evidence: 'dut0# widget init' }, returns: returnsDir });
   assert.equal(sessionNote.note.evidence, 'dut0# widget init');
-  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /的设备输出不是最近一次(?:上机验证|测试执行)的原话/);
-  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '../0', round: 1, result }), /--index 不是计划序号/);
+  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /was not found verbatim in this round's device outputs/);
+  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '../0', round: 1, result }), /Invalid --index/);
   const b64 = Buffer.from(JSON.stringify(result)).toString('base64');
   const okNote = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64], []);
   assert.deepEqual([okNote.code, JSON.parse(okNote.out), okNote.err], [0, { written: join('notes-cli', '00.json'), autoid, round: 1 }, '']);
-  assert.equal((await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', '%%%%'], [])).code, 64);
-  assert.equal((await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], [])).code, 64);
+  const badB64 = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', '%%%%'], []);
+  assert.equal(badB64.code, 64); assert.match(badB64.err, /^Invalid parameters:/); assert.doesNotMatch(badB64.err, /[\u4e00-\u9fff]/);
+  const badRound = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], []);
+  assert.equal(badRound.code, 64); assert.match(badRound.err, /^Invalid parameters:/); assert.doesNotMatch(badRound.err, /[\u4e00-\u9fff]/);
   await writeFile(join(returnsDir, 'j', 'cases', autoid, 's.txt'), 'progress 10%\rprogress 100%\r\nready');
   for (const [evidence, code] of [['progress 10%progress 100%', 65], ['progress 10%\rprogress 100%', 0], ['progress 100%\nready', 0]] as const) {
     const input = Buffer.from(JSON.stringify({ ...result, evidence })).toString('base64');
@@ -1905,7 +1910,7 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
   assert.equal(state.cases[0]!.stage, 'writing');
   assert.equal('conflicts' in sentBack, false);
   const backNote = t.calls.findLast((c) => c.tool === 'case-compile/task-brief.ts')!.args;
-  assert.match(backNote[backNote.indexOf('--note') + 1] ?? '', /场景保真审计没有通过/);
+  assert.match(backNote[backNote.indexOf('--note') + 1] ?? '', /Previous attempt failed: Scenario fidelity audit failed: Step 1 marked changed by fidelity auditor/);
 
   // Decision 218: when the kept analysis attributes the failure to the device, the refused command may be sent again, which is the confirmation on the device.
   state.cases[0]!.prior!.at(-1)!.attribution = 'target_side';

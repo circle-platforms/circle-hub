@@ -38,7 +38,7 @@ test('a configuration command a runner rule covers needs no inverse, and the con
   assert.deepEqual(verdicts(checkCommandsKnown(value)), ['pass'], JSON.stringify(checkCommandsKnown(value)));
   const [shape] = checkContractShape(value);
   assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
-  assert.match(shape!.statement, /其中 1 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查）/);
+  assert.match(shape!.statement, /其中 1 条配置命令由执行器自己的清理收尾，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原执行器规则的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查）/);
   assert.match(shape!.statement, /widget-seat 的“demo pool add one 10”（规则 2，fixture\/runner-cleanup-rules 第 9 行，前缀“demo pool”）/);
   const data = (shape as { data?: { runner_cleanup?: { pinned: boolean; covered: unknown[] } } }).data;
   assert.equal(data?.runner_cleanup?.pinned, false);
@@ -61,7 +61,7 @@ test('a command outside every rule, or on an object the runner does not clear, s
 test('an explicit inverse of a covered command is still accepted, and uncovered ones keep their reverse-order pairing', () => {
   const explicit = declared(fixture(['demo pool add one 10', cleanup('no demo pool add one')]), [{ prefixes: ['demo pool'] }]);
   assert.deepEqual(verdicts(checkCommandsKnown(explicit)), ['pass'], JSON.stringify(checkCommandsKnown(explicit)));
-  assert.doesNotMatch(checkContractShape(explicit)[0]!.statement, /由运行器自己的清理收尾/, 'the case undid it itself');
+  assert.doesNotMatch(checkContractShape(explicit)[0]!.statement, /由执行器自己的清理收尾/, 'the case undid it itself');
   for (const lines of [['demo pool add one 10', 'demo feature on', cleanup('demo feature off')], ['demo feature on', 'demo pool add one 10', cleanup('demo feature off')]]) {
     const mixed = declared(fixture(lines), [{ prefixes: ['demo pool'] }]);
     assert.deepEqual(verdicts(checkCommandsKnown(mixed)), ['pass'], JSON.stringify(checkCommandsKnown(mixed)));
@@ -77,7 +77,7 @@ test('the declaration is a closed @2 addition: pinned by the original source dig
   assert.ok(parsed.ok, JSON.stringify(parsed));
   assert.equal(parsed.contract.cleanup?.pinned, true);
   assert.equal(parsed.contract.pinned.identity, pinnedDoc.original.contract_sha256, 'the gateway identity is the original one, without the addition');
-  assert.match(checkContractShape(pinned)[0]!.statement, /原合约的源文件摘要表记了同一摘要/);
+  assert.match(checkContractShape(pinned)[0]!.statement, /原执行器规则的源文件摘要表记了同一摘要/);
   const differs = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }], { pin: 'd'.repeat(64) });
   const refused = parseRuntimeContract(readObjectByRef(differs.objects, differs.subject.contract));
   assert.ok(!refused.ok && refused.problems.some((p) => p.pointer === '/cleanup/sha256'), JSON.stringify(refused));
@@ -123,14 +123,14 @@ test('optional clears and order are validated, disclosed when present, and refus
     assert.ok(rows.some((r) => r.verdict === 'fail' && r.statement.includes('这一步由执行器在收尾时做') && r.statement.includes('收尾阶段末尾执行')), JSON.stringify(rows));
     const [shapeRow] = checkContractShape(refused);
     assert.equal(shapeRow?.verdict, 'fail', JSON.stringify(shapeRow));
-    assert.match(shapeRow!.statement, /其中 1 条配置命令由运行器自己的清理收尾/);
+    assert.match(shapeRow!.statement, /其中 1 条配置命令由执行器自己的清理收尾/);
     assert.equal((shapeRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
   }
 
   const withUnknown = declared(fixture(['demo pool add one 10', 'demo lamp bright']), [{ prefixes: ['demo pool'], clears: ['clear demo pool'], line: 17 }]);
   const [unknownRow] = checkContractShape(withUnknown);
   assert.equal(unknownRow?.verdict, 'inconc', JSON.stringify(unknownRow));
-  assert.match(unknownRow!.statement, /其中 1 条配置命令由运行器自己的清理收尾/);
+  assert.match(unknownRow!.statement, /其中 1 条配置命令由执行器自己的清理收尾/);
   assert.equal((unknownRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
 });
 

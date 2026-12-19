@@ -16,10 +16,10 @@ const validSigs = (v: unknown): v is Row[] => Array.isArray(v) && !v.some((s) =>
 
 export function lockedTree(rows: readonly unknown[], run: { run: unknown; root: string }): LockedTree | string {
   const [head, ...nodes] = rows;
-  if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run.run || head.root !== run.root || head.nodes !== nodes.length) return '命令树下载与冻结运行或节点计数不一致';
+  if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run.run || head.root !== run.root || head.nodes !== nodes.length) return 'Command tree download does not match the frozen run, root, or node count';
   const byPath = new Map<string, Row>();
   for (const node of nodes) {
-    if (!isRecord(node) || typeof node.path !== 'string' || !Array.isArray(node.children) || !Array.isArray(node.entries)) return '命令树下载里有不合式的节点';
+    if (!isRecord(node) || typeof node.path !== 'string' || !Array.isArray(node.children) || !Array.isArray(node.entries)) return 'Command tree download contains a malformed node';
     byPath.set(node.path, node);
   }
   return { root: run.root, complete: false, nodes: byPath };
