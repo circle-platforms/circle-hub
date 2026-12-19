@@ -38,12 +38,6 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-11-22',
   reason: '用当前 Node 在后台重跑本脚本自身（同一文件、同一参数），令牌只从标准输入传入，输出丢弃；不经 shell，不运行别的程序。',
 }, {
-  file: 'packs/workflow/case-compile/tools/open-compile.ts',
-  operation: 'node:child_process.spawn', call: "spawn(process.execPath, [tool, 'status', '--base-url', url, '--key-stdin'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 })",
-  snippetSha256: '3e2ea7fa609b993728b03e0ac467a52d80cb67f7ae1d6de5e46747db5941f6ec',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '用当前 Node 运行已装 plumb 技能的 tools/plumb.ts，子命令固定为 status，地址来自开编译的 --plumb 参数，密钥只从标准输入传入，60 秒超时；不经 shell。',
-}, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [join(skillsRoot, skill, 'tools', tool), ...args], { stdio: ['pipe', 'pipe', 'pipe'] })",
   snippetSha256: 'fa5afc83cc2f2cd64aedbdf44691b04df9e7d7e4075862ec7680f2a0320b6942',
@@ -64,9 +58,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: '1931e812e2cf86d25e6ebc79c21006af379d90d2a5e0d85e7968ee7efbd4b086',
-  reviewer: 'Claude', date: '2026-12-07',
-  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。',
+  snippetSha256: 'ad5cbbad6428876326c49d3b4d3fa4ce10c29fbabf63e33ab908edb0eea8b27d',
+  reviewer: 'Claude', date: '2026-12-18',
+  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-18 复核（决定 264）：同一函数里盲审由当场派出改为等空位再派，调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(temporary, path)',

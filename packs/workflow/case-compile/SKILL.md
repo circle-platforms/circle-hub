@@ -35,7 +35,7 @@ workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","s
 
 ## 3. 它返回什么
 
-- `needs_decision`：编译还没有往下走，等使用者的决定。把 `question` 和 `options` 的 `label` 原样问使用者，不替他选；把他选的 `answer` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的（预订或产品多选按 `pass_back` 补 `booking`/`product`）。
+- `needs_decision`：编译还没有往下走，等使用者的决定。把 `question` 和 `options` 的 `label` 原样问使用者，不替他选；按 `pass_back` 把他选的 `booking` 或 `product` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的。
 - `stopped`：把 `reason` 原样告诉使用者（它已写明事实和下一步），不分析、不提问、不换参数重试。使用者处理之后，或下一步写的是“再启动”时，按它写的参数再启动一次，它从状态接着做；它说预订已释放时，先重新预订，再写新的 `booking`。
 - `done`：最后回复原样用 `reply`（原始脑图共几条用例、生成成功几条、失败几条，自动化用例 Excel 的路径，每条失败用例一行，报告路径、测试环境预订的结果），不另加表格或逐条重述，细节在报告里；判断方式不是 Plumb 时，把 `reviewed` 里每条用例的复核说明照录。`delivery` 为空表示没有一条用例写到能上机，`reply` 已写明每条停下的原因。
 

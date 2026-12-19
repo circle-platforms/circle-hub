@@ -62,7 +62,7 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
   assert.deepEqual([COMMANDS_DECL.schema, COMMANDS_DECL.workflow, COMMANDS_DECL.commands.length >= 16], ['workflow-commands@1', 'compile-flow', true]);
   const tool = (name: string) => readFileSync(new URL('../tools/' + name, import.meta.url), 'utf8');
-  for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', 'Plumb 判定服务没有就绪'], ['open-compile.ts', '问不到 Plumb 状态'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
+  for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
 });
 
 test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {
@@ -186,6 +186,15 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
 
 const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + accepted + ' 条，失败 ' + (cases - accepted) + ' 条。', message: '交付目录已组好', cases: [] }) });
 
+test('decision 264: the places go stage by stage: with eight cases and six places every case is given its recomposer before any case is given a writer, and six are at work at most', async () => {
+  const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
+  assert.equal(result.status, 'done', JSON.stringify(result));
+  const firstWriter = world.started.findIndex((label) => label.startsWith('编写 '));
+  assert.deepEqual(world.started.slice(0, firstWriter).sort(), Array.from({ length: 8 }, (_, n) => '重组 0' + n));
+  assert.equal(world.started.filter((label) => label.startsWith('编写 ')).length, 8);
+  assert.equal(world.most(), 6);
+});
+
 test('max device rounds, delivery volume exclusion, and single-case --autoid forwarding work accurately', async () => {
   const maxWorld = await makeWorld({ verdict: () => 'fail', assemble: () => assembled(1, 0) }), rMax = await maxWorld.run(startArgs());
   assert.deepEqual([maxWorld.deviceRuns.n, rMax.status, (maxWorld.delivered[0]!.notes.cases as any)[autoidOf(0)].round], [MAX_ROUNDS, 'done', MAX_ROUNDS]);
@@ -196,37 +205,11 @@ test('max device rounds, delivery volume exclusion, and single-case --autoid for
   assert.deepEqual([rAuto.status, word(autoWorld.commands.find((c) => toolOf(c) === 'open-compile.ts')!, '--autoid'), readJson('open-compile.json').autoid], ['done', autoidOf(3), autoidOf(3)]);
 });
 
-test('Plumb not ready yields needs_decision with safe re-entry across wait, model, and jev', async () => {
-  let ready = false;
-  const world = await makeWorld({ plumbReady: () => ready }), first = await world.run(startArgs());
-  assert.equal(first.status, 'needs_decision');
-  assert.deepEqual((first.options as Array<{ answer: string }>).map((o) => o.answer), ['wait', 'jev', 'model']);
-  assert.deepEqual(shape(world.commands), ['pipeline.ts position', 'open-compile.ts']);
-  assert.equal((await world.run(startArgs({ answer: 'wait' }))).status, 'needs_decision');
-  assert.equal(world.commands[3], world.commands[1]);
-  ready = true;
-  const donePlumb = await world.run(startArgs({ answer: 'wait' }));
-  assert.deepEqual([donePlumb.status, donePlumb.judge], ['done', 'plumb']);
-
-  const mWorld = await makeWorld({ plumbReady: () => false });
-  assert.equal((await mWorld.run(startArgs())).status, 'needs_decision');
-  const mDone = await mWorld.run(startArgs({ answer: 'model' }));
-  assert.deepEqual([mDone.status, mDone.judge], ['done', 'model']);
-  assert.ok(mWorld.commands.slice(4).every((c) => !c.includes('%PLUMB_URL%') && !c.includes('--plumb')));
-
-  const jWorld = await makeWorld({}), jDone = await jWorld.run(startArgs({ judge: 'jev', spec: 'spec.json' }));
-  assert.deepEqual([jDone.status, readJson('pipeline.json').judge], ['done', 'jev']);
-  assert.ok(jWorld.commands.some((c) => c.includes('open-compile.ts') && c.includes("--spec 'spec.json'")), 'args.spec reaches the open tool as a declared option');
-  assert.ok(jWorld.commands.every((c) => !c.includes('%PLUMB_URL%')));
-});
-
 test('args validation rejects malformed inputs and conflicting autoid/scope before any tool executes, while zero-manual-arg starts derive, default model, and surface ambiguity decisions', async () => {
   for (const [given, pattern] of [
     [{ subject: undefined }, /^参数无效：args\.subject 没有写。/],
     [{ build: "it's" }, /^参数无效：args\.build 要写成不含单引号、反斜杠和换行的文字。/],
     [{ judge: 'someone' }, /^参数无效：args\.judge 只能写 plumb、jev 或 model。/],
-    [{ answer: 'maybe' }, /^参数无效：args\.answer 收到 maybe，可用的只有 wait、jev、model/],
-    [{ answer: 'modify_condition' }, /^参数无效：args\.answer 收到 modify_condition，可用的只有 wait、jev、model/],
     [{ autoid: '100', scope: 'scope.json' }, /^参数无效：args\.autoid 只编译单条用例/],
     [{ autoid: '100', exclude: '200' }, /^参数无效：args\.autoid 只编译单条用例/],
   ] as const) {
