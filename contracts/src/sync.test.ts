@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {encodePersonalSyncObject,decodePersonalSyncObject,personalSyncObjectId} from './sync-canonical.ts';
-import {PersonalSyncObject,PersonalSyncCommit,PersonalSyncUpload,PersonalSyncModeChange,PERSONAL_SYNC_HTTP_ROUTES,PersonalSyncError,KnowledgeSyncDiscovery,PERSONAL_SYNC_CAPABILITIES,KNOWLEDGE_MCP_CAPABILITIES,personalSyncErrorDetail,personalSyncErrorStatus} from './sync.ts';
+import {PersonalSyncObject,PersonalSyncShare,PersonalSyncShareResult,PersonalSyncState,PERSONAL_SYNC_CAPABILITY_ROUTES,PersonalSyncCommit,PersonalSyncUpload,PersonalSyncModeChange,PERSONAL_SYNC_HTTP_ROUTES,PersonalSyncError,KnowledgeSyncDiscovery,PERSONAL_SYNC_CAPABILITIES,KNOWLEDGE_MCP_CAPABILITIES,personalSyncErrorDetail,personalSyncErrorStatus} from './sync.ts';
 import {TOOLS,UploadFileInput,GetNodesInput} from './tools.ts';
 const fixtures=JSON.parse(readFileSync(new URL('../test-fixtures/sync/v1/encoding.json',import.meta.url),'utf8'));
 test('the shared client encoding vectors fix canonical bytes and identities independently of storage',()=>{
@@ -122,4 +122,45 @@ test('discovery lists the components a Hub hosts: id, title and an endpoint on t
  assert.equal(valid([{...entry,endpoint:'/components/automation-platform/mcp'}]),false,'the endpoint is an absolute URL');
  assert.equal(valid([{...entry,extra:true}]),false,'a component entry has exactly id, title and endpoint');
  assert.equal(valid(Array.from({length:65},(_,at)=>({id:'c'+at,title:'t',endpoint:'https://192.0.2.10/components/c'+at+'/mcp'}))),false,'at most 64 components');
+});
+
+// RFC 8785 for the members these vectors hold (strings, booleans, null, arrays, objects; no numbers): sorted keys, no
+// whitespace, strings as JSON.stringify writes them. The client side computes the identity the same way.
+const jcs=(value:unknown):string=>Array.isArray(value)?'['+value.map(jcs).join(',')+']':value!==null&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+jcs((value as Record<string,unknown>)[key])).join(',')+'}':JSON.stringify(value);
+test('single-item share vectors: the request carries the item and only its own sources, the answer names the request by its identity, and the identical repeat answers the same receipt',()=>{
+ const vectors=JSON.parse(readFileSync(new URL('../test-fixtures/sync/v1-capabilities/share.json',import.meta.url),'utf8')),exchange=JSON.parse(readFileSync(new URL('../test-fixtures/sync/v1/exchange.json',import.meta.url),'utf8'));
+ assert.equal(vectors.identity.path,PERSONAL_SYNC_CAPABILITY_ROUTES.share.path);
+ const byName=new Map<string,any>(vectors.cases.map((row:{name:string})=>[row.name,row]));
+ assert.deepEqual([...byName.keys()],['merged','repeat','rejected']);
+ for(const row of vectors.cases){
+  const request=PersonalSyncShare.parse(row.request);
+  assert.deepEqual(request,row.request,row.name+': the request is a valid personal-sync-share@1 as it stands');
+  assert.equal(createHash('sha256').update(jcs({path:PERSONAL_SYNC_CAPABILITY_ROUTES.share.path,request:row.request})).digest('hex'),row.request_identity,row.name+': identity');
+  const answer=PersonalSyncShareResult.parse(row.answer);
+  assert.equal(answer.request,row.request_identity);assert.equal(answer.operation_id,request.operation_id);assert.equal(answer.epoch,request.epoch);assert.equal(answer.object,request.item);
+  // The objects are byte for byte the frozen exchange objects, and exactly the closure of the item: the entry revision,
+  // its quotation bytes, the source revisions its source grounds name and their chunks.
+  const names:string[]=row.objects??byName.get(row.repeats).objects;
+  assert.deepEqual(request.objects,names.map(name=>({id:exchange.objects[name].id,bytes_base64:Buffer.from(exchange.objects[name].canonical).toString('base64')})));
+  const decoded=new Map(request.objects.map(o=>[o.id,decodePersonalSyncObject(Buffer.from(o.bytes_base64,'base64'),o.id)]));
+  const entry=decoded.get(request.item);assert.equal(entry?.kind,'entry_revision');
+  const closure=new Set([request.item]);
+  if(entry?.kind==='entry_revision'){assert.equal(answer.item_id,entry.body.item_id);for(const ground of entry.body.grounds){closure.add(ground.quotation);if('source'in ground){closure.add(ground.source);const source=decoded.get(ground.source);assert.equal(source?.kind,'source_revision');if(source?.kind==='source_revision')for(const chunk of source.body.chunks)closure.add(chunk);}}}
+  assert.deepEqual(new Set(decoded.keys()),closure,row.name+': only the item and its own sources travel');
+ }
+ const merged=byName.get('merged'),repeat=byName.get('repeat'),rejected=byName.get('rejected');
+ assert.equal(merged.answer.status,'merged');assert.equal(merged.answer.code,null);assert.ok(merged.answer.reference.startsWith('tree:'+merged.answer.team_root+'/'));
+ assert.deepEqual(repeat.request,merged.request);assert.deepEqual(repeat.answer,merged.answer,'the identical request returns the original answer');
+ assert.equal(rejected.answer.status,'rejected');assert.equal(rejected.answer.code,'SHARE_QUOTE_MISMATCH');assert.equal(rejected.answer.team_root,null);assert.equal(rejected.answer.reference,null);
+ assert.notEqual(rejected.request_identity,merged.request_identity);
+ assert.equal(PersonalSyncShareResult.safeParse({...merged.answer,code:'SHARE_DUPLICATE'}).success,false,'a merged receipt has no code');
+ assert.equal(PersonalSyncShare.safeParse({...merged.request,team_mark:false}).success,false,'team_mark is always true');
+});
+test('first-sync-notice state vectors: never_synced is reported by servers that advertise the capability and absent otherwise',()=>{
+ const vectors=JSON.parse(readFileSync(new URL('../test-fixtures/sync/v1-capabilities/state.json',import.meta.url),'utf8'));
+ const [notice,plain]=vectors.states;
+ assert.equal(notice.capability,PERSONAL_SYNC_CAPABILITIES.firstSyncNotice);
+ assert.deepEqual(PersonalSyncState.parse(notice.body),notice.body);assert.equal(notice.body.never_synced,true);
+ assert.equal(plain.capability,null);assert.deepEqual(PersonalSyncState.parse(plain.body),plain.body);assert.equal('never_synced' in plain.body,false);
+ const {never_synced:_notice,...rest}=notice.body;assert.deepEqual(rest,plain.body,'the two states differ by never_synced alone');
 });
