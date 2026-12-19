@@ -34,6 +34,13 @@ export interface PriorDeviceRejection {
   author_step_refs: string[];
   /** The device cut its echo of the command short: `command` holds the beginning it echoed, and `normalized_command` the whole command when the plan that ran had exactly one that begins so. */
   echo_cut?: true;
+  /**
+   * For `execution_refused` matched in the prior plan: each matching non-cleanup occurrence's
+   * preceding setup signature sequence (ordered non-cleanup, non-wait, non-read-only-show setup step signatures
+   * before that occurrence, followed by `@<object>|<method>|<context>` of the refused call itself).
+   * Omitted for `syntax_rejected` and legacy checkpoints without prior-plan setup context.
+   */
+  prior_setup?: string[][];
 }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
 export interface PriorAttributionItem {
@@ -1639,29 +1646,64 @@ export function renderPriorRoundsMarkdown(params: {
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
-function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> {
+const isNonSetupLine = (method: string, expandedLine: string): boolean =>
+  WAIT_ONLY_METHOD.test(method) || /^(?:show|cmd_show)$/i.test(method) || /^show(?:\s|$)/i.test(normWs(expandedLine));
+
+const sameSeq = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+
+function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup: boolean; author_step_refs: string[]; preceding_setup: string[] }> {
   if (!isRecord(raw)) return [];
   const slots = isRecord(raw.slots) ? raw.slots : null;
   const plan0 = slots && Array.isArray(slots.plan) && isRecord(slots.plan[0]) ? slots.plan[0] : null;
   const data = plan0 && isRecord(plan0.data) ? plan0.data : raw;
-  const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> = [];
-  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[]) => {
+  const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[]; preceding_setup: string[] }> = [];
+  const setupSoFar: string[] = [];
+  const callMeta = (rec: Record<string, unknown>, fallback?: Record<string, unknown>) => {
+    const seat = typeof rec.object === 'string' ? rec.object.trim() : fallback && typeof fallback.object === 'string' ? fallback.object.trim() : '';
+    const method = typeof rec.method === 'string' ? rec.method.trim() : fallback && typeof fallback.method === 'string' ? fallback.method.trim() : '';
+    const kw = isRecord(rec.keywords) ? rec.keywords : fallback && isRecord(fallback.keywords) ? fallback.keywords : null;
+    const context = kw && typeof kw.context === 'string' ? kw.context.trim() : '';
+    return { seat, method, context, targetTag: `@${seat}|${method}|${context}` };
+  };
+  const pushLines = (
+    rawCmd: unknown,
+    cleanup: boolean,
+    refs: string[],
+    meta: { seat: string; method: string; context: string; targetTag: string },
+    recordZeroArg: boolean,
+  ) => {
     const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
+    let pushedCount = 0;
     // A long name stands in a plan as its length placeholder and reaches the device written out: the command is compared as it was sent.
-    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs });
+    for (const line of list) {
+      for (const part of line.split(/\r?\n/u)) {
+        if (!part.trim()) continue;
+        const expanded = expandText(part.trim()).text;
+        items.push({ command: expanded, cleanup, author_step_refs: refs, preceding_setup: [...setupSoFar, meta.targetTag] });
+        pushedCount++;
+        if (!cleanup && !isNonSetupLine(meta.method, expanded)) {
+          setupSoFar.push(`${meta.seat}|${meta.method}|${meta.context}|${unquoteSimpleTokens(normWs(expanded))}`);
+        }
+      }
+    }
+    if (pushedCount === 0 && recordZeroArg && meta.method && !cleanup && !WAIT_ONLY_METHOD.test(meta.method) && !/^(?:show|cmd_show)$/i.test(meta.method)) {
+      setupSoFar.push(`${meta.seat}|${meta.method}|${meta.context}|`);
+    }
   };
   const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
   for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
-    const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
-    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs);
+    const cleanup = b.cleanup === true || b.role === 'cleanup' || b.kind === 'CLEANUP', refs = refsOf(b);
+    const hasNested = isRecord(b.call) || (Array.isArray(b.calls) && b.calls.length > 0);
+    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs, callMeta(b), !hasNested);
     // A block of a written plan holds its one call as `call` (object, method, args, keywords): this is the shape the writer produces.
-    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs);
-    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs, callMeta(b.call, b), true);
+    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callMeta(c, b), true);
   }
   for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
     const cleanup = s.cleanup === true || s.role === 'cleanup', refs = refsOf(s);
-    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs);
-    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+    const hasNested = Array.isArray(s.calls) && s.calls.length > 0;
+    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs, callMeta(s), !hasNested);
+    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callMeta(c, s), true);
   }
   return items;
 }
@@ -1676,6 +1718,7 @@ export function extractPriorDeviceRejections(params: {
   const ev = extractCaseDeviceEvidence({ round: params.round, returnsIndex: params.returnsIndex, caseIds: params.caseIds, sessionTexts: new Map(), ...(params.logText !== undefined ? { logText: params.logText } : {}) });
   if (!ev) return [];
   const planCmds = extractPlanCommandItems(params.priorPlanRaw);
+  const nonCleanupPlanCmds = planCmds.filter((entry) => !entry.cleanup);
   const refsFor = (cmd: string, allowPrefix: boolean): string[] => {
     const n = normWs(cmd), u = unquoteSimpleTokens(n), refs = new Set<string>();
     for (const entry of planCmds) {
@@ -1683,6 +1726,19 @@ export function extractPriorDeviceRejections(params: {
       if (en === n || eu === u || (allowPrefix && n.length >= 16 && en.startsWith(n))) for (const r of entry.author_step_refs) refs.add(r);
     }
     return [...refs];
+  };
+  const setupFor = (normCmd: string): string[][] | undefined => {
+    const u = unquoteSimpleTokens(normCmd);
+    const seqs: string[][] = [];
+    const seenSeq = new Set<string>();
+    for (const entry of nonCleanupPlanCmds) {
+      const en = normWs(entry.command);
+      if (en === normCmd || unquoteSimpleTokens(en) === u) {
+        const sig = JSON.stringify(entry.preceding_setup);
+        if (!seenSeq.has(sig)) { seenSeq.add(sig); seqs.push(entry.preceding_setup); }
+      }
+    }
+    return seqs.length > 0 ? seqs : undefined;
   };
   const out: PriorDeviceRejection[] = [], seen = new Set<string>();
   // An echo the device cut names the command by its beginning only. When exactly one command of the plan that ran begins with it, that is the
@@ -1696,7 +1752,17 @@ export function extractPriorDeviceRejections(params: {
     const echoed = normWs(command), cut = allowPrefix && source === 'execution_refused', norm = cut ? sentWhole(echoed) ?? echoed : echoed, key = `${params.round}:${source}:${norm}`;
     if (!norm || seen.has(key)) return;
     seen.add(key);
-    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}) });
+    const priorSetup = source === 'execution_refused' ? setupFor(norm) : undefined;
+    out.push({
+      round: params.round,
+      command,
+      normalized_command: norm,
+      source,
+      device_reply: reply,
+      author_step_refs: refsFor(command, allowPrefix),
+      ...(cut ? { echo_cut: true as const } : {}),
+      ...(priorSetup ? { prior_setup: priorSetup } : {}),
+    });
   };
   for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `语法标记：${sr.token}` : ''].filter(Boolean).join(' '), false);
   for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);
@@ -1708,10 +1774,17 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
   const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
   for (const item of cmds) {
     const n = normWs(item.command), u = unquoteSimpleTokens(n);
-    // What the device refused at execution is what the command says, and quotes around a plain word do not change that. A syntax rejection is about how the
-    // command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15 a device marked `*.com` in a command sent
-    // as the author wrote it; the writer put it in quotes, as the commands of the cases that had passed did, and was told five times that nothing had changed.
-    const hit = priorRejections.find((r) => r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u));
+    // What the device refused at execution depends on the setup that preceded it on the device (and quotes around a plain word do not change that).
+    // A syntax rejection is about how the command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15
+    // a device marked `*.com` in a command sent as the author wrote it; the writer put it in quotes, as the commands of the cases that had passed did,
+    // and was told five times that nothing had changed. On 2026-12-19 a writer moved `ssl host virtual` before `ssl start` after the device refused
+    // `ssl start` for missing host configuration, and comparing the command literal alone rejected the fixed plan five times.
+    const hit = priorRejections.find((r) => {
+      if (r.source === 'syntax_rejected') return r.normalized_command === n;
+      const cmdMatch = r.normalized_command === n || unquoteSimpleTokens(r.normalized_command) === u;
+      if (!cmdMatch) return false;
+      return !r.prior_setup?.length || r.prior_setup.some((seq) => sameSeq(seq, item.preceding_setup));
+    });
     if (hit) return hit;
   }
   return null;

@@ -861,3 +861,86 @@ test('a command the device rejected for its syntax is another command once the w
   assert.equal(findRepeatedDeviceRejection(planOf('widget  filter record r1 2 *.example 2'), prior)?.round, 1, 'and so is the same command with other spacing');
   assert.equal(findRepeatedDeviceRejection(planOf('widget filter record r1 2 "*.example" 2'), prior), null, 'with the marked word in quotes it is the change the rejection asks for');
 });
+
+test('an execution_refused command is allowed once its preceding setup sequence changes, while unchanged setup or read-only padding and syntax_rejected stay blocked', () => {
+  // Exact shape of real compile #08 (2026-12-19): R1 ran `ssl start "https-vs1"` before `ssl host virtual`,
+  // device refused with `Host "https-vs1" isn't configured`; R2 moved `slb`/`ssl host virtual` before `ssl start`.
+  const makeStepsPlan = (steps: Array<Record<string, unknown>>) => ({
+    item: 'doc:03',
+    handling: 'handled',
+    slots: { plan: [{ data: { blocks: [], steps, expects: [] } }] },
+  });
+  const sImportKey = { object: 'APV_1', method: 'importKey', args: ['https-vs1', 'cert/1024rsa.key'], keywords: {} };
+  const sImportCert = { object: 'APV_1', method: 'importCert', args: ['https-vs1', 'cert/1024rsa.crt'], keywords: {} };
+  const sSlbVs = { object: 'APV_1', method: 'cmd_config', args: ['slb virtual https "https-vs1" 192.0.2.71 443'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSlbRs = { object: 'APV_1', method: 'cmd_config', args: ['slb real http "http-rs1" 192.0.2.90 18080 0 none'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSlbPol = { object: 'APV_1', method: 'cmd_config', args: ['slb policy static "https-vs1" "http-rs1"'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSslHost = { object: 'APV_1', method: 'cmd_config', args: ['ssl host virtual "https-vs1" "https-vs1"'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSslStart = { object: 'APV_1', method: 'cmd_config', args: ['ssl start "https-vs1"'], keywords: { context: 'global.config' } };
+  const sCurl = { object: 'APV_0', method: 'cmd_enable', args: ['curl "https://192.0.2.71/b.txt -kv"'], keywords: { context: 'global.enable', timeout: 120 }, author_step_refs: ['a3'] };
+  const sCleanup = { object: 'APV_1', method: 'cmd_config', args: ['ssl stop "https-vs1"'], keywords: { context: 'global.config' }, cleanup: true };
+
+  const r1Plan = makeStepsPlan([sImportKey, sImportCert, sSslStart, sSlbVs, sSlbRs, sSlbPol, sSslHost, sCurl, sCleanup]);
+  const r1Returns = {
+    schema: 'device-returns@1',
+    jobs: [{
+      job: 'd'.repeat(64),
+      outcome: 'effective',
+      rows: [{
+        item: CASE_ID,
+        verdict: 'fail',
+        syntax_rejected: [],
+        execution_refused: [{ session: 'APV_1.txt', prompt: '[APV](config)#', command: 'ssl start "https-vs1"', reply: ['Host "https-vs1" isn\'t configured', 'Failed to execute the command'] }],
+      }],
+    }],
+  };
+
+  const prior = extractPriorDeviceRejections({ returnsIndex: r1Returns, caseIds: new Set([CASE_ID]), priorPlanRaw: r1Plan, round: 1 });
+  assert.equal(prior.length, 1);
+  assert.equal(prior[0]!.prior_setup?.length, 1);
+
+  // R2a: identical preceding setup (only changing a step AFTER ssl start) -> still blocked
+  const r2OnlyAfterChanged = makeStepsPlan([sImportKey, sImportCert, sSslStart, sSlbVs, sSlbRs, sSlbPol, sSslHost, { ...sCurl, keywords: { context: 'global.enable', timeout: 60 } }, sCleanup]);
+  assert.equal(findRepeatedDeviceRejection(r2OnlyAfterChanged, prior)?.round, 1, 'changing only steps after execution_refused is still a repeat');
+
+  // R2a2: inserting read-only show or sleep before ssl start -> still blocked
+  const r2Padding = makeStepsPlan([
+    sImportKey,
+    sImportCert,
+    { object: 'APV_1', method: 'cmd_config', args: ['show ssl host'], keywords: { context: 'global.config' } },
+    { object: 'APV_1', method: 'sleep', args: ['2'], keywords: {} },
+    sSslStart,
+    sSlbVs, sSlbRs, sSlbPol, sSslHost, sCurl, sCleanup,
+  ]);
+  assert.equal(findRepeatedDeviceRejection(r2Padding, prior)?.round, 1, 'read-only show or wait padding does not count as changed setup');
+
+  // R2b: moving slb + ssl host virtual BEFORE ssl start -> allowed!
+  const r2Reordered = makeStepsPlan([sImportKey, sImportCert, sSlbVs, sSlbRs, sSlbPol, sSslHost, sSslStart, sCurl, sCleanup]);
+  assert.equal(findRepeatedDeviceRejection(r2Reordered, prior), null, 'reordering preceding setup steps before execution_refused is allowed');
+
+  // R2c: changing execution context or seat on the refused step itself -> allowed
+  const r2OtherContext = makeStepsPlan([sImportKey, sImportCert, { ...sSslStart, keywords: { context: 'segment.seg0.config' } }, sCleanup]);
+  assert.equal(findRepeatedDeviceRejection(r2OtherContext, prior), null, 'running execution_refused in a different context is allowed');
+
+  // Legacy prior_rejection without prior_setup stays backward-compatible (blocks by command literal)
+  const legacyPrior = [{ ...prior[0]!, prior_setup: undefined }];
+  assert.equal(findRepeatedDeviceRejection(r2Reordered, legacyPrior)?.round, 1, 'legacy checkpoints without prior_setup fall back to command matching');
+
+  // syntax_rejected remains blocked even when preceding setup steps change
+  const syntaxReturns = {
+    schema: 'device-returns@1',
+    jobs: [{
+      job: 'e'.repeat(64),
+      outcome: 'effective',
+      rows: [{
+        item: CASE_ID,
+        verdict: 'fail',
+        syntax_rejected: [{ session: 'APV_1.txt', prompt: '[APV](config)#', command: 'ssl start "https-vs1"', token: 'start' }],
+        execution_refused: [],
+      }],
+    }],
+  };
+  const syntaxPrior = extractPriorDeviceRejections({ returnsIndex: syntaxReturns, caseIds: new Set([CASE_ID]), priorPlanRaw: r1Plan, round: 1 });
+  assert.equal(syntaxPrior[0]!.prior_setup, undefined);
+  assert.equal(findRepeatedDeviceRejection(r2Reordered, syntaxPrior)?.round, 1, 'syntax_rejected is still blocked regardless of preceding setup changes');
+});

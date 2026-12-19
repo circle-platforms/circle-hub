@@ -34,6 +34,7 @@ import { resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { fidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
 import { refusalText } from '../functions/refusal-form.ts';
+import { findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
@@ -103,7 +104,50 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
   return found;
 }
 
-export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>): PlanCheckResult {
+export async function priorRejectionsBeside(file: string, parsedItem: string | null): Promise<PriorDeviceRejection[]> {
+  const planDir = dirname(resolve(file)), caseDir = dirname(planDir), casesDir = dirname(caseDir);
+  if (basename(planDir) !== 'plan' || basename(casesDir) !== 'cases') return [];
+  const caseK = basename(caseDir), pipelinePath = join(dirname(casesDir), 'pipeline.json');
+  const info = await lstat(pipelinePath).catch(() => null);
+  if (!info?.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024) return [];
+  let state: unknown;
+  try { state = JSON.parse(await readFile(pipelinePath, 'utf8')); } catch { return []; }
+  if (!isRecord(state) || state.schema !== 'compile-pipeline@1' || !Array.isArray(state.cases)) return [];
+  const cases = state.cases.filter(isRecord);
+  const matchesItem = (row: Record<string, unknown>, item: string): boolean =>
+    (isRecord(row.plan) && typeof row.plan.item === 'string' && row.plan.item === item) ||
+    (typeof row.autoid === 'string' && row.autoid === item);
+  let target = cases.find((row) => row.k === caseK && (parsedItem === null || !isRecord(row.plan) || typeof row.plan.item !== 'string' || matchesItem(row, parsedItem)));
+  if (!target && parsedItem !== null) target = cases.find((row) => matchesItem(row, parsedItem));
+  if (!target) return [];
+  // Decision 218 parity with pipeline.ts: when the kept analysis attributes the failure to the device, repeating the refused command is allowed.
+  const prior = Array.isArray(target.prior) ? target.prior.filter(isRecord) : [];
+  if (prior.at(-1)?.attribution === 'target_side') return [];
+  if (!Array.isArray(target.prior_rejections)) return [];
+  const out: PriorDeviceRejection[] = [];
+  for (const r of target.prior_rejections) {
+    if (!isRecord(r)) continue;
+    if (typeof r.round !== 'number' || typeof r.command !== 'string' || typeof r.normalized_command !== 'string' || typeof r.device_reply !== 'string') continue;
+    if (r.source !== 'syntax_rejected' && r.source !== 'execution_refused') continue;
+    const refs = Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string') : [];
+    const priorSetup = Array.isArray(r.prior_setup) && r.prior_setup.every((seq) => Array.isArray(seq) && seq.every((s) => typeof s === 'string'))
+      ? (r.prior_setup as string[][])
+      : undefined;
+    out.push({
+      round: r.round,
+      command: r.command,
+      normalized_command: r.normalized_command,
+      source: r.source,
+      device_reply: r.device_reply,
+      author_step_refs: refs,
+      ...(r.echo_cut === true ? { echo_cut: true as const } : {}),
+      ...(priorSetup ? { prior_setup: priorSetup } : {}),
+    });
+  }
+  return out;
+}
+
+export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[]): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
   if (!isRecord(parsed)) {
@@ -205,6 +249,17 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const checked = readSlots(planData);
   // names of a fixed length that share their fixed parts and differ in length: said whatever the run, since only the plan's own strings are looked at
   if (checked.ok) advice = lengthAdvice(callStrings(checked.slots, expandedRecord));
+  if (priorRejections.length > 0) {
+    const hit = findRepeatedDeviceRejection(expandedRecord, priorRejections);
+    if (hit) {
+      problems.push({
+        code: 'repeated_device_rejection',
+        verdict: 'fail',
+        pointer: checked.ok && checked.slots.blocks.length > 0 ? '/slots/plan/0/data/blocks' : '/slots/plan/0/data/steps',
+        message: `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”（设备回复：${hit.device_reply}）；禁止未改写命令直接重发`,
+      });
+    }
+  }
   if (run === undefined) {
     if (!checked.ok) {
       for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.message });
@@ -411,7 +466,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           });
           continue;
         }
-        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects);
+        const itemPrior = await priorRejectionsBeside(fullPath, isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null);
+        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects, itemPrior);
         if (res.item) {
           const earlier = seenItems.get(res.item);
           if (earlier !== undefined) {
@@ -543,6 +599,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     }
 
     const ready = readyPlansBeside(args.file);
+    const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
+    const priorRejections = await priorRejectionsBeside(args.file, parsedItem);
     let cachePath: string | null = null, cacheKey: string | null = null;
     if (frozen !== undefined && runBytes !== undefined) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
@@ -551,7 +609,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       const lateBytes = await readFile(join(frozen.directory.lexical, LATE_FILE)).catch(() => null);
       cachePath = join(frozen.directory.lexical, CHECK_CACHE_FILE);
       // Key Hub checks solely on frozen inputs + plan bytes so parallel sibling ready-plans do not invalidate the Hub check cache.
-      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(bytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [] }));
+      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(bytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
       const cached = (await readPlanCache(cachePath))[cacheKey];
       if (cached && typeof cached.code === 'number' && typeof cached.stdout === 'string' && typeof cached.stderr === 'string') {
         if (ready.length === 0) return cached;
@@ -577,7 +635,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         }
       }
     }
-    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects);
+    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections);
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }

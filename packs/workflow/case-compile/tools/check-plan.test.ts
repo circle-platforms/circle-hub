@@ -651,3 +651,87 @@ test('plan-ir@1 lowers via check-plan --run, leaves source IR intact on disk, an
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('check-plan enforces prior_rejections from beside pipeline.json, invalidates cache, allows changed setup, and respects target_side attribution', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cc-check-repeat-'));
+  try {
+    const { extractPriorDeviceRejections } = await import('../functions/rework-history.ts');
+    const planFile = join(dir, 'cases', '03', 'plan', '03.json');
+    const { runDir, planObj, QUOTE } = await setupFrozenPlanDir(dir, planFile);
+
+    // 1. Clean first check passes and populates check-plan-cache.json
+    const first = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(first.code, 0, first.stderr + first.stdout);
+    assert.equal(JSON.parse(first.stdout).ok, true);
+
+    // 2. Write pipeline.json recording round-1 execution_refused on 'widget health interval 60'
+    const returnsIndex = {
+      schema: 'device-returns@1',
+      jobs: [{
+        job: 'c'.repeat(64),
+        outcome: 'effective',
+        rows: [{
+          item: 'auto-03',
+          verdict: 'fail',
+          syntax_rejected: [],
+          execution_refused: [{ session: 'dut0.txt', prompt: 'dut0(config)#', command: 'widget health interval 60', reply: ['Prerequisite not configured', 'Failed to execute the command'] }],
+        }],
+      }],
+    };
+    const priorRejections = extractPriorDeviceRejections({
+      returnsIndex,
+      caseIds: new Set(['auto-03', 'doc:c']),
+      priorPlanRaw: planObj,
+      round: 1,
+    });
+    assert.equal(priorRejections.length, 1);
+    const pipelinePath = join(dir, 'pipeline.json');
+    const writePipeline = (attribution: string) => writeFile(pipelinePath, JSON.stringify({
+      schema: 'compile-pipeline@1',
+      width: 1,
+      max_attempts: 5,
+      model: 'synthetic-model',
+      recompose_run: 'run_r',
+      plan_run: 'run_p',
+      recompose_dir: 'recompose-run',
+      plan_dir: 'run',
+      records_dir: 'records',
+      cases: [{
+        k: '03',
+        autoid: 'auto-03',
+        title: '合成用例',
+        recompose: { index: '03', item: 'n/03' },
+        plan: { index: '03', item: 'doc:c' },
+        stage: 'writing',
+        attempts: { recompose: 1, write: 1 },
+        prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', attribution }],
+        prior_rejections: priorRejections,
+      }],
+    }));
+    await writePipeline('producer_error');
+
+    // Same plan file now MUST bypass/invalidate previous cache entry and fail with repeated_device_rejection
+    const rejected = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(rejected.code, 1, rejected.stdout);
+    const rejOut = JSON.parse(rejected.stdout);
+    assert.equal(rejOut.ok, false);
+    assert.ok(rejOut.problems.some((p: { code?: string; message: string }) => p.code === 'repeated_device_rejection' && p.message.includes('widget health interval 60') && p.message.includes('禁止未改写命令直接重发')));
+
+    // 3. Reordering a setup step BEFORE the refused command changes preceding setup -> allowed!
+    const reordered = structuredClone(planObj);
+    const origSteps = reordered.slots.plan[0]!.data.steps;
+    reordered.slots.plan[0]!.data.steps = [origSteps[1]!, origSteps[0]!, origSteps[2]!];
+    reordered.slots.plan[0]!.data.expects = [{ text: QUOTE.text, quote: { ...QUOTE }, after: 2 }];
+    await writeFile(planFile, JSON.stringify(reordered));
+    const allowedReordered = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(allowedReordered.code, 0, allowedReordered.stderr + allowedReordered.stdout);
+    assert.equal(JSON.parse(allowedReordered.stdout).ok, true);
+
+    // 4. Restore unchanged plan, switch attribution to 'target_side' (Decision 218) -> allowed & cache invalidated
+    await writeFile(planFile, JSON.stringify(planObj));
+    await writePipeline('target_side');
+    const allowedTargetSide = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(allowedTargetSide.code, 0, allowedTargetSide.stderr + allowedTargetSide.stdout);
+    assert.equal(JSON.parse(allowedTargetSide.stdout).ok, true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

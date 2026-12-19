@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.36.5",
+  "version": "3.36.6",
   "kind": "workflow",
   "dependencies": [
     {
@@ -694,8 +694,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "bc7a11e335301e33a0c70f818c2141df9c26facd935dba420c4ed9a6b6a541f9",
-      "size": 102560
+      "sha256": "3c612c004a636c0adb3d02f566e8c5e7e6258a6351ce0b7c156d789ca6725646",
+      "size": 106404
     },
     {
       "path": "functions/round-position.ts",
@@ -889,7 +889,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "045827dd1ddb6572cd249484b40478ca24d372f444dfe0390cc87f2c1a1ad5a7",
+      "sha256": "89082f13f67b5e79fae8ffa05aecad91f19091e9b322b1fb7e0f66f886cac1a7",
       "size": 196519
     },
     {
@@ -934,7 +934,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "1c2a242ddec13ccd166f2098467412f537c96437e708cd2e0fe6abae82177a7e",
+      "sha256": "98571a89e46017f888b2c0954124b89a6daafd7e136b9b19fb8d7932b5afcc8c",
       "size": 196523
     },
     {
@@ -1024,7 +1024,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "43782e72d1990bf34951af2a2b3881fab1a5e7638883c4252d019acd7e904542",
+      "sha256": "dbbdbe54ae6c35ba54c5f63d2f99480ba1138d334cf44d14f6962847efec49d2",
       "size": 196472
     },
     {
@@ -1069,7 +1069,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "30f6b0bd309fcea26c9227db51e3a3322517f45f9e8607ae11e0ae33bc30d29f",
+      "sha256": "2ad70edd089eba2597beced242c59ada2afc90f1a104ce522e9b5de62ef646a0",
       "size": 196476
     },
     {
@@ -1174,7 +1174,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "43f054c2dfc3d81e62460c20633322e90471e3d63fe5674b4af1ad807072ca04",
+      "sha256": "a4435a843e92746e0dc14b01e2645cc26638f1b698e1ee8744baa7abb1252611",
       "size": 553
     },
     {
@@ -1209,8 +1209,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "eecb5349b5dd07334e8cb14cc8f62519e1594d272b4c1653460ef7bbf780fd5d",
-      "size": 33173
+      "sha256": "682418d5ad99527e50db7f8168d310c91dd2524b411370517da80a6a7be22986",
+      "size": 37075
     },
     {
       "path": "tools/contract-lookup.cli.json",
