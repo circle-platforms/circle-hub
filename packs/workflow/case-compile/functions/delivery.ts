@@ -217,8 +217,12 @@ export function workbookAbort(stopped: ReadonlyMap<string, NotExecuted>, titleOf
   };
 }
 
-/** How many delivery volumes (one verified workbook of the cases that passed) the pipeline opens before it stops verifying on a device. */
-export const MAX_VOLUMES = 2;
+/**
+ * How many delivery volumes (one verified workbook of the cases that passed) the pipeline opens before it stops verifying on a device.
+ * In a real compile the second volume failed two of the five cases that had passed in the first; a cap of two would have ended the device runs
+ * there with no verified workbook although the other three had passed twice. The third volume, without the two, is the one that delivers them.
+ */
+export const MAX_VOLUMES = 3;
 export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试步骤与手册冲突（待作者或用户裁定）' } as const;
 export type Closing = keyof typeof CLOSING;
 

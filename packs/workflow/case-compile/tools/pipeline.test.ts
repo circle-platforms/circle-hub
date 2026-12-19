@@ -485,8 +485,8 @@ test('the record status is read from the answer partitions, and a refused submis
 
 const NEXT_PLAN = 'run_01planplanplanplanplan01';
 const OPENED = { ...OPEN, ...OTHER_BED_DOCS, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: 'run_01bookingbookingbooking0', recompose_record: 'rec:' + 'a'.repeat(64) };
-async function afterDevice(rows: (autoids: string[]) => unknown[], options: { originalAutoids?: string[]; bookingDocuments?: () => typeof OTHER_BED_DOCS; judge?: 'model' | 'jev'; more?: (tool: string, args: string[]) => ToolRun | undefined } = {}) {
-  await world(3);
+async function afterDevice(rows: (autoids: string[]) => unknown[], options: { count?: number; originalAutoids?: string[]; bookingDocuments?: () => typeof OTHER_BED_DOCS; judge?: 'model' | 'jev'; more?: (tool: string, args: string[]) => ToolRun | undefined } = {}) {
+  await world(options.count ?? 3);
   const state = await initState('recompose-run', 'plan-run', options.judge === undefined ? OPEN : { ...OPEN, judge: options.judge }, 'synthetic-model');
   for (const c of state.cases) {
     c.stage = 'ready'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
@@ -520,7 +520,7 @@ async function afterDevice(rows: (autoids: string[]) => unknown[], options: { or
         process.stdout.write = write;
       }
     }
-    if (tool === 'download-run.ts') { mkdirSync(join(at('--out'), 'briefs'), { recursive: true }); writeFileSync(join(at('--out'), 'run.json'), JSON.stringify({ run: at('--run'), sources })); for (const k of ['00', '01', '02']) writeFileSync(join(at('--out'), 'briefs', `${k}.md`), '合成简报'); return ok(); }
+    if (tool === 'download-run.ts') { mkdirSync(join(at('--out'), 'briefs'), { recursive: true }); writeFileSync(join(at('--out'), 'run.json'), JSON.stringify({ run: at('--run'), sources })); for (const c of state.cases) writeFileSync(join(at('--out'), 'briefs', `${c.k}.md`), '合成简报'); return ok(); }
     if (tool === 'carry-plans.ts') {
       mkdirSync(at('--plans'), { recursive: true });
       const again = (args.includes('--rework') ? at('--rework') : args.includes('--exclude') ? at('--exclude') : '').split(',').filter(Boolean);
@@ -799,25 +799,29 @@ test('a case that used its last round leaves the delivery volume, which is opene
   await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份测试执行正确，不再返工/);
 });
 
-test('a delivery volume in which a case fails is opened once more without it; a second one that fails ends the device runs', async () => {
-  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+test('a delivery volume in which a case fails is opened again without it until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
+  const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
   state.cases[1]!.device_rounds = 2;
-  const [a, b, c] = state.cases.map((row) => row.autoid);
+  const [a, b, c, d] = state.cases.map((row) => row.autoid);
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
-  await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
+  await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'pass' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(second.message, /^第 2 次交付用的测试执行：1 条不放进自动化用例 Excel（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定 fail）']]);
-  assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1]], 'a volume verification is no writing round');
+  assert.match(second.message, /^第 2 次交付用的测试执行：1 条不放进自动化用例 Excel（02），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定 fail）'], ['ready', undefined]]);
+  assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1, 1]], 'a volume verification is no writing round');
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'both cases outside the volume are excluded from the new run');
-  assert.deepEqual(readdirSync(join('deliver-2', 'source-plans')), ['00.json']);
-  await returned('returns-3', [{ item: a, verdict: 'fail' }]);
+  assert.deepEqual(readdirSync(join('deliver-2', 'source-plans')).sort(), ['00.json', '03.json']);
+  await returned('returns-3', [{ item: a, verdict: 'pass' }, { item: d, verdict: 'fail' }]);
+  const third = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
+  assert.match(third.message, /^第 3 次交付用的测试执行：1 条不放进自动化用例 Excel（03），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan03（deliver-3[\\/]open-compile\.json）/);
+  assert.equal(state.volume?.n, 3);
+  await returned('returns-4', [{ item: a, verdict: 'fail' }]);
   const calls = t.calls.length;
-  const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
-  assert.match(over.message, /^第 2 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
-  assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-3')], ['failed', calls, false]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run)), /交付用的自动化用例 Excel 两次测试执行都没有整份正确，测试执行到此为止/);
+  const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run));
+  assert.match(over.message, /^第 3 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
+  assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-4')], ['failed', calls, false]);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 3 次测试执行都没有整份正确，测试执行到此为止/);
 });
 
 test('no delivery volume when nothing passed; a carry that refuses leaves nothing behind; a plan the carry does not take passes the gates of the new run again', async () => {
