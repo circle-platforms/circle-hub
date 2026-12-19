@@ -82,4 +82,3 @@ export function countText(citations: Pick<Citations, 'complete'>, count: number,
   const n = capped ? `${count} 次以上` : `${count} 次`;
   return citations.complete ? n : `至少 ${n}`;
 }
-
