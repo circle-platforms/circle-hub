@@ -18,6 +18,8 @@ npm run gen:contracts             # regenerate contracts/generated (never hand-e
 npm run test:unit                 # runs tools/run-unit-tests.ts (contracts, hub, packs, scripts)
 npm run test:acceptance           # tests/acceptance and tests/story, shared loopback PostgreSQL up to concurrency 8 (ACCEPTANCE_SHARD=i/n: concurrency 1)
 npm run test:docs                 # .github/checks/*.test.ts
+node tools/run-quick-tests.ts --changed [<base>]   # the tests a change calls for (--dry-run lists them and why); not the full run
+node tools/run-quick-tests.ts <test files>         # named test files side by side on one shared PostgreSQL
 npm run verify:references && npm run test:references
 npm test                          # contracts check + unit + docs + acceptance + references
 

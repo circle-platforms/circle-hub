@@ -564,7 +564,7 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   assert.deepEqual(sent('case-compile/open-batch.ts').map((call) => flag(call, '--batch')), ['2', '3']);
   assert.deepEqual(distinct(sent('recompose/submit-records.ts').map((call) => flag(call, '--run') + ' ' + flag(call, '--records'))), [RECOMPOSE_RUN + ' records-submit', 'run_01batchrecomposebatch02 records-submit-b2', 'run_01batchrecomposebatch03 records-submit-b3'].sort());
   // the plan run opened for the rework takes in what the plan run of each later batch holds (the bench has the briefs from the
-  // download, so no writer asks for one here: tests/story/step-12-flow.test.ts has the writers read them from the Hub)
+  // download, so no writer asks for one here: the stories of tests/story/step-12-flow-*.test.ts have the writers read them from the Hub)
   const reworked = sent('case-compile/refresh-late.ts').filter((call) => flag(call, '--item') === null && flag(call, '--from') !== null);
   assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
 });

@@ -2133,7 +2133,7 @@ nav_exclude: true
 
 **已定（决定 258）：一次编译后开的各批运行锁定开编时的根**：见决定 258。
 
-**待定：CI 不运行编译流程的故事**（12 月 16 日给新故事登记用时的时候发现，原有状态）：用 `COMPILE_SKIP` 守卫的测试文件（`tests/story/step-12-compile.test.ts`、`step-12-flow.test.ts`、`step-12-batches.test.ts`、`step-12-many-cases.test.ts`、`step-13-recompile.test.ts`、`tests/acceptance/65-member-environment.test.ts`，以及经 `support/environment-compile.ts` 的 `step-11-12-environment.test.ts`）在没有操作系统隔离的验收分片里全部跳过；`tools/run-guarded-tests.ts` 给 Linux 隔离任务和 macOS 任务挑文件时，只认测试文件自己写了守卫、或者它引用的辅助模块自己调用了跳过的，这几份文件的守卫是辅助模块导出的常量，所以两边都没有挑中（`node tools/run-guarded-tests.ts linux list` 和 `macos list` 里都没有它们）。它们只在本机的完整运行（macOS）里跑：合并队列和 main 上的检查不是这些故事的证据。要补上，需要改挑选规则、给这几份文件登记用时并增加隔离任务的分片（流程故事一份文件在本机就要半小时，隔离任务每片限 30 分钟），还要先在 Linux 上跑通一次。
+**待定：CI 不运行编译流程的故事**（12 月 16 日给新故事登记用时的时候发现，原有状态）：用 `COMPILE_SKIP` 守卫的测试文件（`tests/story/step-12-compile.test.ts`、`step-12-flow-*.test.ts`（12 月 19 日起一条故事一个文件，共十一个）、`step-12-batches.test.ts`、`step-12-many-cases.test.ts`、`step-13-recompile.test.ts`、`tests/acceptance/65-member-environment.test.ts`，以及经 `support/environment-compile.ts` 的 `step-11-12-environment.test.ts`）在没有操作系统隔离的验收分片里全部跳过；`tools/run-guarded-tests.ts` 给 Linux 隔离任务和 macOS 任务挑文件时，只认测试文件自己写了守卫、或者它引用的辅助模块自己调用了跳过的，这几份文件的守卫是辅助模块导出的常量，所以两边都没有挑中（`node tools/run-guarded-tests.ts linux list` 和 `macos list` 里都没有它们）。它们只在本机的完整运行（macOS）里跑：合并队列和 main 上的检查不是这些故事的证据。要补上，需要改挑选规则、给这几份文件登记用时并增加隔离任务的分片（流程故事一份文件在本机就要半小时，隔离任务每片限 30 分钟），还要先在 Linux 上跑通一次。
 
 **待定：`start_run` 的 `predecessor` 对他人的私有运行不是中性答复**（12 月 16 日决定 258 的评审指出，原有行为）：`predecessor` 写了另一位成员的个人工作流的运行或读了其个人内容的运行时，答 `SOURCE_NOT_PERMITTED`「存在，你没有读取权限」，按 D05 R[3] 应当与没有这个运行分不出来（`submit_result`、`knowledge_of` 用 `recordExistence` 的中性分支）。运行号是随机的，猜不出来，影响小；改的时候在 `hub/runs/engine/start.ts` 的前序检查里加同一个分支，并在验收场景 46 里加一步。
 
