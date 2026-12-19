@@ -1059,7 +1059,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(!bare.includes('<下载目录>/run.json'));
 
     const writer = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
-    assert.ok(writer.includes('`check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax/undo lookup, and `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup'));
+    assert.ok(writer.includes('`check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax/undo lookup, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection'));
     assert.ok(writer.includes("run `cmd-lookup.ts --param '<command words>'`"));
     assert.ok(writer.includes("run `contract-lookup.ts --method '<object>.<method>'` (or `--methods '<object>'` / `--block '<block kind>'`)"));
     assert.ok(writer.includes("Don't read or search raw `knowledge/manual.txt`, `knowledge/commands.txt`, `contract.json`, `profile.json`, `slots.schema.json`, or `tables/blocks-format.json`"));
@@ -1153,6 +1153,57 @@ test('the generated self-check command executes when the skill and workspace pat
       encoding: 'utf8',
     });
     assert.equal(checked.status, 0, checked.stderr);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('task-brief emits host-read.ts sh block for compile-writer when open-compile.json or flags supply booking and inventory, and never for other roles', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-host-read-brief-'));
+  try {
+    const packDir = realpathSync(await stage(join(root, 'case-compile')));
+    const workDir = join(root, 'work');
+    await mkdir(join(workDir, 'plan-run', 'briefs'), { recursive: true });
+    await mkdir(join(workDir, 'plan-run', 'sources'), { recursive: true });
+    await mkdir(join(workDir, 'plan-run', 'knowledge'), { recursive: true });
+    await mkdir(join(workDir, 'plans'), { recursive: true });
+    await writeFile(join(workDir, 'scope.md'), '按原文编写合成用例。\n', 'utf8');
+    await writeFile(join(workDir, 'plan-run', 'briefs', '01.md'), '# 合成简报\n', 'utf8');
+    await writeFile(join(workDir, 'plan-run', 'knowledge', 'nodes.jsonl'), JSON.stringify({ schema: 'run-knowledge@1', run: 'run_01plan000000000000000001', root: 'a'.repeat(64), composition: null, nodes: 0, entries: 0 }) + '\n', 'utf8');
+    await writeFile(join(workDir, 'plan-run', 'run.json'), JSON.stringify({ run: 'run_01plan000000000000000001', items: [] }), 'utf8');
+    await writeFile(join(workDir, 'plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a' }), 'utf8');
+    await writeFile(join(workDir, 'open-compile.json'), JSON.stringify({
+      schema: 'open-compile@1',
+      booking: 'run_01book000000000000000001',
+      inventory: 'doc:doc:bed-topology',
+      plan_run: 'run_01plan000000000000000001',
+    }), 'utf8');
+
+    const writerBrief = await buildTaskBrief({
+      role: '脚本编写',
+      caseRef: 'case-101',
+      briefPath: 'plan-run/briefs/01.md',
+      outPath: 'plans/01.json',
+      runDir: 'plan-run',
+      cwd: workDir,
+      packRoot: packDir,
+    });
+    assert.ok(writerBrief.includes("tools/host-read.ts' --hub %HUB_URL% --booking 'run_01book000000000000000001' --inventory 'doc:doc:bed-topology' --bed 'bed-a' --host '<测试主机名>' --line '<只读 Linux 命令>' --out 'host-reads/<文件名>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF"), writerBrief);
+
+    const recomposerBrief = await buildTaskBrief({
+      role: '用例重组',
+      caseRef: 'case-101',
+      briefPath: 'plan-run/briefs/01.md',
+      outPath: 'plans/01.json',
+      cwd: workDir,
+      packRoot: packDir,
+    });
+    assert.equal(recomposerBrief.includes('host-read.ts'), false);
+
+    const writerDef = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
+    for (const phrase of ['CLI_LEVEL_ENGINEER', 'cmd_eng', 'device_readonly_shell', 'host-read.ts', 'base64 -d', 'nohup python3']) {
+      assert.ok(writerDef.includes(phrase), phrase);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

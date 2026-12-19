@@ -363,6 +363,7 @@ export function createHubAutomationBacking(deps: {
               health: 'unknown' as const,
             })),
             capabilities: { labels: {}, licenses: [] },
+            services: [],
             reserved_ips: [],
           },
           owner: one.owner === null ? { user_id: '', display_name: '管理员' } : { user_id: one.owner.id, display_name: one.owner.name },

@@ -41,26 +41,36 @@ test('the parameters are listed with the role the profile opened them with and t
   hasLine(lookupMethod(source, 'widget-clock.pause'), '#   seconds: required; role wait; type int 1..300 (contract type seconds)');
 });
 
-test('the effect is listed with its budget and the commands it allows one by one', () => {
+test('the effect is listed without call budget cap and lists the commands it allows one by one', () => {
   const answer = lookupMethod(source, 'widget-seat.configure');
-  hasLine(answer, '#   Effect effect_0: budget 10 call(s) per plan (exceeding rejects); roles device_cli, credential.');
+  hasLine(answer, '#   Effect effect_0: no per-plan call cap (contract recorded budget 10); roles device_cli, credential.');
   hasLine(answer, '#     Allowed complete commands (commands, 1):');
   hasLine(answer, 'widget health interval 60');
 });
 
-test('a host method lists the programs and the full literal commands its effect allows, the literals word for word and no more than the bound', () => {
+test('a host method states unrestricted single-line balanced Linux root shell rules and lists contract reference literals within the bound', () => {
   const answer = lookupMethod(source, 'widget-host.shell');
-  hasLine(answer, '#     Allowed program: probe (tokens starting with @ must be addresses; static single-line command without shell metacharacters: $, backticks, or unquoted * ? [ ] { } ~ ; | & < >)');
+  hasLine(answer, '#     Host shell (host_shell): accepts a single-line Linux root shell command with balanced quotes and no trailing backslash (pipes, redirections, connectors, subshells, and background syntax allowed; not restricted to literals or program allowlists; no call cap).');
+  hasLine(answer, '#     Registered program: probe (tokens starting with @ in a static single-line call are checked as addresses)');
   const all = hostLiterals();
   assert.equal(all.length, LITERALS);
   assert.ok(LITERALS > CONTRACT_BOUNDS.literals);
   assert.equal(CONTRACT_BOUNDS.literals, 40);
-  hasLine(answer, `#     Allowed literal commands (host command may match one verbatim; ${LITERALS}, first ${CONTRACT_BOUNDS.literals} shown):`);
+  hasLine(answer, `#     Contract reference literal commands (${LITERALS}, first ${CONTRACT_BOUNDS.literals} shown):`);
   const shown = lines(answer).filter((line) => line.startsWith('probe @192.0.2.90 name'));
   assert.deepEqual(shown, all.slice(0, CONTRACT_BOUNDS.literals));
   hasLine(answer, `#     ${LITERALS - CONTRACT_BOUNDS.literals} more omitted: see sources/contract.json /effects/effect_1/allowed_literals from #${CONTRACT_BOUNDS.literals + 1}.`);
   assert.match(lines(answer).at(-2)!, new RegExp(`truncated: .*allowed_literals: ${LITERALS}, showing ${CONTRACT_BOUNDS.literals}`));
-  hasLine(answer, '#   Effect effect_1: budget 10 call(s) per plan (exceeding rejects); roles host_shell, credential, runner_option.');
+  hasLine(answer, '#   Effect effect_1: no per-plan call cap (contract recorded budget 10); roles host_shell, credential, runner_option.');
+
+  const unrestricted = contractFixture();
+  unrestricted.contract.effects.effect_1.allowed_literals = [];
+  unrestricted.contract.effects.effect_1.allowed_programs = [];
+  unrestricted.contract = signContract(unrestricted.contract);
+  const openHost = lookupMethod(methodSource(unrestricted), 'widget-host.shell');
+  hasLine(openHost, '#     Host shell (host_shell): accepts a single-line Linux root shell command with balanced quotes and no trailing backslash (pipes, redirections, connectors, subshells, and background syntax allowed; not restricted to literals or program allowlists; no call cap).');
+  noLine(openHost, 'Registered program:');
+  noLine(openHost, 'Contract reference literal commands');
 });
 
 test('every place the answer rests on is cited with the reference of the file and the pointer into it, and the contract\'s own sources are listed', () => {

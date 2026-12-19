@@ -1,10 +1,11 @@
 import {recompositionGaps} from './recomposition.ts';
 import {refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
+import {commandEchoIsolated} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
-import {cellInput,cellSyntax} from './cell-selection.ts';
+import {cellInput} from './cell-selection.ts';
 import {labelOf} from './generated/vocabulary.ts';
 import {planCommands,deviceCommandLines} from './plan-commands.ts';
 import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './channels.ts';
@@ -21,7 +22,8 @@ import { parseProfile, allowedCall, type RuntimeProfile } from './profile.ts';
 import { parseManifest, addressKey, type ManifestBed } from './manifest.ts';
 import { hostReaches, inBlindSegment, interfacesOf, readAddress, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
-import { bindArguments, hasShellDynamicSyntax, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
+import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
+import { readonlyLinuxProblem } from './readonly-linux.ts';
 import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
@@ -139,10 +141,13 @@ export function checkContractShape(input: unknown): Outcome[] {
       if (method.parameters.some((param) => param.name === v.name && param.redacted)) continue;
       const role = allowed.parameters[v.name];
       if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新建运行`, v.pointer)); continue; }
-      if ((role === 'device_cli' || role === 'host_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', v.pointer)); continue; }
+      if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', v.pointer)); continue; }
       if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', v.pointer));
-      if ((role === 'device_cli' || role === 'host_shell') && !hasBalancedCommandText(String(v.value)) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
-      if (role === 'host_shell' && hasShellDynamicSyntax(cellInput(step)&&v.pointer===at+'/args/0'?cellSyntax(String(v.value)):String(v.value))) out.push(refute(s, 'host_shell_dynamic', '主机命令含有扩展、分隔或重定向语法，不符合声明的静态 POSIX 子集语法；改为单一的显式命令', v.pointer));
+      if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value)) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
+      if (role === 'device_readonly_shell') {
+        const roProblem = readonlyLinuxProblem(String(v.value));
+        if (roProblem) out.push(refute(s, 'param_value', roProblem, v.pointer));
+      }
     }
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,at+'/G')); else throw error; }
   }
@@ -227,7 +232,8 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
     if (expect.register !== undefined || typeof expect.text !== 'string' || !expect.text) continue;
     const step = slots.steps[expect.after - 1]; if (!step) continue;
     const allowed = allowedCall(s.profile!, step.object, step.method);
-    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell')) continue;
+    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell')) continue;
+    if (commandEchoIsolated(s.contract!, step.object, step.method)) continue;
     const command = [...step.args.map(String), ...Object.values(step.keywords ?? {}).map(String)];
     if (!command.some((text) => text.includes(expect.text))) continue;
     const pointer = blockMeta(slots) && expect.origin ? '/data' + expect.origin : `/data/expects/${i}`;
@@ -291,7 +297,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     }
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
-    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell')) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行或主机 shell 步骤，不能指向等待或断言步骤', `${pointer}/after`));
+    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell')) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行或主机 shell 步骤，不能指向等待或断言步骤', `${pointer}/after`));
   }
   out.push(...assertionsInCommand(s, slots));
   if (out.length) return out;

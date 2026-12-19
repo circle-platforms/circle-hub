@@ -551,6 +551,10 @@
     {
       "op": "found_times",
       "matching": "escaped_literal"
+    },
+    {
+      "op": "equals",
+      "matching": "exact_text"
     }
   ],
   "relations": [
@@ -855,7 +859,7 @@
   },
   "review_pack": {
     "id": "case-compile-criterion-review",
-    "version": "1.0.3"
+    "version": "1.0.4"
   },
   "limits": {
     "blocks": 256,

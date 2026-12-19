@@ -4,6 +4,7 @@
   "parameter_roles": [
     "device_cli",
     "host_shell",
+    "device_readonly_shell",
     "literal_assertion",
     "wait",
     "executor_return",
@@ -33,6 +34,7 @@
     "executor_return": "由执行器提供明确来源的原文输出：旧计划为前一步，新块可由 I 指向已捕获的实际原文；模型不能在 G 填写",
     "device_cli": "设备命令文字",
     "host_shell": "主机 shell 文字",
+    "device_readonly_shell": "设备后台只读 Linux shell 命令（不走设备 CLI 命令树，无清理义务）",
     "literal_assertion": "字面预期结果",
     "wait": "等待秒数",
     "checkpoint_count": "由执行器从检查点 I 列提供的次数，不能冒充 executor_return 或由 G 参数补默认",

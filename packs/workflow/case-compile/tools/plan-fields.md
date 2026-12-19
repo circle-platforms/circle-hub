@@ -147,7 +147,7 @@ expects*: array, items:
     reference*: string (non-empty)
     text*: string (non-empty)
   after*: integer (1..)
-  op: "not_found" — Use not_found to check absence; omit it to retain the existing found check
+  op: "not_found" | "equals" — Use not_found to check absence, or equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator; omit it for the default substring check
   basis: "model_judgment" — When set to model_judgment, text is an observable device-output string chosen by the model; omit to enforce the verbatim quote-substring rule.
   rationale: string (non-empty) — Non-empty rationale for model_judgment; declares this is a model judgment and Hub does not assert semantic correctness.
 replacements*: array, items:
@@ -182,7 +182,7 @@ criteria: array (maxItems 128) — Checkpoints you chose yourself for author exp
   expectation*: string (non-empty)
   quote*: same as plan.data.blocks[] (kind="OBSERVE_ASSERT").assertions[].quote
   kind*: "literal" | "count" | "capture_relation"
-  operator*: "found" | "not_found" | "abs_found" | "found_times"
+  operator*: "found" | "not_found" | "abs_found" | "found_times" | "equals"
   literal: string (non-empty)
   count: integer (1..)
   relation: string (non-empty)

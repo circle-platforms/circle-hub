@@ -51,13 +51,23 @@ export function confirmationSteps(contract:RuntimeContract,profile:RuntimeProfil
  }
  return {answers,problems};
 }
+function implicitAccessRefused(level:string,method:string):boolean{
+ if(level==='CLI_LEVEL_ENGINEER')return method!=='cmd_eng';
+ if(level==='CLI_LEVEL_CONFIG')return method==='cmd_enable';
+ return false;
+}
 export function accessRefusal(contract:RuntimeContract,profile:RuntimeProfile,catalog:CommandCatalog,identity:Pick<CommandIdentity,'path'|'signature'>,object:string,method:string):string|null{
- const refused=refusedAccess(contract,object,method);if(!refused.length)return null;
  const entry=catalog.entries.find(candidate=>isRecord(candidate)&&Array.isArray(candidate.words)&&'/commands/'+candidate.words.map(encodeURIComponent).join('/')===identity.path);
  const signature=entry?.signatures.find(candidate=>candidate.reference===identity.signature),level=signature?.access?.name;
- if(!level||!refused.includes(level))return null;
- const others=profile.allowed.filter(call=>call.object===object&&call.method!==method&&Object.values(call.parameters).some(role=>role==='device_cli')&&!refusedAccess(contract,object,call.method).includes(level)).map(call=>call.method);
- return `命令“${entry!.words.join(' ')}”在锁定命令树里的级别是 ${level}，方法 ${method} 下发时所在的提示符不接受这一级别的命令（运行器合约 refused_access），设备会以语法错误拒绝；${others.length?`这台设备上可以下发它的方法：${others.join('、')}`:'这台设备上没有声明可以下发它的方法，缺的是运行器合约的方法声明，由合约维护者补'}`;
+ if(!level)return null;
+ const declaredRefused=refusedAccess(contract,object,method).includes(level);
+ const implicitRefused=!declaredRefused&&implicitAccessRefused(level,method);
+ if(!declaredRefused&&!implicitRefused)return null;
+ const expectedMethod=level==='CLI_LEVEL_ENGINEER'?'cmd_eng':level==='CLI_LEVEL_CONFIG'?'cmd_config':null;
+ const others=profile.allowed.filter(call=>call.object===object&&call.method!==method&&Object.values(call.parameters).some(role=>role==='device_cli')&&!refusedAccess(contract,object,call.method).includes(level)&&!implicitAccessRefused(level,call.method)).map(call=>call.method).sort((a,b)=>(a===expectedMethod?-1:b===expectedMethod?1:0));
+ const basis=declaredRefused?'运行器合约 refused_access':`命令级别默认约束（${level} 须走 ${expectedMethod}）`;
+ const available=others.length?`这台设备上可以下发它的方法：${others.join('、')}`:expectedMethod?`这台设备的 profile.allowed 当前未开放 ${object}.${expectedMethod}，不能下发 ${level} 级别命令；由合约或环境配置维护者开放 ${expectedMethod} 后重新创建运行`:'这台设备上没有声明可以下发它的方法，缺的是运行器合约的方法声明，由合约维护者补';
+ return `命令“${entry!.words.join(' ')}”在锁定命令树里的级别是 ${level}，方法 ${method} 下发时所在的提示符不接受这一级别的命令（${basis}），设备会以语法错误拒绝；${available}`;
 }
 export function deviceMethodRefusal(contract:RuntimeContract,profile:RuntimeProfile,object:string,method:string):string|null{
  const blocks=runtimeBlocks(contract),outputs=blocks&&Array.isArray(blocks.output_methods)?blocks.output_methods.filter(isRecord):[];

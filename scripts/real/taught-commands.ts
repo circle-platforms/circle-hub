@@ -86,6 +86,12 @@ export const TAUGHT_PLACEHOLDERS: Record<string, string> = {
   'original SHA-256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   'Hub MCP URL': '%HUB_URL%',
   'value': 'synthetic',
+  测试主机名: 'client0',
+  '只读 Linux 命令': 'uname -sr',
+  'host-reads/下相对路径': 'host-reads/env-client0.txt',
+  文件名: 'env-client0',
+  'doc:doc:名字': 'doc:doc:bed-topology',
+  测试环境名: 'bed-a',
 };
 
 const META_TEMPLATES = new Set([

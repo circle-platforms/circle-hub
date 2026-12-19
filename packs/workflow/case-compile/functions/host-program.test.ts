@@ -16,27 +16,32 @@ test('a declared program runs with its own static arguments, a long name and opt
   }
 });
 
-test('a program the contract does not declare stays refused, as the literal list alone refused it', () => {
-  for (const line of ['rm -rf /', 'curl http://192.0.2.90/', 'prober @192.0.2.90 example.test', '/usr/bin/probe @192.0.2.90 example.test']) {
-    assert.ok(refused(checkContractShape(hostProgramInput(line, programs))).length, line);
+test('host_shell accepts arbitrary single-line balanced Linux commands without allowed_literals or allowed_programs', () => {
+  const lines = [
+    'curl --http2 -k https://192.0.2.90:443/',
+    'echo aGVsbG8= | base64 -d >/tmp/case1_s.py && nohup python3 /tmp/case1_s.py >/tmp/case1_s.log 2>&1 </dev/null & sleep 0.5',
+    'python3 -c "print(123)" | grep 123',
+    'probe @192.0.2.90 example.test; echo DONE=$?',
+    'probe @192.0.2.90 $(hostname)',
+  ];
+  for (const line of lines) {
+    assert.deepEqual(refused(checkContractShape(hostProgramInput(line, []))), [], line);
+    assert.deepEqual(refused(checkContractShape(hostProgramInput(line, programs))), [], line);
   }
-});
-
-test('without declared programs only the full literal passes', () => {
-  assert.ok(refused(checkContractShape(hostProgramInput('probe @192.0.2.90 example.test', []))).length);
   assert.deepEqual(refused(checkContractShape(hostInput('probe @192.0.2.90 example.test'))), []);
 });
 
-test('shell expansion, separators and redirection are refused even after a declared program', () => {
-  for (const line of ['probe @192.0.2.90 example.test; reboot', 'probe @192.0.2.90 $(hostname)', 'probe @192.0.2.90 `id`', 'probe @192.0.2.90 example.test > /tmp/x', 'probe @192.0.2.90 example.test | tee x', 'probe @192.0.2.90 example.test && reboot']) {
-    assert.equal(hostProgramLine(compiled, line), null, line);
-    assert.ok(refused(checkContractShape(hostProgramInput(line, programs))).length, line);
+test('host_shell still refuses unbalanced quotes, trailing backslash, newlines and leading equals', () => {
+  for (const line of ['echo "unclosed', "echo 'unclosed", 'echo ok\\', 'echo a\necho b', '=echo 1']) {
+    assert.ok(refused(checkContractShape(hostProgramInput(line, []))).length, line);
   }
 });
 
-test('the word after a declared address prefix must be an address', () => {
+test('hostProgramLine still restricts static program matching and address prefix parsing for address extraction', () => {
+  for (const line of ['probe @192.0.2.90 example.test; reboot', 'probe @192.0.2.90 $(hostname)', 'probe @192.0.2.90 `id`', 'probe @192.0.2.90 example.test > /tmp/x', 'probe @192.0.2.90 example.test | tee x', 'probe @192.0.2.90 example.test && reboot']) {
+    assert.equal(hostProgramLine(compiled, line), null, line);
+  }
   assert.equal(hostProgramLine(compiled, 'probe @not-an-address example.test'), null);
-  assert.ok(refused(checkContractShape(hostProgramInput('probe @not-an-address example.test', programs))).length);
   assert.deepEqual(hostProgramLine(compiled, 'probe @192.0.2.90 @3ffd::70 example.test')?.addresses, ['192.0.2.90', '3ffd::70']);
 });
 

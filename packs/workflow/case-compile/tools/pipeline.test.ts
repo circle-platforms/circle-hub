@@ -2355,3 +2355,56 @@ test('renew onto a new booking omits the released booking\'s pinned bed document
   const recorded = JSON.parse(readFileSync(state.open!, 'utf8'));
   assert.deepEqual([recorded.booking, recorded.contract, recorded.inventory, recorded.profile], [newBooking, BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile]);
 });
+
+test('startup host snapshots probe representative client and servers via host-read.ts and surface host-reads/*.txt in writer notes', async () => {
+  await world(2);
+  await mkdir(join('plan-run', 'sources'), { recursive: true });
+  await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
+  await writeFile(join('plan-run', 'sources', 'inventory.json'), JSON.stringify({
+    schema: 'test-bed-manifest@1',
+    beds: [{
+      name: 'bed-a',
+      devices: [
+        { name: 'dev0', type: 'load-balancer', ipv4: ['192.0.2.10/24'], ipv6: [] },
+        { name: 'clientc', type: 'client', ipv4: ['192.0.2.20/24'], ipv6: [] },
+        { name: 'clientd', type: 'client', ipv4: ['192.0.2.21/24'], ipv6: [] },
+        { name: 'server231', type: 'server', ipv4: ['192.0.2.31/24'], ipv6: [] },
+        { name: 'server213', type: 'server', ipv4: ['192.0.2.32/24'], ipv6: [] },
+        { name: 'server999', type: 'server', ipv4: ['192.0.2.33/24'], ipv6: [] },
+      ],
+      services: [],
+      reserved: [],
+    }],
+  }));
+  const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
+  const started: Array<{ tool: string; args: string[]; stdin?: string }> = [];
+  const start = (skill: string, tool: string, args: string[], stdin?: string) => {
+    started.push({ tool: `${skill}/${tool}`, args, stdin });
+    if (tool === 'host-read.ts') {
+      const host = args[args.indexOf('--host') + 1]!;
+      const out = args[args.indexOf('--out') + 1]!;
+      if (host === 'clientc') writeFileSync(out, '# 主机 clientc\n# 仅供\nLinux 6.6\n/usr/bin/curl\n');
+    }
+  };
+  const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
+  assert.deepEqual(state.host_reads?.hosts, ['clientc', 'server231', 'server213']);
+
+  await resume(state, { ...gates(t.run), start });
+  assert.deepEqual(
+    started.filter((s) => s.tool === 'case-compile/host-read.ts').map((s) => [s.args[s.args.indexOf('--host') + 1], s.args[s.args.indexOf('--out') + 1], s.stdin]),
+    [
+      ['clientc', join('host-reads', 'env-clientc.txt'), 'synthetic-token-1234\n'],
+      ['server231', join('host-reads', 'env-server231.txt'), 'synthetic-token-1234\n'],
+      ['server213', join('host-reads', 'env-server213.txt'), 'synthetic-token-1234\n'],
+    ],
+  );
+  writeFileSync(join('host-reads', 'ports-routerb.txt'), '# 主机 routerb\n# 仅供\nLISTEN 443\n');
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', { ...gates(t.run), start });
+  const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
+  const note = writerCall.args[writerCall.args.indexOf('--note') + 1]!;
+  assert.match(note, /Linux 主机只读环境快照/);
+  assert.match(note, /clientc 在 host-reads[\\/]env-clientc\.txt（2 行）/);
+  assert.match(note, /ports-routerb 在 host-reads[\\/]ports-routerb\.txt（1 行）/);
+  assert.match(note, /server231 读到后在 host-reads[\\/]env-server231\.txt/);
+});

@@ -211,10 +211,8 @@ function parameterLines(entry: Row, allowed: AllowedCall | undefined, authority:
   return out;
 }
 
-const HOST_LINE = 'static single-line command without shell metacharacters: $, backticks, or unquoted * ? [ ] { } ~ ; | & < >';
-
 function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[] {
-  const out = [`#   Effect ${effect.id}: budget ${effect.budget} call(s) per plan (exceeding rejects); roles ${list(effect.roles)}.`];
+  const out = [`#   Effect ${effect.id}: no per-plan call cap (contract recorded budget ${effect.budget}); roles ${list(effect.roles)}.`];
   if (effect.commands !== undefined && (effect.commands.length > 0 || effect.roles.includes('device_cli'))) {
     const lines = effect.commands.map((identity) => commandLine(identity)).filter((line): line is string => line !== null);
     const shown = lines.slice(0, CONTRACT_BOUNDS.commands);
@@ -228,10 +226,16 @@ function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[]
       ? '#     No command_scope and no destructive-command declaration: device commands cannot be authorized via command tree.'
       : `#     No command_scope: all locked command-tree commands allowed except declared destructive commands (exact ${destructive.exact.length}, prefixes ${destructive.prefixes.length}, segments ${destructive.segments.length}).`);
   }
-  for (const program of effect.allowed_programs ?? []) out.push(`#     Allowed program: ${program.program} (${program.addressPrefix === undefined ? '' : `tokens starting with ${program.addressPrefix} must be addresses; `}${HOST_LINE})`);
+  if (effect.roles.includes('host_shell')) {
+    out.push('#     Host shell (host_shell): accepts a single-line Linux root shell command with balanced quotes and no trailing backslash (pipes, redirections, connectors, subshells, and background syntax allowed; not restricted to literals or program allowlists; no call cap).');
+  }
+  if (effect.roles.includes('device_readonly_shell')) {
+    out.push('#     Device read-only shell (device_readonly_shell): accepts a single-line read-only Linux command with balanced quotes and safe pipes (allowlisted read-only tools only; no write redirection, command substitution, backgrounding, or config/privilege changes; bypasses device CLI tree and has no cleanup obligation).');
+  }
+  for (const program of effect.allowed_programs ?? []) out.push(`#     Registered program: ${program.program}${program.addressPrefix === undefined ? '' : ` (tokens starting with ${program.addressPrefix} in a static single-line call are checked as addresses)`}`);
   if (effect.allowed_literals.length > 0) {
     const shown = effect.allowed_literals.slice(0, CONTRACT_BOUNDS.literals);
-    out.push(`#     Allowed literal commands (host command may match one verbatim; ${effect.allowed_literals.length}${effect.allowed_literals.length > shown.length ? `, first ${shown.length} shown` : ''}):`);
+    out.push(`#     Contract reference literal commands (${effect.allowed_literals.length}${effect.allowed_literals.length > shown.length ? `, first ${shown.length} shown` : ''}):`);
     let clipped = 0;
     for (const literal of shown) {
       const text = clip(literal, CONTRACT_BOUNDS.literalChars);

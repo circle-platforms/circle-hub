@@ -139,6 +139,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
     },
     readCaseCompile: {
       'tools/device-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', join(workRoot, 'device-read.txt')], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400' }) + '\n', stderr: '' }),
+      'tools/host-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/probe.txt'], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400' }) + '\n', stderr: '' }),
     },
     recompose: {
       'tools/download-run.ts': recomposeProbe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'recompose-download')]),

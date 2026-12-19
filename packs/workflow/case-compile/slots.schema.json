@@ -1233,9 +1233,10 @@
                 "op": {
                   "type": "string",
                   "enum": [
-                    "not_found"
+                    "not_found",
+                    "equals"
                   ],
-                  "description": "Use not_found to check absence; omit it to retain the existing found check"
+                  "description": "Use not_found to check absence, or equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator; omit it for the default substring check"
                 },
                 "basis": {
                   "type": "string",
@@ -1513,7 +1514,8 @@
                     "found",
                     "not_found",
                     "abs_found",
-                    "found_times"
+                    "found_times",
+                    "equals"
                   ]
                 },
                 "literal": {

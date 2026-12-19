@@ -14,6 +14,9 @@ address_bindings: object — Name each test-environment address used in the plan
     exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
     literal: string (non-empty) — Required when role is custom: literal address (the only place non-inventory addresses can appear)
     author_case_literal: string (non-empty) — Author's original address from the test case replaced by this binding; setting it records a replacement entry from the author literal to the chosen address
+    service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
+      proto*: "tcp" | "udp" — Service transport protocol
+      port*: integer (1..65535) — Service port
 cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: appends reverse-order cleanup commands at plan end from product-declared undo rules for state-changing device commands; commands with neither an undo rule nor runner tail auto-cleanup are reported by check-plan.ts. none: declares no state changes needing cleanup (rejected if state-changing commands exist). manual: uses only manual_cleanup_blocks; don't use manual for read-only commands, auto-derivable undo commands, or runner auto-cleaned commands
 manual_cleanup_blocks: array — Required when cleanup_mode is manual: list of cleanup entries, items:
   step_or_block_id*: string (non-empty) — ID of the step or block being cleaned up
@@ -41,7 +44,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
 expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
   id: string (non-empty)
-  op: "not_found"
+  op: "not_found" | "equals" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality
   after*: integer (1..) — 1-based index of the output-producing command to check after (wait commands don't count)
   text: string (non-empty) — Text to match in device output; defaults to the verbatim slice resolved from locator when omitted
   locator*: Quote locator (see section below)

@@ -153,6 +153,30 @@
       "multiple": false,
       "placeholder": "<output dir>",
       "type": "path"
+    },
+    {
+      "name": "booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed 预订号>",
+      "type": "run"
+    },
+    {
+      "name": "inventory",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<doc:doc:名字>",
+      "type": "text"
+    },
+    {
+      "name": "bed",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<测试环境名>",
+      "type": "text"
     }
   ],
   "forms": [

@@ -1,5 +1,7 @@
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
+import {planCommands} from './plan-commands.ts';
+import {prepareRestores} from './block-restore.ts';
 import {blockMeta,identifier,sourcePlan} from './blocks.ts';
 import {cellTemplate} from './cell-selection.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
@@ -28,7 +30,16 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const model = readWorkbookModel(input); if (!model) return { ok: false, problems: [{ rule: 'model', pointer: '', message: '不是完整的 xlsx@1 模型' }] };
   const set = volumeOrder(Array.isArray(recipes) ? recipes : [recipes]).ordered; if (!set.length) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '没有可检查的自动化用例' }] };
   const plans: PlanSlots[] = [];
-  for (const recipe of set) { const slots = readSlots(recipe.slots); if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] }; plans.push(slots.slots); }
+  for (const recipe of set) {
+    const slots = readSlots(recipe.slots);
+    if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] };
+    if (blockMeta(slots.slots) && slots.slots.steps.some((step) => step.restore_for !== undefined)) {
+      const resolved = planCommands(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog);
+      const gaps = prepareRestores(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, resolved.byLine, recipe.fields.manifest_sha256);
+      if (gaps.length) return { ok: false, problems: gaps.map((gap) => ({ rule: 'restore', pointer: gap.pointer, message: gap.message })) };
+    }
+    plans.push(slots.slots);
+  }
   const recipe = set[0]; const profile = recipe.profile; const book = profile.workbook;
   let template: WorkbookTemplate;
   try { template = readTemplate(book); } catch (error) { if (error instanceof TemplateError) return { ok: false, problems: [{ rule: 'template', pointer: '/profile/workbook/template', message: error.message }] }; throw error; }
@@ -142,7 +153,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     for (const expect of plan.expects.filter((v) => v.after === i + 1)) {
       const actual = executionByRow.get(row); const cells = grid(row);
       const target=assertionTarget(recipe.contract,profile,expect),expected=target?assertionCells(expect,target):null;
-      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的预期结果或检查设备输出的写法与自动化用例不一致');
+      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell'||role==='device_readonly_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的预期结果或检查设备输出的写法与自动化用例不一致');
       row++;
     }
   }

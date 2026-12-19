@@ -1372,7 +1372,8 @@
               "found",
               "not_found",
               "abs_found",
-              "found_times"
+              "found_times",
+              "equals"
             ]
           },
           "literal": {

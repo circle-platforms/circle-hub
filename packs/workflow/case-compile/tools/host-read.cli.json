@@ -1,0 +1,106 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [
+    "%HUB_TOKEN%"
+  ],
+  "options": [
+    {
+      "name": "hub",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "%HUB_URL%",
+      "type": "hub"
+    },
+    {
+      "name": "booking",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed 预订号>",
+      "type": "run"
+    },
+    {
+      "name": "inventory",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<doc:doc:名字>",
+      "type": "text"
+    },
+    {
+      "name": "host",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<测试主机名>",
+      "type": "text"
+    },
+    {
+      "name": "line",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<只读 Linux 命令>",
+      "type": "text"
+    },
+    {
+      "name": "out",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<host-reads/下相对路径>",
+      "type": "path"
+    },
+    {
+      "name": "bed",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<测试环境名>",
+      "type": "text"
+    }
+  ],
+  "forms": [
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "hub",
+          "placeholder": "%HUB_URL%",
+          "optional": false
+        },
+        {
+          "name": "booking",
+          "placeholder": "<test-bed 预订号>",
+          "optional": false
+        },
+        {
+          "name": "inventory",
+          "placeholder": "<doc:doc:名字>",
+          "optional": false
+        },
+        {
+          "name": "host",
+          "placeholder": "<测试主机名>",
+          "optional": false
+        },
+        {
+          "name": "line",
+          "placeholder": "<只读 Linux 命令>",
+          "optional": false
+        },
+        {
+          "name": "out",
+          "placeholder": "<host-reads/下相对路径>",
+          "optional": false
+        },
+        {
+          "name": "bed",
+          "placeholder": "<测试环境名>",
+          "optional": true
+        }
+      ]
+    }
+  ]
+}
