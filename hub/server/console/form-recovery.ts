@@ -18,7 +18,8 @@ export const MARKDOWN_FIELD={label:'正文（可使用 Markdown 文本）',hint:
 export const DATA_FIELD={label:'结构化数据（可选 JSON）',hint:'留空表示没有；填写须是 JSON 对象，例如 {"字段":"值"}'} as const;
 export const APPLICABILITY_FIELD={label:'适用条件（可选 JSON）',hint:'产品线、版本和运行环境等条件，须是 JSON 对象；留空表示未声明，不要求产品包'} as const;
 const FIELD_NAME:Record<string,string>={data:'结构化数据',applicability:'适用条件',markdown:'正文'};
-const FIELD_PROBLEM:Record<string,string>={
+/** What is wrong with a field and how to write it: under the field where a save was refused, and in the editor before it is sent. */
+export const FIELD_PROBLEM:Record<string,string>={
  data:'这里填的不是 JSON 对象。写成 {"字段":"值"} 这样；不需要时留空。',
  applicability:'这里填的不是 JSON 对象。写成 {"产品线":"值"} 这样；没有适用条件时留空。',
  markdown:'正文超过了大小上限；请缩短后再保存。',
@@ -43,7 +44,7 @@ export function recoverEditor(ctx:PageContext,action:string,values:Values,error:
  const hidden=(name:string,value:string)=>html`<input type="hidden" name="${name}" value="${value}">`;
  const input=(label:string,name:string,value:string,required=false)=>field(label,html`<input name="${name}" value="${value}"${required?html` required`:''}${described(name)}>`,undefined,inline(name));
  // As high as the editors write them (陈述 5, 正文 8, the JSON and quotation boxes 2), one field a row as there.
- const area=(label:string,name:string,value:string,rows:number,required=false,hint?:string)=>field(label,html`<textarea name="${name}" rows="${rows}"${required?html` required`:''}${described(name)}>${value}</textarea>`,hint,inline(name));
+ const area=(label:string,name:string,value:string,rows:number,required=false,hint?:string)=>field(label,html`<textarea name="${name}" rows="${rows}"${required?html` required`:''}${name==='data'||name==='applicability'?html` data-json-object="${FIELD_PROBLEM[name]}"`:''}${described(name)}>${value}</textarea>`,hint,inline(name));
  const identity=(name:string)=>Sha256.safeParse(values.get(name)).success?values.get(name)!:'';
  const space=memory?values.get('space')==='team'?'team':'personal':values.get('space')==='team'?'team':ctx.principal.id;
  const tokens=html`${hidden('space',space)}${hidden('personal_epoch',safe('personal_epoch'))}${hidden('expected_version',identity('expected_version'))}${memory?html`${hidden('document',identity('document'))}${hidden('client_key',newId('evt'))}`:hidden('replaces',identity('replaces'))}`;

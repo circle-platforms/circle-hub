@@ -6,6 +6,7 @@ import {chart as designChart,curve as designCurve,figureSwitch,parts as designPa
 import {asChild,emptyBlock,fromDesign,html,type Html} from './html.ts';
 import {count} from './numbers.ts';
 import {tooltip} from './presentation.ts';
+import {duration} from './ui.ts';
 
 /**
  * One series of a chart. `unit` is what a value counts or measures, written after the number where a point is read alone
@@ -84,7 +85,7 @@ export function timeline(title:string,spans:readonly Span[],note?:string,options
  return fromDesign(designTimeline({title,heading:heading(title,note),level:3,tableLabel:TABLE,legible:true,untitled:options.untitled,switched:options.switched,time,empty:asChild(emptyBlock('没有可展示的执行记录')),
   spans:spans.map(span=>({...span,href:span.url})),
   describe:span=>description(span as Span),
-  readout:span=>(span as Span).open?{value:'至今',name:'还在等待',lines:[span.detail??'']}:span.point?{value:new Date(span.start).toISOString(),name:'记录于',lines:['耗时未记录',span.detail??'']}:{value:`${count(span.end-span.start)} 毫秒`,name:'跨度',lines:[span.detail??'']},
+  readout:span=>(span as Span).open?{value:'至今',name:'还在等待',lines:[span.detail??'']}:span.point?{value:new Date(span.start).toISOString(),name:'记录于',lines:['耗时未记录',span.detail??'']}:{value:duration(span.end-span.start),name:'跨度',lines:[span.detail??'']},
   table:{head:['步骤','说明','记录类型','开始或记录时间','结束时间','跨度（毫秒）'],numeric:[5],rows:spans.map(span=>[span.url?asChild(html`<a href="${span.url}">${span.label}</a>`):span.label,span.detail??'',span.open?'还在等待':span.point?'记录时间点':'持续区间',new Date(span.start).toISOString(),span.open?'至今':span.point?'不适用':new Date(span.end).toISOString(),span.open?'未结束':span.point?'未记录':count(span.end-span.start)])}}));
 }
 

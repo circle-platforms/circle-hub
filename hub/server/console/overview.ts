@@ -178,7 +178,7 @@ export async function overviewPage(ctx: PageContext, traces?: ClientTraces): Pro
   const hero = html`<header class="hub-home-hero">
 <a class="hub-home-connect" href="${href(settingsPath(), { tab: 'clients' })}">接入客户端${marks.length === 0 ? '' : html`<span class="hub-home-marks">${marks.map((name) => fromDesign(clientMark({ name })))}</span>`}</a>
 <h1>${heading()}</h1>
-<form class="hub-home-search" role="search" action="${searchPath()}"><label>${icon('search')}<input id="home-search" type="search" name="q" maxlength="100" required placeholder="搜索知识、任务、工作流和记录" aria-label="搜索"><span class="hub-home-keys" aria-hidden="true"><kbd class="${kbdClass()}">⌘</kbd><kbd class="${kbdClass()}">K</kbd></span></label></form>
+<form class="hub-home-search" role="search" action="${searchPath()}"><label>${icon('search')}<input id="home-search" type="search" name="q" maxlength="100" required placeholder="搜索知识、任务、工作流和记录" aria-label="搜索"><kbd class="${kbdClass()} hub-home-key" data-mod aria-hidden="true">⌘K</kbd></label></form>
 ${running === 0 ? '' : html`<nav class="hub-home-states" aria-label="任务"><a href="${href(runsPath(), { state: 'running' })}">${dot(TASK_STATE.running.dot)}${TASK_STATE.running.text}的任务<b>${count(running)}</b></a></nav>`}
 </header>`;
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parse,type DefaultTreeAdapterMap} from 'parse5';
 import {html,table} from './html.ts';
-import {technical,sourceBlock} from './presentation.ts';
+import {issuedToken,technical,sourceBlock} from './presentation.ts';
 import type { PageContext } from './context.ts';
 import {byRole,read} from './testing-read.ts';
 import {tableWrapClass} from 'circle-design/components/data-table';
@@ -39,4 +39,11 @@ test('source panels use authorized readable names and exact quotations, with ref
  const unavailable=(await sourceBlock(ctx,'src:'+sha)).text;
  assert.match(visible(parse(unavailable)),/无法打开/);assert.doesNotMatch(visible(parse(unavailable)),new RegExp(sha));
  assert.doesNotMatch(unavailable,/合成来源.txt|打开原文/);
+});
+
+test('a newly issued token is masked, never in the page\'s words, and plain only where no script runs',()=>{
+ const token='A'.repeat(43),shown=issuedToken('t',token,'只显示这一次').text;
+ assert.match(shown,new RegExp(`<input id="t" type="password" readonly[^>]* value="${token}"`));
+ assert.equal(shown.split(token).length-1,2,'the field and the part for a page without script');
+ assert.ok(!shown.replace(/<noscript>[\s\S]*<\/noscript>/,'').replace(/<input[^>]*>/,'').includes(token));
 });

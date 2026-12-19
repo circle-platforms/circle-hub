@@ -12,6 +12,7 @@ import {
   submitButton,
 } from './components.ts';
 import { emptyBlock } from './html.ts';
+import { duration } from './ui.ts';
 import { skillPath, skillsPath, workflowPath, workflowsPath } from './routes.ts';
 import { byRole, read, textOf } from './testing-read.ts';
 import { errorClass } from 'circle-design/components/error-state';
@@ -80,4 +81,9 @@ test('workflow and skill route constructors', () => {
   assert.equal(workflowPath('wf/1'), '/console/workflows/wf%2F1');
   assert.equal(skillsPath(), '/console/skills');
   assert.equal(skillPath('sk 1'), '/console/skills/sk%201');
+});
+
+test('duration writes Chinese units and never a part of 60', () => {
+  const rows = [[380, '380 毫秒'], [12_400, '12.4 秒'], [59_960, '1 分 0 秒'], [64_000, '1 分 4 秒'], [119_700, '2 分 0 秒'], [7_380_000, '2 小时 3 分']] as const;
+  for (const [ms, text] of rows) assert.equal(duration(ms), text);
 });

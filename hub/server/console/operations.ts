@@ -57,7 +57,7 @@ async function systemPage(ctx: PageContext, prefill?: Form, aside?: Html, canFor
   const audience = prefilled(prefill, 'audience') || RESOURCE_AUDIENCE.none;
   const teamId = prefilled(prefill, 'team');
   const teams = await listedTeams(ctx);
-  const secretRows = [1, 2, 3].map((slot) => html`${field(`凭据名称 ${slot}`, html`<input name="secret_name_${slot}" autocomplete="off" placeholder="DEMO_TOKEN" pattern="[A-Z][A-Z0-9_]{0,63}" value="${prefilled(prefill, `secret_name_${slot}`)}">`)}${field(`凭据内容 ${slot}`, html`<input type="password" name="value_${slot}" autocomplete="off">`)}`);
+  const secretRows = [1, 2, 3].map((slot) => html`${field(`凭据名称 ${slot}`, html`<input name="secret_name_${slot}" autocomplete="off" placeholder="DEMO_TOKEN" pattern="[A-Z][A-Z0-9_]{0,63}" data-format-note="只能用大写字母、数字和下划线，以字母开头，例如 DEMO_TOKEN。" value="${prefilled(prefill, `secret_name_${slot}`)}">`)}${field(`凭据内容 ${slot}`, html`<input type="password" name="value_${slot}" autocomplete="off">`)}`);
   const audienceSelect = selectControl('audience', RESOURCE_AUDIENCE_OPTIONS.map((row) => ({ value: row.value, label: row.label, selected: row.value === audience })), undefined, { required: true });
   const teamSelect = teams.length === 0
     ? selectControl('team', [{ value: '', label: '尚无团队' }], undefined, { disabled: true })
