@@ -2427,3 +2427,26 @@ test('writeEnded removes stray sibling json scratch files from cases/<k>/plan be
   assert.equal(existsSync(join('cases', '00', 'plan', '00.json')), true);
   assert.equal(existsSync(join('cases', '00', 'plan', 'scratch-draft.json')), false);
 });
+
+test('a stray json file in a case plan directory is removed when the case is sent to its writer, and again before its plan is checked', async () => {
+  await world(1);
+  let filesAtCheck: string[] = [];
+  const t = tools((tool) => {
+    if (tool === 'submit-records.ts') return accepted('n/r00');
+    if (tool === 'check-plan.ts') { filesAtCheck = readdirSync(join('cases', '00', 'plan')).sort(); return ok(JSON.stringify({ ok: true })); }
+    return undefined;
+  });
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  await resume(state, gates(t.run));
+  await writeFile(join('records', '00.json'), '{}');
+  await mkdir(join('cases', '00', 'plan'), { recursive: true });
+  await writeFile(join('cases', '00', 'plan', 'probe.json'), JSON.stringify({ note: 'left by an earlier writer' }));
+  const sent = await next(state, '重组 00', gates(t.run));
+  assert.deepEqual(sent.actions.map((action) => action.label), ['编写 00']);
+  assert.deepEqual(readdirSync(join('cases', '00', 'plan')), [], 'the writer starts on a directory without foreign json files');
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ status: 'ready', steps: [] }));
+  await writeFile(join('cases', '00', 'plan', 'probe.json'), JSON.stringify({ note: 'stray' }));
+  await next(state, '编写 00', gates(t.run));
+  assert.deepEqual(filesAtCheck, ['00.json']);
+  assert.equal(existsSync(join('cases', '00', 'plan', 'probe.json')), false);
+});

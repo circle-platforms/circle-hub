@@ -276,7 +276,14 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   if (brief.code !== 0) throw new Error(`生成重组任务失败（${c.autoid}）：${words(brief)}`);
   return (c.action = { label: label('recompose', c.k), subagent_type: RECOMPOSER, description: brief.stdout.trim() });
 }
+/** A case's plan directory holds its one plan file. A scratch file a writer leaves beside it (a probe.json, say) is read as a plan by the gates that scan the directory, which then refuse the case every time. */
+async function pruneStrayPlanFiles(plansDir: string, expectedFile: string): Promise<void> {
+  for (const name of await readdir(plansDir).catch(() => [] as string[])) {
+    if (name.endsWith('.json') && name !== expectedFile) await rm(join(plansDir, name), { force: true }).catch(() => undefined);
+  }
+}
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
+  await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
   const audits = join('cases', c.k, 'audit');
   if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
   c.stage = 'writing'; c.attempts.write += 1; note = noteFor(c, note); delete c.pending; c.audits = 0;
@@ -627,12 +634,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const again = async (reason: string) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`); };
   if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
-  const expectedPlanName = `${c.plan.index}.json`;
-  for (const entry of (await readdir(plans).catch(() => [] as string[]))) {
-    if (entry.endsWith('.json') && entry !== expectedPlanName) {
-      await rm(join(plans, entry), { force: true }).catch(() => {});
-    }
-  }
+  await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
   if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
