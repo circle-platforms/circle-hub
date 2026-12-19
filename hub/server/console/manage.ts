@@ -203,8 +203,8 @@ export const ACTIONS: Record<string, Action> = {
   'pack-activate': { title: '启用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-activate', form) },
   'pack-deactivate': { title: '停用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-deactivate', form) },
   'executor-disable': { title: '停用执行器', back: RESOURCES, build: (form) => fromRegistration('executor-disable', form) },
-  'executor-add': { title: '登记运行环境', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-add', form) },
-  'executor-update': { title: '更新运行环境的定义', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-update', form) },
+  'executor-add': { title: '登记测试环境', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-add', form) },
+  'executor-update': { title: '更新测试环境的定义', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-update', form) },
   // Only the input documents of the stored definition change (`executor documents`): the lines of the form are the
   // `<slot>=<document>` words of the command and the slots to drop its `--remove`. The command refuses what does not hold.
   'executor-documents': {
@@ -225,14 +225,14 @@ export const ACTIONS: Record<string, Action> = {
     },
   },
   'executor-assign': {
-    title: '分配运行环境',
+    title: '分配测试环境',
     back: `${RESOURCES}?tab=environments`,
     active: 'connections',
     build: (form) => {
       const listed = form.get('executors').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       const single = form.get('executor').trim();
       const ids = listed.length > 0 ? listed : single === '' ? [] : [single];
-      if (ids.length === 0) throw new FormError('请选择运行环境');
+      if (ids.length === 0) throw new FormError('请选择测试环境');
       const team = form.get('team').trim();
       const user = form.get('user').trim();
       if ((team === '') === (user === '')) throw new FormError('请选择团队或账户之一');
@@ -242,7 +242,7 @@ export const ACTIONS: Record<string, Action> = {
     },
   },
   'executor-unassign': {
-    title: '收回运行环境的分配',
+    title: '收回测试环境的分配',
     back: `${RESOURCES}?tab=environments`,
     active: 'connections',
     build: (form) => {
@@ -571,7 +571,7 @@ async function displayNameFor(ctx: PageContext, id: string, form?: Form): Promis
   }
   if (id.startsWith('exe_')) {
     const rows = await ctx.deps.dispatch?.executors(ctx.principal) ?? [];
-    return rows.find((row) => row.id === id)?.target ?? '运行环境';
+    return rows.find((row) => row.id === id)?.target ?? '测试环境';
   }
   return id;
 }

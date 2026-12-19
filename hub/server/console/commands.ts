@@ -46,9 +46,9 @@ export const commands = {
   maskRemove: (name: string): CommandDialog =>
     cmd('mask-remove', name, `删除遮盖规则 ${name}`, '删除后读到的业务系统应答不再按这条规则替换；已经按它替换过的内容不恢复，被替换的值 Hub 没有保存。', command('mask', 'remove', name, REASON)),
   secretSet: (name: string): CommandDialog =>
-    cmd('secret-set', name, `更新凭据 ${name}`, '新内容从标准输入读取，不出现在命令、记录和页面中；不必先有资源或执行器引用这个名字。引用它的业务系统与运行环境下次使用新版本。', command('secret', 'set', `--name=${name}`, REASON)),
+    cmd('secret-set', name, `更新凭据 ${name}`, '新内容从标准输入读取，不出现在命令、记录和页面中；不必先有资源或执行器引用这个名字。引用它的业务系统与测试环境下次使用新版本。', command('secret', 'set', `--name=${name}`, REASON)),
   secretUnset: (name: string): CommandDialog =>
-    cmd('secret-unset', name, `吊销凭据 ${name}`, '吊销后引用该凭据的读取与在运行环境上执行不再可用；密钥库保留版本元数据。', command('secret', 'unset', `--name=${name}`, REASON)),
+    cmd('secret-unset', name, `吊销凭据 ${name}`, '吊销后引用该凭据的读取与在测试环境上执行不再可用；密钥库保留版本元数据。', command('secret', 'unset', `--name=${name}`, REASON)),
   resourceToggle: (resource: { id: string; name: string; enabled: boolean }): CommandDialog =>
     cmd(resource.enabled ? 'resource-disable' : 'resource-enable', resource.id, `${resource.enabled ? '停用' : '启用'}业务系统 ${resource.name}`, resource.enabled ? '停用后 Hub 不再读取该系统；已读取的内容与记录保留。' : '启用后 Hub 恢复以只读方式读取该系统。', command('resource', resource.enabled ? 'disable' : 'enable', resource.id)),
   resourceResetLogin: (resource: { id: string; name: string }): CommandDialog =>
@@ -60,13 +60,13 @@ export const commands = {
   packActivate: (pack: string, active: boolean): CommandDialog =>
     cmd(active ? 'pack-deactivate' : 'pack-activate', pack, `${active ? '停用' : '启用'}产品知识来源 ${pack}`, active ? '停用后该产品线的知识不再对全 Hub 生效。' : '启用后该产品线的知识对全 Hub 生效。', command('pack', active ? 'deactivate' : 'activate', pack)),
   executorDisable: (executor: { id: string; target: string }): CommandDialog =>
-    cmd('executor-disable', executor.id, `停用运行环境 ${executor.target}`, '停用后不再向该运行环境发起执行；已发出的执行照旧查询与处置。', command('executor', 'disable', executor.id)),
+    cmd('executor-disable', executor.id, `停用测试环境 ${executor.target}`, '停用后不再向该测试环境发起执行；已发出的执行照旧查询与处置。', command('executor', 'disable', executor.id)),
   bedHoldClear: (executor: { id: string; target: string }): CommandDialog =>
-    cmd('bed-hold-clear', executor.id, `确认运行环境 ${executor.target} 已恢复`, '核实运行环境已恢复原状（例如设备已重启、执行留下的配置已清除）后再执行；执行后该运行环境恢复接受执行，原记录保留。', command('bed', 'hold', 'clear', executor.id, REASON)),
+    cmd('bed-hold-clear', executor.id, `确认测试环境 ${executor.target} 已恢复`, '核实测试环境已恢复原状（例如设备已重启、执行留下的配置已清除）后再执行；执行后该测试环境恢复接受执行，原记录保留。', command('bed', 'hold', 'clear', executor.id, REASON)),
   executorUnassignConsequence:
-    '收回后用户的“我能做的事”不再列出这个运行环境；谁能预订和测试执行由工作流的规则决定。预订仍留在持有人名下，正在进行的执行会跑完。',
+    '收回后用户的“我能做的事”不再列出这个测试环境；谁能预订和测试执行由工作流的规则决定。预订仍留在持有人名下，正在进行的执行会跑完。',
   jobDispose: (job: string): CommandDialog =>
-    cmd('job-dispose', job, `处置执行 ${job.slice(0, 12)} 的结果`, '先查看执行状态与处置请求，再按检查结论执行 circle-hub job dispose（检查、保持未知、标记失败三选一）；处置前该运行环境不接受新的执行。', command('job', 'status', job)),
+    cmd('job-dispose', job, `处置执行 ${job.slice(0, 12)} 的结果`, '先查看执行状态与处置请求，再按检查结论执行 circle-hub job dispose（检查、保持未知、标记失败三选一）；处置前该测试环境不接受新的执行。', command('job', 'status', job)),
   tlsIssue: (): CommandDialog =>
     cmd('tls-issue', 'cert', '重新签发服务器证书', '由本 Hub 的证书颁发机构重新签发服务器证书；重启 Hub 后生效。颁发机构不变，已信任的浏览器与客户端无需重新配置。', command('tls', 'issue')),
   backup: (): CommandDialog =>

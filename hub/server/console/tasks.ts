@@ -278,16 +278,16 @@ export async function taskSteps(ctx: PageContext, detail: RunDetail, calls: read
         const at = resultAt ?? Date.parse(run.started_at);
         const parts = [uiLabelOf('effect_outcome', job.outcome)];
         const environment = environments.find((e) => e.id === job.executor);
-        if (environment !== undefined) parts.push(`运行环境 ${environment.target}（当前${environmentState(environment).text}）`);
+        if (environment !== undefined) parts.push(`测试环境 ${environment.target}（当前${environmentState(environment).text}）`);
         // A job that holds its environment without an open disposition request has not been declared unconfirmed: its
         // result has not arrived yet (D03 R[1], R[7]: the target is frozen with the disposition request).
         const held = environment?.state?.holding?.find((holder) => holder.job === job.job);
-        if (job.frozen) parts.push(held !== undefined && !held.frozen ? '等待执行结果中，不可重发' : '运行环境已冻结，不可重发');
+        if (job.frozen) parts.push(held !== undefined && !held.frozen ? '等待执行结果中，不可重发' : '测试环境已冻结，不可重发');
         if (job.disposition !== undefined) parts.push(`处置：${uiLabelOf('disposition', job.disposition)}`);
-        steps.push({ name: '在运行环境上执行', sub: parts.join(' · '), fill: job.outcome === 'unknown' ? 'fill-unknown' : 'fill-hub', dot: DISPATCH_DOT[job.outcome], start: at, end: at, point: true, depth: 0, dur: '' });
+        steps.push({ name: '在测试环境上执行', sub: parts.join(' · '), fill: job.outcome === 'unknown' ? 'fill-unknown' : 'fill-hub', dot: DISPATCH_DOT[job.outcome], start: at, end: at, point: true, depth: 0, dur: '' });
       }
     } catch {
-      steps.push({ name: '在运行环境上执行', sub: '执行记录暂不可用', fill: 'fill-unchecked', dot: 'idle', start: resultAt ?? Date.parse(run.started_at), end: resultAt ?? Date.parse(run.started_at), point: true, depth: 0, dur: '' });
+      steps.push({ name: '在测试环境上执行', sub: '执行记录暂不可用', fill: 'fill-unchecked', dot: 'idle', start: resultAt ?? Date.parse(run.started_at), end: resultAt ?? Date.parse(run.started_at), point: true, depth: 0, dur: '' });
     }
   }
 

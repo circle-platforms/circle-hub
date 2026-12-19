@@ -243,12 +243,12 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   ]), { flush: systems.length > 0, ...openers('give-systems', '分配业务系统…', missingSystems.length) });
   const withdrawals = await Promise.all(environments.map(async (row, index) => {
     const id = row.body.object, target = environmentName(id), occupancy = await heldOccupancyForEnvironment(ctx, executorById.get(id) ?? { id, target, endpoint: '', enabled: true, resources: [] }, memberIds);
-    return { target, dialogId: `unassign-environment-${index}`, dialog: confirmation(`unassign-environment-${index}`, `收回运行环境：${target}`, html`<p>${commands.executorUnassignConsequence}</p>`, postForm({
+    return { target, dialogId: `unassign-environment-${index}`, dialog: confirmation(`unassign-environment-${index}`, `收回测试环境：${target}`, html`<p>${commands.executorUnassignConsequence}</p>`, postForm({
       action: '/console/admin/do/executor-unassign', csrf, stay, submit: '收回', danger: true,
       fields: html`<input type="hidden" name="executor" value="${id}">${teamFields}${unassignOccupancyFields(occupancy)}`,
     }), { tone: 'danger' }) };
   }));
-  const environmentCard = withdrawals.length === 0 ? '' : box({ title: '运行环境', meta: `${count(withdrawals.length)} 个`, hint: '决定用户的“我能做的事”列出哪些运行环境；谁能预订和测试执行由工作流的规则决定。' }, listTable(withdrawals, [
+  const environmentCard = withdrawals.length === 0 ? '' : box({ title: '测试环境', meta: `${count(withdrawals.length)} 个`, hint: '决定用户的“我能做的事”列出哪些测试环境；谁能预订和测试执行由工作流的规则决定。' }, listTable(withdrawals, [
     { head: '名称', cell: ({ target }) => target },
     { head: '操作', nowrap: true, cell: ({ dialogId }) => actionLink(`#${dialogId}`, '收回…', 'secondary', { small: true }) },
   ]), { flush: true });
@@ -257,7 +257,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   const dialogs = html`${candidates.length === 0 ? '' : formDialog('add-member', '加入成员', { action: '/console/admin/do/team-add', csrf, stay, submit: '加入', fields: html`${teamFields}${field('成员', selectControl('user', candidates.map((user) => ({ value: user.id, label: user.name })), undefined, { required: true }))}` })}
 ${missing.length === 0 ? '' : formDialog('give-workflows', '分配工作流', { action: '/console/admin/do/pack-assign-team', csrf, stay, submit: '分配', fields: html`${teamFields}${choices('packs', missing.map((pack) => ({ id: pack.id, label: pack.title })))}` })}
 ${missingSystems.length === 0 ? '' : formDialog('give-systems', '分配业务系统', { action: '/console/admin/do/resource-assign', csrf, stay, submit: '分配', fields: html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${choices('resources', missingSystems.map((row) => ({ id: row.id, label: row.name })))}` })}
-${confirmation('delete-team-detail', '删除团队', html`<p>删除“${team.name}”会一并收回分给它的 ${count(given.length)} 个工作流、${count(systems.length)} 个业务系统${withdrawals.length === 0 ? '' : `、${count(withdrawals.length)} 个运行环境`}。成员的账户不受影响。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf, stay: '/console/team', fields: teamFields, submit: '删除', danger: true }), { tone: 'danger' })}
+${confirmation('delete-team-detail', '删除团队', html`<p>删除“${team.name}”会一并收回分给它的 ${count(given.length)} 个工作流、${count(systems.length)} 个业务系统${withdrawals.length === 0 ? '' : `、${count(withdrawals.length)} 个测试环境`}。成员的账户不受影响。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf, stay: '/console/team', fields: teamFields, submit: '删除', danger: true }), { tone: 'danger' })}
 ${withdrawals.map(({ dialog }) => dialog)}`;
   return {
     status: 200,

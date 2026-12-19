@@ -267,7 +267,7 @@ async function secretsPart(ctx: PageContext, run: ((argv: string[]) => Promise<C
   const secrets = await secretsOf(ctx, run), wanted = ctx.url.searchParams.get('secret'), selected = secrets.rows?.find((secret) => secret.name === wanted);
   if (wanted && !selected) return null;
   const to = (secret: SecretRow): string => href(settingsPath(), { secret: secret.name }), setAt = ({ at }: SecretRow): unknown => at === UNKNOWN ? UNKNOWN : when(at);
-  const rows = secrets.rows ?? [], hint = '业务系统和运行环境用的密码和令牌，加密保存；页面、记录和模型只看得到名字。';
+  const rows = secrets.rows ?? [], hint = '业务系统和测试环境用的密码和令牌，加密保存；页面、记录和模型只看得到名字。';
   const list = secrets.rows === null
     ? box({ title: '凭据', hint }, secrets.text?.code === 0 ? pre(secrets.text.stdout.join('\n') || '还没有凭据') : errorLine('凭据列表暂不可用'))
     : rows.length === 0 ? box(null, emptyBlock({ title: '还没有凭据', text: '接入业务系统时填写的密码和令牌列在这里，也可以先设置好。' }, { card: true }))

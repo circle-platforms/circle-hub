@@ -7,7 +7,7 @@ import { componentsPath, connectionsPath } from './routes.ts';
 /** The lists of the connections page, in the order shown. */
 export const CONNECTION_TABS = ['systems', 'clients', 'environments'] as const;
 export type ConnectionTab = typeof CONNECTION_TABS[number];
-export const CONNECTION_TAB_LABEL: Record<ConnectionTab, string> = { systems: '业务系统', clients: '客户端', environments: '运行环境' };
+export const CONNECTION_TAB_LABEL: Record<ConnectionTab, string> = { systems: '业务系统', clients: '客户端', environments: '测试环境' };
 
 /**
  * The strip an administrator sees on the connections: its lists and, after them, the page of the components (decision 201).

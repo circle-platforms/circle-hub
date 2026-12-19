@@ -86,9 +86,9 @@ export function unassignOccupancyFields(occupancy: HeldOccupancy[] | null): Html
     return html`<p class="${BASE.meta}" data-unassign-occupancy="unknown">当前占用暂不可读；收回后预订仍留在持有人名下，可稍后用 circle-hub lease release 强制释放。</p>`;
   }
   if (occupancy.length === 0) {
-    return html`<p class="${BASE.meta}" data-unassign-occupancy="none">没有读到这个账户或团队成员在这个运行环境上的预订。</p>`;
+    return html`<p class="${BASE.meta}" data-unassign-occupancy="none">没有读到这个账户或团队成员在这个测试环境上的预订。</p>`;
   }
-  return html`<div data-unassign-occupancy="held"><p>下列运行环境仍被占用；勾选后在收回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`运行环境“${row.environment}”· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
+  return html`<div data-unassign-occupancy="held"><p>下列测试环境仍被占用；勾选后在收回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`测试环境“${row.environment}”· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
 }
 
 export type EnvironmentLastCheck = {
@@ -153,7 +153,7 @@ export function environmentState(view: ExecutorView): { code: EnvironmentState; 
   const frozen = state.holding.filter((job) => job.frozen);
   const detail: string[] = [];
   for (const job of frozen) detail.push(`执行 ${shortJob(job.job)} 的结果未确认，等待处置中`);
-  if (state.bed_hold !== null) detail.push(`执行 ${shortJob(state.bed_hold.job)} 结束后运行环境未恢复（${state.bed_hold.bed}），等待管理员确认中`);
+  if (state.bed_hold !== null) detail.push(`执行 ${shortJob(state.bed_hold.job)} 结束后测试环境未恢复（${state.bed_hold.bed}），等待管理员确认中`);
   if (frozen.length > 0 || state.bed_hold !== null) return as('frozen', 'fail', 'down', detail);
   if (state.holding.length > 0) return as('in_use', 'judgment', 'info', state.holding.map((job) => `执行 ${shortJob(job.job)}（${axisUiLabel('effect_outcome')}：${uiLabelOf('effect_outcome', job.outcome)}）`));
   return as('available', 'pass', 'ok', []);
@@ -199,7 +199,7 @@ async function executorDialogs(ctx: PageContext, view: ExecutorView, same: reado
     ],
     dialogs: [
       // Every executor of one environment is given together, unless one is unticked: a member books an environment, not an executor.
-      formDialog('executor-assign', `分配 ${view.target}`, { action: '/console/admin/do/executor-assign', csrf, stay, submit: '分配', text: '分配后，用户的“我能做的事”列出这个运行环境；谁能预订和测试执行由工作流的规则决定。团队和用户选一个。',
+      formDialog('executor-assign', `分配 ${view.target}`, { action: '/console/admin/do/executor-assign', csrf, stay, submit: '分配', text: '分配后，用户的“我能做的事”列出这个测试环境；谁能预订和测试执行由工作流的规则决定。团队和用户选一个。',
         fields: html`${same.length < 2 ? html`<input type="hidden" name="executors" value="${view.id}">` : same.map((row, index) => checkbox({ name: 'executors', value: row.id, checked: true, label: `执行器 ${index + 1}`, hint: row.enabled ? undefined : '已停用' }))}${choice('team', '团队', teams)}${choice('user', '用户', users)}` }),
       formDialog('executor-documents', '更改输入文档', { action: '/console/admin/do/executor-documents', csrf, stay, submit: '更改', text: '只改写在这里的输入，其余的不动。',
         fields: html`${executor}${field('输入文档', html`<textarea name="documents" rows="3" autocomplete="off">${lines}</textarea>`, '每行写成 输入=文档名')}${field('去掉的输入', html`<textarea name="remove" rows="2" autocomplete="off"></textarea>`, '每行一个')}` }),
@@ -226,7 +226,7 @@ function executorsByTarget(executors: readonly ExecutorView[]): Array<{ target: 
 }
 
 /** Registering an environment: its list of devices as a document, and the executor that runs on it. */
-const registerDialogs = (csrf: string, stay: string): Html => html`${formDialog('register-environment', '登记运行环境', { action: '/console/admin/do/executor-add', csrf, stay, multipart: true, submit: '登记', text: '上传执行器的定义。已经登记过的环境，在它的详情里更新定义，不要再登记一次。', fields: field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`, '执行器的 JSON 定义；密钥另在设置的凭据里保存') })}${formDialog('register-inventory', '登记环境清单', { action: '/console/admin/do/doc-put', csrf, stay, multipart: true, submit: '登记', text: '上传环境里有哪些设备的清单；名称相同就更新那一份。', fields: html`${field('名称', html`<input name="name" value="bed-topology" required>`)}${field('清单文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}` })}`;
+const registerDialogs = (csrf: string, stay: string): Html => html`${formDialog('register-environment', '登记测试环境', { action: '/console/admin/do/executor-add', csrf, stay, multipart: true, submit: '登记', text: '上传执行器的定义。已经登记过的环境，在它的详情里更新定义，不要再登记一次。', fields: field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`, '执行器的 JSON 定义；密钥另在设置的凭据里保存') })}${formDialog('register-inventory', '登记环境清单', { action: '/console/admin/do/doc-put', csrf, stay, multipart: true, submit: '登记', text: '上传环境里有哪些设备的清单；名称相同就更新那一份。', fields: html`${field('名称', html`<input name="name" value="bed-topology" required>`)}${field('清单文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}` })}`;
 
 export async function resourceAudienceText(ctx: PageContext, resourceId: string): Promise<string> {
   if (!ctx.admin) return '未知';
@@ -321,21 +321,21 @@ ${footer(commandLink(toggle, system.enabled ? '停用…' : '启用…', btnClas
   };
 }
 
-const ENVIRONMENTS_HINT = '运行环境是工作流测试执行的地方。就绪检查只读本地的登记和记录，不连接设备，不代表可以测试执行。';
+const ENVIRONMENTS_HINT = '测试环境是工作流测试执行的地方。就绪检查只读本地的登记和记录，不连接设备，不代表可以测试执行。';
 
 /** The environments an administrator registered, a row for each executor; everything about one opens in the pane. */
 async function environmentsPart(ctx: PageContext, executors: readonly ExecutorView[] | null, failed: boolean, environment: ExecutorView | undefined): Promise<ConnectionPart> {
-  const csrf = ctx.csrf ?? '', actions = html`${actionLink('#register-inventory', '登记环境清单…')}${actionLink('#register-environment', '登记运行环境…', 'primary')}`;
-  if (executors === null) return { list: box(null, emptyBlock({ title: failed ? '运行环境暂时读不出' : '这个 Hub 没有接入运行环境', text: failed ? '刷新页面再读；仍读不出时查看服务日志。' : '运行环境由装配决定是否启用。' }, { card: true })), hint: ENVIRONMENTS_HINT };
+  const csrf = ctx.csrf ?? '', actions = html`${actionLink('#register-inventory', '登记环境清单…')}${actionLink('#register-environment', '登记测试环境…', 'primary')}`;
+  if (executors === null) return { list: box(null, emptyBlock({ title: failed ? '测试环境暂时读不出' : '这个 Hub 没有接入测试环境', text: failed ? '刷新页面再读；仍读不出时查看服务日志。' : '测试环境由装配决定是否启用。' }, { card: true })), hint: ENVIRONMENTS_HINT };
   const dialogs = registerDialogs(csrf, hereOf(ctx));
-  if (executors.length === 0) return { list: box(null, emptyBlock({ title: '还没有运行环境', text: '登记后列在这里。' }, { card: true })), hint: ENVIRONMENTS_HINT, actions, dialogs, count: 0 };
+  if (executors.length === 0) return { list: box(null, emptyBlock({ title: '还没有测试环境', text: '登记后列在这里。' }, { card: true })), hint: ENVIRONMENTS_HINT, actions, dialogs, count: 0 };
   const ordered = executorsByTarget(executors).flatMap(({ rows }) => rows), titles = teamWorkflowTitles(await ctx.deps.packs.list(ctx.principal));
   // Two executors of one environment differ in the workflow whose verification they run: the row names it.
   const usedBy = (executor: ExecutorView): string => titles.get(packWarrant(executor.warrant)?.pack ?? '') ?? '';
   const to = (executor: ExecutorView): string => href(connectionsPath(), { environment: executor.id });
   const lastRun = (executor: ExecutorView): unknown => { const latest = executor.state?.latest; return !executor.state?.known.latest ? '未知' : !latest ? '' : html`${when(latest.at)} · ${uiLabelOf('effect_outcome', latest.outcome)}`; };
   const list = box(null, listTable(ordered, [
-    { head: '运行环境', min: 'sm', cell: (executor) => html`<a href="${to(executor)}">${executor.target}</a>` },
+    { head: '测试环境', min: 'sm', cell: (executor) => html`<a href="${to(executor)}">${executor.target}</a>` },
     { head: '用在', cell: usedBy, skip: ordered.every((executor) => usedBy(executor) === '') },
     { head: '最近检查', nowrap: true, cell: environmentCheckCell, skip: ordered.every((executor) => environmentLastCheck(executor) === undefined) },
     { head: '最近执行', nowrap: true, cell: lastRun, skip: ordered.every((executor) => lastRun(executor) === '') },
@@ -355,7 +355,7 @@ async function environmentPane(ctx: PageContext, environment: ExecutorView, same
   const report = ctx.deps.dispatch?.readiness === undefined ? null : await ctx.deps.dispatch.readiness(ctx.principal, environment.target).catch(() => null), ready = report?.executors.find(({ executor }) => executor === environment.id);
   const latency = !calls ? '暂不可用' : calls.calls === 0 && !calls.partial ? '没有调用' : `${calls.partial ? '至少 ' : ''}${count(calls.calls)} 次 · 中位 ${calls.median_ms === null ? '未知' : duration(calls.median_ms)} · 最慢 ${calls.slowest_ms === null ? '未知' : duration(calls.slowest_ms)}`;
   return {
-    pane: html`${fromDesign(inspectorHead({ kind: '运行环境', state: asChild(chip(state.text, state.tone)), title: environment.target, ...(used === '' ? {} : { facts: `用在 ${used}` }) }))}
+    pane: html`${fromDesign(inspectorHead({ kind: '测试环境', state: asChild(chip(state.text, state.tone)), title: environment.target, ...(used === '' ? {} : { facts: `用在 ${used}` }) }))}
 ${state.detail.map((line) => html`<p>${line}</p>`)}${moves.length === 0 ? '' : html`<div class="${BASE.actions}">${moves}</div>`}
 ${facts([...environmentCheckFacts(environment), ['设备', `${count(environment.resources.length)} 台`], ['网关', gateway], ['近 24 小时', latency], ...executorRegistrationFacts(environment)])}
 <div data-environment-readiness>${card({ title: '就绪检查', ...(report === null ? {} : { meta: when(report.observed_at) }), label: true }, ready === undefined ? readinessUnknownNotice(report?.missing_fact, report?.next_action) : readinessExecutor({ ...ready, executor: undefined }))}</div>
@@ -368,5 +368,5 @@ ${footer(actions)}${dialogs}${models.map(commandModal)}`,
 async function memberEnvironments(ctx: PageContext): Promise<ConnectionPart> {
   const targets = await ctx.deps.memberCapabilities(ctx.principal).then((capabilities) => [...new Set(capabilities.environments.map((item) => item.name))].sort((a, b) => a.localeCompare(b, 'zh-CN')), () => []);
   const cards = await loadReadinessReports(ctx.deps.dispatch?.readiness, ctx.principal, targets);
-  return { count: targets.length, hint: ENVIRONMENTS_HINT, list: liveModule('environments', ['environment.status'], html`<div class="hub-column" data-environment-readiness>${cards.length === 0 ? box(null, emptyBlock({ title: '还没有可用的运行环境', text: '管理员分配后列在这里。' }, { card: true })) : cards.map(({ body }) => body)}</div>`) };
+  return { count: targets.length, hint: ENVIRONMENTS_HINT, list: liveModule('environments', ['environment.status'], html`<div class="hub-column" data-environment-readiness>${cards.length === 0 ? box(null, emptyBlock({ title: '还没有可用的测试环境', text: '管理员分配后列在这里。' }, { card: true })) : cards.map(({ body }) => body)}</div>`) };
 }

@@ -184,7 +184,7 @@ test('teamDetailPage reads the registry of environments only for a team that has
   assert.equal(reads, 1, 'an assigned environment is named from the registry');
 });
 
-test('teamDetailPage lists executor assignments under 运行环境 with target names', async () => {
+test('teamDetailPage lists executor assignments under 测试环境 with target names', async () => {
   const executor = 'exe_01aryz0123456789abcdefghjk';
   const teams = fakeTeams({
     assignments: async () => ({
@@ -205,7 +205,7 @@ test('teamDetailPage lists executor assignments under 运行环境 with target n
   assert.equal(page.status, 200);
   const body = String(page.body);
   assert.match(body, /合成实验室/);
-  assert.match(body, /决定用户的“我能做的事”列出哪些运行环境；谁能预订和测试执行由工作流的规则决定。/);
+  assert.match(body, /决定用户的“我能做的事”列出哪些测试环境；谁能预订和测试执行由工作流的规则决定。/);
   assert.match(body, /name="resources" value="res_unassigned"/);
   const businessSection = body.slice(body.indexOf('合成业务系统'), body.indexOf('决定用户的“我能做的事”'));
   assert.ok(businessSection.length > 0);
@@ -218,5 +218,5 @@ test('teamDetailPage lists executor assignments under 运行环境 with target n
   assert.match(environmentSection, /id="unassign-environment-0"/);
   assert.match(environmentSection, /预订仍留在持有人名下/);
   assert.match(environmentSection, /data-unassign-occupancy/);
-  assert.doesNotMatch(environmentSection, /测试环境|撤回/, 'one word for the environment and one for taking it back');
+  assert.doesNotMatch(environmentSection, /运行环境|撤回/, 'one word for the environment and one for taking it back');
 });

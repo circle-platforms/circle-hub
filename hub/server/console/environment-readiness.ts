@@ -39,7 +39,7 @@ export function readinessExecutor(row: EnvironmentReadinessExecutor): Html {
 
 export function readinessReportCard(report: EnvironmentReadiness): Html {
   const limits = [...report.limitations].join('；');
-  if (report.target === null) return box({ title: '运行环境', hint: limits }, readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '检查目标配置与账户分配后重读'));
+  if (report.target === null) return box({ title: '测试环境', hint: limits }, readinessUnknownNotice(report.missing_fact ?? '该目标当前没有可查看的执行器配置', report.next_action ?? '检查目标配置与账户分配后重读'));
   return box({ title: report.target, meta: html`${when(report.observed_at)} 检查`, hint: limits },
     html`<div class="hub-column">${report.executors.map(readinessExecutor)}${report.missing_fact || report.next_action ? html`<p>缺什么：${report.missing_fact ?? '未说明'}；下一步：${report.next_action ?? '未说明'}</p>` : ''}</div>`);
 }

@@ -201,9 +201,9 @@ PostgreSQL、独立浏览器目录和模拟钥匙串，不读取个人配置。�
 
 The task page (`/console/runs/<id>`) asks the runs service for the newest `RUN_HISTORY_LIMIT` (10) submissions and reaches older ones with `?older=<cursor>` (the cursor is the service's opaque token; one longer than 512 characters is ignored). Under the submissions table it says how many it lists, that the first row is the submission behind the current result when one is pinned, and that the withdrawn-grounds notice follows the results shown; it links to older submissions and back to the newest. The other task views keep the whole read.
 
-## 收回运行环境分配的确认
+## 收回测试环境分配的确认
 
-团队页「运行环境」一栏的「收回…」先开确认对话框：写明收回后成员的「我能做的事」不再列出这个运行环境、谁能预订和测试执行由工作流的规则决定、进行中的执行跑完、预订留在持有人名下；用 `heldOccupancyForEnvironment`（`leases.view` ∩ 执行器 resources ∩ 团队成员）列出仍占着的运行环境与起始时间，勾选 `force_release` 后 `executor-unassign` 再串跑 `lease-release`。无 leases 端口时写「占用暂不可读」，仍可只收回分配。
+团队页「测试环境」一栏的「收回…」先开确认对话框：写明收回后成员的「我能做的事」不再列出这个测试环境、谁能预订和测试执行由工作流的规则决定、进行中的执行跑完、预订留在持有人名下；用 `heldOccupancyForEnvironment`（`leases.view` ∩ 执行器 resources ∩ 团队成员）列出仍占着的测试环境与起始时间，勾选 `force_release` 后 `executor-unassign` 再串跑 `lease-release`。无 leases 端口时写「占用暂不可读」，仍可只收回分配。
 
 ## 导航分组与主题位置（所有者 2026-12-01 走查，决定 211）
 
@@ -224,5 +224,5 @@ The task page (`/console/runs/<id>`) asks the runs service for the newest `RUN_H
 - 页面只用组件库的组件，不写自己的样式和变体（总览的版式除外，见 `overview.ts` 的 `HOME_CSS`）。左边主要内容、右边次要信息用 `board()`，一块内容用 `box()`，列表用 `listTable()`：每一行都一样的列写 `skip`，空的部分不写，说明放进标题的提示。
 - 管理操作的表单放在对话框里（`formDialog()`、`confirmation()`）。表单带 `return_to`（`stay`）时，命令成功以后回到那一页并提示一次；`manage.ts` 的 `consolePath()` 只认本控制台 `/console/` 下的地址。只显示一次的内容（令牌、初始密码）、没有成功的命令和企业微信的连接仍有单独的结果页。
 - 会实时更新的区域里有打开对话框的按钮时，对话框也放进同一个实时模块，否则更新后新出现的一行打不开它的对话框；对话框打开着的时候，这个模块不更新。图表和表格的切换在更新后保持原来的选择。
-- 技能页写明能不能用：已安装、已安装其他版本、未安装、随 Hub 提供，读不到写「安装状态暂不可读」。连接页只在「运行环境」标签（或选中一个运行环境时）读运行环境登记和就绪报告。
+- 技能页写明能不能用：已安装、已安装其他版本、未安装、随 Hub 提供，读不到写「安装状态暂不可读」。连接页只在「测试环境」标签（或选中一个测试环境时）读测试环境登记和就绪报告。
 
