@@ -207,7 +207,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
       assert.equal(legacy.isError,true);assert.match(JSON.stringify(legacy.out),/测试环境预订不限时长，用完由运行释放/);
     }
     const unlinked=await client.call('start_run',{pack:'test-bed',inputs,parameters:{action:'release',booking}});
-    assert.equal(unlinked.isError,true);assert.match(JSON.stringify(unlinked.out),/你没有持有这个预订/);
+    assert.equal(unlinked.isError,true);assert.match(JSON.stringify(unlinked.out),/您没有持有这个预订/);
     const released=await client.call('start_run',{pack:'test-bed',inputs,predecessor:booking,parameters:{action:'release',booking}});
     assert.equal(released.isError,false,released.text);
     assert.ok(!(await bed.hub.leases.view('bed/')).entries.some(r=>r.key==='bed/bed-b/afamx1'));
