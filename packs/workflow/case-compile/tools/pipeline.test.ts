@@ -11,6 +11,7 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
+import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
@@ -141,13 +142,32 @@ test('a recomposed case is checked before it is submitted, alone, with the token
   assert.ok(t.calls.findIndex((c) => c.tool === 'recompose/check-record.ts') < t.calls.findIndex((c) => c.tool === 'recompose/submit-records.ts'), 'checked before it is submitted');
 });
 
-const READ_BRIEF = ['产品声明的命令规则（run.json 的 command_policy）：只读前缀 /commands/show；互逆取值 on/off。', '', '### widget name', '# /commands/widget/name', 'widget name <name:string>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/name', 'show widget name', '', '### widget size', '# /commands/widget/size', 'widget size <n:int>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/size', 'show widget size [<unit:string>]'].join('\n');
+// The brief of case 00 comes from the writer's own function, over a small command tree.
+const READ_POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [], inverse_alternatives: [] };
+async function writeReadBrief(): Promise<void> {
+  const root = 'a'.repeat(64);
+  const node = (path: string, children: string[], statements: string[]): [string, BriefNode] => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statements.map((statement) => ({ kind: 'definition', statement, reference: `tree:${root}${path}@${'b'.repeat(64)}` })) }];
+  const knowledge: BriefKnowledge = { root, lines: new Map(), nodes: new Map([
+    node('/commands', ['widget', 'show'], []),
+    node('/commands/widget', ['name', 'size'], []),
+    node('/commands/widget/name', [], ['widget name <name:string>']),
+    node('/commands/widget/size', [], ['widget size <n:int>']),
+    node('/commands/show', ['widget'], []),
+    node('/commands/show/widget', ['name', 'size'], []),
+    node('/commands/show/widget/name', [], ['show widget name']),
+    node('/commands/show/widget/size', [], ['show widget size [<unit:string>]']),
+  ]) };
+  const item = { id: 'doc:00', fields: { title: '合成用例 0', recomposition: { receipt: `rec:${'7'.repeat(64)}`, record: { schema: 'recompose-record@2', test_case_identifier: { id: 'case-0' }, traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: ['widget name "x"', 'widget size 3'], equivalence_refs: [] } }] }, open_issues: [] } } } };
+  const brief = authoringBrief(item, '00', knowledge, policyOf(READ_POLICY))!;
+  await writeFile(join('plan-run', 'briefs', '00.md'), brief.text);
+}
 async function readWorld(onStart: (line: string, out: string) => void) {
   await world(6);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
   await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
+  await writeFile(join('plan-run', 'run.json'), JSON.stringify({ run: OPEN.plan_run, command_policy: READ_POLICY }));
   const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
-  const run: RunTool = async (skill, tool, args, stdin) => { const got = await t.run(skill, tool, args, stdin); if (tool === 'refresh-late.ts') await writeFile(join('plan-run', 'briefs', '00.md'), READ_BRIEF); return got; };
+  const run: RunTool = async (skill, tool, args, stdin) => { const got = await t.run(skill, tool, args, stdin); if (tool === 'refresh-late.ts') await writeReadBrief(); return got; };
   const started: Array<{ tool: string; args: string[]; stdin?: string }> = [];
   const start = (skill: string, tool: string, args: string[], stdin?: string) => { started.push({ tool: `${skill}/${tool}`, args, stdin }); onStart(args[args.indexOf('--line') + 1]!, args[args.indexOf('--out') + 1]!); };
   const state: PipelineState = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');

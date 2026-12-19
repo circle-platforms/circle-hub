@@ -8,6 +8,7 @@ import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, paire
 import { ENTRY_HEADING, knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import * as authoringBriefTool from './authoring-brief.ts';
 import { readKnowledge, writeBriefs } from './authoring-brief.ts';
+import { readableLines } from '../functions/device-read-lines.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', ROOT = 'a'.repeat(64), OTHER_ROOT = 'b'.repeat(64);
 const digest = (seed: number) => seed.toString(16).padStart(2, '0').repeat(32);
@@ -377,4 +378,12 @@ test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windo
     assert.ok(knowledge.lines.has('/commands/widget/on'));
     assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('what the pipeline asks of the device is read from the product’s policy: a brief the writer wrote names the commands, the policy of the run says which are read-only', async () => {
+  const directory = await downloaded([ITEM]);
+  assert.equal((await writeBriefs(directory)).briefs, 1);
+  const brief = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
+  const run = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8'));
+  assert.deepEqual(readableLines(brief, policyOf(run.command_policy)!.read_only), ['show widget'], 'the one command under the read-only prefix that takes only an optional parameter');
 });

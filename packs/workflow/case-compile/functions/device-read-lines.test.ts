@@ -1,56 +1,69 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deviceReadNote, readableLines, readFileName, readOnlyPrefixes } from './device-read-lines.ts';
+import { deviceReadNote, readableLines, readFileName } from './device-read-lines.ts';
 
+// The shape of a brief the writer wrote: command-tree node blocks under headings, with sentences around them. Only the blocks are read.
 const BRIEF = [
-  '产品声明的命令规则（run.json 的 command_policy）：只读前缀 /commands/show；互逆取值 on/off。核验认逆操作的顺序：先配对。',
+  'Product command policy (run.json command_policy): read-only prefixes /commands/widget; mutually inverse pairs on/off.',
   '',
-  '## 重组记录点到的命令（2 条）',
+  '## Commands cited by recomposition (3)',
+  '',
+  '### widget status',
+  '# /commands/widget/status',
+  'widget status',
   '',
   '### widget name',
   '# /commands/widget/name',
   'widget name <name:string>',
-  '只读前缀 /commands/show 下同样的词走到的命令：',
+  'Read-only command under prefix /commands/show:',
   '# /commands/show/widget/name',
-  '· 引用 tree:aa/commands/show/widget/name@bb  源 cc 行 5',
+  '· Ref tree:aa/commands/show/widget/name@bb  src cc line 5',
   'show widget name',
   '  Show widget names',
-  '同级命令（/commands/widget 下另有 1 个）：',
+  'Sibling commands (1 more under /commands/widget; query with cmd-lookup.ts --heads \'widget\'):',
   '· widget size <n:int>',
   '',
   '### widget peer',
   '# /commands/widget/peer',
   'widget peer <ip:ipv4>',
-  '只读前缀 /commands/show 下同样的词走到的命令：',
+  'Read-only command under prefix /commands/show:',
   '# /commands/show/widget/peer',
   'show widget peer <ip:ipv4>',
   '',
   '### show widget name',
   '# /commands/show/widget/name',
   'show widget name',
-  '这条命令在产品声明的只读前缀下。',
+  'Command is under a product-declared read-only prefix.',
   '',
   '### show statistics widget',
   '# /commands/show/statistics/widget',
-  '· 引用 tree:aa/commands/show/statistics/widget@dd  源 cc 行 9',
+  '· Ref tree:aa/commands/show/statistics/widget@dd  src cc line 9',
   'show statistics widget [<arg1:string="">] [<arg2:string="all">]',
-  '这条命令在产品声明的只读前缀下。',
+  'Command is under a product-declared read-only prefix.',
   '',
   '### show widget log',
   '# /commands/show/widget/log',
   'show widget log <lines:int 1..100> [<level:string>]',
 ].join('\n');
+const PREFIXES = ['/commands/show'];
 
 test('only commands under a read-only prefix that take no parameter are named, once each', () => {
-  assert.deepEqual(readOnlyPrefixes(BRIEF), ['/commands/show']);
-  assert.deepEqual(readableLines(BRIEF), ['show widget name', 'show statistics widget'], 'the peer and log commands need a value; the configuring commands are not read-only; parameters that are all optional are left out');
-  assert.deepEqual(readableLines(BRIEF.replace('只读前缀 /commands/show；', '只读前缀 无；')), [], 'a product that declares no read-only prefix has nothing to read');
-  assert.deepEqual(readableLines(BRIEF, 0), []);
+  assert.deepEqual(readableLines(BRIEF, PREFIXES), ['show widget name', 'show statistics widget'], 'the peer and log commands need a value; the configuring commands are not read-only; parameters that are all optional are left out');
+  assert.deepEqual(readableLines(BRIEF, []), [], 'a product that declares no read-only prefix has nothing to read');
+  assert.deepEqual(readableLines(BRIEF, PREFIXES, 0), []);
+  assert.deepEqual(readableLines(BRIEF, PREFIXES, 1), ['show widget name']);
+});
+
+test('the prefixes are the product\'s, not a sentence of the brief: a sentence naming a configuring prefix reads nothing, and a prefix that is not a path reads nothing', () => {
+  assert.ok(BRIEF.includes('read-only prefixes /commands/widget'));
+  assert.equal(readableLines(BRIEF, PREFIXES).includes('widget status'), false, 'widget status takes no parameter but is not under a prefix the product declared');
+  assert.deepEqual(readableLines(BRIEF, ['/commands/widget']), ['widget status'], 'the product decides: declared, it is read');
+  assert.deepEqual(readableLines(BRIEF, ['', 'commands/show']), [], 'an empty prefix would match every header; a relative one names no node');
 });
 
 test('a path whose words are not plain command words is not a line to send', () => {
   const odd = BRIEF.replace(/widget\/name/g, 'wid%3Bget/name').replace(/show widget name/g, 'show wid;get name');
-  assert.deepEqual(readableLines(odd), ['show statistics widget'], 'the odd path is left out; the plain one beside it stays');
+  assert.deepEqual(readableLines(odd, PREFIXES), ['show statistics widget'], 'the odd path is left out; the plain one beside it stays');
 });
 
 test('the note names the files and gives no instruction', () => {

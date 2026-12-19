@@ -22,6 +22,7 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { policyOf } from '../functions/authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
@@ -192,6 +193,8 @@ export function recordStatus(envelope: Record<string, unknown> | null, item: str
 }
 
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8'));
+/** The prefixes the product declares read-only: `command_policy.read_only` of the run's run.json, the policy the brief was written from. */
+const declaredReadOnly = (run: unknown): string[] => policyOf(isRecord(run) ? run.command_policy : null)?.read_only ?? [];
 async function itemFiles(dir: string): Promise<Array<{ index: string; value: Record<string, unknown> }>> {
   const names = (await readdir(join(dir, 'items'))).filter((n) => n.endsWith('.json')).sort();
   const out = [];
@@ -348,7 +351,8 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
       const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
       const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
       const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [];
-      for (const line of readableLines(brief, 12)) {
+      const prefixes = declaredReadOnly(await readJson(join(state.plan_dir, 'run.json')).catch(() => null));
+      for (const line of readableLines(brief, prefixes, 12)) {
         if (have.length + coming.length >= READ_LINES_PER_CASE) break;
         const kept = reads.lines[line];
         if (kept === undefined) {
