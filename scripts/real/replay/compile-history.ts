@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { digestOf, recordDigest, sha256Hex } from '../../../hub/records/api.ts';
+import { digestOf, recordDigest, sha256Hex, type RecordKind } from '../../../hub/records/api.ts';
 import { openBundle } from './submissions-bundle.ts';
 
 export type Document = Record<string, any>;
@@ -13,6 +13,9 @@ export function one<T>(values: T[], field: string): T {
 export function source(run: Document, slot: string): string {
   return one<Document>(run.sources.filter((s: Document) => s.slot === slot), slot).reference;
 }
+
+// The kinds of record a compile replay reads; typed from the registered kinds, so a retired one fails the type check.
+const REPLAYED_KINDS: readonly RecordKind[] = ['run', 'submission', 'validation_result', 'action', 'effect', 'source_artifact'];
 
 // Read the same immutable inputs as replay-submissions. Never execute a module or a command from a bundle.
 export async function compileHistory(directory: string) {
@@ -28,7 +31,7 @@ export async function compileHistory(directory: string) {
     if (!Number.isSafeInteger(seq) || seq <= position || seq > bundle.manifest.cutoff_seq) throw new Error('记录位置不符');
     position = seq;
     const kind = String(row.kind);
-    if (!['run', 'submission', 'validation_result', 'action', 'effect', 'source_artifact'].includes(kind)) continue;
+    if (!(REPLAYED_KINDS as readonly string[]).includes(kind)) continue;
     const data = JSON.parse(String(row.body));
     const at = new Date(String(row.created_at)).toISOString();
     const digest = recordDigest({ kind, schema: String(row.schema), provenance: String(row.provenance), created_at: at, body: data });

@@ -60,7 +60,7 @@ async function execution(history: History, run: string, items: string[], workboo
 
 async function replay(history: History, id: string, original: Code, code: Code) {
   const verify = history.runs.get(id);
-  if (!verify) throw new Error('缺少上机运行');
+  if (!verify) throw new Error('缺少测试执行的运行');
   const v = verify.data, plan = history.runs.get(v.parameters.plan_run);
   if (!plan || v.predecessor !== plan.data.run) throw new Error('脚本编写前驱不符');
   const p = plan.data, rc = history.record(source(p, 'recomposition_run'), 'run');
@@ -146,7 +146,7 @@ async function replay(history: History, id: string, original: Code, code: Code) 
   });
   const executionJobs = await execution(history, id, items, sha256Hex(workbook));
   const jobs = executionJobs.map(job => ({ ...job, rows: job.rows.map(row => {
-    const planCase = one(evaluated.filter(c => c.autoid === row.item), '上机用例');
+    const planCase = one(evaluated.filter(c => c.autoid === row.item), '测试执行的用例');
     const checks = 'criteria' in planCase ? planCase.criteria : undefined;
     const grounded = checks?.length ? checks.every(c => c.verdict === 'pass') : null;
     // The recorded rows are immutable. Eligibility is only a review of the submitted criteria, never device success.
