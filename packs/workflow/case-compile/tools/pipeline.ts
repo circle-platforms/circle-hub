@@ -281,7 +281,7 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   return (c.action = { label: label('recompose', c.k), subagent_type: RECOMPOSER, description: brief.stdout.trim() });
 }
 /** A case's plan directory holds its one plan file. A scratch file a writer leaves beside it (a probe.json, say) is read as a plan by the gates that scan the directory, which then refuse the case every time. */
-async function pruneStrayPlanFiles(plansDir: string, expectedFile: string): Promise<void> {
+export async function pruneStrayPlanFiles(plansDir: string, expectedFile: string): Promise<void> {
   for (const name of await readdir(plansDir).catch(() => [] as string[])) {
     if (name.endsWith('.json') && name !== expectedFile) await rm(join(plansDir, name), { force: true }).catch(() => undefined);
   }
@@ -431,6 +431,8 @@ const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
 // A key the client itself finds unusable (empty, too long, characters it does not allow) was never sent: that is not a refusal by the service.
 const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
 const JEV_LOG_STOP = 'Jev 的请求记录没有写成，计划没有改：';
+// Plumb refused the call (its key, the certificate or the address it is reached at). The plan is not at fault, so no attempt is spent on it.
+const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
 // Jev bills every request, and one that timed out or lost its connection may have been billed already, so waiting for it is capped and spaced.
 // A case that Jev left unanswered this many times in a row stops, and between two asks of the same case at least this long passes, whoever
 // would ask (a resume, or the next gate of another case: with several cases in parallel that happens all the time). Plumb's waiting is neither.
@@ -455,6 +457,10 @@ const standardInput = (state: PipelineState, g: Gates): string => `${g.token}\n$
 const jevGate = (g: Gates, tool: string, args: string[]): Promise<ToolRun> => g.run('case-compile', tool, [...args, '--judge', 'jev', '--key-stdin'], `${g.jevKey}\n`);
 const keyRefused = (run: ToolRun): boolean => run.code !== 0 && /^无权限：Jev /.test(words(run));
 const keyUnusable = (run: ToolRun): boolean => run.code !== 0 && /^无权限：Jev 密钥照现在的写法用不了/.test(words(run));
+// A call the judge's service refused: the exit class of the tool says so (EX_NOPERM), not the words of its failure line.
+const callRefused = (run: ToolRun): boolean => run.code === SYSEXITS.EX_NOPERM;
+// What the failure line states before its first full stop, without the next steps it goes on to give.
+const factOf = (run: ToolRun): string => words(run).split('。')[0]!.trim();
 // The tool says in its own failure line that the request log could not be written, whatever the category word before it (the client words it as a
 // refusal before it sends and as an outage after it was answered).
 const logFailed = (run: ToolRun): boolean => run.code !== 0 && new RegExp(`^(?:参数无效|暂时不可用)：${JEV_LOG_FAILED}`, 'u').test(run.stderr.trim());
@@ -495,6 +501,7 @@ function reviewNote(state: PipelineState, c: CaseState, kept: string): string {
     ? `场景保真：第 ${c.attempts.write} 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 ${kept}）`
     : `场景保真：第 ${c.attempts.write} 版计划里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 ${kept}）`;
 }
+function plumbRefused(c: CaseState, what: string, run: ToolRun): null { stop(c, `${PLUMB_REFUSED_STOP}${what}：${factOf(run)}`); return null; }
 async function plumbGate(g: Gates, tool: string, args: string[]): Promise<ToolRun> {
   const first = await g.run('case-compile', tool, args, `${g.plumbKey}\n`);
   if (!unavailable(first)) return first;
@@ -710,10 +717,12 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   }
   const verified = await plumbGate(g, 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--base-url', g.plumb, '--key-stdin']);
   if (unavailable(verified)) return wait(c, `命令核验暂时做不了：${words(verified)}`);
+  if (callRefused(verified)) return plumbRefused(c, '命令核验', verified);
   if (verified.code !== 0) return again(`命令核验没有通过：${words(verified)}`);
   await mkdir(audits, { recursive: true });
   const audited = await plumbGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits, '--base-url', g.plumb, '--key-stdin']);
   if (unavailable(audited)) return wait(c, `场景保真审计暂时做不了：${words(audited)}`);
+  if (callRefused(audited)) return plumbRefused(c, '场景保真审计', audited);
   if (audited.code !== 0) {
     if ((await pendingBriefs(audits)).length) return auditDue(c);
     if (/^参数无效/.test(words(audited))) return again(`场景保真审计做不了：${words(audited)}`);
@@ -907,12 +916,12 @@ export async function retry(state: PipelineState, which: string, decision: strin
     return summary(state, again);
   }
   const atAudit = (c.stopped ?? '').startsWith('场景保真审计没有做完') && existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
-  // A case that Jev's refused key, Jev's silence or a request log that could not be written stopped has a plan that is not at fault: it goes back to its gates, which the next resume
+  // A case that Jev's refused key, Jev's silence, a request log that could not be written or a call Plumb refused stopped has a plan that is not at fault: it goes back to its gates, which the next resume
   // runs again (with the new key, or when Jev answers), and its count of unanswered asks starts over.
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
-  const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept;
+  const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept, atPlumb = (c.stopped ?? '').startsWith(PLUMB_REFUSED_STOP) && kept;
   c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? '上一版计划改了测试用例要求的做法，场景保真审计没有通过；照测试用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
-  if (atKey || atSilence || atLog) { delete c.carry; c.stage = 'writing'; c.pending = atKey ? 'Jev 的密钥已换过：命令核验和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令核验和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令核验和场景保真审计重做，计划没有改'; return summary(state, []); }
+  if (atKey || atSilence || atLog || atPlumb) { delete c.carry; c.stage = 'writing'; c.pending = atPlumb ? 'Plumb 再试一次：命令核验和场景保真审计重做，计划没有改' : atKey ? 'Jev 的密钥已换过：命令核验和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令核验和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令核验和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
     const action = await auditApplied(state, c, g, false);
@@ -1106,7 +1115,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
   if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮测试执行回来之后做`, '等待所有条目完成后重试');
-  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份测试执行正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel ${MAX_VOLUMES} 次测试执行都没有整份正确，测试执行到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份测试执行正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel ${state.volume.n} 次测试执行都没有整份正确，测试执行到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
   checkOpen(state, open);
   const ran = await deviceRows(returnsDir);
   const rows = new Map([...ran].map(([autoid, found]) => [autoid, found.row]));

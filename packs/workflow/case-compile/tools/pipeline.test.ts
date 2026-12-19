@@ -13,7 +13,7 @@ import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { writeBriefCommands } from './authoring-brief.ts';
-import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -859,6 +859,9 @@ test('a delivery volume in which a case fails is opened again without it until M
   assert.match(over.message, /^第 3 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
   assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-4')], ['failed', calls, false]);
   await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 3 次测试执行都没有整份正确，测试执行到此为止/);
+  // a state saved under the earlier cap of two, read by this one, says how many ran and not what the cap is now
+  const saved = structuredClone(state); saved.volume = { n: 2, result: 'failed' };
+  await assert.rejects(rework(saved, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 2 次测试执行都没有整份正确/);
 });
 
 test('no delivery volume when nothing passed; a carry that refuses leaves nothing behind; a plan the carry does not take passes the gates of the new run again', async () => {
@@ -1532,6 +1535,29 @@ test('judge plumb: waiting for Plumb is neither capped nor spaced: a gate it can
   assert.equal(step.waiting![0]!.reason, '命令核验暂时做不了：暂时不可用：Plumb 网关拒绝（503 backend_down）', 'the reason says nothing of a count or a time');
   assert.equal(asksOf(t.calls, 'cmd-verify-plumb.ts', '00'), 2 * 13, 'asked, woken and asked again, thirteen times with the clock standing still: no cap, no spacing');
   assert.equal(t.calls.filter((x) => x.tool === 'plumb/plumb.ts').length, 13);
+});
+
+test('judge plumb: a call Plumb refuses stops the case at the first answer by the exit class of the tool, not by its words, and a retry takes it back to its gates with its plan as it was', async () => {
+  await world(2);
+  let service: 'refused' | 'up' = 'refused';
+  const refusal = '无权限：Authentication failed (key_expired)。请确认网关状态或调整请求大小后重试。';
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (service === 'refused' ? { code: 77, stdout: '', stderr: refusal } : ok(JSON.stringify({ judge: 'plumb' }))) : undefined));
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  await writingCases(state);
+  const stopped = await next(state, '编写 00', gates(t.run));
+  const [zero, one] = state.cases;
+  assert.deepEqual(t.calls.map((x) => x.tool.split('/')[1]), ['check-plan.ts', 'cmd-verify-plumb.ts'], 'one try, no wake and no second try');
+  assert.deepEqual([zero!.stage, zero!.attempts.write, stopped.actions.length], ['stopped', 1, 0], 'no attempt was spent and no writer was started');
+  assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，计划没有改：命令核验：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
+  // the same words under the exit class of an ordinary failure are a fault of the plan, which the writer can mend
+  const ordinary = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad(refusal) : undefined));
+  const mended = await next(state, '编写 01', gates(ordinary.run));
+  assert.deepEqual([one!.stage, one!.attempts.write, mended.actions.map((action) => action.label)], ['writing', 2, ['编写 01']]);
+  service = 'up';
+  const retried = await retry(state, '00', '模型决定：密钥已换', { run: t.run });
+  assert.deepEqual([zero!.stage, retried.actions.length, zero!.attempts.write], ['writing', 0, 1], 'back to its gates, not to a writer');
+  const resumed = await resume(state, gates(t.run));
+  assert.ok(resumed.ready.includes('00'), 'the next pass runs its gates again and the plan goes through');
 });
 
 test('judge jev: a device round, a reopen and a delivery volume open the next plan run as a Jev compile again, with the Jev key and no Plumb address, and the case written again goes through the Jev gates', async () => {
@@ -2465,25 +2491,12 @@ test('writeEnded removes stray sibling json scratch files from cases/<k>/plan be
   assert.equal(existsSync(join('cases', '00', 'plan', 'scratch-draft.json')), false);
 });
 
-test('a stray json file in a case plan directory is removed when the case is sent to its writer, and again before its plan is checked', async () => {
+test('pruneStrayPlanFiles leaves the plan of the case and the files that are not json, and removes every other json file', async () => {
   await world(1);
-  let filesAtCheck: string[] = [];
-  const t = tools((tool) => {
-    if (tool === 'submit-records.ts') return accepted('n/r00');
-    if (tool === 'check-plan.ts') { filesAtCheck = readdirSync(join('cases', '00', 'plan')).sort(); return ok(JSON.stringify({ ok: true })); }
-    return undefined;
-  });
-  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  await resume(state, gates(t.run));
-  await writeFile(join('records', '00.json'), '{}');
-  await mkdir(join('cases', '00', 'plan'), { recursive: true });
-  await writeFile(join('cases', '00', 'plan', 'probe.json'), JSON.stringify({ note: 'left by an earlier writer' }));
-  const sent = await next(state, '重组 00', gates(t.run));
-  assert.deepEqual(sent.actions.map((action) => action.label), ['编写 00']);
-  assert.deepEqual(readdirSync(join('cases', '00', 'plan')), [], 'the writer starts on a directory without foreign json files');
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ status: 'ready', steps: [] }));
-  await writeFile(join('cases', '00', 'plan', 'probe.json'), JSON.stringify({ note: 'stray' }));
-  await next(state, '编写 00', gates(t.run));
-  assert.deepEqual(filesAtCheck, ['00.json']);
-  assert.equal(existsSync(join('cases', '00', 'plan', 'probe.json')), false);
+  const dir = join('cases', '00', 'plan');
+  await mkdir(dir, { recursive: true });
+  for (const name of ['00.json', 'probe.json', 'draft.json', 'notes.txt']) await writeFile(join(dir, name), '{}');
+  await pruneStrayPlanFiles(dir, '00.json');
+  assert.deepEqual(readdirSync(dir).sort(), ['00.json', 'notes.txt']);
+  await pruneStrayPlanFiles(join('cases', '01', 'plan'), '01.json');
 });

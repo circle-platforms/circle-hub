@@ -52,7 +52,7 @@ Before attributing `设备的问题`, rule out syntax mistakes, missing prerequi
 
 ## 4. Final delivery test execution
 
-The delivered automated workbook needs to be the exact workbook executed together on test execution with every included case passing and uncontradicted by later observations. If the last round did not pass completely or the report is incomplete, run `pipeline.ts rework` to open a delivery run: it excludes failing cases, opens a fresh plan-authoring run (don't submit changes to the locked previous run), carries passing plans and existing fidelity judgments verbatim, and merges for test execution (at most 2 delivery-close attempts; stop if still failing).
+The delivered automated workbook needs to be the exact workbook executed together on test execution with every included case passing and uncontradicted by later observations. If the last round did not pass completely or the report is incomplete, run `pipeline.ts rework` to open a delivery run: it excludes failing cases, opens a fresh plan-authoring run (don't submit changes to the locked previous run), carries passing plans and existing fidelity judgments verbatim, and merges for test execution (stop when `pipeline.ts rework` reports that the delivery test executions are used up; the pipeline holds that number).
 
 ## 5. Assembling the delivery directory
 
