@@ -1,11 +1,11 @@
 ---
 name: defect-to-case
-description: 要从一个或多个缺陷起草回归测试用例时使用：模型按缺陷的现象和修复说明起草，Hub 核对用例结构、命令与参数、期望结果的引文依据，以及与已索引用例是否重复。需要缺陷编号和锁定构建。
+description: Draft regression test cases from one or more PLM defect records (symptoms and fix notes) while Hub verifies case structure, CLI command syntax and parameters, verbatim expected-result quotations, and structural deduplication against indexed cases on the locked build. Triggers on Chinese phrases like “缺陷转用例”, “根据缺陷起草回归测试用例”, “把缺陷补成测试用例”, or “从缺陷修复说明生成用例”.
 ---
 
 # 缺陷转用例（回归测试用例起草）
 
-从缺陷（现象、修复说明）起草回归测试用例，Hub 在边界与运行期核对用例结构、命令与参数合法性、期望结果引文依据、以及与已索引用例的重复判定。
+从缺陷（现象、修复说明）起草回归测试用例，Hub 在边界与运行期检查用例结构、命令与参数合法性、预期结果引文依据、以及与已索引用例的重复判定。
 
 ## 1. 任务目标与输入
 
@@ -20,7 +20,7 @@ description: 要从一个或多个缺陷起草回归测试用例时使用：模�
 
 在 `start_run` 成功后，Hub 绑定输入缺陷及相关证据来源：
 0. **开始运行前核实可选手册**：先用锁定构建确定版本线，读取确认手册可用后，inputs.manual 绑定 `{"external":"manual:cli:<运行版本线>"}`，必须与运行版本线一致。没有可用手册就不绑定，只能引用修复说明字段或 fix_notes 里的 comment；不要绑定一个不可读对象导致无说明地结束。收到 manual_missing 后自动核实，能补取时补绑重开运行。Hub 不会自动绑定手册。
-1. **缺陷记录**（被判对象与期望来源）：读取现象描述与修复说明。修复说明有两处，都来自缺陷 content，不要向用户索取原文，也不要猜字段名或动作码：content.fix_field 非空时引用 `json@1/p/fields/<fix_field>` 的字段原文（字段名由 PLM 资源 settings.bug_fix_field 配置）；或者引用 content.fix_notes 里某条 comment 的原文，路径是 `json@1/p/fix_notes/<该条在数组中的序号>/comment`（动作码由 settings.bug_fix_actions 声明，包已按动作码收好）。两处都没有时运行会拒绝并点名缺的设置，把该说明交给集成者，不要改问用户要修复文字。分析缺陷根因、修复逻辑、涉及的 CLI 命令与期望行为。
+1. **缺陷记录**（被判对象与期望来源）：读取现象描述与修复说明。修复说明有两处，都来自缺陷 content，不要向用户索取原文，也不要猜字段名或动作码：content.fix_field 非空时引用 `json@1/p/fields/<fix_field>` 的字段原文（字段名由 PLM 资源 settings.bug_fix_field 配置）；或者引用 content.fix_notes 里某条 comment 的原文，路径是 `json@1/p/fix_notes/<该条在数组中的序号>/comment`（动作码由 settings.bug_fix_actions 声明，包已按动作码收好）。两处都没有时运行会拒绝并点名缺的设置，把该说明交给集成者，不要改问用户要修复文字。分析缺陷根因、修复逻辑、涉及的 CLI 命令与预期行为。
 2. **手册与命令目录**（期望来源）：在锁定构建的知识根中查验命令签名、参数类型与取值范围。不熟悉的命令先在命令目录或手册中核实。
 3. **已索引用例**：查验锁定构建已覆盖的用例，避免重复设计。
 
@@ -39,22 +39,22 @@ description: 要从一个或多个缺陷起草回归测试用例时使用：模�
   - 对于反向用例（如测试参数超出范围时报错），`negative: true` 且 `expects_refutation: true`，其命令行预期被目录反驳（参数越界为用例设计点）。若命令行被目录接受，Hub 将判定为违规并要求修复。
 - `preconditions`：字符串数组，前置条件列表。
 - `steps`：测试步骤列表，包含 `text`（步骤说明）与 `command`（执行的命令行）。每个用例至少包含一个带有命令行的步骤。
-- `expected`：期望结果列表。每个期望结果必须自己带 `quote`，槽位路径为 `/cases/<用例序号>/expected/<期望结果序号>/quote`。不要把引文放在用例一级。不要写 `identity`、`after`、`digest`、`sha256`、`original`、`span` 或 `byte_span`：Hub 从 `reference` 解析出源摘要、parser@主版本、片段路径，再在原件字节里定位引文的 offset 和 length，得到 ExpectedQuoteIdentity 后核对。
-  - `text`：期望结果文字，必须是自身引文的非空逐字片段，不得改写。
+- `expected`：预期结果列表。每个预期结果必须自己带 `quote`，槽位路径为 `/cases/<用例序号>/expected/<预期结果序号>/quote`。不要把引文放在用例一级。不要写 `identity`、`after`、`digest`、`sha256`、`original`、`span` 或 `byte_span`：Hub 从 `reference` 解析出源摘要、parser@主版本、片段路径，再在原件字节里定位引文的 offset 和 length，得到 ExpectedQuoteIdentity 后验证。
+  - `text`：预期结果文字，必须是自身引文的非空逐字片段，不能改写。
   - `quote`：`{ "text": "<修复说明或手册里的逐字原文>", "reference": "src:<64位摘要>/<解析器@主版本>/<片段路径>" }`。`reference` 用 `resolve_reference` 能解析的那种。修复说明写 `src:<缺陷摘要>/json@1/p/fields/<fix_field>` 或 `src:<缺陷摘要>/json@1/p/fix_notes/<序号>/comment`；手册写 `src:<手册摘要>/<解析器@主版本>/<片段路径>`。
 - `id`：本条草稿稳定、唯一的结构标识。
 - `resource`：作者声明的标签数组，原文必须与本包 `tables/resource-tags.json` 的 `text` 完全相等，且至少有一项声明为测试类型。例如功能用例可写 `["functional"]`，反向用例可写 `["negative"]`；大小写、全半角和同义写法不自动转换。`negative` 必须与所选声明的反向属性一致。`tags` 字段只保留原文，不作为测试类型声明。
 
 ## 4. 边界校验与修复规则
 
-Hub 对提交进行两层核对：
+Hub 对提交进行两层检查：
 1. **边界解析**：
    - 引文必须一字不差地存在于引用片段中（`QUOTE_MISMATCH`）。
    - 引用必须在所绑定来源中成功解析（`REFERENCE_UNRESOLVED`）。
-2. **要求项事实检查**：
-   - `shape`（结构）：空标题、缺失步骤或期望结果、优先级越界、未声明的 resource 标签、同次提交重复用例；标签结构问题按提示档处理。
+2. **要求事实检查**：
+   - `shape`（结构）：空标题、缺失步骤或预期结果、优先级越界、未声明的 resource 标签、同次提交重复用例；标签结构问题按提示档处理。
    - `commands`（命令与参数）：参数类型不符、参数越界或命令不存在；反向用例反驳与预期不一致（退回修复，最多 2 轮）。
-   - `grounded`（依据）：只允许本条缺陷 src 原件的 json@1/p/fields/<fix_field>、json@1/p/fix_notes/<序号>/comment，或 manual 槽绑定手册的 src 片段。quote 只写 text 和 reference。Hub 自己推出完整期望引用身份并核对原始字节；引文在片段中不唯一或原件读不到时仍是未知。期望文字不是引文的逐字片段则退回修复，最多 2 轮。
+   - `grounded`（依据）：只允许本条缺陷 src 原件的 json@1/p/fields/<fix_field>、json@1/p/fix_notes/<序号>/comment，或 manual 槽绑定手册的 src 片段。quote 只写 text 和 reference。Hub 自己推出完整预期结果引用身份并验证原始字节；引文在片段中不唯一或原件读不到时仍是未知。预期结果文字不是引文的逐字片段则退回修复，最多 2 轮。
    - `not_duplicate`（去重）：读取键由 Hub 从命令目录解析出的 CommandIdentity 完整路径计算，并自动重新绑定索引。不要在 data 里写 read_keys。索引在这些命令上没有用例时，结论是范围内没有重复。有同命令用例时，仍按 case-structure@2 比较；缺作者结构则未知，不把未知说成没有重复。
 
 ## 5. 提交样例
@@ -115,7 +115,7 @@ Hub 对提交进行两层核对：
 }
 ```
 
-查重的读取键和期望引用身份都由 Hub 计算，不要在修复轮里补写。截断、跳过或每键上限仍是未知：按 missing_fact 和 next_action 在同一修订重读。可见重复照样驳回。不要用标题或文字前缀查重。索引里同命令用例缺作者 case_structure 时，请作者补结构后重产新根。发布状态只取原始 JSON status。
+查重的读取键和预期结果引用身份都由 Hub 计算，不要在修复轮里补写。截断、跳过或每键上限仍是未知：按 missing_fact 和 next_action 在同一修订重读。可见重复照样驳回。不要用标题或文字前缀查重。索引里同命令用例缺作者 case_structure 时，请作者补结构后重产新根。发布状态只取原始 JSON status。
 
 索引只因部分用例缺查询所需的事实而截断时（视图带 unknown_only 和 unknown_entries），Hub 照样绑定，start_run 回执给出 defect-to-case.index_unknown_entries。可见重复照样驳回；没查出重复的草稿记未知。告诉用户未知用例的条数和视图说明里的下一步，不说成没有重复，也不说成重复；同一修订重读补不出这些事实，补齐后以新输入重开运行。索引还有别的截断时 Hub 仍拒绝绑定，按回执处理。
 

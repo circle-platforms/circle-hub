@@ -1,6 +1,6 @@
 {
   "schema": "case-location.examples@1",
-  "note": "合成示例，测试用，不是任务包文件：还没有核对过的真实运行可以取例（T01 F[11]）。输入按真实目录约定编写，结论按定位规则手写，不是函数生成的；pack.test.ts 核对 functions/locate.ts 给出同样的结论（notes 是说明，不核对）",
+  "note": "合成示例，测试用，不是任务包文件：还没有检查过的真实运行可以取例（T01 F[11]）。输入按真实目录约定编写，结论按定位规则手写，不是函数生成的；pack.test.ts 检查 functions/locate.ts 给出同样的结论（notes 是说明，不检查）",
   "examples": [
     {
       "id": "full_convention",
@@ -286,7 +286,7 @@
     },
     {
       "id": "declared_line_conflict",
-      "note": "调用方声明的版本线与目录给出的版本矛盾：不通过，结论按目录树给出",
+      "note": "调用方声明的版本线与目录给出的版本矛盾：未通过，结论按目录树给出",
       "input": {
         "case_id": "24001",
         "kind": "document",

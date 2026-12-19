@@ -2,7 +2,7 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { AttributionCallError, deviceOutputs, evidenceProblems, executionRefusals, formatAttributionCallError, longNames, readNotes, runnerAbort, syntaxRejections } from '../functions/modules/attribution/index.ts';
 
-const USAGE = "用法：node '<技能目录>/tools/attribute-failure.ts' extract --returns <目录> --item <编号> [--markers <标志JSON>] --out <输出JSON> | extract --session <文件> [--log <文件>] --out <输出JSON> | check (--returns <目录> | --device-text <文件>) --item <编号> --notes <说明JSON>";
+const USAGE = "用法：node '<skill目录>/tools/attribute-failure.ts' extract --returns <目录> --item <编号> [--markers <标志JSON>] --out <输出JSON> | extract --session <文件> [--log <文件>] --out <输出JSON> | check (--returns <目录> | --device-text <文件>) --item <编号> --notes <说明JSON>";
 const EXIT_OF = { permission_denied: 77, not_found: 66, occupied: 75, invalid_parameters: 64, temporarily_unavailable: 1 } as const;
 
 function parseOpts(argv: readonly string[]): { subcommand: 'extract' | 'check'; flags: Record<string, string> } {
@@ -19,7 +19,7 @@ function parseOpts(argv: readonly string[]): { subcommand: 'extract' | 'check'; 
 
 async function readText(pathArg: string, name: string, cwd: string): Promise<string> {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(await readFile(isAbsolute(pathArg) ? pathArg : resolve(cwd, pathArg))); }
-  catch (e) { const code = (e as NodeJS.ErrnoException)?.code; throw new AttributionCallError(code === 'ENOENT' ? 'not_found' : code === 'EACCES' || code === 'EPERM' ? 'permission_denied' : 'invalid_parameters', `读取 --${name}（${pathArg}）失败`, '核对文件路径与 UTF-8 编码后重试'); }
+  catch (e) { const code = (e as NodeJS.ErrnoException)?.code; throw new AttributionCallError(code === 'ENOENT' ? 'not_found' : code === 'EACCES' || code === 'EPERM' ? 'permission_denied' : 'invalid_parameters', `读取 --${name}（${pathArg}）失败`, '检查文件路径与 UTF-8 编码后重试'); }
 }
 
 export async function runFailureAttributionCli(argv: readonly string[], io: { cwd?: string; out?: (s: string) => void; err?: (s: string) => void } = {}): Promise<number> {
@@ -62,7 +62,7 @@ export async function runFailureAttributionCli(argv: readonly string[], io: { cw
     return problems.length === 0 ? 0 : 1;
   } catch (error) {
     if (error instanceof AttributionCallError) { err(error.message + '\n'); return EXIT_OF[error.category]; }
-    err(formatAttributionCallError('temporarily_unavailable', error instanceof Error ? error.message : '执行失败', '核对输入参数后重试') + '\n');
+    err(formatAttributionCallError('temporarily_unavailable', error instanceof Error ? error.message : '执行失败', '检查输入参数后重试') + '\n');
     return 1;
   }
 }

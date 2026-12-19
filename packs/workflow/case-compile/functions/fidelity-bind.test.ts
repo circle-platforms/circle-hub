@@ -64,7 +64,8 @@ test('mapPlumbSequenceToFidelityRow implements Option A1 gate mapping and fail-c
   });
   assert.equal(d1.row.verdict, 'preserved');
   assert.equal(d1.reviewRequired, false);
-  assert.equal(d1.row.model_judgment?.status, '未确认');
+  assert.equal(d1.row.model_judgment?.status, 'unconfirmed');
+  assert.equal(d1.row.model_judgment?.decided_by, 'model');
 
   const dReview = mapPlumbSequenceToFidelityRow({
     brief,

@@ -272,7 +272,7 @@ async function packsOf(session: Session, appRoot: string, registry: { publicatio
   try {
     if (await exists(root)) discovered = await discoverPackBundle(root);
   } catch (error) {
-    if (error instanceof PackBundleError) throw new CliError(`内容无效：发布包里的包读不了：${error.message}`, '核对发布包是否完整');
+    if (error instanceof PackBundleError) throw new CliError(`内容无效：发布包里的包读不了：${error.message}`, '检查发布包是否完整');
     throw error;
   }
   return planPackLoad(discovered, await registry.publications());
@@ -280,7 +280,7 @@ async function packsOf(session: Session, appRoot: string, registry: { publicatio
 
 // ---------------------------------------------------------------- the command
 
-const STEPS = ['目标版本', '编译和上机作业', '数据库迁移', '备份', '切换', '记录形状', '载入包', '健康检查'] as const;
+const STEPS = ['目标版本', '编译和测试执行作业', '数据库迁移', '备份', '切换', '记录形状', '载入包', '健康检查'] as const;
 
 interface Refusal {
   message: string;
@@ -311,7 +311,7 @@ async function inspect(session: Session, context: PlatformContext, target: Upgra
     const plan = await planRelease(target.source, { layout: context.layout, runner: context.runner, env: context.env, git: context.git, log: (line) => session.out(line) });
     return { plan, current, resume: plan.id === current.id };
   } catch (error) {
-    if (error instanceof PlatformError) return { message: `参数无效：${error.message}`, hint: error.hint ?? '核对目标版本的目录后重试' };
+    if (error instanceof PlatformError) return { message: `参数无效：${error.message}`, hint: error.hint ?? '检查目标版本的目录后重试' };
     throw error;
   }
 }
@@ -365,7 +365,7 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
   else if (dry || values.wait === 0) {
     const active = await running();
     if (active.length === 0) say(1, '没有进行中的');
-    else refuse(1, { message: `已被占用：仍有 ${active.length} 项进行中的编译或上机作业：${formatCompiles(active)}`, hint: '等它们结束后重跑，或用 --wait <秒> 等它们' });
+    else refuse(1, { message: `已被占用：仍有 ${active.length} 项进行中的编译或测试执行作业：${formatCompiles(active)}`, hint: '等它们结束后重跑，或用 --wait <秒> 等它们' });
   } else {
     try {
       await waitForActiveCompiles({ activeCompiles: running, log: async () => {}, note: (message) => session.out(message), interrupted: () => undefined }, current, values.wait * 1000, 1000, retry);
@@ -409,14 +409,14 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
       say(3, `停服务之后、切换之前做一份完整备份；失败时恢复它，回滚也要用它${facts.state === 'pending' ? '（有待应用的迁移，这份备份必不可少）' : ''}`);
       say(4, `停服务、切换 current、${facts.state === 'current' ? '' : '应用迁移、'}启动服务、等健康检查；任何一步失败都恢复备份并切回上一版`);
     }
-    say(5, '切换之后读出全部记录，核对都读成现行形状（只读，不写任何记录）');
+    say(5, '切换之后读出全部记录，检查都读成现行形状（只读，不写任何记录）');
     if (noToken !== null) refuse(6, noToken);
     else if (facts.state === 'pending' || facts.state === 'unknown') say(6, '未知：数据库要切换之后才迁移到目标版本，已发布的包要到那时才读得到');
     else if (facts.state === 'refused') say(6, '没有检查：数据库与目标版本不合');
     else {
       const loading = await readyPacks();
       if ('unknown' in loading) say(6, `未知：读不到已发布的包（${loading.unknown}）`);
-      else if (loading.problems.length > 0) refuse(6, { message: `内容无效：载入包的检查发现问题：${loading.problems.join('；')}`, hint: '核对发布包里的包，或换一个发布包' });
+      else if (loading.problems.length > 0) refuse(6, { message: `内容无效：载入包的检查发现问题：${loading.problems.join('；')}`, hint: '检查发布包里的包，或换一个发布包' });
       else say(6, packText(loading));
     }
     say(7, `最后确认一次服务应答，并且是发布 ${plan.id}`);
@@ -426,7 +426,7 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
   // A pack that cannot be loaded is found out before the switch when the database can be read now.
   if (facts.state === 'current') {
     const loading = await readyPacks();
-    if (!('unknown' in loading) && loading.problems.length > 0) refuse(6, { message: `内容无效：载入包的检查发现问题：${loading.problems.join('；')}`, hint: '核对发布包里的包，或换一个发布包' });
+    if (!('unknown' in loading) && loading.problems.length > 0) refuse(6, { message: `内容无效：载入包的检查发现问题：${loading.problems.join('；')}`, hint: '检查发布包里的包，或换一个发布包' });
   }
 
   // ---- from here on things change
@@ -464,7 +464,7 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
     if (shapes.refused > 0) {
       say(5, `错误：${shapes.refused} 条记录读不成现行形状`);
       for (const line of shapeReportLines(shapes)) session.out(`  ${line}`);
-      throw new StepFailed(`内容无效：${shapes.refused} 条记录读不成现行形状`, '按上面的记录编号逐条核对：从备份恢复，或把摘要告诉维护者，请他补换算规则');
+      throw new StepFailed(`内容无效：${shapes.refused} 条记录读不成现行形状`, '按上面的记录编号逐条检查：从备份恢复，或把摘要告诉维护者，请他补换算规则');
     }
     const total = (key: 'read' | 'converted' | 'current'): number => shapes.counts.reduce((sum, row) => sum + row[key], 0);
     say(5, `正确：读取 ${total('read')} 条，换算 ${total('converted')} 条，已是现行 ${total('current')} 条，拒绝 0 条`);
@@ -474,7 +474,7 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
     const loading = await packsOf(session, target.appRoot, createPackRegistry({ records: kit, extractDir: join(session.config().dataDir, 'packs') }));
     if (loading.problems.length > 0) {
       say(6, `错误：${loading.problems.join('；')}`);
-      throw new StepFailed('内容无效：载入包的检查发现问题', '核对发布包里的包，或换一个发布包');
+      throw new StepFailed('内容无效：载入包的检查发现问题', '检查发布包里的包，或换一个发布包');
     }
     say(6, packText(loading));
     if (loading.ordered.length > 0) await loadPacks(session, loading);
@@ -494,7 +494,7 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
     throw new CliError(error instanceof Error ? error.message : String(error), [hint, wayBack(index)].filter((part) => part !== null && part !== '').join('；'));
   }
   session.out(report === undefined
-    ? `升级完成：发布 ${release} 本来就是当前发布，已核对记录形状、载入包并确认服务正常`
+    ? `升级完成：发布 ${release} 本来就是当前发布，已检查记录形状、载入包并确认服务正常`
     : `升级完成：发布 ${report.release}（上一版 ${report.previous ?? '没有'}）；部署前备份 ${backupPath(context.layout, report.backup)}；要回滚运行 circle-hub rollback；日志 ${deployLogPath(context)}`);
   return 0;
 }

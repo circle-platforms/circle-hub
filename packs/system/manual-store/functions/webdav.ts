@@ -385,7 +385,7 @@ export function specListProject(input: unknown): unknown {
   const directories:Array<{name:string;path:string}>=[];
   folders.forEach((folder, at) => {
     const response = responses[listKey(folders, at)];
-    if (!response?.ok || !isRecord(response.model) || !isRecord(response.model.root)) { unread.push(folder); warnings.push(`${folder}/ 目录读不到；下一步资源管理员核对读权限和目录后重读`); return; }
+    if (!response?.ok || !isRecord(response.model) || !isRecord(response.model.root)) { unread.push(folder); warnings.push(`${folder}/ 目录读不到；下一步资源管理员检查读权限和目录后重读`); return; }
     const listing = membersOf(response.model); const warning = skippedWarning(folder,listing.skipped);
     directories.push(...listing.members.filter(entry=>entry.collection).sort(byName).map(entry=>({name:entry.name,path:`${folder}/${entry.name}`})));
     if (warning) warnings.push(warning);

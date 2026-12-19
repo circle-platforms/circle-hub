@@ -57,7 +57,7 @@ test('a command is in a channel by its tree prefix, and an optional parameter co
   assert.deepEqual(volumeOrder([recipe(B, [STORE])]).moved, []);
   assert.deepEqual(autoids(volumeOrder([recipe(B, [STORE]), recipe(D, [PUSH])]).ordered), [B, D]);
   assert.equal(movedText([]), '');
-  assert.match(movedText(volumeOrder([recipe(A, [SHOW]), recipe(B, [STORE]), recipe(D, [PUSH])]).moved, new Map([[B, '合成用例 42']])), new RegExp(`^原始用例 ${B} 合成用例 42、${D} 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。$`));
+  assert.match(movedText(volumeOrder([recipe(A, [SHOW]), recipe(B, [STORE]), recipe(D, [PUSH])]).moved, new Map([[B, '合成用例 42']])), new RegExp(`^测试用例 ${B} 合成用例 42、${D} 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。$`));
 });
 
 test('a volume that holds both sides of a forbidden combination is not written, and every case on either side is named', () => {
@@ -84,7 +84,7 @@ test('the verification run supports a volume with its placement disclosed, and r
   const data = results[0][0].data as { autoids: string[]; moved_tail: Array<{ autoid: string; channels: Array<{ id: string; source: string }> }> };
   assert.deepEqual(data.autoids, [A, C, B, D], 'the run reports the cases in the order the workbook holds them');
   assert.deepEqual(data.moved_tail.map((row) => [row.autoid, row.channels.map((channel) => [channel.id, channel.source])]), [[B, [['disk', DISK]]], [D, [['peer', PEER]]]]);
-  assert.match(results[0][0].statement, new RegExp(`原始用例 ${B} 合成用例 42、${D} 合成用例 44 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。`));
+  assert.match(results[0][0].statement, new RegExp(`测试用例 ${B} 合成用例 42、${D} 合成用例 44 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。`));
   assert.deepEqual(results[1][0].data, results[0][0].data, 'every item of the run reports the same volume');
   const unordered = generateWorkbookSet(inputs.map((input) => ({ ...input, fields: { ...input.fields, command_catalog: { ...(input.fields.command_catalog as object), policy: plainPolicy } } })));
   assert.ok(check(itemInput(inputs, unordered, 0)).some((row) => row.verdict === 'fail' && row.code === 'case-compile.workbook_invalid'));
@@ -99,7 +99,7 @@ test('the verification run supports a volume with its placement disclosed, and r
   for (const k of [0, 2]) {
     const refused = outcomes[k][0] as unknown as { code: string; statement: string; item: string; data: { conflicts: Array<{ combination: string }> } };
     assert.equal(refused.code, 'case-compile.combination_forbidden');
-    for (const part of [A, C, BOOT_ON, RELOAD, '尚未向设备发送命令', '请使用者决定是否修改原始用例']) assert.ok(refused.statement.includes(part), part);
+    for (const part of [A, C, BOOT_ON, RELOAD, '尚未向设备发送命令', '请用户决定是否修改测试用例']) assert.ok(refused.statement.includes(part), part);
     assert.deepEqual(refused.data.conflicts.map((row) => row.combination), ['boot_reload']);
   }
   assert.equal((outcomes[0][0] as { item: string }).item, 'doc-1:c-1');
@@ -111,7 +111,7 @@ test('a plan that holds both sides of a forbidden combination is refused when it
   assert.deepEqual(checkCommandsKnown(planInput([BOOT_ON, BOOT_OFF, RELOAD])).map((row) => row.verdict), ['fail'], 'the boot sync is still side A once it has been on');
   const refused = checkCommandsKnown(planInput([SHOW, BOOT_ON, SHOW, RELOAD])) as unknown as Array<{ verdict: string; code: string; statement: string; pointer: string; data: { conflicts: Array<{ combination: string; a: string[]; b: string[] }> } }>;
   assert.deepEqual(refused.map((row) => [row.verdict, row.code, row.pointer]), [['fail', 'case-compile.combination_forbidden', '/data/steps/3/args/0']]);
-  for (const part of ['自动化用例中有产品文档声明不能一起使用的命令', BOOT_ON, RELOAD, '请使用者决定是否修改原始用例']) assert.ok(refused[0].statement.includes(part), part);
+  for (const part of ['自动化用例中有产品文档声明不能一起使用的命令', BOOT_ON, RELOAD, '请用户决定是否修改测试用例']) assert.ok(refused[0].statement.includes(part), part);
   assert.deepEqual(refused[0].data.conflicts.map((row) => [row.combination, row.a, row.b]), [['boot_reload', [BOOT_ON], [RELOAD]]]);
   assert.deepEqual(codes(checkCommandsKnown(planInput([BOOT_ON, PUSH]))), ['case-compile.combination_forbidden'], 'a push is side B and a channel command at once');
   assert.deepEqual(checkCommandsKnown(planInput([BOOT_ON, RELOAD], plainPolicy)).map((row) => row.verdict), ['pass'], 'without the declaration nothing is refused');

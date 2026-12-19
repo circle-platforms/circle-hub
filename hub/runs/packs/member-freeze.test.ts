@@ -7,7 +7,7 @@ import {openPackTestbed} from './testing/setup.ts';
 import {workflowPack,type PackDescription} from './testing/builder.ts';
 let postgres:Awaited<ReturnType<typeof startPostgres>>;
 before(async()=>{postgres=await startPostgres();});after(()=>postgres?.stop());
-const skill:PackDescription={id:'synthetic-freeze-skill',version:'1.0.0',kind:'skill',title:'合成冻结技能',description:'合成步骤',files:{'SKILL.md':'# 合成技能\n\n合成步骤。','skill.json':{schema:'skill@1',parsers:[]}}};
+const skill:PackDescription={id:'synthetic-freeze-skill',version:'1.0.0',kind:'skill',title:'合成冻结 skill',description:'合成步骤',files:{'SKILL.md':'# 合成 skill\n\n合成步骤。','skill.json':{schema:'skill@1',parsers:[]}}};
 for(const pack of [workflowPack({id:'synthetic-freeze-workflow'}),skill]){
  test(`deactivation refuses queued personal ${pack.kind} publication and leaves no publication or file captures`,async t=>{
   const bed=await openPackTestbed({postgres});t.after(()=>bed.close());const written=await bed.write(pack),personal=bed.registry.personal!,entered=barrier(),release=barrier(),lock=bed.kit.store.lock.bind(bed.kit.store),mark=await bed.kit.store.watermark!();

@@ -320,7 +320,7 @@ async function missingOrHidden(reference: string, ctx: ResolveContext, what: str
   if (exists === null) return unavailable(reference, ctx);
   return exists
     ? { resolved: false, reference, code: 'SOURCE_NOT_PERMITTED', message: `${what} 存在，你没有读取权限`, fix: PROTOCOL_CODES.SOURCE_NOT_PERMITTED.fix }
-    : { resolved: false, reference, code: 'SOURCE_ABSENT', message: `Hub 里没有${what}`, fix: '核对引用；Hub 记录和原件按摘要逐字相等才算，知识树按根、路径和条目' };
+    : { resolved: false, reference, code: 'SOURCE_ABSENT', message: `Hub 里没有${what}`, fix: '检查引用；Hub 记录和原件按摘要逐字相等才算，知识树按根、路径和条目' };
 }
 
 function unresolved(reference: string, message: string): Unresolved {
@@ -403,7 +403,7 @@ export async function resolveReference(input: string | Reference, ctx: ResolveCo
     }catch(error){
       ctx.onDiagnostic?.({reference:canonical,scheme:ref.scheme,message:'locked parser package could not be loaded'});
       const failed=unavailable(canonical,ctx,error instanceof IntegrityError?'integrity_unproven':'check_error');
-      return Object.assign(failed,{parser_missing:ref.parser,message:'运行 '+ctx.reader.run+' 锁定的解析器 '+ref.parser+' 技能包版本在包库中不可读取，当前不能复核这条引用',fix:'请管理员从发布库或备份恢复该运行锁定的技能包版本后重试，或重开一次运行'});
+      return Object.assign(failed,{parser_missing:ref.parser,message:'运行 '+ctx.reader.run+' 锁定的解析器 '+ref.parser+' skill 包版本在包库中不可读取，当前不能复核这条引用',fix:'请管理员从发布库或备份恢复该运行锁定的 skill 包版本后重试，或重开一次运行'});
     }
   }
   if (ctx.visited?.has(canonical)) {
@@ -601,7 +601,7 @@ async function resolveSource(
   const parser = ref.parser === undefined ? null : ctx.parsers.get(ref.parser);
   if (ref.parser !== undefined && !parser) {
     const why=ctx.parsers.unavailable?.(ref.parser);
-    if(why)return {resolved:false,reference:canonical,code:'SOURCE_READ_FAILED',message:why,fix:ctx.parsers.unavailableFix?.(ref.parser)??'请管理员安装所需通用技能包并重开运行重试，或改用已锁定该技能包摘要的运行号重读',parser_missing:ref.parser};
+    if(why)return {resolved:false,reference:canonical,code:'SOURCE_READ_FAILED',message:why,fix:ctx.parsers.unavailableFix?.(ref.parser)??'请管理员安装所需通用 skill 包并重开运行重试，或改用已锁定该 skill 包摘要的运行号重读',parser_missing:ref.parser};
     return unresolved(canonical, `解析器 ${ref.parser} 没有登记`);
   }
   if (!ctx.sources) {
@@ -728,7 +728,7 @@ async function resolveSource(
     if (!(cause instanceof ReferenceSyntaxError)) throw cause;
     // A parser answered with a canonical selector that cannot be written into a reference (the core parsers never do).
     diagnose(`parser ${ref.parser} answered with a selector that is not writable`);
-    return unresolved(canonical, '技能包返回的片段定位不符合引用语法；请包作者修正后重读');
+    return unresolved(canonical, 'skill 包返回的片段定位不符合引用语法；请包作者修正后重读');
   }
   const doc = document;
   const seen = visibility(current.readTier, consumer, text, () => ({

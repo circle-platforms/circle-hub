@@ -175,7 +175,7 @@ export function expectedSources(input: unknown): SourcesOutput {
                 : how === 'range'
                   ? `${where}里的编号 ${found.id} 没有标明类型，按缺陷系统的编号范围（参数 idRanges）是${KIND_LABEL[kind]}`
                   : params.bareIds === 'both'
-                    ? `${where}里的编号 ${found.id} 没有标明是需求还是缺陷，需求和缺陷都读取：两种分开编号，都存在时其中一种可能与这份文档无关，引用前先核对记录的标题；不存在的那一种读取时记为不可用`
+                    ? `${where}里的编号 ${found.id} 没有标明是需求还是缺陷，需求和缺陷都读取：两种分开编号，都存在时其中一种可能与这份文档无关，引用前先检查记录的标题；不存在的那一种读取时记为不可用`
                     : `${where}里的编号 ${found.id} 没有标明类型，按参数 bareIds 当作${KIND_LABEL[kind]}`;
             bind({ external: `plm:${kind}:${found.id}`, document: documentId, from, text: clip(collapseWhitespace(text), 200).text, marker: found.marker, reason });
           }
@@ -195,7 +195,7 @@ export function expectedSources(input: unknown): SourcesOutput {
       code: `${PACK}.id_kind_unknown`,
       message:
         params.bareIds === 'both'
-          ? `${unknownKind.length} 个编号没有标明是需求还是缺陷（${list}），需求和缺陷都读取；两种分开编号，都存在时其中一种可能与文档无关，引用前先核对记录的标题；给出编号范围（参数 idRanges），或用参数 stories、bugs 直接给出编号，可以只读对的那一种`
+          ? `${unknownKind.length} 个编号没有标明是需求还是缺陷（${list}），需求和缺陷都读取；两种分开编号，都存在时其中一种可能与文档无关，引用前先检查记录的标题；给出编号范围（参数 idRanges），或用参数 stories、bugs 直接给出编号，可以只读对的那一种`
           : `${unknownKind.length} 个编号没有标明是需求还是缺陷（${list}），按参数 bareIds=skip 没有读取`,
       data: { ids: named, count: unknownKind.length, read: params.bareIds === 'both' ? 'both' : 'none' },
     });

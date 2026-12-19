@@ -36,7 +36,7 @@ export async function recordResultRequests(ctx:EngineContext,run:RunRecord,resul
     if(result.acceptance==='accepted'&&Object.values(result.partitions).flat().some(item=>(!error.item||item.item===error.item)&&item.requirements.some(r=>r.requirement===error.requirement&&r.layers.some(l=>l.exit!==undefined))))continue;
     const runner=run.runner??run.configurer;
     if(!runner)throw new Error('修复请求缺少具名运行者');
-    const request=await putRequest(ctx,{run:run.run,kind:'repair',audience:runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),missing:'缺少修复后的完整提交：'+error.message,next_action:'用 submit_result 对同一运行重交完整的新提交，仍可取代本次结果；需要换输入或规则时用 start_run 以本运行为 predecessor 开新修订',source:result.submission,code:error.code,...(error.item?{item:error.item}:{}),requirement:error.requirement});
+    const request=await putRequest(ctx,{run:run.run,kind:'repair',audience:runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),missing:'缺少修复后的完整提交：'+error.message,next_action:'用 submit_result 对同一运行重新提交完整的新提交，仍可取代本次结果；需要换输入或规则时用 start_run 以本运行为 predecessor 开新修订',source:result.submission,code:error.code,...(error.item?{item:error.item}:{}),requirement:error.requirement});
     error.fix=`${error.fix??''}；请求 rec:${request.digest}：${request.body.next_action}`;
   }
   if(result.acceptance!=='accepted')return;
@@ -47,7 +47,7 @@ export async function recordResultRequests(ctx:EngineContext,run:RunRecord,resul
     if(row?.action!=='unknown'&&row?.action!=='request')continue;
     const audience=run.runner??run.configurer;
     if(!audience)throw new Error('请求缺少具名运行者');
-    const request=await putRequest(ctx,{run:run.run,kind:row.action==='unknown'?'judgment':'repair',audience,due:new Date(ctx.now().getTime()+86400000).toISOString(),missing:error.message,next_action:'由作者以外的账号以本运行为 predecessor 用 start_run 开复核运行，或用 submit_result 重交完整修复',source:result.submission,code:error.code,...(error.item?{item:error.item}:{}),...(error.requirement?{requirement:error.requirement}:{})});
+    const request=await putRequest(ctx,{run:run.run,kind:row.action==='unknown'?'judgment':'repair',audience,due:new Date(ctx.now().getTime()+86400000).toISOString(),missing:error.message,next_action:'由作者以外的账号以本运行为 predecessor 用 start_run 开复核运行，或用 submit_result 重新提交完整修复',source:result.submission,code:error.code,...(error.item?{item:error.item}:{}),...(error.requirement?{requirement:error.requirement}:{})});
     error.fix=`${error.fix??''}；请求 rec:${request.digest}：${request.body.next_action}`;
     if(row.action==='unknown') {
       const hypothesis=await hypothesisFor(ctx,request,error.message);
@@ -73,7 +73,7 @@ export async function recordResultRequests(ctx:EngineContext,run:RunRecord,resul
     const repair=row?.action==='repair'&&claim.qualifier.source_role==='artifact_under_verification';
     if(repair||row?.action==='request'||row?.action==='unknown'){exit.request_kind=row.action==='unknown'?'judgment':'repair';exit.audience={user:runner};}
     if(!('user'in exit.audience))throw new Error('整份检查没有绑定具名请求');
-    const request=await putRequest(ctx,{run:run.run,...(EXIT_BY_REASON[reason].recipient==='owner'&&exit.request_kind==='repair'&&!repair?{pack_digest:run.pack_digest}:{}),...(sources.length?{sources:[...new Set(sources)]}:{}),kind:exit.request_kind!,audience:exit.audience.user,due:exit.due,missing:layer.missing!,source:result.submission,code:repair&&rounds_left===0?'repair_exhausted':reason,requirement:claim.requirement,next_action:repair?'用 submit_result 重交完整的跨条目声明，仍可取代本次结果':EXIT_BY_REASON[reason].next_action});
+    const request=await putRequest(ctx,{run:run.run,...(EXIT_BY_REASON[reason].recipient==='owner'&&exit.request_kind==='repair'&&!repair?{pack_digest:run.pack_digest}:{}),...(sources.length?{sources:[...new Set(sources)]}:{}),kind:exit.request_kind!,audience:exit.audience.user,due:exit.due,missing:layer.missing!,source:result.submission,code:repair&&rounds_left===0?'repair_exhausted':reason,requirement:claim.requirement,next_action:repair?'用 submit_result 重新提交完整的跨条目声明，仍可取代本次结果':EXIT_BY_REASON[reason].next_action});
     const path=claim.pointer?.startsWith('/cross_item/')?claim.pointer:'/cross_item';
     const prior=result.errors.find(e=>e.requirement===claim.requirement&&e.path===path&&e.message===request.body.missing);
     const problem={code:request.body.code,message:request.body.missing,requirement:claim.requirement,path,rounds_left,fix:'请求 rec:'+request.digest+'：'+request.body.next_action};
@@ -89,7 +89,7 @@ export async function recordResultRequests(ctx:EngineContext,run:RunRecord,resul
       if(gap.exit.action!=='request'||!('user'in gap.exit.audience))continue;
       const observation=workflow?.requirements.find(r=>r.key===requirement.requirement)?.observation;
       const next_action=observation==='dispatch@1'&&layer.layer==='dynamic'
-        ?gap.reason==='check_error'?'管理员核对观察记录和接口所缺字段；原件确未写的只记缺失事件，不回填过去的受众或期限；修复读取后重评，不重交原效果':gap.reason==='awaiting_step'?'原派发已证明没有执行；运行者以本运行为 predecessor 开新修订，重新核验并按允许效果表授权新一次执行和观察，不把原意图当新授权':'管理员用 circle-hub job resume <missing 中的原作业号> 核对原请求；补不齐完整性时重证基线，以本运行为 predecessor 重跑，原效果与冻结/解除记录不改写'
+        ?gap.reason==='check_error'?'管理员检查观察记录和接口所缺字段；原件确未写的只记缺失事件，不回填过去的受众或期限；修复读取后重评，不重新提交原效果':gap.reason==='awaiting_step'?'原派发已证明没有执行；运行者以本运行为 predecessor 开新修订，重新核验并按允许效果表授权新一次执行和观察，不把原意图当新授权':'管理员用 circle-hub job resume <missing 中的原作业号> 检查原请求；补不齐完整性时重证基线，以本运行为 predecessor 重跑，原效果与冻结/解除记录不改写'
         :gap.exit.request_kind==='disposition'&&gap.exit.audience.user!==(run.runner??run.configurer)
           ?'只保留的来源此前按凭据扫描扣留，不放开：按原对象重新读取得到可读的新记录后，以本运行为 predecessor 开新修订重跑；Hub 发出的凭据被回显的原件只给管理员，须脱敏后新修订重跑'
           :EXIT_BY_REASON[gap.reason].next_action;
@@ -103,7 +103,7 @@ export async function recordResultRequests(ctx:EngineContext,run:RunRecord,resul
       if(recipient&&recipient.role!=='admin'&&recipient.id!==run.runner){
         const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);
         if(!admin)throw new Error('请求送达缺少具名管理员');
-        await putRequest(ctx,{run:run.run,kind:'clarification',audience:admin.id,due:gap.exit.due,missing:'包作者 '+recipient.id+' 不在本运行可见范围内，缺少经审核可交给作者的最小复现',next_action:'管理员用 get_nodes 核对请求 rec:'+request.digest+'，在 Circle 中制作经许可的最小复现后交给具名包作者；由作者发布修复版本。原运行和原件不自动分享',source:result.submission,code:'awaiting_step',item:item.item,requirement:requirement.requirement});
+        await putRequest(ctx,{run:run.run,kind:'clarification',audience:admin.id,due:gap.exit.due,missing:'包作者 '+recipient.id+' 不在本运行可见范围内，缺少经审核可交给作者的最小复现',next_action:'管理员用 get_nodes 检查请求 rec:'+request.digest+'，在 Circle 中制作经许可的最小复现后交给具名包作者；由作者发布修复版本。原运行和原件不自动分享',source:result.submission,code:'awaiting_step',item:item.item,requirement:requirement.requirement});
       }
 
       const error=result.errors.find(e=>e.item===item.item&&e.requirement===requirement.requirement&&(gap===primary?(e.code===gap.reason||e.code===layer.code):e.code===gap.reason&&e.message===gap.missing));

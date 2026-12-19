@@ -56,7 +56,7 @@ export async function applyDispatchResults(ctx:EngineContext,run:RunRecord,resul
   jobs??=await ctx.deps.dispatch!.jobs(admin,run.run);
   if(!jobs.length)return false;
   const workflow=await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space);
-  if(!workflow)throw new Error('派发观察缺少锁定的要求项模板');
+  if(!workflow)throw new Error('派发观察缺少锁定的要求模板');
   const questions=await requestRecords(ctx,run.run);
   const reports=new Map<string,z.infer<typeof Projection>|null>();
   for(const job of jobs)reports.set(job.job,await readProjection(ctx,admin,job));
@@ -88,7 +88,7 @@ export async function applyDispatchResults(ctx:EngineContext,run:RunRecord,resul
         const question=final?questions.find(q=>q.job===final.job):undefined;
         if(recorded)dynamic.exit=recorded;
         else if(question)dynamic.exit={action:'request',request_kind:question.kind,audience:{user:question.audience},due:question.due};
-        else if(dynamic.verdict==='inconc'||dynamic.verdict==='error'){dynamic.verdict='error';dynamic.reason='check_error';Object.assign(dynamic,ieee1044ForAttribution(attributionByReason('check_error')));dynamic.missing='已记录具名处置，但缺少可核对的原管理出口；从现成审计重读，原件确未写的只记录缺失事件，不回填受众或期限';}
+        else if(dynamic.verdict==='inconc'||dynamic.verdict==='error'){dynamic.verdict='error';dynamic.reason='check_error';Object.assign(dynamic,ieee1044ForAttribution(attributionByReason('check_error')));dynamic.missing='已记录具名处置，但缺少可验证的原管理出口；从现成审计重读，原件确未写的只记录缺失事件，不回填受众或期限';}
       }
       requirement.layers=requirement.layers.map(layer=>layer.layer==='dynamic'?dynamic:layer);
       requirement.claims=requirement.claims.filter(c=>c.warrant.id!=='dispatch@1');

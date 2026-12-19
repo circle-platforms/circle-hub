@@ -1,8 +1,8 @@
 ---
 name: recompose-authority
-description: 需要核验并确认重组产物的权威基线与冻结原件绑定关系时使用：缺事实时点名出口，不以模型推断充当事实。
+description: Verify and confirm the authoritative baseline of recomposed artifacts and their bindings to frozen sources without substituting model inference for recorded facts. Triggers on Chinese phrases like “确认重组权威基线”, “验证重组冻结绑定”, or “确认重组基线”.
 ---
 
-# recompose-authority
+# Recomposition Authority
 
-只使用冻结原件和真实 Hub 记录。缺事实点名在等谁与提交前出口，不猜，不把模型判断当事实。
+Use only frozen original sources and recorded Hub facts. When facts are missing, name the exit condition and responsible owner instead of treating model inference as fact.

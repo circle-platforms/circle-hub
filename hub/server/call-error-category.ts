@@ -50,12 +50,12 @@ type NextRow = { member: string; admin: (message: string) => string };
 
 const PACK_NEXT: NextRow = {
   member: unassignedPackNext('workflow'),
-  admin: () => '请在控制台「团队」页核对本次工作流的分配；未取得结构化工作流标识，不生成带猜测名称的分配命令',
+  admin: () => '请在控制台“团队”页检查本次工作流的分配；未取得结构化工作流标识，不生成带猜测名称的分配命令',
 };
 
 const SYSTEM_NEXT: NextRow = {
   member: '请联系管理员为该账户或所在团队分配此业务系统',
-  admin: () => `用 ${circleHubFromParameters('resource.assign')} 为所在团队分配，或在控制台「团队」页分配`,
+  admin: () => `用 ${circleHubFromParameters('resource.assign')} 为所在团队分配，或在控制台“团队”页分配`,
 };
 
 const KNOWLEDGE_ROOT_NEXT: NextRow = {
@@ -70,12 +70,12 @@ const NEXT_BY_CODE: Record<string, NextRow> = {
   SOURCE_NOT_PERMITTED: PACK_NEXT,
   LEASE_UNAVAILABLE: {
     member: '请等待释放后重试，或改订其他测试环境',
-    admin: () => `请在控制台 ${connectionsPath()} 核对实际占用键与持有者，再按已登记的管理出口处置；未取得结构化租约键，不生成强制释放命令`,
+    admin: () => `请在控制台 ${connectionsPath()} 检查实际占用键与持有者，再按已登记的管理出口处置；未取得结构化租约键，不生成强制释放命令`,
   },
   LEASE_EXPIRED: {
     member: '请重新预订',
     admin: () =>
-      `用 ${circleHubFromParameters('lease.release')} 核对后，再为该账户重新预订；也可在控制台 ${connectionsPath()} 处理`,
+      `用 ${circleHubFromParameters('lease.release')} 检查后，再为该账户重新预订；也可在控制台 ${connectionsPath()} 处理`,
   },
   SOURCE_INTEGRITY_UNPROVEN: {
     member: '请联系管理员从备份恢复原件并重验摘要，恢复后按原引用重读',
@@ -92,11 +92,11 @@ const NEXT_BY_CODE: Record<string, NextRow> = {
   },
   EFFECT_CONTENT_UNVERIFIED: {
     member: '请先完成核验',
-    admin: () => '请先完成核验后再上机验证',
+    admin: () => '请先完成核验后再测试执行',
   },
   EFFECT_RELEASE_UNMET: {
-    member: '请先完成对应的核验，判断正确后再上机验证',
-    admin: () => '请先完成对应的核验，判断正确后再上机验证',
+    member: '请先完成对应的核验，判断正确后再测试执行',
+    admin: () => '请先完成对应的核验，判断正确后再测试执行',
   },
   TEAM_PARSER_REQUIRED: {
     member: '请联系管理员为团队安装对应的解析器，或改用团队已支持的格式后重试',
@@ -107,8 +107,8 @@ const NEXT_BY_CODE: Record<string, NextRow> = {
     admin: () => '请在客户端读取；需要 Hub 读取时，先在客户端改同步方式再重试',
   },
   SHARE_DUPLICATE: {
-    member: '请使用已有的条目，或修改陈述后重新核对依据',
-    admin: () => '请使用已有的条目，或修改陈述后重新核对依据',
+    member: '请使用已有的条目，或修改陈述后重新检查依据',
+    admin: () => '请使用已有的条目，或修改陈述后重新检查依据',
   },
   RUN_SUPERSEDED: {
     member: '要修改已交的内容，请开始新的运行再提交；不修改时，在后续的运行里继续',
@@ -136,7 +136,7 @@ export function callErrorNext(
   if (code === 'SOURCE_ABSENT' && fix?.trim()) return fix;
   if (code === 'SOURCE_NOT_PERMITTED') {
     const kind = notPermittedKindOf(message, fix, path);
-    if (kind === 'unknown') return fix && fix.trim() ? fix : '缺少这次对象的结构化类型与可执行下一步；请维护者补齐后按原请求核对';
+    if (kind === 'unknown') return fix && fix.trim() ? fix : '缺少这次对象的结构化类型与可执行下一步；请维护者补齐后按原请求检查';
     const row =
       kind === 'root' ? KNOWLEDGE_ROOT_NEXT : kind === 'system' ? SYSTEM_NEXT : PACK_NEXT;
     next = role === 'admin' ? row.admin(message) : row.member;

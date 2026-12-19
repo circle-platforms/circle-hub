@@ -40,7 +40,7 @@ export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, j
       } else {
         const missing = Array.isArray(row!.missing_facts) ? row!.missing_facts : [];
         const fact = missing.includes('owned') ? '这次设备结果缺少可采用的归属事实' : missing.includes('report') || missing.includes('complete') ? '这次设备结果的完整报告尚未取得' : '这次设备结果的完整性前提尚未齐全';
-        facts.push({ fact, next_action: '读取本次答复中的结果引用查看缺失前提；需要管理员处理的，联系管理员核对；不要重新发送作业' });
+        facts.push({ fact, next_action: '读取本次答复中的结果引用查看缺失前提；需要管理员处理的，联系管理员检查；不要重新发送作业' });
       }
     }
     return { unresolved: unresolved.length > 0, missing_facts: facts.slice(0, 16) };
@@ -50,24 +50,24 @@ export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, j
 export function releaseMissingFacts(checks: NonNullable<JobStatus['admin_release']>): DispatchMissingFact[] {
   const stale = checks.some(hasSupersededManifest);
   return checks.filter(check=>check.satisfied!==true).map(check=>({
-    fact:check.satisfied===null?`核对项目“${check.label}”缺少前置事实，尚未核对`:check.condition==='proof.executor_identity'?`核对项目“${check.label}”：本次核验的目标或清单摘要与当前执行器声明不一致`:check.condition==='proof.claims.warrant_id'&&warrantVersions(check.fields)?`核对项目“${check.label}”：这次核验所用的工作流版本和执行器指定的不一致`:`核对项目“${check.label}”尚未满足`,
+    fact:check.satisfied===null?`检查项目“${check.label}”缺少前置事实，尚未检查`:check.condition==='proof.executor_identity'?`检查项目“${check.label}”：本次核验的目标或清单摘要与当前执行器声明不一致`:check.condition==='proof.claims.warrant_id'&&warrantVersions(check.fields)?`检查项目“${check.label}”：这次核验所用的工作流版本和执行器指定的不一致`:`检查项目“${check.label}”尚未满足`,
     next_action:stale && check.blocked_by === 'proof.executor_identity' ? UPDATE_MANIFEST : releaseNextStep(check,{callerIsAdmin:false}),
   })).filter((fact,index,all)=>all.findIndex(other=>other.fact===fact.fact&&other.next_action===fact.next_action)===index).slice(0,16);
 }
 
 export function readConditionFact(condition: {pointer:string;operator:string}): DispatchMissingFact {
   const operation = condition.operator==='at_least'?'至少数量':condition.operator==='equals'?'相等':condition.operator==='sha256'?'摘要一致':'声明';
-  return {fact:`缺少通过环境只读核对项目 ${condition.pointer}（${operation}）的有效前提`,next_action:'请管理员核对该项目的声明和受限原件，补齐这项条件后重新核验'};
+  return {fact:`缺少通过环境只读检查项目 ${condition.pointer}（${operation}）的有效前提`,next_action:'请管理员检查该项目的声明和受限原件，补齐这项条件后重新核验'};
 }
 
 export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' | 'boundary_refused'>, admin: boolean): DispatchDiagnostics {
   const { status } = job;
   const uncertain = status.frozen || job.ended === 'unknown' || status.outcome === 'unknown';
-  const next = uncertain ? admin ? `circle-hub job resume ${job.job}；只读核对原作业，不重新发送` : '目标可能已经执行；不要重交或另开运行重发，联系管理员核对；之后原样重交原提交只读进展'
+  const next = uncertain ? admin ? `circle-hub job resume ${job.job}；只读检查原作业，不重新发送` : '目标可能已经执行；不要重新提交或另开运行重发，联系管理员检查；之后原样重新提交原提交只读进展'
     : status.booking?.coverage_complete===false?BOOKING_NEXT
-    : status.booking?.coverage_complete===null?(admin?'恢复预订记录读取后重新核对覆盖范围；当前不能派发':'联系管理员恢复预订记录读取后重新核对覆盖范围；当前不能派发')
-    : status.report_pending ? admin ? `circle-hub job resume ${job.job}；只读补取原报告，不重新发送` : '原样重交原提交读取报告进展；不要重新发送作业'
-    : status.outcome === 'not_dispatched' ? admin ? `circle-hub job status ${job.job}` : job.boundary_refused || status.not_sent ? '按缺失条件核对预订或联系管理员处理，再原样重交原提交' : '联系管理员核对本次未派发原因；不要绕过当前运行的派发保护'
+    : status.booking?.coverage_complete===null?(admin?'恢复预订记录读取后重新检查覆盖范围；当前不能派发':'联系管理员恢复预订记录读取后重新检查覆盖范围；当前不能派发')
+    : status.report_pending ? admin ? `circle-hub job resume ${job.job}；只读补取原报告，不重新发送` : '原样重新提交原提交读取报告进展；不要重新发送作业'
+    : status.outcome === 'not_dispatched' ? admin ? `circle-hub job status ${job.job}` : job.boundary_refused || status.not_sent ? '按缺失条件检查预订或联系管理员处理，再原样重新提交原提交' : '联系管理员检查本次未派发原因；不要绕过当前运行的派发保护'
     : admin ? `circle-hub job status ${job.job}` : '读取本次结果引用查看逐条结论；没有结论时不要当作通过';
   const missing_facts: DispatchMissingFact[] = [];
   if (admin) {
@@ -79,9 +79,9 @@ export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' |
     for (const condition of status.failed_conditions ?? []) missing_facts.push(readConditionFact(condition));
     for (const check of status.failed_checks ?? []) {
       if (!check.seat && !check.check && missing_facts.length) continue;
-      missing_facts.push({ fact: check.seat||check.check ? `核对项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : check.check?.startsWith('residue') ? '设备上仍留有未清理或未排除的残留状态' : '本次环境核对仍有未满足的条件') : '环境只读核对缺少可供成员读取的项目说明', next_action: '请管理员核对该项目的声明和受限原件，补齐这项条件后重新核验' });
+      missing_facts.push({ fact: check.seat||check.check ? `检查项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : check.check?.startsWith('residue') ? '设备上仍留有未清理或未排除的残留状态' : '本次环境检查仍有未满足的条件') : '环境只读检查缺少可供用户读取的项目说明', next_action: '请管理员检查该项目的声明和受限原件，补齐这项条件后重新核验' });
     }
-    if (!missing_facts.length && (status.missing_fact || status.reason || status.failed_conditions?.length)) missing_facts.push({ fact: uncertain ? '原作业是否执行或执行到哪一步尚未确认' : status.report_pending ? '原作业的完整报告尚未取得' : status.outcome === 'not_dispatched' ? '本次上机验证未发出，但缺少可供成员读取的具体原因' : '本次结果仍有缺失事实，尚不能据此确认逐条结论', next_action: next });
+    if (!missing_facts.length && (status.missing_fact || status.reason || status.failed_conditions?.length)) missing_facts.push({ fact: uncertain ? '原作业是否执行或执行到哪一步尚未确认' : status.report_pending ? '原作业的完整报告尚未取得' : status.outcome === 'not_dispatched' ? '本次测试执行未发出，但缺少可供用户读取的具体原因' : '本次结果仍有缺失事实，尚不能据此确认逐条结论', next_action: next });
   }
   return { outcome: status.outcome, ...(status.submission_verified!==undefined?{submission_verified:status.submission_verified}:{}),...(status.booking?{booking:status.booking}:{}), ...(status.error_code?{error_code:status.error_code}:{}), frozen: status.frozen, ...(status.not_sent !== undefined ? { not_sent: status.not_sent } : {}), ...(status.report_pending !== undefined ? { report_pending: status.report_pending } : {}), missing_facts: [...new Map<string, DispatchMissingFact>(missing_facts.map(fact=>[fact.fact+'\0'+fact.next_action,fact])).values()].slice(0, 16), next_action: next };
 }

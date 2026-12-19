@@ -25,8 +25,8 @@ export interface ReadExit {
   admin: AdminExitKind;
 }
 
-const RETRY_FIX = '稍后用同样参数重新开始；仍失败请管理员核对资源地址与网络';
-const SHOW_FIX = '请管理员核对资源地址与网络后，用同样参数重新开始';
+const RETRY_FIX = '稍后用同样参数重新开始；仍失败请管理员检查资源地址与网络';
+const SHOW_FIX = '请管理员检查资源地址与网络后，用同样参数重新开始';
 /** Credential echoes and identity failures stay SOURCE_UNAVAILABLE for the caller. The command is admin-only. */
 const hidden = (admin: AdminExitKind): ReadExit => ({ caller: null, admin });
 
@@ -42,7 +42,7 @@ const SYSTEM_SCOPED_FACTS: Record<SystemScopedCode, { protocol: ReadExitProtocol
   LOGIN_FAILED: {
     protocol: 'SOURCE_UNAVAILABLE',
     fact: (system) => `业务系统 ${system} 登录失败，当前无法读取`,
-    fix: (system) => `请 Hub 管理员更新或重置 ${system} 的账号凭据或核对登录服务后，再用同样参数重新开始`,
+    fix: (system) => `请 Hub 管理员更新或重置 ${system} 的账号凭据或检查登录服务后，再用同样参数重新开始`,
   },
   CREDENTIAL_REFUSED: {
     protocol: 'SOURCE_UNAVAILABLE',
@@ -70,29 +70,29 @@ export function systemCredentialCallerExit(code: ConnectorErrorCode, systemLabel
 /** One row per connector code. A new code fails this record until it has an exit. */
 export const READ_EXITS: Record<ConnectorErrorCode, ReadExit> = {
   ROUTE_REFUSED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.ROUTE_REFUSED, '缺少符合路由声明的读取请求；由系统包负责人修复规划，按允许路由重读'), admin: 'show' },
-  ORIGIN_REFUSED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.ORIGIN_REFUSED, '规划链接不在允许的同源范围；由资源管理员核对地址声明或系统包负责人修复规划后重读'), admin: 'show' },
-  PLAINTEXT_REFUSED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PLAINTEXT_REFUSED, '本地传输策略拒绝经明文发送凭据；由资源管理员核对 HTTPS 与地址声明后重读'), admin: 'show' },
-  SOURCE_REDIRECT_REFUSED: { caller: caller('SOURCE_REDIRECT_REFUSED', CONNECTOR_ERRORS.SOURCE_REDIRECT_REFUSED, '由资源管理员核对来源给出的 Location 与路由声明，修复配置后按原对象重读'), admin: 'show' },
+  ORIGIN_REFUSED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.ORIGIN_REFUSED, '规划链接不在允许的同源范围；由资源管理员检查地址声明或系统包负责人修复规划后重读'), admin: 'show' },
+  PLAINTEXT_REFUSED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PLAINTEXT_REFUSED, '本地传输策略拒绝经明文发送凭据；由资源管理员检查 HTTPS 与地址声明后重读'), admin: 'show' },
+  SOURCE_REDIRECT_REFUSED: { caller: caller('SOURCE_REDIRECT_REFUSED', CONNECTOR_ERRORS.SOURCE_REDIRECT_REFUSED, '由资源管理员检查来源给出的 Location 与路由声明，修复配置后按原对象重读'), admin: 'show' },
   RESPONSE_TOO_LARGE: { caller: caller('SOURCE_READ_LIMIT', CONNECTOR_ERRORS.RESPONSE_TOO_LARGE, '由资源管理员调整声明或缩小读取范围后重新完整读取'), admin: 'show' },
   SOURCE_TIMEOUT: { caller: caller('SOURCE_RETRYABLE', CONNECTOR_ERRORS.SOURCE_TIMEOUT, RETRY_FIX), admin: 'show' },
   SOURCE_UNREACHABLE: { caller: caller('SOURCE_RETRYABLE', CONNECTOR_ERRORS.SOURCE_UNREACHABLE, RETRY_FIX), admin: 'show' },
-  SOURCE_ABSENT: { caller: caller('SOURCE_READ_FAILED', '未读到要求的锁定修订', '未读到要求的锁定修订；由资源管理员核对对象修订后重读，需要改修订时开始新运行'), admin: 'show' },
+  SOURCE_ABSENT: { caller: caller('SOURCE_READ_FAILED', '未读到要求的锁定修订', '未读到要求的锁定修订；由资源管理员检查对象修订后重读，需要改修订时开始新运行'), admin: 'show' },
   SOURCE_FORBIDDEN: { caller: systemCredentialCallerExit('SOURCE_FORBIDDEN', '该业务系统')!, admin: 'show' },
-  SOURCE_HTTP_STATUS: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SOURCE_HTTP_STATUS, '来源明确以非成功 HTTP 状态作答；由资源管理员核对路由、参数与系统状态后重读'), admin: 'show' },
+  SOURCE_HTTP_STATUS: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SOURCE_HTTP_STATUS, '来源明确以非成功 HTTP 状态作答；由资源管理员检查路由、参数与系统状态后重读'), admin: 'show' },
   SOURCE_LOGIN_EXPIRED: { caller: systemCredentialCallerExit('SOURCE_LOGIN_EXPIRED', '该业务系统')!, admin: 'reset-login' },
-  SOURCE_ENVELOPE_ERROR: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SOURCE_ENVELOPE_ERROR, '来源在应答信封中明确报错；由资源管理员核对参数与系统状态后重读'), admin: 'show' },
-  SOURCE_MALFORMED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SOURCE_MALFORMED, '缺少符合声明格式的应答；由资源管理员核对应答格式与路由声明，修复后重读'), admin: 'show' },
+  SOURCE_ENVELOPE_ERROR: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SOURCE_ENVELOPE_ERROR, '来源在应答信封中明确报错；由资源管理员检查参数与系统状态后重读'), admin: 'show' },
+  SOURCE_MALFORMED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SOURCE_MALFORMED, '缺少符合声明格式的应答；由资源管理员检查应答格式与路由声明，修复后重读'), admin: 'show' },
   SOURCE_CREDENTIAL: hidden('show'),
   LOGIN_FAILED: { caller: systemCredentialCallerExit('LOGIN_FAILED', '该业务系统')!, admin: 'reset-login' },
   CREDENTIAL_REFUSED: { caller: systemCredentialCallerExit('CREDENTIAL_REFUSED', '该业务系统')!, admin: 'reset-login' },
   CREDENTIAL_MISSING: { caller: systemCredentialCallerExit('CREDENTIAL_MISSING', '该业务系统')!, admin: 'reset-login' },
-  PLAN_INVALID: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PLAN_INVALID, '缺少符合契约的完整读取计划；由系统包负责人核对规划函数与路由，修复后重读'), admin: 'show' },
+  PLAN_INVALID: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PLAN_INVALID, '缺少符合契约的完整读取计划；由系统包负责人检查规划函数与路由，修复后重读'), admin: 'show' },
   // The one read failure that is the caller's own input and nothing else: the system pack's own description of its keys rejects
   // the key before any request is sent (ReadDeclaration.key_description). The reader's answer says which key and shows that
   // description (readKeyRefusal); no credential, host or other member's content is in it, and D05 R[3] is unchanged for a read
   // that sent a request.
   KEY_INVALID: { caller: caller('SUBMISSION_SCHEMA_VIOLATION', CONNECTOR_ERRORS.KEY_INVALID, '照上面的写法改正键，再用同样的其他输入重新开始'), admin: 'show' },
-  PROJECTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PROJECTION_FAILED, '缺少符合投影契约的出件；由系统包负责人核对投影输入、输出与回读，修复后重读'), admin: 'show' },
+  PROJECTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PROJECTION_FAILED, '缺少符合投影契约的出件；由系统包负责人检查投影输入、输出与回读，修复后重读'), admin: 'show' },
   FUNCTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.FUNCTION_FAILED, '缺少包函数的成功出件；由系统包负责人修复函数后重读'), admin: 'show' },
   // The Hub's own sandbox could not run or watch the function (decision 114): Hub already retried once, nothing is wrong with the pack.
   SANDBOX_UNAVAILABLE: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.SANDBOX_UNAVAILABLE, 'Hub 已在服务内重试过一次；原样重读；连续出现时请 Hub 管理员检查沙箱的进程观测、系统负载和隔离'), admin: 'show' },
@@ -123,7 +123,7 @@ export function adminCommand(kind: AdminExitKind, resource: string, secretNames:
   if (kind === 'show') return show;
   if (kind === 'list') return 'circle-hub resource list';
   if (kind === 'pack-list') return 'circle-hub pack list';
-  if (kind === 'account') return '由管理员核对账号是否启用';
+  if (kind === 'account') return '由管理员检查账号是否启用';
   const names = [...new Set(secretNames)].sort();
   const set = names.length === 0 ? '' : `circle-hub secret set ${names.map(name => `--name ${name}`).join(' ')} 或 `;
   return `${set}circle-hub resource reset-login ${id === '' ? '<资源>' : id}`;

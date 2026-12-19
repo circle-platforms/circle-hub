@@ -35,7 +35,7 @@ function checkedConfigurationSnapshot(input:unknown):ConfigurationSnapshot {
 
 export function validateConfigurationSnapshot(input:unknown):ConfigurationSnapshot {
   try{return checkedConfigurationSnapshot(input);}
-  catch(error){if(error instanceof RecordsError)throw error;throw new RecordsError('配置快照的结构、正文或摘要无法核对；请用当前版本重新导出');}
+  catch(error){if(error instanceof RecordsError)throw error;throw new RecordsError('配置快照的结构、正文或摘要无法验证；请用当前版本重新导出');}
 }
 
 export async function exportConfigurationSnapshot(config:RecordsConfig):Promise<ConfigurationSnapshot> {

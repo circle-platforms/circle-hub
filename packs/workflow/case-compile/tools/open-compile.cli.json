@@ -27,7 +27,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<脑图外部标识>",
+      "placeholder": "<mindmap external id>",
       "type": "text"
     },
     {
@@ -35,7 +35,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<产品>",
+      "placeholder": "<product>",
       "type": "text"
     },
     {
@@ -43,7 +43,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<构建>",
+      "placeholder": "<build>",
       "type": "text"
     },
     {
@@ -51,7 +51,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<test-bed 预订号>",
+      "placeholder": "<test-bed booking id>",
       "type": "run"
     },
     {
@@ -75,7 +75,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新文件>",
+      "placeholder": "<new file>",
       "type": "path"
     },
     {
@@ -83,7 +83,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<版本线>",
+      "placeholder": "<version line>",
       "type": "text"
     },
     {
@@ -99,7 +99,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<范围文件>",
+      "placeholder": "<scope file>",
       "type": "path"
     },
     {
@@ -115,7 +115,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<doc:doc:名字>",
+      "placeholder": "<doc:doc:name>",
       "type": "text"
     },
     {
@@ -123,7 +123,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<doc:doc:名字>",
+      "placeholder": "<doc:doc:name>",
       "type": "text"
     },
     {
@@ -131,7 +131,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<doc:doc:名字>",
+      "placeholder": "<doc:doc:name>",
       "type": "text"
     },
     {
@@ -139,7 +139,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<重组运行编号>",
+      "placeholder": "<recompose run id>",
       "type": "run"
     },
     {
@@ -147,7 +147,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<rec:引用>",
+      "placeholder": "<rec:ref>",
       "type": "text"
     },
     {
@@ -155,7 +155,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<规格书绑定 JSON 文件>",
+      "placeholder": "<spec binding json>",
       "type": "path"
     },
     {
@@ -183,22 +183,22 @@
         },
         {
           "name": "subject",
-          "placeholder": "<脑图外部标识>",
+          "placeholder": "<mindmap external id>",
           "optional": false
         },
         {
           "name": "product",
-          "placeholder": "<产品>",
+          "placeholder": "<product>",
           "optional": true
         },
         {
           "name": "build",
-          "placeholder": "<构建>",
+          "placeholder": "<build>",
           "optional": true
         },
         {
           "name": "booking",
-          "placeholder": "<test-bed 预订号>",
+          "placeholder": "<test-bed booking id>",
           "optional": true
         },
         {
@@ -213,12 +213,12 @@
         },
         {
           "name": "out",
-          "placeholder": "<新文件>",
+          "placeholder": "<new file>",
           "optional": false
         },
         {
           "name": "version",
-          "placeholder": "<版本线>",
+          "placeholder": "<version line>",
           "optional": true
         },
         {
@@ -228,7 +228,7 @@
         },
         {
           "name": "scope",
-          "placeholder": "<范围文件>",
+          "placeholder": "<scope file>",
           "optional": true
         },
         {
@@ -238,32 +238,32 @@
         },
         {
           "name": "contract",
-          "placeholder": "<doc:doc:名字>",
+          "placeholder": "<doc:doc:name>",
           "optional": true
         },
         {
           "name": "inventory",
-          "placeholder": "<doc:doc:名字>",
+          "placeholder": "<doc:doc:name>",
           "optional": true
         },
         {
           "name": "profile",
-          "placeholder": "<doc:doc:名字>",
+          "placeholder": "<doc:doc:name>",
           "optional": true
         },
         {
           "name": "recompose-run",
-          "placeholder": "<重组运行编号>",
+          "placeholder": "<recompose run id>",
           "optional": true
         },
         {
           "name": "recompose-record",
-          "placeholder": "<rec:引用>",
+          "placeholder": "<rec:ref>",
           "optional": true
         },
         {
           "name": "spec",
-          "placeholder": "<规格书绑定 JSON 文件>",
+          "placeholder": "<spec binding json>",
           "optional": true
         },
         {

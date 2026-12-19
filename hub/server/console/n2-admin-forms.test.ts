@@ -69,7 +69,7 @@ test('member token and team batch assign forms post to admin actions', () => {
   assert.match(issue, /action="\/console\/admin\/do\/token-issue"/);
   assert.match(issue, /name="user" value="usr_synthetic"/);
   assert.equal(Object.hasOwn(ACTIONS, 'user-invite'), false, 'invitation codes are retired (decision 212)');
-  assert.match(String(commandFields('pack.install', {}, { pack: 'x@1' })), /通用技能版本/);
+  assert.match(String(commandFields('pack.install', {}, { pack: 'x@1' })), /通用 skill 版本/);
   const batch = TEAM_ACTIONS['pack-assign-team'].build(formOf({
     team: 'tm_0123456789abcdefghjkmnpqrs',
     packs: 'flow-a\nflow-b',
@@ -86,7 +86,7 @@ test('the add-member page tells the steps of a client that shows a device code a
   const ctx = { admin: true, csrf: 'synthetic-csrf', chrome } as unknown as PageContext;
   const answer = await operationsPage(ctx, 'member', new JobStore(), new PackStaging());
   assert.equal(answer.status, 200);
-  assert.match(answer.body.text, /输入客户端显示的设备码（客户端没有显示设备码时没有这一步），核对后确认连接/);
+  assert.match(answer.body.text, /输入客户端显示的设备码（客户端没有显示设备码时没有这一步），检查后确认连接/);
   assert.doesNotMatch(answer.body.text, /邀请码/);
 });
 

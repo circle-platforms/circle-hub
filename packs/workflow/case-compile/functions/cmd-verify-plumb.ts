@@ -47,13 +47,13 @@ import type { LockedTree } from './generated/skills/command-tools/command-check/
 const USAGE =
   'cmd-verify-plumb (--file <plan.json> | --plans <plansDir>) (--run <runDir> | --knowledge <knowledgeDir>) [--item <item.json>] [--context-mode <state|node>] [--base-url <url>] [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--tree-only] [--judge <plumb|jev>] [--out <report.json>] [--key-stdin]';
 const RULES = [
-  'Plumb 的判断是未确认的模型判断，只作参考；命令对不对由命令树核对说了算（Hub 的 commands_catalog 检查，同 check-plan.ts，在 --run 目录的 run.json 与 knowledge/nodes.jsonl 上本地重算）。',
-  '- 命令树核对通过而 Plumb 拒绝：标需人工复核（review_required），带 Plumb 的概率，不阻断，退出码 0；加 --strict-review 才阻断。',
-  '- 命令树核对不通过：阻断（退出码 1），不论 Plumb 怎么说；先照 check-plan.ts 的同名问题改命令。',
-  '- 命令树核对没有运行或没有结论（没有 --run 的冻结运行与命令树，或这一步缺事实）：只有 Plumb 的判断，它拒绝就阻断，并在这一步写明命令树核对为什么没有结论。',
-  '- --tree-only：不问 Plumb，只做命令树核对（使用者选定判断方式为 model 时由流水线内部调用带上）。命令树核对不通过照样阻断；通过就过；没有结论的步骤标需人工复核、状态未知并写明原因，不阻断，加 --strict-review 才阻断。一步命令也没有核对（计划都标为跳过，或没有一步下发设备命令）时状态也是未知，写明缺什么和下一步。',
-  '- --judge jev：由 Jev 判断，不问 Plumb（使用者选定判断方式为 jev 时由流水线内部调用带上，密钥只从标准输入第一行读入，不需要 --base-url）。Jev 的回答一律未确认、只作参考：每一步都标需人工复核并带 Jev 给的概率，不放行也不拒绝；命令树核对不通过的照样阻断。',
-  '- 步骤意图取这一步（块或顺序步骤）自己写的 description；没写就用用例标题，并在这一步的 disclosure 里说明，不借脑图里同位置的步骤，也不用作者步骤的摘要。',
+  'Plumb 的判断是未确认的模型判断，只作参考；命令对不对由命令树检查说了算（Hub 的 commands_catalog 检查，同 check-plan.ts，在 --run 目录的 run.json 与 knowledge/nodes.jsonl 上本地重算）。',
+  '- 命令树检查通过而 Plumb 拒绝：标需人工复核（review_required），带 Plumb 的概率，不阻断，退出码 0；加 --strict-review 才阻断。',
+  '- 命令树检查未通过：阻断（退出码 1），不论 Plumb 怎么说；先照 check-plan.ts 的同名问题改命令。',
+  '- 命令树检查未执行或没有得出结论（没有 --run 的冻结运行与命令树，或这一步缺事实）：只有 Plumb 的判断，它拒绝就阻断，并在这一步写明命令树检查为什么没有得出结论。',
+  '- --tree-only：不问 Plumb，只做命令树检查（用户选定判断方式为 model 时由流水线内部调用带上）。命令树检查未通过照样阻断；通过就过；没有得出结论的步骤标需人工复核、状态未知并写明原因，不阻断，加 --strict-review 才阻断。一步命令也没有检查（计划都标为跳过，或没有一步下发设备命令）时状态也是未知，写明缺什么和下一步。',
+  '- --judge jev：由 Jev 判断，不问 Plumb（用户选定判断方式为 jev 时由流水线内部调用带上，密钥只从标准输入第一行读入，不需要 --base-url）。Jev 的回答一律未确认、只作参考：每一步都标需人工复核并带 Jev 给的概率，不放行也不拒绝；命令树检查未通过的照样阻断。',
+  '- 步骤意图取这一步（块或顺序步骤）自己写的 description；没写就用测试用例标题，并在这一步的 disclosure 里说明，不借脑图里同位置的步骤，也不用测试步骤的摘要。',
 ].join('\n');
 
 const VALUE_FLAGS = new Set([
@@ -189,8 +189,8 @@ function stepIntentOf(fields: Record<string, unknown>, step: PlanStep, stepIdx: 
   const title = typeof fields.title === 'string' ? fields.title.trim() : '';
   const none = '这一步没有写 description';
   return title
-    ? { text: title, source: 'case_title', disclosure: `${none}，步骤意图用的是用例标题；不按位置借脑图里的步骤，也不用作者步骤的摘要` }
-    : { text: `步骤 ${stepIdx + 1}`, source: 'step_number', disclosure: `${none}，用例也没有标题，步骤意图只写了步骤序号；不按位置借脑图里的步骤，也不用作者步骤的摘要` };
+    ? { text: title, source: 'case_title', disclosure: `${none}，步骤意图用的是测试用例标题；不按位置借脑图里的步骤，也不用测试步骤的摘要` }
+    : { text: `步骤 ${stepIdx + 1}`, source: 'step_number', disclosure: `${none}，测试用例也没有标题，步骤意图只写了步骤序号；不按位置借脑图里的步骤，也不用测试步骤的摘要` };
 }
 
 function lookupMultiDefinition(knowledge: BriefKnowledge, lines: readonly string[]): string {
@@ -306,10 +306,10 @@ function extractUnitsForPlan(params: {
         });
       } else {
         const currentStepSection = [
-          '[当前步骤]',
-          `步骤位置: ${pointer}${step.cleanup ? ' (cleanup)' : ''}`,
-          `步骤意图: ${intent.text}`,
-          `候选命令: ${lines.length === 1 ? lines[0] : `\n${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}`}`,
+          '[Current step]',
+          `Pointer: ${pointer}${step.cleanup ? ' (cleanup)' : ''}`,
+          `Intent: ${intent.text}`,
+          `Candidate command: ${lines.length === 1 ? lines[0] : `\n${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}`}`,
         ].join('\n');
         const rendered = truncateCmdVerifyState({
           caseTitle,
@@ -402,7 +402,7 @@ export async function runCmdVerifyPlumb(
     const ctx = runDir ? await loadRunStructuredContext(runDir) : null;
     const knowledge = ctx?.knowledge ?? await readKnowledge(resolve(knowledgeArg ?? runArg!));
     if (!knowledge) {
-      throw plumbFailure('不存在', '找不到有效的锁定命令树（knowledge/nodes.jsonl）', '请核对 --run 或 --knowledge 目录后重试');
+      throw plumbFailure('不存在', '找不到有效的锁定命令树（knowledge/nodes.jsonl）', '请检查 --run 或 --knowledge 目录后重试');
     }
 
     let rawPolicy: BriefPolicy | null = ctx?.policy ?? null;
@@ -573,7 +573,7 @@ export async function runCmdVerifyPlumb(
             const why = 'unanswered' in sRes ? sRes.unanswered?.[qid] : undefined;
             if (why) { noAnswer.set(qid, why); continue; }
             if (tooLongAlone.length > 0) continue;
-            throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} single_cmd_judge 缺少结果 ${qid}`, '请重试命令核验');
+            throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} single_cmd_judge 缺少结果 ${qid}`, '请重试命令验证');
           }
           answers.set(qid, normalizeJudgeAnswer(rawAns));
         }
@@ -587,7 +587,7 @@ export async function runCmdVerifyPlumb(
             const why = 'unanswered' in lRes ? lRes.unanswered?.[qid] : undefined;
             if (why) { noAnswer.set(qid, why); continue; }
             if (tooLongAlone.length > 0) continue;
-            throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} steplist_judge 缺少结果 ${qid}`, '请重试命令核验');
+            throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} steplist_judge 缺少结果 ${qid}`, '请重试命令验证');
           }
           answers.set(qid, normalizeJudgeAnswer(rawAns));
         }
@@ -617,8 +617,8 @@ export async function runCmdVerifyPlumb(
             const where = `${basename(c.file)}:${unit.pointer}`;
             blockedItems.push(
               cause === 'tree'
-                ? `${where} 命令树核对未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）`
-                : `${where} (${unit.lines[0]} -> 命令树核对没有结论，--strict-review)`,
+                ? `${where} 命令树检查未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）`
+                : `${where} (${unit.lines[0]} -> 命令树检查没有得出结论，--strict-review)`,
             );
           }
           const disclosure = [unit.intent.disclosure, judged.disclosure].filter((part): part is string => part !== undefined).join('；');
@@ -652,7 +652,7 @@ export async function runCmdVerifyPlumb(
             const cause = unit.tree.status === 'refused' ? 'tree' : 'strict';
             causes[cause] += 1;
             const where = `${basename(c.file)}:${unit.pointer}`;
-            blockedItems.push(cause === 'tree' ? `${where} 命令树核对未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）` : `${where} (${unit.lines[0]} -> 命令树核对没有结论，--strict-review)`);
+            blockedItems.push(cause === 'tree' ? `${where} 命令树检查未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）` : `${where} (${unit.lines[0]} -> 命令树检查没有得出结论，--strict-review)`);
           }
           const disclosure = [unit.intent.disclosure, judged.disclosure].filter((part): part is string => part !== undefined).join('；');
           return {
@@ -701,14 +701,14 @@ export async function runCmdVerifyPlumb(
           const where = `${basename(c.file)}:${unit.pointer}`;
           blockedItems.push(
             cause === 'tree'
-              ? `${where} 命令树核对未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）`
+              ? `${where} 命令树检查未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）`
               : cause === 'strict'
                 ? `${where} (${unit.lines[0]} -> 需人工复核，--strict-review)`
-                : `${where} (${unit.lines[0]} -> reject，命令树核对没有结论)`,
+                : `${where} (${unit.lines[0]} -> reject，命令树检查没有得出结论)`,
           );
         }
         // Jev never settles a step: where the tree has no conclusion either, nothing releases or refuses it, and the step says so.
-        const jevAlone = judge === 'jev' && unit.tree.status !== 'accepted' && unit.tree.status !== 'refused' ? `命令树核对没有给出结论（${unit.tree.reason ?? '没有说明'}）；这一步只有 Jev 的判断（未确认，只作参考），既没有放行也没有拒绝，状态未知` : undefined;
+        const jevAlone = judge === 'jev' && unit.tree.status !== 'accepted' && unit.tree.status !== 'refused' ? `命令树检查没有得出结论（${unit.tree.reason ?? '没有说明'}）；这一步只有 Jev 的判断（未确认，只作参考），既没有放行也没有拒绝，状态未知` : undefined;
         const disclosure = [unit.intent.disclosure, judged.disclosure, jevAlone].filter((part): part is string => part !== undefined).join('；');
 
         return {
@@ -749,8 +749,8 @@ export async function runCmdVerifyPlumb(
     const report = {
       schema: 'plumb-cmd-verify-report@1',
       judge: treeOnly ? ('tree-only' as const) : judge,
-      status: treeOnly ? (reviewRequiredCount > 0 || nothingChecked ? ('未知' as const) : ('已确认' as const)) : ('未确认' as const),
-      decided_by: treeOnly ? ('程序' as const) : ('模型' as const),
+      status: treeOnly ? (reviewRequiredCount > 0 || nothingChecked ? ('unknown' as const) : ('confirmed' as const)) : ('unconfirmed' as const),
+      decided_by: treeOnly ? ('program' as const) : ('model' as const),
       model_version: modelVersion,
       ...(judge === 'jev' ? { prompt_version: JEV_COMMAND_PROMPT } : {}),
       ...(jevRequests !== null ? { jev_requests: jevRequests } : {}),
@@ -763,8 +763,8 @@ export async function runCmdVerifyPlumb(
       blocked_count: blockedItems.length,
       review_required_count: reviewRequiredCount,
       ...(nothingChecked ? {
-        missing_fact: `没有核对任何命令：${results.length === 0 ? `这次给的计划都标为跳过（${skipped.length} 份）` : '计划里没有一步下发设备命令'}，命令树核对一步也没有做`,
-        next_action: '确认这些计划本来就不下发设备命令（跳过的用例看它写的理由）；本该有命令的先写进计划，再重跑 cmd-verify-plumb.ts',
+        missing_fact: `没有检查任何命令：${results.length === 0 ? `这次给的计划都标为跳过（${skipped.length} 份）` : '计划里没有一步下发设备命令'}，命令树检查一步也没有做`,
+        next_action: '确认这些计划本来就不下发设备命令（跳过的测试用例看它写的理由）；本该有命令的先写入计划，再重新运行 cmd-verify-plumb.ts',
       } : {}),
       results,
     };
@@ -774,8 +774,8 @@ export async function runCmdVerifyPlumb(
     }
     if (blockedItems.length > 0) {
       const next = [
-        causes.tree > 0 ? '命令树核对未通过的命令按所列问题修正（check-plan.ts 的 commands_catalog 报同样的问题）' : '',
-        causes.plumb > 0 ? '只有 Plumb 判断的命令要么修正，要么带上 --run 的冻结运行目录（run.json 与 knowledge/nodes.jsonl）让命令树核对能跑：命令树核对通过的命令，Plumb 拒绝也只标需人工复核' : '',
+        causes.tree > 0 ? '命令树检查未通过的命令按所列问题修正（check-plan.ts 的 commands_catalog 报同样的问题）' : '',
+        causes.plumb > 0 ? '只有 Plumb 判断的命令要么修正，要么带上 --run 的冻结运行目录（run.json 与 knowledge/nodes.jsonl）让命令树检查能运行：命令树检查通过的命令，Plumb 拒绝也只标需人工复核' : '',
         causes.strict > 0 ? '--strict-review 把需人工复核也当阻断，去掉它则由人复核这些步骤' : '',
       ].filter(Boolean);
       return {
@@ -783,8 +783,8 @@ export async function runCmdVerifyPlumb(
         stdout: serialized,
         stderr: formatPlumbCallError(
           '参数无效',
-          `${treeOnly ? '' : judge === 'jev' ? 'Jev ' : 'Plumb '}命令核验未通过（阻断 ${blockedItems.length} 处）：${blockedItems.join('；')}`,
-          `请${next.join('；')}，再重跑 cmd-verify-plumb.ts`,
+          `${treeOnly ? '' : judge === 'jev' ? 'Jev ' : 'Plumb '}命令验证未通过（阻断 ${blockedItems.length} 处）：${blockedItems.join('；')}`,
+          `请${next.join('；')}，再重新运行 cmd-verify-plumb.ts`,
         ) + '\n',
       };
     }

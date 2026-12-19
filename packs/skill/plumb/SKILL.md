@@ -1,30 +1,39 @@
 ---
 name: plumb
-description: 在客户端查 Plumb 推理网关的模型与就绪状态、唤醒空闲后端或提交判别题时使用；判别结果是模型判断、未经确认。工作流另以内嵌模块使用同一个客户端，不代 Hub 调用模型。
+description: Query Plumb inference gateway models and readiness status, wake an idle backend, or submit judgment tasks from the client; judgments stay unconfirmed model outputs. 查 Plumb 模型与状态、唤醒 Plumb 后端、提交判别题时使用。
 ---
 
-# Plumb 判断客户端
-带值选项一律写成 `--选项 值`（不用 `=`），密钥只经标准输入第一行传入。Hub 不调用模型。
+# Plumb Judgment Client
+
+Client-side CLI for the Plumb inference gateway. Pass option values with a space (`--option value`, not `=`), and pass the API key only on the first line of stdin. The Hub never calls models.
+
+## Commands
+
 ```text
-node '<技能目录>/tools/plumb.ts' models --base-url %PLUMB_URL% --key-stdin <<'EOF'
+node '<skill_dir>/tools/plumb.ts' models --base-url %PLUMB_URL% --key-stdin <<'EOF'
 %PLUMB_API_KEY%
 EOF
 ```
+
 ```text
-node '<技能目录>/tools/plumb.ts' status --base-url %PLUMB_URL% --model %PLUMB_MODEL% --key-stdin <<'EOF'
+node '<skill_dir>/tools/plumb.ts' status --base-url %PLUMB_URL% --model %PLUMB_MODEL% --key-stdin <<'EOF'
 %PLUMB_API_KEY%
 EOF
 ```
+
 ```text
-node '<技能目录>/tools/plumb.ts' wake --base-url %PLUMB_URL% --wait --timeout-sec 720 --model %PLUMB_MODEL% --key-stdin <<'EOF'
+node '<skill_dir>/tools/plumb.ts' wake --base-url %PLUMB_URL% --wait --timeout-sec 720 --model %PLUMB_MODEL% --key-stdin <<'EOF'
 %PLUMB_API_KEY%
 EOF
 ```
+
 ```text
-node '<技能目录>/tools/plumb.ts' judge --base-url %PLUMB_URL% --file '<请求JSON>' --cache-dir .plumb-cache --out plumb-audit.jsonl --key-stdin <<'EOF'
+node '<skill_dir>/tools/plumb.ts' judge --base-url %PLUMB_URL% --file '<request_json>' --cache-dir .plumb-cache --out plumb-audit.jsonl --key-stdin <<'EOF'
 %PLUMB_API_KEY%
 EOF
 ```
-- 唤醒后若连续 60 秒轮询均报 `backend_state: "failed"`，立即以 `backend_failed` 结束并附网关原因；遇 `backend_failed` 或唤醒被拒 `backend_down` 请管理员检查，不再重复唤醒。
-- 批判按 `<=32` 题、展开 `<=256` 对、请求体 `<=1 MiB` 自动分片，并发 `<=2`；非回环强制 `https://` 与 `PLUMB_CA_FILE`/`PLUMB_CA_SHA256`。
-- 返回必核 `status: "未确认"`、`decided_by: "模型"` 与 `model_version`；`POST` 超时（`408`/`504`）与断连不自动重发，遇 `413` 请裁剪或拆分请求。
+
+## Operational Limits & Safeguards
+- If `wake --wait` sees `backend_state: "failed"` for 60 consecutive seconds, it exits with `backend_failed` and quotes the gateway reason. If you see `backend_failed` or `backend_down`, ask an administrator to inspect the backend rather than waking again.
+- Batch judge requests split automatically at `<= 32` questions, `<= 256` expanded pairs, and `<= 1 MiB` body size, with concurrency `<= 2`. Non-loopback endpoints require `https://` and `PLUMB_CA_FILE`/`PLUMB_CA_SHA256`.
+- Every response is checked for unconfirmed model disclosure (`status: "unconfirmed"` / `"未确认"`, `decided_by: "model"` / `"模型"`, normalized to `"unconfirmed"` / `"model"`) and `model_version`. Timed-out (`408`/`504`) or dropped `POST` requests aren't retried automatically; if you get `413`, trim or split the request.

@@ -18,7 +18,7 @@ test('run31 keeps the mapped device judgment apart from the Hub no-verdict', () 
   assert.equal(result.history[0].report_check?.mapped_verdict, 'fail');
   assert.equal(result.history[0].verdict, 'inconc');
   const text = caseConclusion(inputOf(result), result);
-  assert.match(text, /上机 1 次，最后一次运行器报未通过，这次结果没有被采用，尚不能交付。/);
+  assert.match(text, /测试执行 1 次，最后一次执行器报未通过，这次结果没有被采用，尚不能交付。/);
   assert.doesNotMatch(text, /没有得出结论|\bclosed\b|已确认/);
 });
 test('run31 shows recorded request roles and local minutes while preserving the raw exit', () => {
@@ -35,8 +35,8 @@ test('run31 never labels model evidence of an unrun case as checked device outpu
   const outcome: CaseOutcome = { autoid: 'a', status: 'unrun', history: [], pending: ['没有取得具名结论'] };
   const input = inputOf(outcome); input.notes.cases.a.evidence = '合成说明出处';
   const report = deliveryReport(input);
-  assert.match(report, /模型给出的依据（没有设备输出，未核对）/);
-  assert.doesNotMatch(report, /已按照规则核对设备输出/);
+  assert.match(report, /模型给出的依据（没有设备输出，未检查）/);
+  assert.doesNotMatch(report, /已按照规则检查设备输出/);
 });
 test('run31 reports omit technical provenance while upstream statements and source identities remain complete', () => {
   const raw = `合成已核对的事实${markers(false, { runtimeVersion: 'synthetic.runtime', digest: 'a'.repeat(64) })}`;
@@ -44,7 +44,7 @@ test('run31 reports omit technical provenance while upstream statements and sour
   const outcome: CaseOutcome = { autoid: 'a', status: 'unrun', history: [], pending: [raw], basis: { plan_run: 'p', attributions: [], gaps: [{ requirement: 'plan', missing: raw }] } };
   const text = caseConclusion(inputOf(outcome), outcome);
   assert.doesNotMatch(text, /synthetic\.runtime|aaaaaaaaaaaa/);
-  assert.match(text, /按发布的运行器合约核对；不证明在真实设备上跑得通/);
+  assert.match(text, /按发布的执行器合约检查；不证明在真实设备上跑得通/);
   assert.equal(outcome.basis!.gaps[0].missing, raw);
   const other = '用户说明有运行时 synthetic.runtime 与身份 aaaaaaaaaaaa，未提供完整的本包尾注';
   assert.equal(reportStatement(other), other, 'unrecognized prose is never classified or rewritten');
@@ -58,13 +58,13 @@ test('run31 identifies which actual device attempt a log belongs to without expo
   const outcome: CaseOutcome = { autoid: 'a', status: 'failed', history: [{ ordinal: 2, run: 'r', job: 'c'.repeat(64), verdict: 'fail' }] };
   const input = inputOf(outcome); input.logs.a = { reference: 'src:' + 'd'.repeat(64), job: 'c'.repeat(64), text: '合成设备原话' };
   const text = unsuccessfulReport(input);
-  assert.match(text, /第 2 次上机验证的设备输出/);
+  assert.match(text, /第 2 次测试执行的设备输出/);
   assert.doesNotMatch(text, /cccccccccccc/);
 });
 
 test('run31 an undeclared request kind retains its raw value without becoming a disposition', () => {
   const outcome: CaseOutcome = { autoid: 'a', status: 'unrun', history: [], pending: ['合成缺口'], basis: { plan_run: 'p', attributions: [], gaps: [{ requirement: 'plan', exit: { action: 'request', request_kind: 'UNDECLARED', audience: { user: 'usr_'+'1'.repeat(26) }, due: '2026-11-16T00:00:00.000Z' } }] } };
-  assert.match(caseConclusion(inputOf(outcome), outcome), /由使用者处理具名请求/);
+  assert.match(caseConclusion(inputOf(outcome), outcome), /由用户处理具名请求/);
   assert.doesNotMatch(caseConclusion(inputOf(outcome), outcome), /由测试环境管理员处理具名请求/);
   assert.equal((outcome.basis!.gaps[0].exit as {request_kind:string}).request_kind, 'UNDECLARED');
 });
@@ -73,7 +73,7 @@ test('run31 a writing that appears earlier in the actual history is not describe
   const outcome: CaseOutcome={autoid:'a',status:'failed',history:[{ordinal:1,run:'r1',job:'j1',verdict:'fail'},{ordinal:2,run:'r2',job:'j2',verdict:'fail'}]};
   const input=inputOf(outcome);input.assembly.unsuccessful={items:['a'],sources:{a:{plan_run:'p1',run:'r1'}}};input.files.unsuccessful={sha256:'a'.repeat(64)};
   const text=deliveryReport(input);
-  assert.match(text,/这份 Excel 里这条的写法已在第 1 次上机验证中执行/);
+  assert.match(text,/这份 Excel 里这条的写法已在第 1 次测试执行中执行/);
   assert.doesNotMatch(text,/这份写法尚未发到设备/);
 });
 

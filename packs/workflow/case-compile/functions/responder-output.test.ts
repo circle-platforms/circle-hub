@@ -95,7 +95,7 @@ test('every published schema says what output and ref hold',()=>{
 test('the writer role text and its bundled definition say what output and ref hold',()=>{
  const writer=SUBAGENT_ROLES.find(role=>role.key==='plan')!;
  for(const text of [writer.body,readFileSync(new URL('../agents/compile-writer.md',import.meta.url),'utf8')]){
-  assert.match(text,/responders\[\]\.output/);assert.match(text,/观察块 id/);assert.match(text,/不是 register 保存名/);
+  assert.match(text,/responders\[\]\.output/);assert.match(text,/observation block's blocks\[\]\.id|观察块 id/);assert.match(text,/never a register name|不是 register 保存名/);
   assert.match(text,/profile\.seats\[\]\.device/);assert.match(text,/bed_service/);
  }
 });

@@ -6,13 +6,13 @@
     "check": []
   },
   "options": [
-    { "name": "returns", "required": false, "kind": "string", "multiple": false, "placeholder": "<返回目录>", "type": "path" },
-    { "name": "item", "required": false, "kind": "string", "multiple": false, "placeholder": "<用例编号>", "type": "text" },
-    { "name": "session", "required": false, "kind": "string", "multiple": false, "placeholder": "<会话文件>", "type": "path" },
-    { "name": "log", "required": false, "kind": "string", "multiple": false, "placeholder": "<日志文件>", "type": "path" },
-    { "name": "device-text", "required": false, "kind": "string", "multiple": false, "placeholder": "<设备文本文件>", "type": "path" },
-    { "name": "markers", "required": false, "kind": "string", "multiple": false, "placeholder": "<失败标志JSON>", "type": "text" },
-    { "name": "notes", "required": false, "kind": "string", "multiple": false, "placeholder": "<说明JSON>", "type": "path" },
-    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<输出JSON>", "type": "path" }
+    { "name": "returns", "required": false, "kind": "string", "multiple": false, "placeholder": "<returns_dir>", "type": "path" },
+    { "name": "item", "required": false, "kind": "string", "multiple": false, "placeholder": "<case_id>", "type": "text" },
+    { "name": "session", "required": false, "kind": "string", "multiple": false, "placeholder": "<session_file>", "type": "path" },
+    { "name": "log", "required": false, "kind": "string", "multiple": false, "placeholder": "<log_file>", "type": "path" },
+    { "name": "device-text", "required": false, "kind": "string", "multiple": false, "placeholder": "<device_text_file>", "type": "path" },
+    { "name": "markers", "required": false, "kind": "string", "multiple": false, "placeholder": "<markers_json>", "type": "text" },
+    { "name": "notes", "required": false, "kind": "string", "multiple": false, "placeholder": "<notes_json>", "type": "path" },
+    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<out_json>", "type": "path" }
   ]
 }

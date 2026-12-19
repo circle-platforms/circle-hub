@@ -35,7 +35,7 @@ export function locate(input: {selectors: string[]}) {
 
 function pack(version: string, modern: boolean): PackDescription {
   return {id:'synthetic-format',version,kind:'skill',title:'合成格式',description:'旧格式与新格式锁定测试',files:{
-    'SKILL.md':'# 合成技能\n测试新旧传输格式。\n',
+    'SKILL.md':'# 合成 skill\n测试新旧传输格式。\n',
     'skill.json':{schema:'skill@1',parsers:[{...BASE,...(modern?{locate:{module:'functions/parser.ts',export:'locate'}}:{})}]},
     'functions/parser.ts':modern?newFunction:oldFunction,
   }};

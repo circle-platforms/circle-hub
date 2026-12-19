@@ -1,20 +1,20 @@
 {
   "schema": "pack@1",
   "id": "defect-to-case",
-  "version": "1.6.28",
+  "version": "1.6.29",
   "kind": "workflow",
   "title": "缺陷转用例",
-  "description": "从缺陷（现象、修复说明）起草回归测试用例，Hub 核对命令和参数合法性、期望结果引文依据、用例结构及重复用例",
+  "description": "从缺陷（现象、修复说明）起草回归测试用例，Hub 检查命令和参数合法性、预期结果引文依据、用例结构及重复用例",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "56b1fe267455b95273b55cfd1fdb03bfdb5818b6f1fdc26f177429555622f1e6",
-      "size": 10918
+      "sha256": "572cd51dfee1c82b772b824252efe7fe1bebbafa575a9f926f408d68d082cec8",
+      "size": 11120
     },
     {
       "path": "checks.json",
-      "sha256": "5c2d8e34d8c3b9430170a3c9e0b6bb19effd8bb83270c146d3825f4a2cb1049b",
-      "size": 5340
+      "sha256": "697ea7a5a169caf83199ec5aa0d1d9238e7c4d71cd59ef58a51d1d916e1431f9",
+      "size": 5334
     },
     {
       "path": "examples/start-run.json",
@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "c09f654e57f9b028f1ed8791fbbd07bb5fbaf4a44df058781e2ec687e8363578",
-      "size": 24484
+      "sha256": "c4c591f98eb6cbc407eff32cc544da8a7d0e6583acb7e77bf24c665721744900",
+      "size": 24514
     },
     {
       "path": "functions/command-head.ts",
@@ -53,7 +53,7 @@
     },
     {
       "path": "functions/expected.ts",
-      "sha256": "855001310ad6d7c8b9b78d112587897b61b138d017252f99a0f211ffa407ceed",
+      "sha256": "ed5b6e2231621bd35820fb3f50b5a8155b70739835c3d03cdce19fc8afcbfa29",
       "size": 3504
     },
     {
@@ -68,13 +68,13 @@
     },
     {
       "path": "functions/projection.ts",
-      "sha256": "8ad55ea9229c7c1f3c0e62e184d685654d9743881897460f77f88ed5e048a038",
+      "sha256": "fcae0f7938c8380772787144490d2d827868846ec8233fa377a551722bbdb520",
       "size": 11051
     },
     {
       "path": "functions/quote-identity.ts",
-      "sha256": "752fc76f979cc14d0dc96a0a4bebe6998e2c8c5293dfb9643487bee6c6d09fe5",
-      "size": 8791
+      "sha256": "83b061f6c9e29b7455b81d939c4e7e9f406b0113c32c9020a580b39c2e351a1c",
+      "size": 8797
     },
     {
       "path": "functions/subjects.ts",
@@ -88,8 +88,8 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "0ca7485575de9c99c9231b9d0a28926a07501e9d24c8997b2f714b4225ecf2b6",
-      "size": 5874
+      "sha256": "40d8752ecd341723c368ae1cf845048add2825656707d99cd28b919c4c7e55b8",
+      "size": 5880
     },
     {
       "path": "samples/negative/commands_out_of_range.json",
@@ -98,12 +98,12 @@
     },
     {
       "path": "samples/negative/duplicate_found.json",
-      "sha256": "0e9d5b2dc358534e792e9b4e93813246d21ec25d8617f89fd325258e2cdd1d62",
-      "size": 6961
+      "sha256": "d3be95538ca11ab4dead45eb24f4cb2be6ef5ca8f5a51bce500b9fe4bc4a35ea",
+      "size": 6967
     },
     {
       "path": "samples/negative/duplicate_unknown_entries.json",
-      "sha256": "6048eb465370d9c8ee48009bd3e186ee716fec656a572b442d2ca5c197bfdb4e",
+      "sha256": "a302e3cbed267f8a17af0e4eb28c576284da37dca77ba6f9315471498f648af8",
       "size": 8953
     },
     {
@@ -118,13 +118,13 @@
     },
     {
       "path": "samples/negative/quotes_mismatch.json",
-      "sha256": "4f0bf2135d55dd74f8fa7ba65835c5414f6de8a8e16c17536556f9f78bbb4a5b",
+      "sha256": "33b0ded6d6284929784110ca9e438e8be4b4328fa5b370929741041e3400cfa5",
       "size": 827
     },
     {
       "path": "samples/negative/reading_unsupported_entity.json",
-      "sha256": "8b8c45cfbfe876f7ac32042a15237dcf3b24107001ca2274792670309ec2013f",
-      "size": 3101
+      "sha256": "2ebd5c203becdf895c20a5a611588c38b868e71a56da48ae71813d7402f708df",
+      "size": 3107
     },
     {
       "path": "samples/negative/refutation_contradicted.json",
@@ -133,7 +133,7 @@
     },
     {
       "path": "samples/negative/shape_invalid.json",
-      "sha256": "4203884e9cef987cdfda0cb8fdee4f8edafe1d2c372786eee94eef31b5d1a570",
+      "sha256": "19ff74b6e37f850aa1af72de2b1477058162729b93de505d8d2b9311f54dca90",
       "size": 2735
     },
     {
@@ -158,13 +158,13 @@
     },
     {
       "path": "samples/positive/quotes_verbatim.json",
-      "sha256": "604d13e7dc2eb37ecb67719758bea40989cc1be541ca7a02d9243843b1a45dc8",
+      "sha256": "0d88444dfde2b5317f746069f698ff3c88ac91e293c5a1523f5e8a92cd5e798c",
       "size": 826
     },
     {
       "path": "samples/positive/reading_grounded.json",
-      "sha256": "c3d7c7df51ba260949f2ea4239d8fa356b6d3784ff017715ad0b7d5ced5790b0",
-      "size": 3112
+      "sha256": "7595c128d862d0872594c0d80353a3f9eaba415896cb9835c876f504b4d1a6e0",
+      "size": 3118
     },
     {
       "path": "samples/positive/refutation_expected.json",
@@ -203,8 +203,8 @@
     },
     {
       "path": "tables/commands.json",
-      "sha256": "f5b53b3e3ba1f56d0ff839c6a77d41dda8f6760ba6c04339a3b6a6b04ba3448c",
-      "size": 879
+      "sha256": "0df96a370e9305e123fc31cb18e8b7ad44555d4eabfb71753a0bb52bc23d6216",
+      "size": 873
     },
     {
       "path": "tables/expected-quote-identity.schema.json",
@@ -213,8 +213,8 @@
     },
     {
       "path": "tables/quotes.json",
-      "sha256": "ca415416d5b3c94df57d3f5f1c0e5ee6494bf92b3a5b854063a592bea0f67d98",
-      "size": 827
+      "sha256": "f0f5294330cea0c1f2409c5cb2450e7c84c308b0af4acc3d6083c60365acd994",
+      "size": 821
     },
     {
       "path": "tables/refutation-commands.json",

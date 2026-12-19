@@ -33,7 +33,7 @@ test('a component that rejects, does not answer in time or answers what is not a
   assert.equal(await readFacts(component(() => new Promise<never>(() => {})), caller, log, 20), null, 'a limit that is injected, and the outcome it reports');
   assert.equal(await readFacts(component(() => { throw new TypeError('synthetic: thrown before it returned a promise'); }), caller, log), null);
   assert.equal(lines.length, 4);
-  assert.match(lines[0]!, /组件「demo-one」没有给出自己的几项数字：RangeError$/);
+  assert.match(lines[0]!, /组件“demo-one”没有给出自己的几项数字：RangeError$/);
   assert.match(lines[1]!, /TypeError$/);
   assert.match(lines[2]!, /Error$/);
   assert.equal(lines.join('\n').includes('secret-detail'), false);

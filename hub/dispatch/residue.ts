@@ -37,6 +37,6 @@ export function residueFact(seat: string, command: string, finding: ResidueFindi
 
 export function residueNext(finding: ResidueFinding): string {
   return finding.state === 'residue'
-    ? '管理员核对设备输出并清掉残留，再核对测试环境后重新上机验证。若只是设备固定显示的文字，管理员修正读取规则后重新核对'
-    : '管理员读取设备输出，恢复读取或修正读取规则后重新核对测试环境';
+    ? '管理员检查设备输出并清掉残留，再检查测试环境后重新测试执行。若只是设备固定显示的文字，管理员修正读取规则后重新检查'
+    : '管理员读取设备输出，恢复读取或修正读取规则后重新检查测试环境';
 }

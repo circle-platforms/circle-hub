@@ -65,7 +65,7 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
  const meta=blockMeta(slots);if(!meta)return [];
  const gaps:AuthorityGap[]=[],note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'fail':'inconc'});
  const context=slots.block_context;
- if(!context||!Array.isArray(context.preconditions)||!Array.isArray(context.causal_links)||!Array.isArray(context.responders)){note('/block_context','缺显式前置、因果边及应答者声明（无前置也要写空表）；下一步：模型按作者原文补结构及引文，不猜测不存在前置');return gaps;}
+ if(!context||!Array.isArray(context.preconditions)||!Array.isArray(context.causal_links)||!Array.isArray(context.responders)){note('/block_context','缺显式预置条件、因果边及应答者声明（无预置条件也要写空表）；下一步：模型按作者原文补结构及引文，不猜测不存在预置条件');return gaps;}
  const observations=slots.steps.map((step,index)=>({step,index:index+1})).filter(row=>row.step.output);
  const policy=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined),native=commandDefinitions(catalog);
  const configured=slots.steps.map((step,index)=>({step,index:index+1})).filter(({step})=>{
@@ -80,11 +80,11 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
  }
  for(const [index,pre]of context.preconditions.entries()){
   const target=meta.steps.get(pre.for),at='/block_context/preconditions/'+index;
-  if(!TABLE.precondition_states.includes(pre.state)||!target)note(at,'前置状态或适用步骤不在声明结构中',true);
+  if(!TABLE.precondition_states.includes(pre.state)||!target)note(at,'预置条件状态或适用步骤不在声明结构中',true);
   // Decision 228 (SyntheticReference: what the environment cannot prove is disclosed and the case still runs): an unmet precondition is not
   // a gap; the delivery lists it, and the device decides.
-  if(pre.state!=='unmet'&&!pre.established_by.length)note(at,'缺验证此 present/absent 前置的步骤；下一步：明确引用已安排的观察，不由代码添加配置');
-  for(const id of pre.established_by){const source=meta.steps.get(id);if(!source||target&&source>=target)note(at,'前置依据步骤必须存在并早于被约束步骤',true);}
+  if(pre.state!=='unmet'&&!pre.established_by.length)note(at,'缺验证此 present/absent 预置条件的步骤；下一步：明确引用已安排的观察，不由代码添加配置');
+  for(const id of pre.established_by){const source=meta.steps.get(id);if(!source||target&&source>=target)note(at,'预置条件依据步骤必须存在并早于被约束步骤',true);}
  }
  for(const {step}of observations){
   const allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);
@@ -96,9 +96,9 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
   }
   const row=matches[0],at='/block_context/responders/'+context.responders.indexOf(row);
   if(!TABLE.responder_kinds.includes(row.kind))note(at,'应答者类型不在包声明闭集中',true);
-  else if(row.kind==='undetermined')note(at,(row.missing??'应答者未定')+'；下一步：'+(row.next_action??'模型核对来源和请求链后补明确应答者'));
+  else if(row.kind==='undetermined')note(at,(row.missing??'应答者未定')+'；下一步：'+(row.next_action??'模型检查来源和请求链后补明确应答者'));
   else if(row.kind==='fixture'){const source=meta.steps.get(row.ref),target=meta.steps.get(step.id!);if(!source||!target||source>=target)note(at,'案内 fixture 必须指向本次观察之前已安排的步骤',true);}
-  else if(row.kind==='bed_service'){if(!Array.isArray(services))note(at,'缺冻结自动化测试环境服务清单；下一步：补绑定 inventory 后重新核验');else if(!services.some(service=>isRecord(service)&&service.host===row.ref))note(at,'床服务应答者没有冻结服务声明',true);}
+  else if(row.kind==='bed_service'){if(!Array.isArray(services))note(at,'缺冻结测试环境服务清单；下一步：补绑定 inventory 后重新验证');else if(!services.some(service=>isRecord(service)&&service.host===row.ref))note(at,'床服务应答者没有冻结服务声明',true);}
  }
  for(const [index,expect]of slots.expects.entries())if(!observations.some(row=>row.step.id===expect.output))note(expect.origin??'/expects/'+index,'断言必须明确指向产生原文的观察，等待和配置不是输出',true);
  gaps.push(...responderOutputGaps(slots,[...new Set(profile.seats.map(seat=>seat.device))]));

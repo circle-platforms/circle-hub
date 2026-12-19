@@ -111,7 +111,7 @@ export function validatePlumbBaseUrl(rawUrl: string, allowInsecureHttp = false):
       throw new Error(
         formatPlumbCallError(
           '无权限',
-          `非回环地址禁止使用明文 HTTP（${parsed.hostname}）`,
+          `非回环地址不能使用明文 HTTP（${parsed.hostname}）`,
           '请改用 https:// 与 --ca-file（或显式启用非安全本地调试选项）',
         ),
       );
@@ -213,8 +213,8 @@ function nextActionForError(status: number, code: string, duringWake = false): s
   if (code === 'version_mismatch') return '请联系管理员调整默认部署模型或传当前在服务模型版本重试';
   if (code === 'backend_down') return duringWake ? ASK_PLUMB_ADMIN_ABOUT_BACKEND : '请先执行 plumb wake --wait 等待后端就绪后再试';
   if (status === 429 || code === 'rate_limited') return '请降低并发（<= 2）并等待限流窗口恢复后重试';
-  if (status === 408 || status === 504) return '禁止自动重发 POST；请检查服务端状态或日志后再决定是否重试';
-  return '请核对请求参数与网关状态后重试';
+  if (status === 408 || status === 504) return '不要自动重发 POST；请检查服务端状态或日志后再决定是否重试';
+  return '请检查请求参数与网关状态后重试';
 }
 
 /** The gateway's own words for a person: secrets redacted, whitespace collapsed, cut to a few hundred characters. */
@@ -239,7 +239,7 @@ function unwrapAnswerNode(raw: unknown): { answer: PlumbAnswer; gate?: PlumbGate
 export function normalizeJudgeAnswer(raw: PlumbJudgeResponse | PlumbBatchAnswer): PlumbNormalizedAnswer {
   const unwrapped = unwrapAnswerNode(raw);
   if (!unwrapped) {
-    throw new Error(formatPlumbCallError('暂时不可用', '网关响应缺少合法的 answer 对象', '请核对服务端版本是否受支持'));
+    throw new Error(formatPlumbCallError('暂时不可用', '网关响应缺少合法的 answer 对象', '请检查服务端版本是否受支持'));
   }
   const { answer, gate } = unwrapped;
   const rawType = typeof answer.type === 'string' ? answer.type : '';
@@ -273,7 +273,7 @@ export function normalizeJudgeAnswer(raw: PlumbJudgeResponse | PlumbBatchAnswer)
 function validateAnswerInvariants(rawItem: unknown, label: string): void {
   const unwrapped = unwrapAnswerNode(rawItem);
   if (!unwrapped) {
-    throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 不是有效的 answer 对象`, '请核对服务端版本是否受支持'));
+    throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 不是有效的 answer 对象`, '请检查服务端版本是否受支持'));
   }
   const { answer } = unwrapped;
   const rawType = typeof answer.type === 'string' ? answer.type : '';
@@ -281,58 +281,73 @@ function validateAnswerInvariants(rawItem: unknown, label: string): void {
   if (isNoul) {
     const score = answer.match ?? answer.value;
     if (typeof score !== 'number' || !Number.isFinite(score) || score < -1e-6 || score > 1 + 1e-6) {
-      throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 的 noul 匹配分数非法`, '请核对服务端返回'));
+      throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 的 noul 匹配分数非法`, '请检查服务端返回'));
     }
   } else {
     const picked = answer.choice ?? answer.value;
     if (typeof picked !== 'string' || picked === '') {
-      throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 缺少 answer.choice/value`, '请核对服务端版本是否受支持'));
+      throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 缺少 answer.choice/value`, '请检查服务端版本是否受支持'));
     }
     if (typeof answer.confidence !== 'number' || !Number.isFinite(answer.confidence)) {
-      throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 的 confidence 非法`, '请核对服务端返回'));
+      throw new Error(formatPlumbCallError('暂时不可用', `网关 ${label} 的 confidence 非法`, '请检查服务端返回'));
     }
   }
   if (answer.probabilities !== undefined) {
     let sum = 0;
     for (const [k, v] of Object.entries(answer.probabilities)) {
       if (typeof v !== 'number' || !Number.isFinite(v) || v < -1e-6 || v > 1 + 1e-6) {
-        throw new Error(formatPlumbCallError('暂时不可用', `网关概率分布项 ${k} 非法`, '请核对服务端模型输出'));
+        throw new Error(formatPlumbCallError('暂时不可用', `网关概率分布项 ${k} 非法`, '请检查服务端模型输出'));
       }
       sum += v;
     }
     if (Object.keys(answer.probabilities).length > 0 && Math.abs(sum - 1) > 1e-3) {
-      throw new Error(formatPlumbCallError('暂时不可用', `网关概率分布和异常（${sum.toFixed(6)}）`, '请核对服务端校准配置'));
+      throw new Error(formatPlumbCallError('暂时不可用', `网关概率分布和异常（${sum.toFixed(6)}）`, '请检查服务端校准配置'));
     }
   }
 }
+
+const isWireUnconfirmed = (value: unknown): boolean => value === 'unconfirmed' || value === '未确认';
+const isWireModel = (value: unknown): boolean => value === 'model' || value === '模型';
 
 export function verifyJudgeDisclosure<T extends PlumbAnyJudgeResponse>(
   payload: unknown,
 ): T {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-    throw new Error(formatPlumbCallError('暂时不可用', '网关判别响应不是 JSON 对象', '请核对网关健康状态'));
+    throw new Error(formatPlumbCallError('暂时不可用', '网关判别响应不是 JSON 对象', '请检查网关健康状态'));
   }
   const obj = payload as Record<string, unknown>;
-  if (obj.status !== '未确认' || obj.decided_by !== '模型') {
-    throw new Error(formatPlumbCallError('暂时不可用', '网关响应缺少合法的未确认模型披露字段（status=未确认, decided_by=模型）', '严禁消费未带模型披露的响应'));
+  if (!isWireUnconfirmed(obj.status) || !isWireModel(obj.decided_by)) {
+    throw new Error(formatPlumbCallError('暂时不可用', '网关响应缺少合法的未确认模型披露字段（status=unconfirmed/未确认, decided_by=model/模型）', '不能消费未带模型披露的响应'));
   }
   if (typeof obj.model_version !== 'string' || obj.model_version.trim() === '') {
-    throw new Error(formatPlumbCallError('暂时不可用', '网关响应缺少 model_version 字段', '请核对网关响应版本'));
+    throw new Error(formatPlumbCallError('暂时不可用', '网关响应缺少 model_version 字段', '请检查网关响应版本'));
   }
+  const normalized: Record<string, unknown> = { ...obj, status: 'unconfirmed', decided_by: 'model' };
   if ('answer' in obj && obj.answer !== undefined) {
     validateAnswerInvariants(obj.answer, 'answer');
   } else if ('answers' in obj && typeof obj.answers === 'object' && obj.answers !== null && !Array.isArray(obj.answers)) {
-    const answers = obj.answers as Record<string, PlumbBatchAnswer & Record<string, unknown>>;
-    for (const [qid, item] of Object.entries(answers)) {
+    const rawAnswers = obj.answers as Record<string, Record<string, unknown>>;
+    const normalizedAnswers: Record<string, PlumbBatchAnswer> = {};
+    for (const [qid, item] of Object.entries(rawAnswers)) {
       validateAnswerInvariants(item, `answers[${qid}]`);
-      if (item.status === undefined) item.status = '未确认';
-      if (item.decided_by === undefined) item.decided_by = '模型';
-      if (item.model_version === undefined) item.model_version = obj.model_version;
+      if (item.status !== undefined && !isWireUnconfirmed(item.status)) {
+        throw new Error(formatPlumbCallError('暂时不可用', `网关 answers[${qid}] 缺少合法的未确认状态`, '不能消费未带模型披露的响应'));
+      }
+      if (item.decided_by !== undefined && !isWireModel(item.decided_by)) {
+        throw new Error(formatPlumbCallError('暂时不可用', `网关 answers[${qid}] 缺少合法的模型归属`, '不能消费未带模型披露的响应'));
+      }
+      normalizedAnswers[qid] = {
+        ...(item as unknown as PlumbBatchAnswer),
+        status: 'unconfirmed',
+        decided_by: 'model',
+        model_version: typeof item.model_version === 'string' && item.model_version.trim() !== '' ? item.model_version : obj.model_version,
+      };
     }
+    normalized.answers = normalizedAnswers;
   } else {
     throw new Error(formatPlumbCallError('暂时不可用', '网关响应既无 answer 也无 answers', '请检查任务参数或服务端版本'));
   }
-  return payload as T;
+  return normalized as T;
 }
 
 class AsyncLimiter {
@@ -493,7 +508,7 @@ export class PlumbClient {
   }): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
     const target = new URL(`${this.baseUrl}${params.path}`);
     if (target.origin !== this.baseOrigin) {
-      throw new Error(formatPlumbCallError('无权限', '请求路径试图离开已锁定的 Plumb 网关主机', '请核对路径参数'));
+      throw new Error(formatPlumbCallError('无权限', '请求路径试图离开已锁定的 Plumb 网关主机', '请检查路径参数'));
     }
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -545,7 +560,7 @@ export class PlumbClient {
           if (!sock || typeof sock.getPeerCertificate !== 'function' || !peerChainMatchesFingerprint(sock, caSha, caPem)) {
             res.resume();
             req.destroy();
-            done(() => reject(httpErr('无权限', 'ca_fingerprint_mismatch', '网关 TLS 证书链路指纹与预设 --ca-sha256 不匹配', '请核对网关证书后再连接')));
+            done(() => reject(httpErr('无权限', 'ca_fingerprint_mismatch', '网关 TLS 证书链路指纹与预设 --ca-sha256 不匹配', '请检查网关证书后再连接')));
             return;
           }
         }
@@ -577,7 +592,7 @@ export class PlumbClient {
 
       req.on('timeout', () => {
         req.destroy();
-        done(() => reject(httpErr('暂时不可用', 'timeout', `Plumb 请求超时（${timeoutMs} ms，方法 ${params.method}）`, params.method === 'POST' ? '禁止自动重发 POST，请先确认服务端状态再手动重试' : '请确认网关网络可达后重试', { status: 504, retryable: params.method === 'GET' })));
+        done(() => reject(httpErr('暂时不可用', 'timeout', `Plumb 请求超时（${timeoutMs} ms，方法 ${params.method}）`, params.method === 'POST' ? '不要自动重发 POST，请先确认服务端状态再手动重试' : '请确认网关网络可达后重试', { status: 504, retryable: params.method === 'GET' })));
       });
 
       req.on('error', (error) => {
@@ -650,7 +665,7 @@ export class PlumbClient {
         try {
           return JSON.parse(resp.body) as T;
         } catch {
-          throw httpErr('暂时不可用', 'invalid_json', '网关返回非 JSON 成功响应', '请核对网关健康检查接口', { status: resp.status });
+          throw httpErr('暂时不可用', 'invalid_json', '网关返回非 JSON 成功响应', '请检查网关健康检查接口', { status: resp.status });
         }
       }
 
@@ -886,8 +901,8 @@ export class PlumbClient {
       model_version: modelVersion,
       request_sha256: reqHash,
       request_id: requestId,
-      status: '未确认',
-      decided_by: '模型',
+      status: 'unconfirmed',
+      decided_by: 'model',
       ...(single ? { choice: single.choice, confidence: single.confidence, gate_action: single.gate?.action } : {}),
       cache_hit: cacheHit,
       ...(errorCode ? { error_code: errorCode } : {}),
@@ -967,8 +982,8 @@ export class PlumbClient {
     }
     const first = perChunkResults[0];
     return {
-      status: '未确认',
-      decided_by: '模型',
+      status: 'unconfirmed',
+      decided_by: 'model',
       model_version: first.model_version,
       task: first.task ?? params.task,
       request_id: reqIds.join(',') || undefined,

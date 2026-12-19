@@ -86,7 +86,7 @@ test('without identity facts, occurrence is null and escalate appends nothing', 
   const retryable = {
     code: 'SOURCE_RETRYABLE',
     message: '连不上来源',
-    fix: '稍后用同样参数重新开始；仍失败请管理员核对资源地址与网络',
+    fix: '稍后用同样参数重新开始；仍失败请管理员检查资源地址与网络',
   };
   const out = await escalateProtocolErrors({
     callLog,

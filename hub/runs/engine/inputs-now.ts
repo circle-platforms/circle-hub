@@ -12,7 +12,7 @@ import { Refusal } from './errors.ts';
 import { lineageOf } from './lineage.ts';
 import { resolveTarget } from './target.ts';
 
-const PURPOSE = '核对运行的输入现在是否相同';
+const PURPOSE = '检查运行的输入现在是否相同';
 /** One build is written with dots or with underscores, in either case (the name a device echoes, the name the knowledge keeps). */
 const fold = (name: string): string => name.toLowerCase().replaceAll('_', '.');
 /** The external identity a source was asked by: the revision the Hub read is cut off, and an @ that withRevision escaped is put back. */

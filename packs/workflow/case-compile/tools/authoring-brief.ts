@@ -158,9 +158,9 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   try { raw = await readFile(join(directory, HISTORY_FILE), 'utf8'); } catch { return unavailableHistory(PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON); }
   let file: DeviceHistoryFile | null = null, older = false;
   try { const value: unknown = JSON.parse(raw); older = olderHistoryFile(value); file = parseDeviceHistory(value); } catch { file = null; }
-  if (file === null && older) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 是升级前的包写的（里面的判定词是旧的），这版不读它，也不替它换算；用 download-run 重新取历次上机的返还（加 --replace 覆盖这份），再接着做。`);
+  if (file === null && older) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 是升级前的包写的（里面的判定词是旧的），这版不读它，也不替它换算；用 download-run 重新取历次测试执行的回传（加 --replace 覆盖这份），再接着做。`);
   if (file === null) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 读不出来（不是 device-history@1）。`);
-  if (!autoid) return unavailableHistory('这一条用例没有 autoid，对不上此前上机的报告行。');
+  if (!autoid) return unavailableHistory('这一条测试用例没有 autoid，对不上此前测试执行的报告行。');
   const root = realpathSync(cwd);
   if (file.status !== 'fetched' && file.pending) {
     const kept = resolve(root, file.pending.shared, HISTORY_FILE);
@@ -171,7 +171,7 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   const held = new Map<string, { rows: LocalCaseReturn[]; missing?: string }>();
   for (const entry of file.returns) {
     held.set(entry.run, entry.dir === null
-      ? { rows: [], missing: `这次上机的设备输出没有下载到本地${entry.reason ? `：${entry.reason}` : ''}` }
+      ? { rows: [], missing: `这次测试执行的设备输出没有下载到本地${entry.reason ? `：${entry.reason}` : ''}` }
       : await localCaseReturns(root, entry.dir, autoid));
   }
   return priorDeviceHistory(file, autoid, (run) => held.get(run) ?? { rows: [] }, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON);
@@ -334,8 +334,8 @@ export async function loadPlumbCandidates(
       if (
         !isRecord(raw)
         || raw.schema !== 'plumb-cmd-candidates@1'
-        || raw.status !== '未确认'
-        || raw.decided_by !== '模型'
+        || (raw.status !== 'unconfirmed' && raw.status !== '未确认')
+        || (raw.decided_by !== 'model' && raw.decided_by !== '模型')
         || !Array.isArray(raw.steps)
       ) {
         continue;
@@ -368,8 +368,8 @@ export async function loadPlumbCandidates(
           : [],
       }));
       return {
-        status: '未确认',
-        decided_by: '模型',
+        status: 'unconfirmed',
+        decided_by: 'model',
         model_version: typeof raw.model_version === 'string' ? raw.model_version : null,
         source_file: rel,
         steps,
@@ -460,7 +460,7 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
   if (scopeInfo) {
     const scope = resolveExistingFileInsideCwd(cwd, 'scope.md', '--scope');
     const bytes = await readFile(scope.canonical);
-    if (bytes.length > 16_384 || bytes.includes(0)) throw new CallFailure('invalid_parameters','scope.md 超过16384字节或包含空字节','提供有效且在大小范围内的使用者范围原文后重试');
+    if (bytes.length > 16_384 || bytes.includes(0)) throw new CallFailure('invalid_parameters','scope.md 超过16384字节或包含空字节','提供有效且在大小范围内的用户范围原文后重试');
     try {scopeText = new TextDecoder('utf-8',{fatal:true}).decode(bytes);} catch {throw new CallFailure('invalid_parameters','scope.md 不是完整UTF-8','恢复范围原件后重试');}
   }
 

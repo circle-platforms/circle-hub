@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "famx",
-  "version": "1.7.53",
+  "version": "1.7.54",
   "kind": "product",
   "title": "FAMX / FAMY（产品包）",
   "description": "FAMX 与 FAMY 是同一个产品的两个名字：构建站同步（两族名字、每个版本线）、敏捷平台用例文档的清单、选构建规则、命令目录与命令树、手册的知识生产器（用例、缺陷、规格按 10-24 修订由 Circle 喂入，不再整批生产）",
@@ -13,7 +13,7 @@
     },
     {
       "path": "functions/adoc/deployment.ts",
-      "sha256": "b7d0aa17137e6ac51546ba1d4efd239b1e358dac79cdb279891482392540febc",
+      "sha256": "3838c4a97a2c28a4698004e72354d66c565eb35f9bdd2f37533a9dd17ed10ddc",
       "size": 8990
     },
     {
@@ -23,7 +23,7 @@
     },
     {
       "path": "functions/adoc/entries.ts",
-      "sha256": "5f9a5f2130abbfa657b9760e747de42796e36a713863aaa1db155ce858b31d81",
+      "sha256": "352f21ee8d4289c5a8b8e368340834943b38baef96291a4091668a56ac67a404",
       "size": 16782
     },
     {
@@ -38,7 +38,7 @@
     },
     {
       "path": "functions/adoc/index.ts",
-      "sha256": "9f850086e36726467d32b4348f50b1b2dca42d2390e68ed355e74231387b0b4f",
+      "sha256": "2d3671749b30f44159aea5eea6deff857520746d2cbf6a8d02c9e04f30771017",
       "size": 16205
     },
     {
@@ -53,7 +53,7 @@
     },
     {
       "path": "functions/adoc/k1-model.ts",
-      "sha256": "ba80a1f10a42ff8dd94b3aae01e90222e820c95e59052686c15df092e48d718e",
+      "sha256": "ea8238c6140ae8efcab6b8c1a61158958592b1987888f601ca21ba9aaafd02a2",
       "size": 38606
     },
     {
@@ -63,7 +63,7 @@
     },
     {
       "path": "functions/adoc/structure.ts",
-      "sha256": "41d422da5075f1ce1dda94bbd21c379843abe1e97ab9cfc094672d20149aa0ae",
+      "sha256": "949babd5eb3793636cf3e7360cf7e3e4d8ed90ebc3434cbe6993f06abf4dc66f",
       "size": 6537
     },
     {
@@ -73,7 +73,7 @@
     },
     {
       "path": "functions/adoc/tree.ts",
-      "sha256": "2a218f3409ba2aaba3d80e9758f4c5a50a97671819c7a47dbe3631e2c97d162a",
+      "sha256": "9c7291266e3c15c46cbe8c9b8a46a56403da65f20a8521d20d6c742f93cf6eea",
       "size": 1196
     },
     {
@@ -123,12 +123,12 @@
     },
     {
       "path": "functions/cases.ts",
-      "sha256": "cd0010263563f77c2b828f9674dc51690d65977483f9ebddcc6e0e00ca62300f",
+      "sha256": "80b3352f1c8f7e612236b7b41374bb0152a972b2c233b3a1e8db338aaa1ef04b",
       "size": 24106
     },
     {
       "path": "functions/command-tree.ts",
-      "sha256": "a8d64938ad2e72788193f93d1a0f821dabd170373ef99f48066695fcf0bd7701",
+      "sha256": "88fc51c6d24e007d6f217243e47ff08a2fbaaa763a181afc261f1173e8c34df8",
       "size": 29505
     },
     {
@@ -143,8 +143,8 @@
     },
     {
       "path": "functions/feeding.ts",
-      "sha256": "1692d88193e1c20a8cc5209c9a03daf1ac429ae820a15e3253a117ca00db589f",
-      "size": 13320
+      "sha256": "d411affb1e539467b518874b3da29777e173904f43a390830ddcf4130bf5b3cc",
+      "size": 13317
     },
     {
       "path": "functions/fixed-bugs.ts",
@@ -173,7 +173,7 @@
     },
     {
       "path": "functions/listing.ts",
-      "sha256": "d44ee45b13e5e7a7bf824e9e3d51cf84a40dc1fe08ffad0b8af1a253ac309268",
+      "sha256": "2aba235980ae70462873c8f64b84d9345cfd953792df0b899c0fa9dfe4dcdf55",
       "size": 17782
     },
     {
@@ -183,7 +183,7 @@
     },
     {
       "path": "functions/manual.ts",
-      "sha256": "02c5bb5bac11c2d31946c2e215407c356c5a8a5516d947b5b499075fb95718ee",
+      "sha256": "67c9e032f43e95af0720de946379643d0c3019b90cdc91530d8eccf9ebbd35f9",
       "size": 61521
     },
     {
@@ -198,8 +198,8 @@
     },
     {
       "path": "functions/release-notes.ts",
-      "sha256": "11ffd4bb9be9a3af13fc1dc95296c22204f52b6b29f3e78e9e41ecda2eb72b44",
-      "size": 4385
+      "sha256": "84322bf540cabcdb46f2fce5b9dfc4daf48f37a5e2a61f313a45bc8387a133b9",
+      "size": 4382
     },
     {
       "path": "functions/select-build.ts",
@@ -218,7 +218,7 @@
     },
     {
       "path": "functions/specifications.ts",
-      "sha256": "bf974ec88c25d33bd41cba7d7376ea5c69313d8264bf90bfb32ce2f37a082330",
+      "sha256": "a5132790d0411fb4a189ca17011d26b1a4dd53d24ebc127f6d70aa9b660ff33a",
       "size": 5321
     },
     {

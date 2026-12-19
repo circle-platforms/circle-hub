@@ -30,13 +30,13 @@ export async function main(args: string[], io: Io = { cwd:process.cwd(),stdin:pr
       await store.write('answers.json',{model,answers,failed},true);
       for(const [id,value] of Object.entries(answers) as Array<[string,any]>){const answer=value.answer;io.stdout(answer.type==='noul'?`${id}：是 p=${answer.noul}，Jev@${model}`:answer.type==='choice'?`${id}：${answer.choice} p=${answer.probabilities[answer.choice]}，Jev@${model}`:`${id}：期望等级 ${answer.score}，各级概率 ${JSON.stringify(answer.probabilities)}，Jev@${model}`);}
       io.stdout(`这次实际外发片段 ${judge!.sentFragments.size} 个，种类 ${[...new Set(judge!.sentFragments.values())].join('、')||'无（回答已复用）'}；选择加入 ${send.join('、')||'无'}；判断只作客户端判断，不是事实`);
-      if(failed.length){for(const id of failed)io.stderr(id+'：'+(judge!.failures.get(id)??'未得到回答，稍后重跑'));io.stderr('有题没有回答；核对密钥、限额和服务后重跑，已完成回答会复用；本地超时不证明对方没处理，可能已计费');return 3;}return 0;
+      if(failed.length){for(const id of failed)io.stderr(id+'：'+(judge!.failures.get(id)??'未得到回答，稍后重跑'));io.stderr('有题没有回答；检查密钥、限额和服务后重跑，已完成回答会复用；本地超时不证明对方没处理，可能已计费');return 3;}return 0;
     }
     const {runWorkflow}=await import('./lib/workflow.ts');return await runWorkflow(action,{values,hub,judge,store,allowed,model,io});
   }catch(error){
     if(error instanceof Refusal){io.stderr(error.message);return activeJudge&&activeJudge.attempts>0?3:error.code;}
-    if(error instanceof JevError){io.stderr(error.status===null?error.message:`Jev ${error.code}（HTTP ${error.status}）；核对服务后重跑`);return error.attempts>0?3:1;}
-    io.stderr(`客户端本地异常（${error instanceof Error?error.name:'Unknown'}）；保留已有记录并核对 SKILL.md 后重跑，服务应答正文不显示`);return activeJudge&&activeJudge.attempts>0?3:1;
+    if(error instanceof JevError){io.stderr(error.status===null?error.message:`Jev ${error.code}（HTTP ${error.status}）；检查服务后重跑`);return error.attempts>0?3:1;}
+    io.stderr(`客户端本地异常（${error instanceof Error?error.name:'Unknown'}）；保留已有记录并检查 SKILL.md 后重跑，服务应答正文不显示`);return activeJudge&&activeJudge.attempts>0?3:1;
   }
 }
 if(import.meta.main)process.exitCode=await main(process.argv.slice(2));

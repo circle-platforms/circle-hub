@@ -538,7 +538,7 @@ export class PgRecordStore implements RecordStore {
 
   /** Holds a session advisory lock until the returned function runs. Null means another live connection already holds it. */
   async tryHold(key: string): Promise<(() => Promise<void>) | null> {
-    if (typeof key !== 'string' || !key.isWellFormed() || !key.length || key.includes('\0') || Buffer.byteLength(key, 'utf8') > 1000) throw new RecordsError('观察锁需要有效的非空键，至多 1000 UTF-8 字节且不含 NUL');
+    if (typeof key !== 'string' || !key.isWellFormed() || !key.length || key.includes('\0') || Buffer.byteLength(key, 'utf8') > 1000) throw new RecordsError('观察锁需要有效的非空键，最多 1000 UTF-8 字节且不含 NUL');
     const client = await this.#db.pool.connect();
     const name = `dispatch.observation:${key}`;
     try {
@@ -555,7 +555,7 @@ export class PgRecordStore implements RecordStore {
   }
 
   async lock(key: string, tx: Transaction): Promise<void> {
-    if (!tx || typeof key !== 'string' || !key.isWellFormed() || !key.length || key.includes('\0') || Buffer.byteLength(key, 'utf8') > 1000) throw new RecordsError('业务锁需要给定事务和有效的非空键，至多 1000 UTF-8 字节且不含 NUL');
+    if (!tx || typeof key !== 'string' || !key.isWellFormed() || !key.length || key.includes('\0') || Buffer.byteLength(key, 'utf8') > 1000) throw new RecordsError('业务锁需要给定事务和有效的非空键，最多 1000 UTF-8 字节且不含 NUL');
     // The dedicated namespace separates business identities from ingestion and authorization decisions.
     await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [BUSINESS_LOCK_SPACE, `record-store.business:${key}`], tx);
   }

@@ -54,8 +54,8 @@ test('the sentences a user reads about the bookings say what became of each, one
   assert.deepEqual(one({ run: A, state: 'kept', asked: true }), ['测试环境的预订按要求保留。']);
   assert.deepEqual(one({ run: A, state: 'kept', asked: false }), ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
   assert.deepEqual(one({ run: A, state: 'kept', asked: false, reason: '设备上仍有没做完的上机验证' }), ['测试环境的预订暂未释放（设备上仍有没做完的上机验证）。不再使用时请要求释放。']);
-  assert.deepEqual(one({ run: A, state: 'not_released', reason: '合成：Hub 拒绝释放。' }), ['测试环境的预订没有释放：合成：Hub 拒绝释放。请再要求释放一次，或请管理员核对。']);
-  assert.deepEqual(one({ run: A, state: 'unknown', reason: '合成' }), ['测试环境的预订是否已释放未知：合成。请再要求释放一次，或请管理员核对。']);
+  assert.deepEqual(one({ run: A, state: 'not_released', reason: '合成：Hub 拒绝释放。' }), ['测试环境的预订没有释放：合成：Hub 拒绝释放。请再要求释放一次，或请管理员检查。']);
+  assert.deepEqual(one({ run: A, state: 'unknown', reason: '合成' }), ['测试环境的预订是否已释放未知：合成。请再要求释放一次，或请管理员检查。']);
   assert.deepEqual(bookingLines([]), []);
 
   const two = (first: Settled, second: Settled): string[] => bookingLines([{ role: 'ran_on', settled: first }, { role: 'given', settled: second }]);
@@ -65,7 +65,7 @@ test('the sentences a user reads about the bookings say what became of each, one
   assert.deepEqual(two({ run: A, state: 'kept', asked: false }, { run: B, state: 'kept', asked: false }), ['两份测试环境的预订都仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
   assert.deepEqual(two({ run: A, state: 'released' }, { run: B, state: 'kept', asked: false }), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
   assert.deepEqual(two({ run: A, state: 'released_before' }, { run: B, state: 'released' }), ['编译开始时用的测试环境预订在此前已释放，这次没有再释放。', '这次启动给的测试环境预订已释放。']);
-  assert.deepEqual(two({ run: A, state: 'not_released', reason: 'x' }, { run: B, state: 'not_released', reason: 'x' }), ['编译开始时用的测试环境预订没有释放：x。请再要求释放一次，或请管理员核对。', '这次启动给的测试环境预订没有释放：x。请再要求释放一次，或请管理员核对。'], 'a refusal is never folded into another');
+  assert.deepEqual(two({ run: A, state: 'not_released', reason: 'x' }, { run: B, state: 'not_released', reason: 'x' }), ['编译开始时用的测试环境预订没有释放：x。请再要求释放一次，或请管理员检查。', '这次启动给的测试环境预订没有释放：x。请再要求释放一次，或请管理员检查。'], 'a refusal is never folded into another');
   for (const line of [...two({ run: A, state: 'released' }, { run: B, state: 'released_before' }), ...one({ run: A, state: 'unknown', reason: '合成' })]) assert.ok(!line.includes('run_'), line);
 });
 

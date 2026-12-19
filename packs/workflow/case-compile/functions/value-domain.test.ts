@@ -50,7 +50,7 @@ test('a host name excluded by the manual’s row is refused with its quotation a
   const message = refused[0]!.message;
   assert.match(message, /^命令“demo host name”的参数 host_name 的取值“a:b”不符合手册对这个参数的说明。状态未确认，判断错误。原因还没查清，/);
   assert.match(message, /含手册没有允许的字符“:”（手册只允许字母、数字和“\.”、“_”、“-”）/);
-  assert.ok(message.includes('（手册写：「特殊字符仅支持“._-”」）'), message);
+  assert.ok(message.includes('（手册写：“特殊字符仅支持“._-””）'), message);
   assert.match(message, /下一步由编写模型改成符合手册说明的取值/);
   assert.match(message, /证据是上述手册原句，决定者是模型$/);
   assert.equal(plan('demo host name a:b 60', [claim()]).identities.length, 1);
@@ -65,7 +65,7 @@ test('a value the manual’s row allows is not refused, at the limit and with th
 
 test('the length, the wildcard, the reserved words and white space of the row are refused as well, a quoted value by what it holds', () => {
   const told = (line: string): string => refusals(line, [claim()]).map((one) => one.message).join('\n');
-  assert.match(told(`demo host name ${'a'.repeat(65)}`), /长度 65 个字节，手册写的上限是 64 个字节（手册写：「长度不大于64个字节」）/);
+  assert.match(told(`demo host name ${'a'.repeat(65)}`), /长度 65 个字节，手册写的上限是 64 个字节（手册写：“长度不大于64个字节”）/);
   assert.match(told('demo host name a*'), /通配符“\*”只能放在取值的最前面/);
   assert.match(told('demo host name Default'), /取值“default”是手册写明的保留字（不分大小写）/);
   assert.match(told('demo host name "a b"'), /含空白字符，手册写明取值不能包含空格/);

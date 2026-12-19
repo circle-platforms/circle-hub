@@ -3,7 +3,7 @@
   "tables": {
     "commands": {
       "schema": "catalog@1",
-      "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+      "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
       "catalog": "commands",
       "commands": [
         "$.fields.commands"
@@ -34,7 +34,7 @@
     },
     "unquoted": {
       "schema": "catalog@1",
-      "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+      "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
       "catalog": "commands",
       "commands": [
         "$.fields.commands"
@@ -46,7 +46,7 @@
     },
     "required": {
       "schema": "catalog@1",
-      "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+      "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
       "catalog": "commands",
       "commands": [
         "$.fields.commands"
@@ -248,7 +248,7 @@
       ]
     },
     {
-      "name": "头解析不出的短语不在核对范围内",
+      "name": "头解析不出的短语不在检查范围内",
       "table": "commands",
       "subject": {
         "id": "doc1:n7",
@@ -275,7 +275,7 @@
       "name": "目录里有、陈述也说有",
       "table": {
         "schema": "catalog@1",
-        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
         "catalog": "commands",
         "item": "/id",
         "location": "/location",
@@ -412,7 +412,7 @@
       "name": "目录区分大小写，表声明比较时不区分",
       "table": {
         "schema": "catalog@1",
-        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
         "catalog": "commands",
         "commands": [
           "$.fields.commands"
@@ -645,7 +645,7 @@
       "name": "首词在目录里、整条命令不在（first_word）",
       "table": {
         "schema": "catalog@1",
-        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
         "catalog": "commands",
         "commands": [
           "$.fields.commands"
@@ -687,7 +687,7 @@
       "name": "每条都必须在目录里（all）",
       "table": {
         "schema": "catalog@1",
-        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
         "catalog": "commands",
         "commands": [
           "$.fields.commands"
@@ -725,7 +725,7 @@
       "name": "陈述与目录相反",
       "table": {
         "schema": "catalog@1",
-        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
         "catalog": "commands",
         "item": "/id",
         "location": "/location",
@@ -840,7 +840,7 @@
       "name": "目录区分大小写，大小写不同就不是成员",
       "table": {
         "schema": "catalog@1",
-        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录核对",
+        "origin": "合成样例：用例里出现的命令按锁定构建的命令目录检查",
         "catalog": "commands",
         "commands": [
           "$.fields.commands"

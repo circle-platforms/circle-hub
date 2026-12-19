@@ -15,7 +15,7 @@
     {
       "slot": "target",
       "role": "subject",
-      "description": "各块评审的同一份测试脑图，按条目位置核对源摘要并逐字排出评审表",
+      "description": "各块评审的同一份测试脑图，按条目位置验证源摘要并逐字排出评审表",
       "accepts": [
         "agile:mindmap",
         "application/json"

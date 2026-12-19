@@ -14,7 +14,7 @@ test('the migrated synthetic complete path has exact original atoms and verified
   const f = fixture();
   const out = outcomes(f);
   assert.deepEqual(out.map(o => o.verdict), ['pass'], JSON.stringify(out));
-  assert.match(out[0].statement, /重组结构、原文溯源、输入动作、期望判断与后置条件已核对；前置状态与缺口是模型判断，交给脚本编写/);
+  assert.match(out[0].statement, /重组结构、原文溯源、输入动作、预期结果判断与后置条件已检查；预置条件状态与缺口是模型判断，交给脚本编写/);
   assert.doesNotMatch(out[0].statement, /四账|四本账/);
 });
 
@@ -194,10 +194,10 @@ test('a reference the record cannot be read by names its place, its value, what 
     assert.doesNotMatch(row.missing, /来源维护者/);
     assert.equal(row.statement, row.missing);
   }
-  assert.ok(words.missing.includes('method.sources 第 1 项、slots（atom=a2）的 evidence_refs 第 1 项 的值「客户端查询」'), words.missing);
+  assert.ok(words.missing.includes('method.sources 第 1 项、slots（atom=a2）的 evidence_refs 第 1 项 的值“客户端查询”'), words.missing);
   assert.equal(words.pointer, '/record/expected_results/method/sources/0');
   assert.deepEqual(words.data.places, ['/record/expected_results/method/sources/0', '/record/expected_results/slots/0/evidence_refs/0']);
-  assert.ok(outside.missing.includes('method.sources 第 3 项 的值「src:' + 'f'.repeat(64) + '/json@1/p/none」'), outside.missing);
+  assert.ok(outside.missing.includes('method.sources 第 3 项 的值“src:' + 'f'.repeat(64) + '/json@1/p/none”'), outside.missing);
 });
 
 test('a record that cites its own sentences and the locked tree by reference draws no unreadable-reference refusal', () => {
@@ -290,8 +290,8 @@ test('adapted catalog and syntax errors emit repairable recompose.command_syntax
   assert.ok(uncheckedOut.some(o => o.verdict === 'inconc' && o.data?.owner === '产品包作者'), JSON.stringify(uncheckedOut));
   const commandGap = uncheckedOut.find(o => o.verdict === 'inconc' && o.pointer === '/record/test_inputs/actions/0/adaptation/commands/0');
   assert.ok(commandGap, JSON.stringify(uncheckedOut));
-  assert.match(commandGap.statement, /。下一步由模型改正重组记录后重交$/, 'the pack names who acts next, so the reader is not sent to the user');
-  assert.equal(commandGap.data?.next_action, '由模型改正重组记录后重交');
+  assert.match(commandGap.statement, /。下一步由模型改正重组记录后重新提交$/, 'the pack names who acts next, so the reader is not sent to the user');
+  assert.equal(commandGap.data?.next_action, '由模型改正重组记录后重新提交');
 
   const emptyCatalog = fixture();
   emptyCatalog.subject.catalog = { root: 'b'.repeat(64), entries: [] };

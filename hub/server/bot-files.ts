@@ -494,7 +494,7 @@ export async function commitChannelStagedFiles(
             return {
               ok: false,
               status: 409,
-              ...botError('BOT_CONFLICT', '已存在同摘要但内容冲突的文件', '请核对文件摘要后重新上传'),
+              ...botError('BOT_CONFLICT', '已存在同摘要但内容冲突的文件', '请检查文件摘要后重新上传'),
             };
           }
           await prior.handle.utimes(timestamp, timestamp).catch(() => undefined);
@@ -635,7 +635,7 @@ export async function transferBotFile(
     const file = await verifiedBotFile(root, owner, sha, undefined, { now: nowMs, retentionMs });
     if (!file) {
       req.resume();
-      return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '文件不存在或校验失败', '请核对文件摘要，若已过期请重新上传'));
+      return sendBotJson(res, 404, botError('BOT_NOT_FOUND', '文件不存在或校验失败', '请检查文件摘要，若已过期请重新上传'));
     }
     try {
       if (!(await stillActive())) {
@@ -815,7 +815,7 @@ export async function transferBotFile(
     });
     await discardTemp();
     if (conflict) {
-      return sendBotJson(res, 409, botError('BOT_CONFLICT', '已存在同摘要但内容冲突的文件', '请核对文件摘要后重新上传'));
+      return sendBotJson(res, 409, botError('BOT_CONFLICT', '已存在同摘要但内容冲突的文件', '请检查文件摘要后重新上传'));
     }
     sendBotJson(res, 200, { sha256: sha, size });
   } finally {
@@ -825,7 +825,7 @@ export async function transferBotFile(
 }
 
 const botFilesDisabledBody = () =>
-  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试');
+  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台“Bot 管理”页配置模型并启用当前用户后重试');
 
 export async function handleBotFile(
   req: IncomingMessage,

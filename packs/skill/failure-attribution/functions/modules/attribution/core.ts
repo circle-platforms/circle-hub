@@ -211,10 +211,10 @@ export async function deviceOutputs(returnsDir: string, autoid: string): Promise
 
 export function readNotes(value: unknown, undelivered: string[], opts: ReadNotesOptions = {}): Notes {
   const guideHint = opts.guideHint ?? '分析工具说明', nextHint = opts.nextHint ?? '请按分析说明提供模型说明文件并保留原句';
-  if (!isRecord(value) || !isRecord(value.cases) || Object.keys(value).some((k) => k !== 'cases' && k !== 'batch' && k !== 'round')) return failCall('invalid_parameters', `说明文件请按原始用例分别写结论、下一步和设备输出，格式见${guideHint}`, nextHint);
+  if (!isRecord(value) || !isRecord(value.cases) || Object.keys(value).some((k) => k !== 'cases' && k !== 'batch' && k !== 'round')) return failCall('invalid_parameters', `说明文件请按测试用例分别写结论、下一步和设备输出，格式见${guideHint}`, nextHint);
   const rawCases = value.cases;
   const parseRound = (v: unknown, where: string): number => {
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return failCall('invalid_parameters', `${where} 的轮次（round）须是大于等于 1 的整数`, '没有到过设备的条目不写 round，有上机记录时填写对应的正整数轮次');
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return failCall('invalid_parameters', `${where} 的轮次（round）须是大于等于 1 的整数`, '没有到过设备的条目不写 round，有测试执行记录时填写对应的正整数轮次');
     return v;
   };
   const readText = (v: unknown, where: string, deviceOutput = false): string => {
@@ -238,21 +238,21 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
   for (const autoid of undelivered) {
     const note = rawCases[autoid];
     if (note === undefined) { cases[autoid] = { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true }; continue; }
-    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) failCall('invalid_parameters', `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或原始用例问题所需的原文`, nextHint);
+    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) failCall('invalid_parameters', `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`, nextHint);
     // The refusal names what was received and every value allowed: a cause written as its label is corrected in one try.
     if (note.attribution !== undefined && !isAttribution(note.attribution)) failCall('invalid_parameters', `用例 ${autoid} 的 attribution 收到“${String(note.attribution).slice(0, 40)}”，不是已登记的原因代码；可用的代码：${ATTRIBUTION.map((code) => `${code}（${labelOf('attribution', code)}）`).join('、')}`, '把 attribution 改成上面的一个代码后重新提交；拿不准时不写这一项');
     const candidate = note.defect_candidate, conflict = note.author_conflict;
-    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) failCall('invalid_parameters', `用例 ${autoid} 判断设备的问题时，请只写复现步骤、原始用例期望原句和设备输出三项`, nextHint);
-    if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) failCall('invalid_parameters', `用例 ${autoid} 判断原始用例的问题时，请只写原始用例原句、手册原话和对应的手册三项`, nextHint);
-    if (candidate !== undefined && conflict !== undefined) failCall('invalid_parameters', `用例 ${autoid} 不能同时判断为设备的问题和原始用例的问题；手册排除这个取值时请核对原始用例，手册支持这个取值时请核对设备输出`, nextHint);
+    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) failCall('invalid_parameters', `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项`, nextHint);
+    if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) failCall('invalid_parameters', `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项`, nextHint);
+    if (candidate !== undefined && conflict !== undefined) failCall('invalid_parameters', `用例 ${autoid} 不能同时判断为设备的问题和测试用例的问题；手册排除这个取值时请检查测试用例，手册支持这个取值时请检查设备输出`, nextHint);
     cases[autoid] = {
       judged: readText(note.judged, `用例 ${autoid} 的结论`), remedy: readText(note.remedy, `用例 ${autoid} 的下一步`),
       ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
       ...(note.cause === undefined ? {} : { cause: oneLine(note.cause, `用例 ${autoid} 的一句话原因`) }),
       ...(note.round === undefined ? {} : { round: parseRound(note.round, `用例 ${autoid}`) }),
       ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, `用例 ${autoid} 的设备输出`, true) }),
-      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, `用例 ${autoid} 的期望原句`), actual: readText(candidate.actual, `用例 ${autoid} 的设备输出`, true) } } : {}),
-      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, `用例 ${autoid} 的原始用例原句`), manual: readText(conflict.manual, `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, `用例 ${autoid} 对应的手册`) } } : {}),
+      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, `用例 ${autoid} 的设备输出`, true) } } : {}),
+      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, `用例 ${autoid} 对应的手册`) } } : {}),
     };
   }
   return { ...(value.round === undefined ? {} : { round: parseRound(value.round, '说明文件') }), ...(value.batch === undefined ? {} : { batch: readText(value.batch, '补充说明') }), cases };
@@ -263,8 +263,8 @@ export function evidenceProblems(notes: Notes, deviceTexts: Record<string, strin
   for (const [autoid, texts] of Object.entries(deviceTexts)) {
     if (!texts.length) continue;
     const ev = notes.cases[autoid]?.evidence;
-    if (ev === undefined) problems.push(`用例 ${autoid} 已做上机验证，但说明缺少设备输出；请逐字复制最近一次上机验证说明错误的那段设备输出`);
-    else if (!texts.some((text) => deviceQuoteMatches(text, ev))) problems.push(`用例 ${autoid} 的设备输出不是最近一次上机验证的原话；逐字复制，不改写、不拼接`);
+    if (ev === undefined) problems.push(`用例 ${autoid} 已做测试执行，但说明缺少设备输出；请逐字复制最近一次测试执行说明错误的那段设备输出`);
+    else if (!texts.some((text) => deviceQuoteMatches(text, ev))) problems.push(`用例 ${autoid} 的设备输出不是最近一次测试执行的原话；逐字复制，不改写、不拼接`);
   }
   return problems;
 }
@@ -275,29 +275,29 @@ const shownRejections = (refused: readonly SyntaxRejection[]): string =>
 export function syntaxRejectionBlockMessage(autoid: string, deviceTexts: readonly string[], claimLabel: string, conclusionLabel: string, maxRounds = MAX_ROUNDS): string | null {
   const refused = deviceTexts.flatMap((t) => syntaxRejections(t));
   if (!refused.length) return null;
-  return `用例 ${autoid} 判断${claimLabel}时，它最后一次上机里设备用 ^ 拒绝了命令 ${shownRejections(refused)}。设备没有接受这条命令的写法，作者的场景没有在设备上实现，够不上${conclusionLabel}：请重新判断原因，先修这条命令再做上机验证；最多重交 ${maxRounds} 次，仍未核对正确时只陈述这些内容的核验结果，原因未查清就保留未知`;
+  return `用例 ${autoid} 判断${claimLabel}时，它最后一次测试执行里设备用 ^ 拒绝了命令 ${shownRejections(refused)}。设备没有接受这条命令的写法，用例场景没有在设备上实现，够不上${conclusionLabel}：请重新判断原因，先修这条命令再做测试执行；最多重新提交 ${maxRounds} 次，仍未检查通过时只陈述这些内容的检查结果，原因未查清就保留未知`;
 }
 
 export interface ConflictOptions { sourceHint?: string; manualHint?: string }
 
 export function authorConflictProblems(autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS, opts: ConflictOptions = {}): string[] {
-  const blocked = syntaxRejectionBlockMessage(autoid, deviceTexts, '原始用例的问题', '作者步骤与手册冲突', maxRounds);
+  const blocked = syntaxRejectionBlockMessage(autoid, deviceTexts, '测试用例的问题', '测试步骤与手册冲突', maxRounds);
   if (blocked) return [blocked];
   const plain = (t: string) => t.replace(/\r/g, ''), wrong: string[] = [];
   if (plain(conflict.author).length < CONFLICT_MIN_QUOTE || plain(conflict.manual).length < CONFLICT_MIN_QUOTE) {
-    wrong.push(`原始用例原句和手册原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出作者要的是什么、手册排除的是什么`);
+    wrong.push(`测试用例原句和手册原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出用例要的是什么、手册排除的是什么`);
   } else {
     const words = ground?.authored[autoid];
-    if (!words?.length) wrong.push(`这条原始用例的原文取不到，请补齐${opts.sourceHint ?? '引用或来源时的原始用例'}`);
-    else if (!words.some((line) => quoteMatches(plain(line), plain(conflict.author)))) wrong.push('原始用例引文不是标题、步骤或期望的原句');
+    if (!words?.length) wrong.push(`这条测试用例的原文取不到，请补齐${opts.sourceHint ?? '引用或来源时的测试用例'}`);
+    else if (!words.some((line) => quoteMatches(plain(line), plain(conflict.author)))) wrong.push('测试用例引文不是标题、步骤或预期结果的原句');
     const statement = ground?.statements.get(conflict.reference);
-    if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次核对时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
+    if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
     else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
   }
-  return wrong.length ? [`用例 ${autoid} 判断原始用例的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`] : [];
+  return wrong.length ? [`用例 ${autoid} 判断测试用例的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`] : [];
 }
 
-export function lockedStatements(bytes: Uint8Array, run: string, wanted: ReadonlySet<string>, ownerHint = '本次核对'): { root: string; statements: Map<string, string> } {
+export function lockedStatements(bytes: Uint8Array, run: string, wanted: ReadonlySet<string>, ownerHint = '本次检查'): { root: string; statements: Map<string, string> } {
   let head: Record<string, unknown> | null = null, nodes = 0;
   const statements = new Map<string, string>();
   let lines: string[];

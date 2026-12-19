@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "run-tools",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "kind": "skill",
   "title": "运行工具",
   "description": "客户端本地工具围绕 Hub 运行要做的事：取运行导出、分文件提交。工作流内嵌使用，不判断内容",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "3b683d56c811cf286ae6e6c402ade2edfd061f10ad999338140a00cae5c48033",
-      "size": 545
+      "sha256": "b280c4ca7642fdaf22cd16536bd24d5d8db6a9513cdf888a7034604f756d88d8",
+      "size": 955
     },
     {
       "path": "functions/modules/http-resilience/index.ts",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/modules/hub-client/index.ts",
-      "sha256": "251d59ff37039f5a3fce71a2c873b0bd644cde433cfe86aa3fcaa438877c7c1b",
-      "size": 37242
+      "sha256": "0f6f64064c592e092c71aedee3ba23b3d5fa4ebceb1f282b244bba5cd2d2a8a3",
+      "size": 37296
     },
     {
       "path": "functions/modules/hub-client/vocabulary.ts",

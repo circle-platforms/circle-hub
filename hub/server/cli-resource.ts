@@ -16,7 +16,7 @@ export const RESOURCE_USAGE = 'resource assign|unassign <资源ID> (--team=<团�
 function pairs(values: readonly string[] | undefined, flag: string): [string, string][] {
   return (values ?? []).map((value) => {
     const at = value.indexOf('=');
-    if (at <= 0) throw new UsageError(`${flag} 写成 <名字>=<值>，请核对这个参数`);
+    if (at <= 0) throw new UsageError(`${flag} 写成 <名字>=<值>，请检查这个参数`);
     return [value.slice(0, at), value.slice(at + 1)];
   });
 }
@@ -27,9 +27,9 @@ function settingValue(text: string): string {
 }
 function resourceSettings(values: {setting?:string[];'setting-json'?:string[];'setting-var'?:string[]}) {
   const out:Record<string,unknown>={};
-  const add=(key:string,value:unknown)=>{if(Object.hasOwn(out,key))throw new UsageError('设置键重复；逐项核对');out[key]=value;};
+  const add=(key:string,value:unknown)=>{if(Object.hasOwn(out,key))throw new UsageError('设置键重复；逐项检查');out[key]=value;};
   for(const [key,value] of pairs(values.setting,'--setting'))add(key,settingValue(value));
-  for(const [key,value] of pairs(values['setting-json'],'--setting-json')) {try {add(key,JSON.parse(value));}catch(error){if(error instanceof UsageError)throw error;throw new UsageError('设置 JSON 无效；核对 --setting-json，不回显原文');}}
+  for(const [key,value] of pairs(values['setting-json'],'--setting-json')) {try {add(key,JSON.parse(value));}catch(error){if(error instanceof UsageError)throw error;throw new UsageError('设置 JSON 无效；检查 --setting-json，不回显原文');}}
   for(const [key,value] of pairs(values['setting-var'],'--setting-var')) {if(!/^[A-Z][A-Z0-9_]{0,63}$/.test(value))throw new UsageError('设置的变量名字不合规则');add(key,'${var:'+value+'}');}
   return out;
 }
@@ -62,7 +62,7 @@ async function resolveResourceId(
   const named = listed.filter((row) => row.name === idOrName);
   if (named.length === 1) return named[0]!.id;
   if (named.length > 1) {
-    throw new UsageError(`有 ${named.length} 个资源都叫「${idOrName}」；请改用资源编号或先用 resource update 改名`);
+    throw new UsageError(`有 ${named.length} 个资源都叫“${idOrName}”；请改用资源编号或先用 resource update 改名`);
   }
   return idOrName;
 }
@@ -82,7 +82,7 @@ export async function resourceCommand(session: Session, args: readonly string[])
       if (sub === 'assign') await decided(() => hub.records.authorizations.assignResource(by, resource.id, subject, { note: values.note }));
       else await decided(() => hub.records.authorizations.unassignResource(by, resource.id, subject, values.note));
       const teamName = values.team === undefined ? null : (await hub.records.teams.get(by, subject))?.name ?? '团队';
-      session.out(sub === 'assign' ? `资源 ${resource.name} 已分配给${values.all ? '全体成员' : '团队 ' + teamName}` : `已撤回资源 ${resource.name} 给${values.all ? '全体成员' : '团队 ' + teamName}的分配`);
+      session.out(sub === 'assign' ? `资源 ${resource.name} 已分配给${values.all ? '全体用户' : '团队 ' + teamName}` : `已撤回资源 ${resource.name} 给${values.all ? '全体用户' : '团队 ' + teamName}的分配`);
       return 0;
     }
     case 'add': {
@@ -155,10 +155,10 @@ export async function resourceCommand(session: Session, args: readonly string[])
         try {
           await decided(() => hub.records.authorizations.assignResource(admin, record.id, subject));
         } catch (error) {
-          throw new CliError(`资源 ${record.name} 已添加，但分配未确认；请先核对资源分配，再用 resource assign 分配，勿重复添加资源${error instanceof CliError ? '：' + error.message : ''}`, error instanceof CliError ? error.hint : null);
+          throw new CliError(`资源 ${record.name} 已添加，但分配未确认；请先检查资源分配，再用 resource assign 分配，勿重复添加资源${error instanceof CliError ? '：' + error.message : ''}`, error instanceof CliError ? error.hint : null);
         }
         const teamName = subject === WHOLE_HUB ? null : (await hub.records.teams.get(admin, subject))?.name ?? '团队';
-        session.out(`资源 ${record.name} 已分配给${subject === WHOLE_HUB ? '全体成员' : '团队 ' + teamName}`);
+        session.out(`资源 ${record.name} 已分配给${subject === WHOLE_HUB ? '全体用户' : '团队 ' + teamName}`);
       } else {
         session.out('资源还没有分配，暂时谁都不能使用；用 resource assign 分配');
       }

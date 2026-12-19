@@ -147,7 +147,7 @@ describe('a booking that asks for addresses in a way the pack cannot read', () =
     for (const [addresses, message, pointer] of cases) {
       const refused = readParameters({ action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'client', count: 1 }] }, addresses }) as { code?: string; message?: string; fix?: string; pointer?: string };
       assert.deepEqual([refused.code, refused.message, refused.pointer], ['test-bed.bad_addresses', message, pointer]);
-      assert.match(refused.fix ?? '', /facts 动作给这套自动化测试环境列出的 segments/);
+      assert.match(refused.fix ?? '', /facts 动作给这套测试环境列出的 segments/);
       assert.doesNotMatch(refused.fix ?? '', /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, 'no address the caller did not write');
     }
     const read = readParameters({ action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'client', count: 1 }] }, addresses: { segment: '192.0.2.0/26', count: 2 } }) as { addresses?: unknown };

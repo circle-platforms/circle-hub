@@ -11,13 +11,13 @@ import { assertValidRecomposeShape, itemSubmission, submissionFor } from './subm
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, run: false };
-const USAGE = 'node <技能目录>/tools/check-record.ts --file <重组记录JSON或目录> [--run <运行目录>]';
+const USAGE = 'node <skill目录>/tools/check-record.ts --file <重组记录JSON或目录> [--run <运行目录>]';
 const HELP_TEXT = [
   `用法：${USAGE}`,
   '',
   '用途：在 submit-records.ts 前离线检查重组记录：合法 UTF-8 JSON、符合单一精简格式（拒绝完整 recompose-record@2 结构、缺 item/method 或同 item 重复）。',
-  '必带 --run <运行目录>（下载的运行目录，含 run.json 和 knowledge/nodes.jsonl）：再核对原始条目覆盖完整性，并用同一份冻结的运行和锁定命令树、同一批检查函数（本包 checks.json 里的 record、full_set）按 Hub 的方式核对每条记录，Hub 会拒绝的问题这里同样报出，措辞相同。',
-  '不带 --run 只核对形状，结果里 hub_checks.ran 为 false：Hub 的检查没有跑，不能当作 Hub 会接受。',
+  '必带 --run <运行目录>（下载的运行目录，含 run.json 和 knowledge/nodes.jsonl）：再检查原始条目覆盖完整性，并用同一份冻结的运行和锁定命令树、同一批检查函数（本包 checks.json 里的 record、full_set）按 Hub 的方式检查每条记录，Hub 会拒绝的问题这里同样报出，措辞相同。',
+  '不带 --run 只检查形状，结果里 hub_checks.ran 为 false：Hub 的检查没有跑，不能当作 Hub 会接受。',
 ].join('\n');
 
 export interface RecordProblem {
@@ -64,7 +64,7 @@ export interface CheckRecordReport {
 type RunRow = { [key: string]: any };
 interface FrozenRun { run: RunRow; nodes: KnowledgeNodes }
 
-const ASSUMED = ['产品声明的命令目录是否完整：下载里没有这条声明，本地按完整核对；若锁定根没有声明完整，Hub 会另外指出缺口'];
+const ASSUMED = ['产品声明的命令目录是否完整：下载里没有这条声明，本地按完整检查；若锁定根没有声明完整，Hub 会另外指出缺口'];
 
 const RUN_DIRECTORY_FORM = "--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）";
 
@@ -138,7 +138,7 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
       if (frozen !== null) {
         const matched = (frozen.run.items as RunRow[]).find((it) => it.id === itemId);
         if (!matched) {
-          problems.push({ file: name, message: `条目 ${itemId} 不属于 --run ${frozen.run.run ?? ''} 的本次原始用例` });
+          problems.push({ file: name, message: `条目 ${itemId} 不属于 --run ${frozen.run.run ?? ''} 的本次测试用例` });
         } else {
           const built = itemSubmission(matched, validated, 'check-record');
           row = validated;
@@ -170,7 +170,7 @@ export async function checkRecordTarget(options: { file: string; run?: string })
   if (directory) {
     names = (await readdir(options.file)).filter((name) => name.endsWith('.json')).sort();
     if (names.length === 0) {
-      throw new CallFailure("not_found", `--file 目录 ${options.file} 里没有 .json 文件。请先写入重组记录文件后再自检`, "在 --file 目录中为每条原始用例写一个 .json 重组记录后重新自检");
+      throw new CallFailure("not_found", `--file 目录 ${options.file} 里没有 .json 文件。请先写入重组记录文件后再自检`, "在 --file 目录中为每条测试用例写一个 .json 重组记录后重新自检");
     }
   } else {
     names = [basename(options.file)];
@@ -180,18 +180,18 @@ export async function checkRecordTarget(options: { file: string; run?: string })
   for (const name of names) files.push(await checkFile(name, directory ? join(options.file, name) : options.file, directory ? `--file 目录下的 ${name}` : `重组记录 ${name}`, frozen, seen));
 
   const dirProblems: RecordProblem[] = [];
-  let hub: CheckRecordReport['hub_checks'] = { ran: false, why: '没有 --run：只核对了单一精简格式；Hub 的重组检查没有运行，不能当作 Hub 会接受。下一步：用 --run <运行目录> 重检', structure: [], checks: [], not_run: [], assumed: [] };
+  let hub: CheckRecordReport['hub_checks'] = { ran: false, why: '没有 --run：只检查了单一精简格式；Hub 的重组检查没有运行，不能当作 Hub 会接受。下一步：用 --run <运行目录> 重检', structure: [], checks: [], not_run: [], assumed: [] };
   if (frozen !== null) {
     let complete: true | string;
-    if (!directory) complete = '单个文件只核对这一条；整批封批要用目录模式核对';
-    else if (files.some((file) => !file.entry.ok)) complete = '还有文件没有通过上面的检查，整批封批无从核对';
+    if (!directory) complete = '单个文件只检查这一条；整批封批要用目录模式检查';
+    else if (files.some((file) => !file.entry.ok)) complete = '还有文件没有通过上面的检查，整批封批无从检查';
     else {
       complete = true;
       try {
         submissionFor(frozen.run, files.map((file) => file.row!), 'check-record');
       } catch (error) {
         dirProblems.push({ message: error instanceof Error ? error.message : String(error) });
-        complete = '还有原始用例没有重组后的用例，整批封批无从核对';
+        complete = '还有测试用例没有重组后的用例，整批封批无从检查';
       }
     }
     const result = await runLocalChecks({ run: frozen.run, nodes: frozen.nodes, items: files.flatMap((file) => (file.submitted ? [file.submitted] : [])), complete });
@@ -246,7 +246,7 @@ export async function main(argv: string[]): Promise<number> {
           : `${report.mode === 'directory' ? `目录 ${args.file}` : `文件 ${args.file}`} 未通过重组记录自检`,
         report.problems,
         onlyDuplicate
-          ? '请为每条原始用例只保留一个文件后再提交'
+          ? '请为每条测试用例只保留一个文件后再提交'
           : '请按问题点名的位置和值修改对应文件后重新自检',
       );
       return 1;

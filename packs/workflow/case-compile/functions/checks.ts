@@ -56,24 +56,24 @@ function awaitingRecomposition(s: CheckSubject): Outcome | null {
   const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
   const run = text(waiting?.run) ?? text(marker?.run) ?? '（未知）', result = text(waiting?.result), item = text(waiting?.item), state = text(waiting?.state);
   const accepted = `重组运行 ${run} 最近受理的结果 ${result === undefined ? '' : `${result.slice(0, 16)}… `}`;
-  const seen = waiting === undefined ? '这次核对没有拿到 Hub 为这一条取的重组结果（条目没有 late 覆盖值：本地核对时运行目录里缺 late.json，先用 refresh-late.ts 取）'
-    : state === 'no_result' ? `重组运行 ${run} 还没有已受理提交（Hub 本次核对时取的${text(waiting.missing) ? `，Hub 的答复：${waiting.missing}` : ''}）`
+  const seen = waiting === undefined ? '这次检查没有拿到 Hub 为这一条取的重组结果（条目没有 late 覆盖值：本地检查时运行目录里缺 late.json，先用 refresh-late.ts 取）'
+    : state === 'no_result' ? `重组运行 ${run} 还没有已受理提交（Hub 本次检查时取的${text(waiting.missing) ? `，Hub 的答复：${waiting.missing}` : ''}）`
     : state === 'partial' ? `${accepted}里这一条的记录 status 为 partial`
-    : state === 'uncovered' ? `${accepted}里没有这一条的 record 要求项`
-    : `${accepted}里这一条的 record 要求项 status 为 ${state ?? '（未知）'}`;
+    : state === 'uncovered' ? `${accepted}里没有这一条的 record 要求`
+    : `${accepted}里这一条的 record 要求 status 为 ${state ?? '（未知）'}`;
   const statement = refusalText({
-    what: `用例 ${text(waiting?.autoid) ?? s.item} 的重组记录还没有被 Hub 受理，这一条的计划先不核对`,
-    place: `inputs.recomposition_result → 重组运行 ${run} 的条目 ${item ?? '（这条用例在重组运行里的条目）'}（要求项 record）`,
+    what: `用例 ${text(waiting?.autoid) ?? s.item} 的重组记录还没有被 Hub 受理，这一条的计划先不检查`,
+    place: `inputs.recomposition_result → 重组运行 ${run} 的条目 ${item ?? '（这条用例在重组运行里的条目）'}（要求 record）`,
     seen,
-    allowed: ['record 要求项已满足', '记录 status 为 pass'],
-    next: `等这一条在重组运行 ${run} 单条提交并被受理后，原样重交本计划，不用开新的计划运行；${run} 已被别的重组运行取代或已放弃时，用 open-compile 重开计划运行`,
+    allowed: ['record 要求已满足', '记录 status 为 pass'],
+    next: `等这一条在重组运行 ${run} 单条提交并被受理后，原样重新提交本计划，不用新建计划运行；${run} 已被别的重组运行取代或已放弃时，用 open-compile 重建计划运行`,
   });
   return { verdict: 'inconc', reason: 'awaiting_step', missing: statement, statement, grounds: [], tier: TIER, item: s.item, data: { waiting_for: { step: 'recomposition_accepted', run, ...(item !== undefined ? { item } : {}), ...(state !== undefined ? { state } : {}), ...(result !== undefined ? { result } : {}) } } };
 }
 function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[]): Outcome[] | null {
   const awaiting=awaitingRecomposition(s);if(awaiting)return [awaiting];
   const recomposition=recompositionGaps(slots,s.recomposition,{item:s.item});
-  const gaps0=[...(s.projection_unknowns??[]),...(s.recomposition_requested&&!s.recomposition?[s.recomposition_problem?`重组记录不可受理：${s.recomposition_problem}；改正绑定后开新的计划运行`:'缺可受理的重组记录：绑定的重组运行与结果没有通过核对；recomposition_run 绑重组运行记录，recomposition_result 绑重组运行号，开新的计划运行']:[]),...recomposition.filter(i=>i.verdict==='inconc').map(i=>i.message)];
+  const gaps0=[...(s.projection_unknowns??[]),...(s.recomposition_requested&&!s.recomposition?[s.recomposition_problem?`重组记录不可受理：${s.recomposition_problem}；改正绑定后新建计划运行`:'缺可受理的重组记录：绑定的重组运行与结果没有通过检查；recomposition_run 绑重组运行记录，recomposition_result 绑重组运行号，新建计划运行']:[]),...recomposition.filter(i=>i.verdict==='inconc').map(i=>i.message)];
   const invalidRecomposition=recomposition.filter(i=>i.verdict==='fail');
   if(invalidRecomposition.length)return [refute(s,'slots_invalid',invalidRecomposition.map(i=>i.message).join('；'),'/data/recomposition')];
   if(gaps0.length)return [{verdict:'inconc',reason:'missing_input',missing:gaps0.join('；'),statement:gaps0.join('；'),grounds:[],tier:'blocking',item:s.item}];
@@ -109,7 +109,7 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   const c = contract.cleanup;
   if (!c || covered.length === 0) return '';
   const listed = covered.slice(0, 5).map((row) => `${row.object} 的“${row.line}”（规则 ${row.rule + 1}${row.source_line !== null ? `，${c.source} 第 ${row.source_line} 行` : ''}，前缀“${row.prefix}”${row.clears?.length ? `，触发 ${row.clears.map((cmd) => `“${cmd}”`).join('、')}` : ''}）`).join('、');
-  const pinned = c.pinned ? '原合约的源文件摘要表记了同一摘要' : '原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未核对';
+  const pinned = c.pinned ? '原合约的源文件摘要表记了同一摘要' : '原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查';
   const tailText = c.order?.tail.length ? `；${c.order.tail.map((t) => `“${t}”`).join('、')} 放在收尾末尾` : '';
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
   return `；其中 ${covered.length} 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
@@ -131,14 +131,14 @@ export function checkContractShape(input: unknown): Outcome[] {
     const at = `/data/steps/${i}`; const beforeStep=out.length;
     const method = runtimeMethod(s.contract!, step.object, step.method);
     if (!method) { out.push(refute(s, 'method_forbidden', `第 ${i + 1} 步不是合约启用的组合`, at)); continue; }
-    const allowed=allowedCall(s.profile!,step.object,step.method);if(!allowed){out.push(refute(s,'method_not_allowed','该启用组合当前未开；换用配置已开放的组合。扩展角色须由集成者另写一页、重新发布后新开运行',at,{unassigned_parameters:method.parameters.map(p=>p.name)}));continue;}
-    if (Object.values(allowed.parameters).some((role) => role === 'literal_assertion')) { out.push(refute(s, 'assertion_in_steps', '断言写进 expects，带引文和 after', at)); continue; }
+    const allowed=allowedCall(s.profile!,step.object,step.method);if(!allowed){out.push(refute(s,'method_not_allowed','该启用组合当前未开；换用配置已开放的组合。扩展角色须由集成者另写一页、重新发布后新建运行',at,{unassigned_parameters:method.parameters.map(p=>p.name)}));continue;}
+    if (Object.values(allowed.parameters).some((role) => role === 'literal_assertion')) { out.push(refute(s, 'assertion_in_steps', '断言写入 expects，带引文和 after', at)); continue; }
     const bound = bindArguments(method, step, at);
     for (const v of bound.problems) out.push(refute(s, v.code, `第 ${i + 1} 步：${v.message}`, v.pointer));
     for (const v of bound.values) {
       if (method.parameters.some((param) => param.name === v.name && param.redacted)) continue;
       const role = allowed.parameters[v.name];
-      if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新开运行`, v.pointer)); continue; }
+      if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新建运行`, v.pointer)); continue; }
       if ((role === 'device_cli' || role === 'host_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', v.pointer)); continue; }
       if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', v.pointer));
       if ((role === 'device_cli' || role === 'host_shell') && !hasBalancedCommandText(String(v.value)) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
@@ -147,7 +147,7 @@ export function checkContractShape(input: unknown): Outcome[] {
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,at+'/G')); else throw error; }
   }
   const cleanup = s.contract!.cleanup;
-  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用合约，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已核对；单格实际值在上机时取得':'参数角色、签名和值规则均已核对'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用合约，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
 export function checkAddresses(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
@@ -155,7 +155,7 @@ export function checkAddresses(input: unknown): Outcome[] {
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const bed = s.beds.find((v) => v.name === slots.bucket);
   const triggerTypes = triggerTypesOf(s.profile!.trigger_types);
-  if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是运行环境配置选定的清单自动化测试环境', '/data/bucket')];
+  if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是运行环境配置选定的清单测试环境', '/data/bucket')];
   const out:Outcome[]=[];
   const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog);
   const sourceIdentities=Array.isArray(s.command_identities)?s.command_identities:[];
@@ -184,12 +184,12 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(source&&!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement,index:i,allowed:allowedSources(),record:isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,catalog:s.command_catalog}),at));
     if(source&&target&&source!==target&&slots.replacements.some((other,j)=>j!==i&&addressKey(other.case)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
     if(source)from.add(source);if(target)to.add(target);
-    if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
-    else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+    if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
+    else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
   }
   for(const use of uses){
     if(use.value===null){
-      const statement='本次核对未取得单格的实际地址值，不能按原有规则核对测试环境范围；下一步由编写模型提供可按原规则核对的明确地址，再重核。';
+      const statement='本次检查未取得单格的实际地址值，不能按原有规则检查测试环境范围；下一步由编写模型提供可按原规则检查的明确地址，再重检。';
       out.push({verdict:'inconc',reason:'missing_input',missing:statement,statement,grounds:s.location?[s.location]:[],tier:TIER,item:s.item,pointer:use.pointer,data:{typed_position:use}});continue;
     }
     if(use.kind!=='ipv4'&&use.kind!=='ipv6')continue;
@@ -200,8 +200,8 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
     if(authorWrote(value)){if(!kept.includes(value))kept.push(value);continue;}
-    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者在步骤或期望里写的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者在步骤或期望里写的地址，或先取得本血缘租约后再编译',use.pointer));
-    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段，也不是作者在步骤或期望里写的地址。下一步：把计划地址改到有触发设备的网段，或用作者在步骤或期望里写的地址，或在该网段补一台触发设备后重新冻结清单再编译',use.pointer));
+    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者在步骤或预期结果里写的地址，或先取得本血缘租约后再编译',use.pointer));
+    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段，也不是作者在步骤或预期结果里写的地址。下一步：把计划地址改到有触发设备的网段，或用作者在步骤或预期结果里写的地址，或在该网段补一台触发设备后重新冻结清单再编译',use.pointer));
   }
   for(const [index,step]of slots.steps.entries()){
     const host=s.profile!.hosts.find(h=>h.object===step.object&&h.method===step.method);
@@ -214,12 +214,12 @@ export function checkAddresses(input: unknown): Outcome[] {
         const reaching=s.profile!.hosts.filter(h=>hostReaches(bed,h.device,address)===true).map(h=>`${h.object}.${h.method}（${h.device}）`);
         const key=addressKey(address);
         if(key&&authored.has(key)&&!reaching.length){if(!kept.includes(address))kept.push(address);continue;}
-        out.push(refute(s,'driver_no_path',`查询发不到目标：${step.object}.${step.method} 在清单设备 ${host.device} 上执行，它的接口（${interfacesOf(bed,host.device).join('、')||'清单未列'}）都不在 ${address} 所在网段，清单也没有声明路由；这一步的输出被断言读取，上机只会超时或网络不可达。下一步：改由与 ${address} 同网段的主机发起（${reaching.length?reaching.join('、'):'清单里没有这样的主机'}），或把目标换成 ${host.device} 所在网段上的被测设备接口地址`,v.pointer));
+        out.push(refute(s,'driver_no_path',`查询发不到目标：${step.object}.${step.method} 在清单设备 ${host.device} 上执行，它的接口（${interfacesOf(bed,host.device).join('、')||'清单未列'}）都不在 ${address} 所在网段，清单也没有声明路由；这一步的输出被断言读取，测试执行只会超时或网络不可达。下一步：改由与 ${address} 同网段的主机发起（${reaching.length?reaching.join('、'):'清单里没有这样的主机'}），或把目标换成 ${host.device} 所在网段上的被测设备接口地址`,v.pointer));
       }
     }
   }
-  const disclosed=kept.length?`；作者在步骤或期望里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${kept.join('、')}`:'';
-  return out.length?out:[support(s,uses.length+' 个声明地址/掩码/前缀位置已按类型、用途和冻结范围核对；普通文字不扫描'+disclosed+(slots.steps.some(cellInput)?'；单格回填位置的实际值在上机时取得':''),{typed_positions:uses,replacements:slots.replacements,author_kept:kept})];
+  const disclosed=kept.length?`；作者在步骤或预期结果里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${kept.join('、')}`:'';
+  return out.length?out:[support(s,uses.length+' 个声明地址/掩码/前缀位置已按类型、用途和冻结范围检查；普通文字不扫描'+disclosed+(slots.steps.some(cellInput)?'；单格回填位置的实际值在测试执行时取得':''),{typed_positions:uses,replacements:slots.replacements,author_kept:kept})];
 }
 function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
   const out: Outcome[] = [];
@@ -242,7 +242,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const out: Outcome[] = [];
   if(blockMeta(slots)){const echoed=assertionsInCommand(s,slots);const judged=checkBlockExpected(slots,s.expected_nodes,s.criteria_review,s.item);return echoed.length?[...echoed,...judged.filter(o=>o.verdict!=='pass')]:judged;}
-  if (!slots.expects.length) return [refute(s, 'expect_without_source', '至少一条期望结果必须带逐字来源并指明它判断的步骤', '/data/expects')];
+  if (!slots.expects.length) return [refute(s, 'expect_without_source', '至少一条预期结果必须带逐字来源并指明它判断的步骤', '/data/expects')];
   const byCriterion: Array<{ at: number; criterion: FrozenItemCriterion }> = [];
   const configured:Array<{at:number;source:ReturnType<typeof configuredExpectedSources>['sources'][number]}>=[];
   let configurationSources:ReturnType<typeof configuredExpectedSources>|undefined;
@@ -251,14 +251,14 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     if (!hasSingleLineValue(expect.text)) out.push(refute(s, 'expect_value', '断言必须是单行、无首尾空白、无等号前缀、无占位符，并符合发布配置的取值规则', `${pointer}/text`));
     if(expect.op==='not_found'){
       const missing=(message:string):Outcome=>({verdict:'inconc',reason:'missing_input',missing:message,statement:message,grounds:[],tier:TIER,item:s.item,pointer});
-      if(!Array.isArray(s.expected_nodes)||s.expected_nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [missing('缺本条原始用例的冻结期望节点；下一步：绑定完整原件后重新核对不存在检查')];
+      if(!Array.isArray(s.expected_nodes)||s.expected_nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [missing('缺本条测试用例的冻结预期结果节点；下一步：绑定完整原件后重新检查不存在检查')];
       const node=s.expected_nodes.find(node=>isRecord(node)&&node.reference===expect.quote.reference);
-      if(!isRecord(node)||typeof node.text!=='string'||!quoteMatches(node.text,expect.quote.text))out.push(refute(s,'expect_not_in_quote','不存在检查的 quote 必须逐字引用本条原始用例的期望节点',`${pointer}/quote`));
+      if(!isRecord(node)||typeof node.text!=='string'||!quoteMatches(node.text,expect.quote.text))out.push(refute(s,'expect_not_in_quote','不存在检查的 quote 必须逐字引用本条测试用例的预期结果节点',`${pointer}/quote`));
       else {
        let declared=true;
        if(node.declaration!==undefined){
         const author=isRecord(node.declaration)?node.declaration:null;
-        if(!author||!BLOCK_TABLE.assertion_ops.some(row=>row.op===author.op)||typeof author.literal!=='string'||!author.literal){declared=false;out.push(missing('作者字面声明格式未知；下一步：由资料维护者核对原声明，不能由模型改写算子或文字'));}
+        if(!author||!BLOCK_TABLE.assertion_ops.some(row=>row.op===author.op)||typeof author.literal!=='string'||!author.literal){declared=false;out.push(missing('作者字面声明格式未知；下一步：由资料维护者检查原声明，不能由模型改写算子或文字'));}
         else if(author.op!=='not_found'||author.literal!==expect.text||author.count!==undefined){declared=false;out.push(refute(s,'expect_not_in_quote','不存在检查不能更改作者明确声明的算子或字面文字',pointer));}
        }
        if(declared&&!quoteMatches(replacedQuote(expect.quote.text,slots.replacements),expect.text)){
@@ -267,27 +267,27 @@ export function checkExpectedSources(input: unknown): Outcome[] {
         else {
           const sources=configurationSources.sources.filter(source=>source.literals.includes(expect.text)&&source.inverse<expect.after-1&&(source.until===undefined||expect.after-1<source.until));
           const source=sources.find(source=>source.direction_known)??sources[0];
-          if(source&&!source.direction_known)out.push(missing('产品逆操作声明不能确定唯一配置方向；下一步：资料维护者明确有向逆操作声明，或保留原始期望的字面片段'));
+          if(source&&!source.direction_known)out.push(missing('产品撤销命令声明不能确定唯一配置方向；下一步：资料维护者明确有向撤销命令声明，或保留原始预期结果的字面片段'));
           else if(source)configured.push({at:i,source});
-          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始期望，或本条在查询前配置并按声明逆操作撤销、且未重建的完整文字参数',`${pointer}/text`));
+          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数',`${pointer}/text`));
         }
        }
       }
     }else if(expect.basis==='model_judgment'){
-      if(!Array.isArray(s.expected_nodes)||s.expected_nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [{verdict:'inconc',reason:'missing_input',missing:'缺被判对象本用例期望节点的冻结原文与引用身份；下一步：用完整脑图原件开新运行，不用其他用例、标题或步骤代替',statement:'模型判断的原始期望节点尚未绑定；补齐原件后重核',grounds:[],tier:TIER,item:s.item}];
-      if(!s.expected_nodes.some(node=>isRecord(node)&&node.reference===expect.quote.reference&&typeof node.text==='string'&&quoteMatches(node.text,expect.quote.text)))out.push(refute(s,'expect_not_in_quote','模型判断的 quote 必须逐字引用被判对象中本用例的期望节点，不能引用标题、步骤、其他用例或判据声明',`${pointer}/quote`));
+      if(!Array.isArray(s.expected_nodes)||s.expected_nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [{verdict:'inconc',reason:'missing_input',missing:'缺被判对象本用例预期结果节点的冻结原文与引用身份；下一步：用完整脑图原件新建运行，不用其他用例、标题或步骤代替',statement:'模型判断的原始预期结果节点尚未绑定；补齐原件后重检',grounds:[],tier:TIER,item:s.item}];
+      if(!s.expected_nodes.some(node=>isRecord(node)&&node.reference===expect.quote.reference&&typeof node.text==='string'&&quoteMatches(node.text,expect.quote.text)))out.push(refute(s,'expect_not_in_quote','模型判断的 quote 必须逐字引用被判对象中本用例的预期结果节点，不能引用标题、步骤、其他用例或判据声明',`${pointer}/quote`));
     }else {
     const criterion = citedCriterion(s.criteria, expect.quote.reference);
     if (criterion !== null) {
       if (expect.quote.text !== criterion.new) out.push(refute(s, 'expect_not_in_criterion', `引用的判据文字与冻结的已受理声明 ${criterion.declaration} 不符；照开始运行答复里的新判据逐字抄写，或改回原引文`, `${pointer}/quote/text`));
-      else if (!quoteMatches(criterion.new, expect.text)) out.push(refute(s, 'expect_not_in_criterion', `期望必须是新判据（声明 ${criterion.declaration}）的逐字片段；不改写、不拼接、不加占位符`, `${pointer}/text`));
+      else if (!quoteMatches(criterion.new, expect.text)) out.push(refute(s, 'expect_not_in_criterion', `预期结果必须是新判据（声明 ${criterion.declaration}）的逐字片段；不改写、不拼接、不加占位符`, `${pointer}/text`));
       else byCriterion.push({ at: i, criterion });
     } else if (expect.quote.reference.startsWith('rec:')) {
       // The plan cites a record — a criterion declaration — that the Hub did not freeze into this run, so there are no
       // frozen bytes to compare with. The scheme of a declared reference decides this, never a word in any text.
-      out.push(refute(s, 'expect_not_in_criterion', `期望引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自期望来源的引文`, `${pointer}/quote/reference`));
+      out.push(refute(s, 'expect_not_in_criterion', `预期结果引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自预期来源的引文`, `${pointer}/quote/reference`));
     } else if (!quoteMatches(replacedQuote(expect.quote.text, slots.replacements), expect.text)) {
-      out.push(refute(s, 'expect_not_in_quote', '期望必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言合约', `${pointer}/text`));
+      out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言合约', `${pointer}/text`));
     }
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
@@ -297,10 +297,10 @@ export function checkExpectedSources(input: unknown): Outcome[] {
   if (out.length) return out;
   const accepted = [...new Map(byCriterion.map((row) => [row.criterion.declaration, { declaration: row.criterion.declaration, review: row.criterion.review, reviewer: row.criterion.reviewer, expects: byCriterion.filter((other) => other.criterion.declaration === row.criterion.declaration).map((row) => row.at) }])).values()];
   const told = configured.length
-    ? `${slots.expects.length} 个期望结果的来源与步骤已核对，其中 ${configured.length} 条不存在检查使用本条计划中配置后按声明逆操作撤销的完整文字参数`
+    ? `${slots.expects.length} 个预期结果的来源与步骤已检查，其中 ${configured.length} 条不存在检查使用本条计划中配置后按声明撤销命令撤销的完整文字参数`
     : accepted.length === 0
-    ? `${slots.expects.length} 个期望结果都有逐字来源，文字出自替换后引文且判断的步骤合式`
-    : `${slots.expects.length} 个期望结果都有逐字来源：${slots.expects.length - byCriterion.length} 条出自替换后引文，${byCriterion.length} 条逐字取自冻结的已受理判据声明（${accepted.map((row) => `声明 ${row.declaration}，复核 ${row.review}，复核人 ${row.reviewer}，期望 ${row.expects.map((at) => at + 1).join('/')} 条`).join('；')}）；新判据的引文在本次运行边界上另行逐字核对`;
+    ? `${slots.expects.length} 个预期结果都有逐字来源，文字出自替换后引文且判断的步骤合式`
+    : `${slots.expects.length} 个预期结果都有逐字来源：${slots.expects.length - byCriterion.length} 条出自替换后引文，${byCriterion.length} 条逐字取自冻结的已受理判据声明（${accepted.map((row) => `声明 ${row.declaration}，复核 ${row.review}，复核人 ${row.reviewer}，预期结果 ${row.expects.map((at) => at + 1).join('/')} 条`).join('；')}）；新判据的引文在本次运行边界上另行逐字检查`;
   const configuredData=configured.length?{configured_expectations:configured.map(row=>({expect:row.at+1,configured_step:row.source.configured+1,inverse_step:row.source.inverse+1,object:row.source.object}))}:{};
   const judgments=slots.expects.flatMap((expect,index)=>expect.basis==='model_judgment'?[{index,...expect}]:[]);
   if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已核验：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
@@ -319,7 +319,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
   const sent=deviceCommandLines(s.contract!,s.profile!,read.slots,resolved.answers),where=sent.find(row=>row.line===rows[0].b[0]);
   return [refute(s,'combination_forbidden',`${rows.map(planConflictText).join('；')}。${PLAN_CONFLICT_FIX}`,'/data'+(where?blockPointer(read.slots,where.pointer):'/steps'),{conflicts:rows})];
  }
- return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录核对；单格实际值在上机时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog})];
+ return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog})];
 }
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;
@@ -331,7 +331,7 @@ export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   const read = slotsOf(s); if (read.errors) return read.errors;
   const awaiting = awaitingRecomposition(s); if (awaiting) return [awaiting];
   const { brief, plan } = briefOf(s);
-  if (!brief) return [support(s, '这条用例没有重组记录里的作者动作原句，没有要覆盖的作者步骤')];
+  if (!brief) return [support(s, '这条用例没有重组记录里的测试步骤原句，没有要覆盖的测试步骤')];
   const coverage = authorStepCoverage(brief, plan);
   if (coverage.uncovered.length) return coverage.uncovered.map((step) => refute(s, 'author_step_unreferenced', uncoveredAuthorStepText(brief, coverage, step), '/data' + coverage.list, { author_step: step.n }));
   return [support(s, `作者 ${brief.author_steps.length} 条动作原句都有计划${coverage.noun}在 author_step_refs 写了它的编号；这一项只核编号，计划${coverage.noun}是否真的实现了它由场景保真审计判断`, { author_steps: brief.author_steps.map((step) => ({ n: step.n, carriers: coverage.carriers.filter((row) => row.refs.includes(step.n)).map((row) => row.index) })) })];
@@ -344,5 +344,5 @@ export function checkScenarioFidelity(input: unknown): Outcome[] {
   if (!brief) return [support(s, '这条用例没有重组记录里的作者动作原句，场景保真不适用')];
   const judged = fidelityProblems(brief, fidelity);
   if (judged.problems.length) return judged.problems.map((p) => refute(s, p.code, p.message, p.pointer));
-  return [support(s, `作者 ${judged.rows.length} 条动作原句逐条判为保住，判断针对这份计划的简报 ${brief.brief_sha256.slice(0, 12)}…；审计由客户端新开的会话做出，Hub 只核对格式和简报摘要`, { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure })];
+  return [support(s, `测试步骤 ${judged.rows.length} 条原句逐条判为保留，判断针对这份计划的简报 ${brief.brief_sha256.slice(0, 12)}…；审计由客户端新开的会话做出，Hub 只检查格式和简报摘要`, { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure })];
 }

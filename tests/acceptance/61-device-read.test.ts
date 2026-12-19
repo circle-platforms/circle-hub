@@ -97,7 +97,7 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
     assert.deepEqual(called.filter((c) => c.name === 'inspect_seat').map((c) => c.args), [{ seat: 0, command: 'inspect peers', ticket: 'synthetic-ticket' }], 'one call: the seat of the device and the line');
     assert.ok(called.every((c) => c.name !== 'send_blob'), 'nothing is dispatched');
     assert.ok(called.some((c) => c.name === 'close_slot'), 'the gateway lease of the read is released');
-    assert.match(asked.text, /设备输出仅供参考，不能作为原始用例的期望依据。/);
+    assert.match(asked.text, /设备输出仅供参考，不能作为测试用例的预期结果依据。/);
     assert.match(asked.text, /在 bed-a\/afamx0 上读“inspect peers”：设备输出 3 行/);
     assert.match(asked.text, /设备输出\npeers:\nname      address\npeer-1    192\.0\.2\.7(?:\n|$)/);
     const run = (asked.out as { run: ReadRun }).run;
@@ -128,7 +128,7 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
     const second = (other.out as { run: { run: string } }).run.run;
     const notHeld = await client.call('start_run', { pack: 'test-bed', inputs, predecessor: second, parameters: { action: 'read', booking: second, device: 'afamx0', line: 'inspect peers' } });
     assert.equal(notHeld.isError, true);
-    assert.match(JSON.stringify(notHeld.out), /你没有持有设备 afamx0 的预订/);
+    assert.match(JSON.stringify(notHeld.out), /您没有持有设备 afamx0 的预订/);
     const noPredecessor = await client.call('start_run', { pack: 'test-bed', inputs, parameters: { action: 'read', booking: second, device: 'client0', line: 'inspect peers' } });
     assert.equal(noPredecessor.isError, true);
     assert.match(JSON.stringify(noPredecessor.out), /predecessor/);

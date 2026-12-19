@@ -37,7 +37,7 @@ import { refusalText } from '../functions/refusal-form.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
-const USAGE = 'node <技能目录>/tools/check-plan.ts --file <计划或判断JSON> [--brief <核对文件>] [--run <运行目录>]';
+const USAGE = 'node <skill目录>/tools/check-plan.ts --file <计划或判断JSON> [--brief <检查文件>] [--run <运行目录>]';
 const CHECK_CACHE_FILE = 'check-plan-cache.json';
 const CHECK_CACHE_SCHEMA = 'case-check-plan-cache@1';
 const CHECK_CACHE_MAX = 64;
@@ -221,7 +221,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     problems.push(frozenRunProblem(run, item));
   } else {
     if (!cfg.valid) problems.push({ pointer: '/run/groups', message: '冻结合约、清单或运行环境配置无效；重新下载本次运行完整 run.json，不手写冻结输入' });
-    if (cfg.valid && catalog === undefined) problems.push({ code: 'missing_input', pointer: '/run/knowledge', message: '缺本次冻结根的命令树；保留下载目录 knowledge/nodes.jsonl 与 run.json 一起重检，没有它命令身份、逆操作和运行器清理都核对不了' });
+    if (cfg.valid && catalog === undefined) problems.push({ code: 'missing_input', pointer: '/run/knowledge', message: '缺本次冻结根的命令树；保留下载目录 knowledge/nodes.jsonl 与 run.json 一起重检，没有它命令身份、撤销命令和运行器清理都检查不了' });
     const frozenItem = items.find(row => isRecord(row) && row.id === item);
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
     const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
@@ -229,7 +229,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
       const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored);
-      if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs 写的是 "${ref.value}"，本条作者步骤的编号是 ${brief.author_steps.map((step) => step.n).join('、')}；改成它实现的那条作者步骤的编号，说不清对应哪条作者步骤的不写 author_step_refs` });
+      if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs 写的是 "${ref.value}"，本条测试步骤的编号是 ${brief.author_steps.map((step) => step.n).join('、')}；改成它实现的那条测试步骤的编号，说不清对应哪条测试步骤的不写 author_step_refs` });
     }
     coverage = boundary.coverage;
     structureOk = checked.ok && boundary.structure_ok;
@@ -255,8 +255,8 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       structure_ok: state.structureOk,
       authority_checked: state.authorityChecked,
       disclosure: state.coverage !== undefined
-        ? `已按冻结运行核对：槽位记录结构，以及 Hub 同名检查 ${state.coverage.filter(row => row.ran).map(row => `${row.check}${row.why !== undefined ? `（${row.why}）` : ''}`).join('、') || '（本次没有一项能跑）'}，用同一个函数（引文检查 expected_quotes 是核心 quote@1 的同一条规则）和同一份冻结输入。本地没有跑的 Hub 检查：${notRun.map(row => `${row.check}（${row.why}）`).join('；') || '无'}；这些以提交回执为准${claimQuotes > 0 ? `。计划记录自己写的 quotes（${claimQuotes} 条）由 Hub 受理提交时另外逐条核对，原文不在所引片段里会整份不受理；这里没有核这一步，以提交回执为准` : ''}`
-        : '只核对结构；未核对冻结权限，提供 --run <本次运行下载的运行目录> 后核对 Hub 对计划的全部本地可跑检查',
+        ? `已按冻结运行检查：槽位记录结构，以及 Hub 同名检查 ${state.coverage.filter(row => row.ran).map(row => `${row.check}${row.why !== undefined ? `（${row.why}）` : ''}`).join('、') || '（本次没有一项能跑）'}，用同一个函数（引文检查 expected_quotes 是核心 quote@1 的同一条规则）和同一份冻结输入。本地没有跑的 Hub 检查：${notRun.map(row => `${row.check}（${row.why}）`).join('；') || '无'}；这些以提交回执为准${claimQuotes > 0 ? `。计划记录自己写的 quotes（${claimQuotes} 条）由 Hub 受理提交时另外逐条检查，原文不在所引片段里会整份不受理；这里没有检查这一步，以提交回执为准` : ''}`
+        : '只检查结构；未检查冻结权限，提供 --run <本次运行下载的运行目录> 后检查 Hub 对计划的全部本地可跑检查',
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
       problems,
@@ -281,7 +281,7 @@ function textFilePositions(knowledge:string):ReadonlyMap<string,BlockPosition>{
 
 function lateMissingProblem(run: string): CheckProblem {
   return { code: 'missing_input', pointer: '/run/late.json', message: refusalText({
-    what: '这条用例的重组记录是开运行后再绑定的，运行目录里没有 late.json，本地核对拿不到 Hub 为它取的重组结果',
+    what: '这条用例的重组记录是创建运行后再绑定的，运行目录里没有 late.json，本地检查拿不到 Hub 为它取的重组结果',
     place: `--run 运行目录的 ${LATE_FILE}`,
     seen: '没有这个文件',
     next: `用 download-run.ts 重新下载（重组运行 ${run} 受理这一条以后由流水线刷新），再重检`,
@@ -383,11 +383,11 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 
     if (targetInfo.isDirectory()) {
       if (args.brief !== undefined) {
-        throw new CallFailure('invalid_parameters', '--brief 只能配合单个 .verdict.json 使用，不能和目录一起使用。请指定具体的判断文件后重试', "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
+        throw new CallFailure('invalid_parameters', '--brief 只能配合单个 .verdict.json 使用，不能和目录一起使用。请指定具体的判断文件后重试', "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
       }
       const entries = (await readdir(args.file)).filter((name) => name.endsWith('.json')).sort();
       if (!entries.length) {
-        throw new CallFailure('not_found', `不存在：目录 ${args.file} 里没有 .json 文件。请核对计划目录路径或先写出计划文件后重试`, "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
+        throw new CallFailure('not_found', `不存在：目录 ${args.file} 里没有 .json 文件。请检查计划目录路径或先写出计划文件后重试`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
       }
       const results: PlanCheckResult[] = [];
       const seenItems = new Map<string, string>();
@@ -415,7 +415,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         if (res.item) {
           const earlier = seenItems.get(res.item);
           if (earlier !== undefined) {
-            const msg = `${earlier} 和 ${name} 对应同一条原始用例 ${res.item}`;
+            const msg = `${earlier} 和 ${name} 对应同一条测试用例 ${res.item}`;
             res.problems.push({ code: 'duplicate_item', pointer: '/item', message: msg });
             res.ok = false;
             dirProblems.push({ code: 'duplicate_item', pointer: `/${name}`, message: msg });
@@ -456,10 +456,10 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         stderr = formatProblemError(
           onlyDuplicate ? 'occupied' : 'invalid_parameters',
           onlyDuplicate
-            ? `目录 ${args.file} 中存在重复对应同一条原始用例的文件`
+            ? `目录 ${args.file} 中存在重复对应同一条测试用例的文件`
             : `目录 ${args.file} 中有 ${failedItems.length} 份文件未通过检查`,
           allProblems,
-          onlyDuplicate ? '请只保留每条原始用例对应的唯一计划文件后重检' : '请按 stdout 中的 problems 字段修改对应文件后重检',
+          onlyDuplicate ? '请只保留每条测试用例对应的唯一计划文件后重检' : '请按 stdout 中的 problems 字段修改对应文件后重检',
         ) + '\n';
         return { code: 1, stdout, stderr };
       }
@@ -467,7 +467,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     }
 
     if (!targetInfo.isFile()) {
-      throw new CallFailure('invalid_parameters', `${args.file} 不是常规文件或目录。请指定计划 JSON、.verdict.json 或计划目录后重试`, "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
+      throw new CallFailure('invalid_parameters', `${args.file} 不是常规文件或目录。请指定计划 JSON、.verdict.json 或计划目录后重试`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
     }
 
     const name = basename(args.file);
@@ -488,11 +488,11 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       if (args.brief !== undefined) {
         const briefInfo = await stat(args.brief);
         if (!briefInfo.isFile()) {
-          throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是常规文件。请传入 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
+          throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是常规文件。请传入 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
         }
         const briefObj = parsedPlanFile(basename(args.brief), await readFile(args.brief));
         if (!isBriefObject(briefObj)) {
-          throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是有效的场景保真核对简报。请使用 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；核对判断时同时提供 --brief");
+          throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是有效的场景保真检查简报。请使用 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
         }
         const checked = fidelityJudgmentProblems(briefObj, parsed);
         const ok = checked.problems.length === 0;
@@ -581,7 +581,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
-      : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} 本地核对未通过`, res.problems, planNextStep(res.problems)) + '\n' };
+      : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} 本地检查未通过`, res.problems, planNextStep(res.problems)) + '\n' };
     if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
     return reply;
   } catch (error) {

@@ -106,7 +106,7 @@ export class FileVault implements Vault {
     const entry = this.#secretEntry(name), metadata = this.#metadataVault();
     let present: boolean;
     try { present = await metadata.has(entry); }
-    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw this.#metadataFailure(name, 'metadata/' + entry + '.sealed', ['metadata'], '认证元数据文件无法访问；请核对目录和读取权限'); }
+    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw this.#metadataFailure(name, 'metadata/' + entry + '.sealed', ['metadata'], '认证元数据文件无法访问；请检查目录和读取权限'); }
     if (!present) {
       let values: string[];
       try { values = (await this.list()).filter(candidate => candidate.startsWith(entry + '.') && /^[a-f0-9]{24}$/.test(candidate.slice(entry.length + 1))); }
@@ -116,7 +116,7 @@ export class FileVault implements Vault {
     }
     let text: string | null;
     try { text = await metadata.getText(entry); }
-    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw new VaultReadinessError([{ name, entry: 'metadata/' + entry + '.sealed', missing: ['authentication'], reason: '密钥元数据无法认证；当前主密钥不可用、原件或认证标签不合', next_action: '请管理员运行 circle-hub key status 核对主密钥，并恢复匹配的原主密钥或经过核验的认证元数据备份；不要运行 key init' }]); }
+    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw new VaultReadinessError([{ name, entry: 'metadata/' + entry + '.sealed', missing: ['authentication'], reason: '密钥元数据无法认证；当前主密钥不可用、原件或认证标签不合', next_action: '请管理员运行 circle-hub key status 检查主密钥，并恢复匹配的原主密钥或经过核验的认证元数据备份；不要运行 key init' }]); }
     let input: unknown;
     try { input = text === null ? null : JSON.parse(text); }
     catch (error) { if (!(error instanceof SyntaxError)) throw unexpectedVaultReadError(); throw this.#metadataFailure(name, 'metadata/' + entry + '.sealed', ['metadata'], '认证内容不是可解析的元数据JSON；没有使用其中任何值'); }
@@ -146,7 +146,7 @@ export class FileVault implements Vault {
 
   async #writeMetadata(input: SecretMetadataFile): Promise<void> {
     const parsed = SecretMetadataFile.safeParse(input);
-    if (!parsed.success) throw new VaultError('密钥元数据缺少可核对的名字、版本、当前标记或密文身份');
+    if (!parsed.success) throw new VaultError('密钥元数据缺少可验证的名字、版本、当前标记或密文身份');
     await this.#key();
     for (const row of parsed.data.versions) if (row.sealed_sha256 !== null) {
       try {
@@ -155,12 +155,12 @@ export class FileVault implements Vault {
       } catch { throw new VaultError('原封存密文不存在或与提供的身份不符；未写入元数据'); }
     }
     try { await this.#metadataVault().put(this.#secretEntry(parsed.data.name), JSON.stringify(parsed.data)); }
-    catch { throw new VaultError('认证元数据写入未完成；请核对主密钥、目录和容量'); }
+    catch { throw new VaultError('认证元数据写入未完成；请检查主密钥、目录和容量'); }
   }
 
   async writeSecretMetadata(input: SecretMetadataFile): Promise<void> {
     const parsed = SecretMetadataFile.safeParse(input);
-    if (!parsed.success) throw new VaultError('密钥元数据缺少可核对的名字、版本、当前标记或密文身份');
+    if (!parsed.success) throw new VaultError('密钥元数据缺少可验证的名字、版本、当前标记或密文身份');
     await this.#changeSecret(parsed.data.name, () => this.#writeMetadata(parsed.data));
   }
 
@@ -173,20 +173,20 @@ export class FileVault implements Vault {
     catch (error) {
       if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError();
       if (errno(error) === 'ENOENT') throw fail(['cipher'], '引用的原封存文件不存在；没有取值', '请管理员从校验过的备份恢复该原sealed文件；保留原文件名和字节，再重试');
-      throw fail(['cipher'], '原封存文件无法安全读取；没有取值', '请管理员核对该sealed文件的类型、属主和读取权限，或恢复校验过的原件后重试');
+      throw fail(['cipher'], '原封存文件无法安全读取；没有取值', '请管理员检查该sealed文件的类型、属主和读取权限，或恢复校验过的原件后重试');
     }
     if (createHash('sha256').update(original.bytes).digest('hex') !== row.sealed_sha256) throw fail(['sealed_sha256'], '原封存密文字节与认证身份不符；没有取值', '请管理员恢复与认证元数据中cipher身份一致的原sealed文件；不要重新计算摘要掩盖原件变化');
     let key: Buffer;
     try { key = await this.#key(); }
-    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw fail(['authentication'], '当前主密钥不可用或与密钥库不符；没有取值', '请管理员运行 circle-hub key status 核对并恢复本数据根对应的原主密钥；不要运行 key init'); }
+    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw fail(['authentication'], '当前主密钥不可用或与密钥库不符；没有取值', '请管理员运行 circle-hub key status 检查并恢复本数据根对应的原主密钥；不要运行 key init'); }
     let plain: Uint8Array;
     try { plain = openSealed(row.sealed_entry, original.bytes.toString('utf8'), key); }
-    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw fail(['authentication'], '原封存认证失败；主密钥或原件不匹配；没有取值', '请管理员核对原主密钥和原sealed文件来自同一备份，并恢复核验过的原件'); }
+    catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw fail(['authentication'], '原封存认证失败；主密钥或原件不匹配；没有取值', '请管理员检查原主密钥和原sealed文件来自同一备份，并恢复核验过的原件'); }
     try {
       let value: string;
       try { value = new TextDecoder('utf-8', { fatal: true }).decode(plain); }
-      catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw fail(['cipher'], '原封存不是有效UTF-8凭据文本；没有取值', '请管理员核对该条目是否确为命名密钥；不要把登录状态或脱敏字典作为密钥导入'); }
-      if ([...value].length !== row.metadata.length) throw fail(['length'], '封存值字符长度与认证元数据不等；没有取值', '请管理员根据原设置记录核对length并恢复相匹配的原sealed文件或认证元数据，不推断或输出值');
+      catch (error) { if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError(); throw fail(['cipher'], '原封存不是有效UTF-8凭据文本；没有取值', '请管理员检查该条目是否确为命名密钥；不要把登录状态或脱敏字典作为密钥导入'); }
+      if ([...value].length !== row.metadata.length) throw fail(['length'], '封存值字符长度与认证元数据不等；没有取值', '请管理员根据原设置记录检查length并恢复相匹配的原sealed文件或认证元数据，不推断或输出值');
       return value;
     } finally { plain.fill(0); }
   }
@@ -199,7 +199,7 @@ export class FileVault implements Vault {
       await mkdir(locks, { recursive: true, mode: 0o700 });
       let lock;
       try { lock = await open(join(locks, entry), 'wx', 0o600); }
-      catch { throw new VaultError('该名字的密钥正在修改，或上次操作未结束；请管理员核对后重试'); }
+      catch { throw new VaultError('该名字的密钥正在修改，或上次操作未结束；请管理员检查后重试'); }
       try { return await change(); }
       finally { await lock.close(); await unlink(join(locks, entry)); }
     });
@@ -215,7 +215,7 @@ export class FileVault implements Vault {
     });
     for (const entry of await this.#metadataVault().list()) {
       const match = /^secret\.([a-z][a-z0-9_]{0,63})$/.exec(entry);
-      if (!match) throw new VaultReadinessError([{ name: null, entry: 'metadata/', missing: ['namespace'], reason: '密钥元数据目录中有不属于正式命名空间的条目', next_action: '请管理员核对metadata目录；仅接受secret.<逻辑名小写>.sealed，登录状态、脱敏字典与key-check按各自命名空间原样保留' }]);
+      if (!match) throw new VaultReadinessError([{ name: null, entry: 'metadata/', missing: ['namespace'], reason: '密钥元数据目录中有不属于正式命名空间的条目', next_action: '请管理员检查metadata目录；仅接受secret.<逻辑名小写>.sealed，登录状态、脱敏字典与key-check按各自命名空间原样保留' }]);
       names.push(match[1].toUpperCase());
     }
     return [...new Set(names)].sort();
@@ -256,7 +256,7 @@ export class FileVault implements Vault {
     catch (error) {
       if (error instanceof VaultReadinessError) throw error;
       if (!isVaultReadBoundaryError(error)) throw unexpectedVaultReadError();
-      throw new VaultReadinessError([{ name: null, entry: 'vault/', missing: ['inventory'], reason: '无法列出密钥库的正式命名条目', next_action: '请管理员核对vault与metadata目录的属主和读取权限，再重试；不要改动或解释其他命名空间的opaque状态文件' }]);
+      throw new VaultReadinessError([{ name: null, entry: 'vault/', missing: ['inventory'], reason: '无法列出密钥库的正式命名条目', next_action: '请管理员检查vault与metadata目录的属主和读取权限，再重试；不要改动或解释其他命名空间的opaque状态文件' }]);
     }
     for (const name of selected) {
       try {
@@ -273,7 +273,7 @@ export class FileVault implements Vault {
         }
       } catch (error) {
         if (error instanceof VaultReadinessError) issues.push(...error.issues);
-        else if (isVaultReadBoundaryError(error)) issues.push({ name, entry: this.#secretEntry(name), missing: ['metadata'], reason: '该名字的认证元数据未能核对', next_action: '请管理员依据原设置事实恢复该名字的认证元数据，并核对目录读取权限；不会从旧数据库或文件时间补造事实' });
+        else if (isVaultReadBoundaryError(error)) issues.push({ name, entry: this.#secretEntry(name), missing: ['metadata'], reason: '该名字的认证元数据未能验证', next_action: '请管理员依据原设置事实恢复该名字的认证元数据，并检查目录读取权限；不会从旧数据库或文件时间补造事实' });
         else throw unexpectedVaultReadError();
       }
     }
@@ -339,7 +339,7 @@ export class FileVault implements Vault {
       } catch { /* The rollback below checks the original bytes itself. */ }
       if (metadataWriteCompleted && observedNewPublication) {
         try { await this.#writeReceipt(receiptPath, JSON.stringify({ operation: '归档后重新设置', completed: false, published: true, ...receipt }), { mode: 0o600 }); } catch { /* The original pending receipt remains. */ }
-        throw new VaultError(`新值与认证元数据已发布，但归档收据完成标记未写成；原件保留于 ${directory}，本次未完成审计，不得视为成功`);
+        throw new VaultError(`新值与认证元数据已发布，但归档收据完成标记未写成；原件保留于 ${directory}，本次未完成审计，不能视为成功`);
       }
       const originalMetadata = planned.find(file => file.folder === 'metadata');
       if (!originalMetadata || moved.includes(originalMetadata)) {
@@ -359,8 +359,8 @@ export class FileVault implements Vault {
       try { if (await this.has(entry) || !originalMetadata && await activeMetadata.has(logical)) restored = false; } catch { restored = false; }
       let receiptRecorded = true;
       try { await this.#writeReceipt(receiptPath, JSON.stringify({ operation: '归档后重新设置', completed: false, published: observedNewPublication, restored, ...receipt }), { mode: 0o600 }); } catch { receiptRecorded = false; }
-      if (restored && !receiptRecorded) throw new VaultError(`归档后重新设置未完成；原active文件已逐项核对SHA恢复，但失败收据未更新，请管理员核对 ${directory}/receipt.json；不得视为成功`);
-      if (!restored) throw new VaultError(`归档后重新设置未完成，原active条目未全部恢复；请管理员依据 ${directory}/receipt.json 恢复，原件未删除，不得视为成功`);
+      if (restored && !receiptRecorded) throw new VaultError(`归档后重新设置未完成；原active文件已逐项验证SHA恢复，但失败收据未更新，请管理员检查 ${directory}/receipt.json；不能视为成功`);
+      if (!restored) throw new VaultError(`归档后重新设置未完成，原active条目未全部恢复；请管理员依据 ${directory}/receipt.json 恢复，原件未删除，不能视为成功`);
       throw new VaultError('归档后重新设置未完成；已恢复同名原active文件，本次新元数据已撤销，请修复故障后重试');
     }
   }
@@ -400,7 +400,7 @@ export class FileVault implements Vault {
       if (!SecretRecord.safeParse(metadata).success || !metadata.set_by || !metadata.set_at) throw new VaultError('设置人的身份或时间不合认证元数据规则');
       const entry = logical + '.' + randomBytes(12).toString('hex');
       try { await this.put(entry, input.value); }
-      catch { throw new VaultError('密钥值封存未完成；请核对主密钥、目录和容量'); }
+      catch { throw new VaultError('密钥值封存未完成；请检查主密钥、目录和容量'); }
       const cipher = await readVerifiedFile(this.#path(entry), MAX_SEALED_BYTES);
       const rows = (previous?.versions ?? []).map(row => ({ ...row, current: false }));
       rows.push({ metadata, sealed_entry: entry, sealed_sha256: createHash('sha256').update(cipher.bytes).digest('hex'), current: true });
@@ -410,11 +410,11 @@ export class FileVault implements Vault {
       try { await this.#writeMetadata({ name: input.name, versions: rows }); }
       catch (error) {
         try { await this.remove(entry); }
-        catch { throw new VaultError('元数据未发布，新封存值清理未完成；请管理员核对密钥库'); }
+        catch { throw new VaultError('元数据未发布，新封存值清理未完成；请管理员检查密钥库'); }
         throw error;
       }
       try { for (const row of removed) await this.remove(row.sealed_entry); }
-      catch { throw new VaultError('密钥元数据已更新，历史值清理未完成；请管理员核对密钥库'); }
+      catch { throw new VaultError('密钥元数据已更新，历史值清理未完成；请管理员检查密钥库'); }
       return metadata;
     });
   }
@@ -429,7 +429,7 @@ export class FileVault implements Vault {
       for (const row of state.versions) row.sealed_sha256 = null;
       await this.#writeMetadata(state);
       try { for (const entry of removed) await this.remove(entry); }
-      catch { throw new VaultError('密钥已撤回，历史值清理未完成；请管理员核对密钥库'); }
+      catch { throw new VaultError('密钥已撤回，历史值清理未完成；请管理员检查密钥库'); }
       return latest.metadata;
     });
   }

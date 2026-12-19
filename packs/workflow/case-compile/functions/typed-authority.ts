@@ -33,7 +33,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  for(const [index,step]of slots.steps.entries()){
   const at=`/steps/${index}`,entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(p=>p.object===step.object&&p.method===step.method);
   if(!entry||!allowed)continue;
-  const a=entry.authority;if(!a){note(entry.sourcePointer??at,'缺 runtime-contract@2 的类型、角色闭集、效果表和来源引用；旧合约一律未核对');continue;}
+  const a=entry.authority;if(!a){note(entry.sourcePointer??at,'缺 runtime-contract@2 的类型、角色闭集、效果表和来源引用；旧合约一律未检查');continue;}
   effectUse(a,at);
   const bound=bindArguments(entry,step,at,new Set(Object.entries(allowed.parameters).filter(([,role])=>role==='executor_return').map(([name])=>name)));for(const problem of bound.problems)note(problem.pointer,problem.message,'fail');
   const omitted=new Set(allowed.unsupplied??[]);
@@ -42,12 +42,12 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
    const problem=cellInput(step)&&v.pointer===at+'/args/0'?null:valueProblem(p.type,v.value);if(problem)note(v.pointer,problem,'fail');
    if(p.role==='host_shell'&&!a.effects.some(e=>e.allowed_literals.includes(String(v.value))||hostProgramLine(e.allowed_programs,String(v.value),cellInput(step)&&v.pointer===at+'/args/0')))note(v.pointer,'主机命令既不在合约效果表的完整字面允许集合，也不是声明程序的静态命令','fail');
    if(p.role==='device_cli'){
-    if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未核对；修正 case_index 的明确声明后重核');continue;}
+    if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未检查；修正 case_index 的明确声明后重检');continue;}
     const parsed=resolution.byLine.get(String(v.value));const matches=parsed?[parsed]:[];
     if(matches.length!==1)continue;
     const identity=matches[0];if(step.cleanup!==true&&knownIds.length&&!keys.has(definitionKey(identity)))note(v.pointer,'计划命令与用例明确声明的命令身份不一致（已核显式类型化替换）','fail');
     const destroys=destructiveHit(contract,identity.path);
-    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中运行器合约的破坏性命令声明（${destroys}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。自动化测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置和 no 形式收尾`,'fail');
+    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中执行器合约的破坏性命令声明（${destroys}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置和 no 形式收尾`,'fail');
     else if(!a.effects.some(e=>e.commands!==undefined?scopeAllows(contract,e,identity.path)&&e.commands.some(i=>!isCommandTemplate(identity)&&identityKey(replacedIdentity(i,slots))===identityKey(identity)):scopeAllows(contract,e,identity.path))){
      const unresolved=isCommandTemplate(identity)&&a.effects.some(effect=>scopeAllows(contract,effect,identity.path)&&effect.commands?.some(candidate=>definitionKey(candidate)===definitionKey(identity)));
      note(v.pointer,unresolved?'效果只允许逐条完整值，单格模板的实际值尚未取得':contract.destructive===undefined?'完整命令身份不在合约声明范围与逐条允许集合的交集；合约也没有破坏性命令声明，设备命令不能按命令树放行':'完整命令身份不在合约声明范围与逐条允许集合的交集',unresolved?'inconc':'fail');
@@ -78,7 +78,7 @@ export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile
  // Flat callers keep their existing boundary; a block carrier must be lowered even when its steps is empty.
  if(slots.blocks?.length){
   const parsed=readSlots(slots);
-  if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要完整结构计划：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正完整 blocks 结构计划，再执行类型化地址核对");
+  if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要完整结构计划：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正完整 blocks 结构计划，再执行类型化地址检查");
   slots=parsed.slots;
  }
  const resolved=planCommands(contract,profile,slots,catalog);
@@ -151,7 +151,7 @@ export function humanGapLocation(document: string, pointer: string): string {
   return parts.length > 2 ? `第 ${block} 块${field}` : `第 ${block} 块`;
  }
  if (parts[0] === 'block_context') {
-  const label: Readonly<Record<string, string>> = { preconditions: '前置声明', causal_links: '因果声明', responders: '应答者声明' };
+  const label: Readonly<Record<string, string>> = { preconditions: '预置条件声明', causal_links: '因果声明', responders: '应答者声明' };
   const index = oneBased(parts[2]);
   if (label[parts[1]] === undefined) return doc;
   return index === null ? `${label[parts[1]]}（${pointer}）` : `${label[parts[1]]}第 ${index} 条（${pointer}）`;
@@ -179,6 +179,6 @@ export function humanGapLocation(document: string, pointer: string): string {
  return doc;
 }
 export const authorityRecovery = (gaps: readonly AuthorityGap[]): string => {
- const repair=gaps.some(gap=>gap.verdict==='fail')?'当前运行者按上述位置和未完成义务补齐作者命令、合法参数及逆序清理，再重新核验；不得改动已冻结的执行器配置来绕过':'当前运行者按上述位置请求产品包、合约或测试环境的管理员补齐相应事实；产品命令规则更新后，由管理员重新生成该构建的手册和命令树，再开新运行';
- return `缺少原合约的类型与效果事实或不符合显式授权：${gaps.map(gap => `${humanGapLocation(gap.document, gap.pointer)}：${gap.message}`).join('；')}。下一步：${repair}；按现行执行器规则核对。不得改动已冻结的执行器配置来绕过。Hub 为缺失事实绑定具名对象与期限；当前不生成或派发自动化用例 Excel。`;
+ const repair=gaps.some(gap=>gap.verdict==='fail')?'当前运行者按上述位置和未完成义务补齐作者命令、合法参数及逆序清理，再重新验证；不能改动已冻结的执行器配置来绕过':'当前运行者按上述位置请求产品包、合约或测试环境的管理员补齐相应事实；产品命令规则更新后，由管理员重新生成该构建的手册和命令树，再新建运行';
+ return `缺少原合约的类型与效果事实或不符合显式授权：${gaps.map(gap => `${humanGapLocation(gap.document, gap.pointer)}：${gap.message}`).join('；')}。下一步：${repair}；按现行执行器规则检查。不能改动已冻结的执行器配置来绕过。Hub 为缺失事实绑定具名对象与期限；当前不生成或派发自动化用例 Excel。`;
 };

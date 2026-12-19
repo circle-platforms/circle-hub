@@ -63,7 +63,7 @@ test('ready: both runs open in order, the plan run binds the recompose run after
 test('not ready: installed skill mismatch, refused starts and bad arguments stop cleanly', async () => {
   const { root, at } = await setup({ 'case-compile': '3.21.7', recompose: '1.3.0' });
   const h = hub({ list_task_packs: packs() }), r0 = await run(argv(at('o.json')), h.connect, root);
-  assert.equal(r0.code, 69); assert.equal(r0.out, '无法编译：本机 case-compile 技能是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译\n'); assert.equal(h.calls.length, 1);
+  assert.equal(r0.code, 69); assert.equal(r0.out, '无法编译：本机 case-compile skill 是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译\n'); assert.equal(h.calls.length, 1);
 
   const s2 = await setup();
   const refused = said({ call_result: 'error', errors: [{ code: 'case-compile.profile_invalid', message: '运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b', fix: '/bed：绑定属于 bed-b 的运行环境配置命名文档', path: '/inputs/profile' }] }, true);
@@ -160,7 +160,7 @@ test('each booking supplies its own documents, and wrong documents, absent decla
 test('a booking whose executor registers no rule or configuration document is refused with the environment named and the administrator\'s command written out, without the name of a slot beyond the command', async () => {
   const { root, at } = await setup();
   const held = { leases: [{ prefix: 'bed/', packs: ['test-bed@1.0.0'], registrations: [], held: [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: null, run: BOOKING, jobs: [], mine: true }] }], observations: [] };
-  const COMMAND = '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译。';
+  const COMMAND = '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的“连接”页填写，再开编译。';
   for (const [name, row, missing, extra] of [
     ['both', { inputs: {}, manifest: BED_DOCS.inventory }, '执行器规则和运行环境配置', { context: held }],
     ['the rule', { inputs: { profile: BED_DOCS.profile }, manifest: BED_DOCS.inventory }, '执行器规则', { context: held }],
@@ -185,7 +185,7 @@ test('judge selection: default plumb vs explicit model vs explicit jev and stdin
   const usual = await run(argv(at('p.json')), hub(answers).connect, root);
   assert.equal(usual.code, 0); assert.equal('judge' in (await read('p.json')), false);
   const missing = await run(argv(at('a.json')).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb'), hub(answers).connect, root);
-  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有使用者明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n');
+  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n');
   assert.equal((await run(argv(at('b.json'), ['--judge', 'gpt']), hub(answers).connect, root)).code, 64);
 
   const events: string[] = [], ho = hub(answers);
@@ -215,15 +215,15 @@ test('not ready preconditions report in deterministic order without running anyt
   const h1 = hub({ list_task_packs: said({ call_result: 'ok', packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0' }] }) });
   const r1 = await run(argv(s1.at('o.json')), h1.connect, s1.root, ['synthetic-token-1234']);
   assert.equal(r1.code, 69);
-  assert.equal(r1.out, ['无法编译：当前账户没有分配 recompose 工作流；下一步：请管理员为该账户或所在团队分配 recompose（Hub 上还没有发布时先发布）', '本机 case-compile 技能是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译', MISSING_KEY].join('；另：') + '\n');
+  assert.equal(r1.out, ['无法编译：当前账户没有分配 recompose 工作流；下一步：请管理员为该账户或所在团队分配 recompose（Hub 上还没有发布时先发布）', '本机 case-compile skill 是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译', MISSING_KEY].join('；另：') + '\n');
   assert.equal(existsSync(s1.at('o.json')), false);
 
   const s2 = await setup({ recompose: '1.2.0' });
   const r2 = await run(argv(s2.at('p.json')), hub({ list_task_packs: packs() }).connect, s2.root);
-  assert.equal(r2.out, ['无法编译：本机 recompose 技能是 1.2.0，Hub 发布的是 1.3.0；下一步：重装 1.3.0 再开编译', `本机没有装 case-compile 技能（${join(s2.root, 'case-compile')}）；下一步：使用者用客户端的技能安装从 Hub 装上 case-compile 技能 3.22.0（Hub 发布的版本），再开编译`].join('；另：') + '\n');
+  assert.equal(r2.out, ['无法编译：本机 recompose skill 是 1.2.0，Hub 发布的是 1.3.0；下一步：重装 1.3.0 再开编译', `本机没有装 case-compile skill（${join(s2.root, 'case-compile')}）；下一步：用户用客户端的 skill 安装从 Hub 装上 case-compile skill 3.22.0（Hub 发布的版本），再开编译`].join('；另：') + '\n');
 
   const s3 = await setup({ 'case-compile': '3.22.0' });
-  assert.equal((await run(argv(s3.at('c.json')), hub({ list_task_packs: packs() }).connect, s3.root)).out, `无法编译：本机没有装 recompose 技能（${join(s3.root, 'recompose')}）；下一步：使用者用客户端的技能安装从 Hub 装上 recompose 技能 1.3.0（Hub 发布的版本），再开编译\n`);
+  assert.equal((await run(argv(s3.at('c.json')), hub({ list_task_packs: packs() }).connect, s3.root)).out, `无法编译：本机没有装 recompose skill（${join(s3.root, 'recompose')}）；下一步：用户用客户端的 skill 安装从 Hub 装上 recompose skill 1.3.0（Hub 发布的版本），再开编译\n`);
   assert.equal((await run(modelArgv(s1.at('m.json')), hub({ list_task_packs: packs() }).connect, s1.root, ['synthetic-token-1234'])).code, 69);
   assert.equal((await run(argv(s3.at('none.json')), hub({ list_task_packs: said({ call_result: 'ok', packs: [] }) }).connect, (await setup({})).root)).out.includes('当前账户没有分配 case-compile 工作流'), true);
 });
@@ -236,11 +236,11 @@ test('booking_acquired and --autoid persist as declared', async () => {
   assert.deepEqual([withFlag.booking, withFlag.booking_acquired, withFlag.schema, Object.hasOwn(withoutFlag, 'booking_acquired'), (JSON.parse(taken.out.split('\n')[1]!) as Record<string, unknown>).booking_acquired], [BOOKING, true, 'open-compile@1', false, true]);
   assert.deepEqual(Object.keys(withFlag).filter((k) => k !== 'booking_acquired'), Object.keys(withoutFlag));
   for (const value of ['true', 'no', 'YES']) assert.equal((await run(argv(at(`${value}.json`), ['--booking-acquired', value]), hub({}).connect, root)).code, 64);
-  assert.match((await run(argv(at('twice.json'), ['--booking-acquired', 'yes', '--booking-acquired', 'yes']), hub({}).connect, root)).out, /^无法编译：开运行工具的参数不对（选项 --booking-acquired 必须只写一次且紧跟一个值）/);
+  assert.match((await run(argv(at('twice.json'), ['--booking-acquired', 'yes', '--booking-acquired', 'yes']), hub({}).connect, root)).out, /^无法编译：创建运行工具的参数不对（选项 --booking-acquired 必须只写一次且紧跟一个值）/);
 
   const single = SCOPED_REOPEN.scope.cases[0]!, ha = hub(answers);
   assert.equal((await run(argv(at('single.json'), ['--autoid', single]), ha.connect, root)).code, 0);
-  assert.deepEqual([ha.calls[1]!.args.parameters, ha.calls[2]!.args.parameters, (await read('single.json')).autoid], [{ scope: { words: `单条原始用例 ${single}`, cases: [single] } }, { autoid: single }, single]);
+  assert.deepEqual([ha.calls[1]!.args.parameters, ha.calls[2]!.args.parameters, (await read('single.json')).autoid], [{ scope: { words: `单条测试用例 ${single}`, cases: [single] } }, { autoid: single }, single]);
   await writeFile(at('scope.json'), JSON.stringify(SCOPED_REOPEN.scope));
   assert.equal((await run(argv(at('bad1.json'), ['--autoid', single, '--scope', at('scope.json')]), hub({ list_task_packs: packs() }).connect, root)).code, 64);
   assert.equal((await run(argv(at('bad2.json'), ['--autoid', single, '--exclude', SCOPED_REOPEN.exclude.join(',')]), hub({ list_task_packs: packs() }).connect, root)).code, 64);
@@ -450,7 +450,7 @@ test('preflightAutomationEnvironment: several fitting environments are already b
   assert.equal(several.selected_bed_id, undefined, 'nothing is chosen for him');
   assert.deepEqual(asked, []);
   assert.match(several.message, /2 套符合这次需求的测试环境：bed-a.*bed-b/);
-  assert.match(several.message, /请使用者选这次用哪一套，不替他选/);
+  assert.match(several.message, /请用户选这次用哪一套，不替他选/);
   assert.doesNotMatch(several.message, FORCING);
   assert.doesNotMatch(several.message, /run_|bed-c|bed-d/, 'the sentence names the environments he holds and no number of a booking');
 });

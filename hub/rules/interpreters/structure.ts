@@ -154,7 +154,7 @@ export const structureInterpreter = defineInterpreter({
     const fallback: OutcomeBase = { tier: tierOf(table), grounds: [] };
     const nodes = locate(subject, table.nodes ?? '$');
     if (nodes.missing) return [unresolved(fallback, 'missing_input', `被判对象里没有 ${table.nodes ?? '$'}（缺失，不同于空列表）`)];
-    if (nodes.selected.length === 0) return [pass(fallback, `${table.nodes ?? '$'} 是空的，没有要核对的节点`, { data: { checked: 0, nodes: 0 } })];
+    if (nodes.selected.length === 0) return [pass(fallback, `${table.nodes ?? '$'} 是空的，没有要检查的节点`, { data: { checked: 0, nodes: 0 } })];
     const visited: Visited[] = [];
     // The first subtree the limits kept out, and how many: what was not examined stays unknown, never silently skipped.
     let stopped: { pointer: string; depth: boolean } | undefined;
@@ -257,13 +257,13 @@ export const structureInterpreter = defineInterpreter({
     if (stopped) {
       const limit = stopped.depth ? `超过 ${MAX_DEPTH} 层` : `超过 ${MAX_NODES} 个节点`;
       outcomes.push(
-        unresolved(fallback, 'budget_exhausted', `结构检查在 ${stopped.pointer} 处停下（${limit}），之后的 ${notExamined} 棵子树没有核对，唯一键也只在已核对的节点里比较`, {
+        unresolved(fallback, 'budget_exhausted', `结构检查在 ${stopped.pointer} 处停下（${limit}），之后的 ${notExamined} 棵子树没有检查，唯一键也只在已检查的节点里比较`, {
           pointer: stopped.pointer,
           data: { not_examined: notExamined, examined: visited.length, max_depth: MAX_DEPTH, max_nodes: MAX_NODES },
         }),
       );
     }
-    if (outcomes.length === 0) return [pass(fallback, '没有节点适用表中的规则，无需核对', { data: { checked: 0, nodes: visited.length } })];
+    if (outcomes.length === 0) return [pass(fallback, '没有节点适用表中的规则，无需检查', { data: { checked: 0, nodes: visited.length } })];
     return outcomes;
   },
 });

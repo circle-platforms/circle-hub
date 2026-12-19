@@ -52,15 +52,15 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: "rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`))",
-  snippetSha256: '9b54d5045e735a3e3a55dc314df7220a25f690b72fcc049901e330712e9317a9',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。',
+  snippetSha256: '3110841bc23aebcfe3f4976f809cc46378f53bfbbc54cda12aabadd0ccd938a6',
+  reviewer: 'Claude', date: '2026-12-19',
+  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：仅同类函数内文案统一，调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: 'ad5cbbad6428876326c49d3b4d3fa4ce10c29fbabf63e33ab908edb0eea8b27d',
-  reviewer: 'Claude', date: '2026-12-18',
-  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-18 复核（决定 264）：同一函数里盲审由当场派出改为等空位再派，调用本身没有变。',
+  snippetSha256: '20e8fee16b6693e23973124cdcec0426e6ad96c00532510b3ce01c7e158dfb1c',
+  reviewer: 'Claude', date: '2026-12-19',
+  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核（合并决定 264 与术语统一）：盲审由当场派出改为等空位再派，仅同类函数内文案统一，调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(temporary, path)',

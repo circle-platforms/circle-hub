@@ -102,10 +102,10 @@ async function loadPacks(session: Session, definition: Definition, base: string)
     } else if (!await hub.registry.resolve(entry.ref)) throw new CliError('包版本尚未发布，须补充 directory');
     const dependencies = [...entry.dependsOn];
     for (const dependency of manifest?.dependencies ?? []) {
-      if (dependency.space) throw new UsageError('部署发布不能引用个人空间的技能');
+      if (dependency.space) throw new UsageError('部署发布不能引用个人空间的 skill');
       const candidates = definition.packs.filter(p => p.ref.split('@')[0] === dependency.pack);
       const ref = dependency.version ? `${dependency.pack}@${dependency.version}` : candidates.length === 1 ? candidates[0].ref : undefined;
-      if (!ref) throw new UsageError('技能依赖须有明确版本或在部署文件中列出明确版本');
+      if (!ref) throw new UsageError('skill 依赖须有明确版本或在部署文件中列出明确版本');
       dependencies.push(ref);
     }
     for (const dependency of manifest?.embeds ?? []) dependencies.push(`${dependency.pack}@${dependency.version}`);
@@ -150,7 +150,7 @@ async function readDeploymentState(session: Session): Promise<DeploymentState> {
     let source: ResourceRecord;
     try { source = ResourceRecord.parse(parseStrictJson(Buffer.from(bytes).toString('utf8'))); }
     catch { throw new CliError('资源定义原件不合格式，不能导出'); }
-    if (source.id !== listing.id || sha256Hex(bytes) !== decision!.body.bound) throw new CliError('资源定义完整性核对错误');
+    if (source.id !== listing.id || sha256Hex(bytes) !== decision!.body.bound) throw new CliError('资源定义完整性验证错误');
     resources.push({ id: source.id, definition: resourceDefinition(source), enabled: listing.enabled });
     const assigned = await records.authorizations.teamsOf(by, 'resource', source.id);
     for (const team of assigned.teams) resourceAssignments.push({ resource: source.id, team: team.id });
@@ -271,7 +271,7 @@ export async function applyDeployment(session: Session, input: unknown, base = s
     }
     const installSkill = async (ref: string) => {
       const published = await hub.registry.resolve(ref);
-      if (published?.kind !== 'skill') throw new CliError('只有通用技能可以 install');
+      if (published?.kind !== 'skill') throw new CliError('只有通用 skill 可以 install');
       if ((await hub.registry.installedSkills()).some(entry => `${entry.info.id}@${entry.info.version}` === ref)) return;
       await hub.registry.install(by, ref); report.created++;
     };
@@ -318,7 +318,7 @@ export async function applyDeployment(session: Session, input: unknown, base = s
       if (found) { compare('documents', index, { sha256: found.sha256, mediaType: found.mediaType, fileName: found.fileName }, { sha256: document.sha256, mediaType: document.mediaType, fileName: document.fileName }); continue; }
       const result = await hub.docs.put(by, document.name, Buffer.from(document.bytesBase64, 'base64'), { fileName: document.fileName, mediaType: document.mediaType });
       report.created += Number(result.created);
-      if (result.findings) throw new CliError('命名文档含待处理凭据，未确认可用；请管理员核对来源扫描');
+      if (result.findings) throw new CliError('命名文档含待处理凭据，未确认可用；请管理员检查来源扫描');
       if (!result.created) report.skipped++;
       current.documents.push(document);
     }
@@ -393,7 +393,7 @@ export async function applyCommand(session: Session, args: readonly string[]): P
   const report = await applyDeployment(session, input, dirname(file));
   for (const difference of report.differences) session.out(`${difference.section}[${difference.index}] 与现状不同：${difference.fields.join('、')}；未覆盖`);
   for (const task of report.syncTasks) session.out('知识同步后台任务 ' + task.id + '；产品 ' + task.product + '；版本线 ' + (task.line ?? '使用产品声明的默认选择') + '；查询进度：' + task.progressCommand);
-  for (const target of report.syncCurrent) session.out('知识同步已核对到最新：' + target.product + '；版本线 ' + (target.line ?? '使用产品声明的默认选择'));
+  for (const target of report.syncCurrent) session.out('知识同步已检查到最新：' + target.product + '；版本线 ' + (target.line ?? '使用产品声明的默认选择'));
   // The definition holds no password or token (decision 212 retired the invitation codes, which used to let such an account in).
   for (const account of report.withoutPassword) session.out(`账户 ${account.name}（${account.id}）还没有密码，不能登录控制台，客户端的连接也无法在浏览器里确认；请管理员运行 circle-hub user password-reset ${account.id} 设置初始密码，或运行 circle-hub token issue ${account.id} 签发令牌，让客户端用令牌连接`);
   for (const missing of report.missingConfiguration) session.out(`缺少配置：${missing}`);

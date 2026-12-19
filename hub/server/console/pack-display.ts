@@ -36,7 +36,7 @@ export const packPath = (pack: { id: string; kind: PackKind }): string => (pack.
 
 export function packPurpose(kind:PackKind):string{
  if(kind==='workflow')return '要完成一项有验收要求的任务，选择工作流；客户端依照做法执行，Hub 按声明的验收要求核验提交结果。';
- if(kind==='skill')return '要让客户端遵循一套通用做法，选择通用技能；技能不设验收要求，不单独启动核验任务。';
+ if(kind==='skill')return '要让客户端遵循一套通用做法，选择通用 skill；skill 不设验收要求，不单独启动核验任务。';
  if(kind==='system')return '要读取一种业务系统，先发布业务系统接入，再在连接页配置具体系统；接入包声明访问方式和允许的只读接口。';
  return '要提供产品的版本、构建与知识来源，选择产品知识来源；启用后按其声明读取。';
 }
@@ -50,8 +50,8 @@ export function publication(ctx: PageContext, kind: PackKind = publishingKind(ct
 }
 
 /** What the two delivery rules mean, from the model's definition of done (V06) in plain words (issue 229). */
-export const DONE_RULE_NOTE='记账型：每个条目都有了结果就交付，不要求每项都正确；结果只显示已交付和各分区的数量，不显示“通过”。门禁型：同一任务、同一产物的全部必需的要求项都正确才交付。';
+export const DONE_RULE_NOTE='记账型：每个条目都有了结果就交付，不要求每项都正确；结果只显示已交付和各分区的数量，不显示“通过”。门禁型：同一任务、同一产物的全部必需的要求都正确才交付。';
 /** Who may produce the result of a requirement (W02): the formal names stay, this says what they stand for. */
-export const ACCEPTED_PRODUCER_NOTE='这项要求认哪一类结论：事实是规则算出的；判断是模型给出的；独立判断是另一个模型给出的，不是起草者自己，是否独立按工作流的规定核对。';
+export const ACCEPTED_PRODUCER_NOTE='这项要求认哪一类结论：事实是规则算出的；判断是模型给出的；独立判断是另一个模型给出的，不是起草者自己，是否独立按工作流的规定检查。';
 export const doneRuleHead=():Html=>tooltip(axisUiLabel('done_rule'),DONE_RULE_NOTE);
 export const acceptedProducerHead=():Html=>tooltip(axisUiLabel('accepted_producer'),ACCEPTED_PRODUCER_NOTE);

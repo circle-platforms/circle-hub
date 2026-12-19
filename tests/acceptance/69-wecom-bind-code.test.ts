@@ -140,7 +140,7 @@ test('填码被拒：不是 6 位数字（400，写明填的是什么）、码�
   const typeCode = async (web: ConsoleClient, code: string) => submit(web, codeForm((await mySettings(web)).html)!, { code });
   const malformed = await typeCode(webA, '12ab');
   assert.equal(malformed.status, 400);
-  assert.match(pageText(malformed.body), /参数无效：绑定码是 6 位数字，这次填的是「12ab」/);
+  assert.match(pageText(malformed.body), /参数无效：绑定码是 6 位数字，这次填的是“12ab”/);
   const issued = await codeFor(story, adapter, SENDER_A);
   for (let i = 0; i < 5; i += 1) {
     const wrong = await typeCode(webA, otherThan(issued.code));

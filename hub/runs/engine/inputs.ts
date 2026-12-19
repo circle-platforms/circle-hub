@@ -161,7 +161,7 @@ export async function bindInputs(
         const existence = typeof artifacts.records === 'function' ? disclosedExistence(user.id, await artifacts.records(ref.sha256)) : 'neutral';
         if (existence === 'neutral') { gone(path, 'source absent or not readable by the caller'); return null; }
         const exists = existence === 'exists';
-        missingAt(exists, path, `原件 src:${ref.sha256}`, exists ? 'source not readable by the caller' : 'no such source', exists ? '请上传者或管理员把这份原件分享给你，或换一份你能读的原件' : '核对摘要；先用 upload_file 上传，再用它返回的引用');
+        missingAt(exists, path, `原件 src:${ref.sha256}`, exists ? 'source not readable by the caller' : 'no such source', exists ? '请上传者或管理员把这份原件分享给你，或换一份你能读的原件' : '检查摘要；先用 upload_file 上传，再用它返回的引用');
         return null;
       }
       if (source.bytes === null) {
@@ -201,7 +201,7 @@ export async function bindInputs(
         const existence = await recordExistence(store, user.id, stored);
         if (existence === 'neutral') { gone(path, 'record not visible to the caller'); return null; }
         const exists = existence === 'exists';
-        missingAt(exists, path, `记录 rec:${ref.record}`, exists ? 'record not visible to the caller' : 'no such record', exists ? '请记录所在运行的运行者分享给你，或换一条你能读的记录' : '核对记录摘要');
+        missingAt(exists, path, `记录 rec:${ref.record}`, exists ? 'record not visible to the caller' : 'no such record', exists ? '请记录所在运行的运行者分享给你，或换一条你能读的记录' : '检查记录摘要');
         return null;
       }
       if(record.kind==='source_artifact'){
@@ -301,7 +301,7 @@ export async function bindInputs(
       const observation=read.absent;
       // The same number can name another kind of object of that system: what else this workflow reads there is the next step.
       const others=workflow.workflow.inputs.filter(input=>input.slot!==slot.slot).flatMap(input=>input.accepts).filter(type=>type.startsWith(observation.system+':'));
-      const next=others.length?`核对编号或名称；同一个编号可能是这个系统的另一类对象，这个工作流还能读：${others.join('、')}`:null;
+      const next=others.length?`检查编号或名称；同一个编号可能是这个系统的另一类对象，这个工作流还能读：${others.join('、')}`:null;
       // D05 R[3]: the absence is a determined observation and can be bound. A run that only reads keeps it for an input it can
       // do without; an input the run needs, or a run with requirements to judge, cannot go on without the object.
       if(slot.required||workflow.requirements.length>0) {
@@ -312,7 +312,7 @@ export async function bindInputs(
     }
     const chosen = read.artifacts.find((a) => a.name === EXTERNAL_ARTIFACT.content) ?? read.artifacts.find((a) => a.name === EXTERNAL_ARTIFACT.original);
     if (chosen === undefined) {
-      readFailed(path, `读取 ${id} 没有给出原件或内容件`, '由系统包负责人核对这类外部对象的读取声明和投影后重读', 'the read gave no original or content artifact');
+      readFailed(path, `读取 ${id} 没有给出原件或内容件`, '由系统包负责人检查这类外部对象的读取声明和投影后重读', 'the read gave no original or content artifact');
       return null;
     }
     const source = await artifacts.source(user, chosen.artifact.body.sha256, { consumer: 'function',record:chosen.artifact.digest });

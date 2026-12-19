@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     id: 'board_with_metrics',
     source: 'author',
     check: 'board',
-    note: '合成样例：20 个用例中无期望 1、已判断 19 且含糊 0、负面 1；指标写在结论数据里',
+    note: '合成样例：20 个用例中无预期结果 1、已判断 19 且含糊 0、负面 1；指标写在结论数据里',
     subject: within,
     expect: [{ verdict: 'pass', item: '10.6.1/SSL', tier: 'advisory' }],
   });
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
     id: 'within_thresholds',
     source: 'author',
     check: 'thresholds',
-    note: '合成样例：已判断 19 个、含糊 0 个；无期望和负面各 5.0%——等于上限不算越界，高于下限，记通过（提示档）',
+    note: '合成样例：已判断 19 个、含糊 0 个；无预期结果和负面各 5.0%——等于上限不算越界，高于下限，记通过（提示档）',
     subject: within,
     expect: [{ verdict: 'pass', item: '10.6.1/SSL', tier: 'advisory' }],
   });
@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     id: 'counts_inconsistent',
     source: 'author',
     check: 'board',
-    note: '合成样例：分组的无期望结果数（5）多于用例总数（3），被判对象自相矛盾，指标不可信，记未通过（提示档）',
+    note: '合成样例：分组的无预期结果数（5）多于用例总数（3），被判对象自相矛盾，指标不可信，记未通过（提示档）',
     subject: inconsistent,
     expect: [{ verdict: 'fail', code: 'quality-board.counts_inconsistent', item: '10.6.1/HA', tier: 'advisory' }],
   });
@@ -73,7 +73,7 @@ async function main(): Promise<void> {
     id: 'thresholds_exceeded',
     source: 'author',
     check: 'thresholds',
-    note: '合成样例：无期望结果占 40.0% 超过上限 5.0%，已判断 6 个中含糊 3 个占 50.0% 超过上限 5.0%，负面用例占 0.0% 低于下限 2.0%——一个分组三个提示档的未通过',
+    note: '合成样例：无预期结果占 40.0% 超过上限 5.0%，已判断 6 个中含糊 3 个占 50.0% 超过上限 5.0%，负面用例占 0.0% 低于下限 2.0%——一个分组三个提示档的未通过',
     subject: exceeded,
     expect: [
       { verdict: 'fail', code: 'quality-board.missing_expected', item: '10.6.1/WebUI', tier: 'advisory' },
@@ -87,7 +87,7 @@ async function main(): Promise<void> {
     id: 'totals_consistent',
     source: 'author',
     check: 'totals',
-    note: '合成样例：合计覆盖 23 个用例，其中无期望 2、负面 2、含糊未判断 23；只覆盖用例索引收录范围',
+    note: '合成样例：合计覆盖 23 个用例，其中无预期结果 2、负面 2、含糊未判断 23；只覆盖用例索引收录范围',
     subject: subjectOf([
       facetRow({ line: '10.6.1', module: 'SSL', has_expected: false, vague_expected: false, negative: true }, 2),
       facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: true, negative: false }, 1),

@@ -32,7 +32,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<模型>",
+      "placeholder": "<model>",
       "type": "text"
     },
     {
@@ -40,7 +40,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<CA证书>",
+      "placeholder": "<ca_cert_pem>",
       "type": "path"
     },
     {
@@ -104,7 +104,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<请求JSON>",
+      "placeholder": "<request_json>",
       "type": "path"
     },
     {

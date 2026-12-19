@@ -265,20 +265,20 @@ test('a round that renewed is counted in the Hub\'s telemetry as a background ro
     await all.renewal.round();
     assert.equal(rows.length, 1);
     assert.deepEqual([rows[0]!.name, rows[0]!.origin, rows[0]!.is_root, rows[0]!.level], ['renew-bot-credential', 'background', true, 'default']);
-    assert.equal(rows[0]!.status_message, '2 位成员有请求：续了 2，不再续 0，宿主没收 0，失败 0');
+    assert.equal(rows[0]!.status_message, '2 位用户有请求：续了 2，不再续 0，宿主没收 0，失败 0');
     assert.equal(rows[0]!.user_id, null, 'a renewal is no call of the member: no member is on the round');
     const some = round({ named: [ALICE, BOB], takes: () => ({ status: 200, body: { renewed: false } }) });
     some.call(ALICE);
     await some.renewal.round();
     assert.equal(rows.length, 2);
     assert.equal(rows[1]!.level, 'warning');
-    assert.match(rows[1]!.status_message ?? '', /2 位成员有请求：续了 0，不再续 1，宿主没收 1/);
+    assert.match(rows[1]!.status_message ?? '', /2 位用户有请求：续了 0，不再续 1，宿主没收 1/);
     // A member who may no longer use his bot is where his chain ends, and no fault
     const ended = round({ named: [ALICE], mayUse: () => false });
     ended.call(ALICE);
     await ended.renewal.round();
     assert.equal(rows.length, 3);
-    assert.deepEqual([rows[2]!.level, rows[2]!.status_message], ['default', '1 位成员有请求：续了 0，不再续 1，宿主没收 0，失败 0']);
+    assert.deepEqual([rows[2]!.level, rows[2]!.status_message], ['default', '1 位用户有请求：续了 0，不再续 1，宿主没收 0，失败 0']);
     await round({ named: [] }).renewal.round();
     assert.equal(rows.length, 3, 'nobody working, nothing counted');
   } finally {

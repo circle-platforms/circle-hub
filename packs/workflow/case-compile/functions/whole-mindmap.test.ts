@@ -39,7 +39,7 @@ test('an item whose resubmitted plan differs from its frozen plan is refused', (
   const inputs = twoCases(); const bytes = generateWorkbookSet(inputs);
   const changed = structuredClone(inputs[1].slots); changed.steps[0] = { ...changed.steps[0], args: ['widget health interval 61'] };
   const result = check(itemInput(inputs, bytes, 1, changed));
-  assert.ok(result.some((row) => row.verdict === 'fail' && row.statement.includes(inputs[1].plan_run) && row.statement.includes('已受理版本不一致') && row.statement.includes('start_run 新开一次脚本编写运行')), JSON.stringify(result));
+  assert.ok(result.some((row) => row.verdict === 'fail' && row.statement.includes(inputs[1].plan_run) && row.statement.includes('已受理版本不一致') && row.statement.includes('start_run 新建一次脚本编写运行')), JSON.stringify(result));
 });
 
 test('a workbook read against one case, against another order, or one case missing from the frozen set is refused', () => {
@@ -413,7 +413,7 @@ test('parameters.exclude inside parameters.scope leaves those cases out of the r
   assert.deepEqual(reopened.items.map((item) => item.fields.autoid), [AUTOID], 'the excluded case of the scope is not compiled');
   assert.deepEqual([reopened.groups[0].scope?.words, reopened.groups[0].scope?.cases], [SCOPED_REOPEN.scope.words, SCOPED_REOPEN.scope.cases], 'the frozen scope is the whole one');
   assert.deepEqual(reopened.groups[0].scope?.out_of_scope.map((entry) => entry.autoid), [THIRD], 'an excluded case of the scope is not out of scope');
-  assert.match(JSON.stringify(reopened), /按开运行 scope 纳入 1 条，scope 里另有 1 条由 exclude 排除，另有 1 条未纳入本次范围/);
+  assert.match(JSON.stringify(reopened), /按创建运行 scope 纳入 1 条，scope 里另有 1 条由 exclude 排除，另有 1 条未纳入本次范围/);
   const outside = projectItems(recomposedStartInput(three, { scope: { words: '本次只编译第一条', cases: [AUTOID] }, exclude: [SECOND] })) as Scoped;
   assert.deepEqual([outside.error?.code, outside.error?.pointer], ['case-compile.invalid_parameter', '/parameters/exclude'], 'an exclude that names a case outside the scope is refused');
   assert.match(outside.error?.message ?? '', new RegExp(`exclude 里的 ${SECOND} 不在 parameters\\.scope\\.cases 里`));
@@ -437,7 +437,7 @@ test('parameters.exclude inside parameters.scope leaves those cases out of the r
   const whole = projectItems(recomposedStartInput(three, { scope: SCOPED_REOPEN.scope })) as Scoped;
   const addedExclude = projectItems(recomposedStartInput(three, { plan_run: 'run_plan', ...SCOPED_REOPEN }, [workbook, planResultOf(whole.items)])) as Scoped;
   assert.deepEqual([addedExclude.error?.code, addedExclude.error?.pointer], ['case-compile.workbook_context', '/parameters'], 'a merge run that excludes a case the plan run took is refused');
-  assert.match(addedExclude.error?.message ?? '', /选出 1 条用例，所核对的脚本编写运行受理了 2 条，两次运行的 parameters\.scope 或 parameters\.exclude 不一致/);
+  assert.match(addedExclude.error?.message ?? '', /选出 1 条用例，所检查的脚本编写运行受理了 2 条，两次运行的 parameters\.scope 或 parameters\.exclude 不一致/);
   assert.match(addedExclude.error?.fix ?? '', /相同的 parameters\.scope 和 parameters\.exclude/);
 });
 

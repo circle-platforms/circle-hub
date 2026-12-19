@@ -1,24 +1,24 @@
 {
   "schema": "pack@1",
   "id": "recompose-authority",
-  "version": "1.1.27",
+  "version": "1.1.28",
   "kind": "workflow",
-  "title": "recompose-authority",
-  "description": "独立重组工作阶段，非平台默认能力",
+  "title": "重组规范基线",
+  "description": "检查用例重组所依赖的产品规范声明、发布清单、发布授权与锁定摘要的绑定一致性，缺事实时点名补齐出口",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "dfd01b1ad6702ca57f9e4062dd7a1d56453630fc524299ab317ee3390309660f",
-      "size": 348
+      "sha256": "999fed4f6217535e3628505ffe253f6f666892094c109f69ecbe6ef5f59bf731",
+      "size": 537
     },
     {
       "path": "checks.json",
-      "sha256": "a4e26a8af5a8d7daec8b59373f9aa689983d70b72aa53d6a53cc26cabdac47d4",
-      "size": 416
+      "sha256": "b5be1e3ac295d45063878d7f0d595b0e559a21cc0fbf0c044096ec4bfd561521",
+      "size": 430
     },
     {
       "path": "functions/canonical-json.ts",
-      "sha256": "7b6ed816a84b9cc987dec0523309eb7348e0d172c78e33f6cfa9bcfee07d9e9c",
+      "sha256": "edab9acc07e0bf0829d711a1812e8ad198b759607a95830fa2bee99d65da05ea",
       "size": 1489
     },
     {
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9a24717143086c4eff3aa5b8c33f90053aabea219afc777d500ae36da271c71a",
-      "size": 5343
+      "sha256": "332d047462fd4939828fa6579a77d45c403c535a9bcc02d411bed70e5d62b28a",
+      "size": 5361
     },
     {
       "path": "functions/schema.ts",
@@ -53,13 +53,13 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "bdffdb7d353090e6b6a9f2d4208bba548c97ad63c28404aa943cdf64faf9bc7e",
-      "size": 10787
+      "sha256": "c3dc9bcf5641a5be57c3589034adbf892ead4896801e8adaeccaf9d27456f642",
+      "size": 11221
     },
     {
       "path": "requirements.json",
-      "sha256": "324fdb40ac25ce21dcf61bc27ba85f872fcdad9e62c45a14ad976e3e00d7fac3",
-      "size": 445
+      "sha256": "2abde5262ad274d2e00dfa56bd17ec0fc01ca78c324b6510c57cd01ac3b89e1d",
+      "size": 475
     },
     {
       "path": "samples/negative/authority.json",
@@ -78,8 +78,8 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "366ba86c6a0cc5e15c893855ef1e924fee1d7815afebe35b624d51338a77181d",
-      "size": 274
+      "sha256": "85e0e6b377073318985494744766dc93a5c6fa4b96d4ebf4827a867d56fb1a7c",
+      "size": 280
     },
     {
       "path": "tables/recompose-product.schema.json",

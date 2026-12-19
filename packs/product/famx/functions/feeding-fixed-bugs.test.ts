@@ -26,7 +26,7 @@ test('the asset grammar reads the prefixed fixed-bug and command-tree names as w
  assert.equal(files.commandTree?.name,`command_tree-DemoOS-${BUILD}.xml`);
  assert.equal(files.bugsFixed?.name,`Bugs_Fixed_with_DemoOS_${BUILD}.html`);
  assert.equal(files.image?.name,`DemoOS-${BUILD}.demoimg`);
- assert.ok(!listing.warnings.some(warning=>warning.includes('资产角色未核对')),listing.warnings.join('；'));
+ assert.ok(!listing.warnings.some(warning=>warning.includes('资产角色未检查')),listing.warnings.join('；'));
  // The bare forms of the older listings are read as before.
  assert.equal(fixedBugsBuild(`/builds/Bugs_Fixed_with_${BUILD}.html`),BUILD);
  assert.equal(fixedBugsBuild(`Bugs_Fixed_with_DemoOS_${BUILD}.htm`),BUILD);

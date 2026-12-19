@@ -1,11 +1,28 @@
 ---
 name: command-tools
-description: 按锁定命令树解答命令写法（--param/--heads）、核对命令语法与参数取值并推出逆操作时使用，并供上层工作流内嵌命令核对模块；只做本地只读查证，不写命令、不调外部系统。
+description: Look up command syntax and manual windows (--param/--heads), verify command grammar and parameter value domains, and derive undo commands from a locked command tree; also embedded by workflows. 查命令写法、检查命令语法与参数取值范围、查撤销命令时使用。
 ---
 
-# 命令工具与命令问答（command-tools）
-基于冻结 `<运行目录>`（`run.json` + `knowledge/nodes.jsonl`）只读查证：默认保留全量 `provenance_refs` / `tree:` / `src:` 引用供 Hub 复验（`--json` 提供剥离行内引用噪声的 `member_text` 及 `evidence_status: 'found' | 'not_in_manual' | 'partial_search'`）；全手册和命令树均未命中时必须如实回答“`<版本>` 的现有手册和命令树里没有写这个问题（已检索：`<范围>`）”，禁止猜测或编造未在命令树与手册中出现的命令。
-`node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' --param '<命令词>'`
-`node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' --heads '<命令词前缀>'`
-`node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' --check '<待核验命令>'`
-`node '<技能目录>/tools/cmd-lookup.ts' --run '<运行目录>' --commands-file '<命令列表JSON>'`
+# Command Lookup & Verification (`command-tools`)
+
+Read-only local lookup against a frozen `<run_dir>` (`run.json` + `knowledge/nodes.jsonl`). This skill doesn't write commands or call external systems.
+
+## Terms
+- **Locked command tree** (`knowledge/nodes.jsonl`): Frozen catalog and manual entries bound to one run root.
+- **Quote-box header**: Each entry starts with `· Ref tree:<root>/<path>@<blob>  src <hex> line <a>-<b>` (with optional `when ...`), followed by verbatim manual or catalog text.
+- **Evidence status** (`evidence_status`): `found`, `not_in_manual`, or `partial_search` in `--json` output alongside clean user-facing `member_text` and full `provenance_refs` for Hub verification.
+
+## Commands
+- Look up command definition, manual window, undo command, and examples:
+  `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --param '<command_words>'`
+- List command heads under a prefix:
+  `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --heads '<command_prefix>'`
+- Check one command or a JSON command list against the locked tree and `value_domains`:
+  `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --check '<command>'`
+  `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --commands-file '<commands_json>'`
+
+## Zero-Hit Disclosure
+If neither the locked manual nor the command tree covers the query, reply honestly using this Chinese template instead of guessing or fabricating commands:
+<reply_template>
+<版本> 的现有手册和命令树里没有写这个问题（已检索：<范围>）
+</reply_template>

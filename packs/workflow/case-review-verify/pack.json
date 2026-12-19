@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review-verify",
-  "version": "1.1.16",
+  "version": "1.1.17",
   "kind": "workflow",
   "title": "测试脑图评审（独立复核）",
   "description": "按团队的复核方法（review-verifier）独立复核 case-review 的初评：逐条处置初评发现、用七个探针找遗漏、质疑等级，给出 PASS、PARTIAL 或 FAIL 和最终等级；只能由与初评不同的会话和模型完成",
@@ -13,13 +13,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "661e1329152577361f335c5486fa2981e0f49d5158e3772dd01c622a4ca01d18",
-      "size": 11783
+      "sha256": "eb7dcd7e9126c41a1d27efdc33fa4cda1dbbdbd6626249debe35099ff29ce364",
+      "size": 12045
     },
     {
       "path": "checks.json",
-      "sha256": "6812689131b45d7b962144adce8603492f3b9b2023959c68ec839d2a12e7638c",
-      "size": 2767
+      "sha256": "373898546c6d7d212dbe2905b58e132e64de4a4a2d604c593d8698f83a030593",
+      "size": 2761
     },
     {
       "path": "examples/start-run.json",
@@ -28,7 +28,7 @@
     },
     {
       "path": "examples/submission.json",
-      "sha256": "bff2038e1be76b7fbd46233571d02132eb913d3f0e7874e78d6fc619d5e30894",
+      "sha256": "2dd18a17415a3e53bca2a7e5b7e49e1f5be10e16702d4e8a4f8844f17fc62d8b",
       "size": 1921
     },
     {
@@ -43,7 +43,7 @@
     },
     {
       "path": "functions/expected-sources.ts",
-      "sha256": "40d3d20e420c8272bc4a4db2d87b78172036228994e2f30550e7684753e0151b",
+      "sha256": "ce5949f97b9aacb4ddb53b768412e5d44984209668be7f0fec9d5eb8a07f7b45",
       "size": 13451
     },
     {
@@ -63,8 +63,8 @@
     },
     {
       "path": "functions/projection.ts",
-      "sha256": "e432ab4836e1122cb8b818e3013ef4ab13d6275343e747c3c62234a088877544",
-      "size": 17733
+      "sha256": "e20ca8e81f022f204949024eeb59b6b1a09f0ba863a08d6981542b4fd7c8bd4b",
+      "size": 17739
     },
     {
       "path": "functions/review-scope.ts",
@@ -88,12 +88,12 @@
     },
     {
       "path": "functions/verify.ts",
-      "sha256": "af0e599328e404b94c2348c2b1d57e3cf6102adfcaa873f1c8d9f26f060ee4d5",
-      "size": 19039
+      "sha256": "73fc862871cd1feb81961f901aa3ed06677ddb75bc0e1b8f107ac73897e53a10",
+      "size": 19057
     },
     {
       "path": "requirements.json",
-      "sha256": "701433850d1e3b8a647ce6af6181ce714d6008959e8315d40e177be1a7c63ca0",
+      "sha256": "2741b5c7259119b6073b5b48c8b334ebed24ade674e515b20cfe0fef822550da",
       "size": 5598
     },
     {
@@ -153,7 +153,7 @@
     },
     {
       "path": "samples/negative/verdict_pass_copied_quote.json",
-      "sha256": "ebee23c6a65a8aa75321e4c40d2310e757d75f4227295ec9a0b6be5e54a598c0",
+      "sha256": "dd5bfd324208aed960203f261672227fe46532f34a96e663066ec7e3435a9d0c",
       "size": 2724
     },
     {
@@ -163,7 +163,7 @@
     },
     {
       "path": "samples/negative/verdict_pass_location_only.json",
-      "sha256": "ee01761e673ab26fee1ede68345c581c26a16895645a41d0d06e8dfe3d7e9f78",
+      "sha256": "dcc8d1d90c434a5d178b7f498c021f9be0fe9acd32524fa6144eebe74767becc",
       "size": 2916
     },
     {
@@ -238,7 +238,7 @@
     },
     {
       "path": "samples/positive/verdict_pass.json",
-      "sha256": "06765c82249ebcd648e1babade2a59419b2c85fffe328249b79f1a35abd76d45",
+      "sha256": "7c081fc067ac5d5f3d1c590e966ed30a91e28451b48d25aacfd752b0c3109aff",
       "size": 3559
     },
     {
@@ -248,13 +248,13 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "eff15dffeaf4c38dbe3cd16b840040319a230f64cd7e56426606361d1c0c0a64",
-      "size": 9209
+      "sha256": "1ca0cc5d032e9dd3456b383de1256bc30f3b3b94f54d296057152985db6bc82a",
+      "size": 9224
     },
     {
       "path": "tables/command-claims.json",
-      "sha256": "7eb279fe0f5a5dce49701e90c8ec83fc64b5e64f070512d1c5ca766140187acb",
-      "size": 1341
+      "sha256": "1834eca3fde1a777174b5fc37e87bf9f87b10200fcedb143887789f019378fde",
+      "size": 1332
     },
     {
       "path": "tables/resource-tags.json",
@@ -263,7 +263,7 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "0af964a4cd6f9fa185bb6fbe8f725b9b3f1a466f53eeab4f52324d389e662bc8",
+      "sha256": "9e40cf20acea45de0e398c7d8f3fefaa278aa66488cfc2a6eb8c2b7e343b0a3d",
       "size": 5249
     }
   ]

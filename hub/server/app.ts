@@ -292,7 +292,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (url.pathname === chatPath) return handleBot(request, response, deps, budget, botDelegation);
     if (isBot) {
       request.resume();
-      return sendJson(response, 404, botError('BOT_NOT_FOUND', '没有这个机器人接口地址', '请核对请求路径后重试'));
+      return sendJson(response, 404, botError('BOT_NOT_FOUND', '没有这个机器人接口地址', '请检查请求路径后重试'));
     }
     if (localToolsTarget(request.url)) return handleLocalTools(request, response, deps, log);
     // The files of an installable verification program, fetched by the jump host of one environment with the code the Hub made for it.
@@ -605,7 +605,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
           for (const s of listeners) s.closeIdleConnections();
         } else {
           for (const s of listeners) s.closeAllConnections();
-          log(`停止预算已用完，还有 ${inflight.size} 个请求没有结束；连接已断开，结果未知，调用日志可能写不进去；不要盲目重发，请按运行号、提交摘要或作业号核对`);
+          log(`停止预算已用完，还有 ${inflight.size} 个请求没有结束；连接已断开，结果未知，调用日志可能写不进去；不要盲目重发，请按运行号、提交摘要或作业号检查`);
         }
         await closed;
       } else {

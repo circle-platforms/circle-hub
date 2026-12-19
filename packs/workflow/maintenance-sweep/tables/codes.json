@@ -1,7 +1,7 @@
 {
   "schema": "maintenance-sweep.codes@1",
-  "origin": "决定：maintenance-sweep 按架构简报第 6a 节第 4 项给出维护项。不通过码带包名前缀",
-  "description": "任务包函数给出的不通过码、拒绝码和警告码。函数代码里的标签与这里一致（pack.test.ts 核对）",
+  "origin": "决定：maintenance-sweep 按架构简报第 6a 节第 4 项给出维护项。未通过码带包名前缀",
+  "description": "任务包函数给出的未通过码、拒绝码和警告码。函数代码里的标签与这里一致（pack.test.ts 检查）",
   "violations": [
     {
       "code": "maintenance-sweep.case.command_removed",
@@ -11,7 +11,7 @@
     {
       "code": "maintenance-sweep.case.command_changed",
       "when": "较早构建的用例放在修改过的路径上，且命令定义在未忽略的字段上有差异",
-      "fix": "按列出的字段核对用例是否还覆盖这条命令"
+      "fix": "按列出的字段检查用例是否还覆盖这条命令"
     }
   ],
   "refusals": [

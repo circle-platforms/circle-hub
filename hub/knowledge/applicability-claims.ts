@@ -19,7 +19,7 @@ const indexCache=new WeakMap<CompositionView,Promise<Array<ReadRow>>>();
 async function rowsOf(composition:CompositionView){let saved=indexCache.get(composition);if(!saved){saved=(async()=>{const rows:ReadRow[]=[];for await(const row of composition.rows())rows.push(row);for await(const row of composition.unplacedRows())rows.push({...row,path:'/'});return rows;})();indexCache.set(composition,saved);}return saved;}
 export async function admitApplicability(context:KnowledgeContext,reading:TreeReading,composition:CompositionView,input:ContributionInput,source:KnowledgeContributionBody['source'],originals:Map<string,RootSource>,custodian:Principal,reader:Principal):Promise<NonNullable<KnowledgeContributionBody['applicability_claim']>>{
  const claim=input.applicability_claim!;
- const invalid=(message:string):never=>{throw new KnowledgeError(message+'；按生成槽位结构及原件引用修正后重交',{code:'SUBMISSION_SCHEMA_VIOLATION'});};
+ const invalid=(message:string):never=>{throw new KnowledgeError(message+'；按生成槽位结构及原件引用修正后重新提交',{code:'SUBMISSION_SCHEMA_VIOLATION'});};
  const missing=async(fact:string):Promise<never>=>{const action='管理员恢复原包、冻结条件上下文或原件定位；包维护者补齐保真范围与结构来源后重产，运行者以新根或恢复的同一组成重开回注';const request=await requestKnowledgeFact(context,{kind:'clarification',subject:'适用条件主张补证 '+claim.field,missing:fact,action,inputs:[`tree:${input.root}${input.path}@${claim.entry}`]});throw new KnowledgeError(fact+'；下一步：'+action+'；管理员 '+request.audience_user+'；请求 '+request.reference+'；期限 '+request.deadline,{code:'REFERENCE_UNRESOLVED'});};
  const rows=await rowsOf(composition),target=rows.find(row=>row.path===input.path&&row.entry===claim.entry);
  if(!target)return invalid('entry 不在这次锁定根的指定节点上');
@@ -74,6 +74,6 @@ export async function admitApplicability(context:KnowledgeContext,reading:TreeRe
   if(c&&path(c.data.section_path)&&equal(c.data.section_path,claim.section))chapter=true;
  }
  if(!chapter&&unmappedRange)return missing('所引子范围缺原始字节映射');
- if(!chapter)return invalid('章节路径与原件片段及目标条目没有可核对的结构关系');
+ if(!chapter)return invalid('章节路径与原件片段及目标条目没有可验证的结构关系');
  return {...claim,value,admission:{composition:composition.record,criteria_digest:criterion,declarations:[...new Set(declarations)]}};
 }

@@ -27,7 +27,7 @@ test('register references are defined before use and an assertion cannot target 
 });
 test('last configuration, explicit causal links and W07 declarations are independently checked',()=>{
  const late=positiveBlocks().CONFIG;late.blocks=[late.blocks[1],late.blocks[0],late.blocks[2]];const answer=checkContractShape(f.subject(late));assert.ok(answer.some(outcome=>outcome.verdict==='fail'));
- const missing=positiveBlocks().OBSERVE_ASSERT;delete missing.block_context;assert.ok(checkContractShape(f.subject(missing)).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('前置')));
+ const missing=positiveBlocks().OBSERVE_ASSERT;delete missing.block_context;assert.ok(checkContractShape(f.subject(missing)).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('预置条件')));
  const cause=positiveBlocks().CONFIG;cause.block_context!.causal_links=[];assert.ok(checkContractShape(f.subject(cause)).some(outcome=>outcome.verdict==='inconc'));
 });
 test('found_times uses an explicit runner capability and the I count role',()=>{

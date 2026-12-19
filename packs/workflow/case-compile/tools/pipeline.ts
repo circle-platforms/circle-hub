@@ -185,9 +185,9 @@ export function recordStatus(envelope: Record<string, unknown> | null, item: str
   const row = answerStatuses(envelope).find((one) => one.item === item);
   if (row === undefined) return { satisfied: false, seen: '这一条不在 Hub 这次的结果里' };
   const requirement = row.requirements.find((r) => r.requirement === 'record');
-  if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求项已满足' };
+  if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求已满足' };
   const said = (requirement?.statements ?? []).slice(0, 8);
-  return { satisfied: false, seen: `这一条在分区 ${row.disposition}，record 要求项为 ${requirement?.status ?? '没有结论'}${said.length ? `：${said.join('；')}` : ''}` };
+  return { satisfied: false, seen: `这一条在分区 ${row.disposition}，record 要求为 ${requirement?.status ?? '没有得出结论'}${said.length ? `：${said.join('；')}` : ''}` };
 }
 
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8'));
@@ -251,7 +251,7 @@ export interface Gates { run: RunTool; hub: string; plumb: string; token: string
 
 async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'>, note?: string): Promise<Action> {
   c.stage = 'recomposing'; c.attempts.recompose += 1; note = noteFor(c, note); delete c.pending;
-  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', '用例重组', '--case', c.autoid, '--brief', join(state.recompose_dir, 'items', `${c.recompose.index}.json`), '--out', join(state.records_dir, `${c.recompose.index}.json`), '--task-file', join('tasks', 'recompose', `${c.k}-${c.attempts.recompose}.md`), '--run', state.recompose_dir, ...(note ? ['--note', note] : [])]);
+  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'recompose', '--case', c.autoid, '--brief', join(state.recompose_dir, 'items', `${c.recompose.index}.json`), '--out', join(state.records_dir, `${c.recompose.index}.json`), '--task-file', join('tasks', 'recompose', `${c.k}-${c.attempts.recompose}.md`), '--run', state.recompose_dir, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成重组任务失败（${c.autoid}）：${words(brief)}`);
   return (c.action = { label: label('recompose', c.k), subagent_type: RECOMPOSER, description: brief.stdout.trim() });
 }
@@ -264,7 +264,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.every((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes!).join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${c.attempts.write}.md` : `${c.k}-${c.attempts.write}.md`);
-  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', '脚本编写', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
+  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   return (c.action = { label: label('write', c.k), subagent_type: WRITER, description: brief.stdout.trim() });
 }
@@ -314,7 +314,7 @@ async function siblingReference(state: PipelineState, c: CaseState): Promise<str
 const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `停下前最后一次没有通过：${c.carry}` : '');
   delete c.carry;
-  const decision = c.decision ? (/^(模型|使用者)决定[：:]/.test(c.decision) ? c.decision : `重做这一条的依据：${c.decision}`) : '';
+  const decision = c.decision ? (/^(?:(?:模型|用户|使用者)决定[：:]|(?:Model|User) decision:\s*)/.test(c.decision) ? c.decision : `重做这一条的依据：${c.decision}`) : '';
   return [decision, failed].filter(Boolean).join('；').slice(0, 2 * NOTE_CHARS) || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
@@ -327,7 +327,7 @@ const sha256File = async (path: string) => createHash('sha256').update(await rea
 const PLUMB_WAKE_SECONDS = 240;
 // The user chose judge=model for this compile: Plumb is not asked. The program's command tree check stands alone and the
 // scenario audit goes to the blind auditor; every case says so in its review notes, which collect hands to the final report.
-const MODEL_JUDGE_NOTE = '判断方式：这次按使用者选定的方式不经 Plumb。命令核验只做了命令树的程序核对；场景保真由独立盲审（通用模型）判断，状态未确认，由上机验证的设备输出裁定';
+const MODEL_JUDGE_NOTE = '判断方式：这次按用户选定的方式不经 Plumb。命令核验只做了命令树的程序检查；场景保真由独立盲审（通用模型）判断，状态未确认，由测试执行的设备输出裁定';
 function noteOnce(c: CaseState, note: string): void { if (!c.review?.includes(note)) (c.review ??= []).push(note); }
 function unsettledCommands(verified: ToolRun): number {
   try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && typeof value.review_required_count === 'number' ? value.review_required_count : 0; } catch { return 0; }
@@ -350,7 +350,7 @@ function needJudge(state: PipelineState, plumb: string | undefined, plumbKey: st
 }
 // The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
 // Jev judge, without a wake, and every case says so in its review notes.
-const JEV_JUDGE_NOTE = '判断方式：这次按使用者选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的原始用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令核验每一步标需人工复核，命令树核对不通过的照样挡住；场景保真逐条交独立盲审，由上机验证的设备输出裁定';
+const JEV_JUDGE_NOTE = '判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令核验每一步标需人工复核，命令树检查未通过的照样挡住；场景保真逐条交独立盲审，由测试执行的设备输出裁定';
 const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
 // A key the client itself finds unusable (empty, too long, characters it does not allow) was never sent: that is not a refusal by the service.
 const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
@@ -535,7 +535,7 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   if (!answer) return again(`submit-records 没有交上去：${words(sent) || '没有输出'}`);
   await promoteAccepted(state, answer);
   const status = recordStatus(answer, c.recompose.item);
-  if (!status.satisfied) return again(`Hub 核对这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`);
+  if (!status.satisfied) return again(`Hub 检查这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`);
   c.record_accepted = true; delete c.pending;
   await keepAccepted(state, c);
   // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
@@ -580,9 +580,9 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     noteOnce(c, MODEL_JUDGE_NOTE);
     // Each note is written once for a plan version, however often a later gate sends the case through this check again.
     const unsettled = unsettledCommands(treeOnly);
-    if (unsettled) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${unsettled} 步命令树核对没有结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由使用者对照同构建的手册和命令树复核`);
+    if (unsettled) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
     const bare = noCommandChecked(treeOnly);
-    if (bare) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划没有核对任何命令（${bare.skipped ? '计划标为跳过' : '计划里没有一步下发设备命令'}），命令树核对一步也没有做，这次不经 Plumb，状态未知；下一步由使用者确认这条用例本来就不下发设备命令`);
+    if (bare) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划没有检查任何命令（${bare.skipped ? '计划标为跳过' : '计划里没有一步下发设备命令'}），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令`);
     await mkdir(audits, { recursive: true });
     const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
     if (briefed.code !== 0) return again(`场景保真简报没有生成：${words(briefed)}`);
@@ -610,10 +610,10 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     if (unavailable(checked)) return unanswered('命令核验', checked);
     if (keyRefused(checked)) { jevAnswered(c); return stopped('命令核验', checked); }
     const withoutJev = commandsWithoutJev(checked);
-    if (withoutJev) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树核对的结论，没有 Jev 的判断`);
+    if (withoutJev) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
     if (checked.code !== 0) return again(`命令核验没有通过：${words(checked)}`);
     const advised = unsettledCommands(checked) - (withoutJev?.undecided ?? 0);
-    if (advised > 0) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树核对不通过的已经挡住`);
+    if (advised > 0) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
     const audited = await jevGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
     if (logFailed(audited)) { jevAnswered(c); return logStopped('场景保真审计', audited); }
     if (unavailable(audited)) return unanswered('场景保真审计', audited);
@@ -657,7 +657,7 @@ async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Actio
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   c.stage = 'auditing'; c.audits = (c.audits ?? 0) + 1; delete c.pending; delete c.audit_waits;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${c.audits}.md`);
-  const made = await g.run('case-compile', 'task-brief.ts', ['--role', '保真核对', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(c.decision ? ['--note', c.decision] : [])]);
+  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(c.decision ? ['--note', c.decision] : [])]);
   if (made.code !== 0) throw new Error(`生成保真盲审任务失败（${c.autoid}）：${words(made)}`);
   return (c.action = { label: label('audit', c.k), subagent_type: AUDITOR, description: made.stdout.trim() });
 }
@@ -678,7 +678,7 @@ export function auditRefusal(applied: ToolRun): string {
     const value = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1));
     if (!isRecord(value) || value.ready !== false) return '';
     const attention = Array.isArray(value.attention) ? value.attention.filter(isRecord) : [];
-    return attention.map((row) => String(row.message ?? '')).filter(Boolean).join('；') || '核对结果没有并入';
+    return attention.map((row) => String(row.message ?? '')).filter(Boolean).join('；') || '检查结果没有并入';
   } catch { return ''; }
 }
 
@@ -702,7 +702,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       return auditDue(c);
     }
     // Decision 218: a plan that changed what the original case demands goes back to its writer; the flow does not stop to ask a person.
-    return again(`场景保真审计没有通过：${refused}。落实作者前置状态句的每条前置命令都要带 precondition_source（手册逐字引文）并挂在那条作者步骤上，保真核对才按有来源的前置豁免`);
+    return again(`场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`);
   }
   const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
   await mkdir(join('cases', c.k, 'ready'), { recursive: true });
@@ -787,7 +787,7 @@ export async function next(state: PipelineState, finished: string, g: Gates): Pr
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
-  if (!c || c.stage !== expected) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}` : '没有这一条'}`, '核对状态文件里的阶段和序号后重试');
+  if (!c || c.stage !== expected) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
   const actions: Action[] = [];
   const action = await advanceGate(state, c, g, true);
   if (action) actions.push(action);
@@ -813,14 +813,14 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
 export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Step> {
   const key = which.trim(), c = state.cases.find((row) => row.k === key || row.autoid === key || row.plan.item === key);
   if (!c) throw new ExitFailure('invalid_parameters', `--case 写状态文件里的序号、autoid 或 Hub 答复里的 item（看到 ${which.slice(0, 40)}）`, '传入状态文件里的条目编号后重试', { exitCode: SYSEXITS.EX_USAGE });
-  if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付用的自动化用例 Excel 里（${c.excluded ?? '没有通过上机'}），不再重写；它照实进报告`, '继续后续步骤');
+  if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付用的自动化用例 Excel 里（${c.excluded ?? '没有通过测试执行'}），不再重写；它照实进报告`, '继续后续步骤');
   if (c.stage !== 'stopped' && c.stage !== 'ready') throw new CallFailure('invalid_parameters', `${c.k} 现在是 ${c.stage}，子代理还在做；只有停下的和已就绪的条目能 retry`, '等待当前步骤结束后再试');
   if (c.stage === 'stopped' && c.retried === state.plan_run) throw new CallFailure('invalid_parameters', `${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry`, '等待其余条目结束后由 reopen 排除这一条');
   if (!decision.trim()) throw new ExitFailure('invalid_parameters', '--note 写对这一条的决定或 Hub 退回它的原话', '补充 --note 内容后重试', { exitCode: SYSEXITS.EX_USAGE });
   // A state written before decision 218 may hold a case that waited for a person's ruling. Nobody rules any more: it is retried as any stopped
   // case, and its writer is told what the audit found instead of being promised a ruling.
-  const legacy = c as CaseState & { conflict?: unknown; user_ruling?: unknown }, waitedForRuling = legacy.conflict !== undefined;
-  delete legacy.conflict; delete legacy.user_ruling;
+  const stored = c as CaseState & { conflict?: unknown; user_ruling?: unknown }, waitedForRuling = stored.conflict !== undefined;
+  delete stored.conflict; delete stored.user_ruling;
   if (c.stage === 'ready') {
     c.decision = decision.trim().slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const again: Action[] = [];
@@ -832,7 +832,7 @@ export async function retry(state: PipelineState, which: string, decision: strin
   // runs again (with the new key, or when Jev answers), and its count of unanswered asks starts over.
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
   const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept;
-  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? '上一版计划改了原始用例要求的做法，场景保真审计没有通过；照原始用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
+  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? '上一版计划改了测试用例要求的做法，场景保真审计没有通过；照测试用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
   if (atKey || atSilence || atLog) { delete c.carry; c.stage = 'writing'; c.pending = atKey ? 'Jev 的密钥已换过：命令核验和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令核验和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令核验和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
@@ -857,7 +857,7 @@ async function deviceRows(returnsDir: string): Promise<NonNullable<Awaited<Retur
   if (!ran) {
     const last = jobs.at(-1);
     const why = last && Array.isArray(last.missing_facts) ? last.missing_facts.filter(isRecord).map((f) => String(f.fact ?? '')).filter(Boolean).join('；') : '';
-    throw new CallFailure('invalid_parameters', `${returnsDir} 里没有一轮上机的结果：这次上机没有发到设备${why ? `（${why.slice(0, 400)}）` : ''}，不算一轮上机，也不返工`, '按 missing_facts 处理后再重交或重开');
+    throw new CallFailure('invalid_parameters', `${returnsDir} 里没有一轮测试执行的结果：这次测试执行没有发到设备${why ? `（${why.slice(0, 400)}）` : ''}，不算一轮测试执行，也不返工`, '按 missing_facts 处理后再重新提交或重开');
   }
   return (await rowsOfRound(returnsDir))!;
 }
@@ -866,7 +866,7 @@ type Carried = Map<string, { autoid?: string; file?: string; sha256?: string; fi
 
 function recordedAutoid(open: Record<string, unknown>): string | undefined {
   if (open.autoid === undefined) return undefined;
-  if (typeof open.autoid !== 'string' || !open.autoid.trim()) throw new CallFailure('invalid_parameters', '--open 里的 autoid 不能为空；--open 写 open-compile.ts 写的文件，不手改', '重新运行 open-compile.ts 生成开运行记录');
+  if (typeof open.autoid !== 'string' || !open.autoid.trim()) throw new CallFailure('invalid_parameters', '--open 里的 autoid 不能为空；--open 写 open-compile.ts 写的文件，不手改', '重新运行 open-compile.ts 生成创建运行记录');
   return open.autoid.trim();
 }
 
@@ -880,7 +880,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   const autoid = recordedAutoid(open);
   // anew (renew): the cases the open record leaves out were left out by the flow under the pack before; only the launch's own stay out.
   const scope = recordedScope(open), left = [...new Set([...(anew ? anew.exclude : recordedExclude(open)), ...exclude])];
-  if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 与 scope/exclude 互斥；--open 写 open-compile.ts 写的文件，不手改', '重新生成单一模式开运行记录');
+  if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 与 scope/exclude 互斥；--open 写 open-compile.ts 写的文件，不手改', '重新生成单一模式创建运行记录');
   if (scope) { await mkdir(base, { recursive: true }); await writeFile(scopeFile, JSON.stringify(scope, null, 2) + '\n'); }
   const anotherBooking = anew?.booking !== undefined && anew.booking !== open.booking;
   const names = anotherBooking ? (typeof open.version === 'string' && open.version ? ['--version', open.version] : []) : recordedNames(open);
@@ -889,7 +889,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   const newOpen = (await readJson(openFile)) as Record<string, unknown>;
   const target = String(newOpen.plan_run ?? '');
   const booking = typeof newOpen.booking === 'string' && newOpen.booking ? newOpen.booking : undefined;
-  if (!target || target === state.plan_run) throw new CallFailure('invalid_parameters', `open-compile.ts 没有给出新的脚本编写运行（看到 ${target || '空'}）`, '核对开运行记录后重试');
+  if (!target || target === state.plan_run) throw new CallFailure('invalid_parameters', `open-compile.ts 没有给出新的脚本编写运行（看到 ${target || '空'}）`, '检查创建运行记录后重试');
   const history = join(dirname(state.plan_history?.[0]?.dir ?? state.plan_dir), HISTORY_DIRECTORY);
   const got = await g.run('case-compile', 'download-run.ts', ['--hub', g.hub, '--run', target, '--out', planDir, '--history-reuse', history], `${g.token}\n`);
   if (got.code !== 0 || !existsSync(join(planDir, 'run.json'))) throw stepFailure(`${what} ${target} 没有下载下来`, got);
@@ -926,13 +926,13 @@ async function switchRun(state: PipelineState, target: string, planDir: string, 
 
 function checkOpen(state: PipelineState, open: Record<string, unknown>): void {
   const recorded = open.judge === 'model' || open.judge === 'jev' ? open.judge : 'plumb', chosen = state.judge ?? 'plumb';
-  if (recorded !== chosen) throw new CallFailure('invalid_parameters', `--open 记的判断方式是 ${recorded}，这次编译的状态文件里是 ${chosen}；--open 写这一轮用的 open-compile 文件，不手改`, '使用本次运行匹配的开运行记录');
-  if (open.plan_run !== state.plan_run) throw new CallFailure('invalid_parameters', `--open 写这一轮用的 open-compile 文件（它的脚本编写运行应是 ${state.plan_run}）；新的那个由本工具开`, '传入当前轮次的开运行记录');
-  for (const field of ['subject', 'product', 'build', 'booking', 'recompose_run', 'recompose_record']) if (typeof open[field] !== 'string' || !open[field]) throw new CallFailure('invalid_parameters', `--open 不是 open-compile.ts 写的文件（缺 ${field}）`, '使用 open-compile.ts 写出的开运行记录');
+  if (recorded !== chosen) throw new CallFailure('invalid_parameters', `--open 记的判断方式是 ${recorded}，这次编译的状态文件里是 ${chosen}；--open 写这一轮用的 open-compile 文件，不手改`, '使用本次运行匹配的创建运行记录');
+  if (open.plan_run !== state.plan_run) throw new CallFailure('invalid_parameters', `--open 写这一轮用的 open-compile 文件（它的脚本编写运行应是 ${state.plan_run}）；新的那个由本工具开`, '传入当前轮次的创建运行记录');
+  for (const field of ['subject', 'product', 'build', 'booking', 'recompose_run', 'recompose_record']) if (typeof open[field] !== 'string' || !open[field]) throw new CallFailure('invalid_parameters', `--open 不是 open-compile.ts 写的文件（缺 ${field}）`, '使用 open-compile.ts 写出的创建运行记录');
   const autoid = recordedAutoid(open);
   const scope = recordedScope(open);
   const left = recordedExclude(open);
-  if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 不能和 scope 或 exclude 一起写；--open 写 open-compile.ts 写的文件，不手改', '重新生成单条开运行记录');
+  if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 不能和 scope 或 exclude 一起写；--open 写 open-compile.ts 写的文件，不手改', '重新生成单条创建运行记录');
   recordedNames(open); recordedBooking(open);
 }
 
@@ -940,7 +940,7 @@ function checkOpen(state: PipelineState, open: Record<string, unknown>): void {
 function recordedScope(open: Record<string, unknown>): { words: string; cases: string[] } | null {
   const scope = open.scope;
   if (scope === undefined) return null;
-  if (!isRecord(scope) || typeof scope.words !== 'string' || !Array.isArray(scope.cases) || scope.cases.some((v) => typeof v !== 'string')) throw new CallFailure('invalid_parameters', '--open 里的 scope 不是 {"words":"…","cases":[…]} 的形状；--open 写 open-compile.ts 写的文件，不手改', '重新生成开运行记录');
+  if (!isRecord(scope) || typeof scope.words !== 'string' || !Array.isArray(scope.cases) || scope.cases.some((v) => typeof v !== 'string')) throw new CallFailure('invalid_parameters', '--open 里的 scope 不是 {"words":"…","cases":[…]} 的形状；--open 写 open-compile.ts 写的文件，不手改', '重新生成创建运行记录');
   return { words: scope.words, cases: scope.cases as string[] };
 }
 const RECORDED_NAMES = ['version', 'contract', 'inventory', 'profile'] as const;
@@ -950,7 +950,7 @@ function recordedNames(open: Record<string, unknown>): string[] {
     const value = open[name];
     if (name === 'version' && value === undefined) continue;
     if (name !== 'version' && (typeof value !== 'string' || !/^doc:doc:[a-z][a-z0-9-]{0,63}@[0-9a-f]{64}$/.test(value))) throw new CallFailure('invalid_parameters', `--open 里的 ${name} 缺少冻结的文档修订，请使用本次开编译记录`, '重新开编译记录后重试');
-    if (typeof value !== 'string' || !value) throw new CallFailure('invalid_parameters', `--open 里的 ${name} 不是版本线的名字；--open 写 open-compile.ts 写的文件，不手改`, '使用开运行记录原件');
+    if (typeof value !== 'string' || !value) throw new CallFailure('invalid_parameters', `--open 里的 ${name} 不是版本线的名字；--open 写 open-compile.ts 写的文件，不手改`, '使用创建运行记录原件');
     options.push(`--${name}`, value);
   }
   return options;
@@ -958,13 +958,13 @@ function recordedNames(open: Record<string, unknown>): string[] {
 function recordedBooking(open: Record<string, unknown>): string[] {
   const acquired = open.booking_acquired;
   if (acquired === undefined) return [];
-  if (acquired !== true) throw new CallFailure('invalid_parameters', '--open 里的 booking_acquired 不是 true；--open 写 open-compile.ts 写的文件，不手改', '使用 open-compile.ts 写出的开运行记录');
+  if (acquired !== true) throw new CallFailure('invalid_parameters', '--open 里的 booking_acquired 不是 true；--open 写 open-compile.ts 写的文件，不手改', '使用 open-compile.ts 写出的创建运行记录');
   return ['--booking-acquired', 'yes'];
 }
 function recordedExclude(open: Record<string, unknown>): string[] {
   const left = open.exclude;
   if (left === undefined) return [];
-  if (!Array.isArray(left) || left.some((v) => typeof v !== 'string')) throw new CallFailure('invalid_parameters', '--open 里的 exclude 不是 autoid 的列表；--open 写 open-compile.ts 写的文件，不手改', '使用 open-compile.ts 写出的开运行记录');
+  if (!Array.isArray(left) || left.some((v) => typeof v !== 'string')) throw new CallFailure('invalid_parameters', '--open 里的 exclude 不是 autoid 的列表；--open 写 open-compile.ts 写的文件，不手改', '使用 open-compile.ts 写出的创建运行记录');
   return left as string[];
 }
 
@@ -1005,29 +1005,29 @@ async function stageCarriedRun(
 
 async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, _unsettled = false): Promise<Reworked> {
   const members = inPlay.filter((c) => !out.includes(c));
-  if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过上机验证，没有可交付的自动化用例`); }
+  if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过测试执行，没有可交付的自动化用例`); }
   // The directory is the first that is free, as a rework and a reopen take theirs: a compile that went on under a newer pack has the volumes of the pack before.
   const n = (state.volume?.n ?? 0) + 1;
   let at = n;
   while (existsSync(`deliver-${at}`)) at++;
   const base = `deliver-${at}`;
   const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的上机验证的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的测试执行的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   state.volume = { n };
   for (const c of out) exclude(c, why(c));
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   const step = summary(state, actions);
-  const message = `第 ${n} 次交付用的上机验证：${out.length} 条不放进自动化用例 Excel（${out.map((c) => c.k).join('、')}），${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
+  const message = `第 ${n} 次交付用的测试执行：${out.length} 条不放进自动化用例 Excel（${out.map((c) => c.k).join('、')}），${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
   return { ...step, message, round: n, carried, reworked: [], gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
-  if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮上机回来之后做`, '等待所有条目完成后重试');
-  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份上机验证正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel 两次上机验证都没有整份正确，上机验证到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
+  if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮测试执行回来之后做`, '等待所有条目完成后重试');
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份测试执行正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel 两次测试执行都没有整份正确，测试执行到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
   checkOpen(state, open);
   const ran = await deviceRows(returnsDir);
   const rows = new Map([...ran].map(([autoid, found]) => [autoid, found.row]));
@@ -1035,7 +1035,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const failed: CaseState[] = [];
   for (const c of inPlay) {
     const row = rows.get(c.autoid);
-    if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮上机里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '核对回传目录与当前编译运行后重试');
+    if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮测试执行里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '检查回传目录与当前编译运行后重试');
     if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
@@ -1055,28 +1055,28 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   }
   const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
   const gaveUp = failed.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
-  for (const c of gaveUp) c.gave_up = `上机 ${c.device_rounds} 轮仍未通过（最后一轮判定 ${String(rows.get(c.autoid)!.verdict)}）`;
+  for (const c of gaveUp) c.gave_up = `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定 ${String(rows.get(c.autoid)!.verdict)}）`;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   if (state.volume) {
     const notPassed = inPlay.filter((c) => verdictOf(c) !== 'pass');
     if (!notPassed.length) {
       state.volume.result = 'passed';
-      return done(`交付用的自动化用例 Excel 整份上机验证正确：${inPlay.length} 条在同一次上机验证里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
+      return done(`交付用的自动化用例 Excel 整份测试执行正确：${inPlay.length} 条在同一次测试执行里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
     }
     if (state.volume.n >= MAX_VOLUMES) {
       state.volume.result = 'failed';
-      return done(`第 ${state.volume.n} 次交付用的上机验证仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），上机验证到此为止：没有整份核对正确的交付用自动化用例 Excel`);
+      return done(`第 ${state.volume.n} 次交付用的测试执行仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel`);
     }
     const out = failed.length ? failed : notPassed, verified = state.volume.n;
-    return openVolume(state, open, inPlay, out, (c) => `交付用的上机验证第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
+    return openVolume(state, open, inPlay, out, (c) => `交付用的测试执行第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有得出结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
   }
   if (!failed.length) {
     const unsettled = inPlay.filter((c) => verdictOf(c) !== 'pass');
-    if (!unsettled.length) return done(`这一轮上机验证 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
-    return openVolume(state, open, inPlay, unsettled, (c) => `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
+    if (!unsettled.length) return done(`这一轮测试执行 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
+    return openVolume(state, open, inPlay, unsettled, (c) => `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定 ${verdictOf(c)}）`, g, done, true);
   }
-  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
+  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   let at = round;
   while (existsSync(`rework-${at}`)) at++;
   const base = `rework-${at}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
@@ -1102,7 +1102,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const facts = noticed.get(c) ?? [];
-    c.carry = `上机第 ${c.device_rounds} 轮没有通过（判定 ${String(rows.get(c.autoid)!.verdict)}）；这一轮跑的计划、设备回传和失败分析见任务文件${facts.length ? `。这份计划自检时看到的事实：${facts.join('；')}` : ''}`.slice(0, NOTE_CHARS);
+    c.carry = `测试执行第 ${c.device_rounds} 轮没有通过（判定 ${String(rows.get(c.autoid)!.verdict)}）；这一轮跑的计划、设备回传和失败分析见任务文件${facts.length ? `。这份计划自检时看到的事实：${facts.join('；')}` : ''}`.slice(0, NOTE_CHARS);
   }
   const actions: Action[] = [];
   const { carried } = await takeCarried(state, inPlay.filter((c) => !failed.includes(c)), carriedBy, g, actions);
@@ -1119,7 +1119,7 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
   const named = new Map<CaseState, string>();
   for (const row of value.cases.filter(isRecord)) {
     const c = state.cases.find((x) => x.plan.item === String(row.item));
-    if (!c || c.stage !== 'ready') throw new CallFailure('invalid_parameters', `--refused 里的条目 ${String(row.item)}${c ? ` 现在是 ${c.stage}，不是就绪的` : ' 不在这次编译里'}`, '核对 refused.json 中的条目编号后重试');
+    if (!c || c.stage !== 'ready') throw new CallFailure('invalid_parameters', `--refused 里的条目 ${String(row.item)}${c ? ` 现在是 ${c.stage}，不是就绪的` : ' 不在这次编译里'}`, '检查 refused.json 中的条目编号后重试');
     named.set(c, [named.get(c), String(row.words ?? '')].filter(Boolean).join('；'));
   }
   if (!named.size) throw new CallFailure('invalid_parameters', `--refused ${path} 里没有被拒的条目`, '传入包含被拒条目的 refused.json 后重试');
@@ -1127,7 +1127,7 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
 }
 
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
-  if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的上机验证已经结束，不再重开`, '直接组装交付目录');
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的测试执行已经结束，不再重开`, '直接组装交付目录');
   checkOpen(state, open);
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
@@ -1150,7 +1150,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   for (const [c, words] of refused) { c.decision = `Hub 在脚本合并运行里的原话：${words}`.slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; }
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members.filter((c) => !refused.has(c)), carriedBy, g, actions);
-  await fill(state, g, actions, (c, error) => stop(c, `新开运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
   const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${refused.size ? `，${refused.size} 条带着 Hub 的原话重新派编写` : ''}${out.length ? `；retry 后又停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
   return { ...step, message };
@@ -1219,9 +1219,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   if (opened.booking !== undefined && state.device_reads) state.device_reads.booking = opened.booking;
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
-  await fill(state, g, actions, (c, error) => stop(c, `新开运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions), again = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').length;
-  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新核对${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${again ? `；${again} 条要编写` : ''}。${step.message}`;
+  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${again ? `；${again} 条要编写` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -1294,7 +1294,7 @@ export async function compileInputs(input: { statePath: string; openPath: string
 
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
-  if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次上机验证是这条用例的第几轮');
+  if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次测试执行是这条用例的第几轮');
   if (!isRecord(input.result)) throw new CallFailure('invalid_parameters', '失败分析的结论不是一个对象', '按交付说明的字段交回：judged、remedy，可带 cause、evidence、attribution、defect_candidate、author_conflict');
   // Decision 263. The conclusion names its evidence (lines of an excerpt of the task file, or of a device output file of the case) and the program
   // takes the text from the material packet of this analysis, so what is kept is the device's own words. Two fields are not part of the note:
@@ -1307,10 +1307,10 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
     given.evidence = got.text;
   }
   const note = readNotes({ cases: { [input.autoid]: { ...given, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
-  if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不写进去');
+  if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不要写入');
   if (input.returns !== undefined) {
     const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(input.returns, input.autoid) });
-    if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
+    if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次测试执行的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
   }
   await mkdir(input.dir, { recursive: true });
   if (Array.isArray(commandsToCheck) || Array.isArray(readBeyond)) {
@@ -1324,18 +1324,18 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
 }
 
 const STOP_STEP_NAMES: Record<string, string> = {
-  open_compile: '开运行',
+  open_compile: '创建运行',
   download_and_init: '下载运行与初始化',
   load_position: '检查编译位置',
   write_cases: '用例重组与脚本编写',
   retry_stopped: '重试停下条目',
   reopen_stopped: '重开脚本编写运行',
-  reopen_refused: '合并被拒后重开运行',
+  reopen_refused: '合并被拒后重新创建运行',
   renew: '工作流包更新后续跑编译',
   merge_step: '分段合并与提交',
-  wait_returns: '等待设备上机验证',
+  wait_returns: '等待设备测试执行',
   residue_check: '核查设备残留',
-  handle_unsent: '处理未下发上机作业',
+  handle_unsent: '处理未下发测试执行作业',
   analyze_and_rework: '失败分析与返工',
   deliver: '组装交付目录',
 };
@@ -1438,7 +1438,7 @@ async function remoteJobsOf(input: ClosingInput, { origin, state, openRecord }: 
   return { active, unknown };
 }
 
-const jobsReason = (jobs: { active: ActiveRemoteJob[]; unknown: boolean }): string | undefined => (jobs.active.length > 0 ? '设备上仍有没做完的上机验证' : jobs.unknown ? '查不清设备上还有没有没做完的上机验证' : undefined);
+const jobsReason = (jobs: { active: ActiveRemoteJob[]; unknown: boolean }): string | undefined => (jobs.active.length > 0 ? '设备上仍有没做完的测试执行' : jobs.unknown ? '查不清设备上还有没有没做完的测试执行' : undefined);
 
 /**
  * Settles the bookings of the launch by the rules of booking.ts: the one the compile ran on and the one this launch was given when that is another, each released only
@@ -1467,13 +1467,13 @@ export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): 
   const closing = await readClosing(input);
   const { state, openRecord, existingCp } = closing;
 
-  let stoppedAtStep = '开运行前';
+  let stoppedAtStep = '创建运行前';
   if (isRecord(existingCp) && typeof existingCp.node === 'string' && STOP_STEP_NAMES[existingCp.node] && existingCp.node !== 'load_position') {
     stoppedAtStep = STOP_STEP_NAMES[existingCp.node]!;
   } else if (state) {
     stoppedAtStep = state.cases.some((c) => RUNNING.includes(c.stage)) ? '用例重组与脚本编写' : '编写后待合并或交付';
   } else if (isRecord(openRecord)) {
-    stoppedAtStep = '开运行后等待下一步';
+    stoppedAtStep = '创建运行后等待下一步';
   }
 
   const jobs = await remoteJobsOf(input, closing, deps.retry);
@@ -1482,11 +1482,11 @@ export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): 
   const environmentReleased = allReleased(outcomes);
 
   const jobLine = jobs.active.length > 0
-    ? `设备上仍有 ${jobs.active.length} 个没做完的上机验证（${jobs.active.map((j) => `${j.run}/${j.job}`).join('、')}），跑完后可用该运行继续组装交付，或确认不再使用后释放测试环境`
+    ? `设备上仍有 ${jobs.active.length} 个没做完的测试执行（${jobs.active.map((j) => `${j.run}/${j.job}`).join('、')}），跑完后可用该运行继续组装交付，或确认不再使用后释放测试环境`
     : jobs.unknown
-      ? '暂时无法从 Hub 查清设备上是否还有没做完的上机验证'
-      : '设备上没有正在做的上机验证';
-  const message = `已按要求停在「${stoppedAtStep}」步骤，之后不再继续发起上机验证。${jobLine}；${environmentLines(outcomes)}。`;
+      ? '暂时无法从 Hub 查清设备上是否还有没做完的测试执行'
+      : '设备上没有正在做的测试执行';
+  const message = `已按要求停在“${stoppedAtStep}”步骤，之后不再继续发起测试执行。${jobLine}；${environmentLines(outcomes)}。`;
   const last = outcomes.at(-1);
   const bookingJson = last ? bookingFacts(last.settled) : null;
   const result: StopCompileResult = {
@@ -1605,7 +1605,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await retry(state, a.case, a.note, { run: tools }));
     }
     if (command === 'rework') {
-      const a = parseCliOptions(rest, { state: true, open: true, returns: true, notes: false, hub: true, plumb: false }, "pipeline.ts rework --state <文件> --open <这一轮的 open-compile 文件> --returns <上机回传目录> [--notes <失败分析目录>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, open: true, returns: true, notes: false, hub: true, plumb: false }, "pipeline.ts rework --state <文件> --open <这一轮的 open-compile 文件> --returns <测试执行回传目录> [--notes <失败分析目录>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       const { state, gates } = await serviceState(a);
       return reply(a.state, state, await rework(state, (await readJson(a.open)) as Record<string, unknown>, a.returns, a.notes, gates));
     }
@@ -1659,7 +1659,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'stop') {
       // Without --end this stops the compile as the user asked; with it, it closes the launch of a compile that ends without a delivery (settleCompile).
       const a = parseCliOptions(rest, { state: true, hub: true, end: false, open: false, runs: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false }, 'pipeline.ts stop --state <文件> --hub <MCP地址> [--end nothing_delivered|not_opened] [--open <open-compile 文件>] [--runs <运行,...>] [--keep-booking yes|--release-booking yes] [--booking <test-bed 预订号> [--booking-acquired yes]]') as Record<string, string>;
-      if (a.end !== undefined && a.end !== 'nothing_delivered' && a.end !== 'not_opened') throw new ExitFailure('invalid_parameters', `--end 只能写 nothing_delivered 或 not_opened（收到 ${a.end.slice(0, 40)}）`, '改写 --end 后重试，或不写它（使用者要求停下）', { exitCode: SYSEXITS.EX_USAGE });
+      if (a.end !== undefined && a.end !== 'nothing_delivered' && a.end !== 'not_opened') throw new ExitFailure('invalid_parameters', `--end 只能写 nothing_delivered 或 not_opened（收到 ${a.end.slice(0, 40)}）`, '改写 --end 后重试，或不写它（用户要求停下）', { exitCode: SYSEXITS.EX_USAGE });
       if (a['keep-booking'] !== undefined && a['release-booking'] !== undefined) throw new ExitFailure('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写', '只写其中一个或都不写后重试', { exitCode: SYSEXITS.EX_USAGE });
       if (a['keep-booking'] !== undefined && a['keep-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--keep-booking 只能写 yes', '写 --keep-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
       if (a['release-booking'] !== undefined && a['release-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--release-booking 只能写 yes', '写 --release-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });

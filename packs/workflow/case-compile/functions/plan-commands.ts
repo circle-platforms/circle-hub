@@ -70,8 +70,8 @@ export function valueDomainMessages(identity:Pick<ResolvedCommand,'path'|'parame
  const command=identity.path.split('/').slice(2).map(decodeURIComponent).join(' ');
  const parameters=identity.parameters.map(parameter=>({name:parameter.name,text:parameter.parsed.kind==='text'&&TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??'')?parameter.parsed.value:null}));
  return valueDomainRefusals(command,parameters,claims).map(refusal=>{
-  const told=refusal.violations.slice(0,5).map(violation=>`${violation.message}（手册写：「${clip(violation.rule_quote,200)}」）`).join('；')+(refusal.violations.length>5?`；另有 ${refusal.violations.length-5} 条`:'');
-  return `命令“${command}”的参数 ${refusal.parameter} 的取值“${clip(refusal.value,80)}”不符合手册对这个参数的说明。状态未确认，判断错误。原因还没查清，${told}。下一步由编写模型改成符合手册说明的取值；认为手册解读有误时，请管理员核对。证据是上述手册原句，决定者是模型`;
+  const told=refusal.violations.slice(0,5).map(violation=>`${violation.message}（手册写：“${clip(violation.rule_quote,200)}”）`).join('；')+(refusal.violations.length>5?`；另有 ${refusal.violations.length-5} 条`:'');
+  return `命令“${command}”的参数 ${refusal.parameter} 的取值“${clip(refusal.value,80)}”不符合手册对这个参数的说明。状态未确认，判断错误。原因还没查清，${told}。下一步由编写模型改成符合手册说明的取值；认为手册解读有误时，请管理员检查。证据是上述手册原句，决定者是模型`;
  });
 }
 export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;problems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>}{

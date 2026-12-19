@@ -108,7 +108,7 @@ test('verified src:<sha256> JSON sources are injected as objects into check func
     (r) => void r.requirements[0].checks.push('obj_check'),
   );
   const withObj = withFiles(pack, {
-    'functions/obj.ts': `export default (input: any) => input.objects?.['${digest}']?.flag === 'ok' ? [{ verdict: 'pass', statement: '核对', grounds: [], tier: 'blocking' }] : [{ verdict: 'fail', code: 'demo-review.bad', statement: '核对', grounds: [], tier: 'blocking' }];`,
+    'functions/obj.ts': `export default (input: any) => input.objects?.['${digest}']?.flag === 'ok' ? [{ verdict: 'pass', statement: '检查', grounds: [], tier: 'blocking' }] : [{ verdict: 'fail', code: 'demo-review.bad', statement: '检查', grounds: [], tier: 'blocking' }];`,
     'samples/positive/obj-good.json': { id: 'obj_good', source: 'author', check: 'obj_check', subject: { ref: `doc@${digest}` }, sources: { [`src:${digest}`]: payload }, expect: [{ verdict: 'pass' }] },
     'samples/negative/obj-bad.json': { id: 'obj_bad', source: 'author', check: 'obj_check', subject: { ref: `doc@${digest}` }, sources: { [`src:${digest}`]: '{"flag":"tampered"}' }, expect: [{ verdict: 'fail', code: 'demo-review.bad', tier: 'blocking' }] },
   });
@@ -145,7 +145,7 @@ test("a sample's catalog is bound only for a check that declares one, as a run b
 
 test('a sample with a catalog consults it; a malformed catalog is a failure of that sample', async () => {
   const root = 'c'.repeat(64);
-  const catalogTable = { schema: 'catalog@1', origin: '决定：合成的命令目录检查', tier: 'blocking', basis: '要求项 commands：命令在目录里', item: '/id', catalog: 'commands', commands: ['$.commands'], scope: 'all', required: true };
+  const catalogTable = { schema: 'catalog@1', origin: '决定：合成的命令目录检查', tier: 'blocking', basis: '要求 commands：命令在目录里', item: '/id', catalog: 'commands', commands: ['$.commands'], scope: 'all', required: true };
   const pack = withFiles(
     editJson<Json>(
       editJson<Json>(base, 'checks.json', (c) => void c.checks.push({ id: 'commands', interpreter: 'catalog@1', table: 'tables/commands.json', applies: 'item', judges: 'subject', catalog: 'commands@1', tier: 'blocking' })),
@@ -176,7 +176,7 @@ test('named closed sets reach membership tables as <requirement>.codes', async (
 test('samples of a pack function run in the sandbox against the pack directory', async () => {
   const functionCheck = withFiles(
     editJson<Json>(
-      editJson<Json>(base, 'checks.json', (c) => void c.checks.push({ id: 'balance', function: { module: 'functions/balance.ts' }, applies: 'item', judges: 'subject', basis: '要求项 titles 的合同条款', tier: 'blocking' })),
+      editJson<Json>(base, 'checks.json', (c) => void c.checks.push({ id: 'balance', function: { module: 'functions/balance.ts' }, applies: 'item', judges: 'subject', basis: '要求 titles 的合同条款', tier: 'blocking' })),
       'requirements.json',
       (r) => void r.requirements[0].checks.push('balance'),
     ),

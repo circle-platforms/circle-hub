@@ -38,7 +38,7 @@ export function recoverEditor(ctx:PageContext,action:string,values:Values,error:
  if(error instanceof KnowledgeError&&error.code==='MEMORY_DOCUMENT_LIMIT')invalid.add('markdown');
  const described=(name:string)=>invalid.has(name)?html` aria-invalid="true" aria-describedby="editor-${name}-error"`:html``;
  // What is wrong with the field, in the field's own terms (issue 234): a reader is not left to guess from a general line.
- const inline=(name:string)=>invalid.has(name)?html`<span class="ch-field-error" id="editor-${name}-error" data-field-error>${FIELD_PROBLEM[name]??'请核对此字段的格式、大小和填写要求。'}</span>`:html``;
+ const inline=(name:string)=>invalid.has(name)?html`<span class="ch-field-error" id="editor-${name}-error" data-field-error>${FIELD_PROBLEM[name]??'请检查此字段的格式、大小和填写要求。'}</span>`:html``;
  const hidden=(name:string,value:string)=>html`<input type="hidden" name="${name}" value="${value}">`;
  const input=(label:string,name:string,value:string,required=false)=>field(label,html`<input name="${name}" value="${value}"${required?html` required`:''}${described(name)}>`,undefined,inline(name));
  const area=(label:string,name:string,value:string,required=false,hint?:string)=>field(label,html`<textarea name="${name}" rows="${name==='markdown'?14:4}"${required?html` required`:''}${described(name)}>${value}</textarea>`,hint,inline(name));
@@ -55,7 +55,7 @@ export function recoverEditor(ctx:PageContext,action:string,values:Values,error:
  }
  const code=error instanceof KnowledgeError?error.code:null;
  const cleanMessage=(text:string,fallback:string)=>{const scan=scanForCredentials(Buffer.from(text));return scan.inspected&&!scan.truncated&&!scan.findings.length?text:fallback;};
- const message=error instanceof KnowledgeError?cleanMessage(error.message,code?PROTOCOL_CODES[code].when:'条目或表单格式不正确'):invalid.size?`${[...invalid].map(name=>FIELD_NAME[name]??name).join('、')}的格式不正确`:'条目或表单格式不正确',fix=error instanceof KnowledgeError?cleanMessage(error.fix??'',code?PROTOCOL_CODES[code].fix:'请核对输入。'):invalid.size?'请按下面标出的字段旁的说明修改后重新保存。':'请核对必填字段后重新保存。';
+ const message=error instanceof KnowledgeError?cleanMessage(error.message,code?PROTOCOL_CODES[code].when:'条目或表单格式不正确'):invalid.size?`${[...invalid].map(name=>FIELD_NAME[name]??name).join('、')}的格式不正确`:'条目或表单格式不正确',fix=error instanceof KnowledgeError?cleanMessage(error.fix??'',code?PROTOCOL_CODES[code].fix:'请检查输入。'):invalid.size?'请按下面标出的字段旁的说明修改后重新保存。':'请检查必填字段后重新保存。';
  const back=memory?'/console/knowledge?view=memory&scope='+space:'/console/knowledge/space?'+new URLSearchParams({space});
  const form=postForm({action:`/console/knowledge/do/${action}`,csrf:ctx.csrf??'',fields:html`${tokens}<div data-fields>${fields}</div>`,submit:memory?'保存记忆':'保存条目',extra:' aria-describedby="editor-error"'});
  return {status:400,body:page(ctx.chrome(memory?'记忆未保存':'条目未保存',{active:'knowledge'}),html`<section class="ch-section"><div role="alert" id="editor-error" tabindex="-1">${errorLine(code?html`${code}：${message}`:message)}${capacityError(error)??''}<p>${fix}</p><p>本次保存已被拒绝；请修正输入。原版本条件保留，版本冲突时请先查看当前版本。</p>${omitted.length?html`<p>部分字段未回填：含疑似凭据或无法安全检查，请移除敏感内容后重新填写。</p>`:''}</div>${form}<p>${link(back,'查看当前内容')}</p></section>`)};

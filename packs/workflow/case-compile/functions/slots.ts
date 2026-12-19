@@ -20,7 +20,7 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
     for (const key of Object.keys(raw)) if (!allowed.includes(key)) issue(`${at}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；按 slots.schema.json 删除');
   };
   keys(value, ['bucket', 'blocks', 'steps', 'expects', 'replacements','command_identities','recomposition','fidelity'], '');
-  if (typeof value.bucket !== 'string' || !value.bucket) issue('/bucket', 'bucket 必须是自动化测试环境名');
+  if (typeof value.bucket !== 'string' || !value.bucket) issue('/bucket', 'bucket 必须是测试环境名');
   if (!Array.isArray(value.blocks) || value.blocks.length) issue('/blocks', '本轮 blocks 必须是空数组');
   if(Object.hasOwn(value,'recomposition')&&!schema(SLOT_TABLE.item.plan.data.properties.recomposition).safeParse(value.recomposition).success)issue('/recomposition','重组消费形状不符合声明');
   const steps: PlanStep[] = [];
@@ -30,7 +30,7 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
     if (!isRecord(raw)) { issue(at, '步骤不是对象'); continue; }
     keys(raw, ['object', 'method', 'args', 'keywords','cleanup','description','precondition_source','author_step_refs'], at);
     if(raw.cleanup!==undefined&&typeof raw.cleanup!=='boolean')issue(at+'/cleanup','cleanup 必须是显式布尔声明');
-    if(raw.description!==undefined&&badDescription(raw.description))issue(at+'/description','description 是这一步的一句单行描述，写进工作簿 D 列');
+    if(raw.description!==undefined&&badDescription(raw.description))issue(at+'/description','description 是这一步的一句单行描述，写入工作簿 D 列');
     let preconditionSource: { reference: string; text: string } | undefined;
     if (raw.precondition_source !== undefined) {
       if (!isRecord(raw.precondition_source) || typeof raw.precondition_source.reference !== 'string' || !raw.precondition_source.reference || typeof raw.precondition_source.text !== 'string' || !raw.precondition_source.text) {
@@ -43,7 +43,7 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
     let authorStepRefs: string[] | undefined;
     if (raw.author_step_refs !== undefined) {
       if (!Array.isArray(raw.author_step_refs) || !raw.author_step_refs.length || raw.author_step_refs.length > 32 || raw.author_step_refs.some((v) => typeof v !== 'string' || !v.trim() || [...v].length > 64)) {
-        issue(`${at}/author_step_refs`, 'author_step_refs 必须是 1..32 条非空作者步骤编号');
+        issue(`${at}/author_step_refs`, 'author_step_refs 必须是 1..32 条非空测试步骤编号');
       } else {
         authorStepRefs = raw.author_step_refs.map((v) => String(v));
       }
@@ -57,13 +57,13 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
   if (!Array.isArray(value.expects)) issue('/expects', 'expects 必须是数组');
   for (const [i, raw] of (Array.isArray(value.expects) ? value.expects : []).entries()) {
     const at = `/expects/${i}`;
-    if (!isRecord(raw)) { issue(at, '期望不是对象'); continue; }
+    if (!isRecord(raw)) { issue(at, '预期结果不是对象'); continue; }
     keys(raw, ['text', 'quote', 'after','op','basis','rationale'], at);
     if(raw.op!==undefined&&raw.op!=='not_found')issue(at+'/op','op 仅接受 not_found；查找检查省略此字段');
     if(raw.basis!==undefined&&!isExpectationBasis(raw.basis))issue(at+'/basis','basis 必须是生成合约声明的完全相等值；默认逐字规则请省略');
     if(raw.basis!==undefined&&(typeof raw.rationale!=='string'||!raw.rationale.trim()))issue(at+'/rationale','模型判断必须有非空 rationale，说明为何选择这段设备可观察文字');
     if(raw.basis===undefined&&raw.rationale!==undefined)issue(at+'/rationale','默认规则不接收 rationale；模型判断请显式声明 basis');
-    if (typeof raw.text !== 'string' || !raw.text) issue(`${at}/text`, '期望文字不能为空');
+    if (typeof raw.text !== 'string' || !raw.text) issue(`${at}/text`, '预期结果文字不能为空');
     if (!Number.isSafeInteger(raw.after) || (raw.after as number) < 1) issue(`${at}/after`, 'after 必须是从 1 开始的步骤号');
     if (!isRecord(raw.quote) || typeof raw.quote.reference !== 'string' || !raw.quote.reference || typeof raw.quote.text !== 'string' || !raw.quote.text) issue(`${at}/quote`, 'quote 必须带 reference 和逐字 text');
     else { keys(raw.quote, ['reference', 'text'], `${at}/quote`); expects.push({...(raw.op==='not_found'?{op:raw.op}:{}),...(isExpectationBasis(raw.basis)?{basis:raw.basis,rationale:String(raw.rationale)}:{}), text: String(raw.text), after: raw.after as number, quote: { reference: raw.quote.reference, text: raw.quote.text } }); }

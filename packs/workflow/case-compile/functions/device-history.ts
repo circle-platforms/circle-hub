@@ -7,7 +7,7 @@ export const DEVICE_HISTORY_SCHEMA = 'device-history@1';
 export const HISTORY_DIRECTORY = 'history';
 export const HISTORY_FILE = 'history.json';
 export const HISTORY_FETCHING_FILE = 'fetching.json';
-export const HISTORY_PENDING_REASON = '下载这个运行时已在后台向 Hub 取历次上机验证，生成这份任务时还没有取完。';
+export const HISTORY_PENDING_REASON = '下载这个运行时已在后台向 Hub 取历次测试执行，生成这份任务时还没有取完。';
 export const HISTORY_MAX_RUNS = 6;
 export const HISTORY_BUDGET_MS = 240_000;
 export const HISTORY_MAX_ENTRIES = 6;
@@ -124,7 +124,7 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
         log: here?.log ?? null, sessions: here?.sessions ?? [], device_commands: here?.device_commands ?? null,
         execution_refused: { total: refused.length, shown: refused.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), reply: cut(row.reply.join(' / '), HISTORY_REPLY_CHARS) })) },
         syntax_rejected: { total: rejected.length, shown: rejected.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), ...(row.token ? { token: cut(row.token, HISTORY_TOKEN_CHARS) } : {}) })) },
-        ...(here ? {} : { files_missing: held.missing ?? '这次上机的设备输出没有下载到本地' }),
+        ...(here ? {} : { files_missing: held.missing ?? '这次测试执行的设备输出没有下载到本地' }),
         ...(here?.step_commands?.length ? { passed_commands: { total: here.step_commands.length, shown: here.step_commands.slice(0, HISTORY_PASSED_COMMANDS_SHOWN).map((row) => `${row.by}${row.mode ? `（${row.mode}）` : ''}：${cut(row.command, HISTORY_COMMAND_CHARS)}`) } } : {}),
         order: job.ended_at ?? run.started_at ?? '',
       });

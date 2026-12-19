@@ -274,9 +274,9 @@ function statusFault(status: number, scan: ErrorScan, requestId: string | null, 
     return fault('JEV_UNAVAILABLE', `Jev 服务要求重定向（HTTP ${status}），没有跟随；请检查 baseUrl`, false, extra);
   }
   if (status >= 400) {
-    const what = status === 422 ? '，请求校验不通过' : '';
+    const what = status === 422 ? '，请求校验未通过' : '';
     // No machine-readable cause code in the body: say that instead of naming a cause read out of a sentence.
-    const cause = scan.causeObserved ? '' : '；正文里没有可核对的结构化原因码，不推断原因（缺的事实：服务的结构化原因码；下一步：缩小请求后重跑，或由集成者向服务方索取带原因码的错误正文）';
+    const cause = scan.causeObserved ? '' : '；正文里没有可检查的结构化原因码，不推断原因（缺的事实：服务的结构化原因码；下一步：缩小请求后重跑，或由集成者向服务方索取带原因码的错误正文）';
     return fault('JEV_BAD_REQUEST', `Jev 服务拒绝了请求（HTTP ${status}${what}）；响应正文可能回显请求内容，不予显示${cause}`, false, extra);
   }
   return fault('JEV_BAD_RESPONSE', `Jev 服务返回了意外的状态（HTTP ${status}）`, false, extra);

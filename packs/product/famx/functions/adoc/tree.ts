@@ -8,4 +8,4 @@ import {DirectorySourceError} from '../generated/adoc-directory.ts';
 export {DIRECTORY_LIMITS as ADOC_LIMITS,DirectorySourceError as ManualSourceError,booksOf,directoryOf,listedSources,mainsOf,rootId} from '../generated/adoc-directory.ts';
 export type {BookGroup,BookMain,BookWalk,DirectoryTree} from '../generated/adoc-directory.ts';
 /** A refusal raised by this product's own checks, under the product pack's code namespace. */
-export const stop=(code:string,message:string,next='核对本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步'):never=>{throw new DirectorySourceError('famx.adoc.'+code,message,next);};
+export const stop=(code:string,message:string,next='检查本族 ROOT、MAIN 和同修订号 SVN 原件后重跑同步'):never=>{throw new DirectorySourceError('famx.adoc.'+code,message,next);};

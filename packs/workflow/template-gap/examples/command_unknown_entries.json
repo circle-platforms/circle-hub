@@ -537,7 +537,7 @@
       "truncated": true,
       "skipped": 0,
       "notes": [
-        "2 条用例来源缺完整命令身份，不能认为命令集合为空；下一步核对锁定命令树或补完整命令后重读"
+        "2 条用例来源缺完整命令身份，不能认为命令集合为空；下一步检查锁定命令树或补完整命令后重读"
       ],
       "unknown_entries": 2,
       "unknown_only": true
@@ -1908,10 +1908,10 @@
         "total_keys": 1,
         "total_entries": 9,
         "notes": [
-          "2 条用例来源缺完整命令身份，不能认为命令集合为空；下一步核对锁定命令树或补完整命令后重读"
+          "2 条用例来源缺完整命令身份，不能认为命令集合为空；下一步检查锁定命令树或补完整命令后重读"
         ]
       },
-      "index_reference": "src:4719b99a07186fdadd20cb38c0654d3918f0c6aaeff7b0eafda3e8af5912dd43",
+      "index_reference": "src:e41f80a3a82798ceec3ec1e41e0e4453a47e4a75b29dc197018eec5cfe8ed21b",
       "scope": [
         "900001"
       ],

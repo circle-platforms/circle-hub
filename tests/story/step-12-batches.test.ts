@@ -103,8 +103,8 @@ test('S12 batches: a mind map of more cases than a batch holds is judged and ver
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: CASES, failed: 0, unsettled: 0, unrun: 0 });
   assert.ok(delivery.files.includes('case.xlsx') && !delivery.files.includes('unsuccessful_cases.xlsx'), delivery.files.join(' '));
   // The report says how the one Excel was verified: its cases ran in two workbooks, and the one delivered did not run as a whole.
-  assert.match(delivery.report ?? '', new RegExp(CASES + ' 条原始用例，分 2 份 Excel 上机验证，每份全部通过；合在一起的这一份没有整份上机验证'));
-  assert.doesNotMatch(delivery.report ?? '', /这份 Excel 已上机验证/);
+  assert.match(delivery.report ?? '', new RegExp(CASES + ' 条测试用例，分 2 份 Excel 测试执行，每份全部通过；合在一起的这一份没有整份测试执行'));
+  assert.doesNotMatch(delivery.report ?? '', /这份 Excel 已测试执行/);
 });
 
 test('S12 batches: a batch whose Excel did not pass as a whole delivers none of its cases, and the batch that passed is delivered as it ran', { skip, timeout: 900_000 }, async () => {
@@ -131,7 +131,7 @@ test('S12 batches: a batch whose Excel did not pass as a whole delivers none of 
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: DISPATCH.max_items, failed: 1, unsettled: 1, unrun: 0 }, delivery.stderr + JSON.stringify(delivery.out).slice(0, 600));
   assert.ok(delivery.files.includes('case.xlsx') && delivery.files.includes('unsuccessful_cases.xlsx'), delivery.files.join(' '));
   // The Excel delivered is the first batch's own, the bytes that ran on the devices.
-  assert.match(delivery.report ?? '', new RegExp(DISPATCH.max_items + ' 条原始用例，这份 Excel 已上机验证，全部通过'));
+  assert.match(delivery.report ?? '', new RegExp(DISPATCH.max_items + ' 条测试用例，这份 Excel 已测试执行，全部通过'));
   const statusOf = (autoid: string) => delivery.summary?.cases.find((one) => one.autoid === autoid)?.status;
   assert.deepEqual([statusOf(batches[0].cases[0]), statusOf(failing), statusOf(beside)], ['accepted', 'failed', 'unsettled']);
 });

@@ -46,7 +46,7 @@ for(const [name,evidence] of [['nothing is bound',undefined],['the Hub froze an 
  const judged=data.model_criteria[0];
  assert.deepEqual({criterion:judged.criterion,expectation:judged.expectation,assertion:judged.assertion,basis:judged.basis,literal:judged.literal,reviewed:judged.reviewed,status:judged.status,decided_by:judged.decided_by,conditional_on_judgment:judged.conditional_on_judgment},{criterion:'c_sig',expectation:EXPECTED_REF,assertion:'a_sig',basis:'model_judgment',literal:LITERAL,reviewed:false,status:'未确认',decided_by:labelOf('producer_kind','model'),conditional_on_judgment:true});
  assert.equal(judged.rationale,RATIONALE);assert.deepEqual(judged.quote,quote());
- for(const word of [labelOf('expectation_basis','model_judgment'),labelOf('qualifier_mark','conditional_on_judgment'),'未确认','上机验证','独立复核'])assert.ok(row.statement.includes(word),word+' / '+row.statement);
+ for(const word of [labelOf('expectation_basis','model_judgment'),labelOf('qualifier_mark','conditional_on_judgment'),'未确认','测试执行','独立复核'])assert.ok(row.statement.includes(word),word+' / '+row.statement);
  assert.deepEqual(row.judgment_sources,['/plan/0']);
  assert.equal(row.tier,'blocking');
 });
@@ -90,7 +90,7 @@ test('an expectation without a typed criterion is not given one: it stays unknow
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[{...assertion('a_sig','observe','abs_found'),literal:LITERAL,quote:quote(),expectation:EXPECTED_REF}]}]);
  const out=check(data);assert.deepEqual(out.map(row=>row.verdict),['inconc'],JSON.stringify(out));
  const missing=out[0].missing!;assert.ok(missing.includes('类型化判据'),missing);assert.ok(!missing.includes('复核'),missing);
- for(const word of ['criteria','未确认','上机验证'])assert.ok(missing.includes(word),word+' / '+missing);
+ for(const word of ['criteria','未确认','测试执行'])assert.ok(missing.includes(word),word+' / '+missing);
 });
 
 test('a review that is bound is still verified as before: a refusal is not bypassed by falling back to the model\'s judgment',()=>{

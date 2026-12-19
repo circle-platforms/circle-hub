@@ -52,7 +52,7 @@ test('the generated vocabulary matches the current model revision and covers eve
 
 test('model 17 changes pack display names and derives catalog states without changing kind codes', () => {
   assert.deepEqual(PACK_KIND, ['product', 'workflow', 'system', 'skill']);
-  assert.deepEqual(PACK_KIND.map(kind => uiLabelOf('pack_kind', kind)), ['产品知识来源', '工作流', '业务系统接入', '通用技能']);
+  assert.deepEqual(PACK_KIND.map(kind => uiLabelOf('pack_kind', kind)), ['产品知识来源', '工作流', '业务系统接入', '通用 skill']);
   assert.deepEqual(PACK_STATUS, ['published', 'retired', 'enabled', 'inactive']);
   assert.deepEqual(PACK_STATUS.map(state => uiLabelOf('pack_status', state)), ['已发布', '已退役', '已启用', '未启用']);
   assert.equal(model.vocabulary.find(axis => axis.axis === 'pack_status')?.owner, 'T01');

@@ -22,9 +22,9 @@ const sentence = (t: string): string => t.trim().replace(/[。．.!！;；]+$/u,
 const nativeFailure = (err: unknown): CallFailure | null => {
   if (!(err instanceof Error)) return null;
   const code = (err as NodeJS.ErrnoException).code, path = typeof (err as NodeJS.ErrnoException).path === 'string' ? (err as NodeJS.ErrnoException).path : undefined, suffix = path ? `：${path}` : '';
-  if (code === 'ENOENT' || code === 'ENOTDIR') return new CallFailure('not_found', `文件位置不存在或不是目录${suffix}`, '按本次文件参数核对位置，提供存在的普通文件或目录后重试', { path });
-  if (code === 'EACCES' || code === 'EPERM') return new CallFailure('permission_denied', `本机文件操作被系统权限拒绝${suffix}`, '核对该位置的系统权限后再按同一参数重试', { path });
-  if (code === 'EEXIST' || code === 'EBUSY') return new CallFailure('occupied', `本机目标位置已存在或被占用${suffix}`, '另选未占用位置或核对原位置后重试', { path });
+  if (code === 'ENOENT' || code === 'ENOTDIR') return new CallFailure('not_found', `文件位置不存在或不是目录${suffix}`, '按本次文件参数检查位置，提供存在的普通文件或目录后重试', { path });
+  if (code === 'EACCES' || code === 'EPERM') return new CallFailure('permission_denied', `本机文件操作被系统权限拒绝${suffix}`, '检查该位置的系统权限后再按同一参数重试', { path });
+  if (code === 'EEXIST' || code === 'EBUSY') return new CallFailure('occupied', `本机目标位置已存在或被占用${suffix}`, '另选未占用位置或检查原位置后重试', { path });
   return null;
 };
 export function formatCallError(err: unknown): string {

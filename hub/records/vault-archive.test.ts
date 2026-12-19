@@ -118,7 +118,7 @@ test('retry after a published value and unfinished receipt does not archive that
     const { writeFile } = await import('node:fs/promises');
     let writes = 0;
     const interrupted = new FileVault(join(f.root, 'vault'), f.provider, rename, async (file, bytes, options) => { if (++writes === 2) throw new Error('synthetic receipt marker failure'); await writeFile(file, bytes, options); });
-    await assert.rejects(interrupted.putSecret({ name: 'MY_KEY', value, digest_rule: 'plain', set_by: f.by, set_at: f.at }), /新值与认证元数据已发布.*不得视为成功/);
+    await assert.rejects(interrupted.putSecret({ name: 'MY_KEY', value, digest_rule: 'plain', set_by: f.by, set_at: f.at }), /新值与认证元数据已发布.*不能视为成功/);
     const published = await f.vault.readSecret('MY_KEY');
     assert.ok(published?.value === value && published.version === 1);
     const active = (await f.vault.list()).find(entry => entry.startsWith('secret.my_key.'))!;

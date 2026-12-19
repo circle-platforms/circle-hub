@@ -15,7 +15,7 @@ export function checkReadLine(line: unknown, commandPattern: string): ReadLineCh
   const sent = tokens.map((token) => token.raw).join(' ');
   const match = new RegExp(commandPattern).exec(sent);
   if (match === null || match.index !== 0 || match[0].length !== sent.length) {
-    return refuse(`这一行不符合执行器声明的只读命令形状 ${commandPattern}：${JSON.stringify(sent)}`, '改成符合这个形状的一条只读命令后再读；形状本身不对时请管理员核对执行器的命令形状声明');
+    return refuse(`这一行不符合执行器声明的只读命令形状 ${commandPattern}：${JSON.stringify(sent)}`, '改成符合这个形状的一条只读命令后再读；形状本身不对时请管理员检查执行器的命令形状声明');
   }
   return { ok: true, line: sent, words: tokens.length };
 }

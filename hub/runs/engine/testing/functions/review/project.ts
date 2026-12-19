@@ -40,7 +40,7 @@ export default function project(input: unknown): unknown {
     items.push({
       id: `${document}:${node.id ?? `@${index}`}`,
       label: node.text,
-      summary: `优先级 ${String(node.data.priority ?? '无')}，${node.children.length} 个期望结果`,
+      summary: `优先级 ${String(node.data.priority ?? '无')}，${node.children.length} 个预期结果`,
       location: { parser: 'kityminder@1', selector: node.selector },
       fields: {
         document,

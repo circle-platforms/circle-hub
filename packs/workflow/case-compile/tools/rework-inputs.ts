@@ -148,7 +148,7 @@ async function loadDeviceEvidenceFromDir(
     }
   }
   if (!matchedRow) {
-    throw new CallFailure("invalid_parameters", `返还目录 ${returnsDir.relative} 的 index.json 中不含当前用例 ${[...caseIds][0]}（请检查 --prior-returns 是否传错运行或目录）`, "把 --prior-returns 指向当前用例对应运行的返还目录，核对索引 rows.item 或 rows.autoid");
+    throw new CallFailure("invalid_parameters", `返还目录 ${returnsDir.relative} 的 index.json 中不含当前用例 ${[...caseIds][0]}（请检查 --prior-returns 是否传错运行或目录）`, "把 --prior-returns 指向当前用例对应运行的返还目录，检查索引 rows.item 或 rows.autoid");
   }
 
   let logText: string | null = null;

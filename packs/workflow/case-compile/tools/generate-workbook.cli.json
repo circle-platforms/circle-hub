@@ -7,7 +7,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<运行目录>",
+      "placeholder": "<run dir>",
       "type": "path"
     },
     {
@@ -15,7 +15,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>/result.json",
+      "placeholder": "<new dir>/result.json",
       "type": "path"
     },
     {
@@ -23,7 +23,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>/submission.json",
+      "placeholder": "<new dir>/submission.json",
       "type": "path"
     },
     {
@@ -31,7 +31,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>/contract.json",
+      "placeholder": "<new dir>/contract.json",
       "type": "path"
     },
     {
@@ -39,7 +39,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>/profile.json",
+      "placeholder": "<new dir>/profile.json",
       "type": "path"
     },
     {
@@ -47,7 +47,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>/inventory.json",
+      "placeholder": "<new dir>/inventory.json",
       "type": "path"
     },
     {
@@ -55,7 +55,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>/case.xlsx",
+      "placeholder": "<new dir>/case.xlsx",
       "type": "path"
     }
   ],
@@ -65,37 +65,37 @@
       "pairs": [
         {
           "name": "run",
-          "placeholder": "<运行目录>",
+          "placeholder": "<run dir>",
           "optional": false
         },
         {
           "name": "result",
-          "placeholder": "<新目录>/result.json",
+          "placeholder": "<new dir>/result.json",
           "optional": false
         },
         {
           "name": "submission",
-          "placeholder": "<新目录>/submission.json",
+          "placeholder": "<new dir>/submission.json",
           "optional": false
         },
         {
           "name": "contract",
-          "placeholder": "<新目录>/contract.json",
+          "placeholder": "<new dir>/contract.json",
           "optional": true
         },
         {
           "name": "profile",
-          "placeholder": "<新目录>/profile.json",
+          "placeholder": "<new dir>/profile.json",
           "optional": true
         },
         {
           "name": "inventory",
-          "placeholder": "<新目录>/inventory.json",
+          "placeholder": "<new dir>/inventory.json",
           "optional": true
         },
         {
           "name": "out",
-          "placeholder": "<新目录>/case.xlsx",
+          "placeholder": "<new dir>/case.xlsx",
           "optional": false
         }
       ]

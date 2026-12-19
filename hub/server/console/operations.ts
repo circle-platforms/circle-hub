@@ -32,12 +32,12 @@ function memberPage(ctx: PageContext): Html {
 ${field('用户名', html`<input name="name" required autocomplete="off" maxlength="200">`, { hint: '在控制台、记录与客户端中显示' })}
 ${field('角色', selectControl('role', PERMISSION_ROLE.map((value) => ({ value, label: uiLabelOf('permission_role', value) }))), { hint: '管理员可管理团队、接入和发布，并查看其有权访问的管理与审计记录。私人内容仍按分享权限控制。' })}
 ${field('连接方式', selectControl('connect', [{ value: 'password', label: '用户名和密码（MCP 标准连接确认）', selected: true }, { value: 'token', label: '访问令牌' }]), { hint: '客户端不支持 MCP 标准连接确认时选访问令牌' })}
-${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一成员的多个客户端，可留空' })}
-</div>`, '添加成员', { primary: true });
-  return html`${steps(['填写成员', '生成初始密码', '成员确认连接', '等待连接中'], 0)}
+${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一用户的多个客户端，可留空' })}
+</div>`, '添加用户', { primary: true });
+  return html`${steps(['填写用户', '生成初始密码', '用户确认连接', '等待连接中'], 0)}
 <section class="ch-section" data-columns="2">
-${card({ title: '成员信息',hint:'创建成员时生成初始密码，选访问令牌时同时签发令牌；初始密码与令牌只在结果页显示一次，首次登录必须修改密码。' }, html`${form}`)}
-${card({ title: '成员如何连接', meta: 'MCP 标准连接确认', hint:'把结果页的配置写入成员的客户端，成员在客户端发起连接后按下面的步骤完成。' }, html`<ol class="ch-meta"><li>在浏览器打开的登录页用用户名和初始密码登录，按提示修改密码。</li><li>用新密码重新登录。</li><li>输入客户端显示的设备码（客户端没有显示设备码时没有这一步），核对后确认连接。</li></ol><p class="ch-meta">忘记密码时在团队页重置。</p>`)}
+${card({ title: '用户信息',hint:'创建用户时生成初始密码，选访问令牌时同时签发令牌；初始密码与令牌只在结果页显示一次，首次登录必须修改密码。' }, html`${form}`)}
+${card({ title: '用户如何连接', meta: 'MCP 标准连接确认', hint:'把结果页的配置写入用户的客户端，用户在客户端发起连接后按下面的步骤完成。' }, html`<ol class="ch-meta"><li>在浏览器打开的登录页用用户名和初始密码登录，按提示修改密码。</li><li>用新密码重新登录。</li><li>输入客户端显示的设备码（客户端没有显示设备码时没有这一步），检查后确认连接。</li></ol><p class="ch-meta">忘记密码时在团队页重置。</p>`)}
 </section>`;
 }
 
@@ -66,7 +66,7 @@ ${field(uiLabelOf('pack_kind', 'system'), systems.length === 0 ? selectControl('
 ${field('名称', html`<input name="name" required maxlength="200" value="${prefilled(prefill, 'name')}">`)}
 ${field('环境', selectControl('environment', ENVIRONMENT.map((value) => ({ value, label: uiLabelOf('environment', value), selected: value === prefilled(prefill, 'environment') })), undefined, { required: true }))}
 ${field('使用对象', audienceSelect, { hint: SYSTEM_ADD_AUDIENCE_HINT })}
-${field('团队', teamSelect, { hint: '选「某团队」时填写；全体或先不分配可留空' })}
+${field('团队', teamSelect, { hint: '选“某团队”时填写；全体或先不分配可留空' })}
 ${field('允许明文 http 的角色', html`<input name="plaintext" placeholder="逗号分隔，可留空" value="${prefilled(prefill, 'plaintext')}">`)}
 ${field('访问地址', html`<textarea name="origins" rows="3" required placeholder="api=https://192.0.2.20">${prefilled(prefill, 'origins')}</textarea>`, { hint: '每行 角色=地址；业务系统接入声明的每个角色一行', full: true })}
 ${field('设置', html`<textarea name="settings" rows="2" placeholder="tenant=demo">${prefilled(prefill, 'settings')}</textarea>`, { hint: '每行 键=值，可留空', full: true })}
@@ -78,8 +78,8 @@ ${canForget ? html`<div data-wide-field>${submitButton('清除这组凭据的失
   const trialStep = aside === undefined ? 1 : 2;
   return html`${steps(['选择业务系统接入', '访问地址与凭据', '当场验证', '完成'], trialStep)}
 <section class="ch-section" data-columns="2">
-${card({ title: '业务系统', hint: '保存前当场用真实目标做一次只读可达性与至多一次登录检查，失败时直接报错并拒绝保存；只读访问，不修改业务数据；凭据内容仅写入密钥库，之后不再显示，验证或试读后需重新填写。没有分配时对谁都不开放。' }, html`${form}`)}
-${aside ?? card({ title: '当场验证与尝试连接', meta: '接入前必检', hint: '提交接入前会当场检查角色地址可达性、明文策略与单次登录（允许公用或私人账号，登录失败绝不重试）。也可先点「尝试连接」只读试读接口并查看各接口细节，不保存配置或凭据内容。' }, html``)}
+${card({ title: '业务系统', hint: '保存前当场用真实目标做一次只读可达性与最多一次登录检查，失败时直接报错并拒绝保存；只读访问，不修改业务数据；凭据内容仅写入密钥库，之后不再显示，验证或试读后需重新填写。没有分配时对谁都不开放。' }, html`${form}`)}
+${aside ?? card({ title: '当场验证与尝试连接', meta: '接入前必检', hint: '提交接入前会当场检查角色地址可达性、明文策略与单次登录（允许公用或私人账号，登录失败绝不重试）。也可先点“尝试连接”只读试读接口并查看各接口细节，不保存配置或凭据内容。' }, html``)}
 </section>`;
 }
 
@@ -123,7 +123,7 @@ export async function systemForgetPage(ctx: PageContext, form: Form, outcome: Fo
 
 function packPage(ctx: PageContext, staging: PackStaging): Html {
   const kind=publishingKind(ctx), label=uiLabelOf('pack_kind',kind);
-  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label}或组合包 zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '单个包文件夹压缩成的 zip，或在同一个 zip 内带齐工作流与所依赖的技能/系统/前置工作流包（各自含 pack.json）', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
+  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label}或组合包 zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '单个包文件夹压缩成的 zip，或在同一个 zip 内带齐工作流与所依赖的 skill/系统/前置工作流包（各自含 pack.json）', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
   const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&((stage.kind??'workflow')===kind||(stage.bundle?.some(item=>item.kind===kind)??false)));
   const waiting = staged.length === 0 ? '' : html`<div>${card({ title: `暂存的${label}`, tail: chip('等待发布中', 'judgment'), hint: '仅暂存人可见，30 分钟内有效' }, html`<div class="ch-section">${staged.map((stage) => html`<div><p>${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}${stage.bundle ? html` <span class="ch-meta">（组合包 ${stage.bundle.length} 个包）</span>` : ''} <span class="ch-meta">暂存至 ${when(new Date(stage.expires).toISOString())}</span></p>${stage.bundle ? bundleSummaryList(stage.bundle) : ''}${stageForms(stage, ctx.csrf ?? '')}</div>`)}</div>`)}</div>`;
   const kinds = ([['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ...(ctx.admin ? [['system', '接入业务系统'], ['product', '提供产品知识来源']] as const : [])] as const);
@@ -146,14 +146,14 @@ async function knowledgePage(ctx: PageContext, jobs: JobStore): Promise<Html> {
   return html`${steps(['选择来源', '试运行', '导入', '发布新版本'], 0)}
 <section class="ch-section" data-columns="2">
 ${card({ title: '按产品来源导入', hint: '从所选产品已配置的知识来源，在后台只读导入公共知识，每条附来源；Hub 重启时需重新发起，已导入的内容保留。' }, html`${form}${materials}`)}
-${ctx.deps.knowledge?.spaces ? card({title:'按公共空间读取原文导入',hint:'无须产品包；管理员填写陈述、文件夹与团队连接读取原文的引用，引文逐条核对'},html`${link(knowledgeSpacePath(),'导入公共知识条目',{space:'team'})}`) : ''}
+${ctx.deps.knowledge?.spaces ? card({title:'按公共空间读取原文导入',hint:'无须产品包；管理员填写陈述、文件夹与团队连接读取原文的引用，引文逐条验证'},html`${link(knowledgeSpacePath(),'导入公共知识条目',{space:'team'})}`) : ''}
 </section>
 <div>${liveModule('imports', ['import.progress', 'knowledge.published'], card(null, jobsSection(jobs.list())))}</div>
 `;
 }
 
 const TITLES: Readonly<Record<Operation, { title: string; hint: string; active: 'team' | 'settings' | 'connections' | 'workflows' | 'knowledge' }>> = {
-  member: { title: '添加成员', hint: '创建密码账户，初始密码仅显示一次且首次登录须修改；客户端连接绑定该成员账户', active: 'team' },
+  member: { title: '添加用户', hint: '创建密码账户，初始密码仅显示一次且首次登录须修改；客户端连接绑定该用户账户', active: 'team' },
   system: { title: '接入业务系统', hint: 'Hub 以只读方式访问业务系统；凭据加密保存，页面与模型只可见名称', active: 'connections' },
   pack: { title: `发布${uiLabelOf('pack_kind','workflow')}`, hint: '上传发布内容，发布校验正确后确认发布，成为新版本', active: 'workflows' },
   knowledge: { title: '导入公共知识', hint: '从所选产品已配置的知识来源导入公共知识，每条附来源；导入完成后成为该版本线的当前版本', active: 'knowledge' },
@@ -164,7 +164,7 @@ export async function operationsPage(ctx: PageContext, operation: string | undef
   if (!ctx.admin) return neutralPage(ctx);
   if (operation === undefined) {
     const cards = OPERATIONS.map((name) => card({ title: link(`${operationsPath()}/${name}`, TITLES[name].title), hint:TITLES[name].hint }, html``));
-    return { status: 200, body: page(ctx.chrome('管理操作', { active: 'settings', hint: '从这里进入加人、接入业务系统、发布工作流和导入知识；团队分配、安装技能、登记测试环境等在对应页面用表单完成，经同一命令通道写入。' }), html`<section class="ch-section" data-columns="2">${cards}</section>`) };
+    return { status: 200, body: page(ctx.chrome('管理操作', { active: 'settings', hint: '从这里进入加人、接入业务系统、发布工作流和导入知识；团队分配、安装 skill、登记测试环境等在对应页面用表单完成，经同一命令通道写入。' }), html`<section class="ch-section" data-columns="2">${cards}</section>`) };
   }
   if (!isOperation(operation)) return neutralPage(ctx);
   const body = operation === 'member' ? memberPage(ctx) : operation === 'system' ? await systemPage(ctx) : operation === 'pack' ? packPage(ctx, staging) : await knowledgePage(ctx, jobs);

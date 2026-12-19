@@ -16,7 +16,7 @@ const declared = (patch: Record<string, unknown> = {}, drop: string[] = []): Exe
   return { result: next } as unknown as ExecutorDefinition;
 };
 const OLD_FACT = '结果完整字段 /complete 尚不为 true，缺完整报告';
-const OLD_NEXT = '按该指针对照已保存原件：原件未齐时稍后 job resume；原件已齐时修正执行器 result 相对指针或完全相等映射后 job resume；不重交';
+const OLD_NEXT = '按该指针对照已保存原件：原件未齐时稍后 job resume；原件已齐时修正执行器 result 相对指针或完全相等映射后 job resume；不重新提交';
 const ITEMS = ['synthetic-1', 'synthetic-2', 'synthetic-3'];
 const closed = (id: string) => `step lines of ${id}\n${MARKER}${id}`;
 const unclosed = (id: string) => `step lines of ${id}\nthe runner's report of an uncaught exception\n######      FAIL      ######`;
@@ -42,7 +42,7 @@ for (const aborted of [null, 'FAIL'] as const) test(`an execution that ended ins
     assert.doesNotMatch(check.next_action!, /稍后 job resume|原件未齐时/);
     assert.match(check.next_action!, /补读不到/);
     assert.ok(check.next_action!.includes(`条目 ${ITEMS[1]} 的日志`), 'the next step names the item whose log tells why the execution ended there');
-    assert.match(check.next_action!, /另开一次上机验证/);
+    assert.match(check.next_action!, /另开一次测试执行/);
     assert.match(check.next_action!, /不必等也不必 resume/);
   }
   assert.match(checks[1].missing_fact!, /执行在本条处结束，本条日志没有收尾标记，其后 1 条（synthetic-3）没有日志、会话和结果/, 'the item it ended in');

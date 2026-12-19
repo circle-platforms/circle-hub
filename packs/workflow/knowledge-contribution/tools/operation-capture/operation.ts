@@ -10,7 +10,7 @@ function options(args: string[], allowed: readonly string[]): Map<string, string
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
-    if (!key?.startsWith('--') || !allowed.includes(key) || value === undefined || result.has(key)) throw new OperationError('invalid_arguments', '命令参数不符合技能说明');
+    if (!key?.startsWith('--') || !allowed.includes(key) || value === undefined || result.has(key)) throw new OperationError('invalid_arguments', '命令参数不符合 skill 说明');
     result.set(key, value);
   }
   return result;
@@ -37,7 +37,7 @@ async function main(args: string[]): Promise<number> {
     if (!windows) await captureAfterTool(value);
     return 0;
   }
-  if (windows) throw new OperationError('unsupported_platform', '操作采集暂不支持 Windows：Circle Hub 及其工作流与技能目前只支持 macOS 和 Linux');
+  if (windows) throw new OperationError('unsupported_platform', '操作采集暂不支持 Windows：Circle Hub 及其工作流与 skill 目前只支持 macOS 和 Linux');
   if (command === 'enable') {
     const values = options(rest, ['--session', '--hub', '--token-file']);
     const session = required(values, '--session');
@@ -91,7 +91,7 @@ async function main(args: string[]): Promise<number> {
   if (command === 'flush') {
     const values = options(rest, ['--session']);
     const count = await flushCaptures(required(values, '--session'));
-    process.stdout.write(`本次重试 ${count} 条待传采集；用 status 核对实际上传回执\n`);
+    process.stdout.write(`本次重试 ${count} 条待传采集；用 status 检查实际上传回执\n`);
     return 0;
   }
   if (command === 'submit') {

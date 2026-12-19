@@ -140,7 +140,7 @@ function decideRetryWait(retryAfterMs: number | null, elapsedMs: number, maxWait
 function exhaustedError(kind: 'read' | 'submit', factSummary: string, attempts: number, maxWaitMs: number, decision: Extract<WaitDecision, { retry: false }>, extra: { status?: number; code?: string; cause?: unknown }): RetryExhaustedError {
   const head = kind === 'submit' ? `${factSummary}（这次提交没有执行）` : factSummary, wait = `已等待 ${fmtSec(decision.elapsedMs)} 秒并尝试 ${attempts} 次`;
   const fact = decision.reason === 'exceeds_budget' ? `${head}，${wait}，Hub 要求等待 ${fmtSec(decision.requestedMs!)} 秒超过最多等待 ${fmtSec(maxWaitMs)} 秒上限` : `${head}，${wait}仍未恢复`;
-  const next = kind === 'submit' ? (decision.reason === 'exceeds_budget' ? '请等待 Hub 恢复后原样重交' : '请待 Hub 恢复后原样重交') : (decision.reason === 'exceeds_budget' ? '请等待 Hub 恢复后用同一命令重试' : '请等待 Hub 恢复或确认网络可达后用同一命令重试');
+  const next = kind === 'submit' ? (decision.reason === 'exceeds_budget' ? '请等待 Hub 恢复后原样重新提交' : '请待 Hub 恢复后原样重新提交') : (decision.reason === 'exceeds_budget' ? '请等待 Hub 恢复后用同一命令重试' : '请等待 Hub 恢复或确认网络可达后用同一命令重试');
   return new RetryExhaustedError('temporarily_unavailable', fact, next, { ...extra, waitedMs: decision.elapsedMs, attempts });
 }
 
@@ -155,7 +155,7 @@ export async function fetchBytesOnce(
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') throw errorWithCode(`Hub ${fmtSec(timeoutMs)} 秒内没有答复`, '请稍后用同一命令重试', 'ETIMEDOUT', error);
     if (isConnectionRefused(error)) throw errorWithCode('Hub 不可达（ECONNREFUSED）', '请确认 --hub 地址与网络连接后用同一命令重试', 'ECONNREFUSED', error);
-    throw errorWithCode(`未取得 Hub 答复（${netReason(error)}）`, '请核对 --hub 地址与网络可达后用同一命令重试', extractErrorCode(error), error);
+    throw errorWithCode(`未取得 Hub 答复（${netReason(error)}）`, '请检查 --hub 地址与网络可达后用同一命令重试', extractErrorCode(error), error);
   }
   if (reply.status === 503) {
     const retryAfterMs = parseRetryAfterMs(reply.headers.get('retry-after'), nowMs);
@@ -172,7 +172,7 @@ export async function fetchBytesOnce(
     throw errorWithCode(`未完整取得 Hub 答复（${netReason(error)}）`, '请稍后用同一命令重试', extractErrorCode(error), error);
   }
   if (!reply.ok) throw new HubReplyError(reply.status, `Hub 答复 ${reply.status}：${snippetOf(new TextDecoder().decode(bytes))}`);
-  if (bytes.length > limit) throw new HubCallError('invalid_parameters', options?.oversizeMessage ?? `Hub 答复超过 ${Math.floor(limit / (1024 * 1024))} MiB 上限`, '按本次读取限额缩小来源，或由维护者核对声明后重试');
+  if (bytes.length > limit) throw new HubCallError('invalid_parameters', options?.oversizeMessage ?? `Hub 答复超过 ${Math.floor(limit / (1024 * 1024))} MiB 上限`, '按本次读取限额缩小来源，或由维护者检查声明后重试');
   const digest = /^sha-256=:([A-Za-z0-9+/=]+):$/.exec(reply.headers.get('content-digest') ?? '');
   return { bytes, digest: digest ? Buffer.from(digest[1], 'base64').toString('hex') : null, etag: reply.headers.get('etag') };
 }
@@ -189,7 +189,7 @@ export async function fetchBytesRetrying(
     try {
       const result = await fetchBytesOnce(url, bearer, limit, { fetch: control?.fetch, timeoutMs: control?.timeoutMs ?? READ_TIMEOUT_MS, timing, oversizeMessage: control?.oversizeMessage, ifNoneMatch: control?.ifNoneMatch, cachedBytes: control?.cachedBytes });
       if (!result.cached) {
-        if (cache && sha256(result.bytes) !== cache.digest) throw new HubCallError('invalid_parameters', '来源字节与运行绑定摘要不一致', '重新获取与声明摘要一致的原件，核对运行绑定后重试');
+        if (cache && sha256(result.bytes) !== cache.digest) throw new HubCallError('invalid_parameters', '来源字节与运行绑定摘要不一致', '重新获取与声明摘要一致的原件，检查运行绑定后重试');
         if (cache && result.digest !== null && result.digest !== sha256(result.bytes)) throw new HubCallError('invalid_parameters', '来源响应的摘要头与字节不一致', '恢复摘要头与来源字节一致的原件后重试');
         await cache?.save(result.bytes);
       }
@@ -239,10 +239,10 @@ export async function downloadRunRetrying(origin: string, bearer: string, run: s
   if (hooks?.assertEmptyOutput) await hooks.assertEmptyOutput(out);
   const raw = await getRetrying(`${origin}/run-export/${run}/run`, bearer, control);
   let exported: unknown;
-  try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { throw new HubCallError('invalid_parameters', 'Hub 的运行导出不是完整的 UTF-8 JSON', '重新下载完整运行导出，核对编码与协议版本后重试'); }
-  if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run)) throw new HubCallError('invalid_parameters', 'Hub 的运行导出不合式', '按 run-export@1 核对运行导出与协议版本后重新下载');
+  try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { throw new HubCallError('invalid_parameters', 'Hub 的运行导出不是完整的 UTF-8 JSON', '重新下载完整运行导出，检查编码与协议版本后重试'); }
+  if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run)) throw new HubCallError('invalid_parameters', 'Hub 的运行导出不合式', '按 run-export@1 检查运行导出与协议版本后重新下载');
   const record = exported.run;
-  if (record.run !== run) throw new HubCallError('invalid_parameters', 'Hub 导出的运行不是 --run 指定的运行，什么都没有写入', '核对本次运行号和导出身份后重新下载');
+  if (record.run !== run) throw new HubCallError('invalid_parameters', 'Hub 导出的运行不是 --run 指定的运行，什么都没有写入', '检查本次运行号和导出身份后重新下载');
   const items = Array.isArray(record.items) ? record.items : [], bindings = Array.isArray(record.sources) ? record.sources.filter(isRecord) : [];
   const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'run.json', bytes: json(record) }], width = String(Math.max(items.length - 1, 0)).length;
   items.forEach((item, index) => outputs.push({ name: join('items', `${String(index).padStart(width, '0')}.json`), bytes: json(item) }));
@@ -258,7 +258,7 @@ export async function downloadRunRetrying(origin: string, bearer: string, run: s
     }
     const bytes = fetched.get(digest)!, file = bytes === 'withheld' ? null : (names ? names[index] ?? null : `sources/${digest}`);
     if (file && !outputs.some((o) => o.name === file)) outputs.push({ name: file, bytes: bytes as Uint8Array });
-    manifest.push({ slot: str(b.slot), role: str(b.role), reference: String(b.reference), label: str(b.label), media_type: str(b.media_type), file, sha256: digest, ...(bytes === 'withheld' ? { withheld: '你的读取层级不给这份原件的字节' } : {}) });
+    manifest.push({ slot: str(b.slot), role: str(b.role), reference: String(b.reference), label: str(b.label), media_type: str(b.media_type), file, sha256: digest, ...(bytes === 'withheld' ? { withheld: '您的读取层级不给这份原件的字节' } : {}) });
   }
   outputs.push({ name: 'sources.json', bytes: json(manifest) });
   let knowledge: RunKnowledge | null = null;
@@ -271,7 +271,7 @@ export async function downloadRunRetrying(origin: string, bearer: string, run: s
   if (!knowledge) {
     try {
       const batch = await fetchBytesRetrying(`${origin}/run-export/${run}/knowledge`, bearer, KNOWLEDGE_MAX_BYTES, control);
-      if (batch.digest === null || sha256(batch.bytes) !== batch.digest) throw new HubCallError('invalid_parameters', '知识根的字节与 Hub 给的摘要不符，什么都没有写入', '按绑定摘要恢复知识根原件，核对完整性后重新下载');
+      if (batch.digest === null || sha256(batch.bytes) !== batch.digest) throw new HubCallError('invalid_parameters', '知识根的字节与 Hub 给的摘要不符，什么都没有写入', '按绑定摘要恢复知识根原件，检查完整性后重新下载');
       let made: ReturnType<typeof knowledgeFiles>;
       try { made = toKnowledge(batch.bytes, run); } catch (error) { throw new HubCallError('invalid_parameters', error instanceof Error ? error.message : '知识根批量资料格式不完整', '按锁定运行与知识根声明恢复完整批量资料后重试'); }
       outputs.push(...made.outputs); knowledge = made.knowledge; await knowledgeCache?.save(batch.bytes, batch.etag ?? undefined);
@@ -297,9 +297,9 @@ export async function submitResultRetrying(origin: string, bearer: string, submi
       reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: payload, signal: AbortSignal.timeout(timeoutMs) });
       body = await reply.text();
     } catch (error) {
-      if (error instanceof Error && error.name === 'TimeoutError') throw errorWithCode(`Hub ${fmtSec(timeoutMs)} 秒内没有答复，核验可能还在进行，没有自动重发`, '请先查回原调用读运行记录确认是否已受理再决定是否重交', 'ETIMEDOUT', error);
-      if (isConnectionRefused(error)) throw errorWithCode('Hub 不可达（ECONNREFUSED），连接被拒且提交未确认，没有自动重发', '请先查回原调用或确认 Hub 恢复后再决定是否重交', 'ECONNREFUSED', error);
-      throw errorWithCode(`未完整取得提交答复（${netReason(error)}），这次提交结果不明，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重交', extractErrorCode(error), error);
+      if (error instanceof Error && error.name === 'TimeoutError') throw errorWithCode(`Hub ${fmtSec(timeoutMs)} 秒内没有答复，核验可能还在进行，没有自动重发`, '请先查回原调用读运行记录确认是否已受理再决定是否重新提交', 'ETIMEDOUT', error);
+      if (isConnectionRefused(error)) throw errorWithCode('Hub 不可达（ECONNREFUSED），连接被拒且提交未确认，没有自动重发', '请先查回原调用或确认 Hub 恢复后再决定是否重新提交', 'ECONNREFUSED', error);
+      throw errorWithCode(`未完整取得提交答复（${netReason(error)}），这次提交结果不明，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重新提交', extractErrorCode(error), error);
     }
     if (reply.status === 503 && body.includes(RETRY_BODY_MARKER)) {
       const decision = decideRetryWait(parseRetryAfterMs(reply.headers.get('retry-after'), timing.now()), Math.max(0, timing.now() - startedAt), maxWaitMs, state);
@@ -310,16 +310,16 @@ export async function submitResultRetrying(origin: string, bearer: string, submi
     }
     if (!reply.ok) {
       const snip = snippetOf(body), summary = snip ? `Hub 答复 ${reply.status}：${snip}` : `Hub 答复 ${reply.status}`;
-      if (reply.status === 503) throw new HubCallError('temporarily_unavailable', `${summary}，未能确认这次调用是否执行，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重交');
-      if (reply.status >= 500 || reply.status === 408 || reply.status === 429) throw new HubCallError('temporarily_unavailable', `${summary}，提交结果不明，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重交');
+      if (reply.status === 503) throw new HubCallError('temporarily_unavailable', `${summary}，未能确认这次调用是否执行，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重新提交');
+      if (reply.status >= 500 || reply.status === 408 || reply.status === 429) throw new HubCallError('temporarily_unavailable', `${summary}，提交结果不明，没有自动重发`, '请先查回原调用确认是否已受理再决定是否重新提交');
       throw new HubReplyError(reply.status, summary);
     }
     let answer: unknown;
-    try { answer = JSON.parse(body); } catch { throw new HubCallError('temporarily_unavailable', 'Hub 的答复不是完整的 JSON，提交结果不明，没有自动重发', '请先查回原调用确认是否已受理再决定是否重交'); }
-    if (isRecord(answer) && isRecord(answer.error)) throw new HubCallError('temporarily_unavailable', `Hub 以 JSON-RPC code ${typeof answer.error.code === 'number' ? answer.error.code : '未声明'} 拒绝本次调用`, '请核对原调用的结构化 RPC 错误和运行记录；没有明确未执行证明时先查回原调用，不自动重发');
+    try { answer = JSON.parse(body); } catch { throw new HubCallError('temporarily_unavailable', 'Hub 的答复不是完整的 JSON，提交结果不明，没有自动重发', '请先查回原调用确认是否已受理再决定是否重新提交'); }
+    if (isRecord(answer) && isRecord(answer.error)) throw new HubCallError('temporarily_unavailable', `Hub 以 JSON-RPC code ${typeof answer.error.code === 'number' ? answer.error.code : '未声明'} 拒绝本次调用`, '请检查原调用的结构化 RPC 错误和运行记录；没有明确未执行证明时先查回原调用，不自动重发');
     const result = isRecord(answer) && isRecord(answer.result) ? answer.result : null, content = Array.isArray(result?.content) ? result.content : [];
     const text = content.flatMap((part) => (isRecord(part) && typeof part.text === 'string' ? [part.text] : [])).join('\n');
-    if (result === null || !text) throw new HubCallError('temporarily_unavailable', 'Hub 的答复没有文字内容，提交结果未确认', '请先查回原调用的运行记录确认结果，不自动重交');
+    if (result === null || !text) throw new HubCallError('temporarily_unavailable', 'Hub 的答复没有文字内容，提交结果未确认', '请先查回原调用的运行记录确认结果，不自动重新提交');
     return { text, failed: result.isError === true };
   }
 }
@@ -346,7 +346,7 @@ function submittedError(error: unknown, flag: string, path: string, kind: string
   const code = typeof (error as Error & { code?: unknown })?.code === 'string' ? (error as Error & { code: string }).code : '';
   const cat: HubErrorCategory = code === 'ENOENT' || code === 'ENOTDIR' ? 'not_found' : code === 'EACCES' || code === 'EPERM' ? 'permission_denied' : code === 'EEXIST' || code === 'EBUSY' ? 'occupied' : 'invalid_parameters';
   const fact = code === 'ENOENT' || code === 'ENOTDIR' ? `文件位置不存在或不是目录${path ? '：' + path : ''}` : code === 'EACCES' || code === 'EPERM' ? `本机文件操作被系统权限拒绝${path ? '：' + path : ''}` : '本机读取失败';
-  throw new HubCallError(cat, `--${flag} 指定的${kind}无法读取：${fact}`, `核对 --${flag} 的${kind}；按本次文件参数核对位置，提供存在的普通文件或目录后重试`, { path, legal_form: `--${flag} <${kind}>`, cause: error });
+  throw new HubCallError(cat, `--${flag} 指定的${kind}无法读取：${fact}`, `检查 --${flag} 的${kind}；按本次文件参数检查位置，提供存在的普通文件或目录后重试`, { path, legal_form: `--${flag} <${kind}>`, cause: error });
 }
 
 export async function readSubmittedFileBytes(filePath: string, flag: string): Promise<Buffer> {

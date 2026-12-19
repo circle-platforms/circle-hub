@@ -34,7 +34,7 @@ const cli = () =>
 
 const table = {
   schema: 'catalog@1',
-  origin: '测试：命令按目录核对',
+  origin: '测试：命令按目录检查',
   basis: '测试条款：用例里的命令要能按目录解析',
   catalog: 'commands',
   commands: ['$.fields.commands'],

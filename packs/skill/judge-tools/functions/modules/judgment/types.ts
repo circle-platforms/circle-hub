@@ -35,7 +35,7 @@ export interface JudgmentGate {
   calibration_source?: string | null; threshold?: number | null; reject_threshold?: number | null;
   score_for_gate?: number | null; none_threshold?: number | null;
 }
-export interface JudgmentDisclosure { status: '未确认'; decided_by: '模型'; model_version: string }
+export interface JudgmentDisclosure { status: 'unconfirmed'; decided_by: 'model'; model_version: string }
 export interface JudgmentResultEntry { answer: NormalizedJudgmentAnswer; gate: JudgmentGate; disclosure: JudgmentDisclosure; record?: JevJudgmentRecord }
 export interface JudgmentOutcome {
   provider: JudgmentProviderId; model_version: string | null; advisory_only: boolean; request_id?: string;

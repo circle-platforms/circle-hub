@@ -85,7 +85,7 @@ const same = (a: unknown, b: unknown) => a !== undefined && b !== undefined && c
 function precheckIssues(events:readonly Event[]):NonNullable<JobStatus['failed_checks']> {
   return events.filter(e=>e.body.detail.phase==='device_probe' || e.body.detail.phase==='precheck.failure' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase))).flatMap(e=>{
     const d=e.body.detail;if(typeof d.missing_fact!=='string')return [];
-    return [{step:typeof d.step==='string'?d.step:String(d.phase),...(typeof d.seat==='string'?{seat:d.seat}:{}),...(typeof d.check==='string'?{check:d.check}:{}),missing_fact:d.missing_fact,next_action:typeof d.next_action==='string'?d.next_action:'管理员核对附加只读来源及期望条件声明，补齐来源与期望事实后再采证'}];
+    return [{step:typeof d.step==='string'?d.step:String(d.phase),...(typeof d.seat==='string'?{seat:d.seat}:{}),...(typeof d.check==='string'?{check:d.check}:{}),missing_fact:d.missing_fact,next_action:typeof d.next_action==='string'?d.next_action:'管理员检查附加只读来源及期望条件声明，补齐来源与期望事实后再采证'}];
   });
 }
 /** What a precheck without a run's locked build only recorded: each seat's version report and the conditions bound to the build. */
@@ -117,7 +117,7 @@ function notSentReason(error:unknown):string|undefined {
   if(error instanceof IncompleteReplyError)return '目标没有给出完整应答：连不上、超时或应答超限';
   if(error instanceof HttpReplyError)return `目标的 HTTP 应答不成功（状态码 ${error.status}）`;
   if(error instanceof RpcReplyError)return '目标的应答不符合约定的协议';
-  if(error instanceof ToolReplyError)return '目标拒绝了提交之前的调用（取得租约或只读核对）';
+  if(error instanceof ToolReplyError)return '目标拒绝了提交之前的调用（取得租约或只读检查）';
   if(error instanceof ResponseStorageError)return 'Hub 没能保存目标的应答';
   return undefined;
 }
@@ -225,7 +225,7 @@ export class DispatchService {
     return { job,...(category===null||isCallErrorCategory(category)?{call_error_category:category}:{}),...(end?.body.detail.submission_verified===true?{submission_verified:true}:{}),...(booking?{booking}:{}),...((end?.body.error_code??roundRefusal?.body.error_code)?{error_code:end?.body.error_code??roundRefusal?.body.error_code}:{}),...(memberFacts.length?{member_missing_facts:memberFacts}:{}),...(typeof deviceReturn==='string'?{device_return:deviceReturn}:{}),...(pendingReport?{report_pending:true}:{}),...(modelPremises?.length?{qualifier_marks:['conditional_on_judgment' as const]}:{}),...(adminRelease?{admin_release:adminRelease}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{}),...(rounds.length?{rounds}:{}),...(unprobed?.length?{unprobed_devices:unprobed}:{}),...(failedChecks.length?{failed_checks:failedChecks}:{}),...(unjudged.length?{unjudged}:{}),...(failedConditions.length?{failed_conditions:failedConditions}:{}),requests:openRequests(events).map(e=>({id:e.digest,question_sha256:typeof e.body.detail.question_sha256==='string'?e.body.detail.question_sha256:null,deadline:typeof e.body.detail.deadline==='string'?e.body.detail.deadline:null})),marks,...(isDisposition(choice)?{disposition:choice}:{}),...(typeof decision?.body.detail.decided_by==='string'?{decided_by:decision.body.detail.decided_by}:{}),...(typeof decision?.body.detail.decided_at==='string'?{decided_at:decision.body.detail.decided_at}:{}), ...(typeof end?.body.detail.public_reason === 'string' ? {reason:end.body.detail.public_reason} : {}),...(typeof intent?.body.detail.request_id==='string'?{request_id:intent.body.detail.request_id}:{}),...(rejectionStage!==undefined?{rejection_stage:rejectionStage}:{}),...((end?.body.detail.phase==='complete'||end?.body.detail.correctable===true)&&end.body.detail.outcome==='not_dispatched'&&end.body.detail.submit_invoked===false?{not_sent:true}:{}), phase: String(events.at(-1)!.body.detail.phase),
       outcome: riskDisposed ? 'unknown' : end?.body.detail.outcome==='not_dispatched' && end.body.detail.submit_invoked===false ? 'not_dispatched' : end && retrySafeOutcome(end.body.detail.outcome) ? end.body.detail.outcome as EffectOutcome : unknown || missingReceipt || (intent && !receipt) ? 'unknown' : end?.body.detail.outcome === 'not_dispatched' ? 'not_dispatched' : end ? 'effective' : intent ? 'issued' : 'not_dispatched',
       frozen: unknown || missingReceipt, ...(typeof result?.body.detail.reference === 'string' ? { result: result.body.detail.reference } : {}), events: events.length, ...(gap||missingFact ? { missing_fact:[missingFact,gap?.missing_fact].filter(Boolean).join('；') } : {}),
-      ...(gap?{next_action:String(gap.next_action)}:pendingReport&&!unknown&&!missingReceipt?{next_action:typeof end?.body.detail.next_action==='string'?end.body.detail.next_action:`circle-hub job resume ${job}；只读补报告，不重交`}:riskDisposed ? {next_action:'处置已完成，原效果保留未知；后续作业须重新核验与授权，不得将原请求当作未执行重交'} : unknown || missingReceipt ? { next_action: typeof uncertainty?.body.detail.next_action==='string'?uncertainty.body.detail.next_action:`circle-hub job resume ${job}；只读原请求，不重交` } : typeof end?.body.detail.next_action === 'string' ? { next_action: end.body.detail.next_action } : !isDone(events) ? { next_action: `circle-hub job resume ${job}` } : {}) };
+      ...(gap?{next_action:String(gap.next_action)}:pendingReport&&!unknown&&!missingReceipt?{next_action:typeof end?.body.detail.next_action==='string'?end.body.detail.next_action:`circle-hub job resume ${job}；只读补报告，不重新提交`}:riskDisposed ? {next_action:'处置已完成，原效果保留未知；后续作业须重新核验与授权，不能将原请求当作未执行重新提交'} : unknown || missingReceipt ? { next_action: typeof uncertainty?.body.detail.next_action==='string'?uncertainty.body.detail.next_action:`circle-hub job resume ${job}；只读原请求，不重新提交` } : typeof end?.body.detail.next_action === 'string' ? { next_action: end.body.detail.next_action } : !isDone(events) ? { next_action: `circle-hub job resume ${job}` } : {}) };
   }
   private memoizedRuns(seed?: { by: Principal; id: string; detail: RunDetail | null }): VerificationPort {
     const cache = new Map<string, Promise<RunDetail | null>>();
@@ -246,7 +246,7 @@ export class DispatchService {
   /** Read-only clause-3 diagnosis: no connector session, policy replay, reservation or journal write. */
   async explainRelease(by:Principal,run:string,executor:string,runs:VerificationPort=this.memoizedRuns()){
     await this.registry.admin(by);const registered=await this.registry.get(executor);
-    if(!registered)throw new Error('执行器对当前账户不可用；先用 executor list 核对编号');
+    if(!registered)throw new Error('执行器对当前账户不可用；先用 executor list 检查编号');
     const d=registered.definition;
     const unresolved=missingOwnershipCertification(d);
     try{
@@ -269,16 +269,16 @@ export class DispatchService {
   private async explainCoverage(by:Principal,run:string,d:ExecutorDefinition,runs:VerificationPort=this.options.runs):Promise<ReleaseCheck>{
     const condition='lease.coverage',label='同一谱系持有执行器声明的全部资源键';
     const proof=await inspectInput(by,run,d,this.options.records,runs,this.options.workflows,this.now());
-    if(!proof.input)return {condition,label,satisfied:null,fields:[],missing_fact:'派发前提尚未全部核对通过，无法确定运行的谱系和发起用户，因此还不能判断租约是否覆盖',next_action:'先处理上面未满足的放行条件，再重跑 job explain-release'};
+    if(!proof.input)return {condition,label,satisfied:null,fields:[],missing_fact:'派发前提尚未全部检查通过，无法确定运行的谱系和发起用户，因此还不能判断租约是否覆盖',next_action:'先处理上面未满足的放行条件，再重跑 job explain-release'};
     try{
       const {missing}=await this.coverage(proof.input.ancestors,proof.input.user,d.resources,d.submit_timeout_ms+d.max_run_ms);
       const fields=[releaseField('lease.resources.uncovered',0,missing.length,missing.length===0)];
-      return missing.length===0?{condition,label,satisfied:true,fields}:{condition,label,satisfied:false,fields,missing_fact:`缺少覆盖派发窗口的同血缘有效租约：${[...new Set(missing)].join('、')}`,next_action:'先预订整个自动化测试环境（全部资源键），再带着预订重新开始运行；不要只预订部分设备'};
+      return missing.length===0?{condition,label,satisfied:true,fields}:{condition,label,satisfied:false,fields,missing_fact:`缺少覆盖派发窗口的同血缘有效租约：${[...new Set(missing)].join('、')}`,next_action:'先预订整个测试环境（全部资源键），再带着预订重新开始运行；不要只预订部分设备'};
     }catch(error){return {condition,label,satisfied:null,fields:[releaseField('exception',undefined,error instanceof Error?{name:error.name}:error,null)],missing_fact:'读不到租约持有记录，无法判断租约是否覆盖',next_action:'管理员恢复租约表的可读性后重跑 job explain-release'};}
   }
   async list(by:Principal,executor:string):Promise<JobStatus[]> {
     await this.registry.admin(by);const current=await this.registry.get(executor);
-    if(!current)throw new Error('执行器对当前账户不可用；先用 executor list 核对编号');
+    if(!current)throw new Error('执行器对当前账户不可用；先用 executor list 检查编号');
     const jobs=await this.journal.blockers(executor,current.definition.target,new URL(current.definition.endpoint).origin,current.definition.resources);
     return Promise.all(jobs.map(job=>this.status(by,job)));
   }
@@ -407,7 +407,7 @@ export class DispatchService {
     finally { await stop(); if (lease) await this.release(binding, client, lease); }
     const issues=precheckIssues(await this.journal.events(binding.job));
     await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(issues.length?{missing_fact:issues.map(i=>i.missing_fact).join('；')}:{}), ...(publicReason?{public_reason:publicReason}:{}), readonly_verified: verified, registration_ready: registrationMissing(d).length === 0, registration_missing: registrationMissing(d),
-      ...(registrationMissing(d).length ? { next_action: '请将预检原件交转换脚本生成清单，经管理员发布后 update 补齐清单摘要和全部资源键；当前不能派发' } : verified ? {} : { next_action: issues.length?[...new Set(issues.map(i=>i.next_action))].join('；'):'管理员核对执行器声明和受限只读原件，补齐匹配事实后再采证；未提交' }) });
+      ...(registrationMissing(d).length ? { next_action: '请将预检原件交转换脚本生成清单，经管理员发布后 update 补齐清单摘要和全部资源键；当前不能派发' } : verified ? {} : { next_action: issues.length?[...new Set(issues.map(i=>i.next_action))].join('；'):'管理员检查执行器声明和受限只读原件，补齐匹配事实后再采证；未提交' }) });
     return this.status(by, binding.job);
   }
 
@@ -430,14 +430,14 @@ export class DispatchService {
       const r = d.reconciliation;
       const expectedIdentity=requestIdentity(missing.value,r.identity,r.time_scale_ms);
       checks.push(!!expectedIdentity && at(missing.value,r.found) === false);
-      if (!checks[0]) {failure={missing_fact:'缺少可靠日志身份或本次探测查空回答；时间记录不作判据',next_action:'管理员核对日志身份和主体声明后重试；不提交探测字节'}; throw new Error('缺少查账事实');}
-      failure={missing_fact:'只有只读查空原件，缺少已核验的序号回收拒收和同键去重事实；管理员提供的探测字节未经核验，不得外发，须补受限审计证据',next_action:'管理员从目标自己的受限审计记录只读取证，将完整协议事实、目标版本和证据引用登记到执行器前提；conformance 不提交探测字节'};
+      if (!checks[0]) {failure={missing_fact:'缺少可靠日志身份或本次探测查空回答；时间记录不作判据',next_action:'管理员检查日志身份和主体声明后重试；不提交探测字节'}; throw new Error('缺少查账事实');}
+      failure={missing_fact:'只有只读查空原件，缺少已核验的序号回收拒收和同键去重事实；管理员提供的探测字节未经核验，不能外发，须补受限审计证据',next_action:'管理员从目标自己的受限审计记录只读取证，将完整协议事实、目标版本和证据引用登记到执行器前提；conformance 不提交探测字节'};
     } catch { checks.push(false);failure??={missing_fact:'探测所需的连接、租约或请求记录未完整取得；未确认四项协议事实',next_action:'管理员检查受限调用原件、目标连接和租约配置，恢复缺失的读取事实后再采证'}; }
     finally { if (lease) await this.release(binding,client,lease); }
     const init = eventOf(await this.journal.events(binding.job),'initialize.response');
     const artifact = await this.options.records.artifacts.ingest({bytes:canonicalBytes({target:d.target,version:client.serverVersion,checks,sources:observations.map(o=>o.source)}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[...observations.map(o=>o.source),...(init?.body.inputs.filter(r=>r.startsWith('src:')) ?? [])]}},author:{user:null},provenanceType:'projected',visibility:{readers:[by.id],admins:true,packs:[],shareable:false}});
     await this.journal.append(binding,'result','read_back','completed',{reference:`src:${artifact.body.sha256}`,observations:observations.length},observations.map(o=>o.source));
-    await this.journal.append(binding,'complete','read_back','completed',{done:!ambiguous,effect_accounted:!ambiguous,outcome:ambiguous?'unknown':'not_dispatched',conformance_verified:false,readonly_observed:checks.length===1&&checks[0],...(failure??{}),next_action:ambiguous?'探测效果未决；只读核对原请求后由管理员处置，不得重跑 conformance':failure?.next_action ?? (checks.length === 4 && checks.every(Boolean) ? '管理员复核这些源记录后，将目标版本和证据引用登记到执行器前提；不会自动认证' : '一致性探测未取得四项相符事实；管理员核对定义和原始回答后重跑 conformance')});
+    await this.journal.append(binding,'complete','read_back','completed',{done:!ambiguous,effect_accounted:!ambiguous,outcome:ambiguous?'unknown':'not_dispatched',conformance_verified:false,readonly_observed:checks.length===1&&checks[0],...(failure??{}),next_action:ambiguous?'探测效果未决；只读检查原请求后由管理员处置，不能重跑 conformance':failure?.next_action ?? (checks.length === 4 && checks.every(Boolean) ? '管理员复核这些源记录后，将目标版本和证据引用登记到执行器前提；不会自动认证' : '一致性探测未取得四项相符事实；管理员检查定义和原始回答后重跑 conformance')});
     return this.status(by,binding.job);
   }
 
@@ -456,11 +456,11 @@ export class DispatchService {
       const bound=intent.body.detail.request_protocol_verified===true && sameRequestIdentity(intent.body.detail.request_identity,snapshot);
       const negative=found===true && identity && at(response.value,r.reached_device)===false && (mapped(r.map,at(response.value,r.state))==='proven_not_executed' || mapped(r.map,at(response.value,r.state))==='target_rejected' && mapped(d.receipt.stages,at(response.value,r.stage))==='target_rejected');
       if(allowResolution && bound && negative && await this.certified(binding,d,client,'request_journal') && await this.certified(binding,d,client,'request_journal',{version:intent.body.detail.request_protocol_version})) {
-        await this.answerRequests(binding,'complete','read_back','completed',{done:true,outcome:'proven_not_executed',unfreeze:true,effect_accounted:true,next_action:'原探测请求的未执行事实已按认证协议回读；管理员核对探测前提后才可重新采证'},sources);return;
+        await this.answerRequests(binding,'complete','read_back','completed',{done:true,outcome:'proven_not_executed',unfreeze:true,effect_accounted:true,next_action:'原探测请求的未执行事实已按认证协议回读；管理员检查探测前提后才可重新采证'},sources);return;
       }
       fact=found===true && identity && at(response.value,r.reached_device)===true?'原探测请求已有开始标记；缺少本次探测收尾及设备现场恢复事实':'探测提交的原请求尚缺相符的开始、拒收或未执行事实，不能证明没有设备效果';
     } catch {fact='探测提交可能已有设备效果；原请求只读对账未取得可用应答，缺开始及收尾事实';}
-    await this.unknown(binding,fact,sources,{request_id:intent.body.detail.request_id,next_action:`请管理员 ${by.id} 核对该请求的审计、收尾和设备现场；读取通道需修复时先修复后运行 circle-hub job resume ${binding.job}，再用 circle-hub job dispose ${binding.job} 具名处置；不得重跑 conformance 或重交`});
+    await this.unknown(binding,fact,sources,{request_id:intent.body.detail.request_id,next_action:`请管理员 ${by.id} 检查该请求的审计、收尾和设备现场；读取通道需修复时先修复后运行 circle-hub job resume ${binding.job}，再用 circle-hub job dispose ${binding.job} 具名处置；不能重跑 conformance 或重新提交`});
   }
 
   /** Decision 105 (model W03, D06): once the runner's submission is accepted and the release conditions hold, the Hub starts the
@@ -498,9 +498,9 @@ export class DispatchService {
         log('release error', `${candidate.id}: ${described(error)}`);
       }
     }
-    if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再上机验证` }; }
+    if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再测试执行` }; }
     if (!released.length) {
-      if (!candidates.length) return { started: false, reason: '没有为该任务包登记的启用执行器，上机验证没有发出；等管理员登记执行器' };
+      if (!candidates.length) return { started: false, reason: '没有为该任务包登记的启用执行器，测试执行没有发出；等管理员登记执行器' };
       const runner = await this.options.records.principals.get(detail.run.runner);
       return {
         started: false,
@@ -522,17 +522,17 @@ export class DispatchService {
     } catch (error) {
       log('error', `${chosen.id}: ${described(error)}`);
       const memberFailure = error instanceof TargetOccupiedError
-        ? {error_code:'LEASE_UNAVAILABLE' as const,call_error_category:'occupied' as const,member_missing_facts:[{fact:'自动化测试环境正被作业占用，这次上机验证没有发出',next_action:'等占用结束后原样重交'}]}
+        ? {error_code:'LEASE_UNAVAILABLE' as const,call_error_category:'occupied' as const,member_missing_facts:[{fact:'测试环境正被作业占用，这次测试执行没有发出',next_action:'等占用结束后原样重新提交'}]}
         : error instanceof AlreadyDispatchedError
           ? {error_code:'IDEMPOTENCY_MISMATCH' as const,member_missing_facts:[{
             fact:error.ended?'这份产物已经派发过，作业已结束；同一份字节只派发一次':'这份产物已经派发，原作业还没结束或结果未知；同一份字节只派发一次',
-            next_action:error.ended?'读取原作业的结果；要再做一次，按任务包规程做一份新的产物，上传后重新开始上机验证':'等原作业结束或管理员对账后读取结果，不要用同一份字节再开运行',
+            next_action:error.ended?'读取原作业的结果；要再做一次，按任务包规程做一份新的产物，上传后重新开始测试执行':'等原作业结束或管理员对账后读取结果，不要用同一份字节再开运行',
           }]}
           : {};
-      return { started: false, executor: chosen.id, ...memberFailure, ...(!(error instanceof TargetOccupiedError)&&!(error instanceof AlreadyDispatchedError)?{outcome:'unknown' as const}:{}), reason: error instanceof TargetOccupiedError ? '自动化测试环境正被作业占用，这次上机验证没有发出；等占用结束后原样重交'
+      return { started: false, executor: chosen.id, ...memberFailure, ...(!(error instanceof TargetOccupiedError)&&!(error instanceof AlreadyDispatchedError)?{outcome:'unknown' as const}:{}), reason: error instanceof TargetOccupiedError ? '测试环境正被作业占用，这次测试执行没有发出；等占用结束后原样重新提交'
         : error instanceof AlreadyDispatchedError
-          ? error.ended ? `这份产物已经由作业 ${error.job} 派发过，作业已结束；同一份字节只派发一次。结果读那个作业；要再做一次，按任务包的规程做一份新的产物，上传后重新开始上机验证` : `这份产物已经由作业 ${error.job} 派发，那个作业还没结束或结果未知；等它结束（或管理员对账）后读它的结果，不要用同一份字节再开运行`
-          : '本次派发状态尚未确认；请管理员只读核对作业记录，不要重新发送' };
+          ? error.ended ? `这份产物已经由作业 ${error.job} 派发过，作业已结束；同一份字节只派发一次。结果读那个作业；要再做一次，按任务包的规程做一份新的产物，上传后重新开始测试执行` : `这份产物已经由作业 ${error.job} 派发，那个作业还没结束或结果未知；等它结束（或管理员对账）后读它的结果，不要用同一份字节再开运行`
+          : '本次派发状态尚未确认；请管理员只读检查作业记录，不要重新发送' };
     }
   }
 
@@ -553,18 +553,18 @@ export class DispatchService {
     const policy = roundPolicy(gate.detail.run, gate.context.effects, d.proof.requirement);
     const multi = repeats(policy);
     const round = multi ? await this.openRound(allAttempts, policy.count) : 1;
-    if (multi && round > policy.count) throw new Error('同一（S，轮次）已派发成功；只能查询或对账，不能重交');
+    if (multi && round > policy.count) throw new Error('同一（S，轮次）已派发成功；只能查询或对账，不能重新提交');
     const attempts = multi ? allAttempts.filter(e => roundOf(e.body.detail) === round) : allAttempts;
     for (const priorJob of new Set(allAttempts.filter(e => roundOf(e.body.detail) !== round).map(e => String(e.body.detail.job)))) {
       if (digestOfValue(operationDefinition(await this.pinned(await this.journal.binding(priorJob)))) !== digestOfValue(operationDefinition(d))) throw new AlreadyDispatchedError(priorJob, !!eventOf(await this.journal.events(priorJob),'complete'), `本运行前面的轮次由作业 ${priorJob} 按另一份执行器操作定义发出；后面的轮次不能换定义，请开新修订`);
     }
-    if (previous&&await this.intentMatchesLineage(previous,input)) throw new Error('本血缘的这份字节已有旧版派发意图；只能查询或对账，不能重交');
+    if (previous&&await this.intentMatchesLineage(previous,input)) throw new Error('本血缘的这份字节已有旧版派发意图；只能查询或对账，不能重新提交');
     for (const prior of attempts) {
       const priorJob = String(prior.body.detail.job); const priorEvents = await this.journal.events(priorJob);
       const end = eventOf(priorEvents,'complete'); const pinned = await this.journal.binding(priorJob);
       const roundEnd=multi?[...priorEvents].reverse().find(event=>event.body.detail.phase==='round'&&event.body.detail.round===round&&event.body.detail.not_started===true&&event.body.detail.outcome==='not_dispatched'):undefined;
       const completion=roundEnd??end;
-      if (!end || isFrozen(priorEvents) || !(retrySafeOutcome(completion?.body.detail.outcome) || completion?.body.detail.outcome==='not_dispatched' && completion.body.detail.submit_invoked===false) || pinned.input?.run !== input.run || digestOfValue(operationDefinition(await this.pinned(pinned))) !== digestOfValue(operationDefinition(d)) || !same({...pinned.input,result:null},{...input,result:null})) throw new AlreadyDispatchedError(priorJob, !!end && !isFrozen(priorEvents), `这份字节已有派发意图；作业摘要 ${priorJob}；只能查询或对账，不能重交`);
+      if (!end || isFrozen(priorEvents) || !(retrySafeOutcome(completion?.body.detail.outcome) || completion?.body.detail.outcome==='not_dispatched' && completion.body.detail.submit_invoked===false) || pinned.input?.run !== input.run || digestOfValue(operationDefinition(await this.pinned(pinned))) !== digestOfValue(operationDefinition(d)) || !same({...pinned.input,result:null},{...input,result:null})) throw new AlreadyDispatchedError(priorJob, !!end && !isFrozen(priorEvents), `这份字节已有派发意图；作业摘要 ${priorJob}；只能查询或对账，不能重新提交`);
     }
     const attempt = attempts.length + 1;
     const source = await this.options.records.artifacts.source({ id: input.user, name: '', role: 'user' }, input.sha256, { consumer: 'function' });
@@ -576,7 +576,7 @@ export class DispatchService {
         missing_resources:known?new Set(error.missing).size:null,
         declared_device_count:d.probes?new Set(d.probes.seats.map(seat=>seat.manifest.device)).size:null};
       return this.boundaryRefused(by,{...provisional,input},deny(5,known?'LEASE_UNAVAILABLE':'SOURCE_UNAVAILABLE',
-        known?`缺少覆盖派发窗口的同血缘有效租约：${[...new Set(error.missing)].join('、')}`:'本运行的环境预订覆盖尚未核对；先恢复租约记录读取再核对覆盖范围'),{submission_verified:true,booking,...(known?{call_error_category:error.occupied?'occupied' as const:'not_found' as const}:{})},known&&error.expired);
+        known?`缺少覆盖派发窗口的同血缘有效租约：${[...new Set(error.missing)].join('、')}`:'本运行的环境预订覆盖尚未检查；先恢复租约记录读取再检查覆盖范围'),{submission_verified:true,booking,...(known?{call_error_category:error.occupied?'occupied' as const:'not_found' as const}:{})},known&&error.expired);
     }
     const binding: JobBinding = { ...provisional, input, user: input.user, resources: d.resources, fences: initial, scope:{target:d.target,origin:new URL(d.endpoint).origin}, target_key: digestOfValue([...d.resources].sort()) };
     if(d.calls.submit.write)binding.target_key=digestOfValue(bind(d.calls.submit.write.target_key,this.context(binding)));
@@ -622,10 +622,10 @@ export class DispatchService {
         await this.journal.append(binding, 'precheck.failure', 'validate', 'completed', { step: 'probe', ...failure });
       }
       if (precheckError !== undefined) throw precheckError;
-      if (!precheckOk) throw new Error('只读核对未满足；未提交，请核对当前环境后重新核验');
-      if (!extraOk) throw new Error('附加只读核对未满足；未提交，请重新核对缓存来源');
+      if (!precheckOk) throw new Error('只读检查未满足；未提交，请检查当前环境后重新核验');
+      if (!extraOk) throw new Error('附加只读检查未满足；未提交，请重新检查缓存来源');
       if (probeError !== undefined) throw probeError;
-      if (!deviceIdentity) throw new Error('设备版本、接口或残留核对有误。管理员查看设备输出后重新核对测试环境');
+      if (!deviceIdentity) throw new Error('设备版本、接口或残留检查有误。管理员查看设备输出后重新检查测试环境');
       await this.gateBed(binding, d, session, context);
       const latest = await this.registry.get(executor);
       if (!latest?.definition.enabled || latest.digest !== registered.digest || latest.resolved_digest !== registered.resolved_digest) throw new PrecheckFactError('执行器配置已变；未提交，请按当前配置重新核验','用当前配置重新核验后再派发；没有提交');
@@ -635,7 +635,7 @@ export class DispatchService {
       let fresh:HolderSnapshot[];try{fresh=await this.holders(input.ancestors,input.user,d.resources,d.submit_timeout_ms+d.max_run_ms);}catch{throw new EffectBoundaryError(deny(5,'LEASE_EXPIRED','资源租约已到期或不再覆盖窗口；请恢复租约并重证基线'));}
       if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5,'FENCING_STALE','派发前围栏已变；请重新证明基线'));
       const currentProof = await verifyInput(by,run,d,this.options.records,this.options.runs,this.options.workflows,this.now());
-      if(!same({...input,result:null},{...currentProof,result:null}))throw new InputVerificationError('只读核对期间这个运行的最新核验结果改变了，没有提交');
+      if(!same({...input,result:null},{...currentProof,result:null}))throw new InputVerificationError('只读检查期间这个运行的最新核验结果改变了，没有提交');
       const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
       const sequence = attempts.length ? Number(attempts[0].body.detail.sequence) : (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(e => (e.body as Record<string, unknown>)?.detail && ((e.body as { detail: Record<string, unknown> }).detail.phase === 'intent')).length + 1;
       const key = attempts.length ? String(attempts[0].body.detail.intent_key) : digestOfValue([input.lineage, input.item, d.proof.slot, multi ? round : sequence]);
@@ -644,12 +644,12 @@ export class DispatchService {
       let requestSnapshot:Record<string,unknown>={};let requestSources:string[]=[];
       if(d.reconciliation) {
         const r=d.reconciliation;
-        if(!r.identity || !d.receipt.identity)throw new PrecheckFactError('缺少查询或投递回答的日志身份字段声明','管理员核对目标协议，补齐查询与投递回答的身份、起点及主体字段声明后重新派发；尚未提交');
-        if(!session.serverVersion || !r.protocol_versions.includes(session.serverVersion))throw new PrecheckFactError('投递会话版本未登记请求协议支持','管理员核对发送会话版本及协议证据，登记该版本支持或更换受支持版本后重新派发；尚未提交');
+        if(!r.identity || !d.receipt.identity)throw new PrecheckFactError('缺少查询或投递回答的日志身份字段声明','管理员检查目标协议，补齐查询与投递回答的身份、起点及主体字段声明后重新派发；尚未提交');
+        if(!session.serverVersion || !r.protocol_versions.includes(session.serverVersion))throw new PrecheckFactError('投递会话版本未登记请求协议支持','管理员检查发送会话版本及协议证据，登记该版本支持或更换受支持版本后重新派发；尚未提交');
         const response=await this.retryRead(binding,session,'query',context,Infinity);
         const identity=requestIdentity(response.value,r.identity,r.time_scale_ms);
         if(at(response.value,r.found)!==false || !identity) {
-          throw new PrecheckFactError('投递前缺少本请求号的查空记录或可靠日志身份与主体','管理员核对日志身份及主体声明后重新派发；尚未提交，时间只作记录');
+          throw new PrecheckFactError('投递前缺少本请求号的查空记录或可靠日志身份与主体','管理员检查日志身份及主体声明后重新派发；尚未提交，时间只作记录');
         }
         const initialization=eventOf(await this.journal.events(binding.job),'initialize.response');
         requestSnapshot={request_identity:identity,request_protocol_version:session.serverVersion,request_protocol_verified:true};requestSources=[...new Set([response.source,...(initialization?.body.inputs??[])])];
@@ -663,7 +663,7 @@ export class DispatchService {
         const matched=same(expected,actual);
         const conditionalCertified=declaration.conditional_write&&await this.certified(binding,d,session,'conditional_write');
         await this.journal.append(binding,'before_state','read','completed',{matched,remote_lease:remote,expected_sha256:digestOfValue(expected),observed_sha256:actual===undefined?null:digestOfValue(actual),bound:matched&&conditionalCertified,conditional_write_declared:declaration.conditional_write,conditional_write_certified:conditionalCertified,...(declaration.conditional_write&&!conditionalCertified?{missing_fact:'目标这个版本的条件写尚未认证；只读比较不证明原子绑定',next_action:'管理员从目标受限审计和协议证据认证此版本的条件写前提；当前记录未绑定前状态'}:{})},[response.source]);
-        if(!matched)throw new EffectBoundaryError(deny(5,'FENCING_STALE','前状态与绑定值不符；请只读核对目标状态并重证基线'));
+        if(!matched)throw new EffectBoundaryError(deny(5,'FENCING_STALE','前状态与绑定值不符；请只读检查目标状态并重证基线'));
         beforeState={bound:conditionalCertified,sha256:digestOfValue(actual),reference:response.source};
         if(declaration.conditional_write)context.before_state=actual;
       };
@@ -725,7 +725,7 @@ export class DispatchService {
           if(!pulse.held()||this.now().getTime()>=retryDeadline)throw error;
           try{answer=await session.call('submit',submitContext,Math.max(1,retryDeadline-this.now().getTime()));}
           catch(retryError){
-            await this.journal.append(binding,'resend_failed','dispatch','unknown',{retry_locally_unsent:retryError instanceof SubmissionNotSentError||retryError instanceof InvocationDefinitionError,missing_fact:'第一次投递的执行事实尚未对账；第二次本地失败不能证明第一次未发出',next_action:'自动核对原请求记录；没有请求接口时交管理员按原投递事实处置'});
+            await this.journal.append(binding,'resend_failed','dispatch','unknown',{retry_locally_unsent:retryError instanceof SubmissionNotSentError||retryError instanceof InvocationDefinitionError,missing_fact:'第一次投递的执行事实尚未对账；第二次本地失败不能证明第一次未发出',next_action:'自动检查原请求记录；没有请求接口时交管理员按原投递事实处置'});
             throw error; // Only the first invocation's failure can classify whether the original effect was sent.
           }
         }
@@ -733,20 +733,20 @@ export class DispatchService {
       const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
       const remoteId = at(answer.value, d.receipt.id);
       if (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id) {
-        await this.unknown(binding, '回执请求身份与意图不符；须按原请求记录核对，不能重交', [answer.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
+        await this.unknown(binding, '回执请求身份与意图不符；须按原请求记录检查，不能重新提交', [answer.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
       }
       if(requestSnapshot.request_identity && !sameRequestIdentity(requestSnapshot.request_identity,requestIdentity(answer.value,d.receipt.identity,d.reconciliation?.time_scale_ms))) {
-        await this.unknown(binding,'投递回答的日志身份、记账起点或完整主体与投递前快照不一致；缺少原投递归属事实',[answer.source],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、日志迁移和调用身份；不得重交`});return this.status(by,binding.job);
+        await this.unknown(binding,'投递回答的日志身份、记账起点或完整主体与投递前快照不一致；缺少原投递归属事实',[answer.source],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工检查原投递事实、日志迁移和调用身份；不能重新提交`});return this.status(by,binding.job);
       }
       if (!accepted) {
         if (await this.refused(binding,d,session,answer,remote)) return this.status(by,binding.job);
-        await this.unknown(binding, '目标拒绝缺少已认证的阶段或未上机事实；须按原请求记录核对，不能重交', [answer.source]); return await this.status(by, binding.job);
+        await this.unknown(binding, '目标拒绝缺少已认证的阶段或未测试执行事实；须按原请求记录检查，不能重新提交', [answer.source]); return await this.status(by, binding.job);
       }
       if ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || (typeof remoteId === 'number' && !Number.isSafeInteger(remoteId)) || !String(remoteId) || String(remoteId).length > 512 || String(remoteId).includes('[已隐藏]')) {
         await this.unknown(binding, '已受理但缺少可用的远端作业身份；请管理员从审计找出编号', [answer.source]); return await this.status(by, binding.job);
       }
       if (at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), dispatchItems)) {
-        await this.unknown(binding, '已受理但回执内容不符；请管理员核对原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: at(answer.value, d.receipt.sha256) !== input.sha256, items: !same(at(answer.value, d.receipt.items), dispatchItems) } });
+        await this.unknown(binding, '已受理但回执内容不符；请管理员检查原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: at(answer.value, d.receipt.sha256) !== input.sha256, items: !same(at(answer.value, d.receipt.items), dispatchItems) } });
         return await this.status(by, binding.job);
       }
       await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued' }, [answer.source]);
@@ -772,9 +772,9 @@ export class DispatchService {
         const withTarget = reason && d.target && !(error instanceof ResponseStorageError);
         const targetFact = withTarget ? `${reason}（测试环境 ${d.target} 的跳板机或执行端）` : reason;
         const targetNext = withTarget
-          ? `联系管理员恢复测试环境 ${d.target} 的跳板机或执行端连接、认证或租约前提后，原样重交原提交；未取得新的核对结果前不要另开运行`
-          : '联系管理员恢复目标连接或租约前提后，原样重交原提交；未取得新的核对结果前不要另开运行';
-        await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(error instanceof CapabilityPolicyError || error instanceof InvocationDefinitionError || error instanceof InputVerificationError || error instanceof PrecheckFactError ? {public_reason:error.message} : reason!==undefined ? {public_reason:reason} : {}),...(error instanceof PrecheckFactError?{missing_fact:error.missing_fact,member_missing_facts:error.member_missing_facts}:targetFact!==undefined?{member_missing_facts:[{fact:targetFact,next_action:targetNext}]}:{}), submit_invoked:false, reason: session.redact(error instanceof Error ? error.message.toWellFormed().slice(0, 1000) : '前提核对出错'), next_action:error instanceof PrecheckFactError?error.next_action:'核对只读条件、租约和执行器定义后重新核验；没有提交' });
+          ? `联系管理员恢复测试环境 ${d.target} 的跳板机或执行端连接、认证或租约前提后，原样重新提交原提交；未取得新的检查结果前不要另开运行`
+          : '联系管理员恢复目标连接或租约前提后，原样重新提交原提交；未取得新的检查结果前不要另开运行';
+        await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(error instanceof CapabilityPolicyError || error instanceof InvocationDefinitionError || error instanceof InputVerificationError || error instanceof PrecheckFactError ? {public_reason:error.message} : reason!==undefined ? {public_reason:reason} : {}),...(error instanceof PrecheckFactError?{missing_fact:error.missing_fact,member_missing_facts:error.member_missing_facts}:targetFact!==undefined?{member_missing_facts:[{fact:targetFact,next_action:targetNext}]}:{}), submit_invoked:false, reason: session.redact(error instanceof Error ? error.message.toWellFormed().slice(0, 1000) : '前提检查出错'), next_action:error instanceof PrecheckFactError?error.next_action:'检查只读条件、租约和执行器定义后重新核验；没有提交' });
         if (remote) await this.release(binding, session, remote);
       }
       return await this.status(by, binding.job);
@@ -796,10 +796,10 @@ export class DispatchService {
     if(!(await this.journal.events(binding.job)).length)await this.journal.append(binding,'reservation','dispatch','completed',{binding,read_only:true});
     // The event records submit_invoked false, so a refusal without a conclusion may say nothing went out (decision 116).
     const said=refusalText(failure,false);
-    const memberFacts=facts.booking?[{fact:facts.booking.coverage_complete===false?(facts.call_error_category==='occupied'?`测试环境 ${facts.booking.target} 有资源由其他运行持有；`:expiredBooking?'当前账户的原预订已过期；':'')+`本运行没有覆盖测试环境 ${facts.booking.target} 的完整预订，缺少 ${facts.booking.missing_resources} 项所需资源（共 ${facts.booking.required_resources} 项）`:`测试环境 ${facts.booking.target} 的本运行预订覆盖尚未核对`,
-      next_action:facts.booking.coverage_complete===false?BOOKING_NEXT:'联系管理员恢复预订记录读取后重新核对覆盖范围；当前不能派发'}]:undefined;
+    const memberFacts=facts.booking?[{fact:facts.booking.coverage_complete===false?(facts.call_error_category==='occupied'?`测试环境 ${facts.booking.target} 有资源由其他运行持有；`:expiredBooking?'当前账户的原预订已过期；':'')+`本运行没有覆盖测试环境 ${facts.booking.target} 的完整预订，缺少 ${facts.booking.missing_resources} 项所需资源（共 ${facts.booking.required_resources} 项）`:`测试环境 ${facts.booking.target} 的本运行预订覆盖尚未检查`,
+      next_action:facts.booking.coverage_complete===false?BOOKING_NEXT:'联系管理员恢复预订记录读取后重新检查覆盖范围；当前不能派发'}]:undefined;
 
-    await this.journal.append(binding,'boundary_refused','dispatch','error',{done:true,outcome:'not_dispatched',submit_invoked:false,boundary_clause:failure.clause,...(failure.correctable?{correctable:true}:{}),effect_row:failure.row??null,requirements:failure.requirements??[],public_reason:said,missing_fact:said,...facts,...(failure.no_conclusion?{call_error_category:null}:{}),...(memberFacts?{member_missing_facts:memberFacts}:failure.no_conclusion?{member_missing_facts:failure.member_missing_facts??[{fact:'冻结包的政策或参数检查尚未给出结论',next_action:'请管理员核对该检查声明的输入与执行记录，补齐前提后重新核对'}]}:failure.code==='SOURCE_NOT_PERMITTED'?{member_missing_facts:[{fact:failure.message,next_action:'联系管理员核对本测试环境的有效分配及账户状态后重新核验'}]}:failure.code==='SOURCE_UNAVAILABLE'?{member_missing_facts:[{fact:'本次测试环境的使用权限尚未核对，缺少可读取的核对事实',next_action:'联系管理员恢复环境权限检查接线或读取能力后重新核验；当前不能派发'}]}:{}),next_action:facts.booking?(facts.booking.coverage_complete===false?BOOKING_NEXT:'恢复预订记录的读取能力后重新核对覆盖范围；当前不能派发'):failure.fix,...(adminReleaseSha?{admin_release_sha256:adminReleaseSha}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{})},[],undefined,undefined,failure.code);
+    await this.journal.append(binding,'boundary_refused','dispatch','error',{done:true,outcome:'not_dispatched',submit_invoked:false,boundary_clause:failure.clause,...(failure.correctable?{correctable:true}:{}),effect_row:failure.row??null,requirements:failure.requirements??[],public_reason:said,missing_fact:said,...facts,...(failure.no_conclusion?{call_error_category:null}:{}),...(memberFacts?{member_missing_facts:memberFacts}:failure.no_conclusion?{member_missing_facts:failure.member_missing_facts??[{fact:'冻结包的政策或参数检查尚未给出结论',next_action:'请管理员检查该检查声明的输入与执行记录，补齐前提后重新检查'}]}:failure.code==='SOURCE_NOT_PERMITTED'?{member_missing_facts:[{fact:failure.message,next_action:'联系管理员检查本测试环境的有效分配及账户状态后重新核验'}]}:failure.code==='SOURCE_UNAVAILABLE'?{member_missing_facts:[{fact:'本次测试环境的使用权限尚未检查，缺少可读取的检查事实',next_action:'联系管理员恢复环境权限检查接线或读取能力后重新核验；当前不能派发'}]}:{}),next_action:facts.booking?(facts.booking.coverage_complete===false?BOOKING_NEXT:'恢复预订记录的读取能力后重新检查覆盖范围；当前不能派发'):failure.fix,...(adminReleaseSha?{admin_release_sha256:adminReleaseSha}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{})},[],undefined,undefined,failure.code);
     return this.status(by,binding.job);
   }
 
@@ -852,8 +852,8 @@ export class DispatchService {
     const intent = eventOf(events, 'intent'); const receipt = receiptOf(events);
     if (!intent) {
       const gate = await this.journal.append(binding, 'gate', 'validate', 'completed', { allow_submit: false }, [], `dispatch.gate:${job}`);
-      if (!gate.created && gate.body.detail.allow_submit === true) { await this.unknown(binding, '派发可能正在进行；没有完整回执，不能重交'); return this.status(by, job); }
-      await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', next_action: '从未写入派发意图，必要时重新核对后派发' });
+      if (!gate.created && gate.body.detail.allow_submit === true) { await this.unknown(binding, '派发可能正在进行；没有完整回执，不能重新提交'); return this.status(by, job); }
+      await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', next_action: '从未写入派发意图，必要时重新检查后派发' });
       return this.status(by, job);
     }
     if(reportRefresh){const prior=projectedResult(events)!;await this.journal.append(binding,'result','read_back','completed',{reference:prior.body.detail.reference,...(typeof prior.body.detail.items==='number'?{items:prior.body.detail.items}:{}),...(typeof prior.body.detail.unresolved==='number'?{unresolved:prior.body.detail.unresolved}:{}),report_pending:true,execution_integrity:reportRefresh,refresh_of:'rec:'+prior.digest},['rec:'+prior.digest]);}
@@ -875,7 +875,7 @@ export class DispatchService {
     }
     if(!reportRefresh)await this.checkContinuity(binding,d,client,remote);
     try { return await this.observe(by, binding, d, client, receipt!.body.detail.remote_id, intent.body.detail.fences as unknown as HolderSnapshot[], stop, {...(typeof intent.body.detail.round==='number'?{round:intent.body.detail.round}:{}),...(reportRefresh?{execution:reportRefresh}:{})}); }
-    catch { if(reportRefresh)await this.journal.append(binding,'report_wait','read','error',{report_pending:true,missing_fact:'原执行已结束，报告只读补取尚未成功；未重交',next_action:`恢复只读通道后 circle-hub job resume ${job}`});else await this.pendingRead(binding); return this.status(by, job); }
+    catch { if(reportRefresh)await this.journal.append(binding,'report_wait','read','error',{report_pending:true,missing_fact:'原执行已结束，报告只读补取尚未成功；未重新提交',next_action:`恢复只读通道后 circle-hub job resume ${job}`});else await this.pendingRead(binding); return this.status(by, job); }
     finally { await stop(); }
   }
   async dispose(by: Principal, job: string, options: { choice: Disposition; remote_id?: string | number; reason?: string; acceptPossibleDuplicateEffects?: boolean }): Promise<JobStatus> {
@@ -884,10 +884,10 @@ export class DispatchService {
     if (isDone(events) && !isFrozen(events)) return this.status(by, job);
     const requestRefs=openRequests(events).map(e=>`rec:${e.digest}`);
     const intent = eventOf(events, 'intent') ?? eventOf(events,'probe_intent');
-    if (!intent) throw new Error('没有派发意图；请用 resume 核对未发出的作业');
+    if (!intent) throw new Error('没有派发意图；请用 resume 检查未发出的作业');
     if(!isFrozen(events))throw new Error(`没有待回答的效果未知处置请求；已受理作业须先运行 circle-hub job resume ${job}`);
     if (options.choice === 'keep_unknown') {
-      await this.answerRequests(binding, 'dispose', 'validate', 'completed', { disposition: options.choice, decided_by: by.id, decided_at: this.now().toISOString(), uncertain: true, unfreeze: false, next_action: '继续取得原作业审计与结果；不能重交' },[],requestRefs);
+      await this.answerRequests(binding, 'dispose', 'validate', 'completed', { disposition: options.choice, decided_by: by.id, decided_at: this.now().toISOString(), uncertain: true, unfreeze: false, next_action: '继续取得原作业审计与结果；不能重新提交' },[],requestRefs);
       return this.status(by, job);
     }
     if (options.choice === 'mark_failed') {
@@ -903,8 +903,8 @@ export class DispatchService {
     if(eventOf(events,'probe_intent'))return this.resume(by,job);
     const known=receiptOf(events)?.body.detail.remote_id;
     const remoteId=options.remote_id ?? known;
-    if(known!==undefined && options.remote_id!==undefined && !same(known,remoteId))throw new Error('已有原回执，不得改绑为其他远端编号；请按原作业对账');
-    if (options.choice !== 'reconcile' || remoteId === undefined) throw new Error(`本轮只允许${labelOf('disposition','reconcile')}、${labelOf('disposition','keep_unknown')}或${labelOf('disposition','mark_failed')}；核对必须给远端编号`);
+    if(known!==undefined && options.remote_id!==undefined && !same(known,remoteId))throw new Error('已有原回执，不能改绑为其他远端编号；请按原作业对账');
+    if (options.choice !== 'reconcile' || remoteId === undefined) throw new Error(`本轮只允许${labelOf('disposition','reconcile')}、${labelOf('disposition','keep_unknown')}或${labelOf('disposition','mark_failed')}；${labelOf('disposition','reconcile')}必须给远端编号`);
     const d = await this.readingDefinition(binding); const material=await this.secret(binding,d);if(material===null)return this.status(by,job);const client = this.session(binding, d, material);
     const originalLease=intent.body.detail.remote_lease as unknown as RemoteLease;
     const context={...this.context(binding),request_id:intent.body.detail.request_id,not_after:intent.body.detail.not_after,remote_id:remoteId,lease_id:originalLease.id,lease_token:originalLease.token};
@@ -938,30 +938,30 @@ export class DispatchService {
     try {
       const reply=await this.read(binding,client,'heartbeat',{...this.context(binding),lease_id:lease.id,lease_token:lease.token});
       if(mapped(d.lease.map,at(reply.value,d.lease.acceptance))!=='accepted')throw new Error('原租约未核实');
-    }catch{await this.journal.append(binding,'heartbeat','lease','error',{op:'extend' satisfies LeaseOp,lease_interrupted:true,missing_fact:'原目标租约已无法核实连续性；动态层不得据此判定',next_action:'继续只读原作业，并核对原租约和设备观察，不重交'});}
+    }catch{await this.journal.append(binding,'heartbeat','lease','error',{op:'extend' satisfies LeaseOp,lease_interrupted:true,missing_fact:'原目标租约已无法核实连续性；动态层不能据此判定',next_action:'继续只读原作业，并检查原租约和设备观察，不重新提交'});}
   }
   private async reconcileRequest(by: Principal, binding: JobBinding, d: ExecutorDefinition, client: RpcClient, stop: () => Promise<void>): Promise<JobStatus> {
     const intent = eventOf(await this.journal.events(binding.job),'intent')!;
     const lease = intent.body.detail.remote_lease as unknown as RemoteLease;
     const context = {...this.context(binding),request_id:intent.body.detail.request_id,not_after:intent.body.detail.not_after,lease_id:lease.id,lease_token:lease.token};
     const deadline = Date.parse(String(intent.body.detail.not_after));
-    await this.journal.append(binding,'receipt_pending','read','completed',{missing_fact:'提交回执未取得，须取得原请求记录',next_action:'到请求截止时自动只读核对；进程退出后用 job resume 继续，不重发提交'});
+    await this.journal.append(binding,'receipt_pending','read','completed',{missing_fact:'提交回执未取得，须取得原请求记录',next_action:'到请求截止时自动只读检查；进程退出后用 job resume 继续，不重发提交'});
     const wait = deadline - this.now().getTime(); if (wait > 0) await this.sleep(wait);
     const r = d.reconciliation!;
     let response: Exchange;
     for(;;) {
       try { response = await this.retryRead(binding,client,'query',context,Infinity); }
-      catch { await this.unknown(binding,'原请求记录没有可用应答；已明确拒绝或已到重读上限，管理员修复读取通道或存储后 resume，不得重交',[],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交`}); return this.status(by,binding.job); }
+      catch { await this.unknown(binding,'原请求记录没有可用应答；已明确拒绝或已到重读上限，管理员修复读取通道或存储后 resume，不能重新提交',[],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不能重新提交`}); return this.status(by,binding.job); }
       if(intent.body.detail.request_identity && !sameRequestIdentity(intent.body.detail.request_identity,requestIdentity(response.value,r.identity,r.time_scale_ms))) {
-        await this.unknown(binding,'请求日志身份或完整调用主体已改变或缺失；缺少原投递事实，当前查空不能证明未执行',[response.source],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、原日志和调用身份；不得重交`});return this.status(by,binding.job);
+        await this.unknown(binding,'请求日志身份或完整调用主体已改变或缺失；缺少原投递事实，当前查空不能证明未执行',[response.source],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工检查原投递事实、原日志和调用身份；不能重新提交`});return this.status(by,binding.job);
       }
       const state=at(response.value,r.state);
       const pending=mapped(Object.fromEntries(r.pending_states.map(word=>[word,true])),state)===true;
       const waitingForRequest=at(response.value,r.found)===true && at(response.value,r.request_id)===context.request_id && at(response.value,r.sha256)===binding.input!.sha256 && pending;
       if(!waitingForRequest)break;
-      await this.journal.append(binding,'query_pending','read','completed',{missing_fact:'目标明确报告原请求仍在处理中，尚未取得启动或拒收事实',next_action:'按登记间隔自动继续只读查询，不重交'},[response.source]);
+      await this.journal.append(binding,'query_pending','read','completed',{missing_fact:'目标明确报告原请求仍在处理中，尚未取得启动或拒收事实',next_action:'按登记间隔自动继续只读查询，不重新提交'},[response.source]);
       if(this.now().getTime()>=deadline+d.max_run_ms) {
-        await this.unknown(binding,'目标仍报告处理中且超出登记窗口；需原操作者核对目标处理进程',[response.source],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 核对目标处理进程，恢复后运行 circle-hub job resume ${binding.job}；不得重交`});
+        await this.unknown(binding,'目标仍报告处理中且超出登记窗口；需原操作者检查目标处理进程',[response.source],{next_action:`请管理员 ${binding.acting_by ?? binding.initiated_by} 检查目标处理进程，恢复后运行 circle-hub job resume ${binding.job}；不能重新提交`});
         return this.status(by,binding.job);
       }
       await this.sleep(d.poll_ms);
@@ -995,7 +995,7 @@ export class DispatchService {
       return this.status(by,binding.job);
     }
     const missing:string[]=[];
-    if(!identityBound)missing.push('缺少投递前冻结的日志身份、完整主体或发送会话的协议支持事实；须人工核对原投递事实');
+    if(!identityBound)missing.push('缺少投递前冻结的日志身份、完整主体或发送会话的协议支持事实；须人工检查原投递事实');
     if(found!==true && found!==false)missing.push('缺少布尔型查账结果');
     if(found===true) {
       if(at(value,r.request_id)!==context.request_id)missing.push('查账返回了不同请求标识，缺本请求记录');
@@ -1009,7 +1009,7 @@ export class DispatchService {
     if(found===false) missing.push('原请求查空不证明未执行；可能仍有在途请求或已回收记录，需原请求明确未启动的事实');
     if(!queryCertified)missing.push('当前查询会话版本的请求记录前提未认证');
     if(!deliveryCertified)missing.push('发送会话版本的请求记录前提未认证，或协议支持已撤销');
-    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请核对状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工核对原投递事实、原日志和发送会话版本；不得重交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 运行 circle-hub job conformance --executor ${binding.executor} 采证并登记目标版本，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 核对本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不得重交`});
+    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请检查状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工检查原投递事实、原日志和发送会话版本；不能重新提交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 运行 circle-hub job conformance --executor ${binding.executor} 采证并登记目标版本，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 检查本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不能重新提交`});
     return this.status(by,binding.job);
   }
 
@@ -1025,11 +1025,11 @@ export class DispatchService {
       : binding.input!.items;
     const context = { ...this.context(binding), items: dispatchItems, request_id: intent.body.detail.request_id, not_after: intent.body.detail.not_after, remote_id: probeRemoteId, lease_id: lease.id, lease_token: lease.token };
     const deadline = Date.parse(String(intent.body.detail.not_after)) + d.max_run_ms;
-    await this.journal.append(binding, 'receipt_pending', 'read', 'completed', { missing_fact: '提交回执未取得，按请求标识核对状态与结果', next_action: '自动只读核对原请求状态与结果；不重发提交' });
+    await this.journal.append(binding, 'receipt_pending', 'read', 'completed', { missing_fact: '提交回执未取得，按请求标识检查状态与结果', next_action: '自动只读检查原请求状态与结果；不重发提交' });
     let state!: Exchange;
     for (;;) {
       try { state = await this.retryRead(binding, client, 'status', context, deadline); }
-      catch { await this.unknown(binding, '提交回执未取得且原请求状态没有可用应答；不得重交', [], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交` }); return this.status(by, binding.job); }
+      catch { await this.unknown(binding, '提交回执未取得且原请求状态没有可用应答；不能重新提交', [], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不能重新提交` }); return this.status(by, binding.job); }
       const mapping = mapped(d.status.map, at(state.value, d.status.pointer));
       if (!trustedStatus(mapping)) { await this.unknown(binding, '目标状态不能作为可信终态；下一步管理员对账', [state.source], { reported_state: mapping ?? null }); return this.status(by, binding.job); }
       if (mapping && (mapping.action_result === 'completed' || mapping.action_result === 'error' || mapping.effect_outcome === 'effective' || mapping.effect_outcome === 'read_back_consistent' || mapping.verdict !== undefined)) break;
@@ -1038,7 +1038,7 @@ export class DispatchService {
     }
     let result!: Exchange;
     try { result = await this.retryRead(binding, client, 'result', context, deadline); }
-    catch { await this.unknown(binding, '提交回执未取得且尚未读到远端结果；不得重交', [state.source], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交` }); return this.status(by, binding.job); }
+    catch { await this.unknown(binding, '提交回执未取得且尚未读到远端结果；不能重新提交', [state.source], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不能重新提交` }); return this.status(by, binding.job); }
     const remoteId = at(result.value, d.result.id);
     const reqMatch = at(result.value, d.result.request_id!) === intent.body.detail.request_id;
     const shaMatch = at(result.value, d.result.sha256) === binding.input!.sha256;
@@ -1062,16 +1062,16 @@ export class DispatchService {
   private async certified(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, premise: keyof ExecutorDefinition['premises'],delivery?:{version:unknown}): Promise<boolean> {
     const reject = async (fact:string,next_action:string):Promise<boolean> => {await this.journal.append(binding,'premise','validate','completed',{premise,certified:false,member_missing_facts:[{fact,next_action}]}).catch(()=>{});return false;};
     const current = await this.registry.get(binding.executor);
-    if (!current || current.definition.target !== d.target || current.definition.endpoint !== d.endpoint || current.definition.ca !== d.ca) return reject('本次认证绑定的目标或连接声明已经改变','联系管理员核对当前目标声明与认证，再只读核对原作业；不要重新发送');
+    if (!current || current.definition.target !== d.target || current.definition.endpoint !== d.endpoint || current.definition.ca !== d.ca) return reject('本次认证绑定的目标或连接声明已经改变','联系管理员检查当前目标声明与认证，再只读检查原作业；不要重新发送');
     const proof = current.definition.premises[premise];
     const version=delivery?delivery.version:client.serverVersion;
-    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || delivery && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员核对本次目标版本及前提认证，再只读核对原作业；不要重新发送');
+    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || delivery && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员检查本次目标版本及前提认证，再只读检查原作业；不要重新发送');
     const by = await this.options.records.principals.get(binding.acting_by ?? binding.initiated_by);
-    if (!by || by.disabled) return reject('本次认证证据缺少有效的读取主体','联系管理员恢复合法的证据读取主体后只读核对原作业；不要重新发送');
+    if (!by || by.disabled) return reject('本次认证证据缺少有效的读取主体','联系管理员恢复合法的证据读取主体后只读检查原作业；不要重新发送');
     for (const ref of proof.evidence) {
       try { const source = await this.options.records.artifacts.source(by,ref.slice(4),{consumer:'function'});
-        if (!source?.bytes || sha256Hex(source.bytes) !== ref.slice(4)) { await this.journal.append(binding,'premise','validate','completed',{premise,certified:false,member_missing_facts:[{fact:'认证所需的证据文件不可读取或摘要未能核对',next_action:'联系管理员恢复本次认证证据的合法读取及完整性后，再只读核对原作业；不要重新发送'}]}).catch(()=>{}); return false; }
-      } catch { await this.journal.append(binding,'premise','validate','completed',{premise,certified:false,member_missing_facts:[{fact:'认证所需的证据文件当前不可读取',next_action:'联系管理员恢复本次认证证据的合法读取后，再只读核对原作业；不要重新发送'}]}).catch(()=>{}); return false; }
+        if (!source?.bytes || sha256Hex(source.bytes) !== ref.slice(4)) { await this.journal.append(binding,'premise','validate','completed',{premise,certified:false,member_missing_facts:[{fact:'认证所需的证据文件不可读取或摘要未能验证',next_action:'联系管理员恢复本次认证证据的合法读取及完整性后，再只读检查原作业；不要重新发送'}]}).catch(()=>{}); return false; }
+      } catch { await this.journal.append(binding,'premise','validate','completed',{premise,certified:false,member_missing_facts:[{fact:'认证所需的证据文件当前不可读取',next_action:'联系管理员恢复本次认证证据的合法读取后，再只读检查原作业；不要重新发送'}]}).catch(()=>{}); return false; }
     }
     const events=await this.journal.events(binding.job);
     const origin=delivery?eventOf(events,'intent') ?? eventOf(events,'probe_intent'):eventOf(events,'initialize.response');
@@ -1174,10 +1174,10 @@ export class DispatchService {
     let repaired;
     try {repaired=await resolveExecutor(this.options.records,source.source,new Map((binding.variables??[]).map(use=>[use.name,use.decision])));}
     catch {
-      await this.journal.append(binding,'reading_repair_refused','validate','completed',{missing_fact:'这份只读修补不能用原作业的固定变量决定解析；缺原决定或旧值不合新模式',next_action:'沿用原变量名字或将只读修补写成字面声明，保持派发字段不变；executor update 后重读原作业，不重交'});return pinned;
+      await this.journal.append(binding,'reading_repair_refused','validate','completed',{missing_fact:'这份只读修补不能用原作业的固定变量决定解析；缺原决定或旧值不合新模式',next_action:'沿用原变量名字或将只读修补写成字面声明，保持派发字段不变；executor update 后重读原作业，不重新提交'});return pinned;
     }
     if(!same(fixedForReading(pinned),fixedForReading(repaired.definition))){
-      await this.journal.append(binding,'reading_repair_refused','validate','completed',{missing_fact:'新源定义改变了原作业的派发字段；不能用于修补读取',next_action:'保持原派发字段和原变量名字，只更新只读策略或认证；executor update 后重读原作业，不重交'});return pinned;
+      await this.journal.append(binding,'reading_repair_refused','validate','completed',{missing_fact:'新源定义改变了原作业的派发字段；不能用于修补读取',next_action:'保持原派发字段和原变量名字，只更新只读策略或认证；executor update 后重读原作业，不重新提交'});return pinned;
     }
     await this.assertNoSecrets(repaired.definition);
     const stored=await this.options.records.objects.put(canonicalBytes(repaired.definition),'application/json');
@@ -1256,7 +1256,7 @@ export class DispatchService {
       try { if(remainingMs&&remainingMs()<=0)throw new Error('只读窗口已用尽');return await this.read(binding,client,role,context,false,remainingMs?Math.max(1,Math.min(client.definition.calls[role]?.timeout_ms??30000,remainingMs())):undefined); }
       catch (error) {
         const retry=canRetryRead(error,client.definition,context);
-        await this.journal.append(binding, `${role}.retry`, 'read', 'error', { attempt, missing_fact: '本次只读应答不可用，不等于未执行', next_action: retry && attempt < 3 ? '自动重读原作业，绝不重交' : `circle-hub job resume ${binding.job}` });
+        await this.journal.append(binding, `${role}.retry`, 'read', 'error', { attempt, missing_fact: '本次只读应答不可用，不等于未执行', next_action: retry && attempt < 3 ? '自动重读原作业，绝不重新提交' : `circle-hub job resume ${binding.job}` });
         if (!retry || attempt === 3 || this.now().getTime() >= deadline || remainingMs&&remainingMs()<=0) throw new Error('原作业只读查询待恢复');
         await this.sleep(remainingMs?Math.max(0,Math.min(client.definition.poll_ms,remainingMs())):client.definition.poll_ms);
       }
@@ -1265,7 +1265,7 @@ export class DispatchService {
   }
   private async pendingRead(binding: JobBinding): Promise<void> {
     const cycles=(await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='read_pending').length+1;
-    await this.journal.append(binding, 'read_pending', 'read', 'error', { cycle:cycles, missing_fact: '已有受理回执，原作业状态或结果原件尚未完整取得或保存；不是未执行',  next_action: `只读未成功；修复连接、读取声明或本地存储后运行 circle-hub job resume ${binding.job}；不得重交` });
+    await this.journal.append(binding, 'read_pending', 'read', 'error', { cycle:cycles, missing_fact: '已有受理回执，原作业状态或结果原件尚未完整取得或保存；不是未执行',  next_action: `只读未成功；修复连接、读取声明或本地存储后运行 circle-hub job resume ${binding.job}；不能重新提交` });
     await this.journal.append(binding, 'heartbeat', 'lease', 'error', {op:'extend' satisfies LeaseOp, lease_interrupted: true, note: '命令暂停，目标租约连续性未证实；恢复时只读原作业' });
     if(cycles>=3)await this.unknown(binding,'原作业连续三轮未取得可用状态或结果；并非未执行，请具名管理员修复读取后继续，或按处置请求决定后续');
   }
@@ -1289,7 +1289,7 @@ export class DispatchService {
     });
     const matched=checks.length>0 && checks.every(c=>c.matched===true || 'judged' in c);
     const memberFacts = checks.filter(check=>check.matched===false).map(readConditionFact);
-    await this.journal.append(binding,phase,'validate','completed',{matched:checks.length?matched:null,conditions:checks,...(!matched?{member_missing_facts:memberFacts.length?memberFacts:[{fact:'环境只读核对缺少可采用的声明条件',next_action:'请管理员补齐该环境的只读核对声明后重新核验'}],missing_fact:'条件没有满足或缺少期望绑定；见未匹配的指针和运算符',next_action:'核对受限原件和声明条件后重跑预检，未提交'}:{})},[response.source]);
+    await this.journal.append(binding,phase,'validate','completed',{matched:checks.length?matched:null,conditions:checks,...(!matched?{member_missing_facts:memberFacts.length?memberFacts:[{fact:'环境只读检查缺少可采用的声明条件',next_action:'请管理员补齐该环境的只读检查声明后重新核验'}],missing_fact:'条件没有满足或缺少期望绑定；见未匹配的指针和运算符',next_action:'检查受限原件和声明条件后重跑预检，未提交'}:{})},[response.source]);
     return matched;
   }
   private conditions(conditions: ExecutorDefinition['conditions'], value: unknown, context: Record<string, unknown>): boolean {
@@ -1469,8 +1469,8 @@ export class DispatchService {
         }
         if(!reply)throw new Error('只读来源连续三次读取失败');
         ok = await this.assessConditions(binding,check.conditions,reply,context,`precheck.${index+1}`);
-        await this.journal.append(binding, `precheck.${index + 1}`, 'validate', 'completed', { matched: check.conditions.length ? ok : null, ...(check.conditions.length ? {} : { missing_fact: '只读原件已取得，但尚未登记期望条件；请转换核对后 update' }), started_at: reply.started_at, ended_at: reply.received_at }, [reply.source]);
-      } catch { await this.journal.append(binding, `precheck.${index + 1}`, 'read', 'error', {step:`precheck.${index+1}`,missing_fact:`第 ${index+1} 个附加读取没有完整且可保存的应答或期望输入`,next_action:'管理员核对该附加来源的受限原件、权限、读取参数及本地存储，恢复缺失应答并登记期望条件后再采证'}); }
+        await this.journal.append(binding, `precheck.${index + 1}`, 'validate', 'completed', { matched: check.conditions.length ? ok : null, ...(check.conditions.length ? {} : { missing_fact: '只读原件已取得，但尚未登记期望条件；请转换检查后 update' }), started_at: reply.started_at, ended_at: reply.received_at }, [reply.source]);
+      } catch { await this.journal.append(binding, `precheck.${index + 1}`, 'read', 'error', {step:`precheck.${index+1}`,missing_fact:`第 ${index+1} 个附加读取没有完整且可保存的应答或期望输入`,next_action:'管理员检查该附加来源的受限原件、权限、读取参数及本地存储，恢复缺失应答并登记期望条件后再采证'}); }
       verified = verified && ok;
       if (!ok && !collectAll) break;
     }
@@ -1480,7 +1480,7 @@ export class DispatchService {
     let flight:Promise<void>|null=null;let available=true;let stopped=false;let overrun=false;
     let confirmed=this.#leaseClocks.get(lease);
     const notices=new Set<Promise<unknown>>();
-    const notice=(text:string)=>{const p=this.journal.append(binding,'heartbeat','lease','error',{op:'extend' satisfies LeaseOp,lease_interrupted:true,note:text,next_action:'发出前须恢复本租约确认；已发出则继续读原作业，不重交'}).catch(()=>{});notices.add(p);void p.finally(()=>notices.delete(p));};
+    const notice=(text:string)=>{const p=this.journal.append(binding,'heartbeat','lease','error',{op:'extend' satisfies LeaseOp,lease_interrupted:true,note:text,next_action:'发出前须恢复本租约确认；已发出则继续读原作业，不重新提交'}).catch(()=>{});notices.add(p);void p.finally(()=>notices.delete(p));};
     const held=()=>available && !!confirmed && Math.max(this.now().getTime()-confirmed.at,performance.now()-confirmed.mono,0)<confirmed.ttl;
     const timer=setInterval(()=>{
       if(stopped)return;
@@ -1500,7 +1500,7 @@ export class DispatchService {
   }
   private async release(binding: JobBinding, client: RpcClient, lease: RemoteLease): Promise<void> {
     try { await this.read(binding, client, 'release', { ...this.context(binding), lease_id: lease.id, lease_token: lease.token }); }
-    catch { await this.journal.append(binding, 'release', 'lease', 'error', {op:'release' satisfies LeaseOp, next_action: '目标租约释放未核实；请管理员只读核对，不能重交' }); }
+    catch { await this.journal.append(binding, 'release', 'lease', 'error', {op:'release' satisfies LeaseOp, next_action: '目标租约释放未核实；请管理员只读检查，不能重新提交' }); }
   }
   private async unknown(binding: JobBinding, reason: string, sources: string[] = [], observation: Record<string, unknown> = {}): Promise<void> {
     const history=await this.journal.events(binding.job);
@@ -1512,7 +1512,7 @@ export class DispatchService {
     const value=identity?.body.detail.remote_id;
     const command=this.opaque(value)?`circle-hub job dispose ${binding.job} --reconcile='${String(value).replaceAll("'","'\"'\"'")}'${typeof value==='number'?' --numeric-id':''}`:`circle-hub job dispose ${binding.job} --reconcile <原远端编号>`;
     await this.journal.append(binding, 'unknown', 'validate', 'unknown', { ...observation, uncertain: true, outcome: 'unknown', missing_fact: reason,
-      request_kind: requestKind,question_sha256,deadline,channel:{component:'cli-job',command:`circle-hub job dispose ${binding.job}`},audience_user:binding.acting_by ?? binding.initiated_by, audience_role: 'admin', next_action: typeof observation.next_action==='string' ? observation.next_action : identity?`管理员按已存原作业编号运行 ${command}；不得重交`:`管理员从原请求记录或审计取得编号后运行 ${command}；不得重交` }, sources);
+      request_kind: requestKind,question_sha256,deadline,channel:{component:'cli-job',command:`circle-hub job dispose ${binding.job}`},audience_user:binding.acting_by ?? binding.initiated_by, audience_role: 'admin', next_action: typeof observation.next_action==='string' ? observation.next_action : identity?`管理员按已存原作业编号运行 ${command}；不能重新提交`:`管理员从原请求记录或审计取得编号后运行 ${command}；不能重新提交` }, sources);
   }
   private async observe(by: Principal, binding: JobBinding, d: ExecutorDefinition, client: RpcClient, remoteId: unknown, fences: HolderSnapshot[], stopHeartbeat: () => Promise<void> = async () => {}, options?: { seal?: boolean; round?: number;execution?:ExecutionReadback }): Promise<JobStatus> {
     const input = binding.input!; const events = await this.journal.events(binding.job); const intent = eventOf(events, 'intent')!;
@@ -1529,7 +1529,7 @@ export class DispatchService {
       const response = await this.retryRead(binding, client, 'status', context, deadline);
       const observedHolders=!options?.execution&&!drift?await this.options.leases.holderSnapshot(binding.resources):[];
       if (!options?.execution&&!drift && !this.sameFences(fences, observedHolders)) {
-        drift = true; await this.journal.append(binding, 'fencing', 'validate', 'completed', { drift: true,missing_fact:'同一 Hub 租约连续性未证明',next_action:'复用前重新证明基线；当前只读原作业，不重交',expired:observedHolders.some(row=>row.expires_at!==null && Date.parse(row.expires_at)<=this.now().getTime()), note: '派发后租约到期或围栏改变，不能声称保持同一租约；继续只读状态' });
+        drift = true; await this.journal.append(binding, 'fencing', 'validate', 'completed', { drift: true,missing_fact:'同一 Hub 租约连续性未证明',next_action:'复用前重新证明基线；当前只读原作业，不重新提交',expired:observedHolders.some(row=>row.expires_at!==null && Date.parse(row.expires_at)<=this.now().getTime()), note: '派发后租约到期或围栏改变，不能声称保持同一租约；继续只读状态' });
       }
       const mapping = mapped(d.status.map, at(response.value, d.status.pointer));
       if (!trustedStatus(mapping)) { await this.unknown(binding, '目标状态不能作为可信终态（未映射或缺拒绝阶段、未执行证明）；下一步管理员对账', [response.source], { reported_state: mapping ?? null }); return this.status(by, binding.job); }
@@ -1560,9 +1560,9 @@ export class DispatchService {
       if(remaining()<=0)break;
       try{
         const status=await this.retryRead(binding,client,'status',context,reportDeadline,remaining),mapping=mapped(d.status.map,at(status.value,d.status.pointer));
-        if(!trustedStatus(mapping)){await this.unknown(binding,'补读报告时原请求状态未取得可信映射；只读对账，不重交',[status.source]);return this.status(by,binding.job);}
+        if(!trustedStatus(mapping)){await this.unknown(binding,'补读报告时原请求状态未取得可信映射；只读对账，不重新提交',[status.source]);return this.status(by,binding.job);}
         response=await this.retryRead(binding,client,'result',context,reportDeadline,remaining);pending=false;
-      }catch{await this.journal.append(binding,'report_wait','read','error',{attempt:attempt+1,missing_fact:'报告补读未取得可用应答，已有投递不重交',next_action:`circle-hub job resume ${binding.job}`});break;}
+      }catch{await this.journal.append(binding,'report_wait','read','error',{attempt:attempt+1,missing_fact:'报告补读未取得可用应答，已有投递不重新提交',next_action:`circle-hub job resume ${binding.job}`});break;}
     }
     const deviceDown=parseDeviceDown(response.value);
     pending=!(deviceDown&&at(response.value,d.result.complete)!==true)&&reportPending(response.value,d,checkItems);
@@ -1572,7 +1572,7 @@ export class DispatchService {
     const rows = at(response.value, d.result.items); const complete = at(response.value, d.result.complete) === true;
     const finalHolders=!options?.execution&&!drift?await this.options.leases.holderSnapshot(binding.resources):[];
     if (!options?.execution&&!drift && !this.sameFences(fences, finalHolders)) {
-      drift = true; await this.journal.append(binding, 'fencing', 'validate', 'completed', { drift: true,missing_fact:'同一 Hub 租约连续性未证明',next_action:'复用前重新证明基线；当前只读原作业，不重交',expired:finalHolders.some(row=>row.expires_at!==null && Date.parse(row.expires_at)<=this.now().getTime()), note: '结果读取期间租约到期或围栏改变，不能声称保持同一租约' });
+      drift = true; await this.journal.append(binding, 'fencing', 'validate', 'completed', { drift: true,missing_fact:'同一 Hub 租约连续性未证明',next_action:'复用前重新证明基线；当前只读原作业，不重新提交',expired:finalHolders.some(row=>row.expires_at!==null && Date.parse(row.expires_at)<=this.now().getTime()), note: '结果读取期间租约到期或围栏改变，不能声称保持同一租约' });
     }
     // Post probes need the remote lease. Heartbeats keep it alive; stopping or releasing first makes later probes fail.
     const bed = options?.seal === false && !pending ? null : await this.finishBed(binding, d, client, context);
@@ -1588,7 +1588,7 @@ export class DispatchService {
     const ownership=ownershipCertified && ownershipMatched && !ownershipConflict;
     const ownershipObservation={declared:!!attribution,certified:ownershipCertified,matched:ownershipMatched,consistent:!ownershipConflict,reported:typeof ownershipReported==='string'?ownershipReported:null,reason:ownershipReason===undefined?null:ownershipReason,source:response.source};
     const admin=binding.acting_by ?? binding.initiated_by;
-    const ownershipFailure=!attribution?{missing_fact:'执行器尚未声明本次结果的归属字段和唯一归属值',next_action:`请管理员 ${admin} 核对 ${response.source} 并登记 result.ownership 的字段、唯一归属值及原因指针声明；本作业保留无判定，不重交`}:!ownershipMatched?{missing_fact:'本结果未报告声明的唯一归属；具体原因见归属观察及原件',next_action:`请管理员 ${admin} 依据 ${response.source} 检查原派发日志、收集器目录和保留证据，恢复归属或登记该版本的能力缺口；本作业保留无判定，不重交`}:ownershipConflict?{missing_fact:'本结果的唯一归属值与原因字段相互矛盾，不能采用为归属事实',next_action:`请管理员 ${admin} 依据 ${response.source} 核对目标协议实现及报告归属，修复肯定值与原因的矛盾或登记能力缺口；本作业保留无判定，不重交`}:{missing_fact:'本结果的归属值相符，但当前目标版本的归属前提尚未认证',next_action:`请管理员 ${admin} 复核 ${response.source} 的归属证据，为该目标版本登记 result_ownership 认证；认证用于后续核验，本作业保留无判定，不重交`};
+    const ownershipFailure=!attribution?{missing_fact:'执行器尚未声明本次结果的归属字段和唯一归属值',next_action:`请管理员 ${admin} 检查 ${response.source} 并登记 result.ownership 的字段、唯一归属值及原因指针声明；本作业保留无判定，不重新提交`}:!ownershipMatched?{missing_fact:'本结果未报告声明的唯一归属；具体原因见归属观察及原件',next_action:`请管理员 ${admin} 依据 ${response.source} 检查原派发日志、收集器目录和保留证据，恢复归属或登记该版本的能力缺口；本作业保留无判定，不重新提交`}:ownershipConflict?{missing_fact:'本结果的唯一归属值与原因字段相互矛盾，不能采用为归属事实',next_action:`请管理员 ${admin} 依据 ${response.source} 检查目标协议实现及报告归属，修复肯定值与原因的矛盾或登记能力缺口；本作业保留无判定，不重新提交`}:{missing_fact:'本结果的归属值相符，但当前目标版本的归属前提尚未认证',next_action:`请管理员 ${admin} 复核 ${response.source} 的归属证据，为该目标版本登记 result_ownership 认证；认证用于后续核验，本作业保留无判定，不重新提交`};
     const stop = complete ? null : runStop(response.value, d, checkItems);
     const { found: evidence, returned } = await this.rowEvidence(binding, d, response, checkItems, stop, deviceDown);
     const projected = input.items.map(id => {
@@ -1601,14 +1601,14 @@ export class DispatchService {
       const log = d.result.log ? at(row,d.result.log) : undefined;
       const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
-      const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重交'};
+      const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重新提交'};
       return {item:id,reported_verdict:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
     });
     const savedLogs = Array.isArray(rows) ? rows.flatMap(row=>[
       ...(d.result.log && typeof at(row,d.result.log)==='string' ? [String(at(row,d.result.log))] : []),
       ...(d.result.sessions && object(at(row,d.result.sessions)) ? Object.values(at(row,d.result.sessions) as Record<string,unknown>).filter((v):v is string=>typeof v==='string') : []),
     ]) : [];
-    const sideEffects = d.side_effects.map(declaration=>declaration.marker ? {message:declaration.message,marker_present:savedLogs.some(log=>log.includes(declaration.marker!)),text:savedLogs.some(log=>log.includes(declaration.marker!))?'本次日志里有这一项的标记':'本次日志里没有这一项的标记',reference:response.source,complete,scope:'只核对本次已保存字节中的标记，不推断动作是否发生'} : {message:declaration.message,text:'运行器会这样做（执行器定义声明，Hub 看不见）',provenance:'declared',definition_sha256:digestOfValue(d)});
+    const sideEffects = d.side_effects.map(declaration=>declaration.marker ? {message:declaration.message,marker_present:savedLogs.some(log=>log.includes(declaration.marker!)),text:savedLogs.some(log=>log.includes(declaration.marker!))?'本次日志里有这一项的标记':'本次日志里没有这一项的标记',reference:response.source,complete,scope:'只检查本次已保存字节中的标记，不推断动作是否发生'} : {message:declaration.message,text:'运行器会这样做（执行器定义声明，Hub 看不见）',provenance:'declared',definition_sha256:digestOfValue(d)});
     if (bed) for (const row of projected) row.limits = [...(reusedRows.has(row.item) ? (row.limits ?? []).filter(l => !bed.limits.includes(l)) : row.limits), ...bed.limits];
     if (options?.round !== undefined) await this.noteObservedRound(by,binding,d,options.round,projected,complete,pending,!!options.execution);
     if (options?.seal === false&&!pending) return this.status(by, binding.job);
@@ -1622,9 +1622,9 @@ export class DispatchService {
     const unresolved=projected.filter(row=>row.verdict!=='pass'&&row.verdict!=='fail');
     const deviceMemberFacts = deviceDown && unresolved.length ? [{
       fact: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`,
-      next_action: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开上机验证，不要重跑已完成条目`,
+      next_action: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开测试执行，不要重跑已完成条目`,
     }] : [];
-    await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown,member_missing_facts:deviceMemberFacts}:{})}:{} ) });
+    await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重新提交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown,member_missing_facts:deviceMemberFacts}:{})}:{} ) });
     return this.status(by, binding.job);
   }
 
@@ -1642,7 +1642,7 @@ export class DispatchService {
       for (const prior of ofRound) {
         const events = await this.journal.events(String(prior.body.detail.job));
         const end = eventOf(events, 'complete');
-        if(projectedResult(events)?.body.detail.report_pending===true)throw new Error(`原轮次报告待补齐；circle-hub job resume ${String(prior.body.detail.job)}；不得重交`);
+        if(projectedResult(events)?.body.detail.report_pending===true)throw new Error(`原轮次报告待补齐；circle-hub job resume ${String(prior.body.detail.job)}；不能重新提交`);
         const observation=roundRecords(events).find(event=>event.body.detail.round===next);
         if (end && !isFrozen(events) && end.body.detail.outcome === 'effective' && observation?.body.detail.not_started!==true) succeeded = true;
       }
@@ -1684,9 +1684,9 @@ export class DispatchService {
 
   private async intentMatchesLineage(event:Event,input:VerifiedInput):Promise<boolean>{
     const job=Sha256.safeParse(event.body.detail.job);
-    if(!job.success)throw new Error('历史派发意图缺少可核验的作业绑定；请管理员恢复记录并对账，不得重交');
+    if(!job.success)throw new Error('历史派发意图缺少可核验的作业绑定；请管理员恢复记录并对账，不能重新提交');
     const binding=await this.journal.binding(job.data),prior=binding.input;
-    if(binding.job!==job.data||!prior||prior.sha256!==input.sha256||!RunId.safeParse(prior.lineage).success||!Array.isArray(prior.ancestors)||prior.ancestors.length<2||!prior.ancestors.every(id=>RunId.safeParse(id).success)||new Set(prior.ancestors).size!==prior.ancestors.length||prior.ancestors[0]!==prior.run||prior.ancestors[1]!==prior.plan_run||prior.ancestors.at(-1)!==prior.lineage||event.body.run!==prior.run)throw new Error('历史派发意图的血缘绑定不完整或不一致；请管理员恢复记录并对账，不得重交');
+    if(binding.job!==job.data||!prior||prior.sha256!==input.sha256||!RunId.safeParse(prior.lineage).success||!Array.isArray(prior.ancestors)||prior.ancestors.length<2||!prior.ancestors.every(id=>RunId.safeParse(id).success)||new Set(prior.ancestors).size!==prior.ancestors.length||prior.ancestors[0]!==prior.run||prior.ancestors[1]!==prior.plan_run||prior.ancestors.at(-1)!==prior.lineage||event.body.run!==prior.run)throw new Error('历史派发意图的血缘绑定不完整或不一致；请管理员恢复记录并对账，不能重新提交');
     return prior.lineage===input.lineage;
   }
 
@@ -1732,8 +1732,8 @@ export class DispatchService {
     const early = notes.filter(event => event.body.detail.early_stop === true);
     const passed = notes.find(event => event.body.detail.meets === true);
     const sentence = early.length > 0 && passed ? earlyStopSentence(Number(passed.body.detail.round), early.length) : undefined;
-    const refusalFact=refusal?.failure.code==='SOURCE_NOT_PERMITTED'?'前轮已执行，后轮未开始：后续轮次的环境使用权限未成立':refusal?.failure.code==='SOURCE_UNAVAILABLE'?'前轮已执行，后轮未开始：后续轮次的权限核对事实尚未取得':'前轮已执行，后轮未开始：后续轮次的派发前提未满足';
-    const refusalNext='读取本次结果引用核对已完成与未开始的轮次；需要恢复权限或核对事实时联系管理员，不要重新发送已执行的轮次';
+    const refusalFact=refusal?.failure.code==='SOURCE_NOT_PERMITTED'?'前轮已执行，后轮未开始：后续轮次的环境使用权限未成立':refusal?.failure.code==='SOURCE_UNAVAILABLE'?'前轮已执行，后轮未开始：后续轮次的权限检查事实尚未取得':'前轮已执行，后轮未开始：后续轮次的派发前提未满足';
+    const refusalNext='读取本次结果引用检查已完成与未开始的轮次；需要恢复权限或检查事实时联系管理员，不要重新发送已执行的轮次';
 
     const artifact = await this.options.records.artifacts.ingest({ bytes: canonicalBytes({ job: binding.job, sha256: input.sha256, rows: storedProjectionRows(projected, input.judgments),...(input.judgments?.length?{judgment_premises:input.judgments}:{}), ...(rounds.length ? { rounds } : {}), ...(refusal?{round_refusal:{round:refusal.round,error_code:refusal.failure.code,fact:refusalFact,next_action:refusalNext}}:{}), ...(bed ? { bed_state: bed } : {}) }), mediaType: 'application/json',
       origin: { generated: { generator: 'dispatch@1', inputs: [`src:${input.sha256}`] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [binding.user], admins: true, packs: [], shareable: false } });
@@ -1785,7 +1785,7 @@ export class DispatchService {
       if (policy.baseline_first || policy.fresh_context) {
         const ok = await this.baselineOk(binding, d, session, remote);
         if (!ok && policy.baseline_first) { await this.noteRound(binding, { round: next, verdict: 'none', meets: null, reason: 'integrity_unproven' }); continue; }
-        if (!ok) throw new Error('设备版本、接口或残留核对有误。管理员查看设备输出后重新核对测试环境');
+        if (!ok) throw new Error('设备版本、接口或残留检查有误。管理员查看设备输出后重新检查测试环境');
         deviceIdentity = true;
       }
       let status:JobStatus|BoundaryFailure;
@@ -1817,7 +1817,7 @@ export class DispatchService {
     catch { throw new EffectBoundaryError(deny(5, 'LEASE_EXPIRED', '资源租约已到期或不再覆盖窗口；请恢复租约并重证基线')); }
     if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5, 'FENCING_STALE', '派发前围栏已变；请重新证明基线'));
     const currentProof = await verifyInput(by, run, d, this.options.records, this.options.runs, this.options.workflows, this.now());
-    if (!same({ ...input, result: null }, { ...currentProof, result: null })) throw new InputVerificationError('只读核对期间这个运行的最新核验结果改变了，没有提交');
+    if (!same({ ...input, result: null }, { ...currentProof, result: null })) throw new InputVerificationError('只读检查期间这个运行的最新核验结果改变了，没有提交');
     const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
     const sequence = (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(event => (event.body as { detail?: { phase?: string } }).detail?.phase === 'intent').length + 1;
     const attempt = 1;
@@ -1864,7 +1864,7 @@ export class DispatchService {
     const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
     const remoteId = at(answer.value, d.receipt.id);
     if (!accepted || ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || !String(remoteId)) || at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), input.items)) {
-      await this.unknown(binding, '后续轮次没有完整可信回执；须按原请求记录核对，不能重交', [answer.source]); return this.status(by, binding.job);
+      await this.unknown(binding, '后续轮次没有完整可信回执；须按原请求记录检查，不能重新提交', [answer.source]); return this.status(by, binding.job);
     }
     await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued', round }, [answer.source]);
     return this.observe(by, binding, d, session, remoteId, fresh, async () => {}, { seal: false, round });

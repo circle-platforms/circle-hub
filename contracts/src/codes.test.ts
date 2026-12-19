@@ -77,7 +77,7 @@ test('IEEE 1044-2009 internal anomaly codes form a bijection with attribution wh
   assert.deepEqual([...ATTRIBUTION], ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed']);
   assert.deepEqual(ATTRIBUTION.map((code) => uiLabelOf('attribution', code)), [
     '缺资料',
-    '原始用例的问题',
+    '测试用例的问题',
     '编写模型的问题',
     '临时故障',
     '设备的问题',

@@ -1,12 +1,12 @@
-# 脑图格式通用技能包
+# 脑图格式通用 skill 包
 
 当前版本 1.0.29（T15 + `08-4`/`08-5`；XMind 标签与 KityMinder 的 `resource` 同义）：统一支持 KityMinder、XMind（Zen `content.json` / 老版 `content.xml`）及 Markdown 脑图读取，集成规整、结构读取、有限工作区扫描与多选/未命中检索披露报告，不绑定调用方流程，也不调用任何模型。
 
 ## 职责与契约
 
-- **模块边界**（`functions/modules/case-structure/`）：`normalizeMindmap`（去 KityMinder 导出头 `U+FFFF U+FEFF`/`U+FFFF U+FFFF` 与单元素数组包装，保留长数字原文）、`rootDocumentId`、`documentIdOf`、`readMindmapCases`（单遍 DFS 输出 `mindmap-read@1`，含用例、步骤、期望、`autoid`、按模块计数 `modules[]`、节点定位问题 `problems[]`）及 `analyzeStructure`。内部 `import` 不离开该目录，通过 `api.ts` 向外导出。
-- **多格式读取与工作区线索（`08-4`：`functions/xmind.ts` + `tools/workspace-scan.ts`）**：使用仓库现有 `fflate`（ZIP 体积/条目上限与路径穿越拦截）与 `saxes` 解析 `.xmind`（多画布/备注/标签/优先级标记）及 Markdown 脑图并转换为 `KityMinderModel` 接入统一 `readMindmapCases`，输出 `source_format` 与 `platform_enrichment`（`defects`/`stories`/`products`/`commands`）线索供 Hub 平台二次补全；同一张脑图在两种格式里读出同样的用例：XMind 的标签（labels）和 KityMinder 的 `resource` 是同一回事，只有 `autoid:`、`auto:`、`compile_role:`、`compile_layout:`、`step_ref:`、`priority:`、`negative:` 这类 键:值 写法的标签写进节点字段，其余标签（包括裸词 `negative`）原样留作标签；`readWorkspaceMindmaps` 在限定相对工作区目录内安全扫描 `.km`/`.json`/`.xmind`/`.md`。
-- **检索披露报告（`08-5`：`functions/search-report.ts`）**：`buildMindmapSearchReport`（`tables/mindmap-search-report.schema.json` -> `mindmap-search-report@1`）遵循不按关键词打分截断原则：多份命中返回完整候选清单（`multiple_matches`）待成员选择，零命中或局部故障返回 `no_match`/`partial_failure` 并如实列出 `searched_locations` 与 `query_terms`。
+- **模块边界**（`functions/modules/case-structure/`）：`normalizeMindmap`（去 KityMinder 导出头 `U+FFFF U+FEFF`/`U+FFFF U+FFFF` 与单元素数组包装，保留长数字原文）、`rootDocumentId`、`documentIdOf`、`readMindmapCases`（单遍 DFS 输出 `mindmap-read@1`，含用例、步骤、预期结果、`autoid`、按模块计数 `modules[]`、节点定位问题 `problems[]`）及 `analyzeStructure`。内部 `import` 不离开该目录，通过 `api.ts` 向外导出。
+- **多格式读取与工作区线索（`08-4`：`functions/xmind.ts` + `tools/workspace-scan.ts`）**：使用仓库现有 `fflate`（ZIP 体积/条目上限与路径穿越拦截）与 `saxes` 解析 `.xmind`（多画布/备注/标签/优先级标记）及 Markdown 脑图并转换为 `KityMinderModel` 接入统一 `readMindmapCases`，输出 `source_format` 与 `platform_enrichment`（`defects`/`stories`/`products`/`commands`）线索供 Hub 平台二次补全；同一张脑图在两种格式里读出同样的用例：XMind 的标签（labels）和 KityMinder 的 `resource` 是同一回事，只有 `autoid:`、`auto:`、`compile_role:`、`compile_layout:`、`step_ref:`、`priority:`、`negative:` 这类 键:值 写法的标签写入节点字段，其余标签（包括裸词 `negative`）原样留作标签；`readWorkspaceMindmaps` 在限定相对工作区目录内安全扫描 `.km`/`.json`/`.xmind`/`.md`。
+- **检索披露报告（`08-5`：`functions/search-report.ts`）**：`buildMindmapSearchReport`（`tables/mindmap-search-report.schema.json` -> `mindmap-search-report@1`）遵循不按关键词打分截断原则：多份命中返回完整候选清单（`multiple_matches`）待用户选择，零命中或局部故障返回 `no_match`/`partial_failure` 并如实列出 `searched_locations` 与 `query_terms`。
 - **输入输出 Schema**：`tables/read-mindmap.input.schema.json`（`mindmap-read-input@1`）、`tables/read-mindmap.output.schema.json`（`mindmap-read@1`）与 `tables/mindmap-search-report.schema.json`（`mindmap-search-report@1`）。失败统一输出 `<类别词>：<事实>。<下一步>。`。
 - **解析与跨度**：`skill.json` 声明 `kityminder@1` 沙箱解析入口（`functions/parse.ts`）；`fragments` 超过 4 MiB 时由 `locate` 按需分批读取（上限 256）。`tools/parse-model.ts` 与 `tools/locate-quotes.ts` 提供原文模型与字节跨度定位。
 

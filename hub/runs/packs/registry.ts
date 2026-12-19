@@ -455,7 +455,7 @@ class Registry implements PackRegistry {
   async #assignable(by:Principal,packId:string):Promise<void>{
     await this.#admin(by, '只有管理员可以分配包');
     const kind = await this.#kindOf(packId);
-    if (kind === 'skill') throw new ConflictError('通用技能包由管理员安装，不按用户分配', { fix: '用 pack install 安装技能包' });
+    if (kind === 'skill') throw new ConflictError('通用 skill 包由管理员安装，不按用户分配', { fix: '用 pack install 安装 skill 包' });
     if (kind === null) throw new ConflictError(`没有发布过包 ${packId}`, { fix: '先发布这个包，再分配' });
     const label = labelOf('pack_kind', kind);
     if (kind === 'system') throw new ConflictError(`${packId} 是${label}；${label}由管理员实例化为资源，不分配给用户（T01 R[3]）`, { fix: `在资源配置里实例化这个${label}` });
@@ -593,26 +593,26 @@ class Registry implements PackRegistry {
   }
 
   async install(by: Principal, ref: string, note?: string | null): Promise<AuthorizationRecord> {
-    await this.#admin(by, '只有管理员可以安装通用技能包');
-    if(parsePackRef(ref)?.version==null)throw new ConflictError('安装必须指定技能包精确版本',{fix:'使用 pack install <技能包@版本>'});
+    await this.#admin(by, '只有管理员可以安装通用 skill 包');
+    if(parsePackRef(ref)?.version==null)throw new ConflictError('安装必须指定 skill 包精确版本',{fix:'使用 pack install <skill 包@版本>'});
     const info = await this.resolve(ref);
-    if (info?.kind !== 'skill') throw new ConflictError('没有可安装的通用技能包版本', { fix: '先发布 kind=skill 的包，再按精确版本安装' });
+    if (info?.kind !== 'skill') throw new ConflictError('没有可安装的通用 skill 包版本', { fix: '先发布 kind=skill 的包，再按精确版本安装' });
     return this.#records.store.withTransaction(async tx=>{
       await this.#records.store.lock('skills.install',tx);
       const opened=await this.open(info.digest);
-      if(opened?.declarations.kind!=='skill')throw new ConflictError('技能包不可读取');
+      if(opened?.declarations.kind!=='skill')throw new ConflictError('skill 包不可读取');
       const installed=await this.installedSkills();
-      if(installed.length>=64&&!installed.some(pack=>pack.info.id===info.id))throw new ConflictError('安装技能包超过运行锁的 64 包上限',{fix:'先卸载不再需要的技能包，再安装'});
+      if(installed.length>=64&&!installed.some(pack=>pack.info.id===info.id))throw new ConflictError('安装 skill 包超过运行锁的 64 包上限',{fix:'先卸载不再需要的 skill 包，再安装'});
       const occupied=new Set([...defaultParsers().map(p=>p.id+'@'+p.version),...(await this.installedSkills()).filter(p=>p.info.id!==info.id).flatMap(p=>p.declarations.kind==='skill'?p.declarations.skill.parsers.map(row=>row.parser):[])]);
-      for(const parser of opened.declarations.skill.parsers)if(occupied.has(parser.parser))throw new ConflictError('已安装技能包重复声明解析器 '+parser.parser,{fix:'先卸载冲突技能包，再安装唯一声明者'});
-      for(const dep of opened.info.manifest.dependencies??[])if(!(await this.installedSkills()).some(p=>p.info.id===dep.pack&&(dep.version===undefined||dep.version===p.info.version)))throw new ConflictError('缺少技能包依赖 '+dep.pack,{fix:'先安装声明的依赖版本'});
+      for(const parser of opened.declarations.skill.parsers)if(occupied.has(parser.parser))throw new ConflictError('已安装 skill 包重复声明解析器 '+parser.parser,{fix:'先卸载冲突 skill 包，再安装唯一声明者'});
+      for(const dep of opened.info.manifest.dependencies??[])if(!(await this.installedSkills()).some(p=>p.info.id===dep.pack&&(dep.version===undefined||dep.version===p.info.version)))throw new ConflictError('缺少 skill 包依赖 '+dep.pack,{fix:'先安装声明的依赖版本'});
       return this.#records.authorizations.grant(by,{permission:'assign',subject:WHOLE_HUB,object:info.id,bound:info.digest,note},tx);
     });
   }
 
   async uninstall(by: Principal, packId: string, note?: string | null): Promise<AuthorizationRecord> {
-    await this.#admin(by,'只有管理员可以卸载通用技能包');
-    if(await this.#kindOf(packId)!=='skill')throw new ConflictError('这不是通用技能包',{fix:'指定已发布的通用技能包'});
+    await this.#admin(by,'只有管理员可以卸载通用 skill 包');
+    if(await this.#kindOf(packId)!=='skill')throw new ConflictError('这不是通用 skill 包',{fix:'指定已发布的通用 skill 包'});
     return this.#records.authorizations.revoke(by,{permission:'assign',subject:WHOLE_HUB,object:packId,note});
   }
 
@@ -814,7 +814,7 @@ class Registry implements PackRegistry {
       });
       if (!validation.ok) return refuse(validation.problems);
       if (manifest.dependencies?.some((dep) => dep.space)) {
-        return refuse([problem('publish.personal_dependency', 'pack.json', '团队发布不能依赖个人空间中的通用技能', '先将依赖发布并安装到团队，再移除依赖的个人空间限定')]);
+        return refuse([problem('publish.personal_dependency', 'pack.json', '团队发布不能依赖个人空间中的通用 skill', '先将依赖发布并安装到团队，再移除依赖的个人空间限定')]);
       }
       const embedded = await embeddedProblems(
         manifest,
@@ -858,7 +858,7 @@ class Registry implements PackRegistry {
             }
           }
           if(product){
-            if(product.variables?.length && !this.#options.variableNameAvailable)return refuse([problem('variables.port_missing','product.json','产品变量的部署名字核对端口未接线','请管理员修正装配端口后重新发布')],report);
+            if(product.variables?.length && !this.#options.variableNameAvailable)return refuse([problem('variables.port_missing','product.json','产品变量的部署名字检查端口未接线','请管理员修正装配端口后重新发布')],report);
             await this.#records.store.lock('pack-products',tx);
             for(const name of [...(product.variables??[])].map(v=>v.name).sort())await this.#records.store.lock('variable-name:'+name,tx);
             const previous=await this.variableDeclarations(tx);
@@ -901,7 +901,7 @@ class Registry implements PackRegistry {
           try {
             await authorizations.grant(owner, { permission: 'publish', subject: account.id, object: packVersionKey(manifest.id, manifest.version), bound: digest }, tx);
           } catch (error) {
-            if (error instanceof RecordsError && !(error instanceof IntegrityError)) return refuse([problem('publish.refused', 'pack.json', `发布被拒绝：${error.message}`, error.fix ?? '核对发布权和包的所有者')], report);
+            if (error instanceof RecordsError && !(error instanceof IntegrityError)) return refuse([problem('publish.refused', 'pack.json', `发布被拒绝：${error.message}`, error.fix ?? '检查发布权和包的所有者')], report);
             throw error;
           }
           return null;

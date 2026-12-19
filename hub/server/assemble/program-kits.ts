@@ -215,7 +215,7 @@ export function bootstrapScript(grant: ProgramGrant): string {
     '# Written by the Hub for one environment; the address it fetches from stops answering at ' + new Date(grant.expiresAt).toISOString() + '.',
     'set -eu',
     'umask 077',
-    'command -v sha256sum > /dev/null || { echo "停止：跳板机上没有 sha256sum，核对不了安装包；请先装上它"; exit 3; }',
+    'command -v sha256sum > /dev/null || { echo "停止：跳板机上没有 sha256sum，验证不了安装包；请先装上它"; exit 3; }',
     'BASE=' + quoted(base),
     'D="$HOME/.cache/circle-hub-program-kits/"' + quoted(grant.kit.id),
     'mkdir -p "$D"',

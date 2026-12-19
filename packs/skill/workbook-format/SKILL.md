@@ -1,6 +1,6 @@
 ---
 name: workbook-format
-description: 读取并解析 XLSX 工作簿原文结构、规范选择器与单元格片段时使用：只抽取原始结构，不承担工作角色判断。
+description: Read and parse XLSX workbooks into original sheet structure, canonical cell selectors, and verbatim cell fragments without assigning business roles. Triggers on Chinese phrases like “解析 XLSX 工作簿结构”, “按单元格选择器读取表格”, or “提取 Excel 原文片段”.
 ---
 
 # 工作簿格式读取

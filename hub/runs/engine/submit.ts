@@ -176,8 +176,8 @@ async function storeReceived(
  */
 export function interruptedNext(kept: boolean): string {
   return kept
-    ? '提交已保存，这次核对没有做完。约一分钟后原样重交一次读取结果；再得到这个答复就停下，请使用者联系管理员'
-    : '提交没有保存，也没有核对。原样重交一次；再得到这个答复就停下，请使用者联系管理员';
+    ? '提交已保存，这次检查没有做完。约一分钟后原样重新提交一次读取结果；再得到这个答复就停下，请用户联系管理员'
+    : '提交没有保存，也没有检查。原样重新提交一次；再得到这个答复就停下，请用户联系管理员';
 }
 
 export async function submitResult(ctx: EngineContext, user: Principal, args: Record<string, unknown>, call: CallContext, refresh = false): Promise<SubmitAnswer> {
@@ -187,10 +187,10 @@ export async function submitResult(ctx: EngineContext, user: Principal, args: Re
   if (stored === null || !canSeeRun(user, stored.body)) {
     const named = runId === null ? null : clipText(runId, 64);
     ctx.log({ traceId: call.traceId, run: named, what: 'submit_result', detail: named === null ? 'no run id in the arguments' : `run ${named} is unknown or not visible to ${user.id}` });
-    if (named === null) return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SUBMISSION_SCHEMA_VIOLATION', '提交里没有运行号 run', { path: '/run', fix: '写上 start_run 返回的运行号后重交' })] };
+    if (named === null) return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SUBMISSION_SCHEMA_VIOLATION', '提交里没有运行号 run', { path: '/run', fix: '写上 start_run 返回的运行号后重新提交' })] };
     // A run of another account's personal workflow stays neutral (D05 R[3]).
     if (stored !== null && await recordExistence(store, user.id, stored) === 'neutral') return { call_result: 'error', acceptance: 'not_accepted', errors: [unavailableError('/run')] };
-    return { call_result: 'error', acceptance: 'not_accepted', errors: [missingError(stored !== null, '/run', `运行 ${named}`, stored !== null ? '只能向你自己的运行提交；要接着做，用 start_run 开你自己的运行' : '核对运行号；运行号来自 start_run 的回答')] };
+    return { call_result: 'error', acceptance: 'not_accepted', errors: [missingError(stored !== null, '/run', `运行 ${named}`, stored !== null ? '只能向你自己的运行提交；要接着做，用 start_run 开你自己的运行' : '检查运行号；运行号来自 start_run 的回答')] };
   }
   return ctx.lock(`submit:${stored.body.run}`, async () => {
     try{return await submitLocked(ctx,user,args,call,stored,refresh);}
@@ -214,7 +214,7 @@ export async function submitResult(ctx: EngineContext, user: Principal, args: Re
 
 async function submitLocked(ctx: EngineContext, user: Principal, args: Record<string, unknown>, call: CallContext, stored: StoredRecord<RunRecord>, refresh = false): Promise<SubmitAnswer> {
   let parserError:ProtocolError|null=null;
-  if(ctx.parsers.forRun)try{ctx={...ctx,parsers:await ctx.parsers.forRun(stored.body.run)};}catch{parserError=protocolError('SOURCE_UNAVAILABLE','运行锁定的通用技能暂不可读取',{fix:'个人技能由所有者补齐使用授权；团队技能由管理员恢复冻结版本后重试'});}
+  if(ctx.parsers.forRun)try{ctx={...ctx,parsers:await ctx.parsers.forRun(stored.body.run)};}catch{parserError=protocolError('SOURCE_UNAVAILABLE','运行锁定的通用 skill 暂不可读取',{fix:'个人 skill 由所有者补齐使用授权；团队 skill 由管理员恢复冻结版本后重试'});}
   const store = ctx.deps.records.store;
   const run = stored.body;
   const received = receivedDigest(args);
@@ -299,7 +299,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
   if (workflow === null) {
     ctx.log({ traceId: call.traceId, run: run.run, what: 'submit_result', detail: `pack version ${run.pack} (${run.pack_digest}) is no longer loadable` });
     await action({ acceptance: 'not_accepted', codes: ['SOURCE_READ_FAILED'], repair: [], result: null });
-    return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SOURCE_READ_FAILED', `运行 ${run.run} 锁定的任务包版本 ${run.pack} 读不出来`, { path: '/run', fix: '请管理员从备份恢复这个任务包版本后原样重交' })] };
+    return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SOURCE_READ_FAILED', `运行 ${run.run} 锁定的任务包版本 ${run.pack} 读不出来`, { path: '/run', fix: '请管理员从备份恢复这个任务包版本后原样重新提交' })] };
   }
   const retired = retiredVocabularyOf(workflow);
   if (retired !== null) {
@@ -316,7 +316,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
       const dispatched = await latestAccepted(store, run.run);
       if (dispatched !== null && dispatched.body.submission === received.digest) return { ...answerOf(dispatched.body), dispatch: flight.notes };
       await action({ acceptance: 'not_accepted', codes: ['IDEMPOTENCY_MISMATCH'], repair: [], result: null, extra: { refusal: 'dispatch_in_flight', jobs: flight.jobs } });
-      return { call_result: 'error', acceptance: 'not_accepted', dispatch: flight.notes, errors: [protocolError('IDEMPOTENCY_MISMATCH', `运行 ${run.run} 的派发作业 ${flight.jobs.join('、')} 还在进行；这次提交与派发所用的那次不同，已原样保存但没有核验，派发不受影响`, { path: '/run', fix: '读进展：逐字原样重交派发时的那次提交；要改内容，等作业结束后开新的核验运行' })] };
+      return { call_result: 'error', acceptance: 'not_accepted', dispatch: flight.notes, errors: [protocolError('IDEMPOTENCY_MISMATCH', `运行 ${run.run} 的派发作业 ${flight.jobs.join('、')} 还在进行；这次提交与派发所用的那次不同，已原样保存但没有核验，派发不受影响`, { path: '/run', fix: '读进展：逐字原样重新提交派发时的那次提交；要改内容，等作业结束后开新的核验运行' })] };
     }
   }
   if(!await criterionReviewVisible(ctx,user,run))return {call_result:'error',acceptance:'not_accepted',errors:[missingError(true,'/inputs','这次判据复核的来源记录','请复核请求的发起人或管理员把来源分享给你')]};
@@ -331,7 +331,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
       const errors = withRounds(workflow, args, [early], roundsUsed);
       outcome = { result: notAccepted(base, errors), problems: requirementsOf(errors) };
     } else if (parsed?.success === true && effective === null) {
-      const error=protocolError('SUBMISSION_SCHEMA_VIOLATION','本次提交没有可沿用或显式声明的模型身份',{path:'/model_identity',fix:'本会话显式声明 model_identity，或带原先声明身份的同一 Circle 会话重交'});
+      const error=protocolError('SUBMISSION_SCHEMA_VIOLATION','本次提交没有可沿用或显式声明的模型身份',{path:'/model_identity',fix:'本会话显式声明 model_identity，或带原先声明身份的同一 Circle 会话重新提交'});
       outcome={result:notAccepted(base,[error]),problems:new Set()};
     } else if (parsed?.success === true && effective !== null) outcome = await validate(base, effective, [], null);
     else outcome = await validatePartial(base, args, parsed?.error ?? null);
@@ -407,8 +407,8 @@ async function withDispatch(ctx: EngineContext, run: RunRecord, answer: SubmitAn
   } catch (error) {
     ctx.log({ traceId, run: run.run, what: 'hub dispatch', detail: describe(error) });
     const current=await ctx.deps.records.principals.get(user.id).catch(()=>null);
-    const next=current&&!current.disabled&&isAdmin(current)?`circle-hub run show ${run.run} --json`:'不要重新发送或另开运行重发；稍后原样重交原提交只读记录，或联系管理员核对';
-    return { ...answer, dispatch: [{ outcome: 'unknown', missing_facts: [{fact:'本次调用未能取得可核对的作业状态',next_action:next}], next_action:next, text:'上机验证状态尚未确认：本次未取得可核对的作业状态；不要重新发送或另开运行重发；下一步：'+next }] };
+    const next=current&&!current.disabled&&isAdmin(current)?`circle-hub run show ${run.run} --json`:'不要重新发送或另开运行重发；稍后原样重新提交原提交只读记录，或联系管理员检查';
+    return { ...answer, dispatch: [{ outcome: 'unknown', missing_facts: [{fact:'本次调用未能取得可验证的作业状态',next_action:next}], next_action:next, text:'测试执行状态尚未确认：本次未取得可验证的作业状态；不要重新发送或另开运行重发；下一步：'+next }] };
   }
 }
 
@@ -445,20 +445,20 @@ const requirementsOf = (errors: readonly ProtocolError[]): Set<string> => new Se
 /** Arguments the Hub keeps but does not read: not canonical JSON, too large for a record, nested past MAX_SUBMISSION_DEPTH. */
 function earlyProblem(kept: Kept, received: ReturnType<typeof receivedDigest>, args: unknown): ProtocolError | null {
   if (kept.why === 'canonical') {
-    return protocolError('SUBMISSION_SCHEMA_VIOLATION', '提交里有规范 JSON 表示不了的值（孤立的代理字符，或嵌套超过 1000 层）：已原样保存，没有核对', {
+    return protocolError('SUBMISSION_SCHEMA_VIOLATION', '提交里有规范 JSON 表示不了的值（孤立的代理字符，或嵌套超过 1000 层）：已原样保存，没有检查', {
       path: clipPointer(received.nonCanonicalPath ?? ''),
-      fix: '把这个值改成完整的 Unicode 文本（不要截断在代理对中间）、减少嵌套后重交',
+      fix: '把这个值改成完整的 Unicode 文本（不要截断在代理对中间）、减少嵌套后重新提交',
     });
   }
   if (kept.why === 'too_large') {
-    return protocolError('SUBMISSION_SCHEMA_VIOLATION', '提交超过 Hub 一条记录的大小上限：已原样保存为对象，没有核对', {
+    return protocolError('SUBMISSION_SCHEMA_VIOLATION', '提交超过 Hub 一条记录的大小上限：已原样保存为对象，没有检查', {
       path: '',
-      fix: '把被判对象分块（每块分别开运行），或缩短陈述和引文后重交',
+      fix: '把被判对象分块（每块分别开运行），或缩短陈述和引文后重新提交',
     });
   }
   const deep = tooDeep(args, MAX_SUBMISSION_DEPTH);
   if (deep !== null) {
-    return protocolError('SUBMISSION_SCHEMA_VIOLATION', `提交嵌套超过 ${MAX_SUBMISSION_DEPTH} 层：已原样保存，没有核对`, {
+    return protocolError('SUBMISSION_SCHEMA_VIOLATION', `提交嵌套超过 ${MAX_SUBMISSION_DEPTH} 层：已原样保存，没有检查`, {
       path: clipPointer(deep),
       fix: `嵌套超过 ${MAX_SUBMISSION_DEPTH} 层`,
     });
@@ -563,7 +563,7 @@ async function keepResult(base: Basis, outcome: Validated): Promise<{ result: St
           if (!eligible.has(item)) {
             const state = Object.values(outcome.result.partitions).flat().find(row => row.item === item);
             const missing = state?.requirements.filter(r => r.status !== 'satisfied').map(r => r.requirement).join('、') ?? '';
-            receipt.not_stored.push({ item, reason: `要求项尚未全部满足，未入回注层：${missing}；按本回执的要求项和修正说明修复后，用 submit_result 重交本次运行` });
+            receipt.not_stored.push({ item, reason: `要求尚未全部满足，未入回注层：${missing}；按本回执的要求和修正说明修复后，用 submit_result 重新提交本次运行` });
             continue;
           }
           const record = await layer.append(prepared, {run:base.run.run,submission:base.digest,session:sessionOf(base.call),model:outcome.model!}, tx, plans.get(item) ?? null);
@@ -584,7 +584,7 @@ async function keepResult(base: Basis, outcome: Validated): Promise<{ result: St
         : '这次提交的校验结果超出 Hub 一条记录能存的范围，存不下，没有受理';
     const tooLarge = protocolError('SUBMISSION_SCHEMA_VIOLATION', message, {
       path: '',
-      fix: size !== null && limit !== null ? `把被判对象分成至少 ${Math.ceil(size / limit)} 块（每块分别开运行），或缩短陈述和引文后重交` : '把被判对象分块（每块分别开运行），或缩短陈述和引文后重交',
+      fix: size !== null && limit !== null ? `把被判对象分成至少 ${Math.ceil(size / limit)} 块（每块分别开运行），或缩短陈述和引文后重新提交` : '把被判对象分块（每块分别开运行），或缩短陈述和引文后重新提交',
     });
     return { result: await saveResult(store, notAccepted(base, [tooLarge]), ctx.now().toISOString()), problems: new Set(), retryAttempts: outcome.retryAttempts ?? [] };
   }
@@ -647,11 +647,11 @@ async function validatePartial(base: Basis, args: Record<string, unknown>, error
 /** Whole-submission boundary; an unruled interpreter is preserved but never executed. */
 export function runtimeCheckProblems(workflow: LoadedWorkflow, items: readonly {id:string}[], submission: Submission): ProtocolError[] {
   const errors: ProtocolError[] = [];
-  const add = (path:string,message:string) => errors.push(protocolError('SUBMISSION_SCHEMA_VIOLATION',message,{path,fix:'按要求项的 run_table 和已发布的裁定清单修正；样例必须引用本运行的条目后重交'}));
+  const add = (path:string,message:string) => errors.push(protocolError('SUBMISSION_SCHEMA_VIOLATION',message,{path,fix:'按要求的 run_table 和已发布的裁定清单修正；样例必须引用本运行的条目后重新提交'}));
   for (const [i,check] of (submission.checks ?? []).entries()) {
     const at = pointerOf('checks',i);
     const requirement = workflow.requirements.find(r=>r.key===check.requirement);
-    if (!requirement?.run_table) add(at+'/requirement','要求项没有声明允许运行内的表');
+    if (!requirement?.run_table) add(at+'/requirement','要求没有声明允许运行内的表');
     if (workflow.ledger?.shapes.some(row=>row.requirement===check.requirement && row.interpreter===check.interpreter)) {
       const interpreter = getInterpreter(check.interpreter);
       if (!interpreter || interpreter.validateTable(check.table).length) add(at+'/table','表不符合裁定清单允许的解释器格式');
@@ -671,7 +671,7 @@ async function validate(base: Basis, submission: EffectiveSubmission, before: Pr
     return capability!==undefined&&tokens?.[1]==='items'&&tokens[3]==='slots'&&tokens[4]===capability.slot?{...error,requirement:capability.requirement}:error;
   });
   const structure = attribute([...slotProblems(workflow, run.items, submission), ...runtimeCheckProblems(workflow,run.items,submission)]);
-  if(submission.criterion_changes?.length&&!run.submission_due)structure.push(protocolError('SUBMISSION_SCHEMA_VIOLATION','历史运行缺少提交期限，不能建立判据复核请求',{path:'/criterion_changes',fix:'以本运行为 predecessor 开新修订，取得明确提交期限后重交声明'}));
+  if(submission.criterion_changes?.length&&!run.submission_due)structure.push(protocolError('SUBMISSION_SCHEMA_VIOLATION','历史运行缺少提交期限，不能建立判据复核请求',{path:'/criterion_changes',fix:'以本运行为 predecessor 开新修订，取得明确提交期限后重新提交声明'}));
   const exactAttempts: Array<Record<string, unknown>> = [];
   const scope = await buildScope(ctx, run, workflow, user, 'function', exactAttempts, base.late);
   const resolver = createResolver(ctx, scope, 'function', exactAttempts);
@@ -724,7 +724,7 @@ async function validate(base: Basis, submission: EffectiveSubmission, before: Pr
     }
   }
   const declarations = new Set((run.outputs?.tasks ?? []).map(output => output.id));
-  for (const [i, output] of (submission.task_outputs ?? []).entries()) if (!declarations.has(output.output)) structure.push(protocolError('SUBMISSION_SCHEMA_VIOLATION', '按任务的产出未在任务包里声明', {path:pointerOf('task_outputs',i,'output'),fix:'请任务包维护人在 workflow.outputs.tasks 声明该产出，或从 task_outputs 移除后重交'}));
+  for (const [i, output] of (submission.task_outputs ?? []).entries()) if (!declarations.has(output.output)) structure.push(protocolError('SUBMISSION_SCHEMA_VIOLATION', '按任务的产出未在任务包里声明', {path:pointerOf('task_outputs',i,'output'),fix:'请任务包维护人在 workflow.outputs.tasks 声明该产出，或从 task_outputs 移除后重新提交'}));
   const exact = await resolveSubmission(scope, resolver, workflow, run.items, submission);
   const origin: ProducerOrigin = submissionOrigin(submission,[run.session ?? null, sessionOf(call)],run,sessionOf(call));
   const author: AuthorOrigin | null = await authorOriginOf(ctx, run);
@@ -765,7 +765,7 @@ async function validate(base: Basis, submission: EffectiveSubmission, before: Pr
     result.contributions = {
       submitted: items.length, stored: [], not_stored: items.map(item => ({item:item.item,
         reason: refusals.get(item.item) ?? (rejection.filter(error => error.item === item.item).map(error => error.fix ?? error.message).join('；')
-          || '整份提交未受理，未入回注层；按边界修正说明修复后，用 submit_result 重交本次运行')})),
+          || '整份提交未受理，未入回注层；按边界修正说明修复后，用 submit_result 重新提交本次运行')})),
     };
   }
   const firm = requirementsOf(rejection);

@@ -447,7 +447,7 @@ export function mindmapProject(input: unknown): unknown {
       ? {}
       : unread.length > 0
         ? { complete: false, note: `没有在读到的根里找到这份文档，${unreadNote(unread, settings)}：标题和上级目录未知` }
-        : { note: '这份文档在本产品配置的根之外；已读完配置根，后续由资源管理员核对归属及 roots 配置' }),
+        : { note: '这份文档在本产品配置的根之外；已读完配置根，后续由资源管理员检查归属及 roots 配置' }),
   };
 }
 

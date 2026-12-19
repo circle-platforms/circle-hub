@@ -46,7 +46,7 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
     if (stored === null || !await runReadableBy(ctx,user,stored.body)) {
       ctx.log({ traceId: call.traceId, run: input.run, what: 'resolve_reference', detail: `run ${input.run} is unknown or not visible to ${user.id}` });
       if (stored !== null && await recordExistence(ctx.deps.records.store, user.id, stored) === 'neutral') return { call_result: 'error', errors: [unavailableError('/run')], references: [], diagnostics: [] };
-      return { call_result: 'error', errors: [missingError(stored !== null, '/run', `运行 ${input.run}`, stored !== null ? '用你自己的运行，或请这个运行的运行者分享给你' : '核对运行号；运行号来自 start_run 的回答')], references: [], diagnostics: [] };
+      return { call_result: 'error', errors: [missingError(stored !== null, '/run', `运行 ${input.run}`, stored !== null ? '用你自己的运行，或请这个运行的运行者分享给你' : '检查运行号；运行号来自 start_run 的回答')], references: [], diagnostics: [] };
     }
     const workflow = await ctx.deps.workflows.byDigest(stored.body.pack_digest,stored.body.pack_space);
     if (workflow === null) {
@@ -55,7 +55,7 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
     }
     if (ctx.parsers.forRun) {
       try { ctx = { ...ctx, parsers: await ctx.parsers.forRun(stored.body.run) }; }
-      catch { return { call_result: 'error', errors: [{ code: 'SOURCE_READ_FAILED', message: `运行 ${stored.body.run} 锁定的解析技能包版本在包库中不可读取`, fix: '请管理员从发布库或备份恢复本运行锁定的技能包版本后重读，或重开一次运行' }], references: [], diagnostics: [] }; }
+      catch { return { call_result: 'error', errors: [{ code: 'SOURCE_READ_FAILED', message: `运行 ${stored.body.run} 锁定的解析 skill 包版本在包库中不可读取`, fix: '请管理员从发布库或备份恢复本运行锁定的 skill 包版本后重读，或重开一次运行' }], references: [], diagnostics: [] }; }
     }
     // What the model will be shown: text the model may read (consumer model).
     const artifacts = ctx.deps.records.artifacts;
@@ -85,7 +85,7 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
     ctx.log({ traceId: call.traceId, run: null, what: 'resolve_reference', detail: `root ${input.root} is absent or not readable by ${user.id}` });
     const exists = treeReader.rootExists !== undefined ? await treeReader.rootExists(input.root) : null;
     // The same words as get_nodes for the same root (hub/server/tools.ts ROOT_ABSENT_FIX, ROOT_FORBIDDEN_FIX).
-    return { call_result: 'error', errors: [exists === null ? unavailableError() : missingError(exists, undefined, `知识树根 ${input.root}`, exists ? '请联系管理员为该账户分配一个绑定这条产品线的工作流或技能；或改读当前账户运行锁定的根' : '核对知识根；知识根来自运行或 get_nodes')], references: [], diagnostics: [] };
+    return { call_result: 'error', errors: [exists === null ? unavailableError() : missingError(exists, undefined, `知识树根 ${input.root}`, exists ? '请联系管理员为该账户分配一个绑定这条产品线的工作流或 skill；或改读当前账户运行锁定的根' : '检查知识根；知识根来自运行或 get_nodes')], references: [], diagnostics: [] };
   }
 
   if (input.text.trim().startsWith('rec:')) {
@@ -153,7 +153,7 @@ async function resolveAgainstScope(
     const r = await resolver.resolve(asReference);
     if (!r.ok) {
       if (r.retryable) {
-        return { call_result: 'error', errors: [{ code: r.code ?? 'SOURCE_UNAVAILABLE', message: r.message, fix: r.fix ?? '管理员恢复来源核对能力后重新解析', path: '/text' }], references: [], diagnostics: [] };
+        return { call_result: 'error', errors: [{ code: r.code ?? 'SOURCE_UNAVAILABLE', message: r.message, fix: r.fix ?? '管理员恢复来源验证能力后重新解析', path: '/text' }], references: [], diagnostics: [] };
       }
       if (isRootMode && (r.code === 'SOURCE_UNAVAILABLE' || r.code === 'SOURCE_ABSENT' || r.code === 'SOURCE_NOT_PERMITTED')) {
         return { call_result: 'error', errors: [r.code === 'SOURCE_UNAVAILABLE' ? unavailableError() : protocolError(r.code, r.message, r.fix ? { fix: r.fix } : {})], references: [], diagnostics: [] };

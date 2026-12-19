@@ -20,7 +20,7 @@ test('a command written with a parameter the product declares as a credential is
  const refused=rows.filter(row=>row.statement.includes('口令位'));
  assert.equal(refused.length,1,JSON.stringify(rows));
  assert.equal(refused[0].verdict,'fail');
- assert.match(refused[0].statement,/口令位不写进自动化用例：\/commands\/demo\/pool\/add 的第 2 个参数是产品声明的口令位（command_policy\.credentials；依据：the synthetic manual row of demo pool add: the second parameter is the passphrase of the pool），带这个参数的命令不发到设备。/);
+ assert.match(refused[0].statement,/口令位不写入自动化用例：\/commands\/demo\/pool\/add 的第 2 个参数是产品声明的口令位（command_policy\.credentials；依据：the synthetic manual row of demo pool add: the second parameter is the passphrase of the pool），带这个参数的命令不发到设备。/);
  assert.doesNotMatch(refused[0].statement,/one 10/,'the value written is not repeated');
 });
 

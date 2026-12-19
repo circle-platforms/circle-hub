@@ -4,7 +4,7 @@ import {isReleaseStatus} from './generated/vocabulary.ts';
 import type {ReleaseResult,Family,ProducedEntry} from './types.ts';
 import {isRecord} from './util.ts';
 export const STATUS_MISSING='发布说明缺陷条目的原始 release-notes@2 status（或缺陷系统的显式结构状态）';
-export const STATUS_NEXT='发布页或缺陷系统维护者补原始结构状态和所属构建，重新读取该来源并重产；依赖已修复状态的要求项在补齐前保持未知，命令树和手册可继续使用';
+export const STATUS_NEXT='发布页或缺陷系统维护者补原始结构状态和所属构建，重新读取该来源并重产；依赖已修复状态的要求在补齐前保持未知，命令树和手册可继续使用';
 export function undeclaredReleaseEntry(build:string|null,parser:string,selector:string,text:string,bug:string|null=null,system?:string,missing=STATUS_MISSING):ProducedEntry{
  return {kind:'defect',path:null,statement:text||'发布说明缺陷身份或状态未声明',data:{bug,status:null,declaration_status:'undeclared',...(bug===null?{identity_declaration_status:'undeclared'}:{}),text,build,...(system?{system}:{}),missing,next_action:STATUS_NEXT},applicability:build===null?null:{builds:[build]},fragments:[{parser,selector}]};
 }

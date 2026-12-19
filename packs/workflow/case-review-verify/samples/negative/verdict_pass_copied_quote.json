@@ -2,7 +2,7 @@
   "id": "verdict_pass_copied_quote",
   "source": "author",
   "check": "verdict",
-  "note": "PASS，复核方的引文照抄了初评的那段引文：不是复核方自己的核对",
+  "note": "PASS，复核方的引文照抄了初评的那段引文：不是复核方自己的验证",
   "subject": {
     "items": [
       {

@@ -25,7 +25,7 @@ export const membershipInterpreter = defineInterpreter({
     if (table.required === true) for (const path of missing) outcomes.push(unresolved(base, 'missing_input', `被判对象里没有 ${path}（缺失，不同于空列表）`));
     if (selected.length === 0 && outcomes.length === 0) {
       const note = missingNote(missing);
-      return [pass(base, `没有需要核对的取值${note.text}`, { data: { checked: 0, ...note.data } })];
+      return [pass(base, `没有需要检查的取值${note.text}`, { data: { checked: 0, ...note.data } })];
     }
     for (const { pointer, value } of selected) {
       const text = scalarText(value);

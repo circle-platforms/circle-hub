@@ -55,7 +55,7 @@ test('an environment that names the address of a registered program is bound to 
   const w = await world(t);
   const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x') });
   assert.ok(registered.ok, registered.text);
-  assert.match(registered.text, /绑定了验证程序，上机验证可以做了/);
+  assert.match(registered.text, /绑定了验证程序，测试执行可以做了/);
   assert.deepEqual((registered.data as { on_device_verification: { bound: boolean } }).on_device_verification.bound, true);
   assert.equal(w.scripted.bound.length, 1);
   const bound = w.scripted.bound[0]!;
@@ -68,8 +68,8 @@ test('an address no administrator registered leaves the environment registered a
   const w = await world(t);
   const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', 'http://127.0.0.1:2/mcp') });
   assert.ok(registered.ok, registered.text);
-  assert.match(registered.text, /^已将自动化测试环境 bed-x 登记到/);
-  assert.match(registered.text, /环境 bed-x 已登记。现在还不能上机验证：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:2\/mcp 的验证程序/);
+  assert.match(registered.text, /^已将测试环境 bed-x 登记到/);
+  assert.match(registered.text, /环境 bed-x 已登记。现在还不能测试执行：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:2\/mcp 的验证程序/);
   assert.match(registered.text, /管理员/);
   assert.equal((registered.data as { on_device_verification: { bound: boolean } }).on_device_verification.bound, false);
   assert.deepEqual(w.scripted.bound, []);
@@ -162,10 +162,10 @@ test('where no program is registered for the environment and the Hub holds a kit
   assert.ok(registered.ok, registered.text);
   assert.equal(verificationOf(registered).bound, false);
   assert.deepEqual(verificationOf(registered).install, { command: COMMAND, expires_at: EXPIRES });
-  assert.match(registered.text, /^已将自动化测试环境 bed-x 登记到/);
-  assert.match(registered.text, /环境 bed-x 已登记。现在还不能上机验证：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（合成验证程序），不需要管理员/);
+  assert.match(registered.text, /^已将测试环境 bed-x 登记到/);
+  assert.match(registered.text, /环境 bed-x 已登记。现在还不能测试执行：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（合成验证程序），不需要管理员/);
   assert.match(registered.text, /在跳板机 192\.0\.2\.250 上，以运行测试框架的那个账户执行下面这一条命令；/);
-  assert.match(registered.text, /最后一行以 RECEIPT 开头，把这一行原样填进 bed\/program 的 receipt，Hub 核对后自己登记验证程序并绑定这套环境。/);
+  assert.match(registered.text, /最后一行以 RECEIPT 开头，把这一行原样填进 bed\/program 的 receipt，Hub 验证后自己登记验证程序并绑定这套环境。/);
   assert.match(registered.text, /命令停在 STOP 或“停止”时，按那一行写的原因改正后重新执行。命令在 \d{4}-\d{2}-\d{2} \d{2}:\d{2} 前有效：\n/);
   assert.ok(registered.text.endsWith('：\n' + COMMAND), 'the command is the last line, to be copied as it stands');
   assert.doesNotMatch(registered.text, /要管理员来做/);
@@ -211,8 +211,8 @@ test('when the Hub cannot offer an installation either, the member is told that 
   assert.ok(registered.ok, registered.text);
   assert.equal(verificationOf(registered).bound, false);
   assert.equal(verificationOf(registered).install, undefined);
-  assert.match(registered.text, /环境 bed-x 已登记。现在还不能上机验证：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:2\/mcp 的验证程序。缺的是这个验证程序的登记，要管理员来做/);
-  assert.match(registered.text, / 成员自己安装现在也做不了：Hub 上没有验证程序的安装包。缺的是管理员把安装包放到 Hub 上。$/);
+  assert.match(registered.text, /环境 bed-x 已登记。现在还不能测试执行：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:2\/mcp 的验证程序。缺的是这个验证程序的登记，要管理员来做/);
+  assert.match(registered.text, / 用户自己安装现在也做不了：Hub 上没有验证程序的安装包。缺的是管理员把安装包放到 Hub 上。$/);
   assert.doesNotMatch(registered.text, /RECEIPT/);
   assert.equal(w.prepared.length, 1);
 });
@@ -220,14 +220,14 @@ test('when the Hub cannot offer an installation either, the member is told that 
 test('only where no program is registered for the environment at all is an installation offered: a program that is there and cannot be bound is said as it is, and the Hub is not asked for a command', async (t) => {
   const w = await installingWorld(t);
   // A program is registered but is already bound to another environment: it is the administrator's to sort out, and nobody installs over it.
-  const said = '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。';
+  const said = '现在还不能测试执行：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。';
   w.say.program = { ok: false, said };
   const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN });
   assert.ok(registered.ok, registered.text);
   assert.equal(verificationOf(registered).bound, false);
   assert.equal(verificationOf(registered).install, undefined);
   assert.ok(registered.text.endsWith('环境 bed-x 已登记。' + said), registered.text);
-  assert.doesNotMatch(registered.text, /RECEIPT|bed\/program|成员自己安装/);
+  assert.doesNotMatch(registered.text, /RECEIPT|bed\/program|用户自己安装/);
   assert.deepEqual(w.prepared, [], 'the Hub was not asked for a command');
   // The same program, said to be none at all: the command is offered.
   w.say.program = null;
@@ -252,7 +252,7 @@ test('the receipt of an installation registers the program, binds the environmen
   assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
   const done = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
   assert.ok(done.ok, done.text);
-  assert.equal(done.text, '环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，上机验证可以做了。');
+  assert.equal(done.text, '环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，测试执行可以做了。');
   assert.deepEqual(done.data, { bed_id: 'bed-x', on_device_verification: { bound: true, said: done.text } });
   assert.deepEqual(w.attached, [{ owner: { id: w.owner.user_id, name: w.owner.display_name }, environment: 'bed-x', host: '192.0.2.250', endpoint: RECEIVED.endpoint, certificateSha256: RECEIVED.certificate_sha256 }]);
   // Bound to the program that was registered, with the devices of the environment and the profile that names the environment.
@@ -278,7 +278,7 @@ test('the receipt of an installation registers the program, binds the environmen
   assert.ok(changed.ok, changed.text);
   assert.equal(verificationOf(changed).bound, true);
   assert.deepEqual(verificationOf(changed).install, { command: COMMAND, expires_at: EXPIRES });
-  assert.match(changed.text, /上机验证可以做了。 Hub 现在备的验证程序安装包（合成验证程序）不是这套环境的验证程序登记时用的那一份。要换成现在这一份，在跳板机 192\.0\.2\.250 上以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed\/program 的 receipt。命令在 \d{4}-\d{2}-\d{2} \d{2}:\d{2} 前有效：\n/);
+  assert.match(changed.text, /测试执行可以做了。 Hub 现在备的验证程序安装包（合成验证程序）不是这套环境的验证程序登记时用的那一份。要换成现在这一份，在跳板机 192\.0\.2\.250 上以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed\/program 的 receipt。命令在 \d{4}-\d{2}-\d{2} \d{2}:\d{2} 前有效：\n/);
   assert.ok(changed.text.endsWith('：\n' + COMMAND));
   assert.equal(w.prepared.length, asked + 1);
   // Installed before the Hub kept which files: said as that, with the same command.
@@ -290,7 +290,7 @@ test('the receipt of an installation registers the program, binds the environmen
   const before = w.prepared.length;
   const quiet = await registerAgain();
   assert.deepEqual([verificationOf(quiet).bound, verificationOf(quiet).install, w.prepared.length], [true, undefined, before]);
-  w.say.prepare = async () => ({ ok: false, said: '这个 Hub 没有可以由成员安装的验证程序。' });
+  w.say.prepare = async () => ({ ok: false, said: '这个 Hub 没有可以由用户安装的验证程序。' });
   const none = await registerAgain(ORIGIN);
   assert.deepEqual([verificationOf(none).bound, verificationOf(none).install], [true, undefined]);
   assert.doesNotMatch(none.text, /安装包/);
@@ -305,8 +305,8 @@ test('a booking taken before the environment was bound holds the devices and no 
   const booking = String((early.data as { booking_id: string }).booking_id);
   const done = await w.store.programAsync(w.owner, RECEIPT);
   assert.ok(done.ok, done.text);
-  assert.equal(done.text, '环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，上机验证可以做了。'
-    + ' 注意：这套环境现在的预订 ' + booking + ' 是绑定之前做的，它只占着设备，编译和上机验证用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。');
+  assert.equal(done.text, '环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），环境已绑定它，测试执行可以做了。'
+    + ' 注意：这套环境现在的预订 ' + booking + ' 是绑定之前做的，它只占着设备，编译和测试执行用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。');
   // Registered again while that booking still holds it, the same is said; released and booked again, the booking is a run and nothing is added.
   const bound = w.store.getRaw('bed-x')!.inventory.gateway_endpoint;
   const held = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', bound) }, { origin: ORIGIN });
@@ -332,7 +332,7 @@ test('a program that is registered but cannot be bound to the environment is reg
   const done = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
   assert.ok(done.ok, done.text);
   assert.equal(verificationOf(done).bound, false);
-  assert.match(done.text, /^环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），但环境还没有绑上：环境 bed-x 已登记。现在还不能上机验证：验证程序的运行配置（profile）点名了环境 bed-x 里没有的设备：client0/);
+  assert.match(done.text, /^环境 bed-x 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功），但环境还没有绑上：环境 bed-x 已登记。现在还不能测试执行：验证程序的运行配置（profile）点名了环境 bed-x 里没有的设备：client0/);
   assert.deepEqual(w.scripted.bound, []);
   assert.equal(w.store.getRaw('bed-x')!.inventory.gateway_endpoint, RECEIVED.endpoint, 'the program is registered, so the address is the environment\'s');
 });
@@ -340,7 +340,7 @@ test('a program that is registered but cannot be bound to the environment is reg
 test('a program that is registered but whose inventory the Hub cannot write down is registered all the same: the answer is that it is not bound and why, and the address is kept', async (t) => {
   const w = await installingWorld(t);
   assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
-  w.say.unpublishable = '文档名 member-bed-bed-x 已被别的文档占用，不是 Hub 为环境 bed-x 做的；请换一个环境编号，或请管理员核对这份文档';
+  w.say.unpublishable = '文档名 member-bed-bed-x 已被别的文档占用，不是 Hub 为环境 bed-x 做的；请换一个环境编号，或请管理员检查这份文档';
   const done = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
   assert.ok(done.ok, done.text);
   assert.equal(verificationOf(done).bound, false);
