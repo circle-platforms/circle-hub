@@ -27,7 +27,7 @@
 
 ## 页面的查询边界
 
-- 列任务的页面用 `getRunStatisticsBatch`、`listWaitingRequestsForRuns` 和 `callLog.sessions` 批量读，不逐次运行读，也不扫全部请求；`ctx.userName` / `ctx.userNames` 使用 `readScopeValue` 在单次读取作用域内合并并发用户名查表，并在 `spaceLayout` 的全局/`packs`/`memory` 视图跳过未渲染的产品权限读取。
+- 列任务的页面用 `getRunStatisticsBatch`、`listWaitingRequestsForRuns` 和 `callLog.sessions` 批量读，不逐次运行读，也不扫全部请求。列会话的页面（总览、会话列表和单个会话）是例外：`tasksBySession` 对所列会话里还没读到的运行（总览和会话列表已读到所选天数内最近 120 次，单个会话页一次也没读）用 `runView` 一个一个读，一次 8 个（`READ_AT_ONCE`），读的次数跟着这些运行的个数走，而不是跟着会话的个数走。`ctx.userName` / `ctx.userNames` 使用 `readScopeValue` 在单次读取作用域内合并并发用户名查表，并在 `spaceLayout` 的全局/`packs`/`memory` 视图跳过未渲染的产品权限读取。
 - 读多少：总览和会话页读所选的 7、14 或 30 天，运行最多 120 次（`RECENT_LIMIT`）；任务页一页读最近 120 次运行（`TASK_WINDOW`），往后翻接着读更早的；一个任务的各次运行在同一工作流最近 60 次里找（`KIN_RUNS`）。记录页的统计读最新 500 次调用，图上最多 92 天，更长的时间按月计。
 
 ## 独立编辑前景（#208/#213，所有者选择B5 A）
