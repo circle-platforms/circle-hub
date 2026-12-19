@@ -35,6 +35,7 @@ export const UNIT_PATTERNS = [
   'scripts/real/guard-metadata.test.ts',
   'scripts/real/guard-process-proofs.test.ts',
   'scripts/real/guard-rulings.test.ts',
+  'scripts/real/replay/compile-evidence.test.ts',
   'scripts/real/taught-commands.test.ts',
   'scripts/real/verify-case-compile-cli.test.ts',
   'scripts/real/verify-tool-cli.test.ts',
