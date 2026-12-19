@@ -211,11 +211,11 @@ describe('scenario 1: a normal review', () => {
   });
 
   test('the receipt text gives each original case a conclusion and keeps unknown judgments distinct from errors', () => {
-    const lines = receiptText.split('\n').filter(line => line.startsWith('原始用例 '));
+    const lines = receiptText.split('\n').filter(line => line.startsWith('测试用例 '));
     assert.equal(lines.length, run.items.length);
     for (const [index, item] of run.items.entries()) {
       const id = item.fields.autoid;
-      const name = `原始用例 ${typeof id === 'string' || typeof id === 'number' ? `${id} ` : ''}${item.label}`;
+      const name = `测试用例 ${typeof id === 'string' || typeof id === 'number' ? `${id} ` : ''}${item.label}`;
       const line = lines[index];
       assert.ok(line.startsWith(name + '：'), line);
       const rest = line.slice(name.length + 1);
@@ -232,7 +232,7 @@ describe('scenario 1: a normal review', () => {
         assert.doesNotMatch(line, /；判断正确；|；判断错误；/);
       }
     }
-    assert.ok(receiptText.startsWith('核对已完成。\n'), receiptText.slice(0, 200));
+    assert.ok(receiptText.startsWith('检查已完成。\n'), receiptText.slice(0, 200));
     assert.doesNotMatch(receiptText, /回执：|分区：|本层不适用|静态：|动态：|rec:|src:/);
   });
 

@@ -11,6 +11,10 @@ export function runtimeBlocks(contract:RuntimeContract):Record<string,any>|null{
  const document=sourceDocument(contract),runtime=isRecord(document?.runtime)?document.runtime:{};
  return isRecord(runtime.block_model)&&runtime.block_model.schema===TABLE.runtime_schema?runtime.block_model:null;
 }
+export function commandEchoIsolated(contract:RuntimeContract,object:string,method:string):boolean{
+ const cap=runtimeBlocks(contract),outputs=Array.isArray(cap?.output_methods)?cap.output_methods:[];
+ return outputs.some((row:unknown)=>isRecord(row)&&row.object===object&&row.method===method&&row.command_echo===false);
+}
 export interface AssertionTarget {call:AllowedCall;entry:RuntimeEntry;matching:string}
 export function declaredLiteralMatching(contract:RuntimeContract,call:Pick<AllowedCall,'object'|'method'>):string{
  const block=runtimeBlocks(contract),rows=isRecord(block)&&Array.isArray(block.operators)?block.operators:[];
@@ -25,7 +29,7 @@ export function assertionTarget(contract:RuntimeContract,profile:RuntimeProfile,
  const source=expect.register?'register':'literal';
  const choices=expect.comparison==='differs'?(isRecord(block.differs)?[block.differs]:[]):Array.isArray(block.operators)?block.operators.filter((row:any)=>isRecord(row)&&row.op===operator&&row.expected===source):[];
  if(choices.length!==1)return null;const row=choices[0];
- if(!TABLE.matching_modes.includes(row.matching)||expect.register&&row.matching==='escaped_literal'||expect.comparison==='differs'&&row.matching!=='exact_text'||expect.comparison!=='differs'&&row.matching==='exact_text')return null;
+ if(!TABLE.matching_modes.includes(row.matching)||expect.register&&row.matching==='escaped_literal'||expect.comparison==='differs'&&row.matching!=='exact_text'||operator==='equals'&&row.matching!=='exact_text'||expect.comparison!=='differs'&&operator!=='equals'&&row.matching==='exact_text')return null;
  const call=calls.find(call=>call.object===row.object&&call.method===row.method),entry=call?runtimeMethod(contract,call.object,call.method):null;
  return call&&entry?{call,entry,matching:row.matching}:null;
 }
@@ -38,7 +42,7 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
  for(const row of meta.deferred)note(row.pointer,row.missing+'；下一步：'+row.next_action);
  if(gaps.length)return gaps;
  const cap=runtimeBlocks(contract),document=sourceDocument(contract),runtime=isRecord(document?.runtime)?document.runtime:{};
- if(profile.block_model!==true||!cap){note('/blocks','缺已发布 block-runtime 能力及 profile 的显式启用；下一步：执行器维护者只读核对实现、补声明并重新发布合约/profile，不能改冻结输入绕过');return gaps;}
+ if(profile.block_model!==true||!cap){note('/blocks','缺已发布 block-runtime 能力及 profile 的显式启用；下一步：执行器维护者只读检查实现、补声明并重新发布合约/profile，不能改冻结输入绕过');return gaps;}
  const outputs=Array.isArray(cap.output_methods)?cap.output_methods:[];
  let obsGap=false;const noteObs=(pointer:string,message:string)=>{obsGap=true;note(pointer,message);};
  for(const [index,step]of slots.steps.entries()){
@@ -46,7 +50,7 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
   if(step.output&&!outputs.some((row:any)=>isRecord(row)&&row.object===step.object&&row.method===step.method&&row.output===TABLE.raw_output))noteObs(at,'缺该调用产生完整原文输出的运行器声明；下一步：维护者补 output_methods 后重新发布，不从方法名猜输出');
   if(step.save_as&&(contract.objects.includes(step.save_as)||Array.isArray(cap.reserved_registers)&&cap.reserved_registers.includes(step.save_as)))note(at,'捕获寄存器与运行器对象或保留命名冲突',true);
   if(step.save_as&&!Array.isArray(cap.reserved_registers))noteObs(at,'缺运行器保留寄存器闭集；下一步：维护者按实现声明完整命名空间，不按前缀猜测');
-  if(step.save_as&&cap.capture_registers!==true)noteObs(at,'缺 H 列原文捕获能力；下一步：执行器维护者实现并声明 capture_registers 后重开运行');
+  if(step.save_as&&cap.capture_registers!==true)noteObs(at,'缺 H 列原文捕获能力；下一步：执行器维护者实现并声明 capture_registers 后新建运行');
   if(cellInput(step)&&cap.cell_inputs!==true)noteObs(at,'缺普通单格输入的执行器声明；下一步：发布新取格入口对应的执行器规则');
   if(step.block_kind==='SELECT_CELL'&&(!Array.isArray(cap.cell_methods)||!cap.cell_methods.some((row:any)=>isRecord(row)&&row.object===step.object&&row.method===step.method)||!outputs.some((row:any)=>isRecord(row)&&row.object===step.object&&row.method===step.method&&row.output==='cell_text')))noteObs(at,'取格方法及单格返回没有由本次执行器规则明确登记');
   if(step.block_kind==='SLEEP'&&(!call||!Object.values(call.parameters).length||Object.values(call.parameters).some(role=>role!=='wait')))note(at,'SLEEP 必须精确对应本轮允许的 wait 调用',true);
@@ -67,9 +71,9 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
  }
  for(const [index,expect]of slots.expects.entries()){
   const at=expect.origin??'/expects/'+index;
-  if(runtime.checkpoint_two_argument!==true)note(at,'缺 checkpoint_two_argument=true 的显式能力；下一步：执行器维护者核对检查点参数及原文来源后发布，不默认开放');
+  if(runtime.checkpoint_two_argument!==true)note(at,'缺 checkpoint_two_argument=true 的显式能力；下一步：执行器维护者检查检查点参数及原文来源后发布，不默认开放');
   if(expect.count!==undefined&&runtime.found_times_supported!==true)note(at,'缺 found_times_supported=true 的能力；下一步：维护者证明并发布次数检查实现，或保留 unmet 出口');
-  if(expect.register&&cap.checkpoint_expected_register!==true)note(at,'缺检查点 H 列期望寄存器能力；下一步：维护者补声明后发布');
+  if(expect.register&&cap.checkpoint_expected_register!==true)note(at,'缺检查点 H 列预期结果寄存器能力；下一步：维护者补声明后发布');
   if(expect.actual_register&&cap.checkpoint_result_register!==true)note(at,'缺检查点 I 列实际原文寄存器能力；下一步：维护者补声明后发布');
   const target=assertionTarget(contract,profile,expect);
   if(!target)note(at,'缺该断言族及字面/寄存器来源的唯一运行器映射；捕获差异需要全值字面不等，不能以正则型 not_found 代替；下一步：维护者补明确方法及匹配语义后发布');

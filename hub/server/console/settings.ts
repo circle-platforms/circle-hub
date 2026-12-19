@@ -48,10 +48,10 @@ export function trustSteps(fingerprint?: string | null): Html {
     : '';
   return html`<details open><summary>HTTPS 证书确认说明（无需手动导入，无需重启）</summary>
 ${digest}
-<p>${tooltip('内置自签证书','这个 Hub 使用本机签发的自签 HTTPS 证书；首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可，无需导出或安装 ca.crt，也无需重启浏览器、Circle 或电脑。')}</p>
+<p>${tooltip('内置自签证书','这个 Hub 使用本机签发的自签 HTTPS 证书；首次在浏览器打开和首次在 Circle 连接各检查并确认一次即可，无需导出或安装 ca.crt，也无需重启浏览器、Circle 或电脑。')}</p>
 <ol class="ch-meta">
-<li><b>浏览器首次打开</b>：若提示连接存在证书风险，核对上方的服务器证书 SHA-256 指纹（也可在运行 Hub 的服务器上执行 ${code('circle-hub tls status')} 核对），确认继续访问即可。</li>
-<li><b>Circle 首次连接</b>：直接按下方地址添加或连接，首次连接弹出证书指纹确认时核对后确认信任一次，之后直接连通。</li>
+<li><b>浏览器首次打开</b>：若提示连接存在证书风险，检查上方的服务器证书 SHA-256 指纹（也可在运行 Hub 的服务器上执行 ${code('circle-hub tls status')} 检查），确认继续访问即可。</li>
+<li><b>Circle 首次连接</b>：直接按下方地址添加或连接，首次连接弹出证书指纹确认时检查后确认信任一次，之后直接连通。</li>
 </ol>
 </details>`;
 }
@@ -194,7 +194,7 @@ async function maskingCard(ctx: PageContext, dialogs: CommandDialog[]): Promise<
   if (store === undefined) return null;
   const set = commands.maskSet();
   dialogs.push(set);
-  const hint = '读业务系统的文本内容时，命中规则的片段先换成方括号里的文字再保存；包函数、模型和页面看到的都是替换后的内容，被替换的值 Hub 不保存。只处理文本，表格、压缩包等文件原样保存。成员上传和写入的内容不替换。';
+  const hint = '读业务系统的文本内容时，命中规则的片段先换成方括号里的文字再保存；包函数、模型和页面看到的都是替换后的内容，被替换的值 Hub 不保存。只处理文本，表格、压缩包等文件原样保存。用户上传和写入的内容不替换。';
   let body: Html;
   try {
     const state = await store.list(ctx.principal);
@@ -295,7 +295,7 @@ async function appearanceSettings(ctx: PageContext, run: ((argv: string[]) => Pr
   const total = await secondTabCount(ctx, run);
   const theme = box(
     { title: '主题', hint: '跟随系统时，控制台随操作系统的浅色或深色显示。' },
-    html`<div class="ch-actions">${themeSwitch()}</div><p class="ch-meta">主题保存在这个浏览器里，换浏览器或设备后需要重新选择，不影响其他成员。</p>`,
+    html`<div class="ch-actions">${themeSwitch()}</div><p class="ch-meta">主题保存在这个浏览器里，换浏览器或设备后需要重新选择，不影响其他用户。</p>`,
   );
   const body = html`<div class="ch-stack" data-settings>${settingsTabs(ctx.admin, TAB_APPEARANCE, total)}<div class="ch-stack" data-settings-tab="appearance">${theme}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '控制台在这个浏览器里的显示方式' }), pageLayout(body, { inspector: null })) };
@@ -317,7 +317,7 @@ function botModelForm(profile: BotProfile | null, csrf: string): Html {
 function botProviderForm(providers: readonly ModelProvider[], csrf: string): Html {
   const fields = html`<div data-fields>
     ${field('服务商', html`<select name="provider" required><option value="">请选择</option>${providers.map((p) => html`<option value="${p.id}">${p.id === 'custom' ? '自定义' : p.name}</option>`)}</select>`)}
-    ${field('服务地址（选「自定义」时填写）', html`<input name="base_url" type="url" spellcheck="false">`)}
+    ${field('服务地址（选“自定义”时填写）', html`<input name="base_url" type="url" spellcheck="false">`)}
     ${field('密钥', html`<input name="value" type="password" autocomplete="new-password" required>`, '保存时加密写入密钥库，页面不回显旧密钥。')}
   </div>`;
   return actionForm('bot-models', csrf, fields, '列出模型', { primary: true });
@@ -409,7 +409,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   const scopeForm = actionForm(
     'bot-scope',
     csrf,
-    html`<div data-fields>${field('启用范围', html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部成员默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的成员可用</option></select>`)}</div>`,
+    html`<div data-fields>${field('启用范围', html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部用户默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的用户可用</option></select>`)}</div>`,
     '更新范围',
     { primary: false },
   );
@@ -422,11 +422,11 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   );
   const memberCard = box(
     {
-      title: '成员启用与并发',
-      hint: '控制哪些成员可以使用 Bot 能力，并设置 Bot 宿主全局并发上限。',
-      tail: chip(scope === 'all' ? '全部成员' : '按成员启用', 'plain'),
+      title: '用户启用与并发',
+      hint: '控制哪些用户可以使用 Bot 能力，并设置 Bot 宿主全局并发上限。',
+      tail: chip(scope === 'all' ? '全部用户' : '按用户启用', 'plain'),
     },
-    html`<div class="ch-stack">${scopeForm}${limitForm}${table(['成员', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用成员', text: '创建成员后在此控制 Bot 使用权限。' })}</div>`,
+    html`<div class="ch-stack">${scopeForm}${limitForm}${table(['用户', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用用户', text: '创建用户后在此控制 Bot 使用权限。' })}</div>`,
     { flush: memberRows.length > 0 },
   );
 
@@ -439,7 +439,7 @@ async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   </div>`, '保存登录应用', { primary: true });
   const identityCard = box({
     title: '扫码登录应用',
-    hint: '配置外部扫码登录应用参数与回调地址；成员绑定后可用于控制台扫码登录，企业微信机器人也据此认人。',
+    hint: '配置外部扫码登录应用参数与回调地址；用户绑定后可用于控制台扫码登录，企业微信机器人也据此认人。',
     tail: chip(identity ? '已配置' : '未配置', identity ? 'pass' : 'unchecked'),
   }, html`<p class="ch-meta">请在外部应用管理后台将回调地址设为 ${code(originOf(ctx) + '/console/identity/callback')}，再填入租户标识、登录应用标识与密钥。</p>${applicationForm}`);
 
@@ -479,7 +479,7 @@ export async function botPage(ctx: PageContext, _run: ((argv: string[]) => Promi
     return {
       status: 200,
       body: page(
-        ctx.chrome('Bot 管理', { active: 'bot', hint: '配置机器人模型、成员启用权限、并发上限、扫码登录应用与企业微信 API' }),
+        ctx.chrome('Bot 管理', { active: 'bot', hint: '配置机器人模型、用户启用权限、并发上限、扫码登录应用与企业微信 API' }),
         pageLayout(html`<div class="ch-stack" data-bot-management>${cards}</div>`, { inspector: null }),
       ),
     };

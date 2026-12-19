@@ -29,7 +29,7 @@ const claimTerm = (label: string): string | Html => Object.hasOwn(CLAIM_TERM_NOT
 
 function errorsTable(errors: readonly ProtocolError[]): Html {
   return table(
-    ['码', '说明', '修正', '位置', '条目', '要求项', '剩余修复轮数'],
+    ['码', '说明', '修正', '位置', '条目', '要求', '剩余修复轮数'],
     errors.map((e) => [code(e.code), e.message, e.fix ?? '', e.path === undefined ? '' : code(e.path || '（整份）'), e.item ?? '', e.requirement ?? '', e.rounds_left ?? '']),
     '没有错误',
   );
@@ -37,8 +37,8 @@ function errorsTable(errors: readonly ProtocolError[]): Html {
 
 export function ruleWithdrawalNotice(detail:Pick<RunDetail,Extract<ValidityStatus,'rule_withdrawn'|'grounds_withdrawn'|'grounds_purged'>> & Pick<RunDetail,'grounds_withdrawn_hidden_count'>):Html{
   const purged=detail.grounds_purged?.length?html`<p class="notice" data-grounds-purged><strong>${uiLabelOf('validity_status','grounds_purged')}</strong>；${PROTOCOL_CODES.GROUNDS_PURGED.when}（${detail.grounds_purged.length} 项来源）。${PROTOCOL_CODES.GROUNDS_PURGED.fix}。</p>${detail.grounds_purged.map(row=>technical(code(row.reference),'查看不可用的引用'))}`:html``;
-  const grounds=detail.grounds_withdrawn?.length||detail.grounds_withdrawn_hidden_count?html`<p class="notice"><strong>${uiLabelOf('validity_status','grounds_withdrawn')}</strong>；来源当前已撤回，原有核对结果保留。${detail.grounds_withdrawn_hidden_count?`另有 ${detail.grounds_withdrawn_hidden_count} 项来源不可读取。`:''}</p>`:html``;
-  return html`${grounds}${purged}${detail.rule_withdrawn?html`<p class="notice"><strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列核对结果展示生成时的状态；原摘要、分区和要求项终态保持原样，这是当前读取时的限定。</p>`:html``}`;
+  const grounds=detail.grounds_withdrawn?.length||detail.grounds_withdrawn_hidden_count?html`<p class="notice"><strong>${uiLabelOf('validity_status','grounds_withdrawn')}</strong>；来源当前已撤回，原有检查结果保留。${detail.grounds_withdrawn_hidden_count?`另有 ${detail.grounds_withdrawn_hidden_count} 项来源不可读取。`:''}</p>`:html``;
+  return html`${grounds}${purged}${detail.rule_withdrawn?html`<p class="notice"><strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列检查结果展示生成时的状态；原摘要、分区和要求终态保持原样，这是当前读取时的限定。</p>`:html``}`;
 }
 
 export function claimBlock(claim: Claim): Html {
@@ -87,7 +87,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
   if (view === 'requests') {
     const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
-    const unread = cut ? html`<p class="ch-meta" data-list-facts>只列最近 ${TASK_WINDOW} 次运行下发的请求；更早的运行下发的请求在各自任务页的「${TASK_TAB_LABEL.requests}」标签里</p>` : '';
+    const unread = cut ? html`<p class="ch-meta" data-list-facts>只列最近 ${TASK_WINDOW} 次运行下发的请求；更早的运行下发的请求在各自任务页的“${TASK_TAB_LABEL.requests}”标签里</p>` : '';
     return { status: 200, body: page(chrome, pageLayout(html`${tabs}${unread}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
   }
   const rows = await Promise.all(works.map(async (work) => {
@@ -106,7 +106,7 @@ async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<
   const list = works.length === 0
     ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
     : box(null, table(['任务', '执行人', '最近一次运行', '已交付条目', '结果'], rows, '没有任务', 'tasks', { hrefs: works.map((work) => runPath(work.lead.run.run)) }), { flush: true });
-  const facts = works.length === 0 ? '' : html`<p class="ch-meta" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在「全部运行」`}</p>`;
+  const facts = works.length === 0 ? '' : html`<p class="ch-meta" data-list-facts>${count(works.length)} 个任务，共运行 ${count(tasks.length)} 次 · ${tooltip('怎样算一个任务', TASK_RULE + '。')}${listing.next === null ? '' : ` · 只归并最近 ${TASK_WINDOW} 次运行，更早的在“全部运行”`}</p>`;
   // Before the first task there is nothing to switch between: the empty list stands alone.
   return { status: 200, body: page(chrome, pageLayout(html`${works.length === 0 ? '' : tabs}${facts}<div>${liveModule('tasks', ['task.updated', 'request.updated'], list)}</div>`, { inspector: null })) };
 }
@@ -122,7 +122,7 @@ async function taskRunsView(ctx: PageContext, runId: string): Promise<PageResult
   const work = worksOf(tasks).find((entry) => entry.rounds.some((task) => task.run.run === runId));
   if (work === undefined) {
     // Tasks are worked out from the newest runs only; an older run still has its own page, which is where this one leads.
-    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；这次运行自己的页面照常可以打开，更早的运行也在「全部运行」中逐次列出。', action: emptyAction(runPath(runId), '打开这次运行') })), { inspector: null })) };
+    return { status: 200, body: page(ctx.chrome('各次运行', { active: 'tasks' }), pageLayout(box(null, emptyBlock({ title: `这次运行不在最近 ${TASK_WINDOW} 次运行内`, text: '任务只按最近的运行归并；这次运行自己的页面照常可以打开，更早的运行也在“全部运行”中逐次列出。', action: emptyAction(runPath(runId), '打开这次运行') })), { inspector: null })) };
   }
   const groups = groupRequests(await waitingRequests(ctx, work.rounds), (ctx.deps.now?.() ?? new Date()).getTime());
   const lead = work.lead.run, line = [lead.product, lead.version, lead.build].filter(Boolean).join(' / ');
@@ -242,14 +242,14 @@ function itemTable(items: readonly ItemResult[], names: ReadonlyMap<string, stri
       });
       rows.push([
         ...(index === 0 ? head : ['', '', '', '']),
-        html`${names.get(r.requirement)??'要求项'}${technicalCode(r.requirement)}`,
+        html`${names.get(r.requirement)??'要求'}${technicalCode(r.requirement)}`,
         html`${layers.map((text) => html`<div>${text}</div>`)}`,
         statusText(r, INTERFACE_LABELS),
         html`${r.claims.map(renderClaim)}`,
       ]);
     }
   }
-  return table(['条目', '位置', '原因', `条目结果（每种${axisUiLabel('layer')}一格）`, '要求项', `各${axisUiLabel('layer')}的结果`, axisUiLabel('requirement_status'), '结论'], rows, '没有条目');
+  return table(['条目', '位置', '原因', `条目结果（每种${axisUiLabel('layer')}一格）`, '要求', `各${axisUiLabel('layer')}的结果`, axisUiLabel('requirement_status'), '结论'], rows, '没有条目');
 }
 
 const GROUP_OF = { accepted: 'adopted', rejected: 'open', quarantined: 'open', pending: 'open' } as const satisfies Record<DeliveryDisposition, 'adopted' | 'open'>;
@@ -277,7 +277,7 @@ async function commentaryHandling(ctx: PageContext, detail: RunDetail, result: N
   const submission = detail.submissions.find(entry => entry.result === result.record);
   const record = submission === undefined ? null : await ctx.deps.records.store.get(submission.record);
   const body = record?.body;
-  if (record?.kind !== 'submission' || !isObject(body) || body.run !== detail.run.run || !Array.isArray(body.items)) return html`<p class="notice">缺少对应的模型提交原件；请刷新本页重读，仍缺请管理员按评论结果记录核对原提交。</p>`;
+  if (record?.kind !== 'submission' || !isObject(body) || body.run !== detail.run.run || !Array.isArray(body.items)) return html`<p class="notice">缺少对应的模型提交原件；请刷新本页重读，仍缺请管理员按评论结果记录检查原提交。</p>`;
   return table(['条目', '模型处理声明（未经平台验证）', '声明理由'], body.items.filter(isObject).map(item => [code(String(item.item ?? '')),
     isItemHandling(item.handling) ? `模型声明${uiLabelOf('item_handling', item.handling)} ${String(item.item ?? '')}` : '没有可识别的模型处理声明',
     typeof item.reason === 'string' ? item.reason : '未写明']), '没有模型处理声明');
@@ -320,7 +320,7 @@ async function submissionContent(ctx: PageContext, digest: string, runId: string
 
 export function missingProductionResult(detail:RunDetail):Html {
   return html`<p class="notice">没有找到 start_run 留下的校验结果记录（缺：submission 等于运行记录摘要的 validation_result）。这次任务开始于 ${detail.run.started_at}；如果任务刚开始，请刷新本页再看。刷新后仍缺，再用同样的输入重新开始一个新任务，使用新的 client_key，避免返回这次的旧任务。</p>
-${detail.latest===null?'':html`<p class="notice">已有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列。这份评论不能补作生产结果。</p>`}`;
+${detail.latest===null?'':html`<p class="notice">已有后续已检查的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列。这份评论不能补作生产结果。</p>`}`;
 }
 
 export function sharedRunNotice(ctx: PageContext, run: RunRecord): Html {
@@ -423,7 +423,7 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
     }
     const outcomeOf = (key: string) => { const row = tally.get(key); return row === undefined ? '暂无数据' : [...row].map(([label, n]) => `${label} ${count(n)}`).join(' · '); };
     body = box(null, table(
-      ['要求项', '各条目的结果', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '修复轮数'],
+      ['要求', '各条目的结果', '说明', axisUiLabel('layer'), doneRuleHead(), acceptedProducerHead(), '修复轮数'],
       run.requirements.map((r) => [
         html`<b>${r.name}</b>`,
         outcomeOf(r.key),
@@ -432,11 +432,11 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
         uiLabelOf('done_rule', r.done_rule),
         uiLabelOf('accepted_producer', r.accepted_producer),
         r.repair_rounds,
-      ]), '没有要求项', 'requirements'), { flush: true });
+      ]), '没有要求', 'requirements'), { flush: true });
   } else if (tab === 'items') {
     const results=primary===null?(factOnly?missingProductionResult(detail):html`<p class="empty">还没有校验结果</p>`):renderResult(primary,factOnly?'生产结果记录（start_run 计算）':'校验结果记录');
     const commentary=factOnly&&detail.latest!==null&&detail.latest.record!==primary?.record
-      ? section('模型评论（判断）',html`<p class="notice">后续已核对的模型评论，以下判断不替代 start_run 计算的生产结果。</p>${renderResult(detail.latest,'模型评论结果记录',true)}${section('模型处理声明（未经平台验证）', await commentaryHandling(ctx, detail, detail.latest))}`):'';
+      ? section('模型评论（判断）',html`<p class="notice">后续已检查的模型评论，以下判断不替代 start_run 计算的生产结果。</p>${renderResult(detail.latest,'模型评论结果记录',true)}${section('模型处理声明（未经平台验证）', await commentaryHandling(ctx, detail, detail.latest))}`):'';
     body = html`<div class="ch-section" id="task-evidence">${section(axisUiLabel('delivery_disposition'), results)}
 ${commentary}</div>`;
   } else if (tab === 'requests') {
@@ -462,7 +462,7 @@ ${run.criterion_changes?.length?section('判据变更声明',table(['声明 / �
     const calls = await ctx.deps.records.callLog.query(ctx.principal, { runId: run.run, limit: 200, newestFirst: false, cursor:param(ctx,'call_cursor')??null });
     const process = await taskWaterfall(ctx, detail, param(ctx, 'call_cursor') === undefined ? calls.items : undefined);
     body = html`${process}
-${section('核对', html`${paging}${submissions}`)}
+${section('检查', html`${paging}${submissions}`)}
 ${section('调用日志',html`${callTable(calls.items, ctx.admin, await names(ctx, calls.items))}<p>分页：本页 ${calls.items.length} 条${typeof calls.next==='string'?html`；${link(base,'下一页',{tab:'process',call_cursor:calls.next})}`:''}</p>`)}`;
   } else if (tab === 'sources') {
     const sourcePanels=[];for(const source of run.sources)sourcePanels.push(await sourceBlock(ctx,source.reference));
@@ -504,7 +504,7 @@ export async function names(ctx: PageContext, lines: readonly CallLogLine[]): Pr
 
 export function callTable(lines: readonly CallLogLine[], admin: boolean, users: ReadonlyMap<string, string>,selection?:{path:string;params:Record<string,string>;selected?:string;compact?:boolean}): Html {
   const compact = selection?.compact === true;
-  const headers = ['时间', '成员', '工具', axisUiLabel('call_result'), axisUiLabel('acceptance'), '错误码', '耗时（毫秒）', '任务', ...(compact ? [] : ['追踪', '会话', '参数摘要（字节）'])];
+  const headers = ['时间', '用户', '工具', axisUiLabel('call_result'), axisUiLabel('acceptance'), '错误码', '耗时（毫秒）', '任务', ...(compact ? [] : ['追踪', '会话', '参数摘要（字节）'])];
   if (admin) headers.push('管理员备注');
   return table(
     headers,

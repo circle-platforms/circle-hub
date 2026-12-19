@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildFailurePacket, evidenceOf, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacketInput } from './failure-packet.ts';
+
+// A synthetic runner log in the shape the real ones have: a failed check is written where it happened and again in the closing list.
+const LOG = [
+  ...Array.from({ length: 60 }, (_, n) => 'line ' + (n + 1)),
+  '####### step 7: widget show pool p1',
+  'pool p1 members 1',
+  '  member 192.0.2.11 state down (health check failed)',
+  '#### Fail Num 1: fail to find: member 192.0.2.11 state up',
+  ...Array.from({ length: 90 }, (_, n) => 'later ' + (n + 1)),
+  '#### Fail Num 1: fail to find member 192.0.2.11 state up in:',
+  '################# The failed check point num:   1   ####',
+].join('\n');
+const SESSION = ['WidgetOS# show widget pool p1', 'pool p1 members 1', '  member 192.0.2.11 state down (health check failed)'].join('\n');
+const input = (): FailurePacketInput => ({
+  pack: 'case-compile@test', autoid: '900001', round: 1, verificationRun: 'run_synthetic', job: 'job-1', verdict: 'fail',
+  log: { file: 'returns-1/job/cases/900001/log.txt', text: LOG }, sessions: [{ file: 'returns-1/job/cases/900001/widget_1.txt', text: SESSION }],
+  rejected: [], plan: { file: 'cases/01/ready/01.json', text: '{"slots":{}}', summary: 'block verify-pool: show widget pool p1' },
+  commands: [{ command: 'show widget pool', path: '/commands/show/widget/pool', text: 'show widget pool <name>' }, { command: 'widget frobnicate', path: null, text: '' }],
+  batch: { of: 23, failed: 3 }, rounds: [],
+});
+const files = new Map([[input().log!.file, LOG], [input().sessions[0]!.file, SESSION], ['cases/01/ready/01.json', '{"slots":{}}']]);
+const read = (file: string): string | null => files.get(file) ?? null;
+
+test('a failed check is one number however often the log writes it, and the count is the one the log declares', () => {
+  const found = failedChecksOfLog(LOG);
+  assert.deepEqual([found.checks.length, found.declared, found.checks[0]!.lines, found.checks[0]!.step, found.checks[0]!.check], [1, 1, [64, 155], 7, 'expected_text_missing']);
+});
+
+test('a packet gives the log and the sessions whole, an entry for every command, says what it could not establish, and stops holding when a file changes', () => {
+  const packet = buildFailurePacket(input());
+  assert.deepEqual(packetProblems(packet, read), []);
+  assert.deepEqual(packet.excerpts.map((e) => [e.id, e.from_line, e.to_line, e.source.lines]), [['E1', 1, 156, 156], ['S1', 1, 3, 3]]);
+  assert.deepEqual([packet.checks.failed, packet.checks.declared_failed, packet.failed_checks[0]!.excerpt, packet.failed_checks[0]!.lines], [1, 1, 'E1', [64, 155]]);
+  assert.deepEqual(packet.unknown, ['"widget frobnicate" is not in the command tree this run locked']);
+  assert.deepEqual(packet.commands.map((c) => c.path), ['/commands/show/widget/pool']);
+  const many = buildFailurePacket({ ...input(), commands: Array.from({ length: 30 }, (_, n) => ({ command: 'cmd ' + n, path: '/commands/c' + n, text: 'entry ' + n })) });
+  assert.equal(many.commands.length, 30, 'no entry is left out for the number of them');
+  const text = renderFailurePacket(packet);
+  assert.ok(text.includes('E1 (returns-1/job/cases/900001/log.txt, 156 lines):') && text.includes('   63    member 192.0.2.11 state down (health check failed)'));
+  assert.ok(packetProblems(packet, (file) => (file.endsWith('log.txt') ? LOG + '\nappended' : read(file))).some((p) => p.includes('is not returns-1/job/cases/900001/log.txt as it is on disk')));
+});
+
+test('evidence is taken by its reference: lines of a device output, by its id or its path; nothing is refused for its length, and a reference that does not stand is answered with what it may name', () => {
+  const packet = buildFailurePacket(input());
+  assert.deepEqual(evidenceOf(packet, { excerpt: 'E1', from_line: 62, to_line: 63 }), { text: 'pool p1 members 1\n  member 192.0.2.11 state down (health check failed)' });
+  assert.deepEqual(evidenceOf(packet, { file: 'returns-1/job/cases/900001/widget_1.txt', from_line: 3, to_line: 3 }), { text: '  member 192.0.2.11 state down (health check failed)' });
+  const all = evidenceOf(packet, { excerpt: 'E1', from_line: 1, to_line: 156 });
+  assert.ok('text' in all && all.text === LOG, 'the whole log may be named');
+  const fitted = evidenceOf(packet, { excerpt: 'E1', from_line: 1, to_line: 156 }, 40);
+  assert.deepEqual(fitted, { text: 'line 1\nline 2\nline 3\nline 4\nline 5' }, 'whole lines from its start, as many as the note holds');
+  assert.deepEqual(evidenceOf({ ...packet, excerpts: [{ ...packet.excerpts[1]!, text: 'ab\u001b[1mcdef\u0007\tg' }] }, { excerpt: 'S1', from_line: 1, to_line: 1 }), { text: '[1mcdef' }, 'the longest stretch free of control codes');
+  const unknownId = evidenceOf(packet, { excerpt: 'E9', from_line: 1, to_line: 2 });
+  assert.ok('problem' in unknownId && unknownId.problem.includes('"E9"') && unknownId.next.includes('E1 (returns-1/job/cases/900001/log.txt, lines 1-156)'));
+  const outside = evidenceOf(packet, { excerpt: 'S1', from_line: 2, to_line: 5 });
+  assert.ok('problem' in outside && outside.next === 'give from_line and to_line within 1-3');
+  const otherFile = evidenceOf(packet, { file: 'cases/01/ready/01.json', from_line: 1, to_line: 1 });
+  assert.ok('problem' in otherFile && otherFile.problem.includes('not a device output of this case'));
+  assert.ok('problem' in evidenceOf(null, { excerpt: 'E1', from_line: 1, to_line: 1 }));
+});

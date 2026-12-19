@@ -118,14 +118,14 @@ export async function captureConfigurationClosure(config:RecordsConfig,db:Databa
   const packages:ConfigurationPackage[]=[];
   const add=async(row:Row):Promise<void>=>{
     const digest=String(row.digest);if(selected.has(digest))return;
-    const verified=await store.get(digest,tx);if(!verified||!jsonObject(verified.body))fail('配置记录没有完整可核对的正文');
+    const verified=await store.get(digest,tx);if(!verified||!jsonObject(verified.body))fail('配置记录没有完整可验证的正文');
     const physical=(await db.query(`SELECT ${fields} FROM public.records r WHERE digest=$1`,[digest],tx)).rows[0];if(!physical)fail('配置记录原始行缺失');
     const record:ConfigurationRecord={seq:String(physical.seq),id:String(physical.id),digest,kind:verified.kind,schema:verified.schema,provenance:verified.provenance,created_at:iso(physical.created_at),body:String(physical.body),size:Number(physical.size)};
     selected.set(digest,record);bodies.set(digest,verified.body);
   };
   const kinds=RecordKindSchema.options.filter(kind=>kind==='authorization'||kind==='pack_version'||kind==='token_issuance'||isPersonalPackRecord(kind));
   for(const row of (await db.query(`SELECT ${fields} FROM public.hub_read_records() r WHERE r.kind=ANY($1::text[]) AND NOT EXISTS(SELECT 1 FROM public.personal_record_bindings b JOIN public.personal_purges p ON (p.owner,p.epoch)=(b.owner,b.epoch) WHERE b.record=r.digest) ORDER BY r.seq`,[kinds],tx)).rows){
-    if(row.kind==='authorization'){const verified=await store.get(String(row.digest),tx);if(!verified||!jsonObject(verified.body))fail('配置授权记录不可核对');if(verified.body.permission==='share')continue;}
+    if(row.kind==='authorization'){const verified=await store.get(String(row.digest),tx);if(!verified||!jsonObject(verified.body))fail('配置授权记录不可验证');if(verified.body.permission==='share')continue;}
     await add(row);
   }
   const pointers=(await db.query<{state:ConfigurationRow}>("SELECT to_jsonb(p)||jsonb_build_object('version',p.version::text) AS state FROM public.pointers p WHERE name ~ '^doc:[a-z][a-z0-9-]{0,63}$' ORDER BY name",[],tx)).rows.map(row=>row.state);

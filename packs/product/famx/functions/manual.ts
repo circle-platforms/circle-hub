@@ -325,7 +325,7 @@ export class ApplicabilitySourceError extends Error {
 function closedVocabulary(options:ManualOptions):ClosedSets {
   const read=(value:unknown):ReadonlySet<string>=>{
     if(value===undefined)return new Set<string>();
-    if(!Array.isArray(value)||value.some(word=>typeof word!=='string'||word.trim()===''))throw new ApplicabilitySourceError('适用条件闭集须为非空词的字符串列表；请管理员核对产品变量后重新同步');
+    if(!Array.isArray(value)||value.some(word=>typeof word!=='string'||word.trim()===''))throw new ApplicabilitySourceError('适用条件闭集须为非空词的字符串列表；请管理员检查产品变量后重新同步');
     return new Set(value);
   };
   return {models:read(options.models),platforms:read(options.platforms),components:read(options.components),licenses:read(options.licenses),deployment_forms:read(options.deployment_forms)};
@@ -395,7 +395,7 @@ function fromMarkdown(model: MarkdownModel, heads: ReadonlySet<string> | null, o
   const entryContexts=new Map<ProducedEntry,{section:number;text:string;heading?:boolean}>();
   const name = typeof options.name === 'string' && options.name !== '' ? options.name : DEFAULT_MANUAL_NAME;
   const catalog = options.catalog ?? null;
-  if (catalog === null) warnings.push('缺锁定构建命令树的完整语法；命令身份未核对；下一步：包作者在下次生产前绑定命令树后重产');
+  if (catalog === null) warnings.push('缺锁定构建命令树的完整语法；命令身份未检查；下一步：包作者在下次生产前绑定命令树后重产');
   const acceptedAnchor=(text:string):Anchor|null=>{const candidate=parseAnchor(text);return candidate!==null&&anchorPathOf(candidate,catalog)!==null?candidate:null;};
   const sections: Section[] = asArray(model.sections).map((value) => {
     if (!isRecord(value)) return { title: '', parent: null, selector: null, path: null };
@@ -875,7 +875,7 @@ function fromMarkdown(model: MarkdownModel, heads: ReadonlySet<string> | null, o
     warnings.push(`适用条件统计：${labelOf('applicability_field',field)}：结构声明 ${count.direct} 条，继承 ${count.inherited} 条`);
   }
   for(const difference of report.overrides)warnings.push(`适用条件内外层不同：${labelOf('applicability_field',difference.field)}；章节 ${difference.section.join('/')}；声明与片段 ${canonicalJson({values:difference.values,fragments:difference.fragments})}`);
-  for(const difference of report.conflicts)warnings.push(`适用条件同章冲突，未裁决：${labelOf('applicability_field',difference.field)}；章节 ${difference.section.join('/')}；声明与片段 ${canonicalJson({values:difference.values,fragments:difference.fragments})}；缺少一致的来源声明；下一步：来源维护者核对这些片段，在再次同步前修订或明确保留矛盾，再重新生产`);
+  for(const difference of report.conflicts)warnings.push(`适用条件同章冲突，未裁决：${labelOf('applicability_field',difference.field)}；章节 ${difference.section.join('/')}；声明与片段 ${canonicalJson({values:difference.values,fragments:difference.fragments})}；缺少一致的来源声明；下一步：来源维护者检查这些片段，在再次同步前修订或明确保留矛盾，再重新生产`);
   return { entries, unplaced: [], warnings, applicability_report:report };
 }
 

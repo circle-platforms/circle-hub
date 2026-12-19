@@ -2,7 +2,7 @@
   "id": "structure_defects",
   "source": "author",
   "check": "structure",
-  "note": "一个没有期望结果的用例，两个同一路径下内容完全相同的用例",
+  "note": "一个没有预期结果的用例，两个同一路径下内容完全相同的用例",
   "subject": {
     "subjects": [
       {

@@ -371,7 +371,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       if (args.caller !== undefined) {
         const claimed = CallerIdentitySchema.safeParse(args.caller);
         if (!claimed.success) {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：caller 身份对象字段不合要求。请核对调用者身份字段后重试。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：caller 身份对象字段不合要求。请检查调用者身份字段后重试。' });
         }
         if (!callerMatches(caller, claimed.data)) {
           return mcpReply({ ok: false, code: 'permission_denied', text: '无权限：传入的 caller 身份与当前认证令牌所属账户不符，拒绝冒名调用。', data: { count: 0, beds: [] } });
@@ -441,7 +441,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
           target_id: args.target_id,
           op: args.op,
         });
-        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/share 需要 bed_id、target_id（成员或团队的编号或名字）与 op，target_kind 可写可不写。请检查参数后重试。' });
+        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/share 需要 bed_id、target_id（用户或团队的编号或名字）与 op，target_kind 可写可不写。请检查参数后重试。' });
         return mcpReply(await deps.store.shareAsync(caller, parsed.data));
       }
 
@@ -483,7 +483,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
       if (name === 'bed/unregister') {
         const parsed = z.strictObject({ bed_id: z.string().min(1), reason: z.string().trim().min(1).max(500) }).safeParse({ bed_id: args.bed_id, reason: args.reason });
-        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/unregister 需要 bed_id（环境登记的名字）和 reason（注销的理由，照使用者的话写，不能为空，至多 500 个字符）。请改正后重试。' });
+        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/unregister 需要 bed_id（环境登记的名字）和 reason（注销的理由，照用户的话写，不能为空，最多 500 个字符）。请改正后重试。' });
         return mcpReply(await deps.store.unregisterAsync(caller, parsed.data));
       }
 

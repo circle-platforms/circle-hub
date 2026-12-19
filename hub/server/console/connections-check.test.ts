@@ -29,10 +29,10 @@ function view(last_check?: EnvironmentLastCheck | null): ExecutorView {
   };
 }
 
-test('absent last_check is 尚无核对, not a dispatch outcome', () => {
+test('absent last_check is 尚无检查, not a dispatch outcome', () => {
   assert.equal(environmentLastCheck(view()), undefined);
-  assert.match(String(environmentCheckCell(view())), /尚无核对/);
-  assert.deepEqual(environmentCheckFacts(view())[0], ['最近核对', '尚无核对']);
+  assert.match(String(environmentCheckCell(view())), /尚无检查/);
+  assert.deepEqual(environmentCheckFacts(view())[0], ['最近检查', '尚无检查']);
 });
 
 test('null last_check is 未知', () => {
@@ -54,7 +54,7 @@ test('projected last_check shows time, confirmation word, and item rows', () => 
   assert.match(cell, /错误/);
   assert.match(cell, /1 项错误/);
   const facts = environmentCheckFacts(v);
-  assert.equal(facts[0]![0], '最近核对');
+  assert.equal(facts[0]![0], '最近检查');
   assert.match(String(facts[0]![1]), /错误/);
   assert.equal(facts[1]![0], '基线');
   assert.match(String(facts[1]![1]), /错误/);

@@ -211,5 +211,5 @@ export function quoteIdentity(reference: string, quote: string, sources: Record<
   const span = uniqueSpan(bytes, range.start, range.end, quote);
   if (!span) return { missing: '引文在引用片段中没有唯一的原始字节位置' };
   const identity = expectedIdentity({ source_sha256: parsed.sha256, parser: parsed.parser, path: parsed.selector, span: { unit: 'byte', offset: span.offset, length: span.length } });
-  return identity ? { identity } : { missing: '由引用推出的期望引用身份不符合 ExpectedQuoteIdentity' };
+  return identity ? { identity } : { missing: '由引用推出的预期结果引用身份不符合 ExpectedQuoteIdentity' };
 }

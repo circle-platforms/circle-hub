@@ -7,7 +7,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<任务文件路径>",
+      "placeholder": "<task file>",
       "type": "path"
     },
     {
@@ -15,7 +15,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<用例重组|脚本编写|保真核对|失败分析>",
+      "placeholder": "<recompose|write|fidelity|attribution>",
       "type": "text"
     },
     {
@@ -23,7 +23,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<用例或范围>",
+      "placeholder": "<case or scope>",
       "type": "text"
     },
     {
@@ -31,7 +31,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<简报或输入路径>",
+      "placeholder": "<brief or input path>",
       "type": "path"
     },
     {
@@ -39,7 +39,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<目标路径>",
+      "placeholder": "<output path>",
       "type": "path"
     },
     {
@@ -55,7 +55,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<补充>",
+      "placeholder": "<note>",
       "type": "text"
     },
     {
@@ -63,7 +63,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<轮次>",
+      "placeholder": "<round>",
       "type": "int"
     },
     {
@@ -71,7 +71,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<运行目录>",
+      "placeholder": "<run dir>",
       "type": "path"
     },
     {
@@ -79,7 +79,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<条目JSON>",
+      "placeholder": "<item json>",
       "type": "path"
     },
     {
@@ -87,7 +87,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<路径...>",
+      "placeholder": "<paths...>",
       "type": "path",
       "separator": ",",
       "trimValues": true
@@ -97,7 +97,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<目录...>",
+      "placeholder": "<dirs...>",
       "type": "path",
       "separator": ",",
       "trimValues": true
@@ -107,7 +107,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<路径...>",
+      "placeholder": "<paths...>",
       "type": "path",
       "separator": ",",
       "trimValues": true
@@ -117,7 +117,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<路径...>|--brief-json",
+      "placeholder": "<paths...>",
       "type": "path",
       "separator": ",",
       "trimValues": true
@@ -127,7 +127,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "核对目录），将短输出按同法前台并行",
+      "placeholder": "<audit dir>",
       "type": "path"
     },
     {
@@ -135,7 +135,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<核对任务目录>",
+      "placeholder": "<audit task dir>",
       "type": "path"
     },
     {
@@ -143,7 +143,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<结构简报JSON>",
+      "placeholder": "<brief json>",
       "type": "path"
     },
     {
@@ -151,8 +151,32 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<目标输出目录>",
+      "placeholder": "<output dir>",
       "type": "path"
+    },
+    {
+      "name": "booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed 预订号>",
+      "type": "run"
+    },
+    {
+      "name": "inventory",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<doc:doc:名字>",
+      "type": "text"
+    },
+    {
+      "name": "bed",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<测试环境名>",
+      "type": "text"
     }
   ],
   "forms": [
@@ -161,7 +185,7 @@
       "pairs": [
         {
           "name": "task-file",
-          "placeholder": "<任务文件路径>",
+          "placeholder": "<task file>",
           "optional": false
         }
       ]
@@ -171,27 +195,27 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "<用例重组|脚本编写|保真核对|失败分析>",
+          "placeholder": "<recompose|write|fidelity|attribution>",
           "optional": false
         },
         {
           "name": "case",
-          "placeholder": "<用例或范围>",
+          "placeholder": "<case or scope>",
           "optional": false
         },
         {
           "name": "brief",
-          "placeholder": "<简报或输入路径>",
+          "placeholder": "<brief or input path>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<目标路径>",
+          "placeholder": "<output path>",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<任务文件路径>",
+          "placeholder": "<task file>",
           "optional": false
         },
         {
@@ -201,42 +225,42 @@
         },
         {
           "name": "note",
-          "placeholder": "<补充>",
+          "placeholder": "<note>",
           "optional": true
         },
         {
           "name": "round",
-          "placeholder": "<轮次>",
+          "placeholder": "<round>",
           "optional": true
         },
         {
           "name": "run",
-          "placeholder": "<运行目录>",
+          "placeholder": "<run dir>",
           "optional": false
         },
         {
           "name": "item",
-          "placeholder": "<条目JSON>",
+          "placeholder": "<item json>",
           "optional": false
         },
         {
           "name": "prior-plans",
-          "placeholder": "<路径...>",
+          "placeholder": "<paths...>",
           "optional": false
         },
         {
           "name": "prior-returns",
-          "placeholder": "<目录...>",
+          "placeholder": "<dirs...>",
           "optional": false
         },
         {
           "name": "prior-answers",
-          "placeholder": "<路径...>",
+          "placeholder": "<paths...>",
           "optional": false
         },
         {
           "name": "prior-notes",
-          "placeholder": "<路径...>|--brief-json",
+          "placeholder": "<paths...>",
           "optional": false
         }
       ]
@@ -246,12 +270,12 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "用例重组",
+          "placeholder": "recompose",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<文件>",
+          "placeholder": "<file>",
           "optional": false
         }
       ]
@@ -261,12 +285,12 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "脚本编写",
+          "placeholder": "write",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<文件>",
+          "placeholder": "<file>",
           "optional": false
         }
       ]
@@ -281,7 +305,7 @@
         },
         {
           "name": "task-file",
-          "placeholder": "<文件>",
+          "placeholder": "<file>",
           "optional": false
         },
         {
@@ -311,7 +335,7 @@
         },
         {
           "name": "brief",
-          "placeholder": "briefs/<序号>.md",
+          "placeholder": "briefs/<index>.md",
           "optional": false
         }
       ]
@@ -321,17 +345,17 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "保真核对",
+          "placeholder": "fidelity",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<文件>（或用",
+          "placeholder": "<file>",
           "optional": false
         },
         {
           "name": "batch",
-          "placeholder": "核对目录），将短输出按同法前台并行",
+          "placeholder": "<audit dir>",
           "optional": false
         }
       ]
@@ -341,7 +365,7 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "失败分析",
+          "placeholder": "attribution",
           "optional": false
         },
         {
@@ -356,12 +380,12 @@
         },
         {
           "name": "out",
-          "placeholder": "<失败分析输出>",
+          "placeholder": "<attribution output>",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<任务文件>",
+          "placeholder": "<task file>",
           "optional": false
         },
         {
@@ -371,7 +395,7 @@
         },
         {
           "name": "item",
-          "placeholder": "items/<序号>.json",
+          "placeholder": "items/<index>.json",
           "optional": false
         },
         {
@@ -396,17 +420,17 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "保真核对",
+          "placeholder": "fidelity",
           "optional": false
         },
         {
           "name": "batch",
-          "placeholder": "<核对目录>",
+          "placeholder": "<audit dir>",
           "optional": false
         },
         {
           "name": "task-dir",
-          "placeholder": "<核对任务目录>",
+          "placeholder": "<audit task dir>",
           "optional": false
         }
       ]
@@ -416,7 +440,7 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "保真核对",
+          "placeholder": "fidelity",
           "optional": false
         },
         {
@@ -426,17 +450,17 @@
         },
         {
           "name": "brief",
-          "placeholder": "<核对目录>/<前缀>.<8位摘要>.brief.json",
+          "placeholder": "<audit dir>/<prefix>.<8-hex>.brief.json",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<核对目录>/<前缀>.<8位摘要>.verdict.json",
+          "placeholder": "<audit dir>/<prefix>.<8-hex>.verdict.json",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<任务文件路径>；不得附带编写理由、设备输出、手册或期望结论。）",
+          "placeholder": "<task file>",
           "optional": false
         }
       ]
@@ -446,77 +470,77 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "<用例重组|脚本编写|保真核对|失败分析>",
+          "placeholder": "<recompose|write|fidelity|attribution>",
           "optional": false
         },
         {
           "name": "case",
-          "placeholder": "<用例或范围>",
+          "placeholder": "<case or scope>",
           "optional": false
         },
         {
           "name": "brief",
-          "placeholder": "<简报或输入路径>",
+          "placeholder": "<brief or input path>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<目标文件路径>",
+          "placeholder": "<output file>",
           "optional": false
         },
         {
           "name": "task-file",
-          "placeholder": "<任务文件路径>",
+          "placeholder": "<task file>",
           "optional": false
         },
         {
           "name": "scope",
-          "placeholder": "<范围文件>",
+          "placeholder": "<scope file>",
           "optional": true
         },
         {
           "name": "note",
-          "placeholder": "<补充说明>",
+          "placeholder": "<note>",
           "optional": true
         },
         {
           "name": "round",
-          "placeholder": "<轮次>",
+          "placeholder": "<round>",
           "optional": true
         },
         {
           "name": "run",
-          "placeholder": "<运行目录>",
+          "placeholder": "<run dir>",
           "optional": true
         },
         {
           "name": "item",
-          "placeholder": "<条目JSON>",
+          "placeholder": "<item json>",
           "optional": true
         },
         {
           "name": "brief-json",
-          "placeholder": "<结构简报JSON>",
+          "placeholder": "<brief json>",
           "optional": true
         },
         {
           "name": "prior-plans",
-          "placeholder": "<路径...>",
+          "placeholder": "<paths...>",
           "optional": true
         },
         {
           "name": "prior-returns",
-          "placeholder": "<目录...>",
+          "placeholder": "<dirs...>",
           "optional": true
         },
         {
           "name": "prior-answers",
-          "placeholder": "<路径...>",
+          "placeholder": "<paths...>",
           "optional": true
         },
         {
           "name": "prior-notes",
-          "placeholder": "<路径...>",
+          "placeholder": "<paths...>",
           "optional": true
         }
       ]
@@ -526,32 +550,32 @@
       "pairs": [
         {
           "name": "role",
-          "placeholder": "<用例重组|脚本编写|保真核对|失败分析>",
+          "placeholder": "<recompose|write|fidelity|attribution>",
           "optional": false
         },
         {
           "name": "batch",
-          "placeholder": "<批量清单JSON或核对目录>",
+          "placeholder": "<batch manifest json or audit dir>",
           "optional": false
         },
         {
           "name": "task-dir",
-          "placeholder": "<任务目录>",
+          "placeholder": "<task dir>",
           "optional": false
         },
         {
           "name": "out-dir",
-          "placeholder": "<目标输出目录>",
+          "placeholder": "<output dir>",
           "optional": true
         },
         {
           "name": "scope",
-          "placeholder": "<范围文件>",
+          "placeholder": "<scope file>",
           "optional": true
         },
         {
           "name": "note",
-          "placeholder": "<补充说明>",
+          "placeholder": "<note>",
           "optional": true
         }
       ]

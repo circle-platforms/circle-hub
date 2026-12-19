@@ -64,7 +64,7 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(
       thresholdOutcomes.map((o) => [o.item, o.verdict, o.code ?? null]),
       [
-        // 没有期望质量判断时含糊阈值是 inconc，不再把 vague_expected 当成越界。未归位 0/2 仍低于负向下限。
+        // 没有预期结果质量判断时含糊阈值是 inconc，不再把 vague_expected 当成越界。未归位 0/2 仍低于负向下限。
         ['10.6.1/SSL', 'inconc', null],
         ['10.6.1/unplaced', 'inconc', null],
         ['10.6.1/unplaced', 'fail', 'quality-board.negative_share'],

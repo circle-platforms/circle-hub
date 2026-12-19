@@ -120,7 +120,7 @@ test('a pass whose run log carries a declared execution-failure line its asserti
   const unreviewed = JSON.parse(kept.stdout).response;
   assert.deepEqual(unreviewed.verdicts, { pass: 4 });
   assert.deepEqual([unreviewed.pass_review.markers, unreviewed.pass_review.read, unreviewed.pass_review.unread.length], [null, 0, 1]);
-  assert.match(unreviewed.pass_review.unread[0], /^缺少执行器规则或自动化用例，尚未核对设备输出，也未列出被设备拒绝执行的命令$/);
+  assert.match(unreviewed.pass_review.unread[0], /^缺少执行器规则或自动化用例，尚未检查设备输出，也未列出被设备拒绝执行的命令$/);
 });
 
 test('a command the device refused to execute is listed for its row with the session, the prompt and the device’s reply up to the declared line', async (t) => {
@@ -252,7 +252,7 @@ test('bytes that do not match their digest, a run never dispatched and a directo
   const wrong = await run(forged.url, join(dir, 'a'));
   assert.equal(wrong.code, 65);
   const none = await hub({ schema: 'run-jobs@1', run: RUN, jobs: [] }, []); t.after(none.close);
-  assert.match((await run(none.url, join(dir, 'b'))).stderr, /尚未开始上机验证/);
+  assert.match((await run(none.url, join(dir, 'b'))).stderr, /尚未开始测试执行/);
   const used = join(dir, 'c'); await writeFile(join(dir, 'c-marker'), 'x');
   const fine = await hub(jobs(), [deviceReturn, log, session, held]); t.after(fine.close);
   await run(fine.url, used);
@@ -269,7 +269,7 @@ test('--wait reads the job list until every job of the run has ended, through a 
   const done = await run(h.url, out, ['--wait', '3600'], time);
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(time.pauses, [POLL_MS, POLL_MS, POLL_MS], 'one read per interval; the read the Hub failed is tried again');
-  assert.match(done.stderr, /等待上机验证结束，最多 3600 秒/);
+  assert.match(done.stderr, /等待测试执行结束，最多 3600 秒/);
   const summary = JSON.parse(done.stdout).response;
   assert.deepEqual([summary.jobs, summary.ended, summary.verdicts], [1, ['done'], { fail: 1, pass: 1 }]);
   assert.deepEqual(await readFile(join(out, 'c'.repeat(12), 'device-return.txt')), deviceReturn);
@@ -282,18 +282,18 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   const late = clock(), slow = await run(never.url, join(dir, 'a'), ['--wait', '50'], late);
   assert.equal(slow.code, 75);
   assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
-  assert.match(slow.stderr, /等了 50 秒，上机验证还没有结束，设备输出尚未保存。用同一命令继续等待/);
+  assert.match(slow.stderr, /等了 50 秒，测试执行还没有结束，设备输出尚未保存。用同一命令继续等待/);
   assert.deepEqual(late.pauses, [POLL_MS, POLL_MS, 10_000], 'the last pause ends at the limit');
   const none = await hub(undispatched, []); t.after(none.close);
   const idle = clock(), absent = await run(none.url, join(dir, 'b'), ['--wait', '3600'], idle);
   assert.equal(absent.code, 75);
   assert.equal(JSON.parse(absent.stdout).done, false);
-  assert.match(absent.stderr, /尚未开始上机验证，设备输出尚未保存。原样再做一次脚本合并，查看 Hub 的上机验证说明/);
+  assert.match(absent.stderr, /尚未开始测试执行，设备输出尚未保存。原样再做一次脚本合并，查看 Hub 的测试执行说明/);
   assert.equal(idle.pauses.reduce((sum, ms) => sum + ms, 0), UNDISPATCHED_MS);
   await assert.rejects(readFile(join(dir, 'a', 'index.json')));
   for (const value of ['0', 'abc', '86401', '-5']) assert.match((await run(never.url, join(dir, 'c'), ['--wait', value], clock())).stderr, /--wait 不在允许范围内。填写 1 到 86400 的整数秒数后重试/, value);
   assert.match((await run(never.url, join(dir, 'c'), ['--poll', '1'], clock())).stderr, /参数无效：未知选项 --poll。只允许 --hub/);
-  assert.match((await run(none.url, join(dir, 'd'))).stderr, /尚未开始上机验证/);
+  assert.match((await run(none.url, join(dir, 'd'))).stderr, /尚未开始测试执行/);
 });
 
 test('download-returns retries 503 Retry-After and ECONNREFUSED on reads, honors Retry-After in --wait, and reports waited time and attempts', async (t) => {
@@ -349,7 +349,7 @@ test('run31 not-dispatched downloads expose the outcome, reason and next action 
   assert.deepEqual(index.jobs[0].missing_facts, [{ fact: '合成环境配置未恢复', next_action: '由测试环境管理员恢复后重开' }]);
   const summary = JSON.parse(result.stdout).response;
   assert.deepEqual(summary.outcomes, { not_dispatched: 1 });
-  assert.match(summary.message, /^有 1 个上机验证作业没有发到设备，不算一轮上机，也不返工：按 missing_facts 的原因和下一步处理/);
+  assert.match(summary.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理/);
   assert.equal(summary.missing_facts[0].next_action, '由测试环境管理员恢复后重开');
 });
 
@@ -359,12 +359,12 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   const h = await hub(passed, [deviceReturn]); t.after(h.close);
   const done = await run(h.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(done.code, 0, done.stderr);
-  assert.equal(JSON.parse(done.stdout).response.message, '这一轮上机 2 条全部通过');
+  assert.equal(JSON.parse(done.stdout).response.message, '这一轮测试执行 2 条全部通过');
 
   const mixed = await hub(jobs(), [deviceReturn, log, session, held]); t.after(mixed.close);
   const some = await run(mixed.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(some.code, 0, some.stderr);
-  assert.equal(JSON.parse(some.stdout).response.message, '这一轮上机 2 条里 1 条没有通过');
+  assert.equal(JSON.parse(some.stdout).response.message, '这一轮测试执行 2 条里 1 条未通过');
 
   const running = jobs();
   Object.assign(running.jobs[0], { ended: null, outcome: 'unknown', rows: null, device_return: null });
@@ -377,7 +377,7 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   const partial = await hub(incomplete, [deviceReturn]); t.after(partial.close);
   const open = await run(partial.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(open.code, 0, open.stderr);
-  assert.equal(JSON.parse(open.stdout).response.message, '这一轮上机 2 条里 1 条的报告不完整、还没有结论，其余 1 条通过');
+  assert.equal(JSON.parse(open.stdout).response.message, '这一轮测试执行 2 条里 1 条的报告不完整、没有得出结论，其余 1 条通过');
 
   const resent = jobs();
   resent.jobs[0].rows = [{ item: '990000000000000301', verdict: 'pass' }, { item: '990000000000000302', verdict: 'pass' }] as typeof resent.jobs[0]['rows'];
@@ -385,7 +385,7 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   const later = await hub(resent, [deviceReturn]); t.after(later.close);
   const ran = await run(later.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(ran.code, 0, ran.stderr);
-  assert.equal(JSON.parse(ran.stdout).response.message, '这一轮上机 2 条全部通过', 'a job not dispatched before the one that ran is no reason to call the round not dispatched');
+  assert.equal(JSON.parse(ran.stdout).response.message, '这一轮测试执行 2 条全部通过', 'a job not dispatched before the one that ran is no reason to call the round not dispatched');
 });
 
 const stoppedLog = text([
@@ -423,9 +423,9 @@ test('the cases after the one whose exception ended the run are listed as not ex
   assert.deepEqual(rows.map((r: { verdict: string }) => r.verdict), ['inconc', 'none', 'none'], 'the first case keeps the verdict the Hub gave it');
   assert.equal('not_executed' in rows[0], false, 'it ran; its own words are in its log');
   assert.deepEqual(rows[0].report_check, NOT_COMPLETE);
-  const reason = '同一份自动化用例 Excel 中排在前面的原始用例 990000000000000301 合成用例 301 在第 9 步出现异常，运行器中止了整本，本条没有在设备上执行';
+  const reason = '同一份自动化用例 Excel 中排在前面的测试用例 990000000000000301 合成用例 301 在第 9 步出现异常，执行器中止了整本，本条没有在设备上执行';
   for (const k of [1, 2]) {
-    assert.deepEqual(rows[k].not_executed, { reason, next_action: '修正前一条后重新上机；本次不算本条的一次上机', aborted_by: { item: ITEMS3[0], step: 9 } });
+    assert.deepEqual(rows[k].not_executed, { reason, next_action: '修正前一条后重新测试执行；本次不算本条的一次测试执行', aborted_by: { item: ITEMS3[0], step: 9 } });
     assert.deepEqual([rows[k].log, rows[k].sessions], [null, {}], 'there is nothing of it on the device');
     assert.deepEqual(rows[k].report_check, NOT_COMPLETE, 'what the Hub recorded stays disclosed');
   }
@@ -433,8 +433,8 @@ test('the cases after the one whose exception ended the run are listed as not ex
   assert.deepEqual([summary.verdicts, summary.not_executed], [{ inconc: 1, none: 2 }, 2]);
   assert.deepEqual((await read(out)).jobs[0].aborted, {
     by: { item: ITEMS3[0], step: 9 },
-    reason: '同一份自动化用例 Excel 中的原始用例 990000000000000301 合成用例 301 在第 9 步出现异常，运行器中止了整本：其后 2 条没有在设备上执行，整份报告因此不完整',
-    next_action: '修正原始用例 990000000000000301 后重新上机，异常报告在它的设备输出里；等待和 job resume 都补不出缺的报告，也不重新提交这次上机验证',
+    reason: '同一份自动化用例 Excel 中的测试用例 990000000000000301 合成用例 301 在第 9 步出现异常，执行器中止了整本：其后 2 条没有在设备上执行，整份报告因此不完整',
+    next_action: '修正测试用例 990000000000000301 后重新测试执行，异常报告在它的设备输出里；等待和 job resume 都补不出缺的报告，也不重新提交这次测试执行',
   });
   assert.equal(summary.aborted, 1);
 });
@@ -470,8 +470,8 @@ test('without the plan run the cases not reached are still listed, with the titl
   assert.equal(done.code, 0, done.stderr);
   const rows = (await read(out)).jobs[0].rows;
   assert.equal(rows[1].verdict, 'none');
-  assert.match(rows[1].not_executed.reason, /^同一份自动化用例 Excel 中排在前面的原始用例 990000000000000301 标题未知 在第 9 步出现异常，/);
-  assert.match((await read(out)).jobs[0].aborted.reason, /^同一份自动化用例 Excel 中的原始用例 990000000000000301 标题未知 在第 9 步出现异常，运行器中止了整本：其后 2 条没有在设备上执行，/);
+  assert.match(rows[1].not_executed.reason, /^同一份自动化用例 Excel 中排在前面的测试用例 990000000000000301 标题未知 在第 9 步出现异常，/);
+  assert.match((await read(out)).jobs[0].aborted.reason, /^同一份自动化用例 Excel 中的测试用例 990000000000000301 标题未知 在第 9 步出现异常，执行器中止了整本：其后 2 条没有在设备上执行，/);
 });
 
 // A plan run written by the previous version of the pack: its result names that version, which this tool cannot recompute the recipes of.
@@ -550,8 +550,8 @@ test('the history of a case names the commands the device refused in an earlier 
   const prior = await loadPriorDeviceHistory(join(work, 'plan-run'), items[0], work);
   assert.equal(prior.status, 'available');
   assert.deepEqual(prior.entries[0]!.execution_refused, { total: 1, shown: [{ command: 'widget name "a_b:c" 60', reply: 'Widget name format error. / Failed to run the synthetic command' }] });
-  const lines = renderPriorDeviceHistoryLines(prior).join('\n').replace(/\n {2,}/g, '');
-  assert.ok(lines.includes('设备拒绝执行 1 条：“widget name "a_b:c" 60” 设备答 “Widget name format error. / Failed to run the synthetic command”'), lines);
+  const lines = renderPriorDeviceHistoryLines(prior).join('\n').replace(/\n {2,}/g, ' ');
+  assert.ok(lines.includes('1 execution refusal(s): "widget name "a_b:c" 60" -> "Widget name format error. / Failed to run the synthetic command"'), lines);
 });
 
 test('AIP-151 metadata reports poll_interval_seconds and honors 200 Retry-After or body poll_interval_seconds', async (t) => {
@@ -571,4 +571,38 @@ test('AIP-151 metadata reports poll_interval_seconds and honors 200 Retry-After 
   assert.deepEqual(timing.pauses, [7_000, 9_000]);
   const op = JSON.parse(done.stdout);
   assert.deepEqual([op.name, op.done, op.metadata.poll_interval_seconds], [`operations/device-run/${RUN}`, true, 9]);
+});
+
+test('downloadReturns keeps polling while pendingRetryAfterMs is set even if earlier jobs are all not_dispatched', async (t) => {
+  const h = await hub(jobs(), [deviceReturn, log, session, held]); t.after(h.close);
+  let step = 0;
+  const timing = clock();
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-retry-after-not-dispatched-')), 'ok');
+  const priorNotDispatched = {
+    schema: 'run-jobs@1',
+    run: RUN,
+    poll_interval_seconds: 5,
+    jobs: [{
+      job: '9'.repeat(64),
+      verification_run: RUN,
+      plan_run: PLAN,
+      items: ['case-a'],
+      sha256: '1'.repeat(64),
+      ended: 'done',
+      outcome: 'not_dispatched',
+      frozen: false,
+      result: null,
+      device_return: null,
+      rows: null,
+    }],
+  };
+  const done = await run(h.url, out, ['--wait', '60'], timing, {
+    fetch: async (input, init) => {
+      step++;
+      if (step === 1) return new Response(JSON.stringify(priorNotDispatched), { status: 200 });
+      return globalThis.fetch(input, init);
+    },
+  });
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(timing.pauses, [5_000]);
 });

@@ -19,7 +19,7 @@ export async function installMindmapFixture(registry:PackRegistry,records:Record
   const manifest=JSON.parse(await readFile(join(root,'pack.json'),'utf8'));
   const files:Record<string,Uint8Array>={};for(const row of manifest.files)files[row.path]=await readFile(join(root,row.path));
   const staged=await writePack(join(temp.path,'mindmap-format'),{...manifest,files});
-  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成技能安装夹具');
+  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成 skill 安装夹具');
   const outcome=await registry.publish(admin,staged.dir);if(!outcome.ok)throw new Error('synthetic skill publication refused: '+JSON.stringify(outcome.problems));
   await registry.install(admin,manifest.id+'@'+manifest.version);
   const parsers=createSkillParserRegistry({registry,records,sandbox:{requireOsIsolation:false}});await parsers.refresh!();return parsers;
@@ -29,7 +29,7 @@ export async function installMindmapFixture(registry:PackRegistry,records:Record
 export async function publishEmbeddedSkills(registry:PackRegistry,records:RecordsKit,admin:Principal){
  const temp=await temporaryDirectory('hub-embedded-skills-');
  try{
-  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成技能发布夹具');
+  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成 skill 发布夹具');
   for(const id of ['run-tools','runner-workbook','command-tools']){
    const root=fileURLToPath(new URL(`../../packs/skill/${id}/`,import.meta.url));
    const manifest=JSON.parse(await readFile(join(root,'pack.json'),'utf8'));
@@ -47,7 +47,7 @@ export async function installWorkbookFixture(registry:PackRegistry,records:Recor
   const manifest=JSON.parse(await readFile(join(root,'pack.json'),'utf8'));
   const files:Record<string,Uint8Array>={};for(const row of manifest.files)files[row.path]=await readFile(join(root,row.path));
   const staged=await writePack(join(temp.path,'workbook-format'),{...manifest,files});
-  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成技能安装夹具');
+  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成 skill 安装夹具');
   const outcome=await registry.publish(admin,staged.dir);if(!outcome.ok)throw new Error('synthetic skill publication refused: '+JSON.stringify(outcome.problems));
   await registry.install(admin,manifest.id+'@'+manifest.version);
   const parsers=createSkillParserRegistry({registry,records,sandbox:{requireOsIsolation:false}});await parsers.refresh!();return parsers;
@@ -61,7 +61,7 @@ export async function installXmlFixture(registry:PackRegistry,records:RecordsKit
   const manifest=JSON.parse(await readFile(join(root,'pack.json'),'utf8'));
   const files:Record<string,Uint8Array>={};for(const row of manifest.files)files[row.path]=await readFile(join(root,row.path));
   const staged=await writePack(join(temp.path,'xml-format'),{...manifest,files});
-  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成技能安装夹具');
+  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成 skill 安装夹具');
   const outcome=await registry.publish(admin,staged.dir);if(!outcome.ok)throw new Error('synthetic skill publication refused: '+JSON.stringify(outcome.problems));
   await registry.install(admin,manifest.id+'@'+manifest.version);
   const parsers=createSkillParserRegistry({registry,records,sandbox:{requireOsIsolation:false}});await parsers.refresh!();return parsers;
@@ -75,7 +75,7 @@ export async function installHtmlFixture(registry:PackRegistry,records:RecordsKi
   const manifest=JSON.parse(await readFile(join(root,'pack.json'),'utf8'));
   const files:Record<string,Uint8Array>={};for(const row of manifest.files)files[row.path]=await readFile(join(root,row.path));
   const staged=await writePack(join(temp.path,'html-format'),{...manifest,files});
-  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成技能安装夹具');
+  await records.authorizations.grantPublishRight(admin,admin.id,'显式合成 skill 安装夹具');
   const outcome=await registry.publish(admin,staged.dir);if(!outcome.ok)throw new Error('synthetic skill publication refused: '+JSON.stringify(outcome.problems));
   await registry.install(admin,manifest.id+'@'+manifest.version);
   const parsers=createSkillParserRegistry({registry,records,sandbox:{requireOsIsolation:false}});await parsers.refresh!();return parsers;

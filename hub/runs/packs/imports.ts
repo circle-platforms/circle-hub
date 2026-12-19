@@ -360,10 +360,10 @@ async function scanModules(files: ReadonlyMap<string, Uint8Array>, entries: read
     for (const { line, what } of module.computed) {
       problems.push(
         what === 'import'
-          ? problem('functions.import_computed', path, `${path} 第 ${line} 行的动态 import 的模块名不是字符串字面量，发布时无法核对`, '用字符串字面量写模块名', { line })
+          ? problem('functions.import_computed', path, `${path} 第 ${line} 行的动态 import 的模块名不是字符串字面量，发布时无法检查`, '用字符串字面量写模块名', { line })
           : what === 'createRequire'
-            ? problem('functions.import_computed', path, `${path} 第 ${line} 行通过 createRequire 或 module 的加载器导入，发布时无法核对，而且能加载任意包`, CREATE_REQUIRE_FIX, { line })
-            : problem('functions.import_computed', path, `${path} 第 ${line} 行取 getBuiltinModule 的方式发布时无法核对（只认直接以字符串字面量调用）`, "写成 process.getBuiltinModule('node:<模块名>')；包内函数只能用纯计算的内置模块", { line }),
+            ? problem('functions.import_computed', path, `${path} 第 ${line} 行通过 createRequire 或 module 的加载器导入，发布时无法检查，而且能加载任意包`, CREATE_REQUIRE_FIX, { line })
+            : problem('functions.import_computed', path, `${path} 第 ${line} 行取 getBuiltinModule 的方式发布时无法检查（只认直接以字符串字面量调用）`, "写成 process.getBuiltinModule('node:<模块名>')；包内函数只能用纯计算的内置模块", { line }),
       );
     }
     if (DETECTED.includes(posix.extname(path)) && !module.esm && module.syntax.length === 0) {

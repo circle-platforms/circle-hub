@@ -1,11 +1,12 @@
 // The files of the case-compile pack and its manifest. The source directory also holds this tool, the README, the
 // tests and the testing harness, which are not part of the pack, so a publication goes through a staged copy of the
 // listed files (stage). pack.json in the source directory is the manifest of exactly those files:
-//   node packs/workflow/case-compile/pack-files.ts --write   rewrites pack.json after a change, and first the files that
-//                                                           follow the version: the generator in tables/workbook-format.json,
-//                                                           the workbook of the typed samples, the golden workbook digest;
-//                                                           and the field lists the writer reads (tools/plan-fields.md,
-//                                                           tools/plan-ir.md), made from the schemas the pack ships
+//   node packs/workflow/case-compile/pack-files.ts --write   rewrites pack.json after a change, and first all derived files:
+//                                                           block/recompose schemas & stage copies (testing/gen-block-schema.ts,
+//                                                           testing/gen-recompose.ts), agent definitions & writer extension prompt
+//                                                           block (from functions/subagent-roles.ts), the field lists the writer
+//                                                           reads (tools/plan-fields.md, tools/plan-ir.md), the generator in
+//                                                           tables/workbook-format.json, the typed samples, and the golden digest
 //   node packs/workflow/case-compile/pack-files.ts --check   exits 1 when pack.json or one of those files is stale
 //   node packs/workflow/case-compile/pack-files.ts --stage <empty directory>   copies the pack there, ready to publish
 import { spawnSync } from 'node:child_process';
@@ -19,14 +20,14 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 export const IDENTITY = {
   schema: 'pack@1',
   id: 'case-compile',
-  version: '3.30.33',
+  version: '3.31.1',
   kind: 'workflow',
   // The format skills parse this workflow's inputs on the Hub; case-fidelity and failure-attribution bring the subagents the
   // compile flow dispatches (fidelity-auditor, failure-attributor), which a client only has when the Hub has them installed.
   dependencies: [{pack:'mindmap-format'},{pack:'workbook-format'},{pack:'case-fidelity'},{pack:'failure-attribution'}],
-  embeds: [{pack:'mindmap-format',version:'1.0.29',module:'case-structure'},{pack:'run-tools',version:'1.0.5',module:'hub-client'},{pack:'run-tools',version:'1.0.5',module:'http-resilience'},{pack:'runner-workbook',version:'1.0.4',module:'workbook-writer'},{pack:'command-tools',version:'1.1.7',module:'command-check'},{pack:'command-tools',version:'1.1.7',module:'plan-lowering'},{pack:'judge-tools',version:'1.0.2',module:'judgment'},{pack:'case-fidelity',version:'1.0.1',module:'fidelity-audit'},{pack:'failure-attribution',version:'1.0.5',module:'attribution'}],
+  embeds: [{pack:'mindmap-format',version:'1.0.30',module:'case-structure'},{pack:'run-tools',version:'1.0.6',module:'hub-client'},{pack:'run-tools',version:'1.0.6',module:'http-resilience'},{pack:'runner-workbook',version:'1.0.5',module:'workbook-writer'},{pack:'command-tools',version:'1.1.9',module:'command-check'},{pack:'command-tools',version:'1.1.9',module:'plan-lowering'},{pack:'judge-tools',version:'1.0.3',module:'judgment'},{pack:'case-fidelity',version:'1.0.2',module:'fidelity-audit'},{pack:'failure-attribution',version:'1.0.6',module:'attribution'}],
   title: '用例编译',
-  description: '把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给自动化测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一步写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行核对并重算，不生成内容、不调用模型；核对通过不证明在真实设备上跑得通',
+  description: '把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一步写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行检查并重算，不生成内容、不调用模型；检查通过不证明在真实设备上跑得通',
 } as const;
 
 /** Top-level declaration files and the folders whose files belong to the pack. */
@@ -129,20 +130,70 @@ async function fieldLists(): Promise<Array<{ path: string; text: string }>> {
   ];
 }
 
+/** The pack's own agent definitions and the writer prompt block embedded in the standalone extension. */
+async function agentFiles(): Promise<Array<{ path: string; text: string }>> {
+  const {
+    CASE_PLAN_WRITER_BEGIN,
+    CASE_PLAN_WRITER_END,
+    PACK_ID,
+    SUBAGENT_ROLES,
+    renderAgentDefinition,
+    renderCaseWriterPromptBlock,
+  } = await import('./functions/subagent-roles.ts');
+  const files: Array<{ path: string; text: string }> = [];
+  for (const role of SUBAGENT_ROLES) {
+    if (role.packId !== undefined && role.packId !== PACK_ID) continue;
+    files.push({ path: `agents/${role.agentName}.md`, text: renderAgentDefinition(role) });
+  }
+  const extensionRel = 'tools/case-writers/extension.ts';
+  const extensionSource = await readFile(join(PACK_DIR, extensionRel), 'utf8');
+  const start = extensionSource.indexOf(CASE_PLAN_WRITER_BEGIN);
+  const end = extensionSource.indexOf(CASE_PLAN_WRITER_END);
+  if (start === -1 || end === -1 || end < start) {
+    throw new Error(`${extensionRel} is missing ${CASE_PLAN_WRITER_BEGIN} .. ${CASE_PLAN_WRITER_END} markers`);
+  }
+  const updated = `${extensionSource.slice(0, start)}${renderCaseWriterPromptBlock()}${extensionSource.slice(end + CASE_PLAN_WRITER_END.length)}`;
+  files.push({ path: extensionRel, text: updated });
+  return files;
+}
+
 async function main(): Promise<void> {
   const arg = process.argv[2];
   if (arg === '--write') {
-    const { writeFile: write } = await import('node:fs/promises');
-    for (const list of await fieldLists()) if (await readFile(join(PACK_DIR, list.path), 'utf8').catch(() => null) !== list.text) await write(join(PACK_DIR, list.path), list.text);
+    const { generateBlockSchema } = await import('./testing/gen-block-schema.ts');
+    const { generateRecompose } = await import('./testing/gen-recompose.ts');
+    generateBlockSchema();
+    generateRecompose();
+    for (const file of await agentFiles()) {
+      const target = join(PACK_DIR, file.path);
+      if (await readFile(target, 'utf8').catch(() => null) !== file.text) {
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, file.text);
+      }
+    }
+    for (const list of await fieldLists()) if (await readFile(join(PACK_DIR, list.path), 'utf8').catch(() => null) !== list.text) await writeFile(join(PACK_DIR, list.path), list.text);
     const table = await readFile(FORMAT_TABLE, 'utf8'), next = withGenerator(table);
     if (next === null) throw new Error('tables/workbook-format.json has no generator line');
-    if (next !== table) await write(FORMAT_TABLE, next);
+    if (next !== table) await writeFile(FORMAT_TABLE, next);
     if (!derived('--write')) throw new Error('the files that follow the version could not be rewritten');
-    await write(join(PACK_DIR, 'pack.json'), manifestText(await computeManifest()));
+    await writeFile(join(PACK_DIR, 'pack.json'), manifestText(await computeManifest()));
     console.log('pack.json rewritten');
     return;
   }
   if (arg === '--check') {
+    const { checkBlockSchema } = await import('./testing/gen-block-schema.ts');
+    const { checkRecompose } = await import('./testing/gen-recompose.ts');
+    const schemaProblems = [...checkBlockSchema(), ...checkRecompose()];
+    if (schemaProblems.length > 0) {
+      for (const problem of schemaProblems) console.error(`${problem}: ${RUN_WRITE}`);
+      process.exit(1);
+    }
+    for (const file of await agentFiles()) {
+      if (await readFile(join(PACK_DIR, file.path), 'utf8').catch(() => null) !== file.text) {
+        console.error(`${file.path} is stale (derived from functions/subagent-roles.ts): ${RUN_WRITE}`);
+        process.exit(1);
+      }
+    }
     const table = await readFile(FORMAT_TABLE, 'utf8');
     if (withGenerator(table) !== table) {
       console.error(`tables/workbook-format.json does not name ${GENERATOR_OF_VERSION}: ${RUN_WRITE}`);

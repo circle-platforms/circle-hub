@@ -39,7 +39,7 @@ describe('the application role checks on a real cluster', () => {
   const applyPrintedFix = async (report: RoleReport) => {
     const hint = roleFixHint(control, report);
     for (const step of report.fix) {
-      assert.ok(hint.includes(`在数据库 ${step.database} 执行「${step.statements.map((statement) => `${statement};`).join(' ')}」`), hint);
+      assert.ok(hint.includes(`在数据库 ${step.database} 执行“${step.statements.map((statement) => `${statement};`).join(' ')}”`), hint);
       await owner(async (s) => {
         for (const statement of step.statements) await s.query(statement);
       }, step.database);
@@ -280,7 +280,7 @@ describe('the application role checks on a real cluster', () => {
     assert.equal(
       error.hint,
       `先停掉服务（circle-hub service stop），以本机账户的角色 ${control.target.user} 连上 PostgreSQL（套接字目录 ${control.target.socketDir}，端口 ${control.target.port}），` +
-        '在数据库 circle_hub 执行「ALTER ROLE "circle_hub" NOCREATEDB; REASSIGN OWNED BY "circle_hub" TO "owner";」；' +
+        '在数据库 circle_hub 执行“ALTER ROLE "circle_hub" NOCREATEDB; REASSIGN OWNED BY "circle_hub" TO "owner";”；' +
         '表原先属于应用角色（更早的平台版本建的数据根）：这样处理后它对这些表没有权限，部署新发布时迁移会重新授权（circle-hub deploy）',
     );
     assert.match(roleFixHint(control, { problems: ['不存在'], withoutPrivilegeOnly: false, fix: [], stopService: false, regrant: false }), /circle-hub init 或 circle-hub restore/);

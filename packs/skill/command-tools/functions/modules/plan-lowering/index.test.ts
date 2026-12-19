@@ -102,13 +102,451 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   assert.equal(noV6.ok, false);
   assert.equal(noV6.problems[0]?.code, 'address_binding_unresolved');
 
-  // Guarded manual mode succeeds only when rule cannot derive inverse, emitting review_flags status='未确认'.
+  // Guarded manual mode succeeds only when rule cannot derive inverse, emitting review_flags status='unconfirmed'.
   const manual = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', cleanup_mode: 'manual', steps: [{ id: 'custom1', object: 'seat0', method: 'command', args: ['widget custom-thing'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }], manual_cleanup_blocks: [{ step_or_block_id: 'custom1', call: { object: 'seat0', method: 'command', args: ['clear custom-thing'], keywords: {} }, reason: '无规则覆盖', rationale: '手工清除' }] }, ctx());
   assert.equal(manual.ok, true);
-  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'custom1', code: 'manual_inverse_unverified', status: '未确认', reason: '无规则覆盖' }]);
+  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'cleanup_custom1', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' }]);
   const cSvc = ctx();
   cSvc.bed!.services.unshift({ host: 'client0', ip: '192.0.2.80', proto: 'tcp', port: 9000 });
   const srvPick = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', address_bindings: { s: { role: 'backend_server', family: 'ipv4' } }, steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:s}'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }] }, cSvc);
   assert.equal(srvPick.ok && (srvPick.payload.slots!.plan[0].data as any).steps[0].args[0], 'echo 192.0.2.90');
   assert.equal(deriveInverseCommand('show widget health', ctx().policy), null);
+});
+
+test('service-qualified backend_server tracks migration, port/transport swaps, subnet inheritance, and order invariance', () => {
+  const mkIface = (address: string, value: bigint, subnet = '192.0.2.64/26') => ({
+    family: 'ipv4' as const,
+    address,
+    value,
+    prefix: 26,
+    subnet,
+  });
+  const baseBed = (
+    ifacesA: Array<ReturnType<typeof mkIface>>,
+    ifacesB: Array<ReturnType<typeof mkIface>>,
+    services: Array<{ host: string; ip: string; proto: string; port: number }>,
+  ) => ({
+    name: 'bed-svc',
+    devices: [
+      { name: 'dut0', type: 'load-balancer', ipv4: [mkIface('192.0.2.10', 0xc000020an, '192.0.2.0/26'), mkIface('192.0.2.74', 0xc000024an, '192.0.2.64/26')], ipv6: [] },
+      { name: 'server0', type: 'server', ipv4: ifacesA, ipv6: [] },
+      { name: 'server1', type: 'server', ipv4: ifacesB, ipv6: [] },
+    ],
+    services,
+  });
+  const lowerTarget = (
+    bed: ReturnType<typeof baseBed>,
+    service: { proto: 'tcp' | 'udp'; port: number },
+    extra: Record<string, unknown> = {},
+  ) => {
+    const out = lowerPlanIr(
+      {
+        schema: 'plan-ir@1',
+        item: 'svc-case',
+        handling: 'handled',
+        text: 'service lookup',
+        address_bindings: {
+          backend: { role: 'backend_server', family: 'ipv4', service, ...extra },
+          vip: { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'backend' },
+        },
+        steps: [{ object: 'host0', method: 'shell', args: ['probe ${addr:backend} via ${addr:vip}'], keywords: {} }],
+        expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+      },
+      ctx({ profileBed: 'bed-svc', bed }),
+    );
+    assert.equal(out.ok, true, JSON.stringify(out));
+    if (!out.ok) throw new Error('expected ok');
+    return (out.payload.slots!.plan[0].data as any).steps[0].args[0] as string;
+  };
+
+  // Service migration across backend hosts (and subnets inherited from matched interface).
+  const ifA = [mkIface('192.0.2.20', 0xc0000214n, '192.0.2.0/26')];
+  const ifB = [mkIface('192.0.2.90', 0xc000025an, '192.0.2.64/26')];
+  assert.equal(
+    lowerTarget(baseBed(ifA, ifB, [{ host: 'server0', ip: '192.0.2.20', proto: 'tcp', port: 80 }]), { proto: 'tcp', port: 80 }),
+    'probe 192.0.2.20 via 192.0.2.10',
+  );
+  assert.equal(
+    lowerTarget(baseBed(ifA, ifB, [{ host: 'server1', ip: '192.0.2.90', proto: 'tcp', port: 80 }]), { proto: 'tcp', port: 80 }),
+    'probe 192.0.2.90 via 192.0.2.74',
+  );
+
+  // TCP port swap (80 <-> 8080) on the same multi-homed server.
+  const dualIf = [mkIface('192.0.2.90', 0xc000025an), mkIface('192.0.2.91', 0xc000025bn)];
+  const portA = [
+    { host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 80 },
+    { host: 'server0', ip: '192.0.2.91', proto: 'tcp', port: 8080 },
+  ];
+  const portB = [
+    { host: 'server0', ip: '192.0.2.91', proto: 'tcp', port: 80 },
+    { host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 8080 },
+  ];
+  assert.equal(lowerTarget(baseBed(dualIf, [], portA), { proto: 'tcp', port: 80 }, { device: 'server0' }), 'probe 192.0.2.90 via 192.0.2.74');
+  assert.equal(lowerTarget(baseBed(dualIf, [], portB), { proto: 'tcp', port: 80 }, { device: 'server0' }), 'probe 192.0.2.91 via 192.0.2.74');
+  assert.equal(lowerTarget(baseBed(dualIf, [], portA), { proto: 'tcp', port: 8080 }, { device: 'server0' }), 'probe 192.0.2.91 via 192.0.2.74');
+  assert.equal(lowerTarget(baseBed(dualIf, [], portB), { proto: 'tcp', port: 8080 }, { device: 'server0' }), 'probe 192.0.2.90 via 192.0.2.74');
+
+  // Transport swap (tcp <-> udp) on the same port.
+  const protoA = [
+    { host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 5353 },
+    { host: 'server0', ip: '192.0.2.91', proto: 'udp', port: 5353 },
+  ];
+  const protoB = [
+    { host: 'server0', ip: '192.0.2.91', proto: 'tcp', port: 5353 },
+    { host: 'server0', ip: '192.0.2.90', proto: 'udp', port: 5353 },
+  ];
+  assert.equal(lowerTarget(baseBed(dualIf, [], protoA), { proto: 'udp', port: 5353 }, { device: 'server0' }), 'probe 192.0.2.91 via 192.0.2.74');
+  assert.equal(lowerTarget(baseBed(dualIf, [], protoB), { proto: 'udp', port: 5353 }, { device: 'server0' }), 'probe 192.0.2.90 via 192.0.2.74');
+
+  // Interface and service array order reversal invariance.
+  const reversed = lowerTarget(baseBed([...dualIf].reverse(), [], [...portB].reverse()), { proto: 'tcp', port: 80 }, { device: 'server0' });
+  assert.equal(reversed, 'probe 192.0.2.91 via 192.0.2.74');
+
+  // IPv6 numeric matching & duplicate endpoint deduplication across alternate spellings.
+  const v6Bed = {
+    name: 'bed-v6',
+    devices: [{
+      name: 'server0',
+      type: 'server',
+      ipv4: [],
+      ipv6: [
+        { family: 'ipv6' as const, address: '2001:db8::3', value: 0x20010db8000000000000000000000003n, prefix: 64, subnet: '2001:db8::/64' },
+        { family: 'ipv6' as const, address: '2001:db8::7', value: 0x20010db8000000000000000000000007n, prefix: 64, subnet: '2001:db8::/64' },
+      ],
+    }],
+    services: [
+      { host: 'server0', ip: '2001:0db8::7', proto: 'tcp', port: 443 },
+      { host: 'server0', ip: '2001:db8:0:0::7', proto: 'tcp', port: 443 },
+    ],
+  };
+  const v6Out = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'v6',
+      handling: 'handled',
+      text: 'v6 service',
+      address_bindings: { target: { role: 'backend_server', family: 'ipv6', service: { proto: 'tcp', port: 443 } } },
+      steps: [{ object: 'host0', method: 'shell', args: ['curl https://[${addr:target}]:443'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    ctx({ profileBed: 'bed-v6', bed: v6Bed }),
+  );
+  assert.equal(v6Out.ok, true, JSON.stringify(v6Out));
+  if (v6Out.ok) assert.equal((v6Out.payload.slots!.plan[0].data as any).steps[0].args[0], 'curl https://[2001:db8::7]:443');
+});
+
+test('service-qualified boundaries fail closed cleanly without bogus undeclared-placeholder errors', () => {
+  const multiBed = {
+    name: 'bed-bound',
+    devices: [
+      { name: 'client0', type: 'client', ipv4: [{ family: 'ipv4' as const, address: '192.0.2.80', value: 0xc0000250n, prefix: 26, subnet: '192.0.2.64/26' }], ipv6: [] },
+      { name: 'server0', type: 'server', ipv4: [{ family: 'ipv4' as const, address: '192.0.2.90', value: 0xc000025an, prefix: 26, subnet: '192.0.2.64/26' }], ipv6: [] },
+      { name: 'server1', type: 'server', ipv4: [{ family: 'ipv4' as const, address: '192.0.2.91', value: 0xc000025bn, prefix: 26, subnet: '192.0.2.64/26' }], ipv6: [] },
+    ],
+    services: [
+      { host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 80 },
+      { host: 'server1', ip: '192.0.2.91', proto: 'tcp', port: 80 },
+      { host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 8080 },
+      { host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 8080 },
+      { host: 'client0', ip: '192.0.2.80', proto: 'tcp', port: 9090 },
+      { host: 'server0', ip: '192.0.2.99', proto: 'tcp', port: 9091 },
+    ],
+  };
+  const c = ctx({ profileBed: 'bed-bound', bed: multiBed });
+
+  // 0 matching services: single problem at /address_bindings/target/service, no duplicate undeclared error on /steps/0/args/0.
+  const zero = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'b0',
+      handling: 'handled',
+      text: 'missing service',
+      address_bindings: { target: { role: 'backend_server', family: 'ipv4', service: { proto: 'udp', port: 9999 } } },
+      steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:target}'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    c,
+  );
+  assert.equal(zero.ok, false);
+  if (!zero.ok) {
+    assert.equal(zero.problems.length, 1, JSON.stringify(zero.problems));
+    assert.equal(zero.problems[0]?.code, 'address_binding_unresolved');
+    assert.equal(zero.problems[0]?.pointer, '/address_bindings/target/service');
+  }
+
+  // Non-server host or unregistered interface IP does not qualify.
+  for (const port of [9090, 9091]) {
+    const miss = lowerPlanIr(
+      {
+        schema: 'plan-ir@1',
+        item: 'b-nonserver',
+        handling: 'handled',
+        text: 'nonserver',
+        address_bindings: { target: { role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port } } },
+        steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:target}'], keywords: {} }],
+        expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+      },
+      c,
+    );
+    assert.equal(miss.ok, false);
+    if (!miss.ok) {
+      assert.equal(miss.problems.length, 1);
+      assert.equal(miss.problems[0]?.pointer, '/address_bindings/target/service');
+    }
+  }
+
+  // 2 distinct endpoints: ambiguous -> rejected with single problem at /address_bindings/target/service.
+  const ambig = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'b2',
+      handling: 'handled',
+      text: 'ambiguous service',
+      address_bindings: { target: { role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port: 80 } } },
+      steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:target}'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    c,
+  );
+  assert.equal(ambig.ok, false);
+  if (!ambig.ok) {
+    assert.equal(ambig.problems.length, 1, JSON.stringify(ambig.problems));
+    assert.equal(ambig.problems[0]?.code, 'address_binding_unresolved');
+    assert.equal(ambig.problems[0]?.pointer, '/address_bindings/target/service');
+    assert.ok(ambig.problems[0]?.message.includes('192.0.2.90') && ambig.problems[0]?.message.includes('192.0.2.91'));
+  }
+
+  // Disambiguated by exclude_seats -> resolves uniquely.
+  const disambig = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'b2-ok',
+      handling: 'handled',
+      text: 'disambiguated',
+      address_bindings: { target: { role: 'backend_server', family: 'ipv4', exclude_seats: ['server0'], service: { proto: 'tcp', port: 80 } } },
+      steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:target}'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    c,
+  );
+  assert.equal(disambig.ok, true);
+  if (disambig.ok) assert.equal((disambig.payload.slots!.plan[0].data as any).steps[0].args[0], 'echo 192.0.2.91');
+
+  // Duplicate registration of the same endpoint (tcp/8080 on server0) counts once and resolves.
+  const dup = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'b-dup',
+      handling: 'handled',
+      text: 'duplicate rows',
+      address_bindings: { target: { role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port: 8080 } } },
+      steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:target}'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    c,
+  );
+  assert.equal(dup.ok, true, JSON.stringify(dup));
+  if (dup.ok) assert.equal((dup.payload.slots!.plan[0].data as any).steps[0].args[0], 'echo 192.0.2.90');
+
+  // Truly undeclared ${addr:missing} still reports at the step pointer.
+  const undeclared = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'b-undecl',
+      handling: 'handled',
+      text: 'undeclared',
+      address_bindings: { target: { role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port: 8080 } } },
+      steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:missing}'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    c,
+  );
+  assert.equal(undeclared.ok, false);
+  if (!undeclared.ok) {
+    assert.equal(undeclared.problems.length, 1);
+    assert.equal(undeclared.problems[0]?.code, 'address_binding_unresolved');
+    assert.equal(undeclared.problems[0]?.pointer, '/steps/0/args/0');
+  }
+
+  // service on non-backend_server role is rejected at /address_bindings/<key>/service without duplicate placeholder error.
+  for (const role of ['dut_interface', 'client_host', 'leased_ip', 'custom'] as const) {
+    const badRole = lowerPlanIr(
+      {
+        schema: 'plan-ir@1',
+        item: `b-role-${role}`,
+        handling: 'handled',
+        text: 'bad role',
+        address_bindings: { target: { role, family: 'ipv4', ...(role === 'custom' ? { literal: '203.0.113.5' } : {}), service: { proto: 'tcp', port: 80 } } },
+        steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:target}'], keywords: {} }],
+        expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+      },
+      c,
+    );
+    assert.equal(badRole.ok, false);
+    if (!badRole.ok) {
+      assert.equal(badRole.problems.length, 1, JSON.stringify(badRole.problems));
+      assert.equal(badRole.problems[0]?.code, 'address_binding_unresolved');
+      assert.equal(badRole.problems[0]?.pointer, '/address_bindings/target/service');
+    }
+  }
+});
+
+test('shared author_case_literal accepts identical target IP and rejects distinct target IPs regardless of variable naming order', () => {
+  const twoServers = {
+    name: 'bed-map',
+    devices: [
+      { name: 'x', type: 'server', ipv4: [{ family: 'ipv4' as const, address: '192.0.2.31', value: 0xc000021fn, prefix: 24, subnet: '192.0.2.0/24' }], ipv6: [] },
+      { name: 'y', type: 'server', ipv4: [{ family: 'ipv4' as const, address: '192.0.2.32', value: 0xc0000220n, prefix: 24, subnet: '192.0.2.0/24' }], ipv6: [] },
+    ],
+    services: [
+      { host: 'x', ip: '192.0.2.31', proto: 'tcp', port: 80 },
+      { host: 'y', ip: '192.0.2.32', proto: 'tcp', port: 80 },
+    ],
+  };
+  const c = ctx({ profileBed: 'bed-map', bed: twoServers });
+
+  // Same author_case_literal mapped to the same target IP succeeds with a single replacement entry.
+  const same = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'same-target',
+      handling: 'handled',
+      text: 'same target',
+      address_bindings: {
+        early: { role: 'backend_server', family: 'ipv4', device: 'x', author_case_literal: '198.51.100.9' },
+        late: { role: 'backend_server', family: 'ipv4', device: 'x', author_case_literal: '198.51.100.9' },
+      },
+      steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:early} ${addr:late}'], keywords: {} }],
+      expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+    },
+    c,
+  );
+  assert.equal(same.ok, true, JSON.stringify(same));
+  if (same.ok) {
+    assert.deepEqual((same.payload.slots!.plan[0].data as any).replacements, [{ case: '198.51.100.9', bed: '192.0.2.31' }]);
+  }
+
+  // Same author_case_literal mapped to two distinct target IPs fails at /address_bindings/late/author_case_literal under both naming orders.
+  for (const [left, right] of [['early', 'late'], ['late', 'early']] as const) {
+    const conflict = lowerPlanIr(
+      {
+        schema: 'plan-ir@1',
+        item: 'conflict-target',
+        handling: 'handled',
+        text: 'two roles',
+        address_bindings: {
+          [left]: { role: 'backend_server', family: 'ipv4', device: 'x', author_case_literal: '198.51.100.9' },
+          [right]: { role: 'backend_server', family: 'ipv4', device: 'y', author_case_literal: '198.51.100.9' },
+        },
+        steps: [left, right].map((name) => ({ object: 'host0', method: 'shell', args: [`echo \${addr:${name}}`], keywords: {} })),
+        expects: [{ after: 1, locator: { atom_id: 'a4' } }],
+      },
+      c,
+    );
+    assert.equal(conflict.ok, false);
+    if (!conflict.ok) {
+      assert.equal(conflict.problems.length, 1, JSON.stringify(conflict.problems));
+      assert.equal(conflict.problems[0]?.code, 'address_binding_unresolved');
+      assert.equal(conflict.problems[0]?.pointer, '/address_bindings/late/author_case_literal');
+    }
+  }
+});
+
+test('expects[].op supports equals and preserves it through lowerPlanIr and BASE_IR_SCHEMA', () => {
+  const schema = BASE_IR_SCHEMA as any;
+  assert.deepEqual(schema.properties.expects.items.properties.op.enum, ['not_found', 'equals']);
+  assert.deepEqual(schema.properties.address_bindings.additionalProperties.properties.service.properties.proto.enum, ['tcp', 'udp']);
+  const out = lowerPlanIr(
+    {
+      schema: 'plan-ir@1',
+      item: 'eq-item',
+      handling: 'handled',
+      text: 'exact expect',
+      steps: [{ object: 'host0', method: 'shell', args: ['echo 健康检查设置成功'], keywords: {} }],
+      expects: [{ after: 1, op: 'equals', locator: { atom_id: 'a4' } }],
+    },
+    ctx(),
+  );
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return;
+  const expects = (out.payload.slots!.plan[0].data as any).expects;
+  assert.equal(expects.length, 1);
+  assert.equal(expects[0].op, 'equals');
+  assert.equal(expects[0].text, '健康检查设置成功');
+  assert.equal(expects[0].after, 1);
+});
+
+test('cleanup_mode manual prefixes cleanup_ without double prefixing and avoids block ID collisions', () => {
+  const ir = {
+    schema: 'plan-ir@1',
+    item: 'manual-id-prefix',
+    handling: 'handled',
+    text: 'manual cleanup id prefixing',
+    cleanup_mode: 'manual',
+    blocks: [
+      { id: 'b_custom_a', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget custom-a'], keywords: {} } },
+      { id: 'b_custom_b', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget custom-b'], keywords: {} } },
+    ],
+    manual_cleanup_blocks: [
+      { step_or_block_id: 'b_custom_a', call: { object: 'seat0', method: 'command', args: ['clear custom-a'], keywords: {} }, reason: '无规则覆盖A', rationale: '手工清理A' },
+      { step_or_block_id: 'cleanup_b_custom_b', call: { object: 'seat0', method: 'command', args: ['clear custom-b'], keywords: {} }, reason: '无规则覆盖B', rationale: '手工清理B' },
+    ],
+  };
+  const out = lowerPlanIr(ir, ctx());
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return;
+  const blocks = (out.payload.slots!.plan[0].data as any).blocks as Array<{ id: string; cleanup?: boolean; call: { args: string[] } }>;
+  const ids = blocks.map((b) => b.id);
+  assert.equal(new Set(ids).size, ids.length, `expected unique block IDs, got ${JSON.stringify(ids)}`);
+  assert.deepEqual(ids, ['b_custom_a', 'b_custom_b', 'cleanup_b_custom_a', 'cleanup_b_custom_b']);
+  assert.deepEqual(
+    blocks.filter((b) => b.cleanup).map((b) => [b.id, b.call.args[0]]),
+    [['cleanup_b_custom_a', 'clear custom-a'], ['cleanup_b_custom_b', 'clear custom-b']],
+  );
+  assert.deepEqual(out.review_flags, [
+    { block_id: 'cleanup_b_custom_a', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖A' },
+    { block_id: 'cleanup_b_custom_b', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖B' },
+  ]);
+});
+
+test('cleanup_mode manual preserves auto-derived inverse cleanups for uncovered mutating blocks without duplicating covered ones', () => {
+  const ir = {
+    schema: 'plan-ir@1',
+    item: 'manual-mixed-cleanup',
+    handling: 'handled',
+    text: 'manual plus auto inverse cleanup',
+    address_bindings: {
+      client: { role: 'client_host', family: 'ipv4' },
+      vip: { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'client' },
+    },
+    cleanup_mode: 'manual',
+    blocks: [
+      { id: 'b_pool', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget pool add p1'], keywords: {} } },
+      { id: 'b_health', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget health p1 5'], keywords: {} } },
+      { id: 'b_custom', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget custom-thing'], keywords: {} } },
+      { id: 'b_toggle', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['widget feature on ${addr:vip}'], keywords: {} } },
+      { id: 'b_show', kind: 'CONFIG', call: { object: 'seat0', method: 'command', args: ['show widget health'], keywords: {} } },
+    ],
+    manual_cleanup_blocks: [
+      { step_or_block_id: 'b_custom', call: { object: 'seat0', method: 'command', args: ['clear custom-thing'], keywords: {} }, reason: '无规则覆盖', rationale: '手工清理' },
+    ],
+  };
+  const out = lowerPlanIr(ir, ctx());
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return;
+  const blocks = (out.payload.slots!.plan[0].data as any).blocks as Array<{ id: string; cleanup?: boolean; call: { args: string[] } }>;
+  const ids = blocks.map((b) => b.id);
+  assert.equal(new Set(ids).size, ids.length, `expected unique block IDs, got ${JSON.stringify(ids)}`);
+  // Manual cleanup for b_custom + reverse-order auto-derived cleanups for uncovered b_toggle and b_health (b_pool is runner-covered, b_show is read-only).
+  assert.deepEqual(
+    blocks.filter((b) => b.cleanup).map((b) => [b.id, b.call.args[0]]),
+    [
+      ['cleanup_b_custom', 'clear custom-thing'],
+      ['cleanup_b_toggle', 'widget feature off 192.0.2.74'],
+      ['cleanup_b_health', 'no widget health p1'],
+    ],
+  );
+  assert.deepEqual(out.review_flags, [
+    { block_id: 'cleanup_b_custom', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' },
+  ]);
 });

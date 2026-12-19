@@ -56,17 +56,17 @@ function adminForCode(code: string): string | undefined {
     case 'SOURCE_INTEGRITY_UNPROVEN':
       return `用 ${circleHubFromMetadata('restore', { brief: true })} 从备份恢复原件，再用 ${circleHubFromMetadata('records', { brief: true })} 核验摘要，恢复后按原引用重读`;
     case 'SOURCE_UNAVAILABLE':
-      return `核对引用；需要时请内容的主人分享，或按管理员记录恢复读取后按原引用重读；原因只记在管理员记录里。调用记录可用 ${circleHubFromMetadata('logs', { brief: true })}`;
+      return `检查引用；需要时请内容的主人分享，或按管理员记录恢复读取后按原引用重读；原因只记在管理员记录里。调用记录可用 ${circleHubFromMetadata('logs', { brief: true })}`;
     case 'IDENTITY_UNMAPPED':
-      return `在控制台 ${teamPath()} 核对账户与外部身份对应后补齐映射`;
+      return `在控制台 ${teamPath()} 检查账户与外部身份对应后补齐映射`;
     case 'SOURCE_RETRYABLE':
-      return `按给出的下次时刻重读同一来源；仍失败时在控制台 ${connectionsPath()} 核对资源并恢复读取`;
+      return `按给出的下次时刻重读同一来源；仍失败时在控制台 ${connectionsPath()} 检查资源并恢复读取`;
     case 'SOURCE_READ_FAILED':
       return `按所报确定故障，在控制台 ${connectionsPath()} 修复应答或修订，或用 ${circleHubFromMetadata('resource', { brief: true })} 调整接入后重读`;
     case 'SOURCE_READ_LIMIT':
       return `在控制台 ${connectionsPath()} 调整资源声明或缩小读取范围后重新完整读取`;
     case 'SOURCE_REDIRECT_REFUSED':
-      return `在控制台 ${connectionsPath()} 核对来源给出的 Location 与路由声明，修复配置后按原对象重读`;
+      return `在控制台 ${connectionsPath()} 检查来源给出的 Location 与路由声明，修复配置后按原对象重读`;
     case 'AUDIENCE_VISIBILITY_EXCEEDED':
       return `收窄受众，或在控制台 ${teamPath()} 补身份映射，并用 ${circleHubFromMetadata('share', { brief: true })} 覆盖确切内容的分享许可`;
     case 'SPACE_CAPACITY_EXCEEDED':
@@ -80,7 +80,7 @@ function adminForCode(code: string): string | undefined {
     case 'MEMORY_SPACE_LIMIT':
       return `停用旧记忆、缩短标题目录正文，或在控制台 ${settingsPath()} 调整空间字节与篇数限额`;
     case 'MEMORY_TEAM_DISABLED':
-      return `在控制台 ${knowledgePath()} 核对并重新启用原团队记忆后，再提交共享`;
+      return `在控制台 ${knowledgePath()} 检查并重新启用原团队记忆后，再提交共享`;
     default:
       return undefined;
   }
@@ -129,15 +129,15 @@ export function proseByRole(
       case 'unassigned_packs':
         return packListHead(detail!.usable!, detail!.unassigned, detail!.assigned);
       case 'context_unread':
-        return '测试环境的资料尚未读出；状态未知；原因缺资料；下一步由使用者请管理员核对读取权限。';
+        return '测试环境的资料尚未读出；状态未知；原因缺资料；下一步由用户请管理员检查读取权限。';
       case 'contribution_unreadable':
-        return '原文不可读取；状态未知；原因缺资料；下一步由使用者请管理员核对读取权限。';
+        return '原文不可读取；状态未知；原因缺资料；下一步由用户请管理员检查读取权限。';
       case 'content_unread':
-        return '原文尚未读出；状态未知；原因缺资料；下一步由使用者请管理员核对读取权限。';
+        return '原文尚未读出；状态未知；原因缺资料；下一步由用户请管理员检查读取权限。';
       case 'missing_result_record':
-        return '由使用者请管理员核对保存的结果后重新读取';
+        return '由用户请管理员检查保存的结果后重新读取';
       case 'fallback':
-        return '答复正文未能显示；状态未知；原因临时故障；下一步由使用者查看机器可读答复，或请管理员检查。';
+        return '答复正文未能显示；状态未知；原因临时故障；下一步由用户查看机器可读答复，或请管理员检查。';
     }
   }
   switch (kind) {
@@ -146,14 +146,14 @@ export function proseByRole(
       return `${head}需要哪个时用 ${circleHubFromParameters('pack.assign')} 分配，或在控制台 ${teamPath()} 操作。`;
     }
     case 'context_unread':
-      return `测试环境的资料尚未读出；状态未知；原因缺资料；下一步由你在控制台 ${connectionsPath()} 核对读取权限。`;
+      return `测试环境的资料尚未读出；状态未知；原因缺资料；下一步由你在控制台 ${connectionsPath()} 检查读取权限。`;
     case 'contribution_unreadable':
-      return `原文不可读取；状态未知；原因缺资料；下一步由你核对读取权限；需要分配时用 ${circleHubFromParameters('pack.assign')}。`;
+      return `原文不可读取；状态未知；原因缺资料；下一步由你检查读取权限；需要分配时用 ${circleHubFromParameters('pack.assign')}。`;
     case 'content_unread':
-      return `原文尚未读出；状态未知；原因缺资料；下一步由你核对读取权限。`;
+      return `原文尚未读出；状态未知；原因缺资料；下一步由你检查读取权限。`;
     case 'missing_result_record':
-      return `由你核对保存的结果后重新读取；调用记录可用 ${circleHubFromMetadata('logs', { brief: true })}`;
+      return `由你检查保存的结果后重新读取；调用记录可用 ${circleHubFromMetadata('logs', { brief: true })}`;
     case 'fallback':
-      return `答复正文未能显示；状态未知；原因临时故障；下一步由使用者查看机器可读答复，或由你用 ${circleHubFromMetadata('logs', { brief: true })} 检查。`;
+      return `答复正文未能显示；状态未知；原因临时故障；下一步由用户查看机器可读答复，或由你用 ${circleHubFromMetadata('logs', { brief: true })} 检查。`;
   }
 }

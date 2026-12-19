@@ -2,20 +2,23 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-export const WRITER_NAME = 'case-plan-writer';
 export const TOOL_NAME = 'write_case_plans';
+
+// BEGIN GENERATED FROM functions/subagent-roles.ts (CASE_PLAN_WRITER_SPEC)
+export const WRITER_NAME = 'case-plan-writer';
 export const WRITER_TOOLS = ['read_file', 'write_file', 'edit_file', 'ls', 'glob'] as const;
 
 export const WRITER_DESCRIPTION = 'Writes the plan file of one case of a downloaded case-compile run from the case\'s brief. It reads files and writes one file; it cannot grep raw knowledge files, ask the user, or start agents. The write_case_plans tool starts it, one per case; do not start it with task.';
 
 export const WRITER_SYSTEM_PROMPT = [
-  '你是自动化用例的编写者，一次只写一条用例的自动化用例文件。',
+  'You are a test plan writer authoring the automated plan file for a single test case.',
   '',
-  '- 收到的第一条消息给出这条用例的编写简报、要写的文件路径和几个目录。先读完简报，再读技能目录里的 agents/compile-writer.md，按它写自动化用例的规则写。开运行、提交、生成工作簿、上机以及测试环境预订的沿用由主代理按规则处理，编写者不做。',
-  '- 只写一个文件，就是消息里给的路径，内容是这条用例的自动化用例（简报末尾有文件外壳）。不写别的文件，也不往自动化用例目录放任何别的东西。该文件已经存在时，它是这条用例上一轮的自动化用例，先读它。',
-  '- 你没有 grep 和问使用者的工具，也不能开子代理。仅使用简报预选摘录与命令行查证工具，严禁整文件读取或搜索原始 `knowledge/manual.txt`、`knowledge/commands.txt`；定不了的不要猜，写进报告。',
-  '- 最后一条回复就是交给主代理的报告，最多 8 行：写出的文件路径；没定下来的缺口，每条一行，写明缺什么事实、你怎么处理的。不重述自动化用例内容。',
+  '- Your first message gives the authoring brief, target output path, and workspace paths. Read the brief completely, then read agents/compile-writer.md in the skill directory and follow its authoring rules. The coordinator handles run opening, submission, workbook generation, test execution, and booking management.',
+  '- Write only the single target file given in the message (using the plan shell at the end of the brief). Don\'t write other files or add extras to the plans directory. If the target file already exists, it is this case\'s previous round plan—read it first.',
+  '- You have no grep, question, or subagent tools. Use only the brief\'s pre-selected excerpts and CLI lookup tools; don\'t read or search raw `knowledge/manual.txt` or `knowledge/commands.txt`, and report undetermined gaps instead of guessing.',
+  '- Keep your final reply to at most 8 lines for the coordinator: the written file path, and one line per unresolved gap stating what fact is missing and how you handled it. Don\'t repeat the plan contents.',
 ].join('\n');
+// END GENERATED FROM functions/subagent-roles.ts (CASE_PLAN_WRITER_SPEC)
 
 export const TOOL_DESCRIPTION = [
   'Write the plan files of a downloaded case-compile run. It starts one writer per case at the same time, each with its own briefs/<index>.md, waits until all of them have finished and returns each writer\'s report and the plan file it wrote.',
@@ -54,19 +57,19 @@ export function parseArguments(args: Json, workspace: string): { ok: true; value
   };
   const runDirectory = directory('run_directory'), plansDirectory = directory('plans_directory'), skillDirectory = directory('skill_directory');
   if (runDirectory === null || plansDirectory === null || skillDirectory === null) {
-    const missing = [['原始用例目录', runDirectory], ['自动化用例目录', plansDirectory], ['脚本编写所用的技能目录', skillDirectory]].filter(([, value]) => value === null).map(([name]) => name);
+    const missing = [['测试用例目录', runDirectory], ['自动化用例目录', plansDirectory], ['脚本编写所用的 skill 目录', skillDirectory]].filter(([, value]) => value === null).map(([name]) => name);
     return { ok: false, problem: `参数无效：${missing.join('、')}尚未填写目录路径。请补齐必填目录路径后重试。` };
   }
   let only: string[] | null = null;
   if (args.only !== undefined) {
-    if (!Array.isArray(args.only) || !args.only.every((value) => typeof value === 'string' && /^\d+$/.test(value))) return { ok: false, problem: '参数无效：only 必须是数字编号数组。请选择要继续脚本编写的原始用例，填写对应文件名的数字列表后重试。' };
+    if (!Array.isArray(args.only) || !args.only.every((value) => typeof value === 'string' && /^\d+$/.test(value))) return { ok: false, problem: '参数无效：only 必须是数字编号数组。请选择要继续脚本编写的测试用例，填写对应文件名的数字列表后重试。' };
     only = [...new Set(args.only as string[])];
   }
   const notes = new Map<string, string>();
   if (args.notes !== undefined) {
-    if (!isRecord(args.notes)) return { ok: false, problem: '参数无效：notes 格式不对。补充说明请按原始用例编号分别填写后重试。' };
+    if (!isRecord(args.notes)) return { ok: false, problem: '参数无效：notes 格式不对。补充说明请按测试用例编号分别填写后重试。' };
     for (const [index, text] of Object.entries(args.notes)) {
-      if (!/^\d+$/.test(index) || typeof text !== 'string' || text.trim() === '' || Array.from(text).length > NOTE_CHARS) return { ok: false, problem: `参数无效：第 ${index} 份原始用例的补充说明格式或字数不合规。请填写 1 到 ${NOTE_CHARS} 字后重试。` };
+      if (!/^\d+$/.test(index) || typeof text !== 'string' || text.trim() === '' || Array.from(text).length > NOTE_CHARS) return { ok: false, problem: `参数无效：第 ${index} 份测试用例的补充说明格式或字数不合规。请填写 1 到 ${NOTE_CHARS} 字后重试。` };
       notes.set(index, text);
     }
   }
@@ -85,12 +88,12 @@ export function planFileName(item: string): string {
 export function planFanOut(input: { cases: readonly RunCase[]; only: readonly string[] | null; notes: ReadonlyMap<string, string>; plansDirectory: string; existing: ReadonlySet<string>; fileOfItem?: ReadonlyMap<string, string> }): { planned: PlannedCase[]; skipped: SkippedCase[]; problems: string[] } {
   const planned: PlannedCase[] = [], skipped: SkippedCase[] = [], problems: string[] = [];
   const only = input.only;
-  for (const index of only ?? []) if (!input.cases.some((value) => sameIndex(value.index, index))) problems.push(`不存在：本次脚本编写没有第 ${index} 份原始用例。请核对 items 目录中的文件编号后重填 only。`);
+  for (const index of only ?? []) if (!input.cases.some((value) => sameIndex(value.index, index))) problems.push(`不存在：本次脚本编写没有第 ${index} 份测试用例。请检查 items 目录中的文件编号后重填 only。`);
   for (const value of input.cases) {
     if (only !== null && !only.some((index) => sameIndex(index, value.index))) continue;
     const item = isRecord(value.item) && typeof value.item.id === 'string' && value.item.id !== '' ? value.item.id : null;
-    if (item === null) { skipped.push({ index: value.index, item: null, reason: value.unreadable ?? `第 ${value.index} 份原始用例缺少编号` }); continue; }
-    if (value.brief === null || value.brief.trim() === '') { skipped.push({ index: value.index, item, reason: `第 ${value.index} 份原始用例缺少重组后的用例或手册；下一步由主代理补齐资料再继续脚本编写` }); continue; }
+    if (item === null) { skipped.push({ index: value.index, item: null, reason: value.unreadable ?? `第 ${value.index} 份测试用例缺少编号` }); continue; }
+    if (value.brief === null || value.brief.trim() === '') { skipped.push({ index: value.index, item, reason: `第 ${value.index} 份测试用例缺少重组后的用例或手册；下一步由主代理补齐资料再继续脚本编写` }); continue; }
     const fields = isRecord(value.item) && isRecord(value.item.fields) ? value.item.fields : {};
     const file = input.fileOfItem?.get(item) ?? planFileName(item);
     const note = [...input.notes].find(([index]) => sameIndex(index, value.index))?.[1] ?? null;
@@ -99,10 +102,10 @@ export function planFanOut(input: { cases: readonly RunCase[]; only: readonly st
   const seen = new Map<string, string>();
   for (const value of planned) {
     const earlier = seen.get(value.item);
-    if (earlier !== undefined) problems.push(`已被占用：第 ${earlier} 份和第 ${value.index} 份原始用例相同，每条原始用例只能有一份自动化用例。请保留一份后重试。`);
+    if (earlier !== undefined) problems.push(`已被占用：第 ${earlier} 份和第 ${value.index} 份测试用例相同，每条测试用例只能有一份自动化用例。请保留一份后重试。`);
     seen.set(value.item, value.index);
   }
-  for (const index of input.notes.keys()) if (!planned.some((value) => sameIndex(value.index, index))) problems.push(`参数无效：第 ${index} 份原始用例不在本次脚本编写中。请删除它的补充说明后重试。`);
+  for (const index of input.notes.keys()) if (!planned.some((value) => sameIndex(value.index, index))) problems.push(`参数无效：第 ${index} 份测试用例不在本次脚本编写中。请删除它的补充说明后重试。`);
   return { planned, skipped, problems };
 }
 
@@ -110,10 +113,10 @@ export function writerMessage(value: PlannedCase, where: { runDirectory: string;
   return [
     `脚本编写 ${value.index}：${value.title === '' ? value.item : value.title}`,
     '',
-    `原始用例 ${value.item}。`,
+    `测试用例 ${value.item}。`,
     `运行下载目录：${where.runDirectory}（items/${value.index}.json 是这条用例，briefs/${value.index}.md 是下面的简报，knowledge/ 和 sources/ 也在其中）。`,
-    `技能目录：${where.skillDirectory}（agents/compile-writer.md 是写自动化用例的规则，slots.schema.json（在技能根目录，不在 tables/）和 examples/submit-result.json 是自动化用例的形状，可用 tools/check-plan.ts --file <文件路径> 本地核对）。`,
-    `要写的文件：${value.path}。${value.exists ? '它已经存在，是这条用例上一轮的自动化用例，先读它；返工的规矩见技能目录里 tools/delivery.md 的第 1 步。' : '它还不存在。'}`,
+    `skill 目录：${where.skillDirectory}（agents/compile-writer.md 是写自动化用例的规则，slots.schema.json（在 skill 根目录，不在 tables/）和 examples/submit-result.json 是自动化用例的形状，可用 tools/check-plan.ts --file <文件路径> 本地检查）。`,
+    `要写的文件：${value.path}。${value.exists ? '它已经存在，是这条用例上一轮的自动化用例，先读它；返工的规矩见 skill 目录里 tools/delivery.md 的第 1 步。' : '它还不存在。'}`,
     '只写这一个文件。最后一条回复是给主代理的报告，格式照系统提示。',
     ...(value.note === null ? [] : ['', '## 主代理的补充', '', value.note]),
     '',
@@ -152,7 +155,7 @@ export function checkPlanFile(bytes: Uint8Array | null, item: string): PlanFileS
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) { return { state: 'bad', reason: `不是合法的 JSON（${error instanceof Error ? oneLine(error.message, ERROR_CHARS) : '无法解析'}）` }; }
   if (!isRecord(value) || typeof value.item !== 'string' || value.item === '' || typeof value.handling !== 'string') return { state: 'bad', reason: '不是完整的自动化用例，请按脚本编写说明补齐' };
-  if (value.item !== item) return { state: 'bad', reason: `不是这条原始用例的自动化用例，请按下载的原始用例重写` };
+  if (value.item !== item) return { state: 'bad', reason: `不是这条测试用例的自动化用例，请按下载的测试用例重写` };
   return { state: 'ok' };
 }
 
@@ -184,7 +187,7 @@ async function plansByItem(directory: string, names: Iterable<string>): Promise<
     try { value = JSON.parse(await readFile(join(directory, name), 'utf8')); } catch { continue; }
     if (!isRecord(value) || typeof value.item !== 'string' || value.item === '') continue;
     const earlier = found.get(value.item);
-    if (earlier !== undefined) throw new FanOutProblem(`已被占用：自动化用例目录里 ${earlier} 和 ${name} 对应同一条原始用例。请使用者决定保留哪份自动化用例，移走另一份后继续脚本编写。`);
+    if (earlier !== undefined) throw new FanOutProblem(`已被占用：自动化用例目录里 ${earlier} 和 ${name} 对应同一条测试用例。请用户决定保留哪份自动化用例，移走另一份后继续脚本编写。`);
     found.set(value.item, name);
   }
   return found;
@@ -192,9 +195,9 @@ async function plansByItem(directory: string, names: Iterable<string>): Promise<
 
 async function readRunCases(directory: string): Promise<RunCase[]> {
   let names: string[];
-  try { names = await readdir(join(directory, 'items')); } catch { throw new FanOutProblem(`不存在：原始用例目录 ${directory} 中没有原始用例。请先下载本次脚本编写的原始用例后重试。`); }
+  try { names = await readdir(join(directory, 'items')); } catch { throw new FanOutProblem(`不存在：测试用例目录 ${directory} 中没有测试用例。请先下载本次脚本编写的测试用例后重试。`); }
   const files = names.filter((name) => /^\d+\.json$/.test(name)).sort((a, b) => Number(a.slice(0, -5)) - Number(b.slice(0, -5)));
-  if (!files.length) throw new FanOutProblem(`不存在：${join(directory, 'items')} 里没有 <序号>.json。请先下载或核对原始用例目录后重试。`);
+  if (!files.length) throw new FanOutProblem(`不存在：${join(directory, 'items')} 里没有 <序号>.json。请先下载或检查测试用例目录后重试。`);
   const out: RunCase[] = [];
   for (const name of files) {
     const index = name.slice(0, -'.json'.length);
@@ -220,7 +223,7 @@ export interface FanOutResult {
 export async function writeCasePlans(options: { args: Arguments; runWriter: RunWriter; signal: AbortSignal; limit: number; progress?: (done: number, total: number) => void }): Promise<FanOutResult> {
   const { args } = options;
   const skill = await stat(join(args.skillDirectory, 'SKILL.md')).catch(() => null);
-  if (skill === null || !skill.isFile()) throw new FanOutProblem(`不存在：技能目录 ${args.skillDirectory} 中没有脚本编写说明。请选择已经安装的脚本编写技能后重试。`);
+  if (skill === null || !skill.isFile()) throw new FanOutProblem(`不存在：skill 目录 ${args.skillDirectory} 中没有脚本编写说明。请选择已经安装的脚本编写 skill 后重试。`);
   const cases = await readRunCases(args.runDirectory);
   try { await mkdir(args.plansDirectory, { recursive: true }); } catch { throw new FanOutProblem(`无权限：自动化用例目录 ${args.plansDirectory} 无法写入。请选择可写的工作目录路径后重试。`); }
   const before = await stamps(args.plansDirectory);
@@ -238,7 +241,7 @@ export async function writeCasePlans(options: { args: Arguments; runWriter: RunW
   for (const [at, value] of plan.planned.entries()) {
     const outcome = outcomes[at] as Outcome<string>;
     const base = { index: value.index, item: value.item, ...(value.title === '' ? {} : { title: value.title }) };
-    if (outcome.state === 'skipped') { results.push({ ...base, status: 'not_started', note: '脚本编写已停止，这条原始用例尚未开始编写' }); continue; }
+    if (outcome.state === 'skipped') { results.push({ ...base, status: 'not_started', note: '脚本编写已停止，这条测试用例尚未开始编写' }); continue; }
     const bytes = await readFile(value.path).catch(() => null);
     const state = checkPlanFile(bytes, value.item);
     const digest = bytes === null ? null : sha256(bytes);
@@ -247,7 +250,7 @@ export async function writeCasePlans(options: { args: Arguments; runWriter: RunW
     const said = report.length === 0 ? {} : { report: report.slice(0, REPORT_CHARS).join(''), ...(report.length > REPORT_CHARS ? { report_clipped: true } : {}) };
     if (outcome.state === 'failed') {
       const why = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
-      results.push({ ...base, status: 'error', note: `脚本编写未完成。原因临时故障，${oneLine(why, ERROR_CHARS)}${state.state === 'ok' ? '；编写模型已经写出一份自动化用例，下一步由编写模型核对内容' : ''}`, ...(state.state === 'ok' ? file : {}) });
+      results.push({ ...base, status: 'error', note: `脚本编写未完成。原因临时故障，${oneLine(why, ERROR_CHARS)}${state.state === 'ok' ? '；编写模型已经写出一份自动化用例，下一步由编写模型检查内容' : ''}`, ...(state.state === 'ok' ? file : {}) });
     } else if (state.state === 'missing') results.push({ ...base, status: 'no_file', note: `编写模型已答复，但自动化用例文件 ${value.path} 不存在`, ...said });
     else if (state.state === 'bad') results.push({ ...base, status: 'bad_file', note: `${value.path} ${state.reason}`, ...file, ...said });
     else if (earlier.get(value.file) === digest) results.push({ ...base, status: 'unchanged', note: `${value.path} 在脚本编写前后一字未变，请查看编写模型说明后继续脚本编写`, ...file, ...said });
@@ -267,7 +270,7 @@ function resultOf(cases: CaseResult[], started: number, limit: number, plansDire
   const summary = (started === 0 ? '没有启动编写者' : `${started} 个编写者${narrowed ? `，最多同时 ${limit} 个` : '，同时开始'}：${counts.written} 份自动化用例已写出`)
     + (open > 0 ? `，${open} 个要处理` : '') + (counts.not_started > 0 ? `${started === 0 ? '：' : '，'}${counts.not_started} 条没有启动` : '') + (stray.length > 0 ? `，自动化用例目录里多出 ${stray.length} 个不属于任何用例的文件` : '') + '。';
   const next = open + counts.not_started + stray.length === 0 ? undefined
-    : `下一步查看各条原始用例的原因和编写模型说明，再选择尚未写好的原始用例继续脚本编写。${stray.length > 0 ? '自动化用例目录中多出的文件可能被当作自动化用例，请在脚本合并前移走。' : ''}`;
+    : `下一步查看各条测试用例的原因和编写模型说明，再选择尚未写好的测试用例继续脚本编写。${stray.length > 0 ? '自动化用例目录中多出的文件可能被当作自动化用例，请在脚本合并前移走。' : ''}`;
   return { summary, plans_directory: plansDirectory, concurrency: narrowed ? limit : 'all', counts, cases, stray_files: stray, ...(next === undefined ? {} : { next }) };
 }
 
@@ -286,7 +289,7 @@ export interface ExtensionApi {
   registerMiddleware(handler: ModelMiddlewareLike, slot?: 'model_call' | 'tool_boundary' | 'after_model'): void;
 }
 
-const NO_TASK_TOOL = '暂时不可用：没有取到客户端的 task 工具（这个客户端版本不让扩展启动子代理，或本次会话没有 task 工具），所以不能由代码同时派出编写者，什么都没有启动。不要自己分组派发；告诉使用者，并按技能说明用 task 工具一条原始用例一个子代理、同时派出。';
+const NO_TASK_TOOL = '暂时不可用：没有取到客户端的 task 工具（这个客户端版本不让扩展启动子代理，或本次会话没有 task 工具），所以不能由代码同时派出编写者，什么都没有启动。不要自己分组派发；告诉用户，并按 skill 说明用 task 工具一条测试用例一个子代理、同时派出。';
 
 export function register(api: ExtensionApi): void {
   let task: TaskTool | null = null;

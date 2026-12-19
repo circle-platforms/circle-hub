@@ -8,6 +8,7 @@ import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as fidelityApi from '../functions/fidelity.ts';
 import { fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isPlanIr, lowerIrPlansForSubmit } from '../functions/plan-ir.ts';
@@ -31,7 +32,7 @@ export async function planItems(directory: string): Promise<Array<{ [key: string
 
 const SHOWN_CHARS = 12_000;
 
-export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `原始用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按原始用例继续编写；声明跳过不是已核验的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。`).join('\n') + '\n';
+export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `测试用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。`).join('\n') + '\n';
 
 export function parsedPlanFile(name: string, bytes: Uint8Array): unknown {
   let text: string;
@@ -85,16 +86,84 @@ export function localFidelityBlocks(
   return blocks;
 }
 
-async function runItems(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Map<string, HeldRunItem>> {
+export type BriefDigestV2 = (item: string, original: unknown, plan: unknown) => string | null;
+
+export function parseRunPackVersion(pack: unknown): string | null {
+  if (typeof pack !== 'string') return null;
+  const at = pack.lastIndexOf('@');
+  if (at < 0) return null;
+  const version = pack.slice(at + 1).trim();
+  return /^\d+\.\d+\.\d+/.test(version) ? version : null;
+}
+
+function isPre331Version(version: string | null): boolean {
+  if (!version) return false;
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major < 3 || (major === 3 && minor < 31);
+}
+
+function defaultBriefDigestV2(): BriefDigestV2 | undefined {
+  const candidate = (fidelityApi as Record<string, unknown>).briefDigestV2;
+  return typeof candidate === 'function' ? (candidate as BriefDigestV2) : undefined;
+}
+
+function applyPre331FidelityMarkers(fidelity: Record<string, unknown>): void {
+  if (isRecord(fidelity.model_disclosure)) {
+    if (fidelity.model_disclosure.status === 'unconfirmed') fidelity.model_disclosure.status = '未确认';
+    if (fidelity.model_disclosure.decided_by === 'model') fidelity.model_disclosure.decided_by = '模型';
+  }
+  if (Array.isArray(fidelity.steps)) {
+    for (const step of fidelity.steps) {
+      if (!isRecord(step) || !isRecord(step.model_judgment)) continue;
+      if (step.model_judgment.status === 'unconfirmed') step.model_judgment.status = '未确认';
+      if (step.model_judgment.decided_by === 'model') step.model_judgment.decided_by = '模型';
+    }
+  }
+}
+
+export function formatFidelityForRunPack(
+  items: readonly Record<string, unknown>[],
+  held: ReadonlyMap<string, HeldRunItem>,
+  packVersion: string | null,
+  computeBriefDigestV2: BriefDigestV2 | undefined = defaultBriefDigestV2(),
+): Array<Record<string, unknown>> {
+  if (!isPre331Version(packVersion)) return items as Array<Record<string, unknown>>;
+  const cloned = structuredClone(items) as Array<Record<string, unknown>>;
+  for (const record of cloned) {
+    if (!planStateOf(record).process) continue;
+    const data = planDataOf(record);
+    if (!isRecord(data) || !isRecord(data.fidelity)) continue;
+    const id = String(record.item);
+    const info = held.get(id);
+    if (info && computeBriefDigestV2) {
+      const { fidelity: _ignored, ...plan } = data;
+      const digestV2 = computeBriefDigestV2(id, info.recomposition, plan);
+      if (typeof digestV2 === 'string' && digestV2) data.fidelity.brief_sha256 = digestV2;
+    }
+    applyPre331FidelityMarkers(data.fidelity);
+  }
+  return cloned;
+}
+
+async function runItems(
+  origin: string,
+  bearer: string,
+  run: string,
+  retry?: RetryControl,
+): Promise<{ held: Map<string, HeldRunItem>; packVersion: string | null }> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry)));
-  if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的原始用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
   const late = await fetchLate(origin, bearer, run, retry);
-  return new Map(value.run.items.filter(isRecord).map((item) => {
+  const held = new Map(value.run.items.filter(isRecord).map((item) => {
     const fields = isRecord(item.fields) ? item.fields : {};
     const label = [fields.autoid, fields.title].filter((text) => typeof text === 'string' && text).join(' ') || '编号和标题未知';
     const recomposition = recompositionRecordOf(item, late);
     return [String(item.id), { label, recomposition }];
   }));
+  return { held, packVersion: parseRunPackVersion(value.run.pack) };
 }
 
 export interface SubmitPlansResult {
@@ -118,22 +187,23 @@ export async function submitPlansDir(
   }
   let origin: string;
   try { origin = hubOrigin(input.hub); }
-  catch { throw new ExitFailure('invalid_parameters', '--hub 不是可用的 HTTP(S) Hub 地址', '核对 Hub 地址并重试；令牌仅从标准输入传入', { path: '--hub', legal_form: '--hub <HTTP(S) Hub 地址>', exitCode: SYSEXITS.EX_USAGE }); }
+  catch { throw new ExitFailure('invalid_parameters', '--hub 不是可用的 HTTP(S) Hub 地址', '检查 Hub 地址并重试；令牌仅从标准输入传入', { path: '--hub', legal_form: '--hub <HTTP(S) Hub 地址>', exitCode: SYSEXITS.EX_USAGE }); }
   const expanded = await expandPlanFiles(input.plans);
   const files = await planItems(input.plans);
-  const held = await runItems(origin, input.bearer, input.run, retry);
+  const { held, packVersion } = await runItems(origin, input.bearer, input.run, retry);
   const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
-  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条原始用例；请使用下载的原始用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条测试用例；请使用下载的测试用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
   if (items.some(isPlanIr)) await lowerIrPlansForSubmit(origin, input.bearer, input.run, items, retry);
   const fidelityBlocks = localFidelityBlocks(items, held);
   if (fidelityBlocks.length) {
     const detail = fidelityBlocks.map((b) => `- ${b.label}（${b.item}）：${b.problem.message}`).join('\n');
-    throw new CallFailure('invalid_parameters', `以下 ${fidelityBlocks.length} 份自动化用例尚未完成场景保真审计，未发往 Hub（不占修复次数；Hub 的核对结论仍为准）：\n`
+    throw new CallFailure('invalid_parameters', `以下 ${fidelityBlocks.length} 份自动化用例尚未完成场景保真审计，未发往 Hub（不占修复次数；Hub 的检查结论仍为准）：\n`
       + `${detail}。\n`
-      + '请经流水线 pipeline.ts 走完场景保真核对并将 .verdict.json 并入自动化用例（data.fidelity）后再重跑 submit-plans.ts',
+      + '请经流水线 `pipeline.ts` 走完场景保真检查并将 `.verdict.json` 并入自动化用例（`data.fidelity`）后再重跑 `submit-plans.ts`',
       "请先由流水线完成保真简报计算、独立审计和 data.fidelity 并入，再重试 submit-plans.ts");
   }
-  const { text, failed } = await submitResultRetrying(origin, input.bearer, { run: input.run, model: input.model, items }, retry);
+  const outboundItems = formatFidelityForRunPack(items, held, packVersion);
+  const { text, failed } = await submitResultRetrying(origin, input.bearer, { run: input.run, model: input.model, items: outboundItems }, retry);
   const answerPath = join(input.plans, `answer-${Date.now()}.txt`);
   await writeFile(answerPath, Buffer.from(text), { flag: 'wx', mode: 0o600 });
   const skippedLabels = items.filter((item) => item.handling === 'skipped').map((item) => held.get(String(item.item))!.label);
@@ -142,7 +212,7 @@ export async function submitPlansDir(
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
-    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false }, 'node <技能目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>]');
+    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>]');
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
     let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {

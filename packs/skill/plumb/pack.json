@@ -1,22 +1,22 @@
 {
   "schema": "pack@1",
   "id": "plumb",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "kind": "skill",
   "title": "Plumb 判断客户端",
   "description": "在客户端查 Plumb 推理网关的模型与就绪状态、唤醒后端或提交判别题时使用；工具受 TLS 与主机锁定约束，另有供工作流内嵌的客户端模块，不代 Hub 调用模型。",
   "embeds": [
     {
       "pack": "run-tools",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "module": "http-resilience"
     }
   ],
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d061201843ab6cb69cf6c1cad43a65205978380da3d3642b3d90f241cb8972c1",
-      "size": 1589
+      "sha256": "1a712bc32d0d88255be474b39c76b705e667101fc875df6625d5f45f8e57a1bc",
+      "size": 1958
     },
     {
       "path": "examples/choice-node.json",
@@ -30,8 +30,8 @@
     },
     {
       "path": "examples/sequence-fidelity.json",
-      "sha256": "b5f2f8aa169d95367e6c06e8577cf207c2617e273acebd1f6eb7efdb5beb7106",
-      "size": 380
+      "sha256": "cf96a05f56de8d1b8e65f8a61b954044a19f9ef479167b9edd1537e8c5dcff0a",
+      "size": 394
     },
     {
       "path": "functions/generated/skills/run-tools/http-resilience/index.ts",
@@ -40,13 +40,13 @@
     },
     {
       "path": "functions/modules/plumb-client/cache.ts",
-      "sha256": "e83c2d3f6dfbf6b1cdf8e929de19c5afbc1a069efe068f6cb5a2b51663256f84",
-      "size": 3217
+      "sha256": "ede3fe1a4f43f73b92e50d032c4906dbd4fca9e98ea2943b06df09203527cbf1",
+      "size": 4140
     },
     {
       "path": "functions/modules/plumb-client/client.ts",
-      "sha256": "e2e746c90e1123b7e05d0a01dcdfba776ebe3c5f5fe05fde8297c94f0a52aa68",
-      "size": 44495
+      "sha256": "b765ce0370298471839f04a8a6e7c58f2dbb9492c805b77ac04f590cc3eee7d4",
+      "size": 45490
     },
     {
       "path": "functions/modules/plumb-client/gateway-limits.ts",
@@ -65,8 +65,8 @@
     },
     {
       "path": "functions/modules/plumb-client/types.ts",
-      "sha256": "63636260eb20ff9fac68e570f41b5a3591912272076e4cb604b15cbd6166b9ed",
-      "size": 7330
+      "sha256": "dd6eb2c05a25509d0420b1d0f51d3112b403e1a06ec977e8f94c87993de57a30",
+      "size": 7333
     },
     {
       "path": "skill.json",
@@ -75,13 +75,13 @@
     },
     {
       "path": "tools/plumb.cli.json",
-      "sha256": "c38e42346bece0c2cb6d1283bfacabbf85d8fee2059d7a21b4270f4ce54869ff",
-      "size": 4566
+      "sha256": "9653f74ca469d36db5e887ebca7bb72a2ce1403a5267453e93560b3ef2bcba42",
+      "size": 4570
     },
     {
       "path": "tools/plumb.ts",
-      "sha256": "fec67af8c360ddc2941bd6617546aab981a694e1a429209836157100c08ca902",
-      "size": 16708
+      "sha256": "dcfaafd6f62c908999766a3ff1ca2ebc2c08bf471aa0c5bc8423e26329962684",
+      "size": 16707
     }
   ]
 }

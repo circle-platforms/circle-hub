@@ -37,7 +37,7 @@ describe('the synthetic install profile', () => {
       const parsed = parseListing(listing(build, file) as unknown as Parameters<typeof parseListing>[0]);
       assert.equal(parsed.builds.length, 1, JSON.stringify(parsed.warnings));
       assert.equal(parsed.builds[0].files.image?.name, file, `${extension}: ${JSON.stringify(parsed.warnings)}`);
-      assert.ok(!parsed.warnings.some((warning) => warning.includes('资产角色未核对')), JSON.stringify(parsed.warnings));
+      assert.ok(!parsed.warnings.some((warning) => warning.includes('资产角色未')), JSON.stringify(parsed.warnings));
     }
   });
 

@@ -143,7 +143,7 @@ async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = 
   return { run: second.run!.run, result, ref, sent };
 }
 async function settled(v: { run: string; result: z.infer<typeof SubmitResultOutput> | null }): Promise<JobStatus> {
-  const note = v.result?.dispatch?.[0]; assert.ok(note?.job, JSON.stringify(v.result?.dispatch)); assert.match(note.text, /已按工作流的规定自动开始上机验证/);
+  const note = v.result?.dispatch?.[0]; assert.ok(note?.job, JSON.stringify(v.result?.dispatch)); assert.match(note.text, /已按工作流的规定自动开始测试执行/);
   let read: unknown;
   for (let i = 0; i < 600; i++) {
     const job = (await readRunJobs(bed.hub.records, dispatch(), bed.hub.admin.principal, v.run)).find(row => row.job === note.job); read = job;
@@ -248,9 +248,9 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const none = await client.call('list_task_packs',args);
     assert.equal(none.isError,true);
     assert.equal(none.out.errors[0].code,'SOURCE_READ_FAILED');
-    assert.equal(none.text.split('供模型引用')[0].trim(),'暂时不可用：本次预订没有可用的执行器登记。请管理员核对执行器登记。');
+    assert.equal(none.text.split('供模型引用')[0].trim(),'暂时不可用：本次预订没有可用的执行器登记。请管理员检查执行器登记。');
     assert.match(none.out.errors[0].message,/执行器登记/);
-    assert.equal(none.out.errors[0].fix,'请管理员核对执行器登记');
+    assert.equal(none.out.errors[0].fix,'请管理员检查执行器登记');
     assert.ok(!none.text.includes(bad.id) && !none.text.includes(key));
   });
 
@@ -514,7 +514,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     for (const key of missing) assert.ok(explanation.lease_coverage?.missing_fact?.includes(key),`administrator receives ${key}`);
     assert.equal(note.text.includes(note.job!),false);assert.doesNotMatch(note.text,/boundary_refused/);
     const [earlier, again] = (await client.call('submit_result', v.sent!)).out.dispatch ?? [];
-    assert.equal(earlier?.job, note.job, JSON.stringify(earlier)); assert.match(earlier.text, /^不存在：.*未发出.*预订.*这次重交 Hub 已再试/);
+    assert.equal(earlier?.job, note.job, JSON.stringify(earlier)); assert.match(earlier.text, /^不存在：.*未发出.*预订.*这次重新提交 Hub 已再试/);
     assert.ok(again?.job && again.job !== note.job, JSON.stringify(again)); assert.match(again.text, /^不存在：.*预订/);
     assert.equal(submissions, before);
     await release(partial);
@@ -523,7 +523,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const booked=await booking(),p=await plan(booked),before=submissions;
     const workflows=dispatch().options.workflows,read=workflows.byDigest.bind(workflows);
     const legacy=()=>{workflows.byDigest=async digest=>{const workflow=await read(digest);if(!workflow)return workflow;return {...workflow,readJson:async path=>{const value=await workflow.readJson(path);if(path!=='requirements.json')return value;const {effects,...legacy}=value as Record<string,unknown>;return legacy;}};};};
-    try{const v=await verify(p,0,false,legacy);assert.ok((v.result?.dispatch??[]).every(note=>/^上机验证没有发出/.test(note.text)),JSON.stringify(v.result?.dispatch));assert.equal(submissions,before,'the accepted submission dispatched nothing');
+    try{const v=await verify(p,0,false,legacy);assert.ok((v.result?.dispatch??[]).every(note=>/^测试执行没有发出/.test(note.text)),JSON.stringify(v.result?.dispatch));assert.equal(submissions,before,'the accepted submission dispatched nothing');
       const state=await dispatch().dispatch(bed.hub.admin.principal,v.run,executor);assert.equal(state.outcome,'not_dispatched');const event=(await dispatch().journal.events(state.job)).find(e=>e.body.detail.phase==='boundary_refused')!;assert.equal(event.body.error_code,'EFFECT_NOT_ALLOWED');assert.equal(event.body.detail.boundary_clause,1);assert.equal(submissions,before);}
     finally{workflows.byDigest=read;await release(booked);}
   });
@@ -556,7 +556,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }], JSON.stringify(state));
       const text = (await client.call('submit_result', v.sent!)).out.dispatch?.[0]?.text ?? '';
       assert.match(text, /已结束/); assert.doesNotMatch(text, /还在进行/);
-      assert.match(text, /核对项目 \/seats.*至少数量/);assert.match(text,/请管理员/);
+      assert.match(text, /检查项目 \/seats.*至少数量/);assert.match(text,/请管理员/);
       assert.equal(text.includes(state.job),false);assert.doesNotMatch(text,/boundary_refused|circle-hub/);
       assert.equal(submissions, before);
     }
@@ -573,7 +573,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal(refusal.body.error_code,'EFFECT_BUDGET_EXHAUSTED');assert.equal(refusal.body.detail.boundary_clause,4);assert.equal(refusal.body.detail.effect_row,'submit_verified_workbook');
     assert.equal((await dispatch().status(bed.hub.admin.principal,frozen.job)).frozen,true,'a new budget refusal never unfreezes the original effect');
     const whileFrozen=await verify(await plan(booked,1),1);
-    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));assert.match(String(whileFrozen.result?.dispatch?.[0]?.text),/上机验证没有发出|没有发出/);
+    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));assert.match(String(whileFrozen.result?.dispatch?.[0]?.text),/测试执行没有发出|没有发出/);
     await assert.rejects(dispatch().dispatch(bed.hub.admin.principal,whileFrozen.run,executor),/冻结|占用/);
     assert.equal(submissions,before+1);
     assert.deepEqual(latest.ids, [ids[0]], 'the next authored case has not been dispatched');

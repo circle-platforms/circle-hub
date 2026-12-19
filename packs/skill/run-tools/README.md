@@ -1,4 +1,4 @@
-# 运行工具通用技能包（run-tools）
+# 运行工具通用 skill 包（run-tools）
 
 - `functions/modules/hub-client/`：仅依赖 Node 内置模块，供工作流经 `embeds` 下载运行、知识根（`knowledge/`）及分文件提交。
 - `functions/modules/http-resilience/`：统一 HTTP 弹性重试（Full Jitter 退避、`Retry-After`、409 冲突重读、`423/429/503` 重试、非重试状态快败、`EndpointCircuitBreaker`、`ResilienceClock`）与报错/脱敏工具。

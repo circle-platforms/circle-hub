@@ -2,7 +2,7 @@
   "id": "shape_invalid",
   "source": "author",
   "check": "draft_shape",
-  "note": "起草用例缺少标题、步骤和期望结果且优先级越界",
+  "note": "起草用例缺少标题、步骤和预期结果且优先级越界",
   "subject": {
     "item": "74001",
     "slots": {

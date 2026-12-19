@@ -22,7 +22,7 @@ of the whole view and the thresholds as advisory signals.
 ## The answer
 
 - **Items** are the (line, module) groups of the view: id = `<line>/<module>` (`unplaced` for a null line or module),
-  label = the pair, summary at most 200 characters (`用例 20 个；无期望结果 1 个（5.0%）；含糊期望 1 个（5.0%）；负面用例 1 个（5.0%）`).
+  label = the pair, summary at most 200 characters (`用例 20 个；无预期结果 1 个（5.0%）；含糊预期结果 1 个（5.0%）；负面用例 1 个（5.0%）`).
 - **board** (per item): always support, the metrics as claim data — counts and the ratios as exact fractions `{num, den}`,
   plus numbers rounded (4 decimal places) for display only. Nothing is rounded before the final ratio.
 - **thresholds** (per item, advisory): a refutation with `quality-board.missing_expected`, `quality-board.vague_expected` or
@@ -155,9 +155,9 @@ registers this pack and `--check` locks that snapshot. For example, the same syn
 has five distinct case contents, two with a tree position and three without, while four lack
 command ownership. The board still reports four.
 
-标签按 resource-tags@1 的精确原文闭集读取，保留 resource 原值。闭集外是提示档结构违规“未声明的标签”；大小写、全半角与同义词不相等。非法声明不进入正反向比例分母。此版本替代旧关键词规则，历史结果不改写；应以新包重产新根与新运行。本次续接按所有者指令未运行验证。
+标签按 resource-tags@1 的精确原文闭集读取，保留 resource 原值。闭集外是提示档结构违规“未声明的标签”；大小写、全半角与同义词不相等。非法声明不进入正反向比例分母。此版本替代旧关键词规则，历史结果不改写；应以新包重产新根与新运行。本次续接按所有者指令未执行验证。
 
-R3：含糊期望不再由词表或生产器布尔决定。case-review 逐用例提交全部期望叶子的逐字引文及判断，由 Hub 核验身份、路径和引文；不可读原件保持未知并补读。quality-board 仅接 Hub 绑定的同根、同原件、已受理且有效的 case-review 记录；重复回执去重，同原件相互冲突的判断单计冲突并留在未判断中，不挑最后一句。含糊率分母仅为已判断数；零分母显示未判断并补评审，不能显示 0% 或判阈值通过。资源类型比例另按精确声明分母计算。旧结果不改写，新版本须重产新根和评审后再开看板。本次续接未运行验证。
+R3：含糊预期结果不再由词表或生产器布尔决定。case-review 逐用例提交全部预期结果叶子的逐字引文及判断，由 Hub 核验身份、路径和引文；不可读原件保持未知并补读。quality-board 仅接 Hub 绑定的同根、同原件、已受理且有效的 case-review 记录；重复回执去重，同原件相互冲突的判断单计冲突并留在未判断中，不挑最后一句。含糊率分母仅为已判断数；零分母显示未判断并补评审，不能显示 0% 或判阈值通过。资源类型比例另按精确声明分母计算。旧结果不改写，新版本须重产新根和评审后再开看板。本次续接未执行验证。
 
 ## 合线（2.0.12，2026-11-04）
 

@@ -154,7 +154,7 @@ const kindCell = (tool: DeclaredTool): Html => {
   const kinds: Html[] = [];
   if (tool.readOnly === true) kinds.push(chip('只读', 'judgment'));
   else if (tool.readOnly === false) kinds.push(chip('会改动', 'incomplete'));
-  if (tool.asksFirst) kinds.push(chip('先问使用者', 'judgment'));
+  if (tool.asksFirst) kinds.push(chip('先问用户', 'judgment'));
   return kinds.length === 0 ? unknown('这个工具没有声明它只读还是会改动') : html`<span class="ch-actions">${kinds.flatMap((kind, index) => (index === 0 ? [kind] : [' ', kind]))}</span>`;
 };
 
@@ -171,7 +171,7 @@ async function toolsSection(ctx: PageContext, row: ComponentRow, since: string, 
   try {
     listed = await declaredTools(row.component!, ctx.principal);
   } catch (error) {
-    log(`组件页没有读到组件「${row.component!.id}」的工具列表：${error instanceof Error ? error.name : 'Error'}`);
+    log(`组件页没有读到组件“${row.component!.id}”的工具列表：${error instanceof Error ? error.name : 'Error'}`);
     return html`<h3 class="ch-section-label">工具</h3><p class="ch-meta">${UNKNOWN} 没有读到这个组件的工具列表，原因记在管理员日志里。</p>`;
   }
   const usage = listed.tools.length === 0 ? new Map<string, ToolUsage>() : await toolUsage(ctx, listed.tools.map((tool) => tool.name), since, log);
@@ -202,11 +202,11 @@ async function componentBox(ctx: PageContext, row: ComponentRow, shared: { origi
   const served = row.component !== null;
   const address = row.id === null
     ? unknown('没有启动，装配也没有给它登记编号')
-    : html`${code(endpointOn(shared.origin, row.id))}<p class="ch-meta">${served ? '成员的客户端连接这个 Hub 时自己加上这个入口，不用手填。地址按现在打开控制台用的地址写；成员用别的地址连接，入口就在那个地址后面。' : '这个组件没有启动，Hub 的发现文档里没有它，成员的客户端不会加上这个入口。'}</p>`;
+    : html`${code(endpointOn(shared.origin, row.id))}<p class="ch-meta">${served ? '用户的客户端连接这个 Hub 时自己加上这个入口，不用手填。地址按现在打开控制台用的地址写；用户用别的地址连接，入口就在那个地址后面。' : '这个组件没有启动，Hub 的发现文档里没有它，用户的客户端不会加上这个入口。'}</p>`;
   const state = served
     ? '在服务'
     : row.log === null
-      ? `没有启动，Hub 的其余部分照常服务。原因记在管理员日志里，找带「第 ${row.place} 个托管组件没有启动」的那一行。`
+      ? `没有启动，Hub 的其余部分照常服务。原因记在管理员日志里，找带“第 ${row.place} 个托管组件没有启动”的那一行。`
       : html`没有启动，Hub 的其余部分照常服务。原因记在管理员日志里，那一行是：${code(row.log)}`;
   const own = served ? await readFacts(row.component!, ctx.principal, shared.log) : undefined;
   const body = html`<div class="ch-stack">

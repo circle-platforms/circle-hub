@@ -49,12 +49,12 @@ test('resource add uses the created resource identity for explicit whole-Hub or 
     assert.deepEqual(f.calls[2], ['assign', admin, record.id, subject]);
     assert.match(f.out[0], /已添加资源 合成资源/);
     assert.doesNotMatch(f.out.join('\n'), /synthetic-resource|res_/);
-    assert.match(f.out[1], subject === WHOLE_HUB ? /已分配给全体成员/ : /已分配给团队 合成团队/);
+    assert.match(f.out[1], subject === WHOLE_HUB ? /已分配给全体用户/ : /已分配给团队 合成团队/);
   }
 });
 
 test('resource assign and unassign name a team by its name or its number, and the answers name the resource and the team without ids', async () => {
-  for (const [flag, subject, whom] of [['--team=合成团队', team, '团队 合成团队'], ['--team=' + team, team, '团队 合成团队'], ['--all', WHOLE_HUB, '全体成员']]) {
+  for (const [flag, subject, whom] of [['--team=合成团队', team, '团队 合成团队'], ['--team=' + team, team, '团队 合成团队'], ['--all', WHOLE_HUB, '全体用户']]) {
     const f = fixture();
     assert.equal(await resourceCommand(f.session, ['assign', record.id, flag]), 0);
     assert.equal(await resourceCommand(f.session, ['unassign', record.id, flag, '--note=合成备注']), 0);
@@ -64,7 +64,7 @@ test('resource assign and unassign name a team by its name or its number, and th
   }
   // A name no team has is refused in the words every command that takes a team uses, and a resource that is not listed is the neutral one; nothing is written.
   const f = fixture();
-  for (const sub of ['assign', 'unassign']) await assert.rejects(resourceCommand(f.session, [sub, record.id, '--team=没有的团队']), (error: unknown) => error instanceof UsageError && error.message === '没有叫「没有的团队」的团队；团队的名字用 circle-hub team list 查看');
+  for (const sub of ['assign', 'unassign']) await assert.rejects(resourceCommand(f.session, [sub, record.id, '--team=没有的团队']), (error: unknown) => error instanceof UsageError && error.message === '没有叫“没有的团队”的团队；团队的名字用 circle-hub team list 查看');
   await assert.rejects(resourceCommand(f.session, ['assign', 'no-such-resource', '--team=合成团队']), (error: unknown) => error instanceof CliError && error.message === '资源不可用');
   assert.deepEqual([f.calls, f.out], [[], []]);
   // The team is looked up only for an administrator.
@@ -108,7 +108,7 @@ test('resource add rejects conflicting or malformed targets and retains administ
     await assert.rejects(resourceCommand(denied.session, [...args, flag]), /只有管理员/);
     assert.deepEqual(denied.calls, []);
     const unknown = fixture();
-    await assert.rejects(resourceCommand(unknown.session, [...args, flag]), (error: unknown) => error instanceof UsageError && /没有叫「(team|not-a-team)」的团队/.test(error.message));
+    await assert.rejects(resourceCommand(unknown.session, [...args, flag]), (error: unknown) => error instanceof UsageError && /没有叫“(team|not-a-team)”的团队/.test(error.message));
     assert.deepEqual(unknown.calls, [], 'nothing is added for a team that does not exist');
   }
   const f = fixture({ denied: true });

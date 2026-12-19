@@ -130,11 +130,11 @@ export class PgBotStore {
 
   async #requireActiveMember(userId: string): Promise<void> {
     if (typeof userId !== 'string' || !USER_ID.test(userId)) {
-      throw new ConflictError('成员编号格式不对');
+      throw new ConflictError('用户编号格式不对');
     }
     const row = (await this.#db.query('SELECT id, deleted_at FROM users WHERE id = $1', [userId])).rows[0];
     if (!row || row.deleted_at !== null) {
-      throw new ConflictError('没有这个成员');
+      throw new ConflictError('没有这个用户');
     }
   }
 
@@ -404,7 +404,7 @@ export class PgBotStore {
     await this.#requireActiveMember(owner);
     const snapshot = SharedSessionSnapshot.parse({ ...raw, owner });
     if (snapshot.audience === 'user') {
-      if (!snapshot.recipient) throw new ConflictError('成员分享必须指定接收成员');
+      if (!snapshot.recipient) throw new ConflictError('用户分享必须指定接收用户');
       await this.#requireActiveMember(snapshot.recipient);
     }
     const serialized = canonicalize(snapshot);

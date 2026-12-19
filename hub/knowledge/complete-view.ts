@@ -53,7 +53,7 @@ export async function completeKnowledgeView(id:string,context:ExternalReadContex
   const chosen=read.artifacts.find(v=>v.name==='content')??read.artifacts.find(v=>v.name==='original');
   if(!chosen)return fail('知识视图页没有内容原件',ADMIN_FIX);
   const source=await records.artifacts.source(context.principal,chosen.artifact.body.sha256,{consumer:'function',record:chosen.artifact.digest});
-  if(!source?.bytes)return fail('知识视图页当前不可读；请管理员核对读取档位后重试',ADMIN_FIX);
+  if(!source?.bytes)return fail('知识视图页当前不可读；请管理员检查读取档位后重试',ADMIN_FIX);
   let page:any;
   try{const raw=JSON.parse(Buffer.from(source.bytes).toString('utf8'));const schema=raw.schema==='index-view@1'?IndexView:raw.schema==='facet-view@1'?FacetView:raw.schema==='impact-view@1'?ImpactView:null;
    if(!schema)return read;page=schema.parse(raw);
@@ -107,7 +107,7 @@ export async function completeKnowledgeView(id:string,context:ExternalReadContex
  const origin={generated:{generator:COMPONENTS.views,inputs}};
  const derivedCoverage=await records.artifacts.prepareDerived({origin,author:{user:null},derivedSources:inputs.map(v=>v.slice(4))});
  const artifact=await records.artifacts.ingest({bytes:canonicalBytes(merged),mediaType:'application/json',origin,derivedCoverage,author:{user:null},provenanceType:'projected',visibility:{readers:[context.principal.id],admins:true,packs:[],shareable:false},name:'complete-knowledge-view.json'});
- if(artifact.body.read_tier!=='model_readable')return fail('完整知识视图存下后不可读；请管理员核对后重试','这不是输入的问题；管理员核对 Hub 的记录存储后再开运行');
+ if(artifact.body.read_tier!=='model_readable')return fail('完整知识视图存下后不可读；请管理员检查后重试','这不是输入的问题；管理员检查 Hub 的记录存储后再开运行');
  const now=new Date().toISOString();
  const manifest=await records.store.put({kind:'action',schema:SCHEMAS.action,provenance:'observed',body:{action:ACTION.generate,run:context.run,item:null,inputs,component:COMPONENTS.views,lease:null,started_at:now,ended_at:now,result:'completed',error_code:null,acceptance:null,codes:[],detail:{external:id,revision:first.revision,artifact:artifact.digest,pages:visited.size}}});
  return {...first,manifest:manifest.digest,artifacts:[{name:'original',artifact},...first.artifacts.filter(v=>v.name!=='original'&&v.name!=='content')]};

@@ -70,7 +70,7 @@ export async function prepareCriterionReview(ctx:EngineContext,user:Principal,wo
  const submission=Submission.safeParse(record?.body);
  if(!previous||record?.kind!=='submission'||!submission.success||submission.data.run!==previous.run)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION','复核必须显式绑定前驱运行中声明所在的提交记录，不是已受理结果或上传的副本',{path:'/inputs',fix:'按判断请求的 next_action 绑定原提交 rec:，predecessor 写声明运行'})]);
  const requests=(await requestService(ctx).all(previous.run)).filter(request=>request.kind==='judgment'&&request.declaration&&request.source===record.digest&&request.answered_by===null);
- if(!requests.length)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION','这份提交没有等待复核的判据变更声明',{path:'/inputs',fix:'核对请求是否已回答或被后续提交取代，绑定仍待复核的声明提交'})]);
+ if(!requests.length)throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION','这份提交没有等待复核的判据变更声明',{path:'/inputs',fix:'检查请求是否已回答或被后续提交取代，绑定仍待复核的声明提交'})]);
  return {marker:{submission:record.digest,requests:requests.map(request=>request.record)},context:{submission:'rec:'+record.digest,declarations:requests.map(request=>({pointer:request.declaration!,request:'rec:'+request.record}))}};
 }
 export async function criterionReviewVisible(ctx:EngineContext,user:Principal,run:RunRecord):Promise<boolean>{return !run.criterion_review||await guardedRecords(ctx).read(run.criterion_review.submission,identityOf(user,run.run))!==null;}
@@ -105,13 +105,13 @@ async function noticeAt(ctx:EngineContext,request:RequestView,at:string):Promise
  const change=await requestChange(ctx,request),answer=await answerAt(ctx,request.record,at);
  if(!change||!request.declaration)throw new Refusal([protocolError('REFERENCE_UNRESOLVED','判据请求的声明原件或位置缺失',{fix:'管理员从可信备份恢复请求所引的提交记录和声明位置，再重新核验'})]);
  const summary=answer?.summary??{};
- return {...change,request:'rec:'+request.record,declaration:declarationRef(request),audience:request.audience,due:request.due,answered:answer!==null,expired:request.due<=at,...(answer?.superseded?{superseded_by:'rec:'+answer.source}:{}),...(typeof summary.accepted==='boolean'?{accepted:summary.accepted}:{}),...(typeof summary.reviewer==='string'?{reviewer:summary.reviewer}:{}),...(typeof summary.reason==='string'?{reason:summary.reason}:{}),next_action:answer?.superseded?'由后一份提交的同名声明取代；按 '+String(summary.replacement)+' 的新请求复核，不再回答这条旧请求':typeof summary.accepted==='boolean'?(summary.accepted?'接受以后以声明运行为前驱开新运行；本次冻结以后才接受的只进后续修订':'保留原判据；若有新依据，由作者重交声明并请非作者账号重新复核'):request.next_action};
+ return {...change,request:'rec:'+request.record,declaration:declarationRef(request),audience:request.audience,due:request.due,answered:answer!==null,expired:request.due<=at,...(answer?.superseded?{superseded_by:'rec:'+answer.source}:{}),...(typeof summary.accepted==='boolean'?{accepted:summary.accepted}:{}),...(typeof summary.reviewer==='string'?{reviewer:summary.reviewer}:{}),...(typeof summary.reason==='string'?{reason:summary.reason}:{}),next_action:answer?.superseded?'由后一份提交的同名声明取代；按 '+String(summary.replacement)+' 的新请求复核，不再回答这条旧请求':typeof summary.accepted==='boolean'?(summary.accepted?'接受以后以声明运行为前驱开新运行；本次冻结以后才接受的只进后续修订':'保留原判据；若有新依据，由作者重新提交声明并请非作者账号重新复核'):request.next_action};
 }
 /** Hydrate only declarations named by the frozen refs; private review result bodies are never disclosed. */
 export async function frozenCriteria(ctx:EngineContext,refs:NonNullable<RunRecord['accepted_criteria']>,seen=new Set<string>()):Promise<import('../../../contracts/src/criterion.ts').FrozenCriterion[]>{
  const out:import('../../../contracts/src/criterion.ts').FrozenCriterion[]=[];
  for(const ref of refs){
-  if(seen.has(ref.declaration))throw new Refusal([protocolError('REFERENCE_UNRESOLVED','已接受声明的引用形成循环',{fix:'管理员核对声明链，从最后可证明的声明重新复核后开新修订'})]);
+  if(seen.has(ref.declaration))throw new Refusal([protocolError('REFERENCE_UNRESOLVED','已接受声明的引用形成循环',{fix:'管理员检查声明链，从最后可证明的声明重新复核后开新修订'})]);
   const parsed=parseReference(ref.declaration),record=parsed.scheme==='rec'?await ctx.deps.records.store.get(parsed.record):null,body=Submission.safeParse(record?.body);
   const pointer=parsed.scheme==='rec'?parsed.pointer:undefined;
   if(!record||!body.success||!pointer||!/^\/criterion_changes\/(0|[1-9][0-9]*)$/.test(pointer))throw new Refusal([protocolError('REFERENCE_UNRESOLVED','冻结声明原记录或位置不可读',{fix:'管理员从可信备份恢复声明记录并重新核验；不回填原运行'})]);

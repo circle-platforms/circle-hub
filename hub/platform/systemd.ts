@@ -119,8 +119,8 @@ export function systemdAgent(options: SystemdAgentOptions): LaunchAgent {
   };
   const status = async (): Promise<ServiceStatus> => (await inspect()).status;
   const ensureOwned = (current: ServiceStatus, definitionLoaded: boolean, fragmentPath?: string): void => {
-    if (!current.installed && definitionLoaded) throw new PlatformError('systemd 已加载该名称，但预期服务文件不存在，不能确认它属于此部署，不停止或禁用', '管理员核对服务单元来源与部署后再处理');
-    if (definitionLoaded && fragmentPath !== plist) throw new PlatformError('systemd 已加载的同名服务来源与预期文件不一致，不停止、禁用或覆盖', '管理员核对服务单元来源与部署后再处理');
+    if (!current.installed && definitionLoaded) throw new PlatformError('systemd 已加载该名称，但预期服务文件不存在，不能确认它属于此部署，不停止或禁用', '管理员检查服务单元来源与部署后再处理');
+    if (definitionLoaded && fragmentPath !== plist) throw new PlatformError('systemd 已加载的同名服务来源与预期文件不一致，不停止、禁用或覆盖', '管理员检查服务单元来源与部署后再处理');
   };
   return {
     plist, service, status,

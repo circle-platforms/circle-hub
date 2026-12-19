@@ -52,7 +52,7 @@ export function overallCheck(input: unknown): CheckOutcome[] {
     const sourceGaps=Array.isArray(fields.missing_source_facts)?fields.missing_source_facts.filter(isRecord):[];
     const blocks=Array.isArray(fields.missing_blocks)?fields.missing_blocks:[];
     const why=missing.length>0?'有 '+missing.length+' 个条目任何一块都没交付（'+missing.slice(0,10).join('、')+'），覆盖不完整'
-      :sourceGaps.length>0?'缺少初评 Hub 核对支持事实；'+(typeof fields.source_gap_fix==='string'?fields.source_gap_fix:'下一步：按原回执补齐处置支持事实并重交复核后重开终稿')+'（'+sourceGaps.slice(0,3).map(gap=>String(gap.item).slice(0,50)).join('、')+'）'
+      :sourceGaps.length>0?'缺少初评 Hub 检查支持事实；'+(typeof fields.source_gap_fix==='string'?fields.source_gap_fix:'下一步：按原回执补齐处置支持事实并重新提交复核后重开终稿')+'（'+sourceGaps.slice(0,3).map(gap=>String(gap.item).slice(0,50)).join('、')+'）'
       :'第 '+blocks.join('、')+' 块没有可读结论或等级';
     return [{ verdict: 'fail', code:CODES.reportMissing, statement: `${why}，整体结论缺少必要判定：先补齐并重开终稿`, grounds: [], tier: TIER, data: { fix: sourceGaps.length>0&&typeof fields.source_gap_fix==='string'?fields.source_gap_fix:'把缺的块复核完成（或补齐没交付的条目）后重新开始终稿运行' } }];
   }
@@ -62,7 +62,7 @@ export function overallCheck(input: unknown): CheckOutcome[] {
   if (rank !== computed.level) out.push({ verdict: 'fail', code: CODES.levelMismatch, statement: `整体等级应是 ${computed.level}（最差那块的等级），主张的等级是 ${rank ?? '（未写）'}`, grounds: [], tier: TIER, data: { fix: `把结论主张的等级改成 ${computed.level}` } });
   out.push(...gapProblems(claims, computed.level));
   if (out.length > 0) return out;
-  return [{ verdict: 'pass', statement: `整体结论 ${computed.verdict}、等级 ${computed.level}：唯一结论与 ${claims.filter(c => c.code === 'gap').length} 条同等级证据缺口均已核对`, grounds: [], tier: TIER }];
+  return [{ verdict: 'pass', statement: `整体结论 ${computed.verdict}、等级 ${computed.level}：唯一结论与 ${claims.filter(c => c.code === 'gap').length} 条同等级证据缺口均已检查`, grounds: [], tier: TIER }];
 }
 
 /** The table already contains each accepted disposition; the final prose only declares the computed overall and level. */

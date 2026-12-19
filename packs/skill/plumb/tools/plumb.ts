@@ -40,7 +40,7 @@ export interface CliIo {
 }
 
 const HELP_TEXT = [
-  '用法: node <技能目录>/tools/plumb.ts <子命令> [选项]',
+  '用法: node <skill目录>/tools/plumb.ts <子命令> [选项]',
   '',
   '子命令:',
   '  models                                    列出网关模型及默认模型',
@@ -53,7 +53,7 @@ const HELP_TEXT = [
   '  claim-key --request-id <编号> --claim-code-stdin',
   '                                            凭标准输入第一行领取已审批密钥',
   '',
-  '公共选项（所有带值选项均用空格分隔，禁止使用 = 连接）:',
+  '公共选项（所有带值选项均用空格分隔，不能使用 = 连接）:',
   '  --base-url <url> --ca-file <pem> --ca-sha256 <hex> --model <id>',
   '  --key-stdin --cache-dir <dir> --no-cache --out <audit.jsonl> --result-out <json>',
 ].join('\n');
@@ -81,7 +81,7 @@ function parseCliArgs(argv: readonly string[]): {
       throw new Error(
         formatCallError(
           '参数无效',
-          `禁止通过命令行参数 ${flagName} 传入密钥或领取码`,
+          `不能通过命令行参数 ${flagName} 传入密钥或领取码`,
           '请改用 --key-stdin 或 --claim-code-stdin 从标准输入第一行传入，或设置 PLUMB_API_KEY',
         ),
       );
@@ -157,7 +157,7 @@ async function readJsonFile(filePath: string, label: string): Promise<unknown> {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new Error(formatCallError('参数无效', `${label} 不是合法 JSON`, '请核对文件内容格式后重试'));
+    throw new Error(formatCallError('参数无效', `${label} 不是合法 JSON`, '请检查文件内容格式后重试'));
   }
 }
 
@@ -284,7 +284,7 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
         }
         const payload = await readJsonFile(filePath, '--file');
         if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-          throw new Error(formatCallError('参数无效', 'ask 请求体必须是 JSON 对象', '请核对文件内容'));
+          throw new Error(formatCallError('参数无效', 'ask 请求体必须是 JSON 对象', '请检查文件内容'));
         }
         const body: PlumbSystemOneRequest = { ...(payload as PlumbSystemOneRequest) };
         const modelOverride = stringFlag(flags, '--model');

@@ -125,7 +125,7 @@ test('PgBotStore syncs encrypted sessions monotonically, shares sanitized snapsh
     audience: 'user',
     recipient: bob.id,
     title: '已脱敏排查结论',
-    messages: [{ role: 'assistant', text: '仅共享可核对的脱敏摘录' }],
+    messages: [{ role: 'assistant', text: '仅共享可检查的脱敏摘录' }],
     createdAt: '2026-11-28T05:30:00.000Z',
   });
   assert.equal((await store.getShare(bob.id, share.shareId))?.title, '已脱敏排查结论');

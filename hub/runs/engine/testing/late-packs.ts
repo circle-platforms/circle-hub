@@ -57,9 +57,9 @@ export default function aligned(input: unknown): unknown {
   const subject = (input as { subject?: { item?: string; late?: Late } }).subject ?? {};
   const late = subject.late;
   if (late?.stage?.status === 'satisfied') return [{ verdict: 'pass', statement: '前序记录已受理并满足（记录 ' + String(late.stage.record ?? '').slice(0, 12) + '）', grounds: [], tier: 'blocking', data: { record: late.stage.record ?? null } }];
-  if (late?.stage !== undefined) return [{ verdict: 'fail', code: 'toy-consume.stage_unsatisfied', statement: '前序记录已受理，但它的记录要求项未满足', grounds: [], tier: 'blocking' }];
+  if (late?.stage !== undefined) return [{ verdict: 'fail', code: 'toy-consume.stage_unsatisfied', statement: '前序记录已受理，但它的记录要求未满足', grounds: [], tier: 'blocking' }];
   const why = late?.waiting?.missing ?? ('运行 ' + String(late?.waiting?.run ?? '') + ' 里这一条还没有被受理');
-  return [{ verdict: 'inconc', reason: 'awaiting_step', missing: '用例 ' + String(subject.item ?? '') + ' 的前序记录：' + why + '；下一步：等前序运行受理这一条后原样重交', statement: '等待前序：' + why, grounds: [], tier: 'blocking' }];
+  return [{ verdict: 'inconc', reason: 'awaiting_step', missing: '用例 ' + String(subject.item ?? '') + ' 的前序记录：' + why + '；下一步：等前序运行受理这一条后原样重新提交', statement: '等待前序：' + why, grounds: [], tier: 'blocking' }];
 }
 `;
 
@@ -101,15 +101,15 @@ export function consumePack(options: ConsumeOptions = {}): PackSpec {
         schema: 'workflow@1',
         inputs: [
           { slot: 'cases', role: 'subject', description: '合成用例文档', accepts: ['application/json'], required: true, many: false },
-          { slot: 'stage', role: 'expected', description: '前序阶段的运行号；开运行只认运行，每次核对取它最近一次受理的结果', accepts: ['application/json'], required: options.required ?? true, many: false, from_runs: { pack: options.from ?? 'toy-stage', after_start: true } },
+          { slot: 'stage', role: 'expected', description: '前序阶段的运行号；开运行只认运行，每次检查取它最近一次受理的结果', accepts: ['application/json'], required: options.required ?? true, many: false, from_runs: { pack: options.from ?? 'toy-stage', after_start: true } },
         ],
         parameters: [], product: { catalogs: [] }, subject: 'cases', projection: { module: 'functions/project.ts' },
         refresh: { module: 'functions/refresh.ts', reads: ['cases'] },
       } },
       'requirements.json': { json: { schema: 'requirements@1', requirements: [requirement('plan', '计划', ['aligned'], [{ code: id + '.stage_unsatisfied', action: 'repair', max_rounds: 2 }])] } },
-      'checks.json': { json: { schema: 'checks@1', checks: [{ id: 'aligned', function: { module: 'functions/aligned.ts' }, applies: 'item', judges: 'artifact_under_verification', tier: 'blocking', basis: '要求项 plan：计划依据的前序记录已被受理并满足' }] } },
+      'checks.json': { json: { schema: 'checks@1', checks: [{ id: 'aligned', function: { module: 'functions/aligned.ts' }, applies: 'item', judges: 'artifact_under_verification', tier: 'blocking', basis: '要求 plan：计划依据的前序记录已被受理并满足' }] } },
       'slots.schema.json': { json: { schema: 'slots@1', item: { plan: { min: 1, max: 1 } }, run: {} } },
-      'SKILL.md': '# 合成后续阶段\n\n逐条用例写计划；前序记录还没被受理的条目先等待，受理后原样重交。\n',
+      'SKILL.md': '# 合成后续阶段\n\n逐条用例写计划；前序记录还没被受理的条目先等待，受理后原样重新提交。\n',
       'functions/project.ts': PROJECT,
       'functions/refresh.ts': options.refresh ?? REFRESH,
       'functions/aligned.ts': id === 'toy-consume' ? ALIGNED : ALIGNED.replaceAll('toy-consume.', id + '.'),

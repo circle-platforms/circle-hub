@@ -312,13 +312,13 @@ staged copy: `node packs/workflow/case-location/pack-files.ts --stage <empty dir
 4. “bug to case”一族编号按缺陷读，PLM 仍未分类，挨着编号的类型词优先。绑定理由写明约定；PLM 存在核验留待第二步。
 5. 版本层以下目录编号关联下面每份文档，文档粒度和用例粒度相同。
 
-编号先按写出来的位数核对长度：带标记 2 到 9 位，不带标记 5 到 7 位。全零串不是编号；非零编号按 NFKC 后的十进制数字去掉前导零。原文未变时 id 本身是原文；有变化时，case-location 的 id_sources[].spellings 和 FAMX ids 的 spellings 保存原文（含全角数字）。陈述与绑定理由用原文，类型仍是身份的一部分。两个包各自实现同一规则，不跨包运行时导入。
+编号先按写出来的位数检查长度：带标记 2 到 9 位，不带标记 5 到 7 位。全零串不是编号；非零编号按 NFKC 后的十进制数字去掉前导零。原文未变时 id 本身是原文；有变化时，case-location 的 id_sources[].spellings 和 FAMX ids 的 spellings 保存原文（含全角数字）。陈述与绑定理由用原文，类型仍是身份的一部分。两个包各自实现同一规则，不跨包运行时导入。
 
 构建候选按冲突的每条版本线分别列出，先报告目录冲突。声明不消除版本层冲突：报告声明与哪些目录值一致，码优先用 version_conflict，不再另报版本声明冲突。第二步的 PLM 有/没有观察尚未实现，第一步不将绑定成功当作存在证明。
 
 ## 生成词表与包版本
 
-case-location@1.3.1 改用生成词表的类型及包内运行时快照。包内函数的运行时依赖仍只来自包内文件和已允许的依赖。functions/generated/vocabulary.ts 由 tools/gen-contracts.ts 按本包使用的轴生成，带“生成物，勿手改”文件头；它计入 pack.json 摘要。node tools/gen-contracts.ts --check 同时核对这些快照。词表更新导致包内字节变化时，必须升版并重签清单，不复用已发布版本。
+case-location@1.3.1 改用生成词表的类型及包内运行时快照。包内函数的运行时依赖仍只来自包内文件和已允许的依赖。functions/generated/vocabulary.ts 由 tools/gen-contracts.ts 按本包使用的轴生成，带“生成物，勿手改”文件头；它计入 pack.json 摘要。node tools/gen-contracts.ts --check 同时检查这些快照。词表更新导致包内字节变化时，必须升版并重签清单，不复用已发布版本。
 
 编号范围的 min/max 是 JSON 对象键，不属于 measure 轴；直接读取经校验的输入字段，不携带 measure 快照。
 
@@ -326,7 +326,7 @@ case-location@1.3.3 只把注释中的版本示例换成合成线，解析规则
 
 1.4.0 applies the settled conventions and decimal identifier normalization; FAMX ids is re-signed without changing its version, pending integrator alignment with K1.
 
-R6（所有者 2026-10-24）：声明 famx-directory@1，产品根精确等于产品 names 成员；版本层为三位字母数字码（至少一位数字）、冒号、完整 dotted version，下一层为同版本加列车后缀，再下一层为非空单目录段模块（允许“测试/bug/回归”等字面内容）。不从正文版本或活动词推断层级。缺层、重名或语法外写明缺失身份，下一步由包作者补语法或作者调整目录后重产。famx-id-fields@1 只接受整字段 bug:编号列表 或 story:编号列表（逗号分隔非零十进制），不从标题散文抽取；未声明须作者补字段或模型逐字引用。famx-assets@1 只识别完整 Rel_FAMX/FAMY_数字构建名加 _command-tree.xml、_bugs-fixed.json、_mib.txt/mib/my 或声明的镜像扩展名，其余保留原链接但不认角色。版本线前导零与末尾 .0 按 U24 同线，构建 id 不变。页面只认完整声明的 mainline/platform、patch数字 或 customer_标识结构；无兜底客户类。旧关键词结果原样保留，新包重产新根并沿原运行建立血缘。本次未运行验证。
+R6（所有者 2026-10-24）：声明 famx-directory@1，产品根精确等于产品 names 成员；版本层为三位字母数字码（至少一位数字）、冒号、完整 dotted version，下一层为同版本加列车后缀，再下一层为非空单目录段模块（允许“测试/bug/回归”等字面内容）。不从正文版本或活动词推断层级。缺层、重名或语法外写明缺失身份，下一步由包作者补语法或作者调整目录后重产。famx-id-fields@1 只接受整字段 bug:编号列表 或 story:编号列表（逗号分隔非零十进制），不从标题散文抽取；未声明须作者补字段或模型逐字引用。famx-assets@1 只识别完整 Rel_FAMX/FAMY_数字构建名加 _command-tree.xml、_bugs-fixed.json、_mib.txt/mib/my 或声明的镜像扩展名，其余保留原链接但不认角色。版本线前导零与末尾 .0 按 U24 同线，构建 id 不变。页面只认完整声明的 mainline/platform、patch数字 或 customer_标识结构；无兜底客户类。旧关键词结果原样保留，新包重产新根并沿原运行建立血缘。本次未执行验证。
 
 famx-directory@1 的逐层语法（`functions/convention.ts` 文件头是同一份声明，出处：本线目录命名与 docs/hub-r4-architecture.md 6a，按所有者 R6 于 2026-10-24 声明）：
 
@@ -339,7 +339,7 @@ famx-directory@1 的逐层语法（`functions/convention.ts` 文件头是同一�
 
 不折叠：标签按目录原样读取，全角数字或全角冒号写成的码不在语法内，该层记未知并给出出口（包作者补语法或作者改目录名）。已退役且不再实现：build 日期与 patch 号方案、正文中捞版本、模块层的活动/文档/版本/编号语义排除、协议/数量/地址形状守卫（`192.0.2.10` 这样的整段标签按语法就是版本线，属作者命名问题，不按含义拒绝）。
 
-历史测试状态（R6 交接时，非当前结果）：`functions/convention.test.ts` 已按上述声明逐行重写，11 条全过；`functions/locate.test.ts` 89 条中 41 过，其余 48 行、以及 `conventions/expected/ids/candidates/check/project` 里共 87 行仍按已退役规则写期望，待按声明重写（分五类：编号不再从标题或目录散文抽取、build/patch 字段不再产出、模块层不再语义排除、不折叠后全角标签不可读、以及上述引起的 verdict 变化）。包级 `pack.test.ts`、`production.test.ts`、`publish.test.ts` 当时无法加载，原因是主线 `hub/knowledge/produce.ts` 重复声明 `inventory`（已派 Cursor）。不把实际输出倒写为期望。
+历史测试状态（R6 交接时，非当前结果）：`functions/convention.test.ts` 已按上述声明逐行重写，11 条全过；`functions/locate.test.ts` 89 条中 41 过，其余 48 行、以及 `conventions/expected/ids/candidates/check/project` 里共 87 行仍按已退役规则写预期结果，待按声明重写（分五类：编号不再从标题或目录散文抽取、build/patch 字段不再产出、模块层不再语义排除、不折叠后全角标签不可读、以及上述引起的 verdict 变化）。包级 `pack.test.ts`、`production.test.ts`、`publish.test.ts` 当时无法加载，原因是主线 `hub/knowledge/produce.ts` 重复声明 `inventory`（已派 Cursor）。不把实际输出倒写为预期结果。
 
 ## 合线（1.4.13，2026-11-04）
 

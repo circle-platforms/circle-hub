@@ -51,7 +51,7 @@ describe('the pack directory', () => {
   it('pack.json lists every pack file with its SHA-256 and size, and nothing else', async () => {
     assert.deepEqual(await manifestProblems(), []);
     const manifest = await readManifest();
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.26', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.27', 'workflow']);
     assert.deepEqual(manifest.files, await packFiles());
     for (const own of ['README.md', 'api.ts', 'pack.test.ts', 'engine.test.ts', 'testing/bed.ts', 'functions/project.test.ts']) assert.equal(isPackFile(own), false, own);
     const paths = manifest.files.map((f) => f.path);
@@ -119,7 +119,7 @@ describe('the declaration files', () => {
     assert.deepEqual(requirements[1].checks, ["command_coverage"]);
     assert.deepEqual([requirements[1].target, requirements[1].accepted_producer, requirements[1].done_rule, requirements[1].layers], ["item", "fact", "bookkeeping", ["static"]]);
     const [r] = requirements;
-    // 覆盖要求项接受的是判断，不是事实。标签声明是第三条。
+    // 覆盖要求接受的是判断，不是事实。标签声明是第三条。
     assert.deepEqual([r.key, r.target, r.accepted_producer, r.layers, r.done_rule, r.required, r.checks], ['coverage', 'item', 'judgment', ['static'], 'bookkeeping', true, ['coverage']]);
     assert.equal(requirements[2].key, 'tag_declarations');
     // With or without `* -> unknown`, a gap stays a violation (engine decision 6 aligns action unknown
@@ -258,7 +258,7 @@ describe('the pack functions', () => {
         .join('\n');
       for (const match of code.matchAll(/^\s*import\s+(type\s+)?[^'"]*from\s+'([^']+)'(.*)$/gm)) {
         if (match[1] !== undefined) continue;
-        // 类别判断和命令身份按包内 JSON Schema 校验；引文只许 source-quotes 用 createHash 核对原文字节。
+        // 类别判断和命令身份按包内 JSON Schema 校验；引文只许 source-quotes 用 createHash 验证原文字节。
         if (match[2] === 'zod') assert.ok(name === 'functions/classification.ts' || name === 'functions/command-identity.ts', name);
         else if (match[2] === 'node:crypto') assert.equal(name, 'functions/source-quotes.ts');
         else if (/^\.\.\/tables\/[a-z0-9.-]+\.json$/.test(match[2])) assert.match(match[3], /with \{\s*type:\s*'json'\s*\}/, name);

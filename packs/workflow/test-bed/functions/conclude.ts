@@ -51,7 +51,7 @@ export interface PlanFailure {
 }
 
 
-export const ACTION_LABEL: Record<Action, string> = { search: '搜索自动化测试环境', facts: '环境事实', help: '问设备命令行', read: '读设备输出', acquire: '预订自动化测试环境', release: '释放预订', register:'登记自动化测试环境', unregister:'注销自动化测试环境', force_release:'强制释放' };
+export const ACTION_LABEL: Record<Action, string> = { search: '搜索测试环境', facts: '环境事实', help: '问设备命令行', read: '读设备输出', acquire: '预订测试环境', release: '释放预订', register:'登记测试环境', unregister:'注销测试环境', force_release:'强制释放' };
 
 export function isAction(value: unknown): value is Action {
   return typeof value === 'string' && Object.hasOwn(ACTION_LABEL, value);
@@ -67,16 +67,16 @@ export function leaseRecord(frozen: FrozenLeases | undefined): Record<string, Le
 }
 
 /** Parameters of a run call: action (default search), need, bed, addresses and booking, every problem named with its fix. */
-const ADDRESSES_SHAPE = 'addresses 写 { "segment": <网段>, "count": <个数> }；网段照 facts 动作给这套自动化测试环境列出的 segments 里的一个原样写';
+const ADDRESSES_SHAPE = 'addresses 写 { "segment": <网段>, "count": <个数> }；网段照 facts 动作给这套测试环境列出的 segments 里的一个原样写';
 
 export function readParameters(params: Record<string, unknown>): Normalized | PlanFailure {
   const needRaw = isRecord(params.need) ? params.need : {};
-  if (params.action === 'extend' || Object.hasOwn(params,'hours') || Object.hasOwn(needRaw,'hours')) return {code:'test-bed.duration_removed',message:'不再接受 hours 或 extend',fix:'自动化测试环境预订不限时长，用完由运行释放'};
-  if (params.action !== undefined && !isAction(params.action)) return {code:'test-bed.bad_action',message:'不认识的自动化测试环境动作',fix:'使用 search、facts、help、read、acquire、release、register、unregister 或 force_release'};
+  if (params.action === 'extend' || Object.hasOwn(params,'hours') || Object.hasOwn(needRaw,'hours')) return {code:'test-bed.duration_removed',message:'不再接受 hours 或 extend',fix:'测试环境预订不限时长，用完由运行释放'};
+  if (params.action !== undefined && !isAction(params.action)) return {code:'test-bed.bad_action',message:'不认识的测试环境动作',fix:'使用 search、facts、help、read、acquire、release、register、unregister 或 force_release'};
   const action: Action = isAction(params.action) ? params.action : 'search';
   const devices: NeedDevice[] = [];
   const rawDevices = Array.isArray(needRaw.devices) ? needRaw.devices : [];
-  const SHAPE = `每项写成 {"type":"load-balancer","count":2} 这样的对象，type 是 ${DEVICE_TYPES.join('、')} 之一；预订整个自动化测试环境时按清单的类型和数量写全，不写设备名`;
+  const SHAPE = `每项写成 {"type":"load-balancer","count":2} 这样的对象，type 是 ${DEVICE_TYPES.join('、')} 之一；预订整个测试环境时按清单的类型和数量写全，不写设备名`;
   for (const [i, raw] of rawDevices.entries()) {
     const pointer = `/parameters/need/devices/${i}`;
     // Say what was given, never a value the caller did not write (decision 114).
@@ -114,18 +114,18 @@ export function readParameters(params: Record<string, unknown>): Normalized | Pl
   const line = typeof params.line === 'string' ? params.line : null;
   const mode = typeof params.mode === 'string' && params.mode !== '' ? params.mode : null;
   if (action === 'help') {
-    if (device === null) return { code: 'test-bed.bad_help', message: '问设备要 device 参数（清单里这台设备的名字）', fix: 'device 写你预订的某台设备的名字', pointer: '/parameters/device' };
+    if (device === null) return { code: 'test-bed.bad_help', message: '问设备要 device 参数（清单里这台设备的名字）', fix: 'device 写您预订的某台设备的名字', pointer: '/parameters/device' };
     if (line === null || line.trim() === '') return { code: 'test-bed.bad_help', message: '问设备要 line 参数（要问的命令行，不带问号）', fix: 'line 写要问的命令行；Hub 会从最长的前缀起逐个前缀问设备，不按回车', pointer: '/parameters/line' };
   }
   if (action === 'read') {
-    if (device === null) return { code: 'test-bed.bad_read', message: '读设备要 device 参数（清单里这台设备的名字）', fix: 'device 写你预订的某台设备的名字', pointer: '/parameters/device' };
+    if (device === null) return { code: 'test-bed.bad_read', message: '读设备要 device 参数（清单里这台设备的名字）', fix: 'device 写您预订的某台设备的名字', pointer: '/parameters/device' };
     if (line === null || line.trim() === '') return { code: 'test-bed.bad_read', message: '读设备要 line 参数（一条只读命令）', fix: 'line 写一条只读命令，一次一行；整行要符合管理员在执行器里声明的命令形状', pointer: '/parameters/line' };
     if (mode !== null) return { code: 'test-bed.bad_read', message: '读设备不分级别，不带 mode 参数', fix: '去掉 mode 再读', pointer: '/parameters/mode' };
   }
   const reason=typeof params.reason==='string'?params.reason:'';
   if ((action==='unregister'||action==='force_release')&&!reason.trim()) return {code:'test-bed.reason_required',message:'必须写释放或注销的理由',fix:'reason 照用户原话填写'};
-  if ((action==='register'||action==='unregister'||action==='force_release')&&bed===null) return {code:'test-bed.unknown_bed',message:'必须指定自动化测试环境',fix:'bed 写当前清单里的自动化测试环境名'};
-  if(params.devices!==undefined && (!Array.isArray(params.devices)||params.devices.length===0||params.devices.some(d=>typeof d!=='string')||new Set(params.devices).size!==params.devices.length))return {code:'test-bed.bad_devices',message:'devices 须为不重复的设备名数组',fix:'devices 写清单里的设备名，不写表示整个自动化测试环境'};
+  if ((action==='register'||action==='unregister'||action==='force_release')&&bed===null) return {code:'test-bed.unknown_bed',message:'必须指定测试环境',fix:'bed 写当前清单里的测试环境名'};
+  if(params.devices!==undefined && (!Array.isArray(params.devices)||params.devices.length===0||params.devices.some(d=>typeof d!=='string')||new Set(params.devices).size!==params.devices.length))return {code:'test-bed.bad_devices',message:'devices 须为不重复的设备名数组',fix:'devices 写清单里的设备名，不写表示整个测试环境'};
   return { action, need: { devices, build }, bed, addresses, booking, reason, devices:Array.isArray(params.devices)?params.devices as string[]:null, device: action === 'help' || action === 'read' ? device : null, line: action === 'help' || action === 'read' ? line : null, mode: action === 'help' ? mode : null };
 }
 
@@ -264,16 +264,16 @@ export function acquirePlan(beds: ManifestBed[], need: BedNeed, bedParam: string
   let chosen: SearchFields | undefined;
   if (bedParam !== null) {
     chosen = matches.find((m) => m.bed === bedParam);
-    if (chosen === undefined) return { ok: false, failure: { code: 'test-bed.unknown_bed', message: `清单里没有自动化测试环境 ${bedParam}`, fix: 'bed 写清单里的一个自动化测试环境名，或不写按 need 选最佳匹配' } };
-    if (!chosen.devices_ok) return { ok: false, failure: { code: 'test-bed.bed_short', message: `自动化测试环境 ${bedParam} 不满足需求：${chosen.conclusion}`, fix: '换 need 或换自动化测试环境' } };
-    if (need.build !== undefined && chosen.build_ok === 'mismatch') return { ok: false, failure: { code: 'test-bed.build_mismatch', message: `自动化测试环境 ${bedParam} 的构建不一致：${chosen.conclusion}`, fix: '换一个最近一次观察到装着这个构建的自动化测试环境（search 的结论列出各环境的观察和时间）；要在这个环境上跑这个构建，去掉 need.build 整台预订，再用 bed-install 装上；只用这个环境现有的构建，去掉 need.build 再预订', provenance: 'observed' } };
+    if (chosen === undefined) return { ok: false, failure: { code: 'test-bed.unknown_bed', message: `清单里没有测试环境 ${bedParam}`, fix: 'bed 写清单里的一个测试环境名，或不写按 need 选最佳匹配' } };
+    if (!chosen.devices_ok) return { ok: false, failure: { code: 'test-bed.bed_short', message: `测试环境 ${bedParam} 不满足需求：${chosen.conclusion}`, fix: '换 need 或换测试环境' } };
+    if (need.build !== undefined && chosen.build_ok === 'mismatch') return { ok: false, failure: { code: 'test-bed.build_mismatch', message: `测试环境 ${bedParam} 的构建不一致：${chosen.conclusion}`, fix: '换一个最近一次观察到装着这个构建的测试环境（search 的结论列出各环境的观察和时间）；要在这个环境上跑这个构建，去掉 need.build 整台预订，再用 bed-install 装上；只用这个环境现有的构建，去掉 need.build 再预订', provenance: 'observed' } };
   } else {
     // matchNeed's order is idle first: the first fitting bed is idle when one exists, else the earliest to free; a
     // taken bed is refused by the Hub's lease grant with LEASE_UNAVAILABLE and the earliest free moment, not here.
     chosen = matches.find((m) => m.devices_ok && (need.build === undefined || m.build_ok !== 'mismatch'));
     if (chosen === undefined) {
       const reasons = matches.map((m) => `${m.bed}：${m.conclusion}`).join('；');
-      return { ok: false, failure: { code: 'test-bed.no_bed', message: reasons ? `没有满足需求的自动化测试环境（${reasons}）` : '没有满足需求的自动化测试环境', fix: '缩小 need；各自动化测试环境的最早空闲时刻见 search 的结论' } };
+      return { ok: false, failure: { code: 'test-bed.no_bed', message: reasons ? `没有满足需求的测试环境（${reasons}）` : '没有满足需求的测试环境', fix: '缩小 need；各测试环境的最早空闲时刻见 search 的结论' } };
     }
   }
   const bed = beds.find((b) => b.name === (chosen as SearchFields).bed) as ManifestBed;
@@ -285,7 +285,7 @@ export function acquirePlan(beds: ManifestBed[], need: BedNeed, bedParam: string
   if (addressesParam !== null) {
     const subnet = parseSubnet(addressesParam.segment) as Subnet;
     if (!bed.devices.some((d) => [...d.ipv4, ...d.ipv6].some((a) => a.subnet === addressesParam.segment))) {
-      return { ok: false, failure: { code: 'test-bed.no_segment', message: `自动化测试环境 ${bed.name} 没有网段 ${addressesParam.segment}`, fix: 'addresses.segment 写自动化测试环境的一个网段' } };
+      return { ok: false, failure: { code: 'test-bed.no_segment', message: `测试环境 ${bed.name} 没有网段 ${addressesParam.segment}`, fix: 'addresses.segment 写测试环境的一个网段' } };
     }
     const taken = new Set<bigint>();
     for (const device of bed.devices) for (const a of [...device.ipv4, ...device.ipv6]) if (a.subnet === addressesParam.segment) taken.add(a.value);
@@ -299,7 +299,7 @@ export function acquirePlan(beds: ManifestBed[], need: BedNeed, bedParam: string
     for (const range of bed.reserved) for (const value of range.addresses) reserved.add(value);
     const free = nextFree(subnet, taken, reserved, addressesParam.count);
     if (free.length < addressesParam.count) {
-      return { ok: false, failure: { code: 'test-bed.not_enough_addresses', message: `自动化测试环境 ${bed.name} 的网段 ${addressesParam.segment} 只有 ${free.length} 个空闲地址，少于 ${addressesParam.count} 个`, fix: '少要几个，或换网段' } };
+      return { ok: false, failure: { code: 'test-bed.not_enough_addresses', message: `测试环境 ${bed.name} 的网段 ${addressesParam.segment} 只有 ${free.length} 个空闲地址，少于 ${addressesParam.count} 个`, fix: '少要几个，或换网段' } };
     }
     for (const value of free) addresses.push(formatIp(subnet.family, value));
   }
@@ -358,7 +358,7 @@ function splitKeys(keys: string[]): { bed: string | null; devices: string[]; add
 
 /** The conclusion parts both held actions share: what is held, as devices and addresses. */
 function heldParts(verb: string, split: { bed: string | null; devices: string[]; addresses: string[] }, booking: string): string[] {
-  const parts = [`${verb} ${split.bed ?? '自动化测试环境'} 的预订 ${booking}`];
+  const parts = [`${verb} ${split.bed ?? '测试环境'} 的预订 ${booking}`];
   if (split.devices.length > 0) parts.push(`设备 ${split.devices.join('、')}`);
   if (split.addresses.length > 0) parts.push(`地址 ${split.addresses.join('、')}`);
   return parts;
@@ -366,8 +366,8 @@ function heldParts(verb: string, split: { bed: string | null; devices: string[];
 
 const NOT_HELD: (booking: string) => PlanFailure = (booking) => ({
   code: 'test-bed.not_holder',
-  message: `你没有持有这个预订（${booking}）：这次运行的血缘里没有未过期的租约行`,
-  fix: 'booking 写你自己的预订运行的编号，开始这次运行时 predecessor 写同一个编号；别人的预订不能续期或释放',
+  message: `您没有持有这个预订（${booking}）：这次运行的血缘里没有未过期的租约行`,
+  fix: 'booking 写您自己的预订运行的编号，开始这次运行时 predecessor 写同一个编号；别人的预订不能续期或释放',
 });
 
 /** The release plan: every lineage-held key ends now (irreversible, even when the run later fails). */
@@ -395,15 +395,15 @@ function heldDevice(beds: ManifestBed[], normalized: Normalized, frozen: FrozenL
     return parts.length === 3 && parts[0] === 'bed' && parts[2] === device && (normalized.bed === null || parts[1] === normalized.bed) ? [{ key, bed: parts[1] as string }] : [];
   });
   if (held.length === 0) {
-    return { ok: false, failure: { code: 'test-bed.not_holder', message: `你没有持有设备 ${device} 的预订：这次运行的血缘里没有它的租约行`, fix: `booking 写你自己的预订运行的编号，开始这次运行时 predecessor 写同一个编号；device 写你预订的某台设备的名字；别人预订的设备不能${words.verb}`, pointer: '/parameters/device' } };
+    return { ok: false, failure: { code: 'test-bed.not_holder', message: `您没有持有设备 ${device} 的预订：这次运行的血缘里没有它的租约行`, fix: `booking 写您自己的预订运行的编号，开始这次运行时 predecessor 写同一个编号；device 写您预订的某台设备的名字；别人预订的设备不能${words.verb}`, pointer: '/parameters/device' } };
   }
   if (held.length > 1) {
-    return { ok: false, failure: { code: words.code, message: `设备名 ${device} 在你持有的不止一个自动化测试环境里`, fix: 'bed 写这台设备所在的自动化测试环境', pointer: '/parameters/bed' } };
+    return { ok: false, failure: { code: words.code, message: `设备名 ${device} 在您持有的不止一个测试环境里`, fix: 'bed 写这台设备所在的测试环境', pointer: '/parameters/bed' } };
   }
   const chosen = held[0] as { key: string; bed: string };
   const bed = beds.find((b) => b.name === chosen.bed);
   if (bed === undefined || !bed.devices.some((d) => d.name === device)) {
-    return { ok: false, failure: { code: 'test-bed.unknown_bed', message: `清单里没有自动化测试环境 ${chosen.bed} 的设备 ${device}`, fix: '用当前清单重开运行；清单换过以后要重新预订', pointer: '/parameters/device' } };
+    return { ok: false, failure: { code: 'test-bed.unknown_bed', message: `清单里没有测试环境 ${chosen.bed} 的设备 ${device}`, fix: '用当前清单重新创建运行；清单换过以后要重新预订', pointer: '/parameters/device' } };
   }
   return { ok: true, bed: chosen.bed, key: chosen.key, device };
 }

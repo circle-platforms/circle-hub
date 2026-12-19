@@ -369,7 +369,7 @@ export class PgPersonalSync {
  async note(by:Principal,epoch:string,kind:string,id:string,tx:Transaction,value?:unknown):Promise<unknown|null>{return this.#scope(by,epoch,async(scope,t)=>{
   if(value!==undefined){const bytes=Buffer.from(canonicalize(value)),payload=await this.#payloads.put(scope,bytes,t);await this.#db.query('INSERT INTO personal_sync_notes(owner,epoch,kind,id,payload,bytes) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',[by.id,epoch,kind,id,payload,bytes.length],t);}
   const row=(await this.#db.query('SELECT payload FROM personal_sync_notes WHERE owner=$1 AND epoch=$2 AND kind=$3 AND id=$4',[by.id,epoch,kind,id],t)).rows[0];
-  if(!row)return null;const bytes=await this.#payloads.get(scope,String(row.payload),t);if(!bytes)throw new IntegrityError('同步核对载荷不完整');return JSON.parse(Buffer.from(bytes).toString());
+  if(!row)return null;const bytes=await this.#payloads.get(scope,String(row.payload),t);if(!bytes)throw new IntegrityError('同步验证载荷不完整');return JSON.parse(Buffer.from(bytes).toString());
  },tx);}
  async nativeBytes(by:Principal,epoch:string,tx:Transaction):Promise<number>{return this.#scope(by,epoch,async(scope,t)=>{const u=await this.#usage(scope,t);return u.native;},tx);}
  async credit(by:Principal,epoch:string,event:string,bytes:number,tx:Transaction){return this.#scope(by,epoch,async(scope,t)=>{await this.#db.query('INSERT INTO personal_sync_native_credits VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[by.id,epoch,event,bytes],t);},tx);}

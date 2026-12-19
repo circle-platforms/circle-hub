@@ -313,7 +313,7 @@ describe('platform CLI', () => {
     try {
       const status = await run('status');
       assert.equal(status.code, 0, status.err);
-      assert.match(status.out, /应用角色 circle_hub：不正常，拥有 1 个对象（table handed_over）；处理：.*执行「REASSIGN OWNED BY "circle_hub" TO "[^"]+";」/);
+      assert.match(status.out, /应用角色 circle_hub：不正常，拥有 1 个对象（table handed_over）；处理：.*执行“REASSIGN OWNED BY "circle_hub" TO "[^"]+";”/);
       // A data root of an earlier platform version: the database itself belongs to the application role.
       await withSession(control.connector, control.target.database, (s) => s.query('ALTER DATABASE circle_hub OWNER TO circle_hub'));
       const old = await run('status');

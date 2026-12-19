@@ -1,5 +1,7 @@
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
+import {planCommands} from './plan-commands.ts';
+import {prepareRestores} from './block-restore.ts';
 import {blockMeta,identifier,sourcePlan} from './blocks.ts';
 import {cellTemplate} from './cell-selection.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
@@ -26,9 +28,18 @@ const hash = (value: string | Uint8Array) => createHash('sha256').update(value).
 export function readWorkbook(input: unknown, recipes: GenerationInput | GenerationInput[]): WorkbookRead {
   const problems: WorkbookProblem[] = []; const issue = (rule: string, pointer: string, message: string) => problems.push({ rule, pointer, message });
   const model = readWorkbookModel(input); if (!model) return { ok: false, problems: [{ rule: 'model', pointer: '', message: '不是完整的 xlsx@1 模型' }] };
-  const set = volumeOrder(Array.isArray(recipes) ? recipes : [recipes]).ordered; if (!set.length) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '没有可核对的自动化用例' }] };
+  const set = volumeOrder(Array.isArray(recipes) ? recipes : [recipes]).ordered; if (!set.length) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '没有可检查的自动化用例' }] };
   const plans: PlanSlots[] = [];
-  for (const recipe of set) { const slots = readSlots(recipe.slots); if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] }; plans.push(slots.slots); }
+  for (const recipe of set) {
+    const slots = readSlots(recipe.slots);
+    if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] };
+    if (blockMeta(slots.slots) && slots.slots.steps.some((step) => step.restore_for !== undefined)) {
+      const resolved = planCommands(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog);
+      const gaps = prepareRestores(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, resolved.byLine, recipe.fields.manifest_sha256);
+      if (gaps.length) return { ok: false, problems: gaps.map((gap) => ({ rule: 'restore', pointer: gap.pointer, message: gap.message })) };
+    }
+    plans.push(slots.slots);
+  }
   const recipe = set[0]; const profile = recipe.profile; const book = profile.workbook;
   let template: WorkbookTemplate;
   try { template = readTemplate(book); } catch (error) { if (error instanceof TemplateError) return { ok: false, problems: [{ rule: 'template', pointer: '/profile/workbook/template', message: error.message }] }; throw error; }
@@ -106,11 +117,11 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
       if (!assertion) for (const problem of bindArguments(entry, { object, method, ...decoded,...(variable?{input_register:variable,...(restore?{restore_for:0}:cellBound?{cell_input:true}:{}),...(selection?{block_kind:'SELECT_CELL'}:{})}:{}) }, at).problems) issue('signature', problem.pointer, problem.message);
       if(block){
         if(assertion){
-          if(h&&!registers.has(h))issue('register',at,'检查点期望寄存器未先捕获');
+          if(h&&!registers.has(h))issue('register',at,'检查点预期结果寄存器未先捕获');
           const countMethod=Array.isArray(caps?.operators)&&caps.operators.some((row:any)=>row.op==='found_times'&&row.object===object&&row.method===method);
           if(countMethod){if(h||!recipe.contract||!variable||!Array.from(variable).every(char=>char>='0'&&char<='9')||!Number.isSafeInteger(Number(variable))||Number(variable)<1)issue('register',at,'次数检查点需要 H 空及 I 正整数');}
           else if(variable&&!registers.has(variable))issue('register',at,'检查点实际原文寄存器未先捕获');
-          if(!g&&!h)issue('assertion',at,'检查点缺字面或期望寄存器');
+          if(!g&&!h)issue('assertion',at,'检查点缺字面或预期结果寄存器');
         }else{
           if(!g)issue('execution',at,'普通调用 G 不能为空');
           if(selection){
@@ -125,13 +136,13 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     } catch (error) { issue('G', at, error instanceof Error ? error.message : 'G 无法按运行器规则读取'); }
   }
   const cases = [...values].filter(([number, cells]) => number > headerRow && number < expectedLast && cells[0] !== '');
-  if (cases.length !== set.length || cases.some(([number, cells], k) => number !== starts[k] || cells[0] !== set[k].fields.autoid || !new RegExp(book.autoid_pattern, 'u').test(cells[0]) || !cells[4]) || new Set(set.map((value) => value.fields.autoid)).size !== set.length) issue('autoid', '/sheets/0', set.length === 1 ? '必须只有一个原始用例 ID，与原始用例一致，第一步执行内容不能为空' : '每条自动化用例的原始用例 ID 必须依次填写且互不重复，第一步执行内容不能为空，用例之间不能夹入其他原始用例 ID');
+  if (cases.length !== set.length || cases.some(([number, cells], k) => number !== starts[k] || cells[0] !== set[k].fields.autoid || !new RegExp(book.autoid_pattern, 'u').test(cells[0]) || !cells[4]) || new Set(set.map((value) => value.fields.autoid)).size !== set.length) issue('autoid', '/sheets/0', set.length === 1 ? '必须只有一个测试用例 ID，与测试用例一致，第一步执行内容不能为空' : '每条自动化用例的测试用例 ID 必须依次填写且互不重复，第一步执行内容不能为空，用例之间不能夹入其他测试用例 ID');
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
     const actual = executionByRow.get(row); const cells = grid(row);
-    if (!actual || actual.assertion || actual.object !== call.object || actual.method !== call.method || canonicalJson(actual.args) !== canonicalJson(call.args) || canonicalJson(actual.keywords) !== canonicalJson(call.keywords) || cells[2] !== String(FORMAT.preparation_statement + j) || cells[1] !== (j === 0 ? FORMAT.case_priority : '') || cells[3] !== FORMAT.preparation_description || cells[7] !== '' || cells[8] !== '') issue('preparation', `/sheets/0/rows/${row - 1}`, '第一条自动化用例开头的上机前调用与运行环境配置声明的不一致');
+    if (!actual || actual.assertion || actual.object !== call.object || actual.method !== call.method || canonicalJson(actual.args) !== canonicalJson(call.args) || canonicalJson(actual.keywords) !== canonicalJson(call.keywords) || cells[2] !== String(FORMAT.preparation_statement + j) || cells[1] !== (j === 0 ? FORMAT.case_priority : '') || cells[3] !== FORMAT.preparation_description || cells[7] !== '' || cells[8] !== '') issue('preparation', `/sheets/0/rows/${row - 1}`, '第一条自动化用例开头的测试执行前调用与运行环境配置声明的不一致');
     row++;
   }
   for (const [i, step] of plan.steps.entries()) {
@@ -142,14 +153,14 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     for (const expect of plan.expects.filter((v) => v.after === i + 1)) {
       const actual = executionByRow.get(row); const cells = grid(row);
       const target=assertionTarget(recipe.contract,profile,expect),expected=target?assertionCells(expect,target):null;
-      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的期望或检查设备输出的写法与自动化用例不一致');
+      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell'||role==='device_readonly_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的预期结果或检查设备输出的写法与自动化用例不一致');
       row++;
     }
   }
-  if (!plan.expects.length || grid(row).some(Boolean)) issue('execution', `/sheets/0/rows/${row - 1}`, '每条自动化用例之后必须留一行空行，步骤或期望数量与自动化用例不一致');
+  if (!plan.expects.length || grid(row).some(Boolean)) issue('execution', `/sheets/0/rows/${row - 1}`, '每条自动化用例之后必须留一行空行，步骤或预期结果数量与自动化用例不一致');
   row++;
   }
-  if (row !== expectedLast || executions.length !== preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length, 0)) issue('execution', '/sheets/0', '步骤或期望数量与自动化用例不一致，请核对是否漏写或多写');
+  if (row !== expectedLast || executions.length !== preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length, 0)) issue('execution', '/sheets/0', '步骤或预期结果数量与自动化用例不一致，请检查是否漏写或多写');
   return problems.length ? { ok: false, problems } : { ok: true, executions, autoids: set.map((value) => value.fields.autoid) };
 }
 function generationFields(value: unknown): GenerationFields | null {
@@ -166,19 +177,19 @@ export default function check(input: unknown): Outcome[] {
     const identity = parseRuntimeContract(readObjectByRef(objects, s.contract));
     const profileDoc = readObjectByRef(objects, s.profile);
     const basis = identity.ok && isRecord(profileDoc) && typeof profileDoc.synthetic === 'boolean' ? markers(profileDoc.synthetic, identity.contract) : '（不证明在真实设备上跑得通）';
-    return unknown('missing_input', '缺少自动化用例 Excel。下一步由编写模型把自动化用例核对正确，生成并上传自动化用例 Excel，再继续脚本合并' + basis);
+    return unknown('missing_input', '缺少自动化用例 Excel。下一步由编写模型把自动化用例检查正确，生成并上传自动化用例 Excel，再继续脚本合并' + basis);
   }
   const raw = isRecord(s.workbook) ? s.workbook : {}; const generation = isRecord(s.generation) ? s.generation : {};
   const contract = parseRuntimeContract(readObjectByRef(objects, s.contract)); const inventory = parseManifest(readObjectByRef(objects, s.manifest)); const slots = readSlots(s.data); const fields = generationFields(s.fields);
   const profile = contract.ok && inventory.ok ? parseProfile(readObjectByRef(objects, s.profile), contract.contract, inventory.beds) : null;
-  if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已核对正确的自动化用例和原始资料，再做脚本合并。');
+  if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已检查正确的自动化用例和原始资料，再做脚本合并。');
   const qualifier = markers(profile.profile.synthetic, contract.contract); const pointer = '/workbook';
   const grounds = typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256) ? [`src:${raw.sha256}`, `src:${s.manifest_sha256}`] : [];
   const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'fail', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
   const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s, objects }));
-  if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
+  if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或预期结果有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
   const unverified = checked.find(v => v.verdict === 'inconc');
-  if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未核对。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
+  if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未检查。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
   fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
   const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
   // Several cases (decision 104): the run froze, from the plan run's accepted result, every case's accepted plan and catalog
@@ -187,18 +198,18 @@ export default function check(input: unknown): Outcome[] {
   if (s.plan_set !== undefined && s.plan_set !== null) {
     const frozen = Array.isArray(s.plan_set) ? s.plan_set : null;
     const mine = frozen?.filter((entry) => isRecord(entry) && entry.item === item) ?? [];
-    if (!frozen || !frozen.length || mine.length !== 1 || !isRecord(mine[0]) || canonicalJson(mine[0].plan ?? null) !== canonicalJson(s.data ?? null)) return fail(`自动化用例与本次脚本合并核对的脚本编写运行 ${generation.plan_run} 中已受理版本不一致；若你修改或返工了自动化用例，禁止往已锁定的 ${generation.plan_run} 或当前脚本合并运行重交，必须先用 start_run 新开一次脚本编写运行（predecessor 填 test-bed 预订号）提交并核对、重新生成自动化用例 Excel 再新开脚本合并运行；只有内容完全未改时才按 ${generation.plan_run} 原样再交一次`, '/data');
+    if (!frozen || !frozen.length || mine.length !== 1 || !isRecord(mine[0]) || canonicalJson(mine[0].plan ?? null) !== canonicalJson(s.data ?? null)) return fail(`自动化用例与本次脚本合并检查的脚本编写运行 ${generation.plan_run} 中已受理版本不一致；若修改或返工了自动化用例，不要往已锁定的 ${generation.plan_run} 或当前脚本合并运行重新提交，必须先用 start_run 新建一次脚本编写运行（predecessor 填 test-bed 预订号）提交并检查、重新生成自动化用例 Excel 再新建脚本合并运行；只有内容完全未改时才按 ${generation.plan_run} 原样再交一次`, '/data');
     recipes = [];
     for (const entry of frozen) {
       const case_fields = isRecord(entry) ? generationFields(entry.fields) : null; const plan = isRecord(entry) ? readSlots(entry.plan) : null;
-      if (!case_fields || !plan?.ok || !isRecord(entry)) return unknown('check_error', '自动化用例不完整，无法重新生成自动化用例 Excel；请重新下载已核对正确的自动化用例，再做脚本合并。');
+      if (!case_fields || !plan?.ok || !isRecord(entry)) return unknown('check_error', '自动化用例不完整，无法重新生成自动化用例 Excel；请重新下载已检查正确的自动化用例，再做脚本合并。');
       const extra = isRecord(entry.fields) ? entry.fields : {};
       recipes.push({ slots: plan.slots, fields: { ...case_fields, source_atoms: extra.source_atoms, bed_services: s.bed_services, manifest_sha256: s.manifest_sha256 as string, criteria_review: s.criteria_review, expected_nodes: extra.expected_nodes, command_identities: entry.command_identities, command_catalog: entry.command_catalog }, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build });
     }
   }
   try {
     const forbidden = volumeProblems(recipes).filter((row) => [...row.side_a, ...row.side_b].some((placed) => placed.autoid === fields.autoid));
-    if (forbidden.length) return [{ verdict: 'fail', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做上机验证，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
+    if (forbidden.length) return [{ verdict: 'fail', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做测试执行，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
     const read = readWorkbook(raw.model, recipes); if (!read.ok) return read.problems.map((v) => fail(`${v.message}；下一步由编写模型改好自动化用例，重新生成自动化用例 Excel 后继续脚本合并`, `/workbook/model${v.pointer}`)[0]);
     const regenerated = generateWorkbookSet(recipes);
     if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256) || hash(regenerated) !== raw.sha256) return fail('自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并');

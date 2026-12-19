@@ -6,7 +6,7 @@ for (const synthetic of [true, false]) test(`every pack conclusion discloses its
   const input = subjectOf(goodData(), { profileDoc: { ...PROFILE_DOC, synthetic } });
   for (const check of [checkContractShape, checkAddresses, checkExpectedSources]) for (const result of check(input)) {
     assert.equal(result.verdict, 'pass');
-    assert.ok(result.statement.includes(synthetic ? '按合成合约核对' : '按发布的运行器合约核对'));
+    assert.ok(result.statement.includes(synthetic ? '按合成合约检查' : '按发布的执行器合约检查'));
     assert.ok(result.statement.includes(CONTRACT_DOC.original.contract_sha256.slice(0, 12)));
     assert.ok(result.statement.includes('不证明在真实设备上跑得通'));
   }

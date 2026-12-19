@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "failure-analysis-output@1",
-  "title": "失败分析证据与结论核对输出",
+  "title": "失败分析证据与结论检查输出",
   "description": "Extracted deterministic device rejection evidence and attribution note validation.",
   "type": "object",
   "additionalProperties": false,

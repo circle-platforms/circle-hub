@@ -170,7 +170,7 @@ export const TITLES_TABLE = {
   schema: 'structure@1',
   origin: '决定：合成的测试包，每个条目都要有标题',
   tier: 'blocking',
-  basis: '要求项 titles：每个条目有不为空的标题',
+  basis: '要求 titles：每个条目有不为空的标题',
   nodes: '$.items[*]',
   item: '/id',
   rules: [{ fields: [{ path: '/fields/title', required: true, type: 'string' }] }],

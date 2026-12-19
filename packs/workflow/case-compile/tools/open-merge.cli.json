@@ -25,7 +25,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<收拢的计划目录>",
+      "placeholder": "<collected plans dir>",
       "type": "path"
     },
     {
@@ -33,7 +33,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<模型>",
+      "placeholder": "<model>",
       "type": "text"
     },
     {
@@ -41,7 +41,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<新目录>",
+      "placeholder": "<new dir>",
       "type": "path"
     },
     {
@@ -49,7 +49,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<批号>",
+      "placeholder": "<batch number>",
       "type": "int"
     }
   ],
@@ -69,22 +69,22 @@
         },
         {
           "name": "plans",
-          "placeholder": "<收拢的计划目录>",
+          "placeholder": "<collected plans dir>",
           "optional": false
         },
         {
           "name": "model",
-          "placeholder": "<模型>",
+          "placeholder": "<model>",
           "optional": false
         },
         {
           "name": "out",
-          "placeholder": "<新目录>",
+          "placeholder": "<new dir>",
           "optional": false
         },
         {
           "name": "batch",
-          "placeholder": "<批号>",
+          "placeholder": "<batch number>",
           "optional": true
         }
       ]

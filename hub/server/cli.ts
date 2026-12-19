@@ -79,7 +79,7 @@ function usage(extra: readonly CliCommand[]): string {
     `平台命令 ${PLATFORM_COMMANDS.join('、')} 由 hub/platform 执行（例如 circle-hub status），用法见 hub/platform/README.md。`,
     `改变状态的命令（建用户、停用、恢复、改名、签发和撤销令牌，以及装配模块的这类命令）以操作令牌的管理员身份执行：${OPERATOR_TOKEN_VARIABLE}（只给一条命令：${OPERATOR_TOKEN_VARIABLE}="$T" circle-hub <命令>），没有时用数据根私有密钥文件里的操作令牌（init-admin、operator-token set 或 operator-token reissue 存进去）。`,
     '只读命令（logs export、run show 和装配模块的列表）有操作令牌时以令牌的账号读，--as 只能写这个账号；没有令牌时 --as 指明以哪位管理员的身份读，只有一位启用中的管理员时可以省略。',
-    'run list 也是只读，但只允许管理员；普通用户的令牌会被拒绝。它按已有的运行和验证结果列出，不新写存储，不输出提交正文、引文或凭据。--limit 默认 50，最大 500，按开始时间新到旧；还有更多时给出下一页游标，不悄悄截断。未知和各要求项终态取最新一条已受理结果，没有已受理结果时未知为 0、终态为无。验证状态取最新一条验证结果：没有结果是进行中。',
+    'run list 也是只读，但只允许管理员；普通用户的令牌会被拒绝。它按已有的运行和验证结果列出，不新写存储，不输出提交正文、引文或凭据。--limit 默认 50，最大 500，按开始时间新到旧；还有更多时给出下一页游标，不悄悄截断。未知和各要求终态取最新一条已受理结果，没有已受理结果时未知为 0、终态为无。验证状态取最新一条验证结果：没有结果是进行中。',
   ];
   return lines.join('\n');
 }
@@ -286,7 +286,7 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
   },
     'delete': async () => {
     const {values,positionals}=parse(rest,{'dry-run':{type:'boolean'},json:{type:'boolean'},confirm:{type:'boolean'},'operation-id':{type:'string'},'expected-state':{type:'string'},epoch:{type:'string'},'handover-to':{type:'string'},as:{type:'string'}},1);noAs(values.as);
-    const member=positionals[0];if(!/^usr_[0-9a-z]{26}$/.test(member))throw new UsageError('永久删除须使用成员编号，不能使用名字');
+    const member=positionals[0];if(!/^usr_[0-9a-z]{26}$/.test(member))throw new UsageError('永久删除须使用用户编号，不能使用名字');
     if(values.confirm&&values['dry-run'])throw new UsageError('检查与确认不能同时执行');
     const by=await operatorOf(ctx,options),kit=await ctx.records();
     const handoverTo=values['handover-to']!==undefined?(await requireUser(kit,values['handover-to'])).id:undefined;
@@ -313,10 +313,10 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
       }
       if(!values['operation-id'])throw new UsageError('确认须带上检查结果中的 --operation-id');
       // Only the deletion itself is held back; the check above changes nothing. Not while his bot runs a task: the credential the bot acts with would end at once (bot-running.ts).
-      const stopped=await (await tokenRules(options)).refuseWhileBotRuns(ctx,{what:'account',action:'delete',member:{id:member,name:(await kit.principals.get(member))?.name??'该成员'}});
+      const stopped=await (await tokenRules(options)).refuseWhileBotRuns(ctx,{what:'account',action:'delete',member:{id:member,name:(await kit.principals.get(member))?.name??'该用户'}});
       const receipt=await deleteMember(kit,by,member,values['operation-id'],values['expected-state'],values.epoch,handoverTo===undefined?undefined:{handoverTo});
       if(values.json)io.stdout(JSON.stringify(receipt));
-      else out(io,`${labelOf('account_status','deleted')}（${member}）；私人内容已清除，私人工作流和技能、团队包与租约前缀登记按检查结果转给接收管理员，活动租约已释放，审计记录 ${receipt.record}`);
+      else out(io,`${labelOf('account_status','deleted')}（${member}）；私人内容已清除，私人工作流和 skill、团队包与租约前缀登记按检查结果转给接收管理员，活动租约已释放，审计记录 ${receipt.record}`);
       // The words to add go to the other stream when the answer is JSON, so that it stays one document.
       if(stopped!==null){if(values.json)io.stderr(terminalSafe(stopped.text));else out(io,stopped.text);}
       return 0;
@@ -343,7 +343,7 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     const kit = await ctx.records();
     const user = await requireUser(kit, positionals[0]);
     const renamed = await kit.principals.rename(by, user.id, positionals[1]);
-    out(io, `已把 ${user.name}（${user.id}）改名为 ${renamed.name}；登录控制台和 --as 从现在起用新名字，旧名字不再可用；记录按成员编号引用，不受影响`);
+    out(io, `已把 ${user.name}（${user.id}）改名为 ${renamed.name}；登录控制台和 --as 从现在起用新名字，旧名字不再可用；记录按用户编号引用，不受影响`);
     return 0;
   },
     'set-role': async () => {
@@ -388,7 +388,7 @@ export async function tokenCommand(args: readonly string[], ctx: CliContext, opt
       io.stdout(token.token);
       return 0;
     }
-    io.stdout(`${issued}。令牌只显示这一次，请立即保存到只有使用者能读的地方：`);
+    io.stdout(`${issued}。令牌只显示这一次，请立即保存到只有用户能读的地方：`);
     io.stdout(token.token);
     return 0;
   },
@@ -560,7 +560,7 @@ async function runBatchCommand(args: readonly string[], ctx: CliContext, options
   const path = (name: string) => isAbsolute(name) ? name : resolve(ctx.io.cwd, name);
   let text: string;
   try { text = await readFile(path(values.from), 'utf8'); }
-  catch { throw new CliError(`读不到文件 ${terminalSafe(values.from)}`, '核对路径和读权限；文件里每行写一个外部对象标识'); }
+  catch { throw new CliError(`读不到文件 ${terminalSafe(values.from)}`, '检查路径和读权限；文件里每行写一个外部对象标识'); }
   const objects = objectsOf(text);
   if (!objects.length) throw new CliError('文件里没有外部对象标识', '每行写一个标识，例如 <系统>:<类型>:<编号>；空行和 # 开头的行会跳过');
   if (objects.length > BATCH_MAX_OBJECTS) throw new CliError(`文件里有 ${objects.length} 个对象，一次最多 ${BATCH_MAX_OBJECTS} 个`, '拆成几个文件分批执行');
@@ -571,9 +571,9 @@ async function runBatchCommand(args: readonly string[], ctx: CliContext, options
     throw error;
   }
   const workflow = await deps.workflows.forUser(by, values.pack);
-  if (workflow === null) throw new CliError(`管理员用不了工作流 ${terminalSafe(values.pack)}`, '核对工作流的名字和版本，以及它是否已发布并分配给这位管理员');
+  if (workflow === null) throw new CliError(`管理员用不了工作流 ${terminalSafe(values.pack)}`, '检查工作流的名字和版本，以及它是否已发布并分配给这位管理员');
   if (!workflow.requirements.length || !workflow.requirements.every((row) => row.accepted_producer === 'fact'))
-    throw new CliError(`工作流 ${terminalSafe(values.pack)} 的结果要等提交，不能批量开始`, '批量开始只用于开始运行时由 Hub 直接算出结果的工作流（全部要求项都是事实）；其余工作流由客户端逐个运行并提交');
+    throw new CliError(`工作流 ${terminalSafe(values.pack)} 的结果要等提交，不能批量开始`, '批量开始只用于开始运行时由 Hub 直接算出结果的工作流（全部要求都是事实）；其余工作流由客户端逐个运行并提交');
   const slot = workflow.workflow.inputs.find((input) => input.slot === values.slot);
   if (slot !== undefined && perRun > 1 && slot.many !== true) throw new CliError(`输入槽 ${terminalSafe(values.slot)} 一次只接受一个对象`, '去掉 --per-run，每个对象各开始一次运行');
   if (slot === undefined) throw new CliError(`工作流 ${terminalSafe(values.pack)} 没有输入槽 ${terminalSafe(values.slot)}`, `它的输入槽：${workflow.workflow.inputs.map((input) => input.slot).join('、') || '无'}`);
@@ -621,7 +621,7 @@ export async function runCommand(args: readonly string[], ctx: CliContext, optio
     if(!deps.runs.abandonRun)throw new CliError('运行管理处置没有接线','由管理员补齐运行服务的 abandonRun 接口后重试');
     const receipt=await deps.runs.abandonRun(by,positionals[0],values['answer-request'],values.reason);
     out(ctx.io,'已记录管理放弃：运行 '+positionals[0]+'；处置来源 rec:'+receipt.decision+'；交付投影 rec:'+receipt.record+(receipt.created?'':'（已有回执，未增写）'));
-    out(ctx.io,'技术层只保留来源判定，未重新核验；要求项未满足（已放弃）；原效果和冻结记录不改写。');
+    out(ctx.io,'技术层只保留来源判定，未重新核验；要求未满足（已放弃）；原效果和冻结记录不改写。');
     return 0;
   }
   if (sub !== 'show') throw new UsageError('run 的子命令是 list、show、request-abandon、abandon 或 batch');
@@ -645,7 +645,7 @@ export async function runCommand(args: readonly string[], ctx: CliContext, optio
   const run = detail.run;
   out(io, `运行 ${run.run}：工作流 ${run.pack}，开始于 ${run.started_at}`);
   out(io, [run.product && `产品 ${run.product}`, run.version && `版本 ${run.version}`, run.build && `构建 ${run.build}`, run.root && `知识根 ${run.root}`].filter(Boolean).join('，') || '没有锁定产品版本');
-  out(io, `条目 ${run.items.length} 个，要求项 ${run.requirements.map((r) => r.key).join('、')}`);
+  out(io, `条目 ${run.items.length} 个，要求 ${run.requirements.map((r) => r.key).join('、')}`);
   if(detail.management)out(io,'管理状态：已放弃；选择来源 rec:'+detail.management.record+(detail.management.result?'':'；管理投影等待 Hub 自动补齐')) ;
   out(io, `提交 ${detail.submissions.length} 份：${detail.submissions.map((s) => s.acceptance === null ? '未校验（Hub 中断）' : labelOf('acceptance', s.acceptance)).join('、') || '还没有'}`);
   const latest = detail.latest;

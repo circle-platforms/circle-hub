@@ -85,7 +85,7 @@ export async function askWhoWorks(callHost: HostCall): Promise<WhoWorks> {
       const members = new Set(answer.body.members.filter(isMemberId));
       return { kind: 'named', members, since: sinceOf(answer.body, members) };
     }
-    return { kind: 'no-answer', why: '它的回答里没有成员清单' };
+    return { kind: 'no-answer', why: '它的回答里没有用户清单' };
   }
   // What the host said is not repeated: only that it did not give an answer, and in which way.
   return { kind: 'no-answer', why: answer.adminDetail !== undefined ? '没有连上它，或它的回答不能用' : `它回答了错误，状态 ${answer.status}` };
@@ -143,7 +143,7 @@ function wordingOf(cancelling: Cancelling): Wording {
   }
 }
 
-const NEXT_UNANSWERED = '请管理员检查机器人宿主（「Bot 管理」页上的运行状态），宿主回答以后再试';
+const NEXT_UNANSWERED = '请管理员检查机器人宿主（“Bot 管理”页上的运行状态），宿主回答以后再试';
 
 const sentence = (text: string): string => text.trim().replace(/[。.!！?？]+$/u, '') + '。';
 
@@ -206,7 +206,7 @@ async function ownerOfBot(scene: CancelScene, id: string): Promise<{ name: strin
 /** The member the host names, as a reset names him: whatever account he has, since the Hub stops for every task, and a name that cannot be read is said so. */
 async function namedMember(scene: CancelScene, id: string): Promise<{ name: string }> {
   const account = await scene.principals.get(id);
-  if (account === null) return { name: '一位 Hub 里找不到账号的成员' };
+  if (account === null) return { name: '一位 Hub 里找不到账号的用户' };
   return { name: (account.deleted_at ?? null) !== null ? uiLabelOf('account_display_name', 'deleted_member') : account.name };
 }
 
@@ -229,7 +229,7 @@ export async function refuseWhileRunning(scene: CancelScene, cancelling: Cancell
   if (asked.kind === 'no-host') return null;
   if (asked.kind === 'taken-as-stopped') return stoppedHost(asked.why);
   if (asked.kind === 'no-answer') {
-    const subject = cancelling.what === 'member' || cancelling.what === 'account' ? `成员 ${cancelling.member.name} 的机器人是不是正在运行任务` : '有没有成员的机器人正在运行任务';
+    const subject = cancelling.what === 'member' || cancelling.what === 'account' ? `用户 ${cancelling.member.name} 的机器人是不是正在运行任务` : '有没有用户的机器人正在运行任务';
     const { message, fix } = words('BOT_UPSTREAM_UNAVAILABLE', `机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（${asked.why}），Hub 不知道${subject}，${wording.undone}`, NEXT_UNANSWERED);
     throw new RecordsError(message, { code: 'BOT_UPSTREAM_UNAVAILABLE', fix });
   }
@@ -251,8 +251,8 @@ export async function refuseWhileRunning(scene: CancelScene, cancelling: Cancell
   const effect = wording.effect(losing.length > 1);
   const fact =
     losing.length === 1
-      ? `成员 ${losing[0]!.name} 的机器人正在运行任务，${when(losing[0]!)}，${effect}`
-      : `这 ${losing.length} 位成员的机器人正在运行任务，${effect}：${losing.map((member) => `${member.name}（${when(member)}）`).join('、')}`;
-  const { message, fix } = words('BOT_CONFLICT', fact, `请等任务结束后再试；成员自己可以停止他的任务，停止后就可以${wording.next}`);
+      ? `用户 ${losing[0]!.name} 的机器人正在运行任务，${when(losing[0]!)}，${effect}`
+      : `这 ${losing.length} 位用户的机器人正在运行任务，${effect}：${losing.map((member) => `${member.name}（${when(member)}）`).join('、')}`;
+  const { message, fix } = words('BOT_CONFLICT', fact, `请等任务结束后再试；用户自己可以停止他的任务，停止后就可以${wording.next}`);
   throw new ConflictError(message, { code: 'BOT_CONFLICT', fix });
 }

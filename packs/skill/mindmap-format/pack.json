@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "mindmap-format",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "kind": "skill",
   "title": "脑图格式",
   "description": "按原件结构读取 KityMinder，不承担工作角色判断",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "d295a916962c874fd00d6aabb4ccb5db1c184187f5adce708b14d9830f785774",
-      "size": 2255
+      "sha256": "c8516c4f596aac1b7a0a0d842c3821d70815e181764dbd303b60b2320669c9ec",
+      "size": 2926
     },
     {
       "path": "functions/call-error.ts",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/modules/case-structure/index.ts",
-      "sha256": "7fd4bc06f7f8930be6ba444269c3871757034a72e165653ddae93a949229c16e",
-      "size": 23575
+      "sha256": "471fed9d0e21372ca3961738842defaf0a4cfc92382e3c9ae30e58cc1c8a1800",
+      "size": 23587
     },
     {
       "path": "functions/modules/case-structure/policy.json",
@@ -53,7 +53,7 @@
     },
     {
       "path": "functions/parse.ts",
-      "sha256": "7ee9718d7b6d29b98b9212d84bdc04e6f0f5ed55115928df2903fb6820bb7a22",
+      "sha256": "7ec0fa710eee491bb78447e09e6e4629f76dbfc0d4f67f3ec845ab11a5e56a16",
       "size": 4487
     },
     {
@@ -63,7 +63,7 @@
     },
     {
       "path": "functions/selectors.ts",
-      "sha256": "2bad7714b6e7bb3a37fd1402717194b82c616739c7b45b354d2e73be60fab669",
+      "sha256": "97fa4656e16deccbd8aefe047e32b6bad6125e535c9a3456827f352dfa3a3c60",
       "size": 7783
     },
     {
@@ -73,13 +73,13 @@
     },
     {
       "path": "functions/xmind.ts",
-      "sha256": "298c21410f2e98a0c699442730f9bc922f5c2236e6c62e4018f3d5272a990b0a",
+      "sha256": "5f9eea7d2cea48a6ae8461e61a007fa37a55ca94d0b86c1c724a8964fdf93085",
       "size": 36757
     },
     {
       "path": "skill.json",
-      "sha256": "0cafe9cc90c8f5ac08f8c7a082d26b64e3e8af1b7bc4998b1aef5f64fb208888",
-      "size": 658
+      "sha256": "6873a9c2933c532725de6cc76166d2c36018f5ffa582e9141e530258942a28d0",
+      "size": 670
     },
     {
       "path": "tables/mindmap-search-report.schema.json",
@@ -98,23 +98,23 @@
     },
     {
       "path": "tools/locate-quotes.cli.json",
-      "sha256": "1749ccf60596731689b7e8df4d77a43ad0a47cb0c7afa4ee84d247c2db8f379c",
-      "size": 725
+      "sha256": "094e61e4a30da23a5f54160d5adf118c7ce7279f7ce8cf50fc2c1f6a1a5345b1",
+      "size": 742
     },
     {
       "path": "tools/locate-quotes.ts",
-      "sha256": "403fd9fe6e85aa1e613d7004c5bdd78713980f36d8220ecd9a1026522dc0feec",
-      "size": 2808
+      "sha256": "33e3d18f05fc4459a61db515905e61dc3a709556b435c836bfbc2c22c6a93910",
+      "size": 2815
     },
     {
       "path": "tools/parse-model.cli.json",
-      "sha256": "87b54643bda4381edc5e2f2175c5af019fa2393f44d36b08de18b42af8b42978",
-      "size": 394
+      "sha256": "594fde2e0fb94338c784e3a7bf31f483efebdce48d2a115f992e2d5f7ddd841b",
+      "size": 397
     },
     {
       "path": "tools/parse-model.ts",
-      "sha256": "868cfaf3e9ad1d0e7a01091641cfde79b311a17c11fa7ec30ab6f8b18e1fcc91",
-      "size": 1179
+      "sha256": "8e2cb15eef4571a781d08843042a77db2783127fa1711322bf8d74ac7bc5ef02",
+      "size": 1176
     },
     {
       "path": "tools/raw-spans.ts",
@@ -123,17 +123,17 @@
     },
     {
       "path": "tools/read-mindmap.cli.json",
-      "sha256": "638baafdf7e22056c4e0bce8d81355f5d4b45ddf6285d086c9be5dc112aeffcf",
-      "size": 3501
+      "sha256": "4ece38e5d563e85c6eccb0d0787f27b03239bb764176534805f6c3f597b8e919",
+      "size": 3502
     },
     {
       "path": "tools/read-mindmap.ts",
-      "sha256": "d979f81d12f93217cc26448cc7dffa5ed62032012ac5082fd6866830a50843b4",
-      "size": 13488
+      "sha256": "fc5e79ac0b451e16ea0fd9e961be958472cbd1d62e74797ea75b0bc887c260f0",
+      "size": 13486
     },
     {
       "path": "tools/workspace-scan.ts",
-      "sha256": "9abd51f89b424aba9211d176e130854d176007b30478cce0652ac30b67f06b25",
+      "sha256": "31fbd0b7e4d796d404e8b4913d3539cd55d59b64413d0b860b138b8aebc0eef3",
       "size": 13545
     }
   ]

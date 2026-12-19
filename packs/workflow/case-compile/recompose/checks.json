@@ -3,7 +3,7 @@
   "checks": [
     {
       "id": "record",
-      "title": "record",
+      "title": "重组记录结构与命令检查",
       "function": {
         "module": "functions/recompose-check.ts",
         "export": "checkRecomposition"
@@ -11,7 +11,7 @@
       "applies": "item",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "Declared structure and exact source identities",
+      "basis": "按声明的结构与精确来源标识检查",
       "subject": {
         "module": "functions/subject.ts",
         "export": "subject"
@@ -38,14 +38,14 @@
     },
     {
       "id": "full_set",
-      "title": "full_set",
+      "title": "整批重组完整性检查",
       "function": {
         "module": "functions/seal.ts"
       },
       "applies": "run",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "Declared structure and exact source identities"
+      "basis": "按声明的结构与精确来源标识检查"
     }
   ]
 }

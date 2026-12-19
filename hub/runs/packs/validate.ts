@@ -80,7 +80,7 @@ export function versionProblems(manifest: { id: string; version: string }): Pack
     return [problem('manifest.version', 'pack.json', `版本号 ${manifest.version} 的某一段有前导零，同一个版本会有两种写法`, `写成 ${manifest.version.split('.').map((part) => String(BigInt(part))).join('.')}`, { field: '/version' })];
   }
   // Whatever else parsePackRef refuses: an empty answer here promises that the reference parses.
-  if (parsePackRef(ref) === null) return [problem('manifest.version', 'pack.json', `${ref} 不是可以引用的包版本`, '核对包号和版本号的写法', { field: '/version' })];
+  if (parsePackRef(ref) === null) return [problem('manifest.version', 'pack.json', `${ref} 不是可以引用的包版本`, '检查包号和版本号的写法', { field: '/version' })];
   return [];
 }
 
@@ -256,25 +256,25 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
 
   const ledger = c.files.has('ledger.json') ? c.parse('ledger.shape', 'ledger.json', LedgerFile, 'ledger@1') : null;
   if(workflow?.predecessor_access==='view'&&requirements){
-    if(!requirements.requirements.length||requirements.requirements.some(row=>row.independent_of!=='predecessor'))c.add(problem('workflow.predecessor_access','workflow.json','只读前驱要求每个要求项都独立于前驱','所有要求项声明 independent_of: predecessor，或移除 predecessor_access',{field:'/predecessor_access'}));
+    if(!requirements.requirements.length||requirements.requirements.some(row=>row.independent_of!=='predecessor'))c.add(problem('workflow.predecessor_access','workflow.json','只读前驱要求每个要求都独立于前驱','所有要求声明 independent_of: predecessor，或移除 predecessor_access',{field:'/predecessor_access'}));
     if(workflow.criterion_review&&workflow.inputs.some(row=>row.default_from_predecessor!==undefined||row.from_runs!==undefined))c.add(problem('workflow.predecessor_default','workflow.json','判据复核前驱不能缺省绑定已受理结果','显式绑定声明提交的 rec:，不要绑定前驱结果',{field:'/inputs'}));
   }
   if(workflow&&requirements&&requirements.requirements.every(row=>row.accepted_producer==='fact'))workflow.inputs.forEach((row,k)=>{
-    if(row.from_runs?.after_start===true)c.add(problem('workflow.late_binding','workflow.json',`输入槽 ${row.slot} 声明了开运行后再绑定（from_runs.after_start），可这个工作流的要求项全是事实，开运行时就算出结果，之后不再核验`,'去掉 after_start，在开运行时绑定已受理结果；或者给工作流加上由模型提交的要求项',{field:`/inputs/${k}/from_runs/after_start`}));
+    if(row.from_runs?.after_start===true)c.add(problem('workflow.late_binding','workflow.json',`输入槽 ${row.slot} 声明了开运行后再绑定（from_runs.after_start），可这个工作流的要求全是事实，开运行时就算出结果，之后不再核验`,'去掉 after_start，在开运行时绑定已受理结果；或者给工作流加上由模型提交的要求',{field:`/inputs/${k}/from_runs/after_start`}));
   });
-  if(workflow?.knowledge_flow!==undefined&&requirements&&requirements.requirements.some(row=>row.accepted_producer!=='fact'))c.add(problem('workflow.knowledge_flow','workflow.json','工作流声明了 knowledge_flow（Hub 在开运行时登记知识库），可它有由模型提交的要求项，开运行时算不出结果，也就不会登记','让工作流的要求项全是事实，或者去掉 knowledge_flow',{field:'/knowledge_flow'}));
-  if(workflow?.criterion_review&&requirements&&(workflow.predecessor_access!=='view'||requirements.requirements.length!==1||requirements.requirements.some(row=>!row.independence_by_account)))c.add(problem('workflow.criterion_review','workflow.json','判据复核需要只读前驱和一个按账号独立的要求项','声明 predecessor_access: view 和 independence_by_account: true',{field:'/criterion_review'}));
+  if(workflow?.knowledge_flow!==undefined&&requirements&&requirements.requirements.some(row=>row.accepted_producer!=='fact'))c.add(problem('workflow.knowledge_flow','workflow.json','工作流声明了 knowledge_flow（Hub 在开运行时登记知识库），可它有由模型提交的要求，开运行时算不出结果，也就不会登记','让工作流的要求全是事实，或者去掉 knowledge_flow',{field:'/knowledge_flow'}));
+  if(workflow?.criterion_review&&requirements&&(workflow.predecessor_access!=='view'||requirements.requirements.length!==1||requirements.requirements.some(row=>!row.independence_by_account)))c.add(problem('workflow.criterion_review','workflow.json','判据复核需要只读前驱和一个按账号独立的要求','声明 predecessor_access: view 和 independence_by_account: true',{field:'/criterion_review'}));
   if (requirements) {
     for (const [i, row] of (ledger?.shapes ?? []).entries()) {
       const requirement = requirements.requirements.find(r => r.key === row.requirement);
       const field = `/shapes/${i}`;
-      if (!requirement) c.add(problem('ledger.requirement', 'ledger.json', `要求项 ${row.requirement} 没有声明`, '改成 requirements.json 中的要求项', {field:field+'/requirement'}));
-      else if (!requirement.run_table) c.add(problem('ledger.run_table', 'ledger.json', `要求项 ${row.requirement} 不接受运行内的表`, '先在该要求项声明 run_table: true', {field:field+'/requirement'}));
+      if (!requirement) c.add(problem('ledger.requirement', 'ledger.json', `要求 ${row.requirement} 没有声明`, '改成 requirements.json 中的要求', {field:field+'/requirement'}));
+      else if (!requirement.run_table) c.add(problem('ledger.run_table', 'ledger.json', `要求 ${row.requirement} 不接受运行内的表`, '先在该要求声明 run_table: true', {field:field+'/requirement'}));
       if (!getInterpreter(row.interpreter)) c.add(problem('ledger.interpreter', 'ledger.json', `解释器 ${row.interpreter} 没有安装`, '使用已安装的核心解释器', {field:field+'/interpreter'}));
       if (ledger!.shapes.findIndex(r => r.requirement === row.requirement && r.interpreter === row.interpreter) !== i) c.add(problem('ledger.duplicate', 'ledger.json', '同一判定形状重复裁定', '删除重复的形状', {field}));
     }
     requirements.requirements.forEach((r,i) => {
-      if (r.run_table && !ledger?.shapes.some(shape=>shape.requirement===r.key)) c.warn(problem('ledger.unruled','requirements.json',`要求项 ${r.key} 的裁定清单为空，带来的表都会是未裁定`, '由包作者在下一版 ledger.json 裁定允许的解释器', {field:`/requirements/${i}/run_table`}));
+      if (r.run_table && !ledger?.shapes.some(shape=>shape.requirement===r.key)) c.warn(problem('ledger.unruled','requirements.json',`要求 ${r.key} 的裁定清单为空，带来的表都会是未裁定`, '由包作者在下一版 ledger.json 裁定允许的解释器', {field:`/requirements/${i}/run_table`}));
     });
   }
 
@@ -347,14 +347,14 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
         // The table language names the catalog the caller binds (catalog@1); a run binds one only where checks.json says which.
         if (typeof table.catalog === 'string' && check.catalog === undefined) {
           c.add(
-            problem('checks.catalog_missing', 'checks.json', `检查 ${check.id} 的表 ${path} 按目录 ${table.catalog} 核对，checks.json 却没有给这个检查写 catalog；运行时不会绑定目录，每个结果都是${labelOf('verdict', 'inconc')}（缺输入）`, `给检查 ${check.id} 写 catalog：workflow.json 的 product.catalogs 或 knowledge.json 声明的目录号`, at('catalog')),
+            problem('checks.catalog_missing', 'checks.json', `检查 ${check.id} 的表 ${path} 按目录 ${table.catalog} 检查，checks.json 却没有给这个检查写 catalog；运行时不会绑定目录，每个结果都是${labelOf('verdict', 'inconc')}（缺输入）`, `给检查 ${check.id} 写 catalog：workflow.json 的 product.catalogs 或 knowledge.json 声明的目录号`, at('catalog')),
           );
         }
         for (const named of sets === null ? [] : namedSets(table)) {
           if (Object.hasOwn(sets as Record<string, string[]>, named.name)) continue;
           const declared = Object.keys(sets as Record<string, string[]>);
           c.add(
-            problem('checks.set_unknown', path as string, `${path} 的 ${named.pointer} 指向闭集 ${named.name}，slots.schema.json 没有声明这个闭集；运行时这个检查只能给出${labelOf('verdict', 'inconc')}（缺输入）`, declared.length > 0 ? `改成 slots.schema.json 声明的闭集之一：${declared.join('、')}` : '在 slots.schema.json 里声明这个闭集（<要求项>.codes 或 <要求项>.ranks），或者在表里直接列出成员', { field: named.pointer }),
+            problem('checks.set_unknown', path as string, `${path} 的 ${named.pointer} 指向闭集 ${named.name}，slots.schema.json 没有声明这个闭集；运行时这个检查只能给出${labelOf('verdict', 'inconc')}（缺输入）`, declared.length > 0 ? `改成 slots.schema.json 声明的闭集之一：${declared.join('、')}` : '在 slots.schema.json 里声明这个闭集（<要求>.codes 或 <要求>.ranks），或者在表里直接列出成员', { field: named.pointer }),
           );
         }
       }
@@ -391,15 +391,15 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
     const interpreterOf = new Map((checks?.checks ?? []).map((x) => [x.id, x.interpreter?.split('@')[0]]));
     const used = new Set<string>();
     for (const [i, r] of requirements.requirements.entries()) {
-      if(r.accepted_producer==='fact'&&r.layers.includes('static')&&r.checks.length===0)c.add(problem('requirements.no_check','requirements.json',`要求项 ${r.key} 声明静态事实却没有检查`,'给它安装检查后重新发布',{field:`/requirements/${i}/checks`}));
-      if(r.accepted_producer==='fact'&&r.layers.includes('dynamic')&&!r.observation)c.add(problem('requirements.no_observation','requirements.json',`要求项 ${r.key} 声明动态事实却没有观察合同`,'声明 observation 后重新发布',{field:`/requirements/${i}/observation`}));
+      if(r.accepted_producer==='fact'&&r.layers.includes('static')&&r.checks.length===0)c.add(problem('requirements.no_check','requirements.json',`要求 ${r.key} 声明静态事实却没有检查`,'给它安装检查后重新发布',{field:`/requirements/${i}/checks`}));
+      if(r.accepted_producer==='fact'&&r.layers.includes('dynamic')&&!r.observation)c.add(problem('requirements.no_observation','requirements.json',`要求 ${r.key} 声明动态事实却没有观察合同`,'声明 observation 后重新发布',{field:`/requirements/${i}/observation`}));
       const seen = new Set<string>();
       r.checks.forEach((id, j) => {
         const field = `/requirements/${i}/checks/${j}`;
-        if (seen.has(id)) c.add(problem('requirements.duplicate_check', 'requirements.json', `要求项 ${r.key} 两次列出检查 ${id}`, '删掉重复的一项', { field }));
+        if (seen.has(id)) c.add(problem('requirements.duplicate_check', 'requirements.json', `要求 ${r.key} 两次列出检查 ${id}`, '删掉重复的一项', { field }));
         seen.add(id);
         used.add(id);
-        if (checks && !ids.has(id)) c.add(problem('requirements.unknown_check', 'requirements.json', `要求项 ${r.key} 列出的检查 ${id} 在 checks.json 里没有`, `在 checks.json 里声明检查 ${id}，或者从这个要求项的 checks 里删掉它`, { field }));
+        if (checks && !ids.has(id)) c.add(problem('requirements.unknown_check', 'requirements.json', `要求 ${r.key} 列出的检查 ${id} 在 checks.json 里没有`, `在 checks.json 里声明检查 ${id}，或者从这个要求的 checks 里删掉它`, { field }));
       });
       const interpreters = new Set(r.checks.map((id) => interpreterOf.get(id)).filter((x): x is string => x !== undefined));
       r.error_handling.forEach((row, k) => {
@@ -416,8 +416,8 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
             problem(
               'requirements.reject_scope',
               'requirements.json',
-              `要求项 ${r.key} 把 ${selector} 处理为${labelOf('error_handling', row.action)}，但它没有判定${artifact}的${tierText('blocking')}检查；${labelOf('error_handling', 'reject')}只用于${artifact}上的${tierText('blocking')}检查码（W02 F[7]）`,
-              `改成${others.join('、')}之一，或者让这个要求项带一个判定${artifact}的${tierText('blocking')}检查`,
+              `要求 ${r.key} 把 ${selector} 处理为${labelOf('error_handling', row.action)}，但它没有判定${artifact}的${tierText('blocking')}检查；${labelOf('error_handling', 'reject')}只用于${artifact}上的${tierText('blocking')}检查码（W02 F[7]）`,
+              `改成${others.join('、')}之一，或者让这个要求带一个判定${artifact}的${tierText('blocking')}检查`,
               { field: `/requirements/${i}/error_handling/${k}/action` },
             ),
           );
@@ -425,30 +425,30 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
         // Cause selectors were checked by the generated ReasonSchema, not an installed interpreter.
         if(row.code===undefined)return;
         if (!isKnownCode(row.code, manifest.id)) {
-          c.add(problem('requirements.unknown_code', 'requirements.json', `要求项 ${r.key} 的错误处理行用了未知的码 ${row.code}`, `用 *、核心违规码、协议码，或者包自己的码（${manifest.id}.<码>）`, { field }));
+          c.add(problem('requirements.unknown_code', 'requirements.json', `要求 ${r.key} 的错误处理行用了未知的码 ${row.code}`, `用 *、核心违规码、协议码，或者包自己的码（${manifest.id}.<码>）`, { field }));
         } else if (Object.hasOwn(CORE_VIOLATION_CODES, row.code)) {
           const emitter=CORE_VIOLATION_CODES[row.code as keyof typeof CORE_VIOLATION_CODES].interpreter;
           const contribution=emitter==='contribution';
           const applicable=contribution?workflow?.contribution?.requirement===r.key:interpreters.has(emitter);
           if(!applicable){
             const reason=contribution
-              ?workflow?.contribution===undefined?'工作流没有声明回注准入':'回注准入绑定的是要求项 '+workflow.contribution.requirement
+              ?workflow?.contribution===undefined?'工作流没有声明回注准入':'回注准入绑定的是要求 '+workflow.contribution.requirement
               :'它的检查里没有 '+emitter+' 解释器';
-            const fix=contribution?'删掉这一行，或者将回注准入绑定到对应要求项':'删掉这一行，或者给要求项加上对应的检查';
-            c.warn(problem('requirements.code_unused', 'requirements.json', '要求项 '+r.key+' 的错误处理行处理 '+row.code+'，但'+reason+'，这一行用不上',fix,{field}));
+            const fix=contribution?'删掉这一行，或者将回注准入绑定到对应要求':'删掉这一行，或者给要求加上对应的检查';
+            c.warn(problem('requirements.code_unused', 'requirements.json', '要求 '+r.key+' 的错误处理行处理 '+row.code+'，但'+reason+'，这一行用不上',fix,{field}));
           }
         }
       });
       (r.expected?.overrides ?? []).forEach((o, k) => {
         o.codes.forEach((code, m) => {
           if (!isKnownCode(code, manifest.id) || code === '*') {
-            c.add(problem('requirements.unknown_code', 'requirements.json', `要求项 ${r.key} 的期望结局用了未知的码 ${code}`, `用核心违规码、协议码，或者包自己的码（${manifest.id}.<码>）`, { field: `/requirements/${i}/expected/overrides/${k}/codes/${m}` }));
+            c.add(problem('requirements.unknown_code', 'requirements.json', `要求 ${r.key} 的期望结局用了未知的码 ${code}`, `用核心违规码、协议码，或者包自己的码（${manifest.id}.<码>）`, { field: `/requirements/${i}/expected/overrides/${k}/codes/${m}` }));
           }
         });
       });
     }
     for (const [k, check] of (checks?.checks ?? []).entries()) {
-      if (!used.has(check.id)) c.warn(problem('checks.unused', 'checks.json', `检查 ${check.id} 没有被任何要求项列出，运行时不会用到`, '在要求项的 checks 里列出它，或者删掉它', { field: `/checks/${k}/id` }));
+      if (!used.has(check.id)) c.warn(problem('checks.unused', 'checks.json', `检查 ${check.id} 没有被任何要求列出，运行时不会用到`, '在要求的 checks 里列出它，或者删掉它', { field: `/checks/${k}/id` }));
     }
   }
 
@@ -462,22 +462,22 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
       const other = r.target === 'item' ? inRun : inItem;
       if (!judgmentRequirement(r)) {
         if (inItem || inRun) {
-          c.add(problem('slots.fact_entry', 'slots.schema.json', `要求项 ${r.key} 是${labelOf('accepted_producer', 'fact')}，由检查判定，模型不填它的槽位；slots.schema.json 却给它留了槽位`, `从 slots.schema.json 的 ${inItem ? 'item' : 'run'} 里删掉 ${r.key}`, { field: `/${inItem ? 'item' : 'run'}/${r.key}` }));
+          c.add(problem('slots.fact_entry', 'slots.schema.json', `要求 ${r.key} 是${labelOf('accepted_producer', 'fact')}，由检查判定，模型不填它的槽位；slots.schema.json 却给它留了槽位`, `从 slots.schema.json 的 ${inItem ? 'item' : 'run'} 里删掉 ${r.key}`, { field: `/${inItem ? 'item' : 'run'}/${r.key}` }));
         }
         continue;
       }
       if (own) continue;
       if (other) {
-        c.add(problem('slots.wrong_target', 'slots.schema.json', `要求项 ${r.key} 的对象是${r.target === 'item' ? '每个条目' : '整个运行'}，槽位却写在 ${r.target === 'item' ? 'run' : 'item'} 下`, `把 ${r.key} 移到 slots.schema.json 的 ${r.target} 下`, { field: `/${r.target === 'item' ? 'run' : 'item'}/${r.key}` }));
+        c.add(problem('slots.wrong_target', 'slots.schema.json', `要求 ${r.key} 的对象是${r.target === 'item' ? '每个条目' : '整个运行'}，槽位却写在 ${r.target === 'item' ? 'run' : 'item'} 下`, `把 ${r.key} 移到 slots.schema.json 的 ${r.target} 下`, { field: `/${r.target === 'item' ? 'run' : 'item'}/${r.key}` }));
       } else if (r.independent_of !== undefined) {
-        c.add(problem('slots.independent_entry', 'slots.schema.json', `要求项 ${r.key} 是${labelOf('accepted_producer', r.accepted_producer)}（independent_of ${r.independent_of}），slots.schema.json 却没有它的槽位，独立的判断者无处可填`, `在 slots.schema.json 的 ${r.target} 下声明 ${r.key}`, { field: `/${r.target}/${r.key}` }));
+        c.add(problem('slots.independent_entry', 'slots.schema.json', `要求 ${r.key} 是${labelOf('accepted_producer', r.accepted_producer)}（independent_of ${r.independent_of}），slots.schema.json 却没有它的槽位，独立的判断者无处可填`, `在 slots.schema.json 的 ${r.target} 下声明 ${r.key}`, { field: `/${r.target}/${r.key}` }));
       } else {
-        c.add(problem('slots.missing_entry', 'slots.schema.json', `要求项 ${r.key} 是${labelOf('accepted_producer', r.accepted_producer)}，slots.schema.json 却没有它的槽位，模型无处可填（requirements.json /requirements/${i}）`, `在 slots.schema.json 的 ${r.target} 下声明 ${r.key}`, { field: `/${r.target}/${r.key}` }));
+        c.add(problem('slots.missing_entry', 'slots.schema.json', `要求 ${r.key} 是${labelOf('accepted_producer', r.accepted_producer)}，slots.schema.json 却没有它的槽位，模型无处可填（requirements.json /requirements/${i}）`, `在 slots.schema.json 的 ${r.target} 下声明 ${r.key}`, { field: `/${r.target}/${r.key}` }));
       }
     }
     for (const scope of TARGET) {
       for (const key of Object.keys(slots[scope])) {
-        if (!byKey.has(key)) c.add(problem('slots.unknown_requirement', 'slots.schema.json', `slots.schema.json 的 ${scope} 下有 ${key}，但 requirements.json 没有这个要求项`, `删掉它，或者在 requirements.json 里声明要求项 ${key}`, { field: `/${scope}/${key}` }));
+        if (!byKey.has(key)) c.add(problem('slots.unknown_requirement', 'slots.schema.json', `slots.schema.json 的 ${scope} 下有 ${key}，但 requirements.json 没有这个要求`, `删掉它，或者在 requirements.json 里声明要求 ${key}`, { field: `/${scope}/${key}` }));
       }
     }
     // A cross-item claim is assigned to its run-level requirement by its code: those codes are used by nothing else.
@@ -488,10 +488,10 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
       (declaration.codes ?? []).forEach((code, n) => {
         const field = `/run/${key}/codes/${n}/code`;
         const runOwner = runCodes.get(code.code);
-        if (runOwner !== undefined && runOwner !== key) c.add(problem('slots.code_overlap', 'slots.schema.json', `码 ${code.code} 同时标识整体要求项 ${runOwner} 和 ${key}`, '每个整体要求项用自己的码', { field }));
+        if (runOwner !== undefined && runOwner !== key) c.add(problem('slots.code_overlap', 'slots.schema.json', `码 ${code.code} 同时标识整体要求 ${runOwner} 和 ${key}`, '每个整体要求用自己的码', { field }));
         runCodes.set(code.code, key);
         const itemOwner = itemCodes.get(code.code);
-        if (itemOwner !== undefined) c.add(problem('slots.code_overlap', 'slots.schema.json', `码 ${code.code} 标识整体要求项 ${key}，又是条目要求项 ${itemOwner} 的码；跨条目主张靠码认出它属于哪个要求项`, `给 ${key} 换一个只属于它的码`, { field }));
+        if (itemOwner !== undefined) c.add(problem('slots.code_overlap', 'slots.schema.json', `码 ${code.code} 标识整体要求 ${key}，又是条目要求 ${itemOwner} 的码；跨条目主张靠码认出它属于哪个要求`, `给 ${key} 换一个只属于它的码`, { field }));
       });
     }
   }
@@ -530,18 +530,18 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
       try {
         count = repetitionSummary({ workClass: workflow.work_class, layers: template.layers, declared: template.repetition, dispatchCount: dispatchCountOf(effects, template.key) }).count;
       } catch (error) {
-        c.add(problem('requirements.repetition', 'requirements.json', `要求项 ${template.key} 的重复策略不成立：${(error as Error).message}`, '按 V07 改正次数、聚合方式或 k（次数 1 到 10，k 只用于 k-of-n 且不大于次数）；只有声明动态层的要求项能写重复策略', { field: `/requirements/${index}/repetition` }));
+        c.add(problem('requirements.repetition', 'requirements.json', `要求 ${template.key} 的重复策略不成立：${(error as Error).message}`, '按 V07 改正次数、聚合方式或 k（次数 1 到 10，k 只用于 k-of-n 且不大于次数）；只有声明动态层的要求能写重复策略', { field: `/requirements/${index}/repetition` }));
         continue;
       }
       if (count <= 1) continue;
       const rows = effects.filter((effect) => effect.release.requirements.includes(template.key));
       if (rows.length === 0) {
-        c.add(problem('effects.repetition_budget', 'requirements.json', `要求项 ${template.key} 冻结为 ${count} 轮，但没有任何效果行发布它`, '在 requirements.json 的 effects 里为它写一行并声明 repetition，或把次数降到 1', { field: `/requirements/${index}/repetition/count` }));
+        c.add(problem('effects.repetition_budget', 'requirements.json', `要求 ${template.key} 冻结为 ${count} 轮，但没有任何效果行发布它`, '在 requirements.json 的 effects 里为它写一行并声明 repetition，或把次数降到 1', { field: `/requirements/${index}/repetition/count` }));
         continue;
       }
       rows.forEach((row) => {
         if (row.repetition === undefined || row.repetition < count) {
-          c.add(problem('effects.repetition_budget', 'requirements.json', `效果 ${row.id} 授权的轮数（${row.repetition === undefined ? '未声明' : row.repetition}）少于要求项 ${template.key} 冻结的 ${count} 轮`, '把该效果行的 repetition 提到不少于次数，或把要求项的次数调低', { field: `/effects/${effects.indexOf(row)}/repetition` }));
+          c.add(problem('effects.repetition_budget', 'requirements.json', `效果 ${row.id} 授权的轮数（${row.repetition === undefined ? '未声明' : row.repetition}）少于要求 ${template.key} 冻结的 ${count} 轮`, '把该效果行的 repetition 提到不少于次数，或把要求的次数调低', { field: `/effects/${effects.indexOf(row)}/repetition` }));
         }
       });
     }
@@ -648,7 +648,7 @@ export async function validatePack(directory: PackDirectory, options: ValidateOp
     samples = workflow?.samples ?? [];
   } else if (manifest.kind === 'skill') {
     const instructions=c.files.get('SKILL.md');
-    if(instructions!==undefined&&(utf8(instructions)===null||utf8(instructions)!.trim()===''))c.add(problem('skill.empty','SKILL.md','技能包规程必须是非空 UTF-8 文本','写明能力与边界'));
+    if(instructions!==undefined&&(utf8(instructions)===null||utf8(instructions)!.trim()===''))c.add(problem('skill.empty','SKILL.md','skill 包规程必须是非空 UTF-8 文本','写明能力与边界'));
     const skill = c.parse('skill.shape', 'skill.json', SkillDeclaration, 'skill@1', 'contracts/src/pack.ts');
     let method: WorkflowDeclarations | null = null;
     if (c.files.has('workflow.json')) {

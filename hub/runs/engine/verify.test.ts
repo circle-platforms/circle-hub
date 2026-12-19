@@ -19,7 +19,7 @@ const IDS = [ITEM.c1, ITEM.c2, ITEM.c3, ITEM.c4];
 /** Synthetic declared model names. They name no family: a family is only a declared model_family_id (A76). */
 const DRAFT_MODEL = 'aster-7 temperature=0';
 const VERIFIER = 'birch-2';
-const TITLES: Record<string, string> = { [ITEM.c1]: '设置 3 区浇灌 15 分钟', [ITEM.c2]: '查看分区状态', [ITEM.c3]: '设置 9 区应报错', [ITEM.c4]: '没有期望结果的用例' };
+const TITLES: Record<string, string> = { [ITEM.c1]: '设置 3 区浇灌 15 分钟', [ITEM.c2]: '查看分区状态', [ITEM.c3]: '设置 9 区应报错', [ITEM.c4]: '没有预期结果的用例' };
 
 async function startDraft(harness: Harness, model_identity?:{model_id:string;model_family_id:string}): Promise<{ draft: RunSummary; handover: string }> {
   const started = await harness.service.startRun(harness.alice, { pack: 'toy-review', product: 'Meadow', version: '3.2', inputs: { map: { reference: map } } }, harness.call('sess-draft'));

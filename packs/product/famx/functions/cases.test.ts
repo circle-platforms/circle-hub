@@ -215,9 +215,9 @@ describe('the case entries of the corpus', () => {
     assert.equal(named, indexed);
     assert.equal(none + unresolved, all.length - indexed);
     assert.ok(none + unresolved > 0, 'all unfiled cases disclose the exact parser outcome; no heuristic phrase categories required');
-    const examples = run.warnings.join('\n').match(/「[^」]*」/g) ?? [];
+    const examples = run.warnings.join('\n').match(/“[^”]*”/g) ?? [];
     assert.ok(examples.length > 0);
-    for (const warning of run.warnings) assert.ok((warning.match(/「/g) ?? []).length <= 20, 'at most 20 examples per call');
+    for (const warning of run.warnings) assert.ok((warning.match(/“/g) ?? []).length <= 20, 'at most 20 examples per call');
   });
 
   it('against the later catalog the removed command files nothing and the rest is the same', () => {

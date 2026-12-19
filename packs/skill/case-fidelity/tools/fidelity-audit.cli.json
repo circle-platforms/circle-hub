@@ -6,11 +6,11 @@
     "check": []
   },
   "options": [
-    { "name": "original", "required": false, "kind": "string", "multiple": false, "placeholder": "<原始用例JSON>", "type": "path" },
-    { "name": "plan", "required": false, "kind": "string", "multiple": false, "placeholder": "<自动化用例JSON>", "type": "path" },
-    { "name": "item", "required": false, "kind": "string", "multiple": false, "placeholder": "<条目编号>", "type": "text" },
-    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<简报输出JSON>", "type": "path" },
-    { "name": "file", "required": false, "kind": "string", "multiple": false, "placeholder": "<判断JSON>", "type": "path" },
-    { "name": "brief", "required": false, "kind": "string", "multiple": false, "placeholder": "<简报JSON>", "type": "path" }
+    { "name": "original", "required": false, "kind": "string", "multiple": false, "placeholder": "<case_json>", "type": "path" },
+    { "name": "plan", "required": false, "kind": "string", "multiple": false, "placeholder": "<plan_json>", "type": "path" },
+    { "name": "item", "required": false, "kind": "string", "multiple": false, "placeholder": "<item_id>", "type": "text" },
+    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<brief_out_json>", "type": "path" },
+    { "name": "file", "required": false, "kind": "string", "multiple": false, "placeholder": "<verdict_json>", "type": "path" },
+    { "name": "brief", "required": false, "kind": "string", "multiple": false, "placeholder": "<brief_json>", "type": "path" }
   ]
 }

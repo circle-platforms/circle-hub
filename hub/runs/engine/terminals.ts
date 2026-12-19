@@ -436,7 +436,7 @@ export function waitForRepairs(results: RequirementResult[], repairs: Array<{ re
     result.layers = result.layers.map((layer) => {
       if (!isUnsettled(layer)) return layer;
       changed = true;
-      const waiting = waits.map((repair) => `等待要求项 ${repair.requirement} 的修复（${repair.pointer}）`).join('；');
+      const waiting = waits.map((repair) => `等待要求 ${repair.requirement} 的修复（${repair.pointer}）`).join('；');
       const gaps = [...(layer.gaps ?? []), ...(layer.reason && layer.missing && layer.exit ? [{ reason: layer.reason, missing: layer.missing, exit: layer.exit }] : [])];
       const original = layer.reason ? `原原因 ${labelOf('reason', layer.reason)}：${layer.missing ?? ''}；` : layer.code ? `原判定 ${layer.code}；` : '';
       return {

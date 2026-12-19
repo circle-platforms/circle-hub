@@ -10,7 +10,7 @@ import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
 
 const OPTIONS: Record<string, boolean> = { run: true, method: false, methods: false, block: false }, FORMS = ['method', 'methods', 'block'] as const;
-const USAGE = "node '<技能目录>/tools/contract-lookup.ts' --run '<运行目录>' 加 --method '<对象>.<方法>'、--methods '<对象>' 或 --block '<块种类>' 之一";
+const USAGE = "node '<skill dir>/tools/contract-lookup.ts' --run '<run dir>' with one of --method '<object>.<method>', --methods '<object>', or --block '<block kind>'";
 const RETRY_SOURCES = '用 tools/download-run.ts 重新下载本次运行，run.json、sources.json 与 sources/ 留在同一个目录里';
 export interface ContractLookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 const missing = (e: unknown): e is NodeJS.ErrnoException => e instanceof Error && ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR');

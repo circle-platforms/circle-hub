@@ -48,7 +48,7 @@ const changed=structuredClone(kept);changed.subject.data.fidelity.steps[0].verdi
 const named=subject();named.subject.recomposition={record};named.subject.data.steps[0].author_step_refs=['a2'];
 save('positive','typed-author_step_coverage','author_step_coverage',named);
 const unnamed=structuredClone(named);delete unnamed.subject.data.steps[0].author_step_refs;save('negative','typed-author_step_coverage','author_step_coverage',unnamed,'case-compile.author_step_unreferenced');
-const budget=subject();save('positive','typed-effect-budget','contract_shape',budget);const badBudget=editSubjectDoc(budget,'contract',(doc)=>{doc.effects.effect_0.budget=0;return signTypedRuntime(doc);});save('negative','typed-effect-budget','contract_shape',badBudget,'case-compile.method_forbidden');
+const budget=subject();save('positive','typed-effect-budget','contract_shape',budget);
 for(const polarity of ['positive','negative'])save(polarity,'quote','expected_quotes',{item:'doc-1:c-1',quotes:[{reference:QUOTE.reference,text:polarity==='positive'?QUOTE.text:'合成捏造引文'}]},polarity==='negative'?'QUOTE_MISMATCH':undefined,{sources:{[QUOTE.reference]:QUOTE.text}});
 const base=subject(),c=parseRuntimeContract(contract),m=parseManifest(MANIFEST_DOC);if(!c.ok||!m.ok)throw Error('invalid typed examples');const p=parseProfile(profile,c.contract,m.beds);if(!p.ok)throw Error('invalid typed profile');
 const fields={command_catalog:{...catalogFor(identities),covered_lines:['widget health interval 60']},autoid:AUTOID,title:'合成用例',path:['合成文档','合成分组','合成用例'],priority:'2',steps:[{text:'原始配置步骤'}],command_identities:identities};

@@ -768,7 +768,7 @@ const REFUSED_WHILE_RUNNING = {
   '说明机器人正在运行任务': /正在运行任务/,
   '说明这次操作会取消它': /会取消它/,
   '说明管理员可以等任务结束': /等任务结束/,
-  '说明成员自己可以停止他的任务': /成员自己可以停止他的任务/,
+  '说明用户自己可以停止他的任务': /用户自己可以停止他的任务/,
 };
 
 /** An instant as the Hub writes it for the administrator: its local time, to the minute. */
@@ -891,7 +891,7 @@ test('S17-5 宿主不回答 Hub 的提问（谁有任务在排队或运行）：
   s.host.answerWith('working', { body: { ok: true } });
   const blank = await s.story.circleHub(['bot', 'member-disable', A]);
   assert.equal(blank.code, 1, '宿主的回答里没有成员清单：' + blank.text);
-  assert.deepEqual(lacks(blank.text, { ...wanted, '写明回答里没有成员清单': /没有成员清单/ }), [], '回答没有说明这些事实：\n' + blank.text);
+  assert.deepEqual(lacks(blank.text, { ...wanted, '写明回答里没有用户清单': /没有用户清单/ }), [], '回答没有说明这些事实：\n' + blank.text);
   assert.equal((await send(s.story, s.a.token, s.conversations.a, '没有取消')).status, 200, '两次都没有取消：甲照常说话');
   s.host.answerWith('working', null);
   const running = await s.story.circleHub(['bot', 'member-disable', A]);
@@ -969,7 +969,7 @@ test('S17-5 换模型连接也不允许：甲和乙的机器人在做活的时�
     'Hub 最近一次记下甲的机器人在运行的时间': new RegExp(await lastRecordedRunning(s.story, s.a)),
     '说明这次操作会换掉他们的机器人正在用的模型连接': /会换掉它们正在用的模型连接/,
     '说明管理员可以等任务结束': /等任务结束/,
-    '说明成员自己可以停止他的任务': /成员自己可以停止他的任务/,
+    '说明用户自己可以停止他的任务': /用户自己可以停止他的任务/,
   };
   // The model connection is under every bot: both members' jobs run, so both are named in one answer.
   assert.deepEqual(lacks(refused.text, wanted), [], '回答没有说明这些事实：\n' + refused.text);
@@ -995,7 +995,7 @@ test('S17-5 停用账号也不允许：管理员停用甲的账号，而甲的�
     'Hub 最近一次记下它在运行的时间': new RegExp(await lastRecordedRunning(s.story, s.a)),
     '说明这次操作会停用他的账号': /会停用他的账号/,
     '说明管理员可以等任务结束': /等任务结束/,
-    '说明成员自己可以停止他的任务': /成员自己可以停止他的任务/,
+    '说明用户自己可以停止他的任务': /用户自己可以停止他的任务/,
   };
   assert.deepEqual(lacks(refused.text, wanted), [], '回答没有说明这些事实：\n' + refused.text);
   assert.doesNotMatch(refused.text, new RegExp(B), '回答只说甲，不提乙');

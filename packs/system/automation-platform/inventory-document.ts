@@ -57,7 +57,12 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
         // The addresses again, as the programs that read a device's interfaces from the inventory name them.
         interfaces: [...device.interfaces],
       })),
-      services: [],
+      services: (inventory.services ?? []).map((service) => ({
+        host: service.host,
+        ip: service.ip,
+        proto: service.proto,
+        port: service.port,
+      })),
       reserved: inventory.reserved_ips.map(reservedRange),
     }],
   };

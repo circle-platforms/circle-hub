@@ -29,16 +29,16 @@ export interface SeatEcho { device: string; label: string; values: string[]; ref
 
 export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledge|undefined,binding:JobBinding,d:ExecutorDefinition,client:RpcClient,context:Record<string,unknown>,journal:Journal,sleep:(ms:number)=>Promise<void>,observed?:(echo:SeatEcho)=>Promise<void>,replay?:Omit<ReplayIdentity,'executor'|'executorDigest'>,cleanSeat?:(seat:NonNullable<ExecutorDefinition['probes']>['seats'][number])=>Promise<boolean>):Promise<boolean> {
   const spec=d.probes!; const owner=await records.principals.get(binding.user);
-  if(!owner || owner.disabled || !d.manifest_sha256)throw new PrecheckFactError('缺少有效探测主体或绑定清单','管理员恢复预订运行的有效主体，核对清单来源及摘要绑定后再采证');
+  if(!owner || owner.disabled || !d.manifest_sha256)throw new PrecheckFactError('缺少有效探测主体或绑定清单','管理员恢复预订运行的有效主体，检查清单来源及摘要绑定后再采证');
   const replayed=replay?await replayBookingVersions(records,owner,{...replay,executor:binding.executor,executorDigest:binding.executor_digest},d):null;
   const reused:{run:string;observed_at:string}[]=[];
   let source;
-  try{source=await records.artifacts.source(owner,d.manifest_sha256,{consumer:'function'});}catch{throw new PrecheckFactError('绑定清单的读取前提未成立','管理员核对该清单的可见性和读取档位，恢复允许函数读取的清单后再采证', {fact:'本次绑定清单当前不可读取',next_action:'联系管理员恢复本次清单的合法读取前提后重新核对'});}
-  if(!source?.bytes || sha256Hex(source.bytes)!==d.manifest_sha256)throw new PrecheckFactError('绑定清单字节不可读或完整性未通过','管理员按绑定摘要恢复清单原件，核对可见性与读取档位并验证摘要后再采证', {fact:'本次绑定清单的摘要与可取得原件尚未核对一致',next_action:'联系管理员核对当前清单及摘要绑定，再按当前清单重新核验'});
+  try{source=await records.artifacts.source(owner,d.manifest_sha256,{consumer:'function'});}catch{throw new PrecheckFactError('绑定清单的读取前提未成立','管理员检查该清单的可见性和读取档位，恢复允许函数读取的清单后再采证', {fact:'本次绑定清单当前不可读取',next_action:'联系管理员恢复本次清单的合法读取前提后重新检查'});}
+  if(!source?.bytes || sha256Hex(source.bytes)!==d.manifest_sha256)throw new PrecheckFactError('绑定清单字节不可读或完整性未通过','管理员按绑定摘要恢复清单原件，检查可见性与读取档位并验证摘要后再采证', {fact:'本次绑定清单的摘要与可取得原件尚未验证一致',next_action:'联系管理员检查当前清单及摘要绑定，再按当前清单重新核验'});
   let manifest:unknown;
   try{manifest=parseStrictJson(new TextDecoder('utf-8',{fatal:true}).decode(source.bytes));}catch{throw new PrecheckFactError('绑定清单不是有效的 UTF-8 JSON','管理员读取受限清单原件，修复清单格式并重新发布正确摘要后再采证');}
   const devices=spec.devices!==undefined?at(manifest,spec.devices):undefined;
-  if(!Array.isArray(devices) || !devices.length)throw new PrecheckFactError('绑定清单里没有可核对的设备集合','管理员核对设备集合指针与绑定清单，补齐设备清单后再采证');
+  if(!Array.isArray(devices) || !devices.length)throw new PrecheckFactError('绑定清单里没有可检查的设备集合','管理员检查设备集合指针与绑定清单，补齐设备清单后再采证');
   // Which of the manifest's devices commands are dispatched to is declared, never recognised: without a declaration every
   // listed device is a dispatch target; with one, exactly the devices whose declared type field equals one of the
   // definition's declared target types (P07 R[1], C07 R[4]). Only targets need a probe seat; a device whose type the
@@ -51,9 +51,9 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
     return value;
   };
   const targets=declared===undefined?devices:devices.filter(device=>declared.types.includes(typeOf(device) as string));
-  if(declared!==undefined && !targets.length)throw new PrecheckFactError('清单里没有一台设备声明为派发目标','管理员核对派发目标的类型闭集与清单的类型字段；没有派发目标就不能采证派发');
+  if(declared!==undefined && !targets.length)throw new PrecheckFactError('清单里没有一台设备声明为派发目标','管理员检查派发目标的类型闭集与清单的类型字段；没有派发目标就不能采证派发');
   const selected=spec.seats.map(seat=>at(manifest,seat.manifest.device));
-  if(targets.length!==selected.length || new Set(selected).size!==targets.length || targets.some(device=>!selected.includes(device)))throw new PrecheckFactError(`缺少覆盖全部 ${targets.length} 个派发目标设备的一一对应探测座位`,'管理员核对设备集合指针、派发目标的类型闭集与各座位声明，为每个派发目标补一个座位、去掉非派发目标的座位后再采证');
+  if(targets.length!==selected.length || new Set(selected).size!==targets.length || targets.some(device=>!selected.includes(device)))throw new PrecheckFactError(`缺少覆盖全部 ${targets.length} 个派发目标设备的一一对应探测座位`,'管理员检查设备集合指针、派发目标的类型闭集与各座位声明，为每个派发目标补一个座位、去掉非派发目标的座位后再采证');
   // Listed for the precheck answer: manifest devices that are not dispatch targets, by manifest position and declared type.
   const unprobed=devices.map((device,index)=>({device,index})).filter(row=>!targets.includes(row.device)).map(row=>({index:row.index,type:typeOf(row.device)}));
   // The build the devices run is what they report (decision 120): only a run's
@@ -61,10 +61,10 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
   const locked=typeof context.build==='string'?context.build:null;
   const names=new Set<string>(locked===null?[]:[locked]);
   if(locked!==null && knowledge) {
-    if(typeof context.product!=='string')throw new PrecheckFactError('缺少产品绑定，不能核对知识库构建别名','管理员核对预订所属产品并绑定产品身份后再采证');
+    if(typeof context.product!=='string')throw new PrecheckFactError('缺少产品绑定，不能检查知识库构建别名','管理员检查预订所属产品并绑定产品身份后再采证');
     const current=await knowledge.resolveBuild(context.product,locked);
     const base=typeof context.build_base==='string' ? context.build_base : current?.base;
-    if(!base)throw new PrecheckFactError('知识库没有锁定构建的身份记录','管理员核对构建出处并同步构建名字与基础名的身份记录后再采证');
+    if(!base)throw new PrecheckFactError('知识库没有锁定构建的身份记录','管理员检查构建出处并同步构建名字与基础名的身份记录后再采证');
     names.add(base);
     if(current?.base===base)names.add(current.name);
     for(const alias of await knowledge.builds(context.product))if(alias.base===base)names.add(alias.name);
@@ -87,9 +87,9 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
           if(typeof text==='string') actual=probeValues(text,check.pattern);
           if(key==='version') {expected=[...names].sort();matched=actual.length===1 && (locked===null || names.has(actual[0]));}
           else { const entries=at(at(manifest,seat.manifest.device),seat.manifest.addresses); if(!Array.isArray(entries) || !entries.length)throw new Error('清单里没有座位接口地址'); expected=addresses(entries.map(e=>at(e,seat.manifest.address))); actual=addresses(actual); matched=JSON.stringify(actual)===JSON.stringify(expected); }
-          if(actual.length)reason=key==='version' && locked===null?'回显里不止一个构建值；请核对版本提取规则':'回显值与锁定构建或绑定清单不符';
-        }catch{reason='清单或回显中缺少有效接口地址；请核对提取规则和清单';}
-        if(!response)reason=refused?'目标明确拒绝或原件无法保存；停止后续设备登录，请负责人核对受限原件和读取配置':'只读应答连续三次不可用；恢复读取后重跑预检';
+          if(actual.length)reason=key==='version' && locked===null?'回显里不止一个构建值；请检查版本提取规则':'回显值与锁定构建或绑定清单不符';
+        }catch{reason='清单或回显中缺少有效接口地址；请检查提取规则和清单';}
+        if(!response)reason=refused?'目标明确拒绝或原件无法保存；停止后续设备登录，请负责人检查受限原件和读取配置':'只读应答连续三次不可用；恢复读取后重跑预检';
         return {matched,actual,expected,reason};
       };
       const kept=key==='version'?replayed?.exchanges.get(`${seat.index}.version`):undefined;
@@ -105,7 +105,7 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
       const unjudged=key==='version' && locked===null;
       const artifact=await records.artifacts.ingest({bytes:canonicalBytes({seat:seat.seat,check:key,matched,actual,expected,reason:matched?null:reason,...(unjudged?{judged:false}:{})}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[`src:${d.manifest_sha256}`,...refs]}},author:{user:null},provenanceType:'projected',visibility:{readers:[binding.user],admins:true,packs:[],shareable:false}});
       assessments.push(`src:${artifact.body.sha256}`);
-      await journal.append(binding,'device_probe','validate','completed',{seat:seat.seat,check:key,matched,...(unjudged?{judged:false}:{}),...(reuse&&replayed?{reused_booking_run:replayed.run,reused_observed_at:replayed.observed_at}:{}),lease_digest:sha256Hex(canonicalBytes([context.lease_id,context.lease_token])),...(!matched?{missing_fact:`座位 ${seat.seat} 的 ${key}：${reason}`,next_action:key==='version'?(unjudged?'管理员读取该座位受限原件，核对版本提取声明只取出一个构建值后再采证':'管理员读取该座位受限原件，按锁定构建及已核实别名核对设备版本，恢复正确构建或修正提取声明后再采证'):'管理员读取该座位受限原件，逐一核对清单接口全集与实际接口，恢复缺少的接口事实或修正提取声明后再采证'}:{})},[`src:${artifact.body.sha256}`,...refs]);
+      await journal.append(binding,'device_probe','validate','completed',{seat:seat.seat,check:key,matched,...(unjudged?{judged:false}:{}),...(reuse&&replayed?{reused_booking_run:replayed.run,reused_observed_at:replayed.observed_at}:{}),lease_digest:sha256Hex(canonicalBytes([context.lease_id,context.lease_token])),...(!matched?{missing_fact:`座位 ${seat.seat} 的 ${key}：${reason}`,next_action:key==='version'?(unjudged?'管理员读取该座位受限原件，检查版本提取声明只取出一个构建值后再采证':'管理员读取该座位受限原件，按锁定构建及已核实别名检查设备版本，恢复正确构建或修正提取声明后再采证'):'管理员读取该座位受限原件，逐一比较清单接口全集与实际接口，恢复缺少的接口事实或修正提取声明后再采证'}:{})},[`src:${artifact.body.sha256}`,...refs]);
       verified=verified && matched;
       if(refused)break probeLoop;
     }

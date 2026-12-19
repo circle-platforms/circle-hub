@@ -33,7 +33,7 @@ export function knowledgeContext(ctx:PageContext,content:string,position?:string
 export function knowledgeGuide():Html{
  // The scopes are described, not named: a scope with nothing in it is not shown on the left, and the guide does not name it either.
  const view=(code:KnowledgeView)=>uiLabelOf('knowledge_view',code);
- return html`<details class="ch-section" data-knowledge-guide><summary>${view('knowledge')}、${view('memory')}和${view('sources')}有什么不同</summary><p class="ch-meta">${view('knowledge')}是带来源的陈述，可以分享到公共空间，供任务引用。${view('memory')}是客户端会话用的偏好和习惯，不作为任务的来源。${view('sources')}是上传或读取到的原始文件，供${view('knowledge')}逐字引用。左侧按内容属于谁来选：本人的、其他成员分享的、公共空间的。</p></details>`;
+ return html`<details class="ch-section" data-knowledge-guide><summary>${view('knowledge')}、${view('memory')}和${view('sources')}有什么不同</summary><p class="ch-meta">${view('knowledge')}是带来源的陈述，可以分享到公共空间，供任务引用。${view('memory')}是客户端会话用的偏好和习惯，不作为任务的来源。${view('sources')}是上传或读取到的原始文件，供${view('knowledge')}逐字引用。左侧按内容属于谁来选：本人的、其他用户分享的、公共空间的。</p></details>`;
 }
 export function knowledgeTabs(ctx:PageContext):Html{
  const scope=selectedScope(ctx),products=ctx.url.pathname===PRODUCT_SOURCES_PATH,flows=ctx.url.pathname===FLOWS_PATH,current=products||flows?null:ctx.url.pathname.endsWith('/sources')?'sources':KnowledgeViewSchema.safeParse(ctx.url.searchParams.get('view')).data??'knowledge';
@@ -48,7 +48,7 @@ export function knowledgeTabs(ctx:PageContext):Html{
    label: uiLabelOf('pack_kind', 'product'),
    current: products,
   },
-  ...(ctx.admin?[{href:FLOWS_PATH,label:'成员建的知识库',current:flows}]:[]),
+  ...(ctx.admin?[{href:FLOWS_PATH,label:'用户建的知识库',current:flows}]:[]),
  ]);
 }
 export async function currentAudience(ctx:PageContext,space:string,path='/',product=false,pack?:string,memory=false){

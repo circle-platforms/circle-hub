@@ -31,8 +31,8 @@ export class PersonalPacks {
   async #own(by:Principal,space=by.id){by=await this.#account(by);if(by.id!==space)throw new AccessError('对象不存在或无权读取');return by;}
   async #dependencyProblems(by:Principal,dependencies:readonly SkillDependency[],grant=false,targets?:readonly Principal[],owners?:Set<string>):Promise<PackProblem[]>{
     if(!dependencies.length)return [];
-    const unavailable=()=>[problem('personal.dependency','pack.json','所依赖的通用技能不存在或无权使用','先发布本人技能、取得授权或安装团队技能，再核对依赖版本')];
-    const foreign=()=>[problem('personal.dependency','pack.json','依赖他人的个人通用技能，不能向其他账户授权','改用本人的通用技能或团队通用技能后发布修订版本')];
+    const unavailable=()=>[problem('personal.dependency','pack.json','所依赖的通用 skill 不存在或无权使用','先发布本人 skill、取得授权或安装团队 skill，再检查依赖版本')];
+    const foreign=()=>[problem('personal.dependency','pack.json','依赖他人的个人通用 skill，不能向其他账户授权','改用本人的通用 skill 或团队通用 skill 后发布修订版本')];
     const team=await this.#team.installedSkills(),pending=dependencies.map(dep=>({dep,scope:by.id as string|undefined})),seen=new Set<string>(),owned=new Set<string>();
     while(pending.length){
       const {dep,scope:inherited}=pending.shift()!,scope=dep.space??inherited;
@@ -51,7 +51,7 @@ export class PersonalPacks {
       for(const nested of info.manifest.dependencies??[])pending.push({dep:nested,scope:info.space});
     }
     if(owned.size&&targets===undefined)return [problem('personal.grantee','pack.json','先填写授权对象并预检','填写授权对象后重试')];
-    for(const pack of owned)for(const target of targets??[])if(!await this.mayUse(target,by.id,pack))return [problem('personal.dependency','pack.json','依赖的个人技能对授权对象不可读','先对相同对象授权依赖，或使用团队技能')];
+    for(const pack of owned)for(const target of targets??[])if(!await this.mayUse(target,by.id,pack))return [problem('personal.dependency','pack.json','依赖的个人 skill 对授权对象不可读','先对相同对象授权依赖，或使用团队 skill')];
     return [];
   }
   async #all(kind:RecordKind,key:string,value:string,tx?:Transaction){const out:StoredRecord<unknown>[]=[];let cursor:string|null=null;do{const page:Page<StoredRecord<unknown>>=await this.#options.records.store.find({kind,key,value,limit:500,cursor},tx);out.push(...page.items);cursor=page.next;}while(cursor);return out;}
@@ -105,7 +105,7 @@ export class PersonalPacks {
   async #publishAdmitted(by:Principal,directory:string,dry:boolean):Promise<PublishOutcome|PublishCheck>{
     by=await this.#own(by);const refuse=(problems:PackProblem[],report:PublishReport|null=null):PublishOutcome=>({ok:false,problems,report});
     const read=await readPackDirectory(directory,{limits:this.#options.limits});if(!read.ok)return refuse(read.problems);
-    const {manifest,digest}=read.pack;if(manifest.kind!=='workflow'&&manifest.kind!=='skill')return refuse([problem('personal.kind','pack.json','个人空间只接受工作流与通用技能','选择团队空间并按团队权限发布')]);
+    const {manifest,digest}=read.pack;if(manifest.kind!=='workflow'&&manifest.kind!=='skill')return refuse([problem('personal.kind','pack.json','个人空间只接受工作流与通用 skill','选择团队空间并按团队权限发布')]);
     const validation=await validatePack(read.pack,{policy:this.#options.policy});if(!validation.ok)return refuse(validation.problems);const capabilities=personalPackProblems(validation.pack.declarations);if(capabilities.length)return refuse(capabilities);const versionErrors=versionProblems(manifest);if(versionErrors.length)return refuse(versionErrors);
     const dependencyErrors=await this.#dependencyProblems(by,manifest.dependencies??[]);if(dependencyErrors.length)return refuse(dependencyErrors);
     const embedded=await embeddedProblems(manifest,(pack,version)=>this.#team.embeddedSkill(pack,version));if(embedded.length)return refuse(embedded);
@@ -156,7 +156,7 @@ export class PersonalPacks {
       if(needsSandbox(validated.pack)){const stage=()=>this.#extractor.stage(info.digest,read.pack!.manifestBytes,read.pack!.files.map(file=>({path:file.path,bytes:file.bytes})));staged=await (this.#options.records.personalPayloads?this.#options.records.personalPayloads.stage(by.id,info.digest,stage):stage());}
       const report=await runPublishCheck({pack:validated.pack,packDir:staged?.directory??null,sandbox:this.#options.sandbox,onError:this.#options.onError});const errors=refusalsOf(report,validated.pack);if(errors.length)return reject(errors);
       checks[phase++].state='pass';
-      if(info.manifest.dependencies?.some(dep=>dep.space))return reject([problem('personal.dependency','pack.json','团队发布不能依赖个人空间中的技能','先将依赖发布到团队并更新个人版本')]);
+      if(info.manifest.dependencies?.some(dep=>dep.space))return reject([problem('personal.dependency','pack.json','团队发布不能依赖个人空间中的 skill','先将依赖发布到团队并更新个人版本')]);
       const team=await this.#team.check(by,opened.handle.directory,{deferCredentials:true});if(!team.ok)return reject(team.problems);
       checks[phase++].state='pass';const credentials=credentialProblems(read.pack);if(credentials.length)return reject(credentials);
       by=await this.#own(by);checks[phase].state='pass';return {ok:true,checks};
@@ -174,7 +174,7 @@ export class PersonalPacks {
   }
   async promote(by:Principal,ref:string):Promise<PublishOutcome>{
     by=await this.#own(by);return this.#options.records.store.withTransaction(async tx=>{by=await this.#options.records.principals.lockActive(by,tx);const info=await this.resolve(by,by.id,ref);if(!info)throw new AccessError('对象不存在或无权读取');const opened=await this.open(by.id,info.digest);if(!opened)throw new IntegrityError('个人包文件暂不可读');
-    if(info.manifest.dependencies?.some(dep=>dep.space))return {ok:false,report:null,problems:[problem('personal.dependency','pack.json','团队发布不能依赖个人空间中的技能','先将依赖发布并安装到团队，修改依赖后重新发布')]};
+    if(info.manifest.dependencies?.some(dep=>dep.space))return {ok:false,report:null,problems:[problem('personal.dependency','pack.json','团队发布不能依赖个人空间中的 skill','先将依赖发布并安装到团队，修改依赖后重新发布')]};
     const outcome=await this.#team.publish(by,opened.handle.directory);if(!outcome.ok)return outcome;
     await this.#options.records.store.put({kind:'personal_pack_transfer',schema:'personal-pack-transfer@1',provenance:'declared',body:PersonalPackTransferBody.parse({space:by.id,pack:info.id,version:info.version,digest:info.digest,source:info.record,target:outcome.version.record,by:by.id,at:this.#now()}),index:[{key:'personal.pack.transferred',value:info.digest}]},tx);return outcome;});
   }

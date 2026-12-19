@@ -270,7 +270,7 @@ const nameKey = (value: string): string => value.normalize('NFKC').trim().toLowe
 function buildKey(key: string): { key: BuildKey } | { error: string } {
   if (!key) return { error: '构建读取键为空；给出产品编号，或每族名字单独编码后用 + 连接' };
   if (Buffer.byteLength('plm:builds:' + key) > 900) return { error: '外部对象标识超过 900 字节上限；缩短名字集合或使用 plm:builds:<产品编号>' };
-  if (/^[0-9]+$/.test(key)) return PRODUCT_ID.test(key) ? { key: { id: key } } : { error: '产品编号超过 9 位；请核对编号或按产品名字读取' };
+  if (/^[0-9]+$/.test(key)) return PRODUCT_ID.test(key) ? { key: { id: key } } : { error: '产品编号超过 9 位；请检查编号或按产品名字读取' };
   const names: string[] = [];
   for (const [index, part] of key.split('+').entries()) {
     let name: string;
@@ -290,9 +290,9 @@ function chooseProduct(key: BuildKey, responses: Record<string, Response>): Prod
   const response = responses.products;
   const raw = response?.json;
   const data = Array.isArray(raw) ? raw : (isRecord(raw) ? raw.data : undefined);
-  const fallback = '；下一步核对该行原件，或改用 plm:builds:<产品编号>';
-  if (response?.ok === false) return { error: '产品列表请求未成功；核对读取记录和访问，或改用 plm:builds:<产品编号>' };
-  if (!Array.isArray(data)) return { error: '产品列表的 data 不是数组；核对原始应答，或改用 plm:builds:<产品编号>' };
+  const fallback = '；下一步检查该行原件，或改用 plm:builds:<产品编号>';
+  if (response?.ok === false) return { error: '产品列表请求未成功；检查读取记录和访问，或改用 plm:builds:<产品编号>' };
+  if (!Array.isArray(data)) return { error: '产品列表的 data 不是数组；检查原始应答，或改用 plm:builds:<产品编号>' };
   for (const [index, row] of data.entries()) {
     if (!isRecord(row)) return { error: '产品列表第 ' + (index + 1) + ' 行不是对象' + fallback };
     if (typeof row.name !== 'string') return { error: '产品列表第 ' + (index + 1) + ' 行（id=' + String(row.id ?? '未给出').slice(0, 40) + '）的 name 不是字符串' + fallback };
@@ -332,12 +332,12 @@ export function buildsProject(input: unknown): unknown {
   if ('error' in choice) return { error: { code: 'plm.no_products', message: choice.error } };
   if (choice.product === null) {
     const cause = choice.resolution === 'ambiguous' ? '多个不同产品编号同时匹配请求名字' : '没有产品同时包含全部请求名字';
-    const note = ('下一步：核对名字，或明确使用 plm:builds:<产品编号> 重新读取（由集成者核实编号后配置）；尚未读取构建列表。原因：' + cause).slice(0, 500);
+    const note = ('下一步：检查名字，或明确使用 plm:builds:<产品编号> 重新读取（由集成者核实编号后配置）；尚未读取构建列表。原因：' + cause).slice(0, 500);
     return { complete: false, note, artifacts: [{ name: 'content', media_type: 'application/json', json: { product: null, product_resolution: choice.resolution, builds: null, candidates: choice.candidates ?? [], requested_names: 'names' in key ? key.names : [], note } }] };
   }
   const raw = responses[original]?.json;
   const data = Array.isArray(raw) ? raw : (isRecord(raw) && Array.isArray(raw.data) ? raw.data : null);
-  if (responses[original]?.ok === false || data === null) return { error: { code: 'plm.no_records', message: '构建列表不是数组，应答既不是数组也没有数组形的 data；核对原始应答，重新读取该产品的构建原件' } };
+  if (responses[original]?.ok === false || data === null) return { error: { code: 'plm.no_records', message: '构建列表不是数组，应答既不是数组也没有数组形的 data；检查原始应答，重新读取该产品的构建原件' } };
   const settings = isRecord(input) && isRecord(input.settings) ? input.settings : {};
   const field = typeof settings.build_story_field === 'string' && settings.build_story_field !== '' ? settings.build_story_field : null;
   const builds = data.filter(isRecord).map(record => {
@@ -349,7 +349,7 @@ export function buildsProject(input: unknown): unknown {
     const fields = Object.fromEntries(Object.entries(record).filter(([, value]) => value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)));
     return { id: idText(record.id), name: typeof record.name === 'string' ? record.name : null, fields, stories, scope_note: valid ? '需求范围取自构建记录' : `构建记录里没有需求字段，请给出需求编号；${field === null ? '缺少设置 settings.build_story_field' : `字段 ${field} 缺失或不是需求编号数组`}` };
   });
-  const note = 'id' in key ? '产品编号取自读取键，没有对照产品列表核对；构建列表为空不证明产品存在。下一步如需核实产品身份，请对照产品列表或按名字读取' : undefined;
+  const note = 'id' in key ? '产品编号取自读取键，没有对照产品列表检查；构建列表为空不证明产品存在。下一步如需核实产品身份，请对照产品列表或按名字读取' : undefined;
   return { ...(note ? { note } : {}), artifacts: [{ name: 'content', media_type: 'application/json', json: { product: choice.product, product_resolution: choice.resolution, builds, ...(note ? { note } : {}) } }] };
 }
 
@@ -405,9 +405,9 @@ export function bugListProject(input: unknown): unknown {
   if ('error' in parsed) return { error: { code: 'plm.invalid_key', message: parsed.error } };
   const raw = responses[original]?.json;
   const data = Array.isArray(raw) ? raw : (isRecord(raw) && Array.isArray(raw.data) ? raw.data : null);
-  if (responses[original]?.ok === false || data === null) return { error: { code: 'plm.no_records', message: '缺陷列表不是数组：应答既不是数组也没有数组形的 data；核对原始应答后重读' } };
+  if (responses[original]?.ok === false || data === null) return { error: { code: 'plm.no_records', message: '缺陷列表不是数组：应答既不是数组也没有数组形的 data；检查原始应答后重读' } };
   const bugs = data.filter(isRecord).map((record) => Object.fromEntries(Object.entries(record).filter(([, value]) => value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)))));
-  const note = `按这些条件列出的缺陷，这次应答共 ${bugs.length} 行；查询服务的列表接口不分页（2026-10-12 观察），Hub 没有核对服务端是否另有行数上限；行里的字段（含 deleted、status）原样给出，按哪些行计数由读者判断；空列表只说明读取时刻按这些条件没有匹配，不说明没有`;
+  const note = `按这些条件列出的缺陷，这次应答共 ${bugs.length} 行；查询服务的列表接口不分页（2026-10-12 观察），Hub 没有检查服务端是否另有行数上限；行里的字段（含 deleted、status）原样给出，按哪些行计数由读者判断；空列表只说明读取时刻按这些条件没有匹配，不说明没有`;
   return {
     note,
     artifacts: [

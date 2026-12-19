@@ -518,7 +518,7 @@ Other read failures stay neutral; neither the supplied key nor resource existenc
 
 ## 有界读重试（hub-read-absence 第 4 条）
 
-仅重试 SOURCE_TIMEOUT、SOURCE_UNREACHABLE 和 HTTP 429/5xx。每个已规划请求共享两次传输重试，退避从 100 ms 起；有效 Retry-After（秒或 HTTP-date）是不得提前的时刻，累计等待至多 30 秒，超过预算便返回 retry 的原码、最早时间与实际尝试数，不缩短服务器要求。非法或不可表示的 Retry-After 是确定的格式故障。每次完整应答先存为原件；读清单逐次记录 attempt 和 retry_at，逻辑覆盖数不因重试重复累计，所有完整应答仍共用原字节预算。
+仅重试 SOURCE_TIMEOUT、SOURCE_UNREACHABLE 和 HTTP 429/5xx。每个已规划请求共享两次传输重试，退避从 100 ms 起；有效 Retry-After（秒或 HTTP-date）是不能提前的时刻，累计等待最多 30 秒，超过预算便返回 retry 的原码、最早时间与实际尝试数，不缩短服务器要求。非法或不可表示的 Retry-After 是确定的格式故障。每次完整应答先存为原件；读清单逐次记录 attempt 和 retry_at，逻辑覆盖数不因重试重复累计，所有完整应答仍共用原字节预算。
 
 max_requests 继续约束规划请求槽位。每槽位最多三次传输尝试；原有的明确登录失效再发一次沿用同一传输重试预算，物理读尝试最多四次。路由许可与原有登录停止规则保留：登录交换本身不重试，401/403/404/410、格式、凭据或本地存储故障不进入传输重试。ExternalRead 保留 retry 元数据；对外读取耗尽使用已登记的 SOURCE_RETRYABLE，带下次重读时间；登录请求记录仍等 hub-unknown-exits。
 
@@ -530,17 +530,17 @@ ReadPlanOutput.concurrency 可为一个计划指定更低的在途上限，实�
 
 读取出口接口 Needs：登录停止需要 hub-unknown-exits 的具名资源管理员请求记录（请求号、缺失事实、期限、处置后重读入口）。接口合并前保持登录停止，不虚构已发出的请求。
 
-缺席观察（hub-read-absence）：HTTP 404/410 的原件仍先保存；仅当它是本次对象的原件请求，才形成 SOURCE_ABSENT。系统包可在读取声明的 absent_codes 中列出表示整份对象缺席的投影错误码；代码不在声明里则仍是投影错误。ReadProjectionOutput.absent 也会核对系统、对象和应答键。支持应答必须本次已存且可读，401/403、凭据保留、超时或其他失败不能作缺席根据。Hub 以自己的读取时刻写规范 JSON 观察为 content，生成血缘指向支持应答，ReadOutcome/ExternalRead 同时带 absent；这类观察不进入嵌套缓存。必填输入直接答 SOURCE_ABSENT，期望来源则绑定该可读观察，供声明 reads 的检查读取。缺席不等同于对被测行为的通过或驳回。
+缺席观察（hub-read-absence）：HTTP 404/410 的原件仍先保存；仅当它是本次对象的原件请求，才形成 SOURCE_ABSENT。系统包可在读取声明的 absent_codes 中列出表示整份对象缺席的投影错误码；代码不在声明里则仍是投影错误。ReadProjectionOutput.absent 也会检查系统、对象和应答键。支持应答必须本次已存且可读，401/403、凭据保留、超时或其他失败不能作缺席根据。Hub 以自己的读取时刻写规范 JSON 观察为 content，生成血缘指向支持应答，ReadOutcome/ExternalRead 同时带 absent；这类观察不进入嵌套缓存。必填输入直接答 SOURCE_ABSENT，期望来源则绑定该可读观察，供声明 reads 的检查读取。缺席不等同于对被测行为的通过或驳回。
 
-资源启用的唯一性：同一环境类别内，每个外部类型至多一个启用资源，跨系统包也一样。新增、修改和启用在记录库业务锁下核对当前已提交的配置，与配置授权在同一事务里写入；同一连接池的其他配置调用在取数据库连接前排队。默认配置调用的行为保留，可选事务只用于这条核对。绑定包损坏或丢失时，缺少可核验的读取类型，拒绝新的冲突核对并说明恢复原包或停用旧资源的动作。读取的绑定错误进入私有诊断与管理员资源列表，普通读者列表不带这些原因。
+资源启用的唯一性：同一环境类别内，每个外部类型最多一个启用资源，跨系统包也一样。新增、修改和启用在记录库业务锁下检查当前已提交的配置，与配置授权在同一事务里写入；同一连接池的其他配置调用在取数据库连接前排队。默认配置调用的行为保留，可选事务只用于这条检查。绑定包损坏或丢失时，缺少可核验的读取类型，拒绝新的冲突检查并说明恢复原包或停用旧资源的动作。读取的绑定错误进入私有诊断与管理员资源列表，普通读者列表不带这些原因。
 
-停用的资源也能改（2026-11-30 的待办项「资源随业务系统接入换版本的两处不足」）：`updateResource` 对停用的资源照样写新定义，写完它仍是停用的。新定义和紧跟着的停用是同一个事务里的两条 `resource_config` 决定（先配置、再撤销），读取方看不到中间的启用；这一步不做启用唯一性核对，因为它不在用，核对在 `enable` 时做。绑定着已被新版本换掉的系统包版本的停用资源，包按名字解析不到，启用不了：先用 `updateResource` 的 `system_pack` 换到现行版本，再 `enable`；`enable` 因包不可用被拒绝时，答复写着这个顺序（`circle-hub resource update <资源> --system-pack <包>`，再启用）。不给 `system_pack` 时更新仍绑定原来的版本，原来的包不可用就照旧拒绝。
+停用的资源也能改（2026-11-30 的待办项“资源随业务系统接入换版本的两处不足”）：`updateResource` 对停用的资源照样写新定义，写完它仍是停用的。新定义和紧跟着的停用是同一个事务里的两条 `resource_config` 决定（先配置、再撤销），读取方看不到中间的启用；这一步不做启用唯一性检查，因为它不在用，检查在 `enable` 时做。绑定着已被新版本换掉的系统包版本的停用资源，包按名字解析不到，启用不了：先用 `updateResource` 的 `system_pack` 换到现行版本，再 `enable`；`enable` 因包不可用被拒绝时，答复写着这个顺序（`circle-hub resource update <资源> --system-pack <包>`，再启用）。不给 `system_pack` 时更新仍绑定原来的版本，原来的包不可用就照旧拒绝。
 
-分页与重定向：路由的 pagination.max_pages 约束该路由在一次对象读取中的显式分页请求数，仍受整份 max_requests、字节预算和规划轮数约束，超限拒绝，不能截断后答完成。重定向由 HttpSource 以 manual 接收并先存应答，安全的 Location 作为观察写入读清单和规划输入。只有源路由声明 redirects.same_origin、未超过 max_hops，且下一条规划请求以 against 指向该应答、href 逐字采用 Location，才跟随；同源、角色根路径、目标路由、参数和凭据规则逐项重验，不自动复用请求或跟随网络跳转。已跟随到成功应答的跳转计入完整覆盖。未声明、越源或超限的跳转给 SOURCE_REDIRECT_REFUSED，保留状态、可公开的 Location 和管理员核对动作；含凭据或不可安全公开的值不回显、不另存其摘要。
+分页与重定向：路由的 pagination.max_pages 约束该路由在一次对象读取中的显式分页请求数，仍受整份 max_requests、字节预算和规划轮数约束，超限拒绝，不能截断后答完成。重定向由 HttpSource 以 manual 接收并先存应答，安全的 Location 作为观察写入读清单和规划输入。只有源路由声明 redirects.same_origin、未超过 max_hops，且下一条规划请求以 against 指向该应答、href 逐字采用 Location，才跟随；同源、角色根路径、目标路由、参数和凭据规则逐项重验，不自动复用请求或跟随网络跳转。已跟随到成功应答的跳转计入完整覆盖。未声明、越源或超限的跳转给 SOURCE_REDIRECT_REFUSED，保留状态、可公开的 Location 和管理员检查动作；含凭据或不可安全公开的值不回显、不另存其摘要。
 
 分页或整次读取预算用完，对有权读者由内部 READ_LIMIT 映射为 SOURCE_READ_LIMIT，说明页数、请求数或字节预算和管理员调整声明／缩小范围后重读的动作。未取得读权的调用仍不带这些诊断。
 
-确定的非重试故障（来源状态／格式、规划、投影、存储、锁定修订）向已验证读取身份的调用者映射 SOURCE_READ_FAILED，给安全的核心错误说明与对应管理员／系统包负责人的修复动作；不回显仅管理员可见的附加诊断。无权、身份未定、来源拒绝凭据与凭据保留不借这个码透露内容；有界传输重试仍用 SOURCE_RETRYABLE，预算仍用 SOURCE_READ_LIMIT。旧内部原因前缀在管理员记录中保留，便于逐层核对。
+确定的非重试故障（来源状态／格式、规划、投影、存储、锁定修订）向已验证读取身份的调用者映射 SOURCE_READ_FAILED，给安全的核心错误说明与对应管理员／系统包负责人的修复动作；不回显仅管理员可见的附加诊断。无权、身份未定、来源拒绝凭据与凭据保留不借这个码透露内容；有界传输重试仍用 SOURCE_RETRYABLE，预算仍用 SOURCE_READ_LIMIT。旧内部原因前缀在管理员记录中保留，便于逐层检查。
 
 保留原件的非重试故障不升为公开诊断。真实回显还隐藏原始 sha256、源记录身份和 ETag：函数视图与读清单不带这些值，派生来源不把回显原件的引用带出去，原件记录号仅写管理员事件。派生出件含实际 Hub 凭据回显或试图原样引用该原件时整次读取拒绝；普通来源的凭据受理与现有作用域规则保留。
 
@@ -551,16 +551,16 @@ Shared-stop repair messages retain the actual secret names and the resource id s
 ## 尝试连接与近 24 小时读取（决定 126，2026-11-01）
 
 - **尝试连接**（`trial.ts`，`connectors.admin.trial`，经可选的 `ServerDeps.systems` 端口接到控制台）：只有启用中的管理员可用。用已发布的系统包和表单里填的访问地址、环境与凭据内容，按只读路由尝试读取；不保存配置、凭据内容、会话或来源原文。结束后追加一条尝试读取记录（决定 128）。
-  - 填的配置按已保存资源的同一套规则核对（resource@1 与 `profileProblem`）。
+  - 填的配置按已保存资源的同一套规则检查（resource@1 与 `profileProblem`）。
   - 凭据内容在发送任何请求之前进入脱敏器。
   - 一个 HttpSource 走与真实读取相同的路由、来源、明文、跳转拒绝、字节上限与超时处理。
-  - 认证：`none` 不发送；`static_header` 由第一条带它的路由判定；`login_token` 只登录一次，绕过会话管理器，不留会话条目、不重试。可能已到达来源却失败的登录，以 {系统包、登录来源、路径、填好的正文} 的 SHA-256 记在密钥库条目 `login-stop.trial`（`TrialLoginStops`，决定 127）：加密保存，只有摘要，不含凭据内容；`circle-hub secret list` 列为登录状态条目；写入时取记录库对该条目的锁（同 `CredentialStop`）；至多 10,000 条，满了只去掉最早的一条。重启后同样的内容也不再发送，改正后的照常发送；这份记录读不出时不登录（“登录失败记录不可读，未登录”）；写入密钥库失败时本进程仍记得，并记 `resource_trial_failure_unkept` 事件。
-  - 路由按声明顺序尝试读取：只尝试读取不需要参数的接口（字面路径、无正文、无必填查询项），其余写明“未尝试读取”及原因。至多 20 条，60 秒后不再开始新的一条；不跟随跳转（声明了同源跳转的路由结果未知，其余为 SOURCE_REDIRECT_REFUSED）。读到的内容解释后即丢弃。
+  - 认证：`none` 不发送；`static_header` 由第一条带它的路由判定；`login_token` 只登录一次，绕过会话管理器，不留会话条目、不重试。可能已到达来源却失败的登录，以 {系统包、登录来源、路径、填好的正文} 的 SHA-256 记在密钥库条目 `login-stop.trial`（`TrialLoginStops`，决定 127）：加密保存，只有摘要，不含凭据内容；`circle-hub secret list` 列为登录状态条目；写入时取记录库对该条目的锁（同 `CredentialStop`）；最多 10,000 条，满了只去掉最早的一条。重启后同样的内容也不再发送，改正后的照常发送；这份记录读不出时不登录（“登录失败记录不可读，未登录”）；写入密钥库失败时本进程仍记得，并记 `resource_trial_failure_unkept` 事件。
+  - 路由按声明顺序尝试读取：只尝试读取不需要参数的接口（字面路径、无正文、无必填查询项），其余写明“未尝试读取”及原因。最多 20 条，60 秒后不再开始新的一条；不跟随跳转（声明了同源跳转的路由结果未知，其余为 SOURCE_REDIRECT_REFUSED）。读到的内容解释后即丢弃。
   - 答复只用 CONNECTOR_ERRORS 的通用文字、HTTP 状态与原因码，从不转述来源原文，也从不回显凭据内容。管理员日志写 `resource_trial`、`resource_trial_done` 两条，经脱敏。
   - 不读密钥库里已有的密钥：之前已设置过密钥的系统，尝试读取时显示“未填写，未登录”。
   - `trial-report.ts` 用 zod 定义 `trial-report@1`；保存前校验，记录类别 `action`、动作 `trial`（B05）、来源 `observed`，索引 `action.kind` 与 `action.user`。只保存操作者、开始结束时刻、系统包与版本、环境、登录是否发送及结果与错误码，以及接口编号、是否试过、结果、状态码、错误码和耗时；不含地址、请求头、凭据、原因原文或响应内容。动作的完成表示尝试读取过程结束，不表示全部接口成功。写入失败记 `resource_trial_record_failed`，原答复照常返回，不重发请求。答复的 `saved: false` 指没有保存资源配置与凭据内容。
-  - `admin.forgetTrialLogin`（决定 128）按同一份已校验配置与凭据变换调用共用的 `trialLoginKey`，只清除这一组登录摘要；重新核对管理员。`TrialLoginStops.forget` 在原条目的同一把锁下写入，保留其他摘要，写入成功后清除本进程记忆；失败不报清除成功。并发新失败使用独立的内存标记，清除不能丢掉后来到达的停止状态（即使后一次密钥库写入失败）；此时答 `found: true, cleared: false`。无记录答两个 false。返回只含这两个布尔值，不联系业务系统、不自动重试、不保存配置；没有命令行入口。
-- **近 24 小时读取**（`statistics.ts`，`readStatistics`）：只读已有的 read-manifest@1 记录（action 类，索引 `connectors.resource`），新到旧每页 500 条，每个资源至多 2000 条，不加迁移、表或索引。
+  - `admin.forgetTrialLogin`（决定 128）按同一份已校验配置与凭据变换调用共用的 `trialLoginKey`，只清除这一组登录摘要；重新检查管理员。`TrialLoginStops.forget` 在原条目的同一把锁下写入，保留其他摘要，写入成功后清除本进程记忆；失败不报清除成功。并发新失败使用独立的内存标记，清除不能丢掉后来到达的停止状态（即使后一次密钥库写入失败）；此时答 `found: true, cleared: false`。无记录答两个 false。返回只含这两个布尔值，不联系业务系统、不自动重试、不保存配置；没有命令行入口。
+- **近 24 小时读取**（`statistics.ts`，`readStatistics`）：只读已有的 read-manifest@1 记录（action 类，索引 `connectors.resource`），新到旧每页 500 条，每个资源最多 2000 条，不加迁移、表或索引。
   - 统计开始时间落在 [现在−24 小时, 现在] 的读取，按 ActionResult 分开；中位与最慢耗时只取已完成的读取。
   - 扫到一条结束于窗口前超过 5 分钟的清单即停（容纳乱序写入）；碰到扫描上限时标 `partial`，页面写“至少 N 次”；存储出错时为 null（“暂不可用”）。尝试读取不写清单，不计入。
 
@@ -576,14 +576,14 @@ Shared-stop repair messages retain the actual secret names and the resource id s
 
 ## 2026-11-13 资源分配边界（及 2026-11-27 `08-6` 修订）
 
-资源配置与业务读取分配是两种权限。管理员管理目录和配置仍能读取全部已配置资源；启用中的管理员默认可读取全部已启用共享业务系统资源（`R01 R[2]`、`R[13]`）；普通成员的资源列表仅包含当前分配可用的资源，不含地址，成员读取未分配业务系统时按 `D05 R[3]` 返回 `SOURCE_NOT_PERMITTED` 并提示请 Hub 管理员分配（区别于没有已启用资源可读时的未接入提示）。外部系统返回 HTTP 403（`SOURCE_FORBIDDEN`）同样返回 `SOURCE_NOT_PERMITTED`，点名该业务系统并提示请外部系统维护者开通权限。
+资源配置与业务读取分配是两种权限。管理员管理目录和配置仍能读取全部已配置资源；启用中的管理员默认可读取全部已启用共享业务系统资源（`R01 R[2]`、`R[13]`）；普通用户的资源列表仅包含当前分配可用的资源，不含地址，用户读取未分配业务系统时按 `D05 R[3]` 返回 `SOURCE_NOT_PERMITTED` 并提示请 Hub 管理员分配（区别于没有已启用资源可读时的未接入提示）。外部系统返回 HTTP 403（`SOURCE_FORBIDDEN`）同样返回 `SOURCE_NOT_PERMITTED`，点名该业务系统并提示请外部系统维护者开通权限。
 
-外部对象解析、带操作者的接受探测及直接 executeRead 均经 records 的 authorizations.canUseResource 核对（`routeDocs` 与 `routeKnowledgeViews` 在 `accepts` 中透传上下文）。嵌套读取在使用缓存前重新解析资源，沿同一权限边界检查。没有操作者的接受探测只检查声明并返回布尔值，不发业务读取请求。管理 catalog 保持仅管理员可用；已有运行、冻结记录和历史原件的读取语义不在这里改写。
+外部对象解析、带操作者的接受探测及直接 executeRead 均经 records 的 authorizations.canUseResource 检查（`routeDocs` 与 `routeKnowledgeViews` 在 `accepts` 中透传上下文）。嵌套读取在使用缓存前重新解析资源，沿同一权限边界检查。没有操作者的接受探测只检查声明并返回布尔值，不发业务读取请求。管理 catalog 保持仅管理员可用；已有运行、冻结记录和历史原件的读取语义不在这里改写。
 
-合成资源读取夹具显式写入全体成员的 resource_assign 分配；新权限测试直接配置未分配资源，覆盖无分配、全体分配撤回、团队移出和停用。开发和验证仅使用临时 PostgreSQL、合成记录及回环 HTTP 来源。
+合成资源读取夹具显式写入全体用户的 resource_assign 分配；新权限测试直接配置未分配资源，覆盖无分配、全体分配撤回、团队移出和停用。开发和验证仅使用临时 PostgreSQL、合成记录及回环 HTTP 来源。
 
 ## 2026-11-27 接入前当场验证（`verifySystemConnection`）
 
-- 无论是控制台 `system-add` / `resource-add` 还是 CLI `resource add` / `resource update`（修改包、环境、地址、明文放行或凭据项时），保存配置前一律经 `connectors.admin.verifyConnection`（`trial.ts` 的 `verifySystemConnection`）当场做一次只读可达性与至多一次登录验证：
+- 无论是控制台 `system-add` / `resource-add` 还是 CLI `resource add` / `resource update`（修改包、环境、地址、明文放行或凭据项时），保存配置前一律经 `connectors.admin.verifyConnection`（`trial.ts` 的 `verifySystemConnection`）当场做一次只读可达性与最多一次登录验证：
   - 同时支持控制台当场填写的原始凭据与 CLI/密钥库预置的具名密钥（按 `digest_rule` 处理，不重复计算摘要），所有声明的角色在未命中无参试读路由时会经 `HttpSource.probeRole` 发送只读 `GET /` 探测；
-  - 对含认证的角色在发请求前校验明文 HTTP 放行，失败登录共用 `TrialLoginStops` 绝不重试，支持公用与个人账号；任一检查不通过立即返回带原因与修复提示的结果并在 CLI / 控制台当场拒收，不写入资源配置或密钥。
+  - 对含认证的角色在发请求前校验明文 HTTP 放行，失败登录共用 `TrialLoginStops` 绝不重试，支持公用与个人账号；任一检查未通过立即返回带原因与修复提示的结果并在 CLI / 控制台当场拒收，不写入资源配置或密钥。

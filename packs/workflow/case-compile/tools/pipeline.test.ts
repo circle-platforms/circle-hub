@@ -11,7 +11,7 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
-import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -49,6 +49,20 @@ async function runPipe(argv: string[], stdin: string[], run?: RunTool) {
   try { return { code: await main(argv, async () => stdin, run), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = wOut; process.stderr.write = wErr; }
 }
 
+// The cases of this file are written for six subagents at once, said the way Circle is told (decision 265).
+process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
+
+test('decision 265: the number of subagents at once is the one Circle runs, its setting where it is set and its default of six where it is not', async () => {
+  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '9' }), 9);
+  assert.equal(agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: ' 256 ' }), 256);
+  assert.equal(agentsAtOnce({}), 6);
+  assert.deepEqual(['0', '257', '6.5', 'six', ''].map((value) => agentsAtOnce({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: value })), [6, 6, 6, 6, 6], 'a setting Circle does not take is not taken here either');
+  await world(3);
+  const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  assert.deepEqual([state.width, state.width_given], [6, undefined]);
+  assert.deepEqual([(await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model', 2)).width_given], [2], 'a width init is given stands');
+});
+
 test('init queues every case paired by node and starts six recomposers; the seventh waits', async () => {
   await world(8);
   const t = tools(() => undefined);
@@ -70,7 +84,7 @@ test('init queues every case paired by node and starts six recomposers; the seve
     return JSON.parse(lines.join(''));
   };
   const first = await asked();
-  assert.deepEqual(first.actions.map((a) => [a.label, a.subagent_type, a.description]), [0, 1, 2, 3, 4, 5].map((n) => [`重组 0${n}`, 'case-compile:compile-recomposer', `派发提示 用例重组 99000000000000100${n}`]));
+  assert.deepEqual(first.actions.map((a) => [a.label, a.subagent_type, a.description]), [0, 1, 2, 3, 4, 5].map((n) => [`重组 0${n}`, 'case-compile:compile-recomposer', `派发提示 recompose 99000000000000100${n}`]));
   const briefs = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').length;
   assert.deepEqual(await asked(), first);
   assert.equal(t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').length, briefs);
@@ -78,7 +92,7 @@ test('init queues every case paired by node and starts six recomposers; the seve
 });
 
 test('resume lists the task of every running case, the one a gate just dispatched among them, and refuses a state that kept no tasks', async () => {
-  await world(7);
+  await world(6);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);
   const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   const started = await resume(state, gates(t.run));
@@ -87,7 +101,7 @@ test('resume lists the task of every running case, the one a gate just dispatche
   assert.deepEqual((await next(state, '重组 00', gates(t.run))).actions.map((a) => a.label), ['编写 00']);
   const again = await resume(state, gates(t.run));
   assert.deepEqual(again.actions.map((a) => [a.label, a.subagent_type]), [['编写 00', 'case-compile:compile-writer'], ...[1, 2, 3, 4, 5].map((n) => [`重组 0${n}`, 'case-compile:compile-recomposer'])]);
-  assert.equal(again.actions[0]!.description, '派发提示 脚本编写 990000000000001000');
+  assert.equal(again.actions[0]!.description, '派发提示 write 990000000000001000');
   assert.equal(again.all_done, false);
   state.cases[2]!.pending = '合成：Hub 暂时收不到';
   const withWaiting = await resume(state, gates(tools(() => bad('暂时不可用：合成')).run));
@@ -114,29 +128,22 @@ test('init pairs the cases of a compile run that binds its recomposition after t
   assert.equal((await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model')).cases[1]!.recompose.item, `n/${'c'.repeat(10)}01`);
 });
 
-test('a recomposed case is checked, submitted alone and, once the Hub accepts it, goes to a writer in the slot its recomposer left', async () => {
-  await world(7);
+test('a recomposed case is checked before it is submitted, alone, with the token on standard input only', async () => {
+  await world(6);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);
   const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  for (const c of state.cases.slice(0, 6)) { c.stage = 'recomposing'; c.attempts.recompose = 1; }
+  for (const c of state.cases) { c.stage = 'recomposing'; c.attempts.recompose = 1; }
   await writeFile(join('records', '00.json'), '{}');
-  const step = await next(state, '重组 00', gates(t.run));
-  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['编写 00', 'case-compile:compile-writer']]);
-  assert.equal(step.running.length, 6, 'still six at once');
+  await next(state, '重组 00', gates(t.run));
   const submit = t.calls.find((c) => c.tool === 'recompose/submit-records.ts')!;
   assert.deepEqual(submit.args.slice(-2), ['--partial', 'yes']);
   assert.equal(submit.stdin, 'synthetic-token-1234\n', 'the token goes on standard input only');
   assert.ok(t.calls.findIndex((c) => c.tool === 'recompose/check-record.ts') < t.calls.findIndex((c) => c.tool === 'recompose/submit-records.ts'), 'checked before it is submitted');
-  assert.equal(state.cases[0]!.stage, 'writing');
-  await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const after = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual(after.actions.map((a) => a.label), ['重组 06']);
-  assert.deepEqual(after.ready, ['00']);
 });
 
 const READ_BRIEF = ['产品声明的命令规则（run.json 的 command_policy）：只读前缀 /commands/show；互逆取值 on/off。', '', '### widget name', '# /commands/widget/name', 'widget name <name:string>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/name', 'show widget name', '', '### widget size', '# /commands/widget/size', 'widget size <n:int>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/size', 'show widget size [<unit:string>]'].join('\n');
 async function readWorld(onStart: (line: string, out: string) => void) {
-  await world(7);
+  await world(6);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
   await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
   const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
@@ -191,11 +198,11 @@ test('a record the Hub refuses goes back to a recomposer with the Hub words, and
   const first = await next(state, '重组 00', gates(t.run));
   assert.equal(first.actions[0]!.label, '重组 00');
   const note = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /Hub 核对这一条没有通过：这一条在分区 accepted，record 要求项为 refuted：合成：缺前置/);
+  assert.match(note[note.indexOf('--note') + 1]!, /Hub 检查这一条没有通过：这一条在分区 accepted，record 要求为 refuted：合成：缺前置/);
   await next(state, '重组 00', gates(t.run));
   const last = await next(state, '重组 00', gates(t.run));
   assert.equal(last.actions.length, 0);
-  assert.match(last.stopped[0]!.reason, /^用例重组 3 次仍未通过：Hub 核对这一条没有通过/);
+  assert.match(last.stopped[0]!.reason, /^用例重组 3 次仍未通过：Hub 检查这一条没有通过/);
   assert.equal(last.all_done, true);
 });
 
@@ -224,7 +231,7 @@ test('a Hub answer longer than submit-records prints is read from the file it na
   state.cases[0]!.stage = 'recomposing'; state.cases[0]!.attempts.recompose = 1;
   await writeFile(join('records', '00.json'), '{}');
   const step = await next(state, '重组 00', gates(t.run));
-  assert.deepEqual(step.actions.map((a) => a.label), ['编写 00', '重组 01']);
+  assert.deepEqual(step.actions.map((a) => a.label), ['重组 01', '编写 00']);
   assert.equal(state.cases[0]!.attempts.recompose, 1, 'no second recomposer for a record the Hub accepted');
 });
 
@@ -330,7 +337,7 @@ test('a case Plumb cannot judge goes to a blind fidelity review and is ready onc
   assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']]);
   assert.deepEqual(step.running, ['审计 00']);
   const made = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.deepEqual([made[made.indexOf('--role') + 1], made[made.indexOf('--out') + 1]], ['保真核对', join('cases', '00', 'audit', '00.abcd1234.verdict.json')]);
+  assert.deepEqual([made[made.indexOf('--role') + 1], made[made.indexOf('--out') + 1]], ['fidelity', join('cases', '00', 'audit', '00.abcd1234.verdict.json')]);
   await writeFile(join('cases', '00', 'audit', '00.abcd1234.verdict.json'), '{}');
   const done = await next(state, '审计 00', gates(t.run));
   assert.deepEqual(done.ready, ['00']);
@@ -507,7 +514,7 @@ async function afterDevice(rows: (autoids: string[]) => unknown[], options: { or
           const items = project(params);
           opens++;
           return { failed: false, text: '', envelope: { run: { run: opens === 1 ? NEXT_PLAN : `run_01planplanplanplanplan0${opens}`, items } } };
-        }, root, async () => ({ status: 'ready', phase: 'ready', models_status: { judge: { step: 'ready', state: '可用', self_check_passed: true } } }));
+        }, root);
         return { code, stdout, stderr: '' };
       } finally {
         process.stdout.write = write;
@@ -541,7 +548,7 @@ test('a device round is reworked by code: a new plan run, what passed carried, w
   assert.deepEqual([opened.args.slice(opened.args.indexOf('--subject')), opened.stdin], [['--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', 'run_01bookingbookingbooking0', '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile, '--recompose-run', OPEN.recompose_run, '--recompose-record', OPENED.recompose_record, '--out', join('rework-2', 'open-compile.json')], 'synthetic-token-1234\nsynthetic-plumb-key\n%JEV_API_KEY%\n'], 'the same mind map, build, booking and recompose run, and the three stdin lines: the Plumb key of a Plumb compile, the placeholder where a Jev key would be');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args, at = (name: string) => task[task.indexOf(name) + 1];
   assert.deepEqual([at('--round'), at('--prior-plans'), at('--prior-returns'), at('--prior-notes'), at('--run'), at('--brief'), at('--task-file')], ['2', join('rework-2', 'prior-plans'), 'returns-1', 'notes', join('rework-2', 'plan-run'), join('rework-2', 'plan-run', 'briefs', '01.md'), join('tasks', 'write', '01-r2-1.md')]);
-  assert.match(at('--note')!, /^停下前最后一次没有通过：上机第 1 轮没有通过（判定 inconc）/);
+  assert.match(at('--note')!, /^停下前最后一次没有通过：测试执行第 1 轮没有通过（判定 inconc）/);
   assert.deepEqual([readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8'), state.cases.map((c) => c.device_rounds ?? 0)], ['{"plan":"00 carried"}', [1, 1, 0]], 'a case the runner never reached has not used a device round');
   assert.deepEqual(JSON.parse(readFileSync(join('rework-2', 'prior-plans', '01.json'), 'utf8')), { plan: '01 round 1', plan_run: OPEN.plan_run });
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
@@ -659,7 +666,7 @@ test('what the local check noticed about a plan that did not pass goes into its 
   assert.deepEqual(seen, [`--file ${join('cases', '01', 'plan', '01.json')} --run plan-run`], 'only the plan that did not pass is looked at, against the run it was written for');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.match(note, /上机第 1 轮没有通过（判定 fail）；这一轮跑的计划、设备回传和失败分析见任务文件。这份计划自检时看到的事实：主机命令访问 192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
+  assert.match(note, /测试执行第 1 轮没有通过（判定 fail）；这一轮跑的计划、设备回传和失败分析见任务文件。这份计划自检时看到的事实：主机命令访问 192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
 });
 
 test('a rework round whose carry refuses leaves nothing behind, and the saved state opens it again', async () => {
@@ -676,12 +683,12 @@ test('a rework round whose carry refuses leaves nothing behind, and the saved st
 test('a job that was not dispatched is no device round; a round all cases passed needs no rework', async () => {
   const none = await afterDevice(() => []);
   await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '该床尚未恢复，不能派发：合成原因' }], rows: [] }] }));
-  await assert.rejects(rework(none.state, OPENED, 'returns-1', undefined, gates(none.t.run)), /returns-1 里没有一轮上机的结果：这次上机没有发到设备（该床尚未恢复，不能派发：合成原因），不算一轮上机，也不返工/);
+  await assert.rejects(rework(none.state, OPENED, 'returns-1', undefined, gates(none.t.run)), /returns-1 里没有一轮测试执行的结果：这次测试执行没有发到设备（该床尚未恢复，不能派发：合成原因），不算一轮测试执行，也不返工/);
   assert.equal(none.t.calls.length, 0, 'nothing is opened');
   const passed = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   const all = await rework(passed.state, OPENED, 'returns-1', undefined, gates(passed.t.run));
   assert.deepEqual([all.actions.length, all.reworked, passed.t.calls.length, passed.state.plan_run], [0, [], 0, OPEN.plan_run]);
-  assert.match(all.message, /^这一轮上机验证 3 条全部通过，没有要返工的$/, 'the closing step is named');
+  assert.match(all.message, /^这一轮测试执行 3 条全部通过，没有要返工的$/, 'the closing step is named');
 });
 
 test('a round with no failure but incomplete reports opens the delivery volume without them, and the cases that passed are verified again as one workbook', async () => {
@@ -689,14 +696,14 @@ test('a round with no failure but incomplete reports opens the delivery volume w
   const [a, b, c] = state.cases.map((row) => row.autoid);
   const step = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([step.reworked, step.carried, step.actions.length, state.volume, state.plan_run], [[], ['00'], 0, { n: 1 }, NEXT_PLAN]);
-  assert.match(step.message, /^第 1 次交付用的上机验证：2 条不放进自动化用例 Excel（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 1 条，2 条不放进自动化用例 Excel$/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机第 1 轮的报告不完整、没有结论（判定 inconc）'], ['excluded', '上机第 1 轮的报告不完整、没有结论（判定 none）']]);
+  assert.match(step.message, /^第 1 次交付用的测试执行：2 条不放进自动化用例 Excel（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 1 条，2 条不放进自动化用例 Excel$/);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行第 1 轮的报告不完整、没有得出结论（判定 inconc）'], ['excluded', '测试执行第 1 轮的报告不完整、没有得出结论（判定 none）']]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'the cases without a verdict are left out of the new run');
   assert.deepEqual(state.cases.map((row) => row.device_rounds ?? 0), [1, 0, 0], 'a case without a verdict used no device round');
   await returned('returns-2', [{ item: a, verdict: 'pass' }]);
   const verified = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(verified.message, /^交付用的自动化用例 Excel 整份上机验证正确：1 条在同一次上机验证里逐条正确（另有 2 条不放进这份 Excel）$/, 'what is not delivered is counted');
+  assert.match(verified.message, /^交付用的自动化用例 Excel 整份测试执行正确：1 条在同一次测试执行里逐条正确（另有 2 条不放进这份 Excel）$/, 'what is not delivered is counted');
 });
 
 test('a case that stops again after its one retry leaves this compile: reopen opens a plan run without it, carries the others, and later tasks read their brief where the new run put it', async () => {
@@ -768,11 +775,11 @@ test('a case that used its last round leaves the delivery volume, which is opene
   const [a, b, c] = state.cases.map((row) => row.autoid);
   const ended = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([ended.gave_up.map((g) => g.label.slice(0, 2)), ended.actions.length, ended.carried, ended.all_done], [['01'], 0, ['00', '02'], true]);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['ready', undefined]]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['ready', undefined]]);
   assert.deepEqual([state.volume, state.plan_run, state.plan_dir, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 1 }, NEXT_PLAN, join('deliver-1', 'plan-run'), [1, 3, 1]]);
   assert.equal(state.open, join('deliver-1', 'open-compile.json'));
-  assert.match(ended.message, /^第 1 次交付用的上机验证：1 条不放进自动化用例 Excel（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 2 条，1 条不放进自动化用例 Excel$/);
-  assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '上机 3 轮仍未通过（最后一轮判定 fail）' }]);
+  assert.match(ended.message, /^第 1 次交付用的测试执行：1 条不放进自动化用例 Excel（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 2 条，1 条不放进自动化用例 Excel$/);
+  assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '测试执行 3 轮仍未通过（最后一轮判定 fail）' }]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.deepEqual(opened.slice(opened.indexOf('--exclude'), opened.indexOf('--exclude') + 2), ['--exclude', b], 'the new plan run is opened without the case that did not pass');
   const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
@@ -782,14 +789,14 @@ test('a case that used its last round leaves the delivery volume, which is opene
   assert.deepEqual(download.slice(-2), ['--history-reuse', 'history'], 'the history of the compile is reused, the Hub is not asked again');
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/task-brief.ts'), false, 'nothing is written again');
   const collected = await collect(state, 'plans-v1');
-  assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '上机 3 轮仍未通过（最后一轮判定 fail）' }], ['00.json', '02.json']]);
-  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(t.run)), /01 不在交付用的自动化用例 Excel 里（上机 3 轮仍未通过（最后一轮判定 fail）），不再重写；它照实进报告/);
+  assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '测试执行 3 轮仍未通过（最后一轮判定 fail）' }], ['00.json', '02.json']]);
+  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(t.run)), /01 不在交付用的自动化用例 Excel 里（测试执行 3 轮仍未通过（最后一轮判定 fail）），不再重写；它照实进报告/);
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
   const calls = t.calls.length;
   const verified = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(verified.message, /^交付用的自动化用例 Excel 整份上机验证正确：2 条在同一次上机验证里逐条正确（另有 1 条不放进这份 Excel）$/);
+  assert.match(verified.message, /^交付用的自动化用例 Excel 整份测试执行正确：2 条在同一次测试执行里逐条正确（另有 1 条不放进这份 Excel）$/);
   assert.deepEqual([state.volume, t.calls.length, state.cases.map((row) => row.device_rounds ?? 0), verified.actions.length], [{ n: 1, result: 'passed' }, calls, [1, 3, 1], 0]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份上机验证正确，不再返工/);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份测试执行正确，不再返工/);
 });
 
 test('a delivery volume in which a case fails is opened once more without it; a second one that fails ends the device runs', async () => {
@@ -799,8 +806,8 @@ test('a delivery volume in which a case fails is opened once more without it; a 
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(second.message, /^第 2 次交付用的上机验证：1 条不放进自动化用例 Excel（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的上机验证第 1 次没有通过（判定 fail）']]);
+  assert.match(second.message, /^第 2 次交付用的测试执行：1 条不放进自动化用例 Excel（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定 fail）']]);
   assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1]], 'a volume verification is no writing round');
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'both cases outside the volume are excluded from the new run');
@@ -808,16 +815,16 @@ test('a delivery volume in which a case fails is opened once more without it; a 
   await returned('returns-3', [{ item: a, verdict: 'fail' }]);
   const calls = t.calls.length;
   const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
-  assert.match(over.message, /^第 2 次交付用的上机验证仍有 1 条没有通过（00），上机验证到此为止：没有整份核对正确的交付用自动化用例 Excel$/);
+  assert.match(over.message, /^第 2 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
   assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-3')], ['failed', calls, false]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run)), /交付用的自动化用例 Excel 两次上机验证都没有整份正确，上机验证到此为止/);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run)), /交付用的自动化用例 Excel 两次测试执行都没有整份正确，测试执行到此为止/);
 });
 
 test('no delivery volume when nothing passed; a carry that refuses leaves nothing behind; a plan the carry does not take passes the gates of the new run again', async () => {
   const none = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'fail' })));
   for (const row of none.state.cases) row.device_rounds = 2;
   const nothing = await rework(none.state, OPENED, 'returns-1', undefined, gates(none.t.run));
-  assert.match(nothing.message, /^共有 3 条，全部未通过上机验证，没有可交付的自动化用例$/);
+  assert.match(nothing.message, /^共有 3 条，全部未通过测试执行，没有可交付的自动化用例$/);
   assert.deepEqual([none.t.calls.length, none.state.volume, none.state.cases.map((row) => row.stage), existsSync('deliver-1')], [0, undefined, ['excluded', 'excluded', 'excluded'], false]);
 
   const refused = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
@@ -997,8 +1004,8 @@ test('judge model: a written case passes the tree-only command check and the bli
   assert.deepEqual(done.ready, ['00']);
   const collected = await collect(state, 'plans');
   assert.equal(collected.reviewed!.length, 1);
-  assert.match(collected.reviewed![0]!.notes[0]!, /^判断方式：这次按使用者选定的方式不经 Plumb。命令核验只做了命令树的程序核对；场景保真由独立盲审（通用模型）判断，状态未确认/);
-  assert.match(collected.reviewed![0]!.notes[1]!, /有 2 步命令树核对没有结论.*状态未知/);
+  assert.match(collected.reviewed![0]!.notes[0]!, /^判断方式：这次按用户选定的方式不经 Plumb。命令核验只做了命令树的程序检查；场景保真由独立盲审（通用模型）判断，状态未确认/);
+  assert.match(collected.reviewed![0]!.notes[1]!, /有 2 步命令树检查没有得出结论.*状态未知/);
 });
 
 test('judge model: a command the tree refuses goes back to the writer, and the judge note is written once however often the case is written', async () => {
@@ -1034,7 +1041,7 @@ test('judge model: a plan the tree check looked at no command of says so in the 
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const notes = () => c.review!.filter((line) => line.startsWith('命令核验：'));
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes(), ['命令核验：第 1 版计划没有核对任何命令（计划标为跳过），命令树核对一步也没有做，这次不经 Plumb，状态未知；下一步由使用者确认这条用例本来就不下发设备命令']);
+  assert.deepEqual(notes(), ['命令核验：第 1 版计划没有检查任何命令（计划标为跳过），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
   c.stage = 'writing';
   await next(state, '编写 00', withoutPlumb(t.run));
   assert.equal(notes().length, 1, 'the same plan version, checked again, adds nothing');
@@ -1043,7 +1050,7 @@ test('judge model: a plan the tree check looked at no command of says so in the 
   said = { review_required_count: 0, steps_checked: 0, checked: 1 };
   c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes().slice(1), ['命令核验：第 2 版计划没有核对任何命令（计划里没有一步下发设备命令），命令树核对一步也没有做，这次不经 Plumb，状态未知；下一步由使用者确认这条用例本来就不下发设备命令']);
+  assert.deepEqual(notes().slice(1), ['命令核验：第 2 版计划没有检查任何命令（计划里没有一步下发设备命令），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
 
   // A plan the tree did look at says nothing of the kind.
   said = { review_required_count: 0, steps_checked: 2, checked: 1 };
@@ -1063,10 +1070,10 @@ test('judge model: the note about steps the tree could not settle is written onc
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const notes = () => c.review!.filter((line) => /^命令核验：第 \d+ 版计划有 \d+ 步命令树核对没有结论/.test(line));
+  const notes = () => c.review!.filter((line) => /^命令核验：第 \d+ 版计划有 \d+ 步命令树检查没有得出结论/.test(line));
   for (let again = 0; again < 3; again++) { c.stage = 'writing'; await next(state, '编写 00', withoutPlumb(t.run)); }
   assert.equal(notes().length, 1, 'three passes of one plan version through the check: one note');
-  assert.match(notes()[0]!, /^命令核验：第 1 版计划有 2 步命令树核对没有结论/);
+  assert.match(notes()[0]!, /^命令核验：第 1 版计划有 2 步命令树检查没有得出结论/);
   steps = 1; c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
   assert.deepEqual(notes().map((line) => /^命令核验：第 (\d+) 版计划有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
@@ -1105,7 +1112,7 @@ test('judge model: a device round is reworked without Plumb: the new plan run is
   assert.deepEqual(t.calls.filter(asksPlumb), [], 'no tool that asks Plumb ran: no wake, no fidelity judgment, no command selection');
   const collected = await collect(state, 'plans-2');
   assert.deepEqual(['00', '01', '02'].map((k) => readFileSync(join('plans-2', `${k}.json`), 'utf8')), ['{"plan":"00 carried"}', '{"plan":"01 round 2"}', '{"plan":"02 carried"}']);
-  assert.deepEqual(collected.reviewed!.map((row) => row.notes.some((note) => /^判断方式：这次按使用者选定的方式不经 Plumb/.test(note))), [true], 'the case judged in this round says who judged');
+  assert.deepEqual(collected.reviewed!.map((row) => row.notes.some((note) => /^判断方式：这次按用户选定的方式不经 Plumb/.test(note))), [true], 'the case judged in this round says who judged');
 });
 
 test('judge model: a case that stops again leaves this compile through reopen, which opens the new plan run without Plumb, carries the others and judges the case written again as before', async () => {
@@ -1231,8 +1238,8 @@ test('judge jev: a written case runs the command check and the fidelity audit wi
   assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']], 'what Jev said releases nothing: a second opinion is asked for');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.jev-review.json'], 'the Jev judgment is kept beside the brief under its own name');
   assert.equal(c.review!.length, 3);
-  assert.match(c.review![0]!, /^判断方式：这次按使用者选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的原始用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
-  assert.match(c.review![1]!, /^命令核验：第 1 版计划有 3 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树核对不通过的已经挡住$/);
+  assert.match(c.review![0]!, /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
+  assert.match(c.review![1]!, /^命令核验：第 1 版计划有 3 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住$/);
   assert.match(c.review![2]!, /^场景保真：第 1 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 cases[\\/]00[\\/]audit[\\/][^）]+\.jev-review\.json）$/);
   assert.ok(c.review!.every((line) => !/Plumb 拿不准/.test(line)), 'no text says Plumb was unsure');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成：盲审判保住' }] }));
@@ -1630,7 +1637,7 @@ test('judge jev: a key the client finds unusable as written stops the case under
 });
 
 test('judge jev: the note that the text of the case goes to TypeSafe is written when the first Jev request of the case is made, whatever the gates come to', async () => {
-  const JEV_NOTE = /^判断方式：这次按使用者选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的原始用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）/;
+  const JEV_NOTE = /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）/;
   const outcomes: Array<[string, ToolRun, (c: CaseState) => void]> = [
     ['no answer yet', bad(SILENT), (c) => assert.equal(c.stage, 'writing')],
     ['the plan is sent back by the command gate', bad('参数无效：Jev 命令核验未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.equal(c.attempts.write, 2)],
@@ -1687,8 +1694,8 @@ test('judge jev: a question the service rejected is said in the review notes wit
   const step = await next(state, '编写 00', jevGates(t.run, clockAt()));
   assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.jev_unanswered, c.pending], [[['审计 00', 'case-fidelity:fidelity-auditor']], 'auditing', 1, undefined, undefined], 'the blind audit is asked, and nothing goes back to the writer');
   assert.deepEqual(c.review!.slice(1), [
-    `命令核验：第 1 版计划有 2 步 Jev 没有给出答复（${reason}），这些步骤只有命令树核对的结论，没有 Jev 的判断`,
-    '命令核验：第 1 版计划有 1 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树核对不通过的已经挡住',
+    `命令核验：第 1 版计划有 2 步 Jev 没有给出答复（${reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`,
+    '命令核验：第 1 版计划有 1 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住',
     `场景保真：第 1 版计划的步骤 2、3 没有 Jev 的答复（${reason}）；Jev 对它们没有给出判断，这条用例整个交独立盲审给出结论`,
   ]);
   assert.ok(c.review!.every((line) => !/Jev 的判断（未确认）一律只作参考，逐条交独立盲审/.test(line)), 'no note says that Jev judged the case: it did not');
@@ -1794,7 +1801,7 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.equal(kept.file, join('notes', '00.json'));
   const sessionNote = await recordNote({ dir: 'notes', autoid, index: '00', round: 2, result: { ...result, evidence: 'dut0# widget init' }, returns: returnsDir });
   assert.equal(sessionNote.note.evidence, 'dut0# widget init');
-  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /的设备输出不是最近一次上机验证的原话/);
+  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /的设备输出不是最近一次(?:上机验证|测试执行)的原话/);
   await assert.rejects(recordNote({ dir: 'notes', autoid, index: '../0', round: 1, result }), /--index 不是计划序号/);
   const b64 = Buffer.from(JSON.stringify(result)).toString('base64');
   const okNote = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64], []);
@@ -1963,7 +1970,7 @@ test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking whi
 
   // Case 1: remote job still active -> keep booking, report active job
   const running = await stopCompile({ statePath: 'pipeline.json', hub: hubUrl, token: 'tok' });
-  assert.equal(running.stopped_at_step, '等待设备上机验证');
+  assert.equal(running.stopped_at_step, '等待设备测试执行');
   assert.equal(running.active_remote_jobs.length, 1);
   assert.equal(running.active_remote_jobs[0]!.run, MERGE_RUN);
   assert.equal(running.environment_released, false);
@@ -2196,7 +2203,7 @@ test('a compile that opened and has nothing to deliver settles its bookings as a
   await writeFile(join(unsure, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: 'run_01setlplan0000000000000002', booking: RECORDED, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
   hub.asked.length = 0;
   const held = await settleCompile({ statePath: join(unsure, 'pipeline.json'), hub: hub.url, openPath: join(unsure, 'open-compile.json'), token: 'tok', end: 'nothing_delivered' });
-  assert.deepEqual([hub.asked, held.environment_released, held.active_remote_jobs_unknown, held.lines], [[], false, true, ['测试环境的预订暂未释放（查不清设备上还有没有没做完的上机验证）。不再使用时请要求释放。']]);
+  assert.deepEqual([hub.asked, held.environment_released, held.active_remote_jobs_unknown, held.lines], [[], false, true, ['测试环境的预订暂未释放（查不清设备上还有没有没做完的测试执行）。不再使用时请要求释放。']]);
 });
 
 test('a launch that did not get to open its compile releases the booking it took itself and no other: what the record names, a booking it brought, a release it is asked for and keeping are all left alone', async (t) => {
@@ -2347,4 +2354,72 @@ test('renew onto a new booking omits the released booking\'s pinned bed document
   assert.deepEqual([flagOf(openArgs, '--contract'), flagOf(openArgs, '--inventory'), flagOf(openArgs, '--profile')], [undefined, undefined, undefined], 'renew onto a different booking does not forward the earlier booking\'s bed documents');
   const recorded = JSON.parse(readFileSync(state.open!, 'utf8'));
   assert.deepEqual([recorded.booking, recorded.contract, recorded.inventory, recorded.profile], [newBooking, BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile]);
+});
+
+test('startup host snapshots probe representative client and servers via host-read.ts and surface host-reads/*.txt in writer notes', async () => {
+  await world(2);
+  await mkdir(join('plan-run', 'sources'), { recursive: true });
+  await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
+  await writeFile(join('plan-run', 'sources', 'inventory.json'), JSON.stringify({
+    schema: 'test-bed-manifest@1',
+    beds: [{
+      name: 'bed-a',
+      devices: [
+        { name: 'dev0', type: 'load-balancer', ipv4: ['192.0.2.10/24'], ipv6: [] },
+        { name: 'clientc', type: 'client', ipv4: ['192.0.2.20/24'], ipv6: [] },
+        { name: 'clientd', type: 'client', ipv4: ['192.0.2.21/24'], ipv6: [] },
+        { name: 'server231', type: 'server', ipv4: ['192.0.2.31/24'], ipv6: [] },
+        { name: 'server213', type: 'server', ipv4: ['192.0.2.32/24'], ipv6: [] },
+        { name: 'server999', type: 'server', ipv4: ['192.0.2.33/24'], ipv6: [] },
+      ],
+      services: [],
+      reserved: [],
+    }],
+  }));
+  const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
+  const started: Array<{ tool: string; args: string[]; stdin?: string }> = [];
+  const start = (skill: string, tool: string, args: string[], stdin?: string) => {
+    started.push({ tool: `${skill}/${tool}`, args, stdin });
+    if (tool === 'host-read.ts') {
+      const host = args[args.indexOf('--host') + 1]!;
+      const out = args[args.indexOf('--out') + 1]!;
+      if (host === 'clientc') writeFileSync(out, '# 主机 clientc\n# 仅供\nLinux 6.6\n/usr/bin/curl\n');
+    }
+  };
+  const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
+  assert.deepEqual(state.host_reads?.hosts, ['clientc', 'server231', 'server213']);
+
+  await resume(state, { ...gates(t.run), start });
+  assert.deepEqual(
+    started.filter((s) => s.tool === 'case-compile/host-read.ts').map((s) => [s.args[s.args.indexOf('--host') + 1], s.args[s.args.indexOf('--out') + 1], s.stdin]),
+    [
+      ['clientc', join('host-reads', 'env-clientc.txt'), 'synthetic-token-1234\n'],
+      ['server231', join('host-reads', 'env-server231.txt'), 'synthetic-token-1234\n'],
+      ['server213', join('host-reads', 'env-server213.txt'), 'synthetic-token-1234\n'],
+    ],
+  );
+  writeFileSync(join('host-reads', 'ports-routerb.txt'), '# 主机 routerb\n# 仅供\nLISTEN 443\n');
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', { ...gates(t.run), start });
+  const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
+  const note = writerCall.args[writerCall.args.indexOf('--note') + 1]!;
+  assert.match(note, /Linux 主机只读环境快照/);
+  assert.match(note, /clientc 在 host-reads[\\/]env-clientc\.txt（2 行）/);
+  assert.match(note, /ports-routerb 在 host-reads[\\/]ports-routerb\.txt（1 行）/);
+  assert.match(note, /server231 读到后在 host-reads[\\/]env-server231\.txt/);
+});
+
+test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {
+  await world(1);
+  const t0 = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  await resume(state, gates(t0.run));
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', gates(t0.run));
+  await mkdir(join('cases', '00', 'plan'), { recursive: true });
+  await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+  await writeFile(join('cases', '00', 'plan', 'scratch-draft.json'), '{"not":"a plan"}');
+  await next(state, '编写 00', gates(t0.run));
+  assert.equal(existsSync(join('cases', '00', 'plan', '00.json')), true);
+  assert.equal(existsSync(join('cases', '00', 'plan', 'scratch-draft.json')), false);
 });

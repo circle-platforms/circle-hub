@@ -313,7 +313,7 @@ describe('backups of a live data root', { skip: libpq ? false : LIBPQ_MISSING },
       assert.match((error as Error).message, /^备份之前，应用角色 circle_hub 应当只能连接并按授权读写，现在却拥有 \d+ 个对象（.*table synthetic_records.*）：Hub 以它运行，只追加的约束就不成立$/);
       const hint = String((error as { hint?: string }).hint);
       assert.ok(hint.startsWith('先停掉服务（circle-hub service stop），'), hint);
-      assert.ok(hint.includes(`在数据库 circle_hub 执行「REASSIGN OWNED BY "circle_hub" TO "${control.target.user}";」`), hint);
+      assert.ok(hint.includes(`在数据库 circle_hub 执行“REASSIGN OWNED BY "circle_hub" TO "${control.target.user}";”`), hint);
       assert.match(hint, /部署新发布时迁移会重新授权/);
       return true;
     });
@@ -341,7 +341,7 @@ describe('backups of a live data root', { skip: libpq ? false : LIBPQ_MISSING },
     const report: RoleReport = await withSession(control.connector, control.target.database, (s) => inspectRole(s, control.application.user));
     const hint = roleFixHint(control, report);
     for (const step of report.fix) {
-      assert.ok(hint.includes(`执行「${step.statements.map((statement) => `${statement};`).join(' ')}」`));
+      assert.ok(hint.includes(`执行“${step.statements.map((statement) => `${statement};`).join(' ')}”`));
       await withSession(control.connector, step.database, async (s) => {
         for (const statement of step.statements) await s.query(statement);
       });

@@ -35,9 +35,9 @@ export const lockedStatements = (bytes: Uint8Array, run: string, wanted: Readonl
   rethrowAttr(() => lockedStatementsBase(bytes, run, wanted, '本次脚本编写'));
 
 export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
-  authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的原始用例', manualHint: '脚本编写时使用的手册和命令树' });
+  authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的测试用例', manualHint: '脚本编写时使用的手册和命令树' });
 
-export const STATUS = { accepted: '交付', failed: '上机未通过', unsettled: '无结论', unrun: '没有上机' } as const;
+export const STATUS = { accepted: '交付', failed: '测试执行未通过', unsettled: labelOf('verdict', 'inconc'), unrun: '未执行测试' } as const;
 export type Status = keyof typeof STATUS;
 
 export interface NotExecuted { by: { item: string; step: number | null }; reason: string; next_action: string }
@@ -62,21 +62,21 @@ const RUN = /^run_[0-9a-z]{26}$/;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0);
 
 export function parseRunJobs(value: unknown, run: string): ExportedJob[] {
-  if (!isRecord(value) || value.schema !== 'run-jobs@1' || value.run !== run || !Array.isArray(value.jobs)) failCall('temporarily_unavailable', `Hub 返回的上机验证信息不完整或不属于本次上机验证`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
+  if (!isRecord(value) || value.schema !== 'run-jobs@1' || value.run !== run || !Array.isArray(value.jobs)) failCall('temporarily_unavailable', `Hub 返回的测试执行信息不完整或不属于本次测试执行`, '请维护者检查 Hub 作业导出的结构和运行绑定后重试');
   return value.jobs.map((job) => {
-    if (!isRecord(job) || typeof job.job !== 'string' || !RUN.test(String(job.verification_run)) || !RUN.test(String(job.plan_run)) || !strings(job.items) || !SHA.test(String(job.sha256)) || typeof job.frozen !== 'boolean' || typeof job.outcome !== 'string') failCall('temporarily_unavailable', `Hub 返回的上机验证信息不完整`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
-    if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((row) => !isRecord(row) || typeof row.item !== 'string' || typeof row.verdict !== 'string'))) failCall('temporarily_unavailable', `Hub 返回的原始用例结论不完整`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
+    if (!isRecord(job) || typeof job.job !== 'string' || !RUN.test(String(job.verification_run)) || !RUN.test(String(job.plan_run)) || !strings(job.items) || !SHA.test(String(job.sha256)) || typeof job.frozen !== 'boolean' || typeof job.outcome !== 'string') failCall('temporarily_unavailable', `Hub 返回的测试执行信息不完整`, '请维护者检查 Hub 作业导出的结构和运行绑定后重试');
+    if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((row) => !isRecord(row) || typeof row.item !== 'string' || typeof row.verdict !== 'string'))) failCall('temporarily_unavailable', `Hub 返回的测试用例结论不完整`, '请维护者检查 Hub 作业导出的结构和运行绑定后重试');
     return job as unknown as ExportedJob;
   });
 }
 
 export function parseSuccessors(value: unknown, run: string): Array<{ run: string; pack: string; started_at: string; parameters: Record<string, unknown>; sources: unknown }> {
   if (!isRecord(value) || value.schema !== 'run-successors@1' || value.run !== run || !Array.isArray(value.successors)) {
-    failCall('temporarily_unavailable', 'Hub 返回的后续脚本编写和上机验证信息不完整', '请维护者核对原运行导出协议与完整性后重试');
+    failCall('temporarily_unavailable', 'Hub 返回的后续脚本编写和测试执行信息不完整', '请维护者检查原运行导出协议与完整性后重试');
   }
   return value.successors.map((r) => {
     if (!isRecord(r) || typeof r.run !== 'string' || !RUN.test(r.run) || typeof r.pack !== 'string' || typeof r.started_at !== 'string' || !isRecord(r.parameters) || !Array.isArray(r.sources)) {
-      failCall('temporarily_unavailable', 'Hub 返回的后续脚本编写和上机验证信息不完整', '请维护者核对原运行导出协议与完整性后重试');
+      failCall('temporarily_unavailable', 'Hub 返回的后续脚本编写和测试执行信息不完整', '请维护者检查原运行导出协议与完整性后重试');
     }
     return { run: r.run, pack: r.pack, started_at: r.started_at, parameters: r.parameters, sources: r.sources };
   });
@@ -88,13 +88,13 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
   const job = settled.at(-1);
   if (!job) {
     const open = own.find((j) => j.ended === null);
-    if (open) failCall('temporarily_unavailable', `上机验证还没有结束，请等结束后生成交付报告`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
+    if (open) failCall('temporarily_unavailable', `测试执行还没有结束，请等结束后生成交付报告`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
     const frozen = own.find((j) => j.frozen || j.ended === 'unknown');
-    if (frozen) failCall('temporarily_unavailable', `上机验证状态未知，原因还没查清；下一步由使用者联系管理员处理，再生成交付报告`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
-    failCall('temporarily_unavailable', `尚未上机验证，或设备输出缺少逐条结论；--runs 请只选择已结束的上机验证`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
+    if (frozen) failCall('temporarily_unavailable', `测试执行状态未知，原因还没查清；下一步由用户联系管理员处理，再生成交付报告`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
+    failCall('temporarily_unavailable', `尚未执行测试，或设备输出缺少逐条结论；--runs 请只选择已结束的测试执行`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
   }
   const rows = job.rows!;
-  if (rows.length !== job.items.length || new Set(rows.map((r) => r.item)).size !== rows.length || rows.some((r) => !job.items.includes(r.item))) failCall('temporarily_unavailable', `设备输出中的结论没有覆盖本次上机验证的全部原始用例`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
+  if (rows.length !== job.items.length || new Set(rows.map((r) => r.item)).size !== rows.length || rows.some((r) => !job.items.includes(r.item))) failCall('temporarily_unavailable', `设备输出中的结论没有覆盖本次测试执行的全部测试用例`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
   return { run, job: job.job, plan_run: job.plan_run, sha256: job.sha256, items: [...job.items], rows };
 }
 
@@ -133,9 +133,9 @@ export interface Assembly {
 }
 
 export function assemble(population: string[], dispatches: Dispatch[], options?: { combineDisjointPasses?: boolean }): Assembly {
-  if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '原始用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的上机验证记录');
-  if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次上机验证', '请提供同一文档范围内、互不重复的上机验证记录');
-  for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `上机验证包含不在这份原始用例清单里的原始用例 ${item}`, '请提供同一文档范围内、互不重复的上机验证记录');
+  if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '测试用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的测试执行记录');
+  if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次测试执行', '请提供同一文档范围内、互不重复的测试执行记录');
+  for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `测试执行包含不在这份测试用例清单里的测试用例 ${item}`, '请提供同一文档范围内、互不重复的测试执行记录');
   const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.verdict === 'pass');
   const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.verdict === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
@@ -164,7 +164,7 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
     if (accepted.has(autoid)) return { autoid, status: 'accepted' as const, history, ...unexecuted };
     const latest = history.at(-1);
     if (!latest) return { autoid, status: 'unrun' as const, history, ...unexecuted };
-    return { autoid, status: latest.verdict === 'fail' ? 'failed' as const : 'unsettled' as const, history, ...unexecuted, ...(latest.verdict === 'pass' ? { pending: ['最近一次正确的观察不在已上机验证的自动化用例 Excel 里，交付资格尚未核验；保留该观察，下一步把这些用例合成一份自动化用例 Excel 并上机验证'] } : latest.missing_facts?.length ? { pending: ['设备输出的完整性前提尚未核验'] } : latest.missing_fact ? { pending: [latest.missing_fact] } : {}) };
+    return { autoid, status: latest.verdict === 'fail' ? 'failed' as const : 'unsettled' as const, history, ...unexecuted, ...(latest.verdict === 'pass' ? { pending: ['最近一次正确的观察不在已执行测试的自动化用例 Excel 里，交付资格尚未验证；保留该观察，下一步把这些用例合成一份自动化用例 Excel 并做测试执行'] } : latest.missing_facts?.length ? { pending: ['设备输出的完整性前提尚未验证'] } : latest.missing_fact ? { pending: [latest.missing_fact] } : {}) };
   });
   const unpassed = cases.filter((c) => c.status === 'failed' || c.status === 'unsettled').map((c) => c.autoid);
   let unsuccessful: Assembly['unsuccessful'] = null;
@@ -184,9 +184,9 @@ export function auditPasses(dispatches: readonly Dispatch[], hits: ReadonlyMap<s
 export const auditKey = (run: string, item: string): string => `${run}\u0000${item}`;
 
 export interface ReachRow { item: string; reached: boolean; log?: string | null }
-export const NOT_EXECUTED_NEXT = '修正前一条后重新上机；本次不算本条的一次上机';
+export const NOT_EXECUTED_NEXT = '修正前一条后重新测试执行；本次不算本条的一次测试执行';
 export function notExecutedReason(by: NotExecuted['by'], title: string | undefined): string {
-  return `同一份自动化用例 Excel 中排在前面的原始用例 ${by.item} ${title || '标题未知'} ${by.step === null ? '' : `在第 ${by.step} 步`}出现异常，运行器中止了整本，本条没有在设备上执行`;
+  return `同一份自动化用例 Excel 中排在前面的测试用例 ${by.item} ${title || '标题未知'} ${by.step === null ? '' : `在第 ${by.step} 步`}出现异常，执行器中止了整本，本条没有在设备上执行`;
 }
 export function trailingUnreached(items: readonly string[], rows: readonly ReachRow[]): { last: string; later: string[] } | null {
   const ordered = items.flatMap((item) => rows.filter((row) => row.item === item));
@@ -212,14 +212,14 @@ export function workbookAbort(stopped: ReadonlyMap<string, NotExecuted>, titleOf
   const { by } = first;
   return {
     by: { ...by },
-    reason: `同一份自动化用例 Excel 中的原始用例 ${by.item} ${titleOf?.(by.item) || '标题未知'} ${by.step === null ? '' : `在第 ${by.step} 步`}出现异常，运行器中止了整本：其后 ${stopped.size} 条没有在设备上执行，整份报告因此不完整`,
-    next_action: `修正原始用例 ${by.item} 后重新上机，异常报告在它的设备输出里；等待和 job resume 都补不出缺的报告，也不重新提交这次上机验证`,
+    reason: `同一份自动化用例 Excel 中的测试用例 ${by.item} ${titleOf?.(by.item) || '标题未知'} ${by.step === null ? '' : `在第 ${by.step} 步`}出现异常，执行器中止了整本：其后 ${stopped.size} 条没有在设备上执行，整份报告因此不完整`,
+    next_action: `修正测试用例 ${by.item} 后重新测试执行，异常报告在它的设备输出里；等待和 job resume 都补不出缺的报告，也不重新提交这次测试执行`,
   };
 }
 
 /** How many delivery volumes (one verified workbook of the cases that passed) the pipeline opens before it stops verifying on a device. */
 export const MAX_VOLUMES = 2;
-export const CLOSING = { authoring_failure: '所记录的核验尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '作者步骤与手册冲突（待作者或用户裁定）' } as const;
+export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试步骤与手册冲突（待作者或用户裁定）' } as const;
 export type Closing = keyof typeof CLOSING;
 
 export const droppedPass = (outcome: CaseOutcome): RowAudit | undefined => (outcome.status === 'unsettled' ? outcome.history.at(-1)?.audit : undefined);
@@ -243,8 +243,8 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
         if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
-        if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('期望不是原始用例的原句');
-        if (!(deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, candidate.actual))) wrong.push('设备输出不是最近一次上机验证的原话');
+        if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('预期结果不是测试用例的原句');
+        if (!(deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, candidate.actual))) wrong.push('设备输出不是最近一次测试执行的原话');
         if (!wrong.length) return { ...outcome, rounds: used, closing: 'device_defect' as const };
         problems.push(`用例 ${outcome.autoid} 判断设备的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`);
         return outcome;
@@ -252,10 +252,10 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
       if (used >= MAX_ROUNDS) return { ...outcome, rounds: used, closing: 'authoring_failure' as const };
       const dropped = droppedPass(outcome);
       if (dropped) {
-        problems.push(`用例 ${outcome.autoid} 最近一次上机验证状态未知，设备输出有执行失败原话“${dropped.line.length > 160 ? `${dropped.line.slice(0, 160)}…` : dropped.line}”，自动化用例没有检查这一行。下一步由编写模型检查这行设备输出，或改用不会执行失败的观察，改好自动化用例再一起做上机验证。已核验 ${used} 份不同自动化用例，最多 ${MAX_ROUNDS} 份；同一份自动化用例重新验证不增加内容份数`)
+        problems.push(`用例 ${outcome.autoid} 最近一次测试执行状态未知，设备输出有执行失败原话“${dropped.line.length > 160 ? `${dropped.line.slice(0, 160)}…` : dropped.line}”，自动化用例没有检查这一行。下一步由编写模型检查这行设备输出，或改用不会执行失败的观察，改好自动化用例再一起做测试执行。已验证 ${used} 份不同自动化用例，最多 ${MAX_ROUNDS} 份；同一份自动化用例重新验证不增加内容份数`)
         return outcome;
       }
-      problems.push(`已记录 ${used} 份不同内容的核验尚未通过，缺少可核验的原因归属；该条仍可在最多 ${MAX_ROUNDS} 份内容的既有预算内继续编写。模型自报的测试环境缺口或前置条件保持未确认，不以重复提交充当新证据`);
+      problems.push(`已记录 ${used} 份不同内容的验证尚未通过，缺少可验证的原因归属；该条仍可在最多 ${MAX_ROUNDS} 份内容的既有预算内继续编写。模型自报的测试环境缺口或预置条件保持未确认，不以重复提交充当新证据`);
       return outcome;
     };
     const evaluated = evaluate();
@@ -290,38 +290,38 @@ export function closingLine(outcome: CaseOutcome): string | null {
   if (outcome.closing === 'authoring_failure' && outcome.missing?.kind === 'repair_exhausted') {
     const readable = publicWords(outcome.missing.missing);
     const said = readable.length > MISSING_SHOWN ? `${readable.slice(0, MISSING_SHOWN)}…` : readable;
-    return `${CLOSING.authoring_failure}：它的计划已交给 Hub，修正轮次用完也没有被脚本合并接受${said ? `（Hub 核对结果摘要：${said}）` : ''}，没有上机；结论仅限本运行记录的内容和核验次数，不能据此确认原因在编写模型。下面“怎么判断的”是模型自述，不是定下结论的依据。`;
+    return `${CLOSING.authoring_failure}：它的计划已交给 Hub，修正轮次用完也没有被脚本合并接受${said ? `（Hub 检查结果摘要：${said}）` : ''}，未执行测试；结论仅限本运行记录的内容和验证次数，不能据此确认原因在编写模型。下面“怎么判断的”是模型自述，不是定下结论的依据。`;
   }
   if (outcome.closing === 'authoring_failure') {
     const dropped = outcome.history.filter((h) => h.audit).length;
-    return `${CLOSING.authoring_failure}：已核验 ${outcome.rounds} 份不同内容，所记录的核验均未通过${dropped ? `（其中 ${dropped} 次上机运行器报通过，通过复核改记无判定，按规则算没通过）` : ''}，未取得已核验的缺陷候选；结论仅限这些尝试，原因仍待归属；下面“怎么判断的”是模型自述，不是定下结论的依据。`;
+    return `${CLOSING.authoring_failure}：已验证 ${outcome.rounds} 份不同内容，所记录的验证均未通过${dropped ? `（其中 ${dropped} 次测试执行执行器报通过，通过复核改记无判定，按规则算未通过）` : ''}，未取得已验证的缺陷候选；结论仅限这些尝试，原因仍待归属；下面“怎么判断的”是模型自述，不是定下结论的依据。`;
   }
-  if (outcome.closing === 'device_defect') return `${CLOSING.device_defect}：作者期望原文和设备原话已逐字核对，只形成待仲裁的缺陷候选，不是已确认的产品缺陷。`;
+  if (outcome.closing === 'device_defect') return `${CLOSING.device_defect}：作者预期结果原文和设备原话已逐字检查，只形成待仲裁的缺陷候选，不是已确认的产品缺陷。`;
   if (outcome.closing === 'author_conflict') {
-    const ran = outcome.history.length ? `它已上机 ${outcome.history.length} 次${outcome.rounds === undefined ? '' : `（已核验 ${outcome.rounds} 份不同内容）`}` : '它没有上机';
-    return `${CLOSING.author_conflict}：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。作者原句和手册原句已逐字核对（见下），工具只核了这两段原文确实存在，没有核它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。${ran}，裁定前不再为它上机，也不为凑满 ${MAX_ROUNDS} 轮再上机验证一次。下面“怎么判断的”是模型自述，不是裁定。`;
+    const ran = outcome.history.length ? `它已测试执行 ${outcome.history.length} 次${outcome.rounds === undefined ? '' : `（已验证 ${outcome.rounds} 份不同内容）`}` : '它未执行测试';
+    return `${CLOSING.author_conflict}：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。作者原句和手册原句已逐字检查（见下），工具只检查了这两段原文确实存在，没有检查它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。${ran}，裁定前不再为它测试执行，也不为凑满 ${MAX_ROUNDS} 轮再测试执行一次。下面“怎么判断的”是模型自述，不是裁定。`;
   }
   if (outcome.closing === 'missing_fact' && outcome.missing) {
     const readable = publicWords(outcome.missing.missing);
     const said = readable.length > MISSING_SHOWN ? `${readable.slice(0, MISSING_SHOWN)}…` : readable;
-    return `${CLOSING.missing_fact}：它的计划已交给 Hub，Hub 判它缺少事实并点名了补证请求${said ? `（Hub 核对结果摘要：${said}）` : ''}；补齐前不生成自动化用例 Excel、不上机验证。下面“怎么判断的”是模型自述。`;
+    return `${CLOSING.missing_fact}：它的计划已交给 Hub，Hub 判它缺少事实并点名了补证请求${said ? `（Hub 检查结果摘要：${said}）` : ''}；补齐前不生成自动化用例 Excel、不做测试执行。下面“怎么判断的”是模型自述。`;
   }
   return null;
 }
 
 const SETTLED_VERDICT = { none: false, pass: true, inconc: false, fail: true, error: false } as const satisfies Record<Verdict, boolean>;
-export const terminalLabel = (verdict: string): string => verdict === 'pass' ? '通过' : verdict === 'fail' ? '未通过' : verdict === 'none' ? '未运行' : verdict === 'error' ? '检查出错' : '无结论';
+export const terminalLabel = (verdict: string): string => labelOf('verdict', isVerdict(verdict) ? verdict : 'inconc');
 function observation(h: CaseOutcome['history'][number]): string {
   const verdict = h.report_check?.mapped_verdict ?? h.reported_verdict ?? h.verdict;
   if (isVerdict(h.verdict) && SETTLED_VERDICT[h.verdict]) return terminalLabel(verdict);
-  return verdict === 'pass' ? '运行器报通过，这次结果没有被采用' : verdict === 'fail' ? '运行器报未通过，这次结果没有被采用' : h.verdict === 'error' ? '检查过程出错，没有得出结论' : h.verdict === 'none' ? '没有运行，没有得出结论' : '没有得出结论';
+  return verdict === 'pass' ? '执行器报通过，这次结果没有被采用' : verdict === 'fail' ? '执行器报未通过，这次结果没有被采用' : h.verdict === 'error' ? '检查过程出错，没有得出结论' : h.verdict === 'none' ? '未执行，没有得出结论' : '没有得出结论';
 }
 export function timeline(outcome: CaseOutcome, excluded: boolean): string {
   const events = [
-    ...outcome.history.map(h => ({ ordinal: h.ordinal, text: `第 ${h.ordinal} 次上机验证：${observation(h)}${h.audit ? `（设备输出有执行失败原话“${h.audit.line}”，自动化用例没有检查这一行）` : ''}` })),
+    ...outcome.history.map(h => ({ ordinal: h.ordinal, text: `第 ${h.ordinal} 次测试执行：${observation(h)}${h.audit ? `（设备输出有执行失败原话“${h.audit.line}”，自动化用例没有检查这一行）` : ''}` })),
     ...(outcome.not_executed ?? []).map(n => ({ ordinal: n.ordinal, text: `第 ${n.ordinal} 次未执行：${publicWords(n.reason)}` })),
   ].sort((a, b) => a.ordinal - b.ordinal);
-  if (!events.length) return excluded ? '未做上机验证，这条原始用例未完成脚本编写。' : '未做上机验证。';
+  if (!events.length) return excluded ? '未做测试执行，这条测试用例未完成脚本编写。' : '未做测试执行。';
   return events.map(event => event.text).join('；') + '。';
 }
 
@@ -383,11 +383,11 @@ export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosu
 export type JudgeMode = 'plumb' | 'jev' | 'model';
 export const JUDGE_LINES: Record<JudgeMode, string> = {
   plumb: '判断方式：Plumb',
-  jev: '判断方式：Jev（TypeSafe 的线上判断服务；原始用例的步骤、写出的命令和手册片段发给了 TypeSafe；结论是模型的判断，未经确认，逐条进复核）',
-  model: '判断方式：通用大模型（不经 Plumb；命令核验只做命令树的程序核对，场景保真由独立盲审判断）',
+  jev: '判断方式：Jev（TypeSafe 的线上判断服务；测试用例的步骤、写出的命令和手册片段发给了 TypeSafe；结论是模型的判断，未经确认，逐条进复核）',
+  model: '判断方式：通用大模型（不经 Plumb；命令验证只做命令树的程序检查，场景保真由独立盲审判断）',
 };
 export function openedJudge(record: unknown): JudgeMode {
-  if (!isRecord(record) || record.schema !== 'open-compile@1') failCall('invalid_parameters', '--open 不是 open-compile.ts 写的开运行记录（没有 schema open-compile@1）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
+  if (!isRecord(record) || record.schema !== 'open-compile@1') failCall('invalid_parameters', '--open 不是 open-compile.ts 写的创建运行记录（没有 schema open-compile@1）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
   if (record.judge === undefined) return 'plumb';
   if (record.judge === 'jev' || record.judge === 'model') return record.judge;
   return failCall('invalid_parameters', `--open 里的判断方式 ${JSON.stringify(record.judge).slice(0, 40)} 不认识（应当是 jev 或 model，没有这一项就是 plumb）`, '--open 写 open-compile.ts 写的文件，不手改');
@@ -405,8 +405,8 @@ export function openRecordBelongs(record: unknown, planRuns: Iterable<string>, r
 export interface Repeats { delivery: string; startedAt: string | null }
 /** The one sentence that says so, in the reply and at the head of the report: nobody should read the later delivery as a second verification. */
 export function repeatsLine(name: string, repeats: Repeats): string {
-  const when = repeats.startedAt === null ? 'Hub 没有记下那次上机验证的开始时间' : `最近一次上机验证开始于 ${localMinute(new Date(repeats.startedAt))}`;
-  return `这次没有再上机验证：${name} 沿用 ${repeats.delivery} 的上机验证结果，${when}。`;
+  const when = repeats.startedAt === null ? 'Hub 没有记下那次测试执行的开始时间' : `最近一次测试执行开始于 ${localMinute(new Date(repeats.startedAt))}`;
+  return `这次没有再测试执行：${name} 沿用 ${repeats.delivery} 的测试执行结果，${when}。`;
 }
 export interface ReportInput {
   name: string; generatedAt: string; build: string | null;
@@ -429,7 +429,7 @@ export interface ReportInput {
 }
 const title = (input: ReportInput, autoid: string) => input.originals[autoid]?.title || '标题未知';
 export function closingCounts(cases: CaseOutcome[]): string {
-  return cases.filter((outcome) => outcome.closing).map((outcome) => `原始用例 ${outcome.autoid}，原因${reasonOf(outcome)}。`).join('');
+  return cases.filter((outcome) => outcome.closing).map((outcome) => `测试用例 ${outcome.autoid}，原因${reasonOf(outcome)}。`).join('');
 }
 const reasonOf = (outcome: CaseOutcome): string => {
   if(outcome.closing==='author_conflict')return labelOf('attribution','author_input');
@@ -442,28 +442,28 @@ function recordedNext(outcome: CaseOutcome): string[] {
   const texts = exits.flatMap(exit => {
     if (!isRecord(exit) || !isExitAction(exit.action) || typeof exit.due !== 'string' || !Number.isFinite(Date.parse(exit.due)) || !isRecord(exit.audience)) return [];
     if (exit.action === 'request' ? typeof exit.request_kind !== 'string' || !exit.request_kind.trim() || exit.audience.hub === true : exit.audience.hub !== true || exit.request_kind !== undefined) return [];
-    const who = exit.audience.hub === true ? 'Hub' : typeof exit.audience.user === 'string' && exit.audience.user.trim() ? exit.request_kind === 'disposition' ? '测试环境管理员' : '使用者' : isRecord(exit.audience.external) && typeof exit.audience.external.identity === 'string' && typeof exit.audience.external.mapping === 'string' ? '指定的外部负责人' : null;
+    const who = exit.audience.hub === true ? 'Hub' : typeof exit.audience.user === 'string' && exit.audience.user.trim() ? exit.request_kind === 'disposition' ? '测试环境管理员' : '用户' : isRecord(exit.audience.external) && typeof exit.audience.external.identity === 'string' && typeof exit.audience.external.mapping === 'string' ? '指定的外部负责人' : null;
     return who ? [`由${who}${exit.action === 'request' ? '处理具名请求' : labelOf('exit_action', exit.action)}，期限 ${localMinute(new Date(exit.due))}`] : [];
   });
   return [...new Set(texts)];
 }
 const checkpointNote = (input: ReportInput, outcome: CaseOutcome): string => {
   const count = input.checkpoints?.[outcome.autoid]?.length ?? 0;
-  return count ? `其中 ${count} 项期望在原始用例中没有给出具体取值，检查点由模型拟定，未经独立复核；上机验证的结果只说明这些检查点是否命中（逐项见交付报告）。` : '';
+  return count ? `其中 ${count} 项预期结果在测试用例中没有给出具体取值，检查点由模型拟定，未经独立复核；测试执行的结果只说明这些检查点是否命中（逐项见交付报告）。` : '';
 };
 export function caseConclusion(input: ReportInput, outcome: CaseOutcome, detail: 'full' | 'cause' = 'full'): string {
   const { what, why, next } = caseParts(input, outcome);
-  const said = `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}：${what}。${why ? `${why}。` : ''}`;
+  const said = `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}：${what}。${why ? `${why}。` : ''}`;
   return detail === 'cause' ? said : `${said}${next ? `下一步：${next}。` : ''}${checkpointNote(input, outcome)}`;
 }
-const shown = (checkpoint: ModelCheckpoint): string => checkpoint.literal === undefined ? '两次捕获的设备输出相互比较' : `「${publicWords(checkpoint.literal)}」${checkpoint.count === undefined ? '' : `出现 ${checkpoint.count} 次`}`;
-const CHECKPOINT_HEAD = '模型拟定的检查点：原始用例的这些期望没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；上机验证的结果只说明这些检查点是否命中，不说明期望已被确认。';
-const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.checkpoints?.[outcome.autoid] ?? []).map((checkpoint) => `- 期望「${publicWords(checkpoint.expectation)}」：检查点${shown(checkpoint)}。模型的理由：${publicWords(checkpoint.rationale)}`);
-const REWRITE_HEAD = '模型改写的步骤：原始用例的这些步骤，自动化用例没有照原句写，用例重组或脚本编写时由模型改了取值或写法，是模型的决定，未经作者确认；上机验证的结果只说明改写后的步骤，不说明原句的要求已被验证。';
-const UNMET_HEAD = '这些前置在测试环境里找不到来源核实，编写时没有因此挡住用例；这些用例上机的结果，都是在没有核实这些前置的情况下得到的。';
+const shown = (checkpoint: ModelCheckpoint): string => checkpoint.literal === undefined ? '两次捕获的设备输出相互比较' : `“${publicWords(checkpoint.literal)}”${checkpoint.count === undefined ? '' : `出现 ${checkpoint.count} 次`}`;
+const CHECKPOINT_HEAD = '模型拟定的检查点：测试用例的这些预期结果没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；测试执行的结果只说明这些检查点是否命中，不说明预期结果已被确认。';
+const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.checkpoints?.[outcome.autoid] ?? []).map((checkpoint) => `- 预期结果“${publicWords(checkpoint.expectation)}”：检查点${shown(checkpoint)}。模型的理由：${publicWords(checkpoint.rationale)}`);
+const REWRITE_HEAD = '模型改写的步骤：测试用例的这些步骤，自动化用例没有照原句写，用例重组或脚本编写时由模型改了取值或写法，是模型的决定，未经作者确认；测试执行的结果只说明改写后的步骤，不说明原句的要求已被验证。';
+const UNMET_HEAD = '这些预置条件在测试环境里找不到来源核实，编写时没有因此挡住用例；这些用例测试执行的结果，都是在没有核实这些预置条件的情况下得到的。';
 const bareSentence = (sentence: string): string => publicWords(sentence).replace(/[。.]+$/u, '');
 const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
-  ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句「${bareSentence(rewrite.original)}」${rewrite.rewritten ? `改写为「${bareSentence(rewrite.rewritten)}」` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
+  ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句“${bareSentence(rewrite.original)}”${rewrite.rewritten ? `改写为“${bareSentence(rewrite.rewritten)}”` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
   ...(input.replacements?.[outcome.autoid] ?? []).map((row) => `- 作者写的地址 ${row.case} 换成测试环境的 ${row.bed}`),
 ];
 function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {
@@ -488,7 +488,7 @@ function whyOf(input: ReportInput, outcome: CaseOutcome, missing: string[]): str
   const note = input.notes?.cases?.[outcome.autoid];
   const conflict = outcome.conflict ?? note?.author_conflict, candidate = note?.defect_candidate;
   const quoted = outcome.closing === 'author_conflict' && conflict ? `作者写“${clip(publicWords(conflict.author), QUOTE_SHOWN)}”，手册写“${clip(publicWords(conflict.manual), QUOTE_SHOWN)}”`
-    : outcome.closing === 'device_defect' && candidate ? `期望“${clip(publicWords(candidate.expected), QUOTE_SHOWN)}”，设备实际输出“${clip(publicWords(candidate.actual), QUOTE_SHOWN)}”` : null;
+    : outcome.closing === 'device_defect' && candidate ? `预期结果“${clip(publicWords(candidate.expected), QUOTE_SHOWN)}”，设备实际输出“${clip(publicWords(candidate.actual), QUOTE_SHOWN)}”` : null;
   if (quoted) return `原因${named ? `（${label}）` : ''}：${quoted}${lacking ? `。缺少：${lacking}` : ''}`;
   const said = !note || note.absent ? null : note.cause ? clip(publicWords(note.cause), CAUSE_SHOWN) : reportableProse(note.judged) ? clip(reportStatement(note.judged), CAUSE_SHOWN) : null;
   if (!said) return `原因：${label}${lacking ? `，缺少：${lacking}` : ''}`;
@@ -500,23 +500,23 @@ function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; wh
   const exits = recordedNext(outcome);
   const observed = outcome.history.at(-1);
   const unsentFacts = (input.unsent ?? []).filter(u => u.items.includes(outcome.autoid)).flatMap(u => reportFacts(u));
-  if (!outcome.closing && !outcome.history.length && unsentFacts.length) return { what: '没有发到设备，无结论', why: `原因：${[...new Set(unsentFacts.map(f => publicWords(f.fact)))].join('；')}`, next: [...new Set(unsentFacts.map(f => publicWords(f.next_action)))].join('；') };
+  if (!outcome.closing && !outcome.history.length && unsentFacts.length) return { what: '没有发到设备，没有得出结论', why: `原因：${[...new Set(unsentFacts.map(f => publicWords(f.fact)))].join('；')}`, next: [...new Set(unsentFacts.map(f => publicWords(f.next_action)))].join('；') };
   const unexecuted = outcome.not_executed?.at(-1);
-  if (!outcome.closing && !outcome.history.length && unexecuted) return { what: '没有在设备上执行，无结论', why: `原因：${publicWords(unexecuted.reason)}`, next: publicWords(unexecuted.next_action) };
-  if (outcome.unwritten && !outcome.closing && !outcome.history.length) return { what: '没有写成自动化用例，没有上机', why: whyOf(input, outcome, []) };
+  if (!outcome.closing && !outcome.history.length && unexecuted) return { what: '没有在设备上执行，没有得出结论', why: `原因：${publicWords(unexecuted.reason)}`, next: publicWords(unexecuted.next_action) };
+  if (outcome.unwritten && !outcome.closing && !outcome.history.length) return { what: '没有写成自动化用例，未执行测试', why: whyOf(input, outcome, []) };
 
-  const sourceMissing = [...new Set([...(outcome.basis?.gaps ?? []).flatMap(gap => gap.missing ? [gap.missing] : []), ...(observed?.missing_facts?.length ? ['设备输出的完整性前提尚未核验'] : observed?.missing_fact ? [observed.missing_fact] : [])])];
-  if (outcome.pending?.length) return { what: `${observed ? `上机 ${outcome.history.length} 次，最后一次${observation(observed)}` : '没有上机'}，尚不能交付`, why: whyOf(input, outcome, [...new Set([...sourceMissing, ...outcome.pending])]), next: `${exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? '由模型将本条计划交给 Hub 取得具名缺失事实；若作者步骤与手册冲突，补齐两段逐字引文交使用者裁定'}；可重入，不表示必须停止编写` };
-  if (outcome.status === 'accepted') return { what: '上机验证通过' };
+  const sourceMissing = [...new Set([...(outcome.basis?.gaps ?? []).flatMap(gap => gap.missing ? [gap.missing] : []), ...(observed?.missing_facts?.length ? ['设备输出的完整性前提尚未验证'] : observed?.missing_fact ? [observed.missing_fact] : [])])];
+  if (outcome.pending?.length) return { what: `${observed ? `测试执行 ${outcome.history.length} 次，最后一次${observation(observed)}` : '未执行测试'}，尚不能交付`, why: whyOf(input, outcome, [...new Set([...sourceMissing, ...outcome.pending])]), next: `${exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? '由模型将本条计划交给 Hub 取得具名缺失事实；若测试步骤与手册冲突，补齐两段逐字引文交用户裁定'}；可重入，不表示必须停止编写` };
+  if (outcome.status === 'accepted') return { what: '测试执行通过' };
   const model = outcome.closing === 'author_conflict' || outcome.closing === 'device_defect';
   const versions = outcome.rounds === undefined ? '' : `、写过 ${outcome.rounds} 版自动化用例`;
-  const attempts = !outcome.history.length ? `自动化用例没有通过脚本合并的核对${versions ? `（${versions.slice(1)}）` : ''}，没有上机`
-    : `上机 ${outcome.history.length} 次${versions}，${outcome.history.every((h) => h.verdict === 'fail') ? '都没有通过' : '没有得到可采用的通过结论'}`;
+  const attempts = !outcome.history.length ? `自动化用例没有通过脚本合并的检查${versions ? `（${versions.slice(1)}）` : ''}，未执行测试`
+    : `测试执行 ${outcome.history.length} 次${versions}，${outcome.history.every((h) => h.verdict === 'fail') ? '都未通过' : '没有得到可采用的通过结论'}`;
   const status = model || (outcome.closing === 'authoring_failure' && observed?.verdict === 'fail') ? '未确认' : outcome.closing === 'missing_fact' || outcome.status === 'unsettled' || outcome.status === 'unrun' ? '未知' : '未确认';
-  const conclusion = outcome.closing === 'author_conflict' ? '原始用例与手册冲突' : outcome.closing === 'device_defect' ? '原始用例的期望与设备输出不一致' : outcome.closing === 'authoring_failure' ? attempts : outcome.closing === 'missing_fact' ? '缺少脚本编写所需的资料' : outcome.status === 'failed' ? '上机验证未通过' : '上机验证尚无结论';
-  const qualified = model ? '（模型的判断，未经确认）' : status === '未知' && outcome.closing && outcome.closing !== 'authoring_failure' ? (outcome.history.length ? '，无结论' : '，没有上机') : '';
-  const ran = model && outcome.history.length ? `上机 ${outcome.history.length} 次，` : '';
-  const next = outcome.closing==='author_conflict'&&input.userRulings?.[outcome.autoid]?.length ? '等作者裁定原始用例' : exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? (model ? !outcome.history.length ? '由作者或使用者根据已核对的原始用例与手册原句裁定' : '由使用者核对原始用例、手册和设备输出后裁定' : '尚缺具名出口材料，核对原运行的请求记录后重评；模型建议单列为未确认');
+  const conclusion = outcome.closing === 'author_conflict' ? '测试用例与手册冲突' : outcome.closing === 'device_defect' ? '测试用例的预期结果与设备输出不一致' : outcome.closing === 'authoring_failure' ? attempts : outcome.closing === 'missing_fact' ? '缺少脚本编写所需的资料' : outcome.status === 'failed' ? '测试执行未通过' : '测试执行没有得出结论';
+  const qualified = model ? '（模型的判断，未经确认）' : status === '未知' && outcome.closing && outcome.closing !== 'authoring_failure' ? (outcome.history.length ? '，没有得出结论' : '，未执行测试') : '';
+  const ran = model && outcome.history.length ? `测试执行 ${outcome.history.length} 次，` : '';
+  const next = outcome.closing==='author_conflict'&&input.userRulings?.[outcome.autoid]?.length ? '等作者裁定测试用例' : exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? (model ? !outcome.history.length ? '由作者或用户根据已检查的测试用例与手册原句裁定' : '由用户检查测试用例、手册和设备输出后裁定' : '尚缺具名出口材料，检查原运行的请求记录后重评；模型建议单列为未确认');
   return { what: `${ran}${conclusion}${qualified}`, why: whyOf(input, outcome, sourceMissing), next };
 }
 
@@ -536,8 +536,8 @@ function head(input: ReportInput): string[] {
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     // Cases verified in several workbooks are delivered in one: the report says how they were verified, and that the one delivered did not run as a whole.
-    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，分 ${passRuns.length} 份 Excel 上机验证，每份全部通过；合在一起的这一份没有整份上机验证。` : `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。`) : '没有上机验证通过的自动化用例 Excel。',
-    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。` : '没有其他自动化用例 Excel。',
+    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `自动化用例 Excel case.xlsx：${passCount} 条测试用例，分 ${passRuns.length} 份 Excel 测试执行，每份全部通过；合在一起的这一份没有整份测试执行。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
+    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未执行测试。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
   if (input.assembly.totals.accepted === 0 && input.assembly.totals.failed > 0) {
@@ -552,16 +552,16 @@ function head(input: ReportInput): string[] {
       lines.push(`本次 ${failedCases.length} 条失败的共同原因：${clip(publicWords(causes[0]), CAUSE_SHOWN)}。`);
     }
   }
-  for (const u of input.unsent ?? []) lines.push(`另有一次上机验证没有发到设备，不算一次上机验证（涉及 ${u.items.length} 条原始用例）：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员核对未发出的原因')}。`);
+  for (const u of input.unsent ?? []) lines.push(`另有一次测试执行没有发到设备，不算一次测试执行（涉及 ${u.items.length} 条测试用例）：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员检查未发出的原因')}。`);
   for (const moved of [input.placedLast?.pass, input.placedLast?.unsuccessful]) if (moved?.length) lines.push(movedText(moved, new Map(moved.map((row) => [row.autoid, input.originals[row.autoid]?.title ?? ''] as const))).replace(/决定者程序。$/u, ''));
   const audit = input.passAudit;
-  if (audit?.markers === null && input.assembly.cases.some(c => c.history.length)) lines.push('设备输出尚未复核，无结论：执行器规则没有说明哪些设备输出表示执行失败。下一步由使用者补齐执行器规则，再核对设备输出。');
-  else if (audit?.downgraded || audit?.wordless) lines.push(`核对设备输出后，${audit.downgraded} 条原始用例的设备输出有执行失败原话、自动化用例没有检查到，无结论；${audit.wordless} 条缺少设备输出，无结论。下一步由编写模型补齐检查或由使用者补齐设备输出。`);
+  if (audit?.markers === null && input.assembly.cases.some(c => c.history.length)) lines.push('设备输出尚未复核，没有得出结论：执行器规则没有说明哪些设备输出表示执行失败。下一步由用户补齐执行器规则，再检查设备输出。');
+  else if (audit?.downgraded || audit?.wordless) lines.push(`检查设备输出后，${audit.downgraded} 条测试用例的设备输出有执行失败原话、自动化用例没有检查到，没有得出结论；${audit.wordless} 条缺少设备输出，没有得出结论。下一步由编写模型补齐检查或由用户补齐设备输出。`);
   return lines;
 }
 function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string[] {
   const note = input.notes.cases[outcome.autoid];
-  const prose = (text: string): string => (reportableProse(text) ? reportStatement(text) : '模型说明含内部引用，尚未形成供使用者阅读的说明');
+  const prose = (text: string): string => (reportableProse(text) ? reportStatement(text) : '模型说明含内部引用，尚未形成供用户阅读的说明');
   const fence = (text: string) => ['```', text.replace(/```/g, '`​``'), '```'];
   const source = input.assembly.unsuccessful?.sources[outcome.autoid];
   const executed = source?.run ? outcome.history.find(h => h.run === source.run) : undefined;
@@ -570,20 +570,20 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
   const conflict = outcome.conflict ?? note.author_conflict;
   const rulings=outcome.closing==='author_conflict'?input.userRulings?.[outcome.autoid]??[]:[];
   return [
-    `${level} 原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`,
+    `${level} 测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`,
     caseConclusion(input, outcome),
     ...checkpointLines(input, outcome),
     ...rewriteLines(input, outcome),
     '', `**发生了什么**：${timeline(outcome, input.excluded.includes(outcome.autoid))}`,
-    ...rulings.flatMap(row=>['','**使用者已记录的决定（卡片原文）**',...(reportableProse(row.ruling)?fence(row.ruling):['决定原文含内部引用，完整内容见机器资料'])]),
-    ...(input.assembly.unsuccessful?.sources[outcome.autoid] ? ['', executed ? `这份 Excel 里这条的写法已在第 ${executed.ordinal} 次上机验证中执行。` : unexecuted ? `这份 Excel 采用的这份写法在第 ${unexecuted.ordinal} 次上机验证中没有在设备上执行${outcome.history.length ? '；上面的记录来自较早一次实际到设备的上机验证' : '，还没有设备输出'}。` : '这份 Excel 采用最后一次写好的自动化用例；这份写法尚未发到设备，上面的记录来自较早一次实际到设备的上机验证。'] : []),
-    ...(input.unsent ?? []).filter((u) => outcome.history.length > 0 && u.items.includes(outcome.autoid)).flatMap((u) => ['', `另有一次上机验证没有发到设备，不算一次上机验证：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员核对未发出的原因')}。`]),
+    ...rulings.flatMap(row=>['','**用户已记录的决定（卡片原文）**',...(reportableProse(row.ruling)?fence(row.ruling):['决定原文含内部引用，完整内容见机器资料'])]),
+    ...(input.assembly.unsuccessful?.sources[outcome.autoid] ? ['', executed ? `这份 Excel 里这条的写法已在第 ${executed.ordinal} 次测试执行中执行。` : unexecuted ? `这份 Excel 采用的这份写法在第 ${unexecuted.ordinal} 次测试执行中没有在设备上执行${outcome.history.length ? '；上面的记录来自较早一次实际到设备的测试执行' : '，还没有设备输出'}。` : '这份 Excel 采用最后一次写好的自动化用例；这份写法尚未发到设备，上面的记录来自较早一次实际到设备的测试执行。'] : []),
+    ...(input.unsent ?? []).filter((u) => outcome.history.length > 0 && u.items.includes(outcome.autoid)).flatMap((u) => ['', `另有一次测试执行没有发到设备，不算一次测试执行：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员检查未发出的原因')}。`]),
     ...(note.judged ? ['', note.absent ? '尚未提供模型说明。' : `**怎么判断的**（模型的失败分析，未经确认）：${prose(note.judged)}`] : []),
-    ...(outcome.missing?.missing ? ['', `**核对结果摘要**：${publicWords(outcome.missing.missing)}`] : []),
-    ...(note.evidence && !outcome.history.length ? ['', '**模型给出的依据（没有设备输出，未核对）**。出处保留在机器资料中。'] : note.evidence ? ['', outcome.evidence_unverified ? '**模型提出的设备输出**，逐字核对未通过，不能作核验依据。' : '**证据，设备输出**，已按照规则核对设备输出。', ...fence(note.evidence)] : []),
+    ...(outcome.missing?.missing ? ['', `**检查结果摘要**：${publicWords(outcome.missing.missing)}`] : []),
+    ...(note.evidence && !outcome.history.length ? ['', '**模型给出的依据（没有设备输出，未检查）**。出处保留在机器资料中。'] : note.evidence ? ['', outcome.evidence_unverified ? '**模型提出的设备输出**，逐字检查未通过，不能作验证依据。' : '**证据，设备输出**，已按照规则检查设备输出。', ...fence(note.evidence)] : []),
     ...(note.attribution ? ['', `模型给出的原因（未经确认）：${labelOf('attribution', note.attribution)}。`] : []),
-    ...(candidate ? ['', `模型提出的复现步骤（未确认） ${candidate.repro}`, '', outcome.closing === 'device_defect' ? '原始用例原句，已逐字核对' : '模型提出的原始用例原句，核对未通过', ...fence(candidate.expected), '', outcome.closing === 'device_defect' ? '设备输出，已逐字核对' : '模型提出的设备输出，核对未通过', ...fence(candidate.actual)] : []),
-    ...(conflict ? ['', outcome.closing === 'author_conflict' ? '**证据，原始用例原句**，已按照规则核对原文。' : '**模型提出的原始用例原句**，未取得完整的逐字核对依据。', ...fence(conflict.author), '', outcome.closing === 'author_conflict' ? `**证据，手册原话**，构建 ${input.build ?? '未知'}，已按照规则核对原文。` : `**模型提出的手册原话**，构建 ${input.build ?? '未知'}，未取得完整的逐字核对依据。`, ...fence(conflict.manual)] : []),
+    ...(candidate ? ['', `模型提出的复现步骤（未确认） ${candidate.repro}`, '', outcome.closing === 'device_defect' ? '测试用例原句，已逐字检查' : '模型提出的测试用例原句，检查未通过', ...fence(candidate.expected), '', outcome.closing === 'device_defect' ? '设备输出，已逐字检查' : '模型提出的设备输出，检查未通过', ...fence(candidate.actual)] : []),
+    ...(conflict ? ['', outcome.closing === 'author_conflict' ? '**证据，测试用例原句**，已按照规则检查原文。' : '**模型提出的测试用例原句**，未取得完整的逐字检查依据。', ...fence(conflict.author), '', outcome.closing === 'author_conflict' ? `**证据，手册原话**，构建 ${input.build ?? '未知'}，已按照规则检查原文。` : `**模型提出的手册原话**，构建 ${input.build ?? '未知'}，未取得完整的逐字检查依据。`, ...fence(conflict.manual)] : []),
     ...(note.remedy && !note.absent ? ['', `**模型建议的下一步**：${prose(note.remedy)}`] : []),
   ];
 }
@@ -594,14 +594,14 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
   return cases.flatMap(outcome => {
     const note = notes.cases[outcome.autoid];
     const hints: Array<{ autoid: string; missing: string; next_action: string; legal_form: string }> = [];
-    if (outcome.status === 'unrun' && !outcome.closing && !outcome.unwritten && !outcome.not_executed?.length && !unsent.some(u => u.items.includes(outcome.autoid) && reportFacts(u).length)) hints.push({ autoid: outcome.autoid, missing: '本条没有可核验的计划结论或 Hub 具名缺失事实，也没有通过逐字核对的作者冲突', next_action: '先将本条计划交 Hub 取得具名请求；若原始用例与手册冲突，按示例填写 author_conflict 后重跑', legal_form: JSON.stringify({ cases: { [outcome.autoid]: { judged: '供使用者阅读的说明', remedy: '由谁补什么', author_conflict: { author: '<本条原始用例连续原句>', manual: '<同构建手册连续原句>', reference: '<锁定手册引用>' } } } }) });
-    if (!outcome.history.length && note?.round !== undefined) hints.push({ autoid: outcome.autoid, missing: '本条没有到过设备，不能声明上机轮次', next_action: '删除本条的 round；保留作者冲突或先向 Hub 提交本条计划取得具名出口', legal_form: JSON.stringify({ judged: '未上机，说明已核对的事实', remedy: '由谁补什么' }) });
+    if (outcome.status === 'unrun' && !outcome.closing && !outcome.unwritten && !outcome.not_executed?.length && !unsent.some(u => u.items.includes(outcome.autoid) && reportFacts(u).length)) hints.push({ autoid: outcome.autoid, missing: '本条没有可验证的计划结论或 Hub 具名缺失事实，也没有通过逐字检查的作者冲突', next_action: '先将本条计划交 Hub 取得具名请求；若测试用例与手册冲突，按示例填写 author_conflict 后重跑', legal_form: JSON.stringify({ cases: { [outcome.autoid]: { judged: '供用户阅读的说明', remedy: '由谁补什么', author_conflict: { author: '<本条测试用例连续原句>', manual: '<同构建手册连续原句>', reference: '<锁定手册引用>' } } } }) });
+    if (!outcome.history.length && note?.round !== undefined) hints.push({ autoid: outcome.autoid, missing: '本条没有到过设备，不能声明测试执行轮次', next_action: '删除本条的 round；保留作者冲突或先向 Hub 提交本条计划取得具名出口', legal_form: JSON.stringify({ judged: '未执行测试，说明已检查的事实', remedy: '由谁补什么' }) });
     // A conflict with the manual or a defect candidate that the model added and whose quotations are not word for word does not hold the
     // delivery back (decision 218; both real compiles that used up their three rounds, 2026-12-03, were stopped here and kept their
     // environment booked until somebody corrected a quotation). The case is not closed by that claim, and the report shows the claim as the
     // model's, not verified, which it did already.
-    if (outcome.evidence_unverified) hints.push({ autoid: outcome.autoid, missing: '设备引文未通过逐字核对', next_action: '只选最近一次到过设备的一个文件，连续复制一段原句，不拼接不同文件', legal_form: JSON.stringify({ evidence: '<同一个设备文件内连续的一段原句>' }) });
-    if (note && (!reportableProse(note.judged) || !reportableProse(note.remedy))) hints.push({ autoid: outcome.autoid, missing: '使用者说明含内部引用', next_action: 'judged/remedy 改写为人能阅读的解释；运行号、来源引用和文件路径留在机器资料中', legal_form: JSON.stringify({ judged: '说明现象、判断及其限制', remedy: '说明由谁补齐什么' }) });
+    if (outcome.evidence_unverified) hints.push({ autoid: outcome.autoid, missing: '设备引文未通过逐字检查', next_action: '只选最近一次到过设备的一个文件，连续复制一段原句，不拼接不同文件', legal_form: JSON.stringify({ evidence: '<同一个设备文件内连续的一段原句>' }) });
+    if (note && (!reportableProse(note.judged) || !reportableProse(note.remedy))) hints.push({ autoid: outcome.autoid, missing: '用户说明含内部引用', next_action: 'judged/remedy 改写为人能阅读的解释；运行号、来源引用和文件路径留在机器资料中', legal_form: JSON.stringify({ judged: '说明现象、判断及其限制', remedy: '说明由谁补齐什么' }) });
     return hints;
   });
 }
@@ -620,34 +620,34 @@ export function deliveryReport(input: ReportInput): string {
     for (const outcome of succeeded) {
       const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0, rewritten = (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0);
       const marks = [...(drafted ? [`${drafted} 处模型拟定的检查点`] : []), ...(rewritten ? [`${rewritten} 处模型改写的步骤`] : [])];
-      lines.push(`- 原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}${marks.length ? `（含 ${marks.join('、')}）` : ''}`);
+      lines.push(`- 测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}${marks.length ? `（含 ${marks.join('、')}）` : ''}`);
     }
     const drafted = succeeded.filter((outcome) => input.checkpoints?.[outcome.autoid]?.length);
     if (drafted.length) {
       lines.push('', '## 需要复核的检查点', '', CHECKPOINT_HEAD);
-      for (const outcome of drafted) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...checkpointItems(input, outcome));
+      for (const outcome of drafted) lines.push('', `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...checkpointItems(input, outcome));
     }
     const rewritten = succeeded.filter((outcome) => rewriteItems(input, outcome).length);
     if (rewritten.length) {
       lines.push('', '## 需要复核的改写', '', REWRITE_HEAD);
-      for (const outcome of rewritten) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...rewriteItems(input, outcome));
+      for (const outcome of rewritten) lines.push('', `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...rewriteItems(input, outcome));
     }
   }
   const unmetCases = input.assembly.cases.filter((outcome) => outcome.history.length && input.unmet?.[outcome.autoid]?.length);
   if (unmetCases.length) {
-    lines.push('', '## 上机前没有核实的前置', '', UNMET_HEAD);
-    for (const outcome of unmetCases) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...input.unmet![outcome.autoid]!.map((missing) => `- ${publicWords(missing)}`));
+    lines.push('', '## 测试执行前没有核实的预置条件', '', UNMET_HEAD);
+    for (const outcome of unmetCases) lines.push('', `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...input.unmet![outcome.autoid]!.map((missing) => `- ${publicWords(missing)}`));
   }
   if (input.clarificationBatch && input.clarificationBatch.questions.length > 0) {
     lines.push('', `## 待澄清问题汇总（${input.clarificationBatch.count} 条）`, '');
     for (const q of input.clarificationBatch.questions) {
-      lines.push(`- 原始用例 ${q.autoid} ${q.title || '标题未知'}（${q.requirement}）：${publicWords(q.missing)}`);
+      lines.push(`- 测试用例 ${q.autoid} ${q.title || '标题未知'}（${q.requirement}）：${publicWords(q.missing)}`);
     }
   }
   if (input.scope && input.scope.outOfScope.length > 0) {
-    lines.push('', `## 未纳入本次范围的原始用例（${input.scope.outOfScope.length} 条）`, '', '以下原始用例在开运行时未纳入本次范围，本次未做脚本编写与上机验证。', '');
+    lines.push('', `## 未纳入本次范围的测试用例（${input.scope.outOfScope.length} 条）`, '', '以下测试用例在创建运行时未纳入本次范围，本次未做脚本编写与测试执行。', '');
     for (const omitted of input.scope.outOfScope) {
-      lines.push(`- 原始用例 ${omitted.autoid} ${omitted.title || '标题未知'}`);
+      lines.push(`- 测试用例 ${omitted.autoid} ${omitted.title || '标题未知'}`);
     }
   }
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...Object.values(REPORT_FILES)];
@@ -658,20 +658,20 @@ export function deliveryReport(input: ReportInput): string {
 const LOG_TAIL = 1500;
 export function unsuccessfulReport(input: ReportInput): string {
   const others = input.assembly.cases.filter((c) => c.status !== 'accepted');
-  const lines = [`# 原始用例的错误和未知 — ${input.name}`, `> 生成 ${input.generatedAt}`];
+  const lines = [`# 测试用例的错误和未知 — ${input.name}`, `> 生成 ${input.generatedAt}`];
   for (const outcome of others) {
     lines.push('', ...section(input, outcome));
     const original = input.originals[outcome.autoid];
     if (original?.lines.length) {
-      lines.push('', '**原始用例原句**');
-      for (const line of original.lines) lines.push(`- ${line.text}${line.expected.length ? ` → 期望 ${line.expected.join('；')}` : ''}`);
+      lines.push('', '**测试用例原句**');
+      for (const line of original.lines) lines.push(`- ${line.text}${line.expected.length ? ` → 预期结果 ${line.expected.join('；')}` : ''}`);
     }
     const log = input.logs[outcome.autoid];
     if (log) {
-      if (log.text === null) lines.push('', `**第 ${outcome.history.at(-1)?.ordinal ?? '未知'} 次上机验证的设备输出**。无结论，缺少资料：${log.withheld ?? '没有取得设备输出'}；下一步由使用者补齐设备输出。`);
+      if (log.text === null) lines.push('', `**第 ${outcome.history.at(-1)?.ordinal ?? '未知'} 次测试执行的设备输出**。没有得出结论，缺少资料：${log.withheld ?? '没有取得设备输出'}；下一步由用户补齐设备输出。`);
       else {
         const tail = log.text.length > LOG_TAIL ? log.text.slice(-LOG_TAIL) : log.text;
-        lines.push('', `**第 ${outcome.history.at(-1)?.ordinal ?? '未知'} 次上机验证的设备输出**${log.text.length > LOG_TAIL ? `，末尾 ${LOG_TAIL} 字` : ''}`, '```', tail.replace(/```/g, '`​``'), '```');
+        lines.push('', `**第 ${outcome.history.at(-1)?.ordinal ?? '未知'} 次测试执行的设备输出**${log.text.length > LOG_TAIL ? `，末尾 ${LOG_TAIL} 字` : ''}`, '```', tail.replace(/```/g, '`​``'), '```');
       }
     }
   }

@@ -170,8 +170,8 @@ export interface QuoteSearch {
   diagnostics: string[];
 }
 
-const EMPTY_QUOTE = '原文为空，没有可核对的内容';
-const ILL_FORMED_QUOTE = '原文里有不成对的 UTF-16 代理字符，不是完整的文字，无法核对';
+const EMPTY_QUOTE = '原文为空，没有可验证的内容';
+const ILL_FORMED_QUOTE = '原文里有不成对的 UTF-16 代理字符，不是完整的文字，无法验证';
 const NOT_FOUND = '在已绑定的来源里找不到这段原文。请逐字引用：大小写、标点、字符宽度、Unicode 规范化形式和全部空白（包括空格、制表符与换行）均须完全相同';
 
 type Place = {

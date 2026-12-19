@@ -58,7 +58,7 @@ test('named secret writes work before any definition and print vault metadata an
     const f = await setup(t);
     await namedSecretCommand(f.session, ['set', '--name', 'DEMO_KEY', '--reason', '合成设置']);
     assert.equal(f.reads, 1);
-    assert.ok(!f.lines.some(line => line.includes('使用者')));
+    assert.ok(!f.lines.some(line => line.includes('使用方')));
     assert.ok(!f.lines.join('\n').includes(f.value));
     assert.match(f.lines.at(-1)!, /签发方吊销/);
     await namedSecretCommand(f.session, ['list']);
@@ -223,7 +223,7 @@ test('var set validates product schemas and list includes unset, invalid and unu
  await f.kit.variables.setVariable(f.admin,'DEMO_CHOICES',17,'合成旧值不合模式');
  f.lines.length=0;await variableCommand(f.session,['list']);
  assert.match(f.lines.join('\n'),/DEMO_CHOICES.*不合.*demo-product/);
- assert.match(f.lines.join('\n'),/DEMO_UNUSED.*设置了，没有使用者/);
+ assert.match(f.lines.join('\n'),/DEMO_UNUSED.*设置了，没有使用方/);
 });
 
 test('a published ordinary-variable name cannot later be enrolled as a secret',async t=>{

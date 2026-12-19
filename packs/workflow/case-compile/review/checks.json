@@ -3,7 +3,7 @@
   "checks": [
     {
       "id": "review_form",
-      "title": "原判据及期望引文核对",
+      "title": "原判据及预期结果引文检查",
       "function": {
         "module": "functions/check.ts"
       },

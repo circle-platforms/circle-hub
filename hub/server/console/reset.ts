@@ -29,7 +29,7 @@ export type ResetChoice = ResetScope;
 export const RESET_SCOPES: readonly { value: ResetChoice; label: string; clears: string; keeps: string }[] = [
   { value: 'history', label: RESET_SCOPE_LABEL.history, clears: '清掉任务运行、提交、检查结果和调用记录。', keeps: '留下账户、团队、分配、业务系统、执行器、知识和已发布的包。' },
   { value: 'knowledge', label: RESET_SCOPE_LABEL.knowledge, clears: '清掉知识库里的条目、原文、记忆和相关版本记录。', keeps: '留下账户、团队、分配、业务系统、执行器、包和运行历史。' },
-  { value: 'packs', label: RESET_SCOPE_LABEL.packs, clears: '清掉已发布的工作流与技能包及其分配。', keeps: '留下账户、团队、业务系统、执行器、知识和运行历史。' },
+  { value: 'packs', label: RESET_SCOPE_LABEL.packs, clears: '清掉已发布的工作流与 skill 包及其分配。', keeps: '留下账户、团队、业务系统、执行器、知识和运行历史。' },
   { value: 'config', label: RESET_SCOPE_LABEL.config, clears: '清掉账户、团队、分配、业务系统、执行器和普通变量登记。', keeps: '留下知识、已发布的包和运行历史；凭据的加密内容仍在密钥库里，按名字接回。' },
   { value: 'all', label: RESET_ALL_LABEL, clears: '清掉上述全部内容，回到首次设置前的空库。', keeps: '密钥库不动；归档里仍可查看重置前的库。' },
 ];
@@ -42,7 +42,7 @@ const ARCHIVE_NOTE =
   '执行前会先做一份校验过的备份，并把当前库改名归档到数据目录里（不直接删除）。页面结果里会写归档位置。密钥库（凭据的加密内容）不动；重置后业务系统和执行器仍按名字接回凭据。';
 
 const KEEP_CONFIG_NOTE =
-  '勾选后，程序会在重置前导出当前配置（账户与令牌的散列、团队、分配、业务系统、执行器等，不含任何凭据明文），重置后再自动写回。库的结构已经和本版本对不上、导不出来时，只能选「归档并初始化」或带着定义文件恢复。';
+  '勾选后，程序会在重置前导出当前配置（账户与令牌的散列、团队、分配、业务系统、执行器等，不含任何凭据明文），重置后再自动写回。库的结构已经和本版本对不上、导不出来时，只能选“归档并初始化”或带着定义文件恢复。';
 
 const PAGE_HINT = '数据与本版本不兼容时的重建入口；平常重置也在设置页。';
 const ASYNC_NOTE = '预检正确后会打开确认页；真正执行走后台重建，不会在网页请求里同步停服。';
@@ -58,7 +58,7 @@ export function resetRebuildSection(ctx: PageContext): Html {
   const fields = html`${field('范围', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: row.label, selected: row.value === selected })), undefined, { required: true }), '只清所选范围；全部初始化会回到空库。')}
 <label class="check" data-wide-field><input type="checkbox" name="keep_config" value="1"${keepOn ? html` checked` : ''}> 保留配置重建</label>
 <p class="ch-meta">${KEEP_CONFIG_NOTE}</p>
-${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `请输入「${RESET_CONFIRM_WORD}」再预检。`)}
+${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `请输入“${RESET_CONFIRM_WORD}”再预检。`)}
 <p class="ch-meta">${ARCHIVE_NOTE}</p>
 <p class="ch-meta">${ASYNC_NOTE}</p>`;
   return html`<section id="reset-rebuild">${card({ title: '重置和重建', hint: '更新后不兼容、配置乱了、或想从头来时用这里。与命令行 circle-hub reset 是同一条命令。' },
@@ -119,7 +119,7 @@ function authorizedRebuildBody(context: RebuildConsoleContext): Html {
   });
   const executeForm = actionId === undefined || !context.plan || context.plan.blocked.length ? html`` : postForm({ action: rebuildExecutePath(), csrf: context.csrf, fields: actionField, submit: '确认执行', danger: true });
   const newAction = actionId === undefined ? html`` : postForm({ action: rebuildNewActionPath(), csrf: context.csrf, fields: html``, actions: submitButton('重新选择', { secondary: true }) });
-  const restoreHint = html`<p>若你已有一份部署定义文件（账户、团队、分配、业务系统、执行器和要发布的包），先完成「归档并初始化」，再到运行 Hub 的服务器上执行 ${code('circle-hub apply')}，把定义写回去；凭据仍按名字从密钥库接回。</p>
+  const restoreHint = html`<p>若你已有一份部署定义文件（账户、团队、分配、业务系统、执行器和要发布的包），先完成“归档并初始化”，再到运行 Hub 的服务器上执行 ${code('circle-hub apply')}，把定义写回去；凭据仍按名字从密钥库接回。</p>
 <p class="ch-meta">定义文件的写法见部署说明；本页不上传文件，避免把明文凭据带进浏览器。</p>`;
   return html`${callout('warn', html`<span>${reason}</span>`)}
 ${detail ? html`<p class="ch-meta">${detail}</p>` : ''}
@@ -137,7 +137,7 @@ export function rebuildPageBody(context: RebuildConsoleContext): Html {
     context.authorized
       ? authorizedRebuildBody(context)
       : html`${callout('warn', html`<span>${context.rebuildNeeded?.reason ?? '当前数据与本版本对不上，不能继续按平常方式使用。'}</span>`)}
-<p>请在运行 Hub 的服务器上签发本机维护码后，在此授权。匿名只能看到本页的授权表单和健康检查里的「需要重建」提示，看不到诊断细节。</p>
+<p>请在运行 Hub 的服务器上签发本机维护码后，在此授权。匿名只能看到本页的授权表单和健康检查里的“需要重建”提示，看不到诊断细节。</p>
 ${authorizeForm(context.csrf, context.loginNonce)}
 <p class="ch-meta">也可在本机执行 ${code('circle-hub reset')}。</p>`,
   );

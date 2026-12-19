@@ -46,6 +46,6 @@ export function chooseSiblings(needed: ReadonlySet<string>, siblings: readonly S
 
 export function siblingNote(chosen: ReadonlyArray<{ path: string; shared: number; devicePassed: boolean }>): string | undefined {
   if (chosen.length === 0) return undefined;
-  const listed = chosen.map((row) => `${row.path}（相同命令 ${row.shared} 种${row.devicePassed ? '，已上机通过' : ''}）`).join('、');
+  const listed = chosen.map((row) => `${row.path}（相同命令 ${row.shared} 种${row.devicePassed ? '，已测试执行通过' : ''}）`).join('、');
   return `供参考：同一次编译里已过全部关口、与本条用到相同命令的用例计划有 ${listed}。各条计划都带自己的完整配置，设备在每条用例开始前会被清理`;
 }

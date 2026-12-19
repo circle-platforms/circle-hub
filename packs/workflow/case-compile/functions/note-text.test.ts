@@ -27,7 +27,7 @@ test('a quote with a tab that is a verbatim part of the device text is kept as i
 
 test('the same quote with the tabs written as spaces is not what the device printed, and the verbatim check says so in its own sentence', () => {
   const spaced = readNotes({ cases: { c1: { ...NOTE, evidence: LINE.replace(/\t/g, ' ') } } }, ['c1']);
-  assert.deepEqual(evidenceProblems(spaced, { c1: [DEVICE] }), ['用例 c1 的设备输出不是最近一次上机验证的原话；逐字复制，不改写、不拼接']);
+  assert.deepEqual(evidenceProblems(spaced, { c1: [DEVICE] }), ['用例 c1 的设备输出不是最近一次测试执行的原话；逐字复制，不改写、不拼接']);
   const four = readNotes({ cases: { c1: { ...NOTE, evidence: LINE.replace(/\t/g, '    ') } } }, ['c1']);
   assert.equal(evidenceProblems(four, { c1: [DEVICE] }).length, 1, 'a tab is not folded into any number of spaces');
 });
@@ -84,7 +84,7 @@ test('a control character other than the tab and the line feed is named by its p
 test('too long is said before a control character, and each of the three says it for the field it was found in', () => {
   assert.equal(refusal({ evidence: `${'x'.repeat(4001)}\u0001` }).fact, '用例 c1 的设备输出有 4002 字，上限 4000 字');
   assert.equal(refusal({ judged: 'a\u0001' }).fact, '用例 c1 的结论的第 2 个字符是控制字符 U+0001，这里只能有换行和制表符');
-  assert.equal(refusal({ defect_candidate: { repro: 'r', expected: 'e\u0003', actual: 'a' } }).fact, '用例 c1 的期望原句的第 2 个字符是控制字符 U+0003，这里只能有换行和制表符');
+  assert.equal(refusal({ defect_candidate: { repro: 'r', expected: 'e\u0003', actual: 'a' } }).fact, '用例 c1 的预期结果原句的第 2 个字符是控制字符 U+0003，这里只能有换行和制表符');
   assert.equal(refusal({ author_conflict: { author: 'x', manual: 'y', reference: 'z\u0004' } }).fact, '用例 c1 对应的手册的第 2 个字符是控制字符 U+0004，这里只能有换行和制表符');
 });
 

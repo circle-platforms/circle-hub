@@ -151,7 +151,7 @@ function parseField(value: unknown, pointer: string, parserKind: SurfaceProbe['p
   let values: string[] = [];
   if (from === 'values') {
     if (!Array.isArray(value.values) || value.values.length > 32 || value.values.some((item) => typeof item !== 'string' || item.length > TEXT)) {
-      problems.push(problem(`${pointer}/values`, 'values 来源要给出至多 32 个短字符串，空数组表示没有任何基线值'));
+      problems.push(problem(`${pointer}/values`, 'values 来源要给出最多 32 个短字符串，空数组表示没有任何基线值'));
     } else values = [...value.values];
   } else if (value.values !== undefined) problems.push(problem(`${pointer}/values`, '只有 values 来源才写 values'));
   if (!name || !FIELD.test(name) || !role || !from) return null;
@@ -217,7 +217,7 @@ export function parseBedSurface(input: unknown): { ok: true; declaration: Surfac
       const parsed = parseField(field, `${pointer}/fields/${fieldAt}`, parser ?? 'row_table', problems);
       if (parsed) fields.push(parsed);
     }
-    if (new Set(fields.map((field) => field.name)).size !== fields.length) problems.push(problem(`${pointer}/fields`, '字段名不得重复'));
+    if (new Set(fields.map((field) => field.name)).size !== fields.length) problems.push(problem(`${pointer}/fields`, '字段名不能重复'));
     const residueNames = new Set(fields.filter((field) => field.role === 'residue').map((field) => field.name));
     if (residueNames.size === 0) problems.push(problem(`${pointer}/fields`, '至少有一个残留字段'));
     let empty: SurfaceProbe['empty'] | null = null;
@@ -396,7 +396,7 @@ export function judgeBedSurface(declaration: unknown, bed: unknown, reads: reado
       const sets = new Map<string, Set<string>>();
       for (const field of probe.fields) {
         const baseline = baselineOf(field, bed, probe.manifest_device);
-        if (!baseline) return { ok: false, missing: `探针 ${probe.id} 的字段 ${field.name} 缺少冻结基线`, next: '下一步：核对冻结自动化测试环境的接口或基线配置后再派发' };
+        if (!baseline) return { ok: false, missing: `探针 ${probe.id} 的字段 ${field.name} 缺少冻结基线`, next: '下一步：检查冻结测试环境的接口或基线配置后再派发' };
         sets.set(field.name, new Set(baseline));
       }
       const byField = new Map<string, string[]>();
@@ -442,7 +442,7 @@ export function judgeBedSurface(declaration: unknown, bed: unknown, reads: reado
     const sets = new Map<string, Set<string>>();
     for (const field of probe.fields) {
       const baseline = baselineOf(field, bed, probe.manifest_device);
-      if (!baseline) return { ok: false, missing: `探针 ${probe.id} 的字段 ${field.name} 缺少冻结基线`, next: '下一步：核对冻结自动化测试环境的接口或基线配置后再派发' };
+      if (!baseline) return { ok: false, missing: `探针 ${probe.id} 的字段 ${field.name} 缺少冻结基线`, next: '下一步：检查冻结测试环境的接口或基线配置后再派发' };
       sets.set(field.name, new Set(baseline));
     }
     const byField = new Map<string, string[]>();

@@ -175,12 +175,12 @@ export async function resetData(context: PlatformContext, input: ResetRequest, p
               if ((await sha256File(definitionPath!)).sha256 !== request.definitionFile.slice(4)) throw new Error();
             } else await readFile(definitionPath!);
           } catch {
-            definitionProblem = new ResetBlocked([{ reason: '定义文件无法读取或上传对象身份不符', nextAction: '核对定义文件 ' + request.definitionFile + ' 后重试；未读取或输出文件内容' }]);
+            definitionProblem = new ResetBlocked([{ reason: '定义文件无法读取或上传对象身份不符', nextAction: '检查定义文件 ' + request.definitionFile + ' 后重试；未读取或输出文件内容' }]);
             throw definitionProblem;
           }
         }
         const [identity] = await maintenance(session => session.query('SELECT oid::text FROM pg_database WHERE datname=$1', [database]));
-        if (!identity) throw new Error('数据库身份未能核对'); originalOid = String(identity.oid);
+        if (!identity) throw new Error('数据库身份未能验证'); originalOid = String(identity.oid);
         originals = await protectedFiles(context.layout);
         notices = [...await vaultNotices(context), ...(plan.botWork?.notice ? [plan.botWork.notice] : [])];
         const service = await agent.status(); wasRunning = service.running; wasLoaded = service.loaded;
@@ -229,7 +229,7 @@ export async function resetData(context: PlatformContext, input: ResetRequest, p
       },
       async preflight() {
         checkpoint();
-        if (!(await inspectReset(context)).compatible) throw new Error('重建后的迁移身份未能核对');
+        if (!(await inspectReset(context)).compatible) throw new Error('重建后的迁移身份未能验证');
         await withSession(postgres.connector, database, assertCurrentForeignKeys);
         if (state) await withSession(postgres.connector, database, async session => {
           const [remaining] = await session.query('SELECT count(*)::text AS n FROM records WHERE digest=ANY($1::text[])', [state!.selection.cleared]);

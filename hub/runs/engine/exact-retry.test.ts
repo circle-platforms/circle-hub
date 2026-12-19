@@ -29,7 +29,7 @@ for (const mode of ['recover', 'exhaust', 'absence']) test(`exact source ${mode}
       return original(reader, digest, options);
     };
     const submission = { run: run.run, model: 'synthetic-model', items: [{ item: item.id, handling: 'handled', slots: { findings: [{
-      text: '合成核对', code: 'edge_case_gap', rank: 'major', location: item.location,
+      text: '合成检查', code: 'edge_case_gap', rank: 'major', location: item.location,
       quotes: [{ reference: item.location, text: mode === 'exhaust' ? '合成不逐字引用' : item.label }],
     }] } }], cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
     const answer = await h.service.submitResult(h.alice, submission, h.call());
@@ -55,11 +55,11 @@ for (const mode of ['recover', 'exhaust', 'absence']) test(`exact source ${mode}
     let saved = await actions(); assert.equal(saved.length, 1);
     assert.equal(saved[0].body.result, 'error'); assert.equal(saved[0].body.error_code, 'check_error');
     assert.equal(saved[0].body.acceptance, null);
-    assert.match(String(saved[0].body.detail.fix), /管理员.*恢复.*原样重交/);
+    assert.match(String(saved[0].body.detail.fix), /管理员.*恢复.*原样重新提交/);
     assert.match(answer.errors[0].message, /Hub.*未完成/);
     const view = (await h.service.getRun(h.alice, run.run))!.submissions[0];
     assert.equal(view.acceptance, null); assert.equal(view.errors[0].message,'未校验（中断）');
-    assert.match(view.errors[0].fix ?? '', /管理员.*恢复.*原样重交/);
+    assert.match(view.errors[0].fix ?? '', /管理员.*恢复.*原样重新提交/);
     assert.equal(saved[0].body.detail.hub_error, true); assert.deepEqual(saved[0].body.detail.repair, []);
     assert.equal((await h.kit.store.find({ key: INDEX.resultRun, value: run.run, kind: 'validation_result' })).items.length, 0);
     const again = await h.service.submitResult(h.alice, submission, h.call());

@@ -1,29 +1,29 @@
 {
   "schema": "pack@1",
   "id": "maintenance-sweep",
-  "version": "1.8.16",
+  "version": "1.8.17",
   "kind": "workflow",
   "title": "维护巡检",
-  "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1）先按路径列出整个命令差（变更种类、前一构建用例数），再列出较早构建里需要维护的用例：命令已删除的记阻断，命令定义有差异的记提示并逐字段给出两边的值。只含事实要求项，开始运行时由 Hub 直接算出结果",
+  "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1）先按路径列出整个命令差（变更种类、前一构建用例数），再列出较早构建里需要维护的用例：命令已删除的记阻断，命令定义有差异的记提示并逐字段给出两边的值。只含事实要求，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "51627595bca6f50a3e32f74a0ed761117d5056be4cbacc89274ba4726fba8c5e",
-      "size": 7271
+      "sha256": "d03547465bcd681020f0350e8e7f7625161315811cde689170e634df8326baa2",
+      "size": 7523
     },
     {
       "path": "checks.json",
-      "sha256": "d3a1b737984c6dd32cad40d00e0b63eb1d82254c68daee334531171949da378e",
-      "size": 726
+      "sha256": "eaa4bcd42dbc9bf7eae83a473dc8ab79055b75b0d82d8e2390b07bb349273845",
+      "size": 723
     },
     {
       "path": "examples/sweep.json",
-      "sha256": "60c61c07d0e0a5bc08b4ac1aa384636a593cdd4d98772ea1adc5d159a8e82917",
+      "sha256": "5514e1742f077a2990fa551c9c4d2aa7b97ca62dc847b2239956affc23603680",
       "size": 1115
     },
     {
       "path": "functions/check.ts",
-      "sha256": "ff23c05daa1b987c71ef22174201396403f75379fcde4b37c82fb9210f208cd4",
+      "sha256": "c5a093ad0314b40903157d61ab2965968fe5e31b9ba6af30251b3e03e331542c",
       "size": 23629
     },
     {
@@ -68,7 +68,7 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "5250dbb0959e2e01a39e8e2775359483fb60bb3fc5d583bb0aa7888838382859",
+      "sha256": "1a054d5a67e832c107732354cefa07c63b22e63a49ec82eda13aafae42b37850",
       "size": 1401
     },
     {
@@ -78,7 +78,7 @@
     },
     {
       "path": "samples/negative/command-removed.json",
-      "sha256": "d3738beba7ccaf7df4dd5a2ff04b670d91355a68dbea571670a2099b9ef95b30",
+      "sha256": "5eacdb03971583a3214809a9511a1889fa84bddd09ea9eef6af0fa767feb8276",
       "size": 1499
     },
     {
@@ -98,12 +98,12 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "6461cfffc6a49583bb46425d74900a21e43923cabef993742655d817406dedb1",
+      "sha256": "1417795db2237a2781875d2291dcfcfb1a6da061ac6b1e9362d5a1bd6b139c3f",
       "size": 5050
     },
     {
       "path": "workflow.json",
-      "sha256": "77c0a794b30057dd69743339f327ad6023c062e9b5a50380346c6a6eb575108f",
+      "sha256": "0e8df91581f11b1e4406a9ab09373e6ef8ccc677d0a1ad3889d4893f8d67f751",
       "size": 2144
     }
   ]

@@ -124,11 +124,11 @@ export function createVersionMcpServer(repository: InMemoryVersionRepository, in
       if (!parsed.success) return toolError('参数无效：version/get_artifact 必须提供非空 build。请填写目标构建名后重试。');
       const stored = repository.findBuild(parsed.data.build);
       if (stored === null) {
-        return toolError(`不存在：版本服务器未找到构建 ${parsed.data.build}。请用 version/lookup_xml 核对可用构建名后重试。`);
+        return toolError(`不存在：版本服务器未找到构建 ${parsed.data.build}。请用 version/lookup_xml 检查可用构建名后重试。`);
       }
       const checked = verifyArtifactBytes(stored.bytes, stored.entry);
       if (!checked.ok) {
-        return toolError(`暂不可用：${checked.message}。请联系版本服务器维护者重新同步或核对校验和。`);
+        return toolError(`暂不可用：${checked.message}。请联系版本服务器维护者重新同步或检查校验和。`);
       }
       return toolOk(`构建 ${stored.entry.build} 校验通过（${stored.entry.size_bytes} 字节，SHA-256 ${stored.entry.sha256}）`, {
         ok: true,
@@ -143,7 +143,7 @@ export function createVersionMcpServer(repository: InMemoryVersionRepository, in
       if (!parsed.success) return toolError('参数无效：version/estimate_upgrade 必须提供 build。请填写目标构建名后重试。');
       const stored = repository.findBuild(parsed.data.build);
       if (stored === null) {
-        return toolError(`不存在：版本服务器未找到构建 ${parsed.data.build}，无法估算升级耗时。请核对目标构建名后重试。`);
+        return toolError(`不存在：版本服务器未找到构建 ${parsed.data.build}，无法估算升级耗时。请检查目标构建名后重试。`);
       }
       if (
         parsed.data.target_model !== undefined &&

@@ -76,7 +76,7 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
       options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）的授权请求被拒绝`);
       return open.device !== null ? here : to({ error: 'access_denied', error_description: 'the request was refused' });
     }
-    if (form.get('account') !== account.id) return { status: 409, error: '页面显示的账号已变化：请核对下面的账号后重新确认连接' };
+    if (form.get('account') !== account.id) return { status: 409, error: '页面显示的账号已变化：请检查下面的账号后重新确认连接' };
     if (open.device !== null && !store!.devicePending(open)) return deviceGone;
     const consented: readonly TokenScope[] = [];
     if (open.device !== null) {
@@ -123,7 +123,7 @@ export async function devicePage(request: IncomingMessage, response: ServerRespo
   const peer = peerOf(request);
   if (!options.sessions.takeLoginAttempt('device:' + peer, MAX_DEVICE_CODE_ATTEMPTS)) return show(429, '', '设备码输入次数过多，请在 15 分钟后重试');
   const device = store.deviceByUserCode(typed);
-  if (device === null || device.secure !== secure) return show(400, typed.slice(0, 20), '设备码不正确或已过期：请核对客户端显示的设备码，或在客户端中重新连接');
+  if (device === null || device.secure !== secure) return show(400, typed.slice(0, 20), '设备码不正确或已过期：请检查客户端显示的设备码，或在客户端中重新连接');
   const opened = store.open({ client: device.client, redirectUri: '', redirectSent: false, state: null, challenge: '', requestedScopes: device.requestedScopes, peer, resource: device.resource, issuer: device.issuer, secure, device: { id: device.id, userCode: device.userCode } });
   if (opened === null) return show(503, typed.slice(0, 20), '当前待处理的授权请求过多，请稍后重试');
   const path = `${AUTHORIZE_PAGE}/${opened.id}`;

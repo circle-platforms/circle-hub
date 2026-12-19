@@ -75,7 +75,7 @@ test('plan snapshots refuse cross-case files and compute crisp chronological dif
 
   assert.throws(
     () => parsePriorPlanSnapshot(makePlan(OTHER_CASE_ID, 'show widget', 'show widget', 'ok'), ids, 'plans-r1/01.json'),
-    /禁止混入其他用例计划/,
+    /不能混入其他测试用例计划/,
   );
 });
 
@@ -205,12 +205,12 @@ test('consecutive same-error streak counts matching rounds, sets vary_form_requi
   assert.equal(streak.roundChanges.length, 1);
 
   const md = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 3, rounds, streak });
-  assert.ok(md.includes('第 3 轮'));
-  assert.ok(md.includes('最后一次机会'));
-  assert.ok(!md.includes('FINAL attempt'), 'never leak bare English FINAL attempt prose');
+  assert.ok(md.includes('Current round: 3'));
+  assert.ok(md.includes('final attempt'));
+  assert.ok(!md.includes('FINAL attempt'), 'never leak ALL-CAPS FINAL attempt prose');
   assert.ok(md.includes(MISSING_EVIDENCE_CAVEAT));
-  assert.ok(md.includes('连续 2 轮命中同类错误'));
-  assert.ok(md.includes('不替代编写模型/分析模型的独立判断'));
+  assert.ok(md.includes('2 rounds in a row'));
+  assert.ok(md.includes('judge independently'));
   assert.ok(md.includes('widget mode a-1') && md.includes('widget mode a_2'));
   assert.ok(md.includes('confidence: "hypothesis"'));
 
@@ -315,8 +315,8 @@ test('D1: parseGateRefusalsFromAnswer parses multi-line submit_result JSON clean
     streak: analyzeRoundHistory({ currentRound: 2, rounds: [] }),
   });
   assert.ok(mdCapped.length <= 2400, `expected <= 2400, got ${mdCapped.length}`);
-  assert.ok(mdCapped.includes('历史上下文篇幅控制与省略披露'));
-  assert.ok(mdCapped.includes('设备会话末尾原话摘录'));
+  assert.ok(mdCapped.includes('History context budget and omissions disclosure'));
+  assert.ok(mdCapped.includes('device session tail excerpt'));
   assert.ok(mdCapped.includes('关键归因结论不可被截断'));
   assert.ok(mdCapped.includes(MISSING_EVIDENCE_CAVEAT));
 });
@@ -475,9 +475,9 @@ test('D5 & D6: error words in benign free text never trigger a false streak, nor
   assert.equal(streakFrozen.varyFormRequired, true);
 
   const mdUnrecorded = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 2, rounds: [], streak: analyzeRoundHistory({ currentRound: 2, rounds: [] }), unrecordedAttribution: { round: null, roundRecorded: false, sourceFile: 'notes.json', confidence: 'hypothesis', judged: '未记录轮次的分析', remedy: '补查接口状态', evidenceQuotes: [] } });
-  assert.ok(mdUnrecorded.includes('最近一次失败分析（轮次未记录）'));
-  assert.ok(!mdUnrecorded.includes('第 1 轮失败分析'));
-  assert.ok(!mdUnrecorded.includes('上一轮（第 1 轮）'));
+  assert.ok(mdUnrecorded.includes('Latest failure attribution (round unrecorded)'));
+  assert.ok(!mdUnrecorded.includes('round 1) failure attribution'));
+  assert.ok(!mdUnrecorded.includes('Previous round (round 1)'));
 });
 
 function buildScrollLine(prompt: string, fullCmd: string, viewportCols = 60): string {
@@ -660,9 +660,9 @@ test('N3 & N4: accepted missing_input splits from gate refusals, strips internal
     rounds: [r1Accepted, r2Accepted],
     streak: streakAcc,
   });
-  assert.ok(mdAccepted.includes('Hub 已受理，还缺'));
+  assert.ok(mdAccepted.includes('Hub accepted with pending items'));
   assert.ok(!mdAccepted.includes('Hub 门禁拒绝'));
-  assert.ok(!mdAccepted.includes('Hub 没有受理'));
+  assert.ok(!mdAccepted.includes('Hub did not accept'));
   assert.ok(!mdAccepted.includes('vary_form_required'));
   assert.ok(!/rec:[0-9a-f]{16,64}/i.test(mdAccepted));
   assert.ok(mdAccepted.includes('请补充第一轮旧缺失参数'));
@@ -703,10 +703,10 @@ test('N3 & N4: accepted missing_input splits from gate refusals, strips internal
   assert.ok(briefAccepted);
   assert.deepEqual(briefAccepted.round_history.repeated_gate_codes, []);
   assert.equal(briefAccepted.task.vary_form_required, false);
-  assert.ok(!briefAccepted.task.directives.some((d) => d.includes('机械规则错码')));
+  assert.ok(!briefAccepted.task.directives.some((d) => d.includes('Recurring mechanical gate code')));
   assert.equal(validateCompileBrief(briefAccepted, item).ok, true);
   const mdBriefAcc = renderCompileBriefMd(briefAccepted);
-  assert.ok(mdBriefAcc.includes('Hub 已受理，还缺'));
+  assert.ok(mdBriefAcc.includes('Hub accepted with pending items'));
   assert.ok(!mdBriefAcc.includes('vary_form_required'));
 
   const parsedNotAcc = parseHubAnswerNotices(notAcceptedRaw, ids, 1);
@@ -748,11 +748,11 @@ test('N3 & N4: accepted missing_input splits from gate refusals, strips internal
   assert.ok(briefRefused);
   assert.deepEqual(briefRefused.round_history.repeated_gate_codes, ['missing_field']);
   assert.equal(briefRefused.task.vary_form_required, true);
-  const gateDirective = briefRefused.task.directives.find((d) => d.includes('机械规则错码 missing_field'));
-  assert.ok(gateDirective?.includes('路径与字段要求'));
+  const gateDirective = briefRefused.task.directives.find((d) => d.includes('Recurring mechanical gate code(s) missing_field'));
+  assert.ok(gateDirective?.includes('path and field requirement'));
   assert.equal(validateCompileBrief(briefRefused, item).ok, true);
   const mdRefused = renderCompileBriefMd(briefRefused);
-  assert.ok(mdRefused.includes('Hub 没有受理，原因'));
+  assert.ok(mdRefused.includes('Hub did not accept'));
   assert.ok(!mdRefused.includes('Hub 门禁拒绝'));
 });
 
@@ -770,7 +770,7 @@ test('a round whose dispatch did not reach the case is no device error: it makes
   const streak = analyzeRoundHistory({ currentRound: 2, rounds });
   assert.equal(streak.consecutiveSameError, 0);
   const md = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 2, rounds, streak });
-  assert.ok(md.includes('本轮没有在设备上执行，不算一次上机') && md.includes(reason) && md.includes(next_action), md);
+  assert.ok(md.includes('Not executed on device (does not count as a test-execution round)') && md.includes(reason) && md.includes(next_action), md);
   assert.ok(!md.includes('device_verdict'));
   const ran = { ...returnsIndex, jobs: [{ ...returnsIndex.jobs[0], rows: [{ item: CASE_ID, verdict: 'fail', log: null, sessions: {} }] }] };
   const failed = extractCaseDeviceEvidence({ round: 1, returnsIndex: ran, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null })!;

@@ -174,14 +174,14 @@ test('T4-4 synthetic reproduction: ticket, bed search, observation quotes, lease
   assert.equal(matched.isError, false, matched.text.slice(0, 800));
   const matchedClaims = (await claimsOf(bed, matched.out.run!.run!)).map((claim) => claim.statement.text);
   assert.ok(matchedClaims.some((text) => text.includes('orbit-bed') && text.includes(`构建一致（${ticketBuild}，观察于 `)), JSON.stringify(matchedClaims).slice(0, 500));
-  assert.ok(!matchedClaims.some((text) => text.includes('没有任何自动化测试环境最近一次观察到')));
+  assert.ok(!matchedClaims.some((text) => text.includes('没有任何测试环境最近一次观察到')));
 
   const missed = await client.call('start_run', { pack: 'test-bed', inputs, parameters: { action: 'search', need: { ...need, build: otherBuild } } });
   assert.equal(missed.isError, false, missed.text.slice(0, 800));
   const missedClaims = (await claimsOf(bed, missed.out.run!.run!)).map((claim) => claim.statement.text);
   assert.ok(missedClaims.some((text) => text.includes('orbit-bed') && text.includes(`构建不一致（装的是 ${ticketBuild}，要的是 ${otherBuild}，观察于 `)), JSON.stringify(missedClaims).slice(0, 800));
   assert.ok(missedClaims.some((text) => text.includes('comet-bed') && text.includes('没有观察记录（未知')));
-  const unknown = missedClaims.find((text) => text.includes('没有任何自动化测试环境最近一次观察到装的是'));
+  const unknown = missedClaims.find((text) => text.includes('没有任何测试环境最近一次观察到装的是'));
   assert.ok(unknown, JSON.stringify(missedClaims).slice(0, 800));
   assert.ok(unknown.includes(`最近一次观察到装的是 ${otherBuild}（构建名或它的基础构建逐字相等才算；观察只对它被观察的时刻成立）`), unknown);
   assert.match(unknown, new RegExp(`最近一次观察到的是别的构建：orbit-bed/orbit0 装的是 ${ticketBuild}（观察于 `));

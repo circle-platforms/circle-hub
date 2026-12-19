@@ -99,11 +99,11 @@ async function seatFor(ctx: DeviceContext, target: { inventory: string; device: 
 
 async function whenIdle<R>(ctx: DeviceContext, run: string, registered: RegisteredExecutor, keys: readonly string[], asking: Asking, nothing: (fact: string, next_action: string) => R, work: () => Promise<R>): Promise<R> {
   const outside = keys.filter((key) => !registered.definition.resources.includes(key));
-  if (outside.length) return nothing(`任务包给的租约键 ${outside.join('、')} 不在执行器 ${registered.id} 管的资源里`, `管理员核对任务包的租约键和执行器的资源键是不是同一批；做完以前这台设备${asking.verb}不了`);
+  if (outside.length) return nothing(`任务包给的租约键 ${outside.join('、')} 不在执行器 ${registered.id} 管的资源里`, `管理员检查任务包的租约键和执行器的资源键是不是同一批；做完以前这台设备${asking.verb}不了`);
   let busy: Array<{ key: string; job: string }>;
   try { busy = await ctx.activeLeaseJobs(keys); }
-  catch { return nothing(`读不到这台设备上作业的状态，所以不${asking.sending}`, `管理员核对作业登记后再${asking.verb}`); }
-  if (busy.length) return nothing(`设备上还有作业没有结束（${[...new Set(busy.map((b) => b.job))].join('、')}），现在不${asking.sending}`, `等这些作业结束，或让管理员用 job status 核对、用 job dispose 处置后再${asking.verb}`);
+  catch { return nothing(`读不到这台设备上作业的状态，所以不${asking.sending}`, `管理员检查作业登记后再${asking.verb}`); }
+  if (busy.length) return nothing(`设备上还有作业没有结束（${[...new Set(busy.map((b) => b.job))].join('、')}），现在不${asking.sending}`, `等这些作业结束，或让管理员用 job status 检查、用 job dispose 处置后再${asking.verb}`);
   try { return await ctx.queued(registered.id, work); }
   catch (error) {
     ctx.options.adminLog?.({ traceId: null, run, what: asking.what, detail: `executor ${registered.id}: ${describe(error)}`.slice(0, 1000) } as AdminLogEntry);
@@ -340,7 +340,7 @@ export async function askSeat(this: DeviceContext, by: Principal, run: string, r
     return withLease(this, binding, d, async (client, leased) => {
       const admin = (await this.options.records.principals.list()).find((p) => isAdmin(p) && !p.disabled);
       if (admin === undefined || !(await this.certified({ ...binding, acting_by: admin.id }, d, client, 'read_only'))) {
-        return result([], { fact: `执行器 ${registered.id} 的目标这个版本（${client.serverVersion ?? '没有报版本'}）没有认证“问位置不按回车、输入行总是清掉”（premises.read_only），所以没有往设备发任何字`, next_action: '管理员核对目标这一版的问位置工具，把版本和证据登记到执行器的 premises.read_only 后再问' });
+        return result([], { fact: `执行器 ${registered.id} 的目标这个版本（${client.serverVersion ?? '没有报版本'}）没有认证“问位置不按回车、输入行总是清掉”（premises.read_only），所以没有往设备发任何字`, next_action: '管理员检查目标这一版的问位置工具，把版本和证据登记到执行器的 premises.read_only 后再问' });
       }
       const context = await leased();
       const positions: DeviceHelpPosition[] = [];
@@ -351,9 +351,9 @@ export async function askSeat(this: DeviceContext, by: Principal, run: string, r
           { phase: 'help.retry', detail: { seat: seat.seat, words: prefix.words }, again: '自动重读这个位置，不按回车', stop: '目标明确拒绝，或原件无法保存、调用声明不合目标公开的参数；不再往下问', what: 'device_help' });
         if (response === undefined) {
           missing = failure === 'refused'
-            ? { fact: `目标拒绝了对“${prefix.text}”的这一问（原件已保存，管理员能读），不再往下问`, next_action: '管理员读受限原件，核对问位置的声明和目标的权限；写手可以改写这一行再问' }
+            ? { fact: `目标拒绝了对“${prefix.text}”的这一问（原件已保存，管理员能读），不再往下问`, next_action: '管理员读受限原件，检查问位置的声明和目标的权限；写手可以改写这一行再问' }
             : failure === 'unusable'
-              ? { fact: `对“${prefix.text}”的这一问没有完成（应答不完整、不能保存，或调用声明不合目标公开的参数；原因在管理员记录里），不再往下问`, next_action: '管理员核对受限原件、问位置的调用声明和本地存储后再问' }
+              ? { fact: `对“${prefix.text}”的这一问没有完成（应答不完整、不能保存，或调用声明不合目标公开的参数；原因在管理员记录里），不再往下问`, next_action: '管理员检查受限原件、问位置的调用声明和本地存储后再问' }
               : { fact: `对“${prefix.text}”的这一问连续三次没有取得完整应答，不再往下问`, next_action: '稍后再问一次；连续出现时请管理员检查执行器的连接' };
           break;
         }
@@ -363,7 +363,7 @@ export async function askSeat(this: DeviceContext, by: Principal, run: string, r
           await this.journal.append(binding, 'device_help', 'read', 'error', { seat: seat.seat, words: prefix.words, asked: prefix.text, anomaly: reading.why }, [response.source]);
           this.options.adminLog?.({ traceId: null, run, what: 'device_help', detail: `executor ${registered.id} seat ${seat.seat}: ${reading.why}` } as AdminLogEntry);
           positions.push({ prefix: prefix.text, words: prefix.words, next_word: prefix.next_word, described: false, caret_only: null, text: null, truncated: false, withheld: false, anomaly: reading.why, observed_at, reference: response.source, text_reference: null });
-          missing = { fact: `对“${prefix.text}”的应答没有确认“没有按回车、输入行已清掉”，所以不呈现它的内容，也不再往下问`, next_action: '管理员核对这个座位终端上的输入行和网关记录，确认干净、并核对目标这一版的认证后再问' };
+          missing = { fact: `对“${prefix.text}”的应答没有确认“没有按回车、输入行已清掉”，所以不呈现它的内容，也不再往下问`, next_action: '管理员检查这个座位终端上的输入行和网关记录，确认干净、并检查目标这一版的认证后再问' };
           break;
         }
         const kept = await keepText(this, binding, run, response.source, reading.text, 'device-help.txt', undefined, '设备说明的文本原件没有存下来', 'device_help');
@@ -408,9 +408,9 @@ export async function readSeat(this: DeviceContext, by: Principal, run: string, 
         { phase: 'device_read.retry', detail: { seat: seat.seat, line }, again: '自动重读这一行', stop: '目标明确拒绝，或原件无法保存、调用声明不合目标公开的参数；不再读', what: 'device_read' });
       if (response === undefined) {
         return result(null, failure === 'refused'
-          ? { fact: `目标拒绝了“${line}”这一读（原件已保存，管理员能读）`, next_action: '管理员读受限原件，核对命令形状的声明和目标的权限；写手可以改写这一行再读' }
+          ? { fact: `目标拒绝了“${line}”这一读（原件已保存，管理员能读）`, next_action: '管理员读受限原件，检查命令形状的声明和目标的权限；写手可以改写这一行再读' }
           : failure === 'unusable'
-            ? { fact: `“${line}”这一读没有完成（应答不完整、不能保存，或调用声明不合目标公开的参数；原因在管理员记录里）`, next_action: '管理员核对受限原件、逐台探测的调用声明和本地存储后再读' }
+            ? { fact: `“${line}”这一读没有完成（应答不完整、不能保存，或调用声明不合目标公开的参数；原因在管理员记录里）`, next_action: '管理员检查受限原件、逐台探测的调用声明和本地存储后再读' }
             : { fact: `“${line}”这一读连续三次没有取得完整应答`, next_action: '稍后再读一次；连续出现时请管理员检查执行器的连接' });
       }
       const reading = readOutput(response.value, probes.output);
@@ -419,7 +419,7 @@ export async function readSeat(this: DeviceContext, by: Principal, run: string, 
         await this.journal.append(binding, 'device_read', 'read', 'error', { seat: seat.seat, line, anomaly: reading.why }, [response.source]);
         this.options.adminLog?.({ traceId: null, run, what: 'device_read', detail: `executor ${registered.id} seat ${seat.seat}: ${reading.why}` } as AdminLogEntry);
         return result({ has_output: false, output: null, truncated: false, withheld: false, anomaly: reading.why, observed_at, reference: response.source, text_reference: null },
-          { fact: `“${line}”的应答在声明的位置上不是文字，所以不呈现它的内容`, next_action: '管理员读受限原件，核对执行器声明的输出位置（probes.output）后再读' });
+          { fact: `“${line}”的应答在声明的位置上不是文字，所以不呈现它的内容`, next_action: '管理员读受限原件，检查执行器声明的输出位置（probes.output）后再读' });
       }
       const kept = await keepText(this, binding, run, response.source, reading.text, 'device-read.txt', spec.max_chars, '设备输出的文本原件没有存下来', 'device_read');
       await this.journal.append(binding, 'device_read', 'read', kept.unstored === null ? 'completed' : 'error', { seat: seat.seat, line, has_output: reading.text !== null, withheld: kept.withheld, truncated: kept.truncated, ...(kept.unstored === null ? {} : { anomaly: kept.unstored }) }, [response.source, ...(kept.reference === null ? [] : [kept.reference])]);

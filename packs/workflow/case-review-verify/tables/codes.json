@@ -1,7 +1,7 @@
 {
   "schema": "case-review-verify.codes@1",
   "origin": "决定：case-review-verify 工作流包的包内码（docs/hub-r4-architecture.md 第 5 节：包码写在包名下）；处置、结论和等级取自同一文档第 6 节的复核方法（review-verifier），不另加维度、发现名称或等级；函数的输出只用这里列出的码",
-  "description": "refusals：投影或期望来源函数拒绝整个输入时的码（error.code）；warnings：不影响结果的提示（warnings[].code）；checks：检查函数给出的反驳码（要求项 verification 的错误处理表按它们送回修复）",
+  "description": "refusals：投影或期望来源函数拒绝整个输入时的码（error.code）；warnings：不影响结果的提示（warnings[].code）；checks：检查函数给出的反驳码（要求 verification 的错误处理表按它们送回修复）",
   "refusals": [
     {
       "code": "case-review-verify.invalid_input",
@@ -41,7 +41,7 @@
     {
       "code": "case-review-verify.draft_level_missing",
       "when": "初评缺少等级",
-      "fix": "初评补等级并重交后再开复核"
+      "fix": "初评补等级并重新提交后再开复核"
     },
     {
       "code": "case-review-verify.draft_scope_missing",
@@ -68,7 +68,7 @@
     {
       "code": "case-review-verify.id_kind_unknown",
       "when": "标题或目录里的编号没有标明是需求还是缺陷，按 bare_ids 两种都读取（默认）或不读取；两种都存在时其中一种可能与文档无关",
-      "fix": "引用前先核对记录的标题；在参数 id_ranges 里给出编号范围，或在参数 stories、bugs 里直接给出编号"
+      "fix": "引用前先检查记录的标题；在参数 id_ranges 里给出编号范围，或在参数 stories、bugs 里直接给出编号"
     },
     {
       "code": "case-review-verify.warnings_clipped",
@@ -145,12 +145,12 @@
     {
       "code": "case-review-verify.pass_without_evidence",
       "when": "检查 verdict：结论 PASS 但复核方没有一段自己从被复核脑图里逐字引用的原文（位置、根据和照抄初评的引文都不算）",
-      "fix": "至少独立核对一处被复核对象，把那段原文逐字写进处置的 quotes"
+      "fix": "至少独立验证一处被复核对象，把那段原文逐字写进处置的 quotes"
     },
     {
       "code": "case-review-verify.pass_with_unverified",
       "when": "检查 verdict：结论 PASS 但有初评发现没有处置（所在条目跳过了、没有提交，或者没有写处置）",
-      "fix": "逐条核对每一条初评发现，给每条写 verified、refuted 或 partial；还没核对完时不能给 PASS"
+      "fix": "逐条验证每一条初评发现，给每条写 verified、refuted 或 partial；还没验证完时不能给 PASS"
     },
     {
       "code": "case-review-verify.fail_without_major_refutation",
@@ -175,12 +175,12 @@
     {
       "code": "case-review-verify.verdict_missing",
       "when": "提交的复核判定或等级缺失",
-      "fix": "补齐 cross_item 的判定码和 rank 后重交；初评缺等级须先补齐初评再重开复核"
+      "fix": "补齐 cross_item 的判定码和 rank 后重新提交；初评缺等级须先补齐初评再重开复核"
     },
     {
       "code": "case-review-verify.level_missing",
       "when": "提交的复核判定或等级缺失",
-      "fix": "补齐 cross_item 的判定码和 rank 后重交；初评缺等级须先补齐初评再重开复核"
+      "fix": "补齐 cross_item 的判定码和 rank 后重新提交；初评缺等级须先补齐初评再重开复核"
     }
   ]
 }

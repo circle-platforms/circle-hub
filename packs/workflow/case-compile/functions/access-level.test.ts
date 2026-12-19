@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { parseRuntimeContract, refusedAccess } from './runtime-contract.ts';
 import { planSubject } from './subject.ts';
-import { goodData, AUTOID, COMMAND_CATALOG, CONTRACT_DOC, QUOTE } from './test-support.ts';
+import { goodData, AUTOID, COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, QUOTE } from './test-support.ts';
 import { caseGroup } from '../testing/frozen-run.ts';
+import { entry, profileDocument } from '../testing/runtime.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 
 const SHA = 'b'.repeat(64);
@@ -63,3 +64,63 @@ test('nothing is refused without all three facts: the level on the signature, th
   assert.equal(checkCommandsKnownVerdict(outcomes(contractWith(REFUSED), 'DEMO_LEVEL_USER')), 'pass');
 });
 function checkCommandsKnownVerdict(rows: Array<{ verdict: string }>): string { return rows[0].verdict; }
+
+function levelFixture(openEng: boolean) {
+  const doc = structuredClone(CONTRACT_DOC) as any;
+  const baseEntry = doc.entries.find((row: { e: string; f: string }) => row.e === 'widget-seat' && row.f === 'configure');
+  for (const method of ['cmd_enable', 'cmd_config', 'cmd_eng']) {
+    doc.entries.push({
+      ...entry('widget-seat', method, [{ name: 'line', kind: 'positional_only', required: true, default: null }]),
+      dispatch: 'cmd_primitive',
+      typed_authority: {
+        source: baseEntry.typed_authority.source,
+        parameters: { line: structuredClone(baseEntry.typed_authority.parameters.line) },
+        effects: structuredClone(baseEntry.typed_authority.effects),
+      },
+    });
+  }
+  const contract = signTypedRuntime(doc) as any;
+  const profile = profileDocument(contract) as any;
+  profile.allowed.push(
+    { object: 'widget-seat', method: 'cmd_enable', parameters: { line: 'device_cli' } },
+    { object: 'widget-seat', method: 'cmd_config', parameters: { line: 'device_cli' } },
+  );
+  if (openEng) profile.allowed.push({ object: 'widget-seat', method: 'cmd_eng', parameters: { line: 'device_cli' } });
+  return { contract, profile };
+}
+
+function outcomesForMethod(contract: unknown, profile: unknown, method: string, level: string) {
+  const data = goodData(); delete data.command_identities;
+  data.steps[0] = { object: 'widget-seat', method, args: ['widget health interval 60'], keywords: {} };
+  const fields = { autoid: AUTOID, title: '合成用例', path: ['合成文档', '合成用例'], priority: '2', steps: [{ text: '合成步骤' }], expected: [QUOTE.text] };
+  const cg = caseGroup({ contract, profile, manifest: MANIFEST_DOC });
+  const raw = {
+    item: { id: 'doc-1:c-1', location: QUOTE.reference, fields },
+    slots: { plan: [{ data }] },
+    catalog: catalogWith(level),
+    catalog_complete: true,
+    context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [cg.group] },
+    objects: cg.objects,
+  };
+  const subject = planSubject(raw);
+  return checkCommandsKnown({ subject, objects: cg.objects });
+}
+
+test('CLI_LEVEL_ENGINEER on non-cmd_eng and CLI_LEVEL_CONFIG on cmd_enable are deterministically refused even without refused_access', () => {
+  const opened = levelFixture(true);
+  const engOnConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_config', 'CLI_LEVEL_ENGINEER');
+  assert.ok(engOnConfig.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnConfig));
+  const engOnEnable = outcomesForMethod(opened.contract, opened.profile, 'cmd_enable', 'CLI_LEVEL_ENGINEER');
+  assert.ok(engOnEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnEnable));
+  const engOnEng = outcomesForMethod(opened.contract, opened.profile, 'cmd_eng', 'CLI_LEVEL_ENGINEER');
+  assert.ok(engOnEng.every((row) => row.verdict === 'pass'), JSON.stringify(engOnEng));
+
+  const closed = levelFixture(false);
+  const engNotOpen = outcomesForMethod(closed.contract, closed.profile, 'cmd_config', 'CLI_LEVEL_ENGINEER');
+  assert.ok(engNotOpen.some((row) => row.verdict === 'fail' && row.statement.includes('profile.allowed 当前未开放 widget-seat.cmd_eng')), JSON.stringify(engNotOpen));
+
+  const cfgOnEnable = outcomesForMethod(opened.contract, opened.profile, 'cmd_enable', 'CLI_LEVEL_CONFIG');
+  assert.ok(cfgOnEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_CONFIG') && row.statement.includes('cmd_config')), JSON.stringify(cfgOnEnable));
+  const cfgOnConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_config', 'CLI_LEVEL_CONFIG');
+  assert.ok(cfgOnConfig.every((row) => row.verdict === 'pass'), JSON.stringify(cfgOnConfig));
+});
