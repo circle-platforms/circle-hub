@@ -250,7 +250,7 @@ test('contract-lookup describes device_readonly_shell accurately', () => {
   fx.contract = signContract(fx.contract);
   fx.profile.allowed.push({ object: 'widget-seat', method: 'cmd', parameters: { command: 'device_readonly_shell' } });
   const answer = lookupMethod(methodSource(fx), 'widget-seat.cmd');
-  assert.ok(answer.includes('角色 device_readonly_shell'), answer);
-  assert.ok(answer.includes('设备后台只读 shell（device_readonly_shell）'), answer);
-  assert.ok(answer.includes('不走设备 CLI 命令树，无清理义务'), answer);
+  assert.ok(answer.includes('role device_readonly_shell'), answer);
+  assert.ok(answer.includes('Device read-only shell (device_readonly_shell)'), answer);
+  assert.ok(answer.includes('bypasses device CLI tree and has no cleanup obligation'), answer);
 });

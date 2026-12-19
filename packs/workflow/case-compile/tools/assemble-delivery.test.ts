@@ -1894,3 +1894,63 @@ test('assemble-delivery skips pre-renew successors under the same booking instea
   const summary2 = JSON.parse(await readFile(join(out2, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary2.dispatches.map((d: { run: string }) => d.run), [WHOLE, FINAL], 'pre-renew older-pack successor under the same booking is excluded by primaryPack');
 });
+
+test('finalNotes does not inherit an older round failure analysis once a newer round ran the case on a device without a note', async () => {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(tmpdir(), 'cc-final-notes-stop-at-device-round-'));
+  process.chdir(dir);
+  try {
+    const { mkdirSync } = await import('node:fs');
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
+    await writeFile('open-compile.json', JSON.stringify({}));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1',
+      plan_run: PLAN2,
+      plan_dir: 'plan-run',
+      open: 'open-compile.json',
+      rework_history: [{ round: 1, returns: 'returns-1', plan_run: PLAN1 }],
+      cases: [c(0), c(1)],
+    }));
+    mkdirSync('notes', { recursive: true });
+    await writeFile(join('notes', '01.json'), JSON.stringify({
+      round: 1,
+      cases: {
+        [CASES[1]]: {
+          judged: '没有得出结论：第 1 轮失败分析',
+          cause: '第 1 轮命令参数不对',
+          remedy: '第 2 轮改写参数',
+          evidence: 'ROUND1_ONLY_LINE',
+          round: 1,
+        },
+      },
+    }));
+    mkdirSync(join('returns-1', 'job01', CASES[1]), { recursive: true });
+    await writeFile(join('returns-1', 'job01', CASES[1], 'log.txt'), 'ROUND1_ONLY_LINE\n');
+    await writeFile(join('returns-1', 'index.json'), JSON.stringify({
+      schema: 'device-returns@1',
+      jobs: [{ outcome: 'effective', rows: [{ item: CASES[0], verdict: 'pass' }, { item: CASES[1], verdict: 'fail', log: join('job01', CASES[1], 'log.txt') }] }],
+    }));
+    mkdirSync(join('rework-1', 'returns-2', 'job02', CASES[1]), { recursive: true });
+    await writeFile(join('rework-1', 'returns-2', 'job02', CASES[1], 'log.txt'), 'ROUND2_FRESH_LINE\n');
+    await writeFile(join('rework-1', 'returns-2', 'index.json'), JSON.stringify({
+      schema: 'device-returns@1',
+      jobs: [{ outcome: 'effective', rows: [{ item: CASES[0], verdict: 'pass' }, { item: CASES[1], verdict: 'fail', log: join('job02', CASES[1], 'log.txt') }] }],
+    }));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1',
+      plan_run: PLAN2,
+      plan_dir: join('rework-1', 'plan-run'),
+      open: 'open-compile.json',
+      rework_history: [
+        { round: 1, returns: 'returns-1', plan_run: PLAN1 },
+        { round: 2, returns: join('rework-1', 'returns-2'), plan_run: PLAN2 },
+      ],
+      cases: [c(0), c(1)],
+    }));
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-1', 'returns-2') });
+    assert.equal(made.notes.cases[CASES[1]]!.evidence, 'ROUND2_FRESH_LINE', 'uses latest device round evidence instead of stale round-1 note');
+    assert.equal(made.undelivered.find((row) => row.autoid === CASES[1])?.source, 'pipeline');
+  } finally {
+    process.chdir(cwd);
+  }
+});

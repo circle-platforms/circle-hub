@@ -119,7 +119,11 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
       process.stderr.write(`等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
-      while (!jobs.length || jobs.some((job) => job.ended === null)) {
+      while (
+        !jobs.length ||
+        jobs.some((job) => job.ended === null) ||
+        (pendingRetryAfterMs !== null && jobs.every((job) => job.outcome === 'not_dispatched'))
+      ) {
         const now = timing.now();
         if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
           const fact = '尚未开始测试执行，设备输出尚未保存';

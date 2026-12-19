@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.31.0",
+  "version": "3.31.1",
   "kind": "workflow",
   "dependencies": [
     {
@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "544ff8164f73d4735d77c5e175defd53a4b8e40dfcd840298a24fa85cc6a9620",
-      "size": 17317
+      "sha256": "3047da7cc51eda46516e0d01a2e87e4eadd4253d8d907e530dd38ab58209454d",
+      "size": 17856
     },
     {
       "path": "checks.json",
@@ -439,8 +439,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "bb39d2699ca4bc608464262d2b92adc7b35c5784b4b6b85053bef819def4dd3c",
-      "size": 8454
+      "sha256": "7efa0c79364645d2956e3e62f62bed1ced037123c65e28e20a3353c9f8169f1b",
+      "size": 8860
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -569,8 +569,8 @@
     },
     {
       "path": "functions/plan-advice.ts",
-      "sha256": "085e1753a86e19a754ea179ce217dede8d6ff059cbe2a89726154c9139650b06",
-      "size": 6610
+      "sha256": "4f9d7d292e68abdff24f0d8c2692c76fe2d1dee5c10623414fea06319eeb2de7",
+      "size": 7323
     },
     {
       "path": "functions/plan-boundary.ts",
@@ -734,8 +734,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "e58f67d56b573301fcbad01a18f9d5c6f0a98b10097d7ad6190235a6f35a9eb1",
-      "size": 48062
+      "sha256": "590fca2443f35c804cd8122a1d7f342a8713e22cfff9f037cc12673144783883",
+      "size": 48609
     },
     {
       "path": "functions/subject.ts",
@@ -864,7 +864,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "5ee94d8748c4ed287d920a10d872c952e63b90f4ee76f2dea7a07a448c00b13b",
+      "sha256": "b6152f76aea17f1af6d6a30da8dc0ba0b80a2390038d624460a4ffe50bda5d2d",
       "size": 196519
     },
     {
@@ -904,7 +904,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "cdde76a361cf54de4990680f2fd16733f3b9cda44784e281a986b38689a0069b",
+      "sha256": "aa5dfd8718f5f14a68b9abee4f96d93603e9b30035bc91b07169fbed3d38e253",
       "size": 196523
     },
     {
@@ -994,7 +994,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "4deb57a4385cd6b1f7cedde91cec2d46119d1b74bdccf8f4661a180b86c4ec24",
+      "sha256": "fc6373847f5be05fe592f5935a6eadaef5060c7609d7dfeaa7e388c897e8ff5d",
       "size": 196472
     },
     {
@@ -1039,7 +1039,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "7b1503a9f1475e1b3d609ab8ea80dc17c0683f670c3ade7b3fafc4927660f1c5",
+      "sha256": "579bb3d1c0355f7db8cf59a83c74166aef57030dbf1cd4c4763c31560163ca08",
       "size": 196476
     },
     {
@@ -1144,7 +1144,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "873b9f293ca159b988a85ad592cc45d78317103c1974afd87d7b41ca7b28ba77",
+      "sha256": "7e3c96ae9a38b132592bd8a6dc5fbb55876b37b7f5f1c88560fae29ac14b084b",
       "size": 553
     },
     {
@@ -1154,8 +1154,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "0ce352202591d7e17c31a1ac1a34661735ce1affea0c2afe4885d9e3258ea5ba",
-      "size": 74752
+      "sha256": "16f98a67e30b7b3ec3d4443bd8660011eaab0c33aa0a33772e72c5827a5ac18f",
+      "size": 75306
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1214,8 +1214,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "ab88b96bbf51c6792285b5179e5476f1ea0334849af4ea8c486c26c2390861f1",
-      "size": 23732
+      "sha256": "ac3e6ccb4ca35650460e5c225d18568f3e0a5b9db181d16fe6b19806f59282f1",
+      "size": 23855
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1299,8 +1299,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "08649a990eacc90d71aa5ec0d3ed01a398cacafdc2d22cd184933e49896a02a5",
-      "size": 148829
+      "sha256": "7d35af35488778b6081ce4cd46bd7797f2f642b80068fcfb5e1ca45aaaec0de0",
+      "size": 149210
     },
     {
       "path": "tools/plan-fields.md",

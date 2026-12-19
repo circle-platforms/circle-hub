@@ -626,6 +626,13 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone.
   const again = async (reason: string) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`); };
   if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
+  // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
+  const expectedPlanName = `${c.plan.index}.json`;
+  for (const entry of (await readdir(plans).catch(() => [] as string[]))) {
+    if (entry.endsWith('.json') && entry !== expectedPlanName) {
+      await rm(join(plans, entry), { force: true }).catch(() => {});
+    }
+  }
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
   if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with

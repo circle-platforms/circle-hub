@@ -572,3 +572,37 @@ test('AIP-151 metadata reports poll_interval_seconds and honors 200 Retry-After 
   const op = JSON.parse(done.stdout);
   assert.deepEqual([op.name, op.done, op.metadata.poll_interval_seconds], [`operations/device-run/${RUN}`, true, 9]);
 });
+
+test('downloadReturns keeps polling while pendingRetryAfterMs is set even if earlier jobs are all not_dispatched', async (t) => {
+  const h = await hub(jobs(), [deviceReturn, log, session, held]); t.after(h.close);
+  let step = 0;
+  const timing = clock();
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-retry-after-not-dispatched-')), 'ok');
+  const priorNotDispatched = {
+    schema: 'run-jobs@1',
+    run: RUN,
+    poll_interval_seconds: 5,
+    jobs: [{
+      job: '9'.repeat(64),
+      verification_run: RUN,
+      plan_run: PLAN,
+      items: ['case-a'],
+      sha256: '1'.repeat(64),
+      ended: 'done',
+      outcome: 'not_dispatched',
+      frozen: false,
+      result: null,
+      device_return: null,
+      rows: null,
+    }],
+  };
+  const done = await run(h.url, out, ['--wait', '60'], timing, {
+    fetch: async (input, init) => {
+      step++;
+      if (step === 1) return new Response(JSON.stringify(priorNotDispatched), { status: 200 });
+      return globalThis.fetch(input, init);
+    },
+  });
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(timing.pauses, [5_000]);
+});

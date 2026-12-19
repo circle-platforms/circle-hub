@@ -88,6 +88,15 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const dropped = new Set(input.drop ?? []);
   const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
   const rounds = deliveredRoundDirectories(state).reverse();
+  const roundRowCache = new Map<string, Promise<Map<string, { dir: string; row: Record<string, unknown> }>>>();
+  const rowsInRound = (round: string) => {
+    let hit = roundRowCache.get(round);
+    if (!hit) {
+      hit = roundReturns(round).then((loaded) => roundRows(loaded));
+      roundRowCache.set(round, hit);
+    }
+    return hit;
+  };
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
@@ -95,14 +104,17 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (c) for (const round of rounds) {
       const kept = await readJsonOrNull(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`));
       const note = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[autoid]) ? kept.cases[autoid] : null;
-      if (!note) continue;
-      try { found = { autoid, source: 'analysis', note: readNotes({ cases: { [autoid]: note } }, [autoid]).cases[autoid]! }; break; } catch { continue; }
+      if (note) {
+        try { found = { autoid, source: 'analysis', note: readNotes({ cases: { [autoid]: note } }, [autoid]).cases[autoid]! }; break; } catch { /* fall through to check whether this round ran the case */ }
+      }
+      // Never inherit an older round's failure analysis once a newer round actually ran this case on a device.
+      if ((await rowsInRound(round)).has(autoid)) break;
     }
     if (found) { candidates.push(found); continue; }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
     let texts: string[] = [];
     for (const round of rounds) {
-      const ran = roundRows(await roundReturns(round)).get(autoid);
+      const ran = (await rowsInRound(round)).get(autoid);
       if (!ran) continue;
       texts = await deviceOutputs(ran.dir, autoid);
       if (texts.length) break;

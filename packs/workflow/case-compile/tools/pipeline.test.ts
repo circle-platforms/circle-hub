@@ -2408,3 +2408,18 @@ test('startup host snapshots probe representative client and servers via host-re
   assert.match(note, /ports-routerb 在 host-reads[\\/]ports-routerb\.txt（1 行）/);
   assert.match(note, /server231 读到后在 host-reads[\\/]env-server231\.txt/);
 });
+
+test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {
+  await world(1);
+  const t0 = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  await resume(state, gates(t0.run));
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', gates(t0.run));
+  await mkdir(join('cases', '00', 'plan'), { recursive: true });
+  await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+  await writeFile(join('cases', '00', 'plan', 'scratch-draft.json'), '{"not":"a plan"}');
+  await next(state, '编写 00', gates(t0.run));
+  assert.equal(existsSync(join('cases', '00', 'plan', '00.json')), true);
+  assert.equal(existsSync(join('cases', '00', 'plan', 'scratch-draft.json')), false);
+});
