@@ -53,7 +53,7 @@ export function confirmationSteps(contract:RuntimeContract,profile:RuntimeProfil
 }
 function implicitAccessRefused(level:string,method:string):boolean{
  if(level==='CLI_LEVEL_ENGINEER')return method!=='cmd_eng';
- if(level==='CLI_LEVEL_CONFIG')return method==='cmd_enable';
+ if(level==='CLI_LEVEL_CONFIG')return method==='cmd_enable'||method==='cmd_seg_enable';
  return false;
 }
 export function accessRefusal(contract:RuntimeContract,profile:RuntimeProfile,catalog:CommandCatalog,identity:Pick<CommandIdentity,'path'|'signature'>,object:string,method:string):string|null{
@@ -63,7 +63,7 @@ export function accessRefusal(contract:RuntimeContract,profile:RuntimeProfile,ca
  const declaredRefused=refusedAccess(contract,object,method).includes(level);
  const implicitRefused=!declaredRefused&&implicitAccessRefused(level,method);
  if(!declaredRefused&&!implicitRefused)return null;
- const expectedMethod=level==='CLI_LEVEL_ENGINEER'?'cmd_eng':level==='CLI_LEVEL_CONFIG'?'cmd_config':null;
+ const expectedMethod=level==='CLI_LEVEL_ENGINEER'?'cmd_eng':level==='CLI_LEVEL_CONFIG'?(method==='cmd_seg_enable'?'cmd_seg_config':'cmd_config'):null;
  const others=profile.allowed.filter(call=>call.object===object&&call.method!==method&&Object.values(call.parameters).some(role=>role==='device_cli')&&!refusedAccess(contract,object,call.method).includes(level)&&!implicitAccessRefused(level,call.method)).map(call=>call.method).sort((a,b)=>(a===expectedMethod?-1:b===expectedMethod?1:0));
  const basis=declaredRefused?'运行器合约 refused_access':`命令级别默认约束（${level} 须走 ${expectedMethod}）`;
  const available=others.length?`这台设备上可以下发它的方法：${others.join('、')}`:expectedMethod?`这台设备的 profile.allowed 当前未开放 ${object}.${expectedMethod}，不能下发 ${level} 级别命令；由合约或环境配置维护者开放 ${expectedMethod} 后重新创建运行`:'这台设备上没有声明可以下发它的方法，缺的是运行器合约的方法声明，由合约维护者补';

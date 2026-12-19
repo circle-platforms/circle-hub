@@ -68,7 +68,7 @@ function checkCommandsKnownVerdict(rows: Array<{ verdict: string }>): string { r
 function levelFixture(openEng: boolean) {
   const doc = structuredClone(CONTRACT_DOC) as any;
   const baseEntry = doc.entries.find((row: { e: string; f: string }) => row.e === 'widget-seat' && row.f === 'configure');
-  for (const method of ['cmd_enable', 'cmd_config', 'cmd_eng']) {
+  for (const method of ['cmd_enable', 'cmd_config', 'cmd_eng', 'cmd_seg_enable', 'cmd_seg_config']) {
     doc.entries.push({
       ...entry('widget-seat', method, [{ name: 'line', kind: 'positional_only', required: true, default: null }]),
       dispatch: 'cmd_primitive',
@@ -84,6 +84,8 @@ function levelFixture(openEng: boolean) {
   profile.allowed.push(
     { object: 'widget-seat', method: 'cmd_enable', parameters: { line: 'device_cli' } },
     { object: 'widget-seat', method: 'cmd_config', parameters: { line: 'device_cli' } },
+    { object: 'widget-seat', method: 'cmd_seg_enable', parameters: { line: 'device_cli' } },
+    { object: 'widget-seat', method: 'cmd_seg_config', parameters: { line: 'device_cli' } },
   );
   if (openEng) profile.allowed.push({ object: 'widget-seat', method: 'cmd_eng', parameters: { line: 'device_cli' } });
   return { contract, profile };
@@ -106,7 +108,7 @@ function outcomesForMethod(contract: unknown, profile: unknown, method: string, 
   return checkCommandsKnown({ subject, objects: cg.objects });
 }
 
-test('CLI_LEVEL_ENGINEER on non-cmd_eng and CLI_LEVEL_CONFIG on cmd_enable are deterministically refused even without refused_access', () => {
+test('CLI_LEVEL_ENGINEER on non-cmd_eng and CLI_LEVEL_CONFIG on cmd_enable or cmd_seg_enable are deterministically refused even without refused_access', () => {
   const opened = levelFixture(true);
   const engOnConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_config', 'CLI_LEVEL_ENGINEER');
   assert.ok(engOnConfig.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnConfig));
@@ -123,4 +125,14 @@ test('CLI_LEVEL_ENGINEER on non-cmd_eng and CLI_LEVEL_CONFIG on cmd_enable are d
   assert.ok(cfgOnEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_CONFIG') && row.statement.includes('cmd_config')), JSON.stringify(cfgOnEnable));
   const cfgOnConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_config', 'CLI_LEVEL_CONFIG');
   assert.ok(cfgOnConfig.every((row) => row.verdict === 'pass'), JSON.stringify(cfgOnConfig));
+
+  // The partition's own methods follow the same levels: its enable method refuses a configuration command and names its configuration method.
+  const cfgOnSegEnable = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_enable', 'CLI_LEVEL_CONFIG');
+  assert.ok(cfgOnSegEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_CONFIG') && row.statement.includes('须走 cmd_seg_config')), JSON.stringify(cfgOnSegEnable));
+  const engOnSegEnable = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_enable', 'CLI_LEVEL_ENGINEER');
+  assert.ok(engOnSegEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnSegEnable));
+  const cfgOnSegConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_config', 'CLI_LEVEL_CONFIG');
+  assert.ok(cfgOnSegConfig.every((row) => row.verdict === 'pass'), JSON.stringify(cfgOnSegConfig));
+  const engOnSegConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_config', 'CLI_LEVEL_ENGINEER');
+  assert.ok(engOnSegConfig.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnSegConfig));
 });
