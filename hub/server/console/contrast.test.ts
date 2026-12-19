@@ -12,7 +12,7 @@ test('both token themes pass text, control, selected-row, badge and chart contra
  const samples=auditContrast(JSON.parse(readFileSync(createRequire(import.meta.url).resolve('circle-design/tokens.json'),'utf8')));
  const failures=samples.filter(row=>row.ratio<row.required);assert.deepEqual(failures,[],JSON.stringify(failures,null,2));
  assert.ok(samples.length>250);
- // The states PR #135 asked for are the library's own (decisions 313 and 317; the console's style sheet keeps none of its
+ // The states PR #135 asked for are the library's own (decisions 321 and 325; the console's style sheet keeps none of its
  // rules): a pressed or current chip and a checked option keep a
  // focus-colour line, and a pointed-at or selected list row's facts, owed words and time take the secondary colour.
  assert.match(DESIGN_CSS,/\.ch-chip\[aria-pressed="true"\], \.ch-chip\[aria-current="true"\], \.ch-chip\.is-active \{[^}]*box-shadow: inset 0 0 0 1px var\(--focus-ring\)/);
@@ -22,7 +22,7 @@ test('both token themes pass text, control, selected-row, badge and chart contra
  assert.ok(samples.some(row=>row.role.endsWith('/surface-hover/quiet'))&&samples.some(row=>row.role.endsWith('/0.12/quiet')));assert.match(CSS,/\.ch-figure--legible \{ --chart-dim: \.9; --chart-loading: \.9; \}/);assert.match(CSS,/\.ch-figure--legible\.is-loading \{ --chart-dim: 1; \}/);assert.match(chart('T',[{label:'a',values:[1]}],[{label:'n'}]).text,/^<figure class="ch-figure ch-figure--legible"/);
  // Decorative hairlines, chart grids, brand marks and disabled controls do not establish a passing sample.
  assert.ok(!samples.some(row=>/hairline|chart-grid|disabled|brand-/.test(row.role)));
- // The quoted text marked in an original keeps its 1px focus-colour edge, now the library's own (decision 317): the tint alone
+ // The quoted text marked in an original keeps its 1px focus-colour edge, now the library's own (decision 325): the tint alone
  // is about 1.3:1 against its ground.
  assert.equal(samples.filter(row=>row.role.includes('/source-hit/')).length,12);assert.match(DESIGN_CSS,/\.ch-source-quote mark, \.ch-source-mark \{[^}]*outline: 1px solid var\(--focus-ring\); scroll-margin-block: var\(--space-4\);/);
 });
