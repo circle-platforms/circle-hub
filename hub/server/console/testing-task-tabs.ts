@@ -1,17 +1,18 @@
-// A task's page shows one tab at a time (decision 151). Checks that are about what the page says of a task, wherever it
-// says it, read every tab through these helpers; checks about one tab ask for that tab.
-export const TASK_TAB_QUERIES = ['', 'tab=items', 'tab=requests', 'tab=process', 'tab=sources', 'tab=record'] as const;
+// What the Hub says of a task stands on its page, on each of its items opened beside it, and on the pages of its requests and its
+// process. Checks that are about what is said of a task, wherever it is said, read all of them through these helpers; checks about
+// one ask for that one.
+const TASK_VIEWS = ['tab=requests', 'tab=process'] as const;
+const ITEMS_READ = 20;
 
-/** The path of each tab of a task page, a query the path already has kept. */
-export function taskTabPaths(path: string): string[] {
-  return TASK_TAB_QUERIES.map((query) => (query === '' ? path : path + (path.includes('?') ? '&' : '?') + query));
-}
-
-/** Every tab of a task page as one text, in tab order; the first answer that is not 200 is returned as it is. */
+/** Every view of a task as one text: the page, the items it links, the requests, the process. The first answer that is not 200 is returned as it is. */
 export async function everyTaskTab<T extends { status: number; body: unknown }>(path: string, render: (path: string) => Promise<T>): Promise<{ status: number; body: string }> {
-  const bodies: string[] = [];
-  for (const each of taskTabPaths(path)) {
-    const view = await render(each);
+  const join = (query: string): string => path + (path.includes('?') ? '&' : '?') + query;
+  const first = await render(path);
+  if (first.status !== 200) return { status: first.status, body: String(first.body) };
+  const items = [...new Set([...String(first.body).matchAll(/[?&](?:amp;)?item=(\d+)/g)].map((match) => match[1]))].slice(0, ITEMS_READ);
+  const bodies = [String(first.body)];
+  for (const query of [...items.map((item) => `item=${item}`), ...TASK_VIEWS]) {
+    const view = await render(join(query));
     if (view.status !== 200) return { status: view.status, body: String(view.body) };
     bodies.push(String(view.body));
   }

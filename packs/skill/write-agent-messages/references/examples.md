@@ -1,31 +1,29 @@
-# 编写和验收示例
+# Writing and Verification Examples
 
-以下示例展示如何沿代码验证一句话。场景中的字段名和版式只属于该示例。实际改动沿用所在接口的契约。
+The synthetic examples below show how to trace and verify a single sentence against code. Field names and layouts belong to these examples only; live changes follow the owning interface's contract.
 
-## 导出已受理，文件还没生成
+## Export accepted, file not generated yet
 
-假设接收请求的服务只登记导出作业并返回编号。用户能在“导出记录”查进度。模型可以凭原回执编号读取同一项作业。
-
-在这个合成接口中，已获读取权限的原账户可用下面的编号查询进度。该接口约定 `accepted` 表示申请已登记。
+Suppose a service only registers an export job and returns a request ID. Users can inspect progress on the “导出记录” page, and a model can poll the same job using the original receipt ID under the same authorized account. Here `accepted` means the request was registered.
 
 ```json
 {"request_id":"example-17","accepted":true}
 ```
 
-| 写在哪里 | 可以直接采用的表达或处理 |
+| Surface | Recommended wording or handling |
 |---|---|
-| 工具的英文用途说明 | Request an export. Keep the returned request_id to check its progress using the same authorized account. A download becomes available when the file is ready. |
-| 调用后的程序返回 | 传回实际登记的状态和原回执编号。下载地址只在文件可用且当前账户有权下载时给出。 |
-| 用户点了导出 | 已收到导出申请。可在“导出记录”查看进度。 |
-| 后来确实读到可下载的文件 | 导出文件已生成，可以下载。 |
+| English tool description | `Request an export. Keep the returned request_id to check its progress using the same authorized account. A download becomes available when the file is ready.` |
+| Programmatic return | Return the registered job state and original `request_id`. Include a download URL only after the file exists and the current account is authorized to download it. |
+| User clicked export | `已收到导出申请。可在“导出记录”查看进度。` |
+| Downloadable file actually read back | `导出文件已生成，可以下载。` |
 
-下载入口应指向实际读回的文件。检查以下四种变化。只登记作业，界面就不应称文件已生成。文件已生成但通知未送达，仍能报告文件可用。写入答复丢失，按契约查原请求后再决定是否重发。另一个账户访问这个编号时，状态和附件都须遵守其读权。测试这些结果时分别观察作业记录、可读文件和送达记录。
+Point the download control to the file actually read back. Verify four cases: (1) registering a job never claims the file is ready; (2) when the file is generated but notification delivery failed, the UI still reports file availability accurately; (3) after a lost write response, query the original request per contract before deciding whether to resend; (4) another account querying this ID obeys its own read permissions on both status and attachment. Observe job records, readable files, and delivery logs separately.
 
-若回执只有汇总“2 项已保存、1 项因单项上限被拒”，用户可以看到“已保存 2 项。另有 1 项超过单项上限，没有保存。”仅凭这些计数无法认出被拒的是第几项。对换输入顺序，结论应相同。取得能对应到具体条目的回执后，再点名该条，并按原授权决定是否重新提交。
+When a receipt gives only an aggregate summary (`2 项已保存、1 项因单项上限被拒`), show the user `已保存 2 项。另有 1 项超过单项上限，没有保存。` Counts alone cannot identify which item was rejected; swapping input order must yield the same conclusion. Name a specific item and decide whether to resubmit under original authorization only after obtaining a per-item receipt.
 
-## 一页没有结果，整个查询有没有结果
+## An empty page vs. an empty query
 
-这一例的函数只接收**成功读到、匹配数确为零的页面**。查询按同一身份和筛选范围分页。调用方已经按契约检查游标。有下一页时它是非空字符串，末页是 `null`。首句各自是一条完整的中文消息。这里的函数是写法示例，项目代码沿用已有的分页类型和本地化设施。
+The example function below receives only a **successfully fetched page with zero matching records** under one identity and filter scope. The caller has already validated the cursor per contract: a nonempty string means another page follows, and `null` marks the final page. Each return string is a complete Chinese opening sentence; production code uses the project's existing pagination types and helpers.
 
 ```ts
 function emptyPageMessage(firstPage: boolean, next: string | null): string {
@@ -38,16 +36,16 @@ function emptyPageMessage(firstPage: boolean, next: string | null): string {
 }
 ```
 
-调用方按照原始返回的游标翻页，显示层负责这几句中文。分别检查首末页恰为同一页、空页带有效游标，以及先前有结果而最后一页为空。把“还有下一页”润色为“可以继续查看”，程序发起的下一次请求应当相同。读取失败走原有错误分支，不能把失败产生的空数组传进这个函数。
+The caller paginates strictly from the raw cursor, while the display layer renders the Chinese text. Test three cases: first-and-last page empty, empty page with a valid next cursor, and earlier results followed by an empty final page. Rephrasing `还有下一页` into `可以继续查看` must leave the program's next request identical. Read failures stay on the error branch and never pass a synthetic empty array into this function.
 
-## 谁能处理一次被拒的读取
+## Who can fix a refused read
 
-已确认用户有权使用某个共享系统，且该系统拒绝了所用服务账户的读取时，可以向用户写“外部系统拒绝了这次读取，目前取不到资料。请联系该系统的权限维护者检查读取许可。”给实际维护者的诊断应指明获准透露的系统、操作和被拒的授权范围，先检查当前许可，按批准范围调整后再用原账户重读同一对象。重新读取有了结果，才能报告这次问题是否解决。
+When a user is confirmed authorized to use a shared external system, and that external system rejects the service account's read, tell the user: `外部系统拒绝了这次读取，目前取不到资料。请联系该系统的权限维护者检查读取许可。` Diagnostics for the actual maintainer state the disclosable system, operation, and refused scope; the maintainer inspects current permissions, adjusts them within approved scope, and re-reads the same object with the original account. Report the issue resolved only after the re-read succeeds.
 
-将同一读取请求分别置于三种条件下检查。第一种是用户未获分配该系统，第二种是外部系统拒绝了已分配的服务账户，第三种涉及他人的私人资料。前两者的拒绝方和处理人不同。私人对象是否存在受保护时，给当前账户和代表它工作的模型同样的中性结果，连详情链接和错误元数据也要检查。任何一种拒绝都不能单凭提示文字宣告“已通知管理员”。
+Test the same read under three conditions: (1) the user has not been assigned the system in Hub; (2) the external system rejects the assigned service account; (3) the target is another user's private content. Cases (1) and (2) have different refusing parties and owners. In case (3), return the same neutral result to both the caller and any model acting for it, checking detail links and error metadata as well. None of the three branches may claim `已通知管理员` from text alone.
 
-## 读者只问一个数
+## When the reader asks for one count
 
-一次调用、一笔被受理的请求、一份已经保存的内容，是三种计数单位。要数已保存的文件，先用能对应这笔请求的写入成功记录或持久化读回来确认保存，再按已核实的内容身份去重。只读到部分记录时说明覆盖。缺写入结果时，给已确认的下限或说明尚无法确定。
+A tool call, an accepted request, and a persisted artifact are three distinct counting units. To count saved files, verify persistence through a request-linked write success record or durable read-back, then deduplicate by verified content identity. Report coverage whenever only partial records were read; when write outcomes are missing, report a verified lower bound or state that the total is still unknown.
 
-小结果可以直接交给模型。多页关联适合让程序计算，把计数单位、覆盖、缺口和可复查的出处交给下一步。若此接口约定同一请求重放时返回同一受理身份，读到同一回执两遍，只能算一笔受理。两笔独立请求都已受理、输入字节相同，只能确认两笔受理、一种输入。若两笔写入后来均被拒，此次成功保存为零。若其中一笔有可归属的保存回执，则至少有一份内容已保存。相同文件名不构成内容相同的证据。
+Small results can be inspected directly by a model; multi-page joins belong in authorized code that passes the model computed counts, coverage, gaps, and checkable provenance. If replaying one request returns the same acceptance ID, reading that receipt twice counts as one acceptance. Two independent accepted requests with identical input bytes establish two acceptances and one distinct input—not two saved files. If both writes were later rejected, saved count is zero; if one has an attributable persistence receipt, at least one artifact was saved. Matching filenames alone do not prove identical content.

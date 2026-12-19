@@ -3,9 +3,8 @@ import { test } from 'node:test';
 import { runRecord } from '../../../contracts/src/fixtures.ts';
 import type { RunRecordView } from '../../../contracts/src/run.ts';
 import type { RunRequestView, RunStatistics } from '../../ports.ts';
-import { groupRequests } from './requests.ts';
-import type { TaskRow } from './tasks.ts';
-import { currentRuns, owedOf, worksOf } from './work.ts';
+import { stillWaiting, type TaskRow } from './tasks.ts';
+import { currentRuns, worksOf } from './work.ts';
 
 const START = Date.parse('2026-11-04T08:00:00.000Z');
 const stat = (phase: RunStatistics['phase'], disposition?: RunStatistics['disposition']): RunStatistics => ({ phase, ...(disposition ? { disposition } : {}), summary: { verdict: 'pass', counts: { none: 0, pass: 1, inconc: 0, fail: 0, error: 0 }, confirmed: true, unconfirmed_judgments: 0 }, pending: 0, checks: [], blockers: [] });
@@ -25,7 +24,6 @@ const task = (id: string, minutes: number, items: string[], options: Options = {
 const ids = (rows: readonly TaskRow[]) => rows.map((row) => row.run.run);
 const subject = (external: string) => [{ reference: 'src:' + 'a'.repeat(64), role: 'subject', slot: 'mindmap', external }];
 const upload = (digit: string) => [{ reference: 'src:' + digit.repeat(64), role: 'subject', slot: 'mindmap' }];
-const request = (run: string, missing: string, audience = 'usr_a'): RunRequestView => ({ record: run + missing + audience, run, kind: 'clarification', audience, due: '2026-11-05T00:00:00.000Z', missing, next_action: '合成后续处理', source: 'e'.repeat(64), code: 'awaiting_step', answered_by: null }) as RunRequestView;
 
 test('runs of one member and one workflow on the same items are the rounds of one task; each item counts by the newest run that handed in a result', () => {
   const rounds = [task('r1', 1, ['a', 'b', 'c'], { pending: 3 }), task('r2', 2, ['a', 'b'], { pending: 2 })];
@@ -98,21 +96,6 @@ test('a run that delivered only some of its items, or whose result cannot be rea
   assert.deepEqual([kept.delivered, ids(kept.current), kept.lead.run.run], [1, ['r2', 'r1'], 'r2']);
 });
 
-test('what a task owes counts a request once however many of its runs put it, and says when some of it lies on another run', () => {
-  const [work] = worksOf([task('r1', 1, ['a', 'b'], { pending: 2 }), task('r2', 2, ['b'], { statistics: stat('awaiting') })]);
-  const now = Date.parse('2026-11-04T09:00:00.000Z');
-  // The same request on both current runs, to two recipients, and another on r2 alone: two things to do.
-  const both = groupRequests([request('r1', '甲'), request('r2', '甲'), request('r2', '甲', 'usr_b'), request('r2', '乙')], now);
-  assert.deepEqual(owedOf(work, both), { pending: 2, requests: 2, rows: 4, elsewhere: true }, 'the undecided requirements are on r1, not on the run the task speaks by; four requests of two kinds');
-  const [clean] = worksOf([task('r1', 1, ['a', 'b']), task('r2', 2, ['b'], { statistics: stat('awaiting') })]);
-  assert.deepEqual(owedOf(clean, both), { pending: 0, requests: 2, rows: 4, elsewhere: true }, 'the request of r1 waits there, where the row of r2 does not open');
-  assert.deepEqual(owedOf(clean, groupRequests([request('r2', '甲'), request('r2', '甲', 'usr_b'), request('r2', '乙')], now)), { pending: 0, requests: 2, rows: 3, elsewhere: false }, 'both kinds are on r2: the first asked of two recipients');
-  assert.deepEqual(owedOf(clean, groupRequests([request('r1', '丙')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: true });
-  // A request of a run the task no longer counts the items by is still the task's to answer: the engine has not closed it.
-  const [moved] = worksOf([task('r1', 1, ['a']), task('r2', 2, ['a'])]);
-  assert.deepEqual(owedOf(moved, groupRequests([request('r1', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: true });
-});
-
 /** A source the member gave a slot of the workflow, under the role the workflow gives that slot. */
 const input = (slot: string, role: string, digit: string, external?: string) => ({ reference: 'src:' + digit.repeat(64), role, slot, ...(external ? { external } : {}) });
 /** What the pack bound itself, which carries no slot. */
@@ -175,15 +158,10 @@ test('a run that names an earlier run as its predecessor continues its task what
   assert.equal(worksOf([booking, release({ predecessor: 'r1', runner: 'usr_' + '0'.repeat(26) })]).length, 2);
 });
 
-test('a request waiting on any run of the task is owed by the task, even on a run a later result replaced for the items', () => {
-  const now = Date.parse('2026-11-04T09:00:00.000Z');
-  const [work] = worksOf([task('r1', 1, ['a'], { pending: 1 }), task('r2', 2, ['a'])]);
-  assert.deepEqual(ids(work.current), ['r2'], 'the items count by r2, whose result stands');
-  assert.deepEqual(owedOf(work, groupRequests([request('r1', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: true }, 'a request of r1 waits on, and its run is not the one the task speaks by');
-  assert.deepEqual(owedOf(work, groupRequests([request('r2', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: false });
-  // Only the runs of the task are its: a request of any other run is another task's, also when it is of a kind the task owes.
-  assert.deepEqual(owedOf(work, groupRequests([request('r9', '戊')], now)), { pending: 0, requests: 0, rows: 0, elsewhere: false });
-  assert.deepEqual(owedOf(work, groupRequests([request('r2', '丁'), request('r9', '丁')], now)), { pending: 0, requests: 1, rows: 1, elsewhere: false }, 'the request of r9 is not counted for this task');
-  // A request of the same kind on r1 and on r2 is one kind the task owes and two requests, and one of them is not on the run its row opens.
-  assert.deepEqual(owedOf(work, groupRequests([request('r1', '丁'), request('r2', '丁')], now)), { pending: 0, requests: 1, rows: 2, elsewhere: true });
+test('an overdue request the Hub passed on is one request still, asked of both; an answered one passes nothing on, and one whose first request is not listed stands by itself', () => {
+  const ask = (record: string, source: string, audience: string, answered_by: string | null = null): RunRequestView =>
+    ({ record, source, audience, answered_by, kind: 'clarification', code: 'awaiting_step', due: '2026-11-04T08:00:00.000Z', missing: '', next_action: '' });
+  const listed = stillWaiting([ask('again', 'second', 'next-admin'), ask('second', 'first', 'admin'), ask('first', 'submission', 'member'), ask('done', 'submission', 'member', 'answer'), ask('alone', 'unlisted', 'admin')]);
+  assert.deepEqual(listed.map(({ record, asked }) => ({ record, asked })), [{ record: 'first', asked: ['member', 'next-admin', 'admin'] }, { record: 'alone', asked: ['admin'] }]);
+  assert.deepEqual(stillWaiting([ask('a', 'b', 'x'), ask('b', 'a', 'y')]).length > 0, true, 'two that name each other end');
 });

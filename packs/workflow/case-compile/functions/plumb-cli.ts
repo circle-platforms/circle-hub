@@ -11,6 +11,7 @@ import {
   CircuitOpenError, EndpointCircuitBreaker, fetchWithResilience,
   formatCallError as formatHttpCallError, redactSecret, sha256Hex, stableStringify,
 } from './generated/skills/run-tools/http-resilience/index.ts';
+import { callFailureExitCode, categoryToSysExit } from './sysexits.ts';
 import { CallFailure, formatCallError, isRecord } from './text.ts';
 
 export { DEFAULT_JEV_ENDPOINT, JEV_EXACT_VERSION, sha256Hex, stableStringify, writeJudgmentPrivateFile as writePrivateFile };
@@ -117,6 +118,15 @@ export function jevFailure(error: unknown, secret = ''): unknown {
   const status = typeof error.status === 'number' && Number.isFinite(error.status) ? error.status : 0, named = typeof error.code === 'string' ? error.code : '';
   const own = typeof error.message === 'string' ? redactSecret(error.message.replace(/^(?:参数无效|无权限|暂时不可用)：/u, ''), [secret]).trim() : '';
   return buildFallback(PLUMB_CATEGORY_TO_CODE[error.category as PlumbErrorCategory]!, status, named, own);
+}
+
+/**
+ * What a judge tool hands back when it could not do its check: the registered class of the failure as its exit code (a call the service refused is
+ * EX_NOPERM, an outage EX_UNAVAILABLE), which the pipeline decides on, and the words for the reader.
+ */
+export function plumbCliFailure(error: unknown): { code: number; stdout: string; stderr: string } {
+  const code = error instanceof JudgeCallError ? categoryToSysExit(error.category) : callFailureExitCode(error);
+  return { code, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
 }
 
 export function formatPlumbCliError(error: unknown): string {

@@ -86,14 +86,8 @@ test('the add-member page tells the steps of a client that shows a device code a
   const ctx = { admin: true, csrf: 'synthetic-csrf', chrome } as unknown as PageContext;
   const answer = await operationsPage(ctx, 'member', new JobStore(), new PackStaging());
   assert.equal(answer.status, 200);
-  assert.match(answer.body.text, /输入客户端显示的设备码（客户端没有显示设备码时没有这一步），检查后确认连接/);
+  assert.match(answer.body.text, /确认连接。客户端显示设备码时，先检查设备码/);
   assert.doesNotMatch(answer.body.text, /邀请码/);
-});
-
-test('operations page wording no longer claims only four actions', async () => {
-  const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('./operations.ts', import.meta.url), 'utf8'));
-  assert.doesNotMatch(source, /只执行这四种管理操作/);
-  assert.match(source, /经同一命令通道写入/);
 });
 
 test('scrubInternalIds removes management-result identity prefixes', () => {

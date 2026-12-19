@@ -11,7 +11,9 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
-import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
+import { writeBriefCommands } from './authoring-brief.ts';
+import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -141,13 +143,33 @@ test('a recomposed case is checked before it is submitted, alone, with the token
   assert.ok(t.calls.findIndex((c) => c.tool === 'recompose/check-record.ts') < t.calls.findIndex((c) => c.tool === 'recompose/submit-records.ts'), 'checked before it is submitted');
 });
 
-const READ_BRIEF = ['产品声明的命令规则（run.json 的 command_policy）：只读前缀 /commands/show；互逆取值 on/off。', '', '### widget name', '# /commands/widget/name', 'widget name <name:string>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/name', 'show widget name', '', '### widget size', '# /commands/widget/size', 'widget size <n:int>', '只读前缀 /commands/show 下同样的词走到的命令：', '# /commands/show/widget/size', 'show widget size [<unit:string>]'].join('\n');
+// The brief of case 00 and the file of the commands it cites come from the writer's own functions, over a small command tree.
+const READ_POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [], inverse_alternatives: [] };
+async function writeReadBrief(): Promise<void> {
+  const root = 'a'.repeat(64);
+  const node = (path: string, children: string[], statements: string[]): [string, BriefNode] => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statements.map((statement) => ({ kind: 'definition', statement, reference: `tree:${root}${path}@${'b'.repeat(64)}` })) }];
+  const knowledge: BriefKnowledge = { root, lines: new Map(), nodes: new Map([
+    node('/commands', ['widget', 'show'], []),
+    node('/commands/widget', ['name', 'size'], []),
+    node('/commands/widget/name', [], ['widget name <name:string>']),
+    node('/commands/widget/size', [], ['widget size <n:int>']),
+    node('/commands/show', ['widget'], []),
+    node('/commands/show/widget', ['name', 'size'], []),
+    node('/commands/show/widget/name', [], ['show widget name']),
+    node('/commands/show/widget/size', [], ['show widget size [<unit:string>]']),
+  ]) };
+  const item = { id: 'doc:00', fields: { title: '合成用例 0', recomposition: { receipt: `rec:${'7'.repeat(64)}`, record: { schema: 'recompose-record@2', test_case_identifier: { id: 'case-0' }, traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: ['widget name "x"', 'widget size 3'], equivalence_refs: [] } }] }, open_issues: [] } } } };
+  const brief = authoringBrief(item, '00', knowledge, policyOf(READ_POLICY))!;
+  await writeFile(join('plan-run', 'briefs', '00.md'), brief.text);
+  await writeBriefCommands('plan-run', '00', brief.words);
+}
 async function readWorld(onStart: (line: string, out: string) => void) {
   await world(6);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
   await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
+  await writeFile(join('plan-run', 'run.json'), JSON.stringify({ run: OPEN.plan_run, command_policy: READ_POLICY }));
   const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
-  const run: RunTool = async (skill, tool, args, stdin) => { const got = await t.run(skill, tool, args, stdin); if (tool === 'refresh-late.ts') await writeFile(join('plan-run', 'briefs', '00.md'), READ_BRIEF); return got; };
+  const run: RunTool = async (skill, tool, args, stdin) => { const got = await t.run(skill, tool, args, stdin); if (tool === 'refresh-late.ts') await writeReadBrief(); return got; };
   const started: Array<{ tool: string; args: string[]; stdin?: string }> = [];
   const start = (skill: string, tool: string, args: string[], stdin?: string) => { started.push({ tool: `${skill}/${tool}`, args, stdin }); onStart(args[args.indexOf('--line') + 1]!, args[args.indexOf('--out') + 1]!); };
   const state: PipelineState = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
@@ -186,6 +208,21 @@ test('a test bed that offers no read is not asked again once three lines had the
   const note = await w.again({ ...gates(w.run), start: (_skill, _tool, args) => { quiet.push(args.join(' ')); } });
   assert.deepEqual(quiet, [], 'three lines had their time and none was read: the bed offers no read');
   assert.doesNotMatch(note ?? '', /供参考：设备/);
+});
+
+test('a case is told of the ready plans that use the commands its brief cites, the ones that passed on the device first', async () => {
+  await world(4);
+  await writeReadBrief();
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const plan = (...lines: string[]) => JSON.stringify({ slots: { plan: [{ data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line] })) } }] } });
+  for (const [k, device, lines] of [['01', false, ['widget name "q"', 'widget size 4']], ['02', true, ['widget name "r"', 'widget size 5', 'widget on']], ['03', true, ['widget on', 'widget off']]] as const) {
+    await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', `${k}.json`), plan(...lines));
+    const sibling = state.cases.find((c) => c.k === k)!; sibling.stage = 'ready'; sibling.device_passed = device;
+  }
+  const note = (await siblingReference(state, state.cases[0]!))!;
+  const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(join('cases', k, 'plan', `${k}.json`)));
+  assert.ok(two >= 0 && two < one, 'both plans that share two commands are named, the one that passed on the device first');
+  assert.equal(three, -1, 'a plan that shares no command is not named');
 });
 
 test('a record the Hub refuses goes back to a recomposer with the Hub words, and stops at the attempt limit (five unless said otherwise)', async () => {
@@ -485,8 +522,8 @@ test('the record status is read from the answer partitions, and a refused submis
 
 const NEXT_PLAN = 'run_01planplanplanplanplan01';
 const OPENED = { ...OPEN, ...OTHER_BED_DOCS, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: 'run_01bookingbookingbooking0', recompose_record: 'rec:' + 'a'.repeat(64) };
-async function afterDevice(rows: (autoids: string[]) => unknown[], options: { originalAutoids?: string[]; bookingDocuments?: () => typeof OTHER_BED_DOCS; judge?: 'model' | 'jev'; more?: (tool: string, args: string[]) => ToolRun | undefined } = {}) {
-  await world(3);
+async function afterDevice(rows: (autoids: string[]) => unknown[], options: { count?: number; originalAutoids?: string[]; bookingDocuments?: () => typeof OTHER_BED_DOCS; judge?: 'model' | 'jev'; more?: (tool: string, args: string[]) => ToolRun | undefined } = {}) {
+  await world(options.count ?? 3);
   const state = await initState('recompose-run', 'plan-run', options.judge === undefined ? OPEN : { ...OPEN, judge: options.judge }, 'synthetic-model');
   for (const c of state.cases) {
     c.stage = 'ready'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
@@ -520,7 +557,7 @@ async function afterDevice(rows: (autoids: string[]) => unknown[], options: { or
         process.stdout.write = write;
       }
     }
-    if (tool === 'download-run.ts') { mkdirSync(join(at('--out'), 'briefs'), { recursive: true }); writeFileSync(join(at('--out'), 'run.json'), JSON.stringify({ run: at('--run'), sources })); for (const k of ['00', '01', '02']) writeFileSync(join(at('--out'), 'briefs', `${k}.md`), '合成简报'); return ok(); }
+    if (tool === 'download-run.ts') { mkdirSync(join(at('--out'), 'briefs'), { recursive: true }); writeFileSync(join(at('--out'), 'run.json'), JSON.stringify({ run: at('--run'), sources })); for (const c of state.cases) writeFileSync(join(at('--out'), 'briefs', `${c.k}.md`), '合成简报'); return ok(); }
     if (tool === 'carry-plans.ts') {
       mkdirSync(at('--plans'), { recursive: true });
       const again = (args.includes('--rework') ? at('--rework') : args.includes('--exclude') ? at('--exclude') : '').split(',').filter(Boolean);
@@ -799,25 +836,32 @@ test('a case that used its last round leaves the delivery volume, which is opene
   await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份测试执行正确，不再返工/);
 });
 
-test('a delivery volume in which a case fails is opened once more without it; a second one that fails ends the device runs', async () => {
-  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+test('a delivery volume in which a case fails is opened again without it until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
+  const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
   state.cases[1]!.device_rounds = 2;
-  const [a, b, c] = state.cases.map((row) => row.autoid);
+  const [a, b, c, d] = state.cases.map((row) => row.autoid);
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
-  await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
+  await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'pass' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(second.message, /^第 2 次交付用的测试执行：1 条不放进自动化用例 Excel（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定 fail）']]);
-  assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1]], 'a volume verification is no writing round');
+  assert.match(second.message, /^第 2 次交付用的测试执行：1 条不放进自动化用例 Excel（02），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的测试执行第 1 次没有通过（判定 fail）'], ['ready', undefined]]);
+  assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1, 1]], 'a volume verification is no writing round');
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'both cases outside the volume are excluded from the new run');
-  assert.deepEqual(readdirSync(join('deliver-2', 'source-plans')), ['00.json']);
-  await returned('returns-3', [{ item: a, verdict: 'fail' }]);
+  assert.deepEqual(readdirSync(join('deliver-2', 'source-plans')).sort(), ['00.json', '03.json']);
+  await returned('returns-3', [{ item: a, verdict: 'pass' }, { item: d, verdict: 'fail' }]);
+  const third = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
+  assert.match(third.message, /^第 3 次交付用的测试执行：1 条不放进自动化用例 Excel（03），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan03（deliver-3[\\/]open-compile\.json）/);
+  assert.equal(state.volume?.n, 3);
+  await returned('returns-4', [{ item: a, verdict: 'fail' }]);
   const calls = t.calls.length;
-  const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
-  assert.match(over.message, /^第 2 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
-  assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-3')], ['failed', calls, false]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run)), /交付用的自动化用例 Excel 两次测试执行都没有整份正确，测试执行到此为止/);
+  const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run));
+  assert.match(over.message, /^第 3 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
+  assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-4')], ['failed', calls, false]);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 3 次测试执行都没有整份正确，测试执行到此为止/);
+  // a state saved under the earlier cap of two, read by this one, says how many ran and not what the cap is now
+  const saved = structuredClone(state); saved.volume = { n: 2, result: 'failed' };
+  await assert.rejects(rework(saved, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 2 次测试执行都没有整份正确/);
 });
 
 test('no delivery volume when nothing passed; a carry that refuses leaves nothing behind; a plan the carry does not take passes the gates of the new run again', async () => {
@@ -1491,6 +1535,29 @@ test('judge plumb: waiting for Plumb is neither capped nor spaced: a gate it can
   assert.equal(step.waiting![0]!.reason, '命令核验暂时做不了：暂时不可用：Plumb 网关拒绝（503 backend_down）', 'the reason says nothing of a count or a time');
   assert.equal(asksOf(t.calls, 'cmd-verify-plumb.ts', '00'), 2 * 13, 'asked, woken and asked again, thirteen times with the clock standing still: no cap, no spacing');
   assert.equal(t.calls.filter((x) => x.tool === 'plumb/plumb.ts').length, 13);
+});
+
+test('judge plumb: a call Plumb refuses stops the case at the first answer by the exit class of the tool, not by its words, and a retry takes it back to its gates with its plan as it was', async () => {
+  await world(2);
+  let service: 'refused' | 'up' = 'refused';
+  const refusal = '无权限：Authentication failed (key_expired)。请确认网关状态或调整请求大小后重试。';
+  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (service === 'refused' ? { code: 77, stdout: '', stderr: refusal } : ok(JSON.stringify({ judge: 'plumb' }))) : undefined));
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  await writingCases(state);
+  const stopped = await next(state, '编写 00', gates(t.run));
+  const [zero, one] = state.cases;
+  assert.deepEqual(t.calls.map((x) => x.tool.split('/')[1]), ['check-plan.ts', 'cmd-verify-plumb.ts'], 'one try, no wake and no second try');
+  assert.deepEqual([zero!.stage, zero!.attempts.write, stopped.actions.length], ['stopped', 1, 0], 'no attempt was spent and no writer was started');
+  assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，计划没有改：命令核验：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
+  // the same words under the exit class of an ordinary failure are a fault of the plan, which the writer can mend
+  const ordinary = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad(refusal) : undefined));
+  const mended = await next(state, '编写 01', gates(ordinary.run));
+  assert.deepEqual([one!.stage, one!.attempts.write, mended.actions.map((action) => action.label)], ['writing', 2, ['编写 01']]);
+  service = 'up';
+  const retried = await retry(state, '00', '模型决定：密钥已换', { run: t.run });
+  assert.deepEqual([zero!.stage, retried.actions.length, zero!.attempts.write], ['writing', 0, 1], 'back to its gates, not to a writer');
+  const resumed = await resume(state, gates(t.run));
+  assert.ok(resumed.ready.includes('00'), 'the next pass runs its gates again and the plan goes through');
 });
 
 test('judge jev: a device round, a reopen and a delivery volume open the next plan run as a Jev compile again, with the Jev key and no Plumb address, and the case written again goes through the Jev gates', async () => {
@@ -2422,4 +2489,14 @@ test('writeEnded removes stray sibling json scratch files from cases/<k>/plan be
   await next(state, '编写 00', gates(t0.run));
   assert.equal(existsSync(join('cases', '00', 'plan', '00.json')), true);
   assert.equal(existsSync(join('cases', '00', 'plan', 'scratch-draft.json')), false);
+});
+
+test('pruneStrayPlanFiles leaves the plan of the case and the files that are not json, and removes every other json file', async () => {
+  await world(1);
+  const dir = join('cases', '00', 'plan');
+  await mkdir(dir, { recursive: true });
+  for (const name of ['00.json', 'probe.json', 'draft.json', 'notes.txt']) await writeFile(join(dir, name), '{}');
+  await pruneStrayPlanFiles(dir, '00.json');
+  assert.deepEqual(readdirSync(dir).sort(), ['00.json', 'notes.txt']);
+  await pruneStrayPlanFiles(join('cases', '01', 'plan'), '01.json');
 });

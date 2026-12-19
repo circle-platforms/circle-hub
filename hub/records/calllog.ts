@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ActionKindSchema, isAcceptance, isCallResult, isPermissionRole } from '../../contracts/generated/vocabulary.ts';
-import type { CallLog, CallLogEntry, CallLogInput, CallLogLine, CallLogQuery, Page, Principal, RecordStore } from './api.ts';
+import type { CallLog, CallLogEntry, CallLogInput, CallLogLine, CallLogQuery, CallSession, CallSessionQuery, Page, Principal, RecordStore } from './api.ts';
 import { canonicalize } from './canonical.ts';
 import { RECORD_SCHEMAS } from './constants.ts';
 import { decodeCursor, encodeCursor, iso, normalizeTime, pageLimit } from './db.ts';
@@ -297,6 +297,7 @@ export class PgCallLog implements CallLog {
       if (typeof query.traceId !== 'string' || !TRACE.test(query.traceId)) return { items: [], next: null };
       add('c.trace_id = ?', query.traceId);
     }
+    if (query.digest !== undefined) add('c.digest = ?', query.digest);
     if (query.argsDigest !== undefined) {
       if (typeof query.argsDigest !== 'string' || !/^[0-9a-f]{64}$/.test(query.argsDigest)) return { items: [], next: null };
       add('c.args_digest = ?', query.argsDigest);
@@ -321,6 +322,39 @@ export class PgCallLog implements CallLog {
       return line;
     });
     return { items, next: rows.length > limit ? encodeCursor(String(rows[limit - 1].seq)) : null };
+  }
+
+  async sessions(principal: Principal, query: CallSessionQuery): Promise<CallSession[]> {
+    const viewer = await this.#viewer(principal);
+    if (viewer === null || query.tools.length === 0) return [];
+    const user = isAdmin(viewer) ? query.userId : viewer.id;
+    if (user !== undefined && query.userId !== undefined && query.userId !== user) return [];
+    const values: unknown[] = [[...query.tools]], conditions = ['tool = ANY($1::text[])', 'session_id IS NOT NULL', 'user_id IS NOT NULL'];
+    if (query.from !== undefined) conditions.push(`at >= $${values.push(normalizeTime(query.from, 'from'))}`);
+    if (user !== undefined) conditions.push(`user_id = $${values.push(user)}`);
+    if (query.sessionId !== undefined) conditions.push(`session_id = $${values.push(query.sessionId)}`);
+    if (query.runs !== undefined) conditions.push(`run_id = ANY($${values.push([...new Set(query.runs)])}::text[])`);
+    const rows = (await this.#db.query(
+      `SELECT user_id, session_id, tool, (call_result <> 'ok' OR acceptance IS NOT DISTINCT FROM 'not_accepted') AS refused, error_code, count(*)::int AS calls, min(at) AS first, max(at) AS last,
+              array_agg(run_id ORDER BY seq) FILTER (WHERE tool = 'start_run' AND call_result = 'ok' AND run_id IS NOT NULL) AS runs
+         FROM call_logs WHERE ${conditions.join(' AND ')}
+        GROUP BY user_id, session_id, tool, refused, error_code`, values,
+    )).rows;
+    type Use = { calls: number; refused: number; last: string; refusals: { code: string | null; calls: number; last: string }[] };
+    const found = new Map<string, { user: string; session: string; first: string; last: string; tools: Record<string, Use>; runs: string[] }>();
+    for (const row of rows) {
+      const own = { user: String(row.user_id), session: String(row.session_id) }, first = iso(row.first), last = iso(row.last), calls = Number(row.calls);
+      const key = JSON.stringify([own.user, own.session]), held = found.get(key) ?? { ...own, first, last, tools: {}, runs: [] };
+      if (first < held.first) held.first = first;
+      if (last > held.last) held.last = last;
+      const use = held.tools[String(row.tool)] ??= { calls: 0, refused: 0, last, refusals: [] };
+      use.calls += calls;
+      if (last > use.last) use.last = last;
+      if (row.refused === true) { use.refused += calls; use.refusals.push({ code: row.error_code === null ? null : String(row.error_code), calls, last }); }
+      if (Array.isArray(row.runs)) held.runs.push(...new Set(row.runs.map(String)));
+      found.set(key, held);
+    }
+    return [...found.values()].sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
   }
 
   async latestAtByRun(principal: Principal, runs: readonly string[]): Promise<Map<string, string>> {

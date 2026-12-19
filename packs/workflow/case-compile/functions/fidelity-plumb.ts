@@ -7,7 +7,7 @@ import {
   createCaseJudge,
   extractPlumbCliOptions,
   formatPlumbCallError,
-  formatPlumbCliError,
+  plumbCliFailure,
   JEV_STATE_BUDGET_EST_TOKENS,
   judgeOf,
   normalizeJudgeAnswer,
@@ -134,6 +134,6 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
     const waiting = overBudget.filter((c) => !c.verdict_present);
     return waiting.length > 0 ? { code: 1, stdout: serialized, stderr: overBudgetStop(waiting, written.length + reused.length, judge) + '\n' } : { code: 0, stdout: serialized, stderr: '' };
   } catch (error) {
-    return { code: 1, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
+    return plumbCliFailure(error);
   }
 }

@@ -194,7 +194,8 @@ function signatureBounds(node: BriefNode): string[] {
   return [...new Set(out)];
 }
 
-export interface AuthoringBrief { text: string; commands: string[]; others: string[]; missing: string[] }
+/** `words` are the command words of `commands`, in the same order: what the brief's heading of each cited command says. */
+export interface AuthoringBrief { text: string; commands: string[]; words: string[]; others: string[]; missing: string[] }
 function collectKnowledgeSets(
   recomposition: Record<string, unknown>,
   record: Record<string, unknown>,
@@ -397,8 +398,10 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup));
   out.push('', `## Commands cited by recomposition (${commands.length})`);
   if (!commands.length) out.push('', 'Recomposition cited no command-tree entries; query syntax with cmd-lookup.ts --heads \'<prefix>\' and --param \'<command words>\' instead of searching raw knowledge/ files.');
+  const commandWords: string[] = [];
   for (const path of commands) {
     const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
+    commandWords.push(cmd.words);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
     for (const secret of policy?.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`Password slot (口令位): parameter #${secret.parameter + 1} of this command is a product-declared credential slot (source: ${secret.source}); don't send commands using this parameter to devices.`);
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
@@ -434,7 +437,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     `One JSON file per item. Hub submission shape: slots.plan is a single-entry array of {text, quotes, data} with plan content under data (see tools/plan-fields.md, slots.schema.json, and examples/submit-result.json). Item ID, expected quotes/refs, ${bed === null ? '' : 'bucket (selected test environment), '}recomposition receipt, case ID, and slots are pre-filled; fill remaining fields (or author plan-ir@1 per tools/plan-ir.md for automatic lowering). Use op:"not_found" for absence/no-residue checks, and model checkpoints only when an expected node has no literal declaration.`,
     '',
     '```json', JSON.stringify(envelope, null, 2), '```');
-  return { text: out.join('\n') + '\n', commands, others, missing };
+  return { text: out.join('\n') + '\n', commands, words: commandWords, others, missing };
 }
 
 export const COMPILE_BRIEF_SCHEMA = 'compile-brief@1';

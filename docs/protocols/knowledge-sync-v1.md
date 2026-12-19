@@ -389,6 +389,14 @@ vector `contracts/test-fixtures/sync/v1-capabilities/discovery.json` is circle-h
 | `mcp.endpoint`, `mcp.capabilities` | Optional. The MCP endpoint and, per named operation, which `tool` and input `argument` serve it, with `fixed` argument members, so clients need not hard-code them. |
 | `components[]` | Optional; absent when the server hosts no component. One entry for each component the server hosts in its own process: `id` (lowercase letters, digits and hyphens, at most 64 characters; the component's own name), `title` (a short name for people, at most 120 characters) and `endpoint` (the absolute URL of the component's MCP endpoint, always on the origin of the request the document answers, as `mcp.endpoint` is; the entries are sorted by `id`). A client adds one ordinary MCP server entry for each: with the member's own access token for this server where the client can lend the sign-in of the server's entry (one sign-in, one renewal), otherwise with a sign-in of that entry's own by the standard authorization; the component's tools are not tools of `mcp.endpoint`. circle-hub: `<issuer>/components/<id>/mcp`, with the same Bearer check and call log as `/mcp`; its 401 challenge names the metadata of that endpoint (`<issuer>/.well-known/oauth-protected-resource/components/<id>/mcp`, RFC 9728), and the access token is the member's either way. |
 
+A client that gets no discovery document from a server (`404`, or a `200` whose body does not parse as
+`knowledge-sync-discovery@1`) uses `<origin>/api/sync/v1` as the sync base URL, where `<origin>` is the origin it
+reached the server on, and uses plain version 1 with no capability: no capability route such as `/share` and no
+request member a capability adds. It ignores members a capability adds to answers, such as `never_synced`, because a
+server that does not advertise a capability makes no promise about them. Any other failure (no connection, `429`,
+`5xx`) is not an absent document: the client tries again before it decides. A document found later applies from then
+on.
+
 MCP capabilities defined for version 1:
 
 | Name | Use |
@@ -449,8 +457,17 @@ Sync capabilities defined for version 1:
     `{operation_id, epoch, request, item_id, object, status, code, message, team_root, reference, record, at}`;
     `reference` names the team entry when merged. A later single-item share of the same `item_id` by the same account
     replaces only that account's own earlier team entry.
+  - `request` is the request identity: the lowercase hexadecimal SHA-256 of the RFC 8785 canonical JSON (JCS) of
+    `{"path": "/api/sync/v1/share", "request": <request>}`, where `path` is always that string, whatever the client's
+    sync base URL and the URL it called, and `<request>` is the whole request body as sent, `schema` and `objects`
+    included. A client can compute it before sending and compare it with the answer to know which request a receipt
+    answers.
   - The operation key follows section 9: the identical request returns the original answer, the same key with another
     request is `IDEMPOTENCY_MISMATCH`, and a changed epoch is `SYNC_EPOCH_CHANGED`.
+  - The vectors in `contracts/test-fixtures/sync/v1-capabilities/share.json` hold a `merged` share of a verified entry
+    with its quotation, source revision and chunk, its identical repeat with the same receipt, and a `rejected` share
+    (`SHARE_QUOTE_MISMATCH`), each with its request identity; `state.json` holds a `personal-sync-state@1` with
+    `never_synced: true` and the same state from a server without `first-sync-notice`.
 - **`team-spaces`.** The server keeps one knowledge space and one memory for each team. circle-hub names the capability
   once it serves team spaces (model 42, decision 150); the team with id `team` is the team space it always had.
   - `personal-sync-state@1` (`GET /state`) carries `teams`: `[{team, name}]`, sorted by `team`, only the teams the

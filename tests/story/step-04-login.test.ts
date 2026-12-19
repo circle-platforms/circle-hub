@@ -163,7 +163,7 @@ test('S04-2 一个合格的密码被接受：改完用新密码登录，初始�
   assert.match(visibleText(changed.body), /密码已修改/);
   const next = await hub.browser().signIn(member.name, STRONG_PASSWORD);
   assert.equal(next.status, 303);
-  assert.equal(next.headers.location, '/console/me', '成员登录后进“我能做的事”，不再被要求改密码');
+  assert.equal(next.headers.location, '/console/overview', '用户登录后进总览，不再被要求改密码');
   assert.equal((await hub.browser().signIn(member.name, member.initialPassword)).status, 401, '初始密码作废');
 });
 

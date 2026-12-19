@@ -97,6 +97,6 @@ test('entry versions keep the clientInfo declared in their own Mcp-Session-Id; a
  const declaration=(await hub.records.store.find<{call:string;client:unknown;mcp_session:string;session:string}>({kind:'action',key:'mcp.client.session',value:owner.user.id+'/'+token+'/'+issued,limit:5})).items.find(r=>r.schema==='mcp-client-declaration@1');
  assert.equal(declaration?.body.call,line.digest);assert.equal(declaration?.body.session,'synthetic-circle-session');assert.deepEqual(declaration?.body.client,{name:'hub-test-real',version:'0.0.0'});assert.equal(declaration?.provenance,'declared');
  const browser=await openConsole(hub,owner.token),page=(path:string)=>browser.get('/console/knowledge/space?'+new URLSearchParams({space:owner.user.id,root:view.root,path,entry:view.body.entries.find(e=>e.path===path)!.entry}));
- const shown=await page('/notes');assert.equal(shown.status,200);assert.match(shown.body,/写入来源/);assert.match(shown.body,/hub-test-real 0\.0\.0/);assert.match(shown.body,/MCP initialize clientInfo/);assert.doesNotMatch(shown.body,/自报|Circle 客户端/);
+ const shown=await page('/notes');assert.equal(shown.status,200);assert.match(shown.body,/hub-test-real[^\n]{0,80}新建了条目/);assert.match(shown.body,/hub-test-real 0\.0\.0/);assert.match(shown.body,/MCP initialize clientInfo/);assert.doesNotMatch(shown.body,/自报|Circle 客户端/);
  for(const path of ['/unbound','/forged']){const plain=await page(path);assert.equal(plain.status,200);assert.match(plain.body,/>客户端</);assert.doesNotMatch(plain.body,/hub-test-real|synthetic-second-client/);}
 });

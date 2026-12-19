@@ -5,12 +5,12 @@ import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {decodePersonalSyncObject} from '../../contracts/src/sync-canonical.ts';
-import {PersonalSyncResult,PersonalSyncState,PersonalSyncSessionReply,PERSONAL_SYNC_HTTP_ROUTES} from '../../contracts/src/sync.ts';
+import {PersonalSyncResult,PersonalSyncState,PersonalSyncSessionReply,PersonalSyncShareResult,PERSONAL_SYNC_HTTP_ROUTES,PERSONAL_SYNC_CAPABILITY_ROUTES} from '../../contracts/src/sync.ts';
 import {requestHttp} from './support/console.ts';
 import {createTestHub} from '../../hub/server/testing-real.ts';
 import {encodePersonalSyncObject} from '../../contracts/src/sync-canonical.ts';
 import {SyncObjectKindSchema} from '../../contracts/generated/vocabulary.ts';
-import {sha256Hex} from '../../hub/records/api.ts';
+import {sha256Hex,canonicalize} from '../../hub/records/api.ts';
 import {connect} from './support/mcp.ts';
 
 test('two clients resume one account transport without publishing staged memory or bypassing six-tool and purge boundaries',async t=>{
@@ -89,7 +89,7 @@ test('a purge also removes the personal original a run cited; the run shows its 
  assert.equal(await hub.records.artifacts.sourceForRun(owner.principal,source.body.sha256,run.out.run!.run,{record:source.digest}),null,'the run-held copy is gone');assert.equal(await hub.records.objects.get(source.body.sha256),null);
  const detail=await hub.hub.runs.getRun(owner.principal,run.out.run!.run);assert.deepEqual(detail?.grounds_purged?.map(row=>row.reference),['src:'+source.body.sha256]);
  assert.deepEqual((await hub.records.store.get(stored.digest))?.body,stored.body,'the run record is unchanged');
- const page=await browser.task(run.out.run!.run);assert.equal(page.status,200);assert.match(page.body,/data-grounds-purged><strong>根据不可用<\/strong>；运行引用的私人原文已随所有者清除 Hub 上的私人空间而清除（1 项来源）/);
+ const page=await browser.task(run.out.run!.run);assert.equal(page.status,200);assert.match(page.body,/data-grounds-purged>.*?<span class="ch-banner-text"><strong>根据不可用<\/strong>；运行引用的私人原文已随所有者清除 Hub 上的私人空间而清除（1 项来源）/s);
  assert.equal(await hub.hub.runs.getRun(hub.admin.principal,run.out.run!.run),null);assert.equal(await hub.records.artifacts.sourceForRun(other.principal,source.body.sha256,run.out.run!.run,{record:source.digest}),null);assert.equal(await hub.records.artifacts.mayDeclareUpload(owner.principal,source.digest),false);
 });
 
@@ -154,4 +154,21 @@ test('frozen HTTP source vectors preserve original bytes and reverify a fabricat
  await w.upload(session.session_id,initial.epoch,['wrong-quotation','unverified-entry','knowledge-unverified-page','knowledge-unverified'].map(w.id));const badReply=await w.commit(session.session_id,good.state,w.id('knowledge-unverified'));assert.equal(badReply.status,200,badReply.body);const bad=PersonalSyncResult.parse(badReply.json),observed=bad.verification.find(row=>row.object===w.id('unverified-entry'));assert.equal(observed?.status,exchange.knowledge.wrong_quote_status);assert.ok(observed?.codes.includes(exchange.knowledge.wrong_quote_code));
  const latest=await spaces.current(w.owner.user.id);assert.ok(latest);assert.equal(latest.body.entries.length,1);const rechecked=await spaces.entry(w.owner.principal,latest.root,'/',latest.body.entries[0].entry);assert.equal(rechecked?.row.status,exchange.knowledge.wrong_quote_status);
  const downloaded=await w.call('/sessions/'+session.session_id+'/download',{epoch:initial.epoch,objects:[w.id('source-bytes')]});assert.equal(downloaded.status,200,downloaded.body);const raw=decodePersonalSyncObject(Buffer.from(downloaded.json.objects[0].bytes_base64,'base64'),w.id('source-bytes'));assert.equal(raw.kind,'bytes');if(raw.kind==='bytes')assert.equal(raw.body.bytes_base64,exchange.knowledge.raw_base64);
+});
+
+test('the frozen single-item share vectors hold against a real Hub: identity, merged and rejected receipts, the identical repeat, and never_synced unchanged by a share',async t=>{
+ const w=await exchangeHub(t),vectors=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/share.json',import.meta.url),'utf8')),states=JSON.parse(readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/state.json',import.meta.url),'utf8'));
+ const initial=await w.state();assert.equal(initial.never_synced,states.states[0].body.never_synced,'a fresh account has never synced');
+ const answers=new Map<string,string>();
+ for(const row of vectors.cases){
+  // The vectors carry a synthetic epoch; the account's own epoch takes its place and the identity follows the formula.
+  const request={...row.request,epoch:initial.epoch},identity=sha256Hex(canonicalize({path:PERSONAL_SYNC_CAPABILITY_ROUTES.share.path,request}));
+  assert.equal(sha256Hex(canonicalize({path:vectors.identity.path,request:row.request})),row.request_identity,row.name+': the vector identity is the formula of the server');
+  const reply=await w.call('/share',request);assert.equal(reply.status,200,reply.body);const answer=PersonalSyncShareResult.parse(reply.json);
+  assert.equal(answer.request,identity,row.name);
+  for(const key of ['operation_id','item_id','object','status','code','message'] as const)assert.deepEqual(answer[key],row.answer[key],row.name+': '+key);
+  assert.equal(answer.reference===null,row.answer.reference===null);assert.equal(answer.team_root===null,row.answer.team_root===null);
+  if(row.repeats)assert.equal(reply.body,answers.get(row.repeats),'the identical request returns the original answer byte for byte');else answers.set(row.name,reply.body);
+ }
+ const after=await w.state();assert.equal(after.never_synced,true,'a single-item share is not a sync of the personal space');assert.equal(after.state_version,initial.state_version);
 });

@@ -200,6 +200,10 @@ test('max device rounds, delivery volume exclusion, and single-case --autoid for
   assert.deepEqual([maxWorld.deviceRuns.n, rMax.status, (maxWorld.delivered[0]!.notes.cases as any)[autoidOf(0)].round], [MAX_ROUNDS, 'done', MAX_ROUNDS]);
   const volWorld = await makeWorld({ cases: 2, verdict: (_r, a) => (a === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) }), rVol = await volWorld.run(startArgs());
   assert.deepEqual([volWorld.deviceRuns.n, rVol.status, existsSync(join('deliver-1', 'open-compile.json')), Object.keys(volWorld.delivered[0]!.notes.cases as any)], [MAX_ROUNDS + 1, 'done', true, [autoidOf(1)]]);
+  // The delivery volumes follow the rounds: one case never passes, the next fails the first volume (run 4), the next the second (run 5), and the third volume delivers the last.
+  const failsAt: Record<string, (run: number) => boolean> = { [autoidOf(0)]: (run) => run <= MAX_ROUNDS, [autoidOf(1)]: (run) => run === MAX_ROUNDS + 1, [autoidOf(2)]: (run) => run === MAX_ROUNDS + 2 };
+  const volumes = await makeWorld({ cases: 4, verdict: (run, autoid) => (failsAt[autoid]?.(run) ? 'fail' : 'pass'), assemble: () => assembled(4, 1) }), rVolumes = await volumes.run(startArgs());
+  assert.deepEqual([volumes.deviceRuns.n, rVolumes.status, [1, 2, 3, 4].map((n) => existsSync(join(`deliver-${n}`, 'open-compile.json')))], [MAX_ROUNDS + MAX_VOLUMES, 'done', [true, true, true, false]]);
   const autoWorld = await makeWorld({}), rAuto = await autoWorld.run(startArgs({ autoid: autoidOf(3) }));
   assertMatchesWorkflowCommands(autoWorld.commands);
   assert.deepEqual([rAuto.status, word(autoWorld.commands.find((c) => toolOf(c) === 'open-compile.ts')!, '--autoid'), readJson('open-compile.json').autoid], ['done', autoidOf(3), autoidOf(3)]);

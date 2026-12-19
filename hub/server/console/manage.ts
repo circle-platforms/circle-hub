@@ -1,3 +1,4 @@
+import { commandBlock, issuedToken } from './presentation.ts';
 import {UNREPORTED_CLIENT} from './client-provenance.ts';
 import {technicalCode} from './presentation.ts';
 // The console's management (owner decision 122): administrators manage users and tokens, task packs, resources, secrets and
@@ -26,16 +27,19 @@ import { discoverPackBundle, formatMissingDependencies, PackBundleError, planPac
 import { NEUTRAL, neutralPage } from './context.ts';
 import { stagedDigest, type PackStaging, type StagedBundleItem, type StagedPack } from './staging.ts';
 import { checkSetupCode, removeSetupCode } from '../setup-code.ts';
-import { code, html, link, liveModule, page, pre, section, table, type Html, type PageChrome } from './html.ts';
+import { code, html, link, liveModule, page, type Html, type PageChrome } from './html.ts';
 import { circleEntry, componentEntriesNote, originOf } from './context.ts';
-import { callout, card, chip, stepper, when } from './ui.ts';
+import { box, button, callout, chip, listTable, stepper, when } from './ui.ts';
 import type { PageContext, PageResult } from './context.ts';
-import { errorLine, postForm, selectControl } from './components.ts';
+import { errorLine, notice, postForm, selectControl, submitButton } from './components.ts';
 import { UploadError, unpackZip } from './upload.ts';
 import { packHome, publication, publishingKind } from './pack-display.ts';
 import { buildRegisteredAction, registeredActionForm, type RegisteredActionName } from './command-form.ts';
 import { UsageError } from '../errors.ts';
 import { field } from './presentation.ts';
+import { BASE } from 'circle-design/base';
+import { btnClass } from 'circle-design/components/button';
+import { listClass } from 'circle-design/components/list-row';
 
 /** A form's fields, trimmed; absent fields are the empty string. */
 export type Form = { get(name: string): string };
@@ -199,8 +203,8 @@ export const ACTIONS: Record<string, Action> = {
   'pack-activate': { title: '启用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-activate', form) },
   'pack-deactivate': { title: '停用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-deactivate', form) },
   'executor-disable': { title: '停用执行器', back: RESOURCES, build: (form) => fromRegistration('executor-disable', form) },
-  'executor-add': { title: '登记测试环境执行器', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-add', form) },
-  'executor-update': { title: '更新测试环境执行器', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-update', form) },
+  'executor-add': { title: '登记测试环境', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-add', form) },
+  'executor-update': { title: '更新测试环境的定义', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-update', form) },
   // Only the input documents of the stored definition change (`executor documents`): the lines of the form are the
   // `<slot>=<document>` words of the command and the slots to drop its `--remove`. The command refuses what does not hold.
   'executor-documents': {
@@ -228,7 +232,7 @@ export const ACTIONS: Record<string, Action> = {
       const listed = form.get('executors').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       const single = form.get('executor').trim();
       const ids = listed.length > 0 ? listed : single === '' ? [] : [single];
-      if (ids.length === 0) throw new FormError('请选择测试环境执行器');
+      if (ids.length === 0) throw new FormError('请选择测试环境');
       const team = form.get('team').trim();
       const user = form.get('user').trim();
       if ((team === '') === (user === '')) throw new FormError('请选择团队或账户之一');
@@ -238,7 +242,7 @@ export const ACTIONS: Record<string, Action> = {
     },
   },
   'executor-unassign': {
-    title: '撤回测试环境分配',
+    title: '收回测试环境的分配',
     back: `${RESOURCES}?tab=environments`,
     active: 'connections',
     build: (form) => {
@@ -507,15 +511,18 @@ export class JobStore {
 // ---------------------------------------------------------------- rendering
 
 /** A POST form to an action of this console, with the session's CSRF token. */
-export function actionForm(name: string, csrf: string, fields: Html | string, submit: string, options: { multipart?: boolean; inline?: boolean; primary?: boolean; kind?: PackKind } = {}): Html {
+export function actionForm(name: string, csrf: string, fields: Html | string, submit: string, options: { multipart?: boolean; inline?: boolean; primary?: boolean; kind?: PackKind; stay?: string } = {}): Html {
   const kindQuery = options.kind && options.kind !== 'workflow' ? `?kind=${encodeURIComponent(options.kind)}` : '';
   return postForm({
     action: `/console/admin/do/${name}${kindQuery}`,
     csrf,
     fields,
     submit,
+    // In a row of a table the button is the small one, so that the row keeps the height of its words.
+    actions: options.inline ? submitButton(submit, { small: true, secondary: options.primary !== true }) : undefined,
     primary: options.primary === true,
     multipart: options.multipart,
+    stay: options.stay,
   });
 }
 
@@ -586,15 +593,26 @@ export async function displayCommandLine(ctx: PageContext, argv: readonly string
   return ['circle-hub', ...parts].join(' ');
 }
 
+/** The way back from a page that tells what came of an action. */
+const backTo = (path: string): Html => html`<div class="${BASE.actions}">${button(path, '返回')}</div>`;
+
 function outputStreams(run: CommandRun, scrub: boolean): Html {
   const stdout = scrub ? scrubInternalIds(run.stdout.join('\n')) : run.stdout.join('\n');
   const stderr = scrub ? scrubInternalIds(run.stderr.join('\n')) : run.stderr.join('\n');
-  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+  return html`${stdout.length > 0 ? commandBlock(stdout) : ''}${stderr.length > 0 ? html`<pre class="${BASE.failed}"><code>${stderr}</code></pre>` : ''}`;
 }
 
-function runLines(run: CommandRun, notice: string | null): Html {
-  return html`<p class="${run.code === 0 ? 'ok' : 'error'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
-${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}${outputStreams(run, true)}`;
+/** An access token as the records write one (32 random bytes in base64url), alone on its line of a command's output. */
+const TOKEN_LINE = /^[A-Za-z0-9_-]{43}$/;
+
+function runLines(run: CommandRun, once: string | null): Html {
+  const at = once === null || run.code !== 0 ? -1 : run.stdout.findIndex((line) => TOKEN_LINE.test(line));
+  if (once !== null && at !== -1) {
+    return html`<p class="ok">${uiLabelOf('action_result', 'completed')}（退出码 ${run.code}）</p>
+<div class="hub-stack">${outputStreams({ ...run, stdout: run.stdout.filter((_, index) => index !== at) }, true)}${issuedToken('issued-token', run.stdout[at], once)}</div>`;
+  }
+  return html`<p class="${run.code === 0 ? 'ok' : BASE.failed}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
+${once !== null && run.code === 0 ? html`${notice(html`${once}`)}` : ''}${outputStreams(run, true)}`;
 }
 
 /** The chrome of a management result: the place of the navigation the action belongs to. */
@@ -608,49 +626,49 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
   const last = steps[steps.length - 1].run;
   const several = !('code' in runs);
   const body = html`${await Promise.all(steps.map(async (step, index) => several
-    ? card({ title: `第 ${index + 1} 步`, meta: html`<code>${await displayCommandLine(ctx, step.argv, form)}</code>` }, runLines(step.run, action.once === true ? onceNotice(step.argv) : null))
-    : card(null, runLines(step.run, action.once === true ? action.onceNotice ?? TOKEN_ONCE : null))))}`;
+    ? box({ title: `第 ${index + 1} 步`, meta: html`<code>${await displayCommandLine(ctx, step.argv, form)}</code>` }, runLines(step.run, action.once === true ? onceNotice(step.argv) : null))
+    : box(null, runLines(step.run, action.once === true ? action.onceNotice ?? TOKEN_ONCE : null))))}`;
   const trust = ctx.secure ? '首次连接时检查页眉或登录页上的 SHA-256 指纹并确认一次即可，无需手动导入证书。' : '';
   const connected = html`<p>${link('/console/team','查看团队')}</p>`;
   const afterMember = last.code !== 0 || action !== ACTIONS['member-add'] || form === undefined
     ? ''
     : form.get('connect') === 'token'
-      ? card({ title: '写入用户的客户端',hint:'把令牌保存为用户客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx))}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
-      : card({ title: '用户的客户端如何连接',hint:'按下面 mcpServers 格式的条目在用户的客户端中填写 MCP 地址。'+trust+'首次连接时，用户在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
+      ? box({ title: '写入用户的客户端',hint:'把令牌保存为用户客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`${commandBlock(circleEntry(originOf(ctx)))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
+      : box({ title: '用户的客户端如何连接',hint:'按下面 mcpServers 格式的条目在用户的客户端中填写 MCP 地址。'+trust+'首次连接时，用户在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`${commandBlock(circleEntry(originOf(ctx), false))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
   const afterSystem = last.code === 0 && action === ACTIONS['system-add'] && form !== undefined && (form.get('audience') === 'none' || form.get('audience') === '')
-    ? card({ title: '使用对象' }, html`<p>还没有分配，暂时谁都不能使用。可在连接页或团队页再分配。</p>`)
+    ? box({ title: '使用对象' }, html`<p>还没有分配，暂时谁都不能使用。可在连接页或团队页再分配。</p>`)
     : '';
   const after = html`${afterMember}${afterSystem}`;
   return {
     status: last.code === 0 ? 200 : last.code === 2 ? 400 : 409,
-    body: page({...actionChrome(ctx, action),...(last.code===0?{notice:doneNotice(action.title)}:{})}, html`<div class="ch-section">${body}${after}</div><p>${link(action.back, '返回')}</p>`),
+    body: page({...actionChrome(ctx, action),...(last.code===0?{notice:doneNotice(action.title)}:{})}, html`<div class="hub-stack">${body}${after}</div>${backTo(action.back)}`),
   };
 }
 
 export function formErrorPage(ctx: PageContext, action: Action, message: string): PageResult {
-  return { status: 400, body: page(actionChrome(ctx, action), html`${card(null, errorLine(message))}<p>${link(action.back, '返回')}</p>`) };
+  return { status: 400, body: page(actionChrome(ctx, action), html`${box(null, errorLine(message))}${backTo(action.back)}`) };
 }
 
 const jobState = (job: Job): Html => chip(uiLabelOf('action_result', job.result === null ? 'unknown' : job.result.code === 0 ? 'completed' : 'error'), job.result === null ? 'unknown' : job.result.code === 0 ? 'pass' : 'fail');
 
 export function jobsSection(jobs: readonly Job[]): Html {
-  return section('后台任务', table(['开始', '任务', '发起人', '状态'], jobs.map((job) => [
-    when(job.started),
-    link(`/console/admin/jobs/${job.id}`, `${job.title}：${job.argv.slice(2).join(' ')}`),
-    job.by,
-    html`${jobState(job)}${job.finished === null ? '' : html` <span class="ch-meta">${when(job.finished)}</span>`}`,
-  ]), '尚无后台任务'));
+  return box({ title: '导入进度', hint: 'Hub 重启后不再列出之前的任务，它们导入的内容保留。' }, listTable(jobs, [
+    { head: '任务', min: 'sm', cell: (job) => link(`/console/admin/jobs/${job.id}`, `${job.title}：${job.argv.slice(2).join(' ')}`) },
+    { head: '发起人', nowrap: true, cell: (job) => job.by },
+    { head: '开始', nowrap: true, cell: (job) => when(job.started) },
+    { head: '状态', nowrap: true, cell: jobState },
+  ]), { flush: true });
 }
 
 export function jobPage(ctx: PageContext, job: Job | undefined): PageResult {
-  const chrome = ctx.chrome('后台任务', { active: 'knowledge', sub: html`${link('/console/operations/knowledge', '导入公共知识')} · 后台任务`, hint:'命令结果尚未返回时显示未知；结果返回后更新本页。服务重启后不再列出之前的后台任务，它们写下的记录保留。' });
-  if (job === undefined) return { status: 404, body: page(chrome, html`${card(null, html`<p>没有这个任务</p>`)}<p>${link('/console/operations/knowledge', '返回')}</p>`) };
+  const chrome = ctx.chrome('后台任务', { active: 'knowledge', facts: [link('/console/operations/knowledge', '导入公共知识'), '后台任务'], hint:'命令结果尚未返回时显示未知；结果返回后更新本页。服务重启后不再列出之前的后台任务，它们写下的记录保留。' });
+  if (job === undefined) return { status: 404, body: page(chrome, html`${box(null, html`<p>没有这个任务</p>`)}${backTo('/console/operations/knowledge')}`) };
   const state = job.result === null
-    ? html`<p class="notice">尚未收到命令执行结果</p>`
+    ? html`${notice(html`尚未收到命令执行结果`)}`
     : runLines(job.result, null);
   return {
     status: 200,
-    body: page(chrome, html`${liveModule('job', ['import.progress'], card({ title: job.title, tail: jobState(job), meta: html`发起人 ${job.by} · 开始于 ${when(job.started)}` }, html`<p>${code(job.argv.join(' '))}</p>${state}`), { job: job.id })}<p>${link('/console/operations/knowledge', '返回')}</p>`),
+    body: page(chrome, html`${liveModule('job', ['import.progress'], box({ title: job.title, tail: jobState(job), meta: html`发起人 ${job.by} · 开始于 ${when(job.started)}` }, html`<p>${code(job.argv.join(' '))}</p>${state}`), { job: job.id })}${backTo('/console/operations/knowledge')}`),
   };
 }
 
@@ -709,7 +727,7 @@ export interface PublishStageResult {
 
 /** Renders an ordered pack list when staging or checking a multi-pack bundle. */
 export function bundleSummaryList(items: readonly StagedBundleItem[]): Html {
-  return html`<ul class="ch-plain-list">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
+  return html`<ul class="${listClass({ plain: true })}">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="${BASE.meta}">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
 }
 
 /**
@@ -814,12 +832,16 @@ const publishAction = (ctx: PageContext, kind: PackKind = publishingKind(ctx)): 
   ...publication(ctx, kind), build: () => { throw new FormError('请上传发布内容'); },
 });
 const PACK_STEP_NAMES = ['上传', '发布校验', '发布', '完成'] as const;
+/** The steps after 发布校验: staged, 发布 is next; the same content already published, every step is done; otherwise
+ *  发布校验 is the step that failed (its errors, or a stage that could not be saved). */
+const stagedSteps = (result: { stage: unknown; published: unknown }): Html =>
+  result.stage !== null ? stepper(PACK_STEP_NAMES, 2) : result.published !== null ? stepper(PACK_STEP_NAMES, PACK_STEP_NAMES.length) : stepper(PACK_STEP_NAMES, 1, { failed: true });
 
 /** The 发布 and 放弃 forms of a stage, with the session's CSRF token. */
 export function stageForms(stage: StagedPack, csrf: string): Html {
   const options = { inline: true, kind: stage.kind };
   const id = html`<input type="hidden" name="stage" value="${stage.id}">`;
-  return html`<div class="ch-actions">${actionForm('pack-publish', csrf, id, '发布', { ...options, primary: false })}${actionForm('pack-discard', csrf, id, '放弃', options)}</div>`;
+  return html`<div class="${BASE.actions}">${actionForm('pack-publish', csrf, id, '发布', { ...options, primary: false })}${actionForm('pack-discard', csrf, id, '放弃', options)}</div>`;
 }
 
 function checkLines(run: CommandRun): Html {
@@ -840,7 +862,7 @@ export function stageResultPage(ctx: PageContext, result: StageResult): PageResu
   const run = result.run!;
   const stage = result.stage;
   const next = stage !== null
-    ? card(
+    ? box(
         { title: '发布', hint: '确认后按依赖顺序写入发布记录；暂存 30 分钟内有效，过期后需重新上传。', tail: chip('等待发布中', 'judgment'), meta: html`暂存至 ${when(new Date(stage.expires).toISOString())}` },
         stage.bundle
           ? html`<p>组合包已按依赖拓扑序暂存 ${technicalCode(`${stage.bundle.length} 个包`)}：</p>${bundleSummaryList(stage.bundle)}${stageForms(stage, ctx.csrf ?? '')}`
@@ -854,7 +876,7 @@ export function stageResultPage(ctx: PageContext, result: StageResult): PageResu
   const status = run.code === 0 ? 200 : run.code === 2 ? 400 : 409;
   return {
     status,
-    body: page(actionChrome(ctx, action), html`${stepper(PACK_STEP_NAMES, stage !== null ? 2 : 1)}<div class="ch-section">${card({ title: '发布校验', meta: code('circle-hub pack publish <文件夹> --stage --dry-run') }, checkLines(run))}${next}</div><p>${link(action.back, '返回')}</p>`),
+    body: page(actionChrome(ctx, action), html`${stagedSteps(result)}<div class="hub-stack">${box({ title: '发布校验', meta: code('circle-hub pack publish <文件夹> --stage --dry-run') }, checkLines(run))}${next}</div>${backTo(action.back)}`),
   };
 }
 
@@ -864,25 +886,25 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
   const ref = `${stage.pack}@${stage.version}`;
   const kind = stage.kind ?? publishingKind(ctx);
   if (kind === 'skill') {
-    return card({ title: '安装这个版本', hint: '通用 skill 发布后须安装精确版本后才可用；沿现有全员规则，不按团队隔离。' },
+    return box({ title: '安装这个版本', hint: '通用 skill 发布后须安装精确版本后才可用；沿现有全员规则，不按团队隔离。' },
       registeredActionForm('pack-install', csrf, '立即安装', { values: { pack: ref }, primary: true }));
   }
   if (kind === 'product') {
-    return card({ title: '启用产品知识来源', hint: '启用后可在“导入公共知识”按产品来源导入。' }, html`${
+    return box({ title: '启用产品知识来源', hint: '启用后可在“导入公共知识”按产品来源导入。' }, html`${
       registeredActionForm('pack-activate', csrf, '启用', { values: { pack: stage.pack }, primary: true })
-    }<p class="ch-meta">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
+    }<p class="${BASE.meta}">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
   }
   if (kind === 'system') {
-    return card({ title: '接入业务系统', hint: '用刚发布的业务系统接入创建连接。' },
-      html`<p><a class="ch-btn ch-btn--primary" href="/console/operations/system?system_pack=${encodeURIComponent(stage.pack)}">立即接入</a></p>`);
+    return box({ title: '接入业务系统', hint: '用刚发布的业务系统接入创建连接。' },
+      html`<p><a class="${btnClass({ variant: 'primary' })}" href="/console/operations/system?system_pack=${encodeURIComponent(stage.pack)}">立即接入</a></p>`);
   }
   if (kind === 'workflow') {
     const teamsApi = (ctx.deps.records as { teams?: { list(by: PageContext['principal']): Promise<Array<{ id: string; name: string; deleted_at: string | null }>> } }).teams;
     const teams = teamsApi === undefined ? [] : (await teamsApi.list(ctx.principal)).filter((row) => row.id !== 'team' && row.deleted_at === null);
     const teamField = teams.length === 0
-      ? html`<p class="ch-meta">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
+      ? html`<p class="${BASE.meta}">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
-    return card({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通用户须通过团队或用户单独分配后才能使用；下拉显示团队名。' },
+    return box({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通用户须通过团队或用户单独分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({
         action: '/console/admin/do/pack-assign-team',
         csrf,
@@ -903,7 +925,7 @@ export async function publishResultPage(ctx: PageContext, result: PublishStageRe
   const follow = run.code === 0 ? await publishFollowUp(ctx, result.stage ?? undefined) : html``;
   return {
     status,
-    body: page(actionChrome(ctx, action), html`${stepper(PACK_STEP_NAMES, run.code === 0 ? 4 : 2)}<div class="ch-section">${card({ title: '发布', meta: code('circle-hub pack publish <文件夹> --stage') }, runLines(run, null))}${follow}</div><p>${run.code === 0 ? html`${link(packHome(result.stage?.kind??publishingKind(ctx)).path,`查看${uiLabelOf('pack_kind',result.stage?.kind??publishingKind(ctx))}`)} · ` : ''}${link(action.back, '返回')}</p>`),
+    body: page(actionChrome(ctx, action), html`${run.code === 0 ? stepper(PACK_STEP_NAMES, PACK_STEP_NAMES.length) : stepper(PACK_STEP_NAMES, 2, { failed: true })}<div class="hub-stack">${box({ title: '发布', meta: code('circle-hub pack publish <文件夹> --stage') }, runLines(run, null))}${follow}</div><p>${run.code === 0 ? html`${link(packHome(result.stage?.kind??publishingKind(ctx)).path,`查看${uiLabelOf('pack_kind',result.stage?.kind??publishingKind(ctx))}`)} · ` : ''}${link(action.back, '返回')}</p>`),
   };
 }
 
@@ -914,14 +936,21 @@ export async function runPackStep(ctx: PageContext, deps: ManageDeps, name: Pack
   const discarded = await discardStage(ctx, deps, form.get('stage'));
   if (discarded === null) return refusedPage(ctx, { status: 404, message: NEUTRAL });
   const action = publishAction(ctx, discarded.kind);
-  return { status: 200, body: page(actionChrome(ctx, action), html`${card(null, html`<p>已放弃暂存的${uiLabelOf('pack_kind',discarded.kind??publishingKind(ctx))} ${technicalCode(`${discarded.pack}@${discarded.version}`)}，暂存内容已删除。</p>`)}<p>${link(action.back, '返回')}</p>`) };
+  return { status: 200, body: page(actionChrome(ctx, action), html`${box(null, html`<p>已放弃暂存的${uiLabelOf('pack_kind',discarded.kind??publishingKind(ctx))} ${technicalCode(`${discarded.pack}@${discarded.version}`)}，暂存内容已删除。</p>`)}${backTo(action.back)}`) };
+}
+
+/** An address of this console, for a form that names where it came from; null for anything else. */
+function consolePath(raw: string): string | null {
+  if (raw === '' || raw.length > 2048 || !raw.startsWith('/console/')) return null;
+  const url = new URL(raw, 'http://hub.invalid');
+  return url.origin === 'http://hub.invalid' && url.pathname.startsWith('/console/') ? url.pathname + url.search : null;
 }
 
 /** Runs one action for `principal` (an administrator) with the session's token; the steps of 发布任务包 go to runPackStep. */
 export async function runAction(ctx: PageContext, deps: ManageDeps, name: string, form: Form, token: string, upload?: Buffer): Promise<PageResult> {
   if (isPackStep(name)) return runPackStep(ctx, deps, name, form, token, upload);
   const action = ACTIONS[name];
-  if (deps.bridge === undefined) return { status: 503, body: page(actionChrome(ctx, action), html`${card(null, errorLine(BRIDGE_MISSING))}<p>${link(action.back, '返回')}</p>`) };
+  if (deps.bridge === undefined) return { status: 503, body: page(actionChrome(ctx, action), html`${box(null, errorLine(BRIDGE_MISSING))}${backTo(action.back)}`) };
   let built: Built[];
   try {
     const made = action.build(form);
@@ -940,9 +969,12 @@ export async function runAction(ctx: PageContext, deps: ManageDeps, name: string
       return done.run;
     });
     deps.log(`控制台后台任务 ${what} 由 ${ctx.principal.name} 发起`);
-    return { status: 202, body: page(actionChrome(ctx, action), html`${card(null, html`<p>已在后台开始，${link(`/console/admin/jobs/${job.id}`, '查看进展')}。Hub 重启时，进行中的任务需重新发起，已写入的内容不受影响。</p>`)}<p>${link(action.back, '返回')}</p>`) };
+    return { status: 202, body: page(actionChrome(ctx, action), html`${box(null, html`<p>已在后台开始，${link(`/console/admin/jobs/${job.id}`, '查看进展')}。Hub 重启时，进行中的任务需重新发起，已写入的内容不受影响。</p>`)}${backTo(action.back)}`) };
   }
   const runs = await runBuiltSteps(bridge, built, token, deps.log, ctx.principal.name);
+  // A form that says where it came from goes back there; what is shown once, and what did not go well, keeps a page of its own.
+  const stay = action.once === true || runs.at(-1)!.run.code !== 0 ? null : consolePath(form.get('return_to'));
+  if (stay !== null) return { status: 303, body: html``, location: stay, notice: doneNotice(action.title) };
   return await resultPage(ctx, action, built.length === 1 ? runs[0].run : runs, form);
 }
 

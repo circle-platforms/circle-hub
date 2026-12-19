@@ -15,7 +15,7 @@ test('run pages retain complete projected string fields as escaped read-only tex
   Object.assign(run.items[0].fields,{plain:long,markup:'<script src="//192.0.2.1/x">原样</script>',number:7,object:{hidden:'NOT_A_STRING_VALUE'}});
   run.version='10.6.1';run.build='Rel_WIDGET_10_6_1_1';
   const deps={
-    runs:{getRun:async()=>({run,latest:null,production:null,submissions:[]})},
+    runs:{listRuns:async()=>({items:[],next:null}),getRun:async()=>({run,latest:null,production:null,submissions:[]})},
     records:{callLog:{query:async()=>({items:[],next:null})}},
   } as unknown as ServerDeps;
   const context:PageContext={deps,principal:{id:run.runner,name:'合成读者',role:'user'},admin:false,url:new URL('http://127.0.0.1/console/runs/'+run.run),
@@ -25,7 +25,7 @@ test('run pages retain complete projected string fields as escaped read-only tex
   assert.equal(response.status,200);assert.match(body,/投影字符串字段/);assert.ok(body.includes(long));
   assert.match(body,/&lt;script src=&quot;\/\/192\.0\.2\.1\/x&quot;&gt;原样&lt;\/script&gt;/);
   const own=LIVE_TAG;assert.ok(withoutNonces(body).includes(own),'the live module of the run page');
-  // Six tabs are six documents: each has the page's own two script tags and no other.
+  // Every view is a document of its own: each has the page's own two script tags and no other.
   assert.doesNotMatch(withoutNonces(body).replaceAll(own,'').replaceAll(THEME_TAGS,''),/<script\b|NOT_A_STRING_VALUE/);assert.match(body,/<details/);
   assert.ok(!body.includes('review_tables'),'the renderer names no workflow-specific field');
 });

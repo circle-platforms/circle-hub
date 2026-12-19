@@ -1,31 +1,31 @@
 import {memberDeletionDialog,memberDeletionProgress,deletionDialogId} from './member-deletion.ts';
 import {spaceCapacityDialog} from './space-capacity.ts';
-import {capacitySummary} from './capacity.ts';
-import {dialog,actionLink,tooltip,field,evidence} from './presentation.ts';
-import {labelOf,uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
+import {actionLink,commandModal,confirmation,evidence,facts,field,formDialog,recordFeed,technical,tooltip} from './presentation.ts';
+import {PERMISSION_ROLE,labelOf,uiLabelOf} from '../../../contracts/generated/vocabulary.ts';
 import {MemberExternalIdentityAudit} from '../../../contracts/src/resources.ts';
 import {commands} from './commands.ts';
 import {memberSpaceMetadata} from './member-space-metadata.ts';
 import {tokensForMembers,assignmentsForMembers} from './member-reads.ts';
-import {connectedClients,clientLabel,ownDisconnect,type ConnectedClient} from './circles.ts';
-import {CLIENT_COLUMNS,clientRow,clientInspector,noClients,heldOccupancyForEnvironment,unassignOccupancyFields} from './connections.ts';
+import {connectedClients,connectionText,clientLabel,type ConnectedClient} from './circles.ts';
+import {CLIENT_COLUMNS,heldOccupancyForEnvironment,unassignOccupancyFields} from './connections.ts';
 import type { ExecutorView } from '../api.ts';
-import {code,definitions,html,href,link,liveModule,page,pageLayout,table,type Html} from './html.ts';
-import { neutralPage, type PageContext, type PageResult } from './context.ts';
-import { count, emptyBlock, postForm, segments, selectControl } from './components.ts';
-import {box,button,card,chip,commandLink,commandModal,when,type CommandDialog} from './ui.ts';
-import { registeredActionForm } from './command-form.ts';
+import type { PackListing } from '../../ports.ts';
+import {code,html,href,icon,link,liveModule,page,pageLayout,type Html} from './html.ts';
+import { hereOf, neutralPage, type PageContext, type PageResult } from './context.ts';
+import { checkbox, count, emptyBlock, postForm, selectControl } from './components.ts';
+import {board,box,button,chip,listTable,rowList,when} from './ui.ts';
 import {actionForm} from './manage.ts';
+import { byId, shownVersion } from './pack-listing.ts';
+import { workflowPath } from './routes.ts';
 import {RESOURCE_AUDIENCE} from './team-actions.ts';
+import { teamTabs } from './team-tabs.ts';
 import {memberCapabilitiesHref} from './member-capabilities.ts';
-import type {Team,TeamAssignments,TeamMember,TeamRow,Teams} from '../../records/api.ts';
+import type {Team,TeamAssignments,TeamMember,TeamRow,Teams,TokenInfo,User} from '../../records/api.ts';
+import { BASE } from 'circle-design/base';
 
 const EXECUTOR_OBJECT = /^exe_[0-9a-hjkmnp-tv-z]{26}$/;
 const isExecutorObject = (id: string): boolean => EXECUTOR_OBJECT.test(id);
 
-const TEAM_TABS=['members','teams','clients'] as const;
-type TeamTab=typeof TEAM_TABS[number];
-const TEAM_TAB_LABEL:Record<TeamTab,string>={members:'用户',teams:'团队',clients:'已连接的客户端'};
 
 export type ConsoleTeam = Team;
 export type ConsoleTeamRow = TeamRow;
@@ -49,11 +49,6 @@ async function fullNamesOf(ctx: PageContext, userIds: readonly string[]): Promis
   return read ? read.call(ctx.deps.records.principals, userIds).catch(() => new Map<string, string>()) : new Map<string, string>();
 }
 
-function fullNameCell(fullNames: ReadonlyMap<string, string>, userId: string): unknown {
-  const name = fullNames.get(userId);
-  return name === undefined ? '未填写' : evidence(name);
-}
-
 async function membershipsForUsers(ctx: PageContext, teams: Teams | undefined, userIds: readonly string[]): Promise<Map<string, Team[]>> {
   if (!teams) return new Map(userIds.map((id) => [id, []] as const));
   return teams.membershipsMany(ctx.principal, userIds);
@@ -65,228 +60,144 @@ async function packSourcesFor(ctx: PageContext, userId: string): Promise<PackSou
   return auth.packSources ? auth.packSources(ctx.principal, userId) : null;
 }
 
-async function externalIdentityAuditCard(ctx: PageContext, memberId: string): Promise<Html> {
-  if (!ctx.admin || typeof ctx.deps.records.store?.find !== 'function') return html``;
-  const result = await ctx.deps.records.store.find({
-    kind: 'action',
-    key: 'member.external_identity.member',
-    value: memberId,
-    newestFirst: true,
-    limit: 50,
-  });
+/** The bindings of a member's identity in another system, the newest first (administrators only). */
+async function externalIdentityAuditCard(ctx: PageContext, memberId: string): Promise<Html | ''> {
+  if (!ctx.admin || typeof ctx.deps.records.store?.find !== 'function') return '';
+  const result = await ctx.deps.records.store.find({ kind: 'action', key: 'member.external_identity.member', value: memberId, newestFirst: true, limit: 50 });
   const audits = result.items
     .filter((item) => item.schema === 'member-external-identity@1')
     .map((item) => MemberExternalIdentityAudit.safeParse(item.body))
     .filter((parsed): parsed is { success: true; data: ReturnType<typeof MemberExternalIdentityAudit.parse> } => parsed.success)
     .map((parsed) => parsed.data);
-  if (audits.length === 0) return html``;
-  const rows = await Promise.all(
-    audits.map(async (entry) => [
-      when(entry.at),
-      labelOf('external_identity_action', entry.action),
-      entry.reason ? labelOf('external_identity_unbind_reason', entry.reason) : '无',
-      code(entry.issuer.slice(0, 12)),
-      await ctx.userName(entry.by),
-    ]),
-  );
-  return card({ title: '外部身份变更记录' }, table(['时间', '动作', '原因', '来源摘要', '操作人'], rows, '尚无外部身份变更记录'));
+  if (audits.length === 0) return '';
+  return box({ title: '外部身份变更记录' }, recordFeed(await Promise.all(audits.map(async (entry) => ({
+    text: labelOf('external_identity_action', entry.action),
+    detail: [await ctx.userName(entry.by), ...(entry.reason ? [labelOf('external_identity_unbind_reason', entry.reason)] : [])].join(' · '),
+    time: when(entry.at),
+  })))));
 }
 
-function workflowCell(titles: string[], sources: PackSource[] | null, packs: readonly { id: string; title: string }[], adminRole: boolean): unknown {
-  if (adminRole) return '全部工作流';
-  if (sources) {
-    const labels = sources.map((row) => {
-      const title = packs.find((pack) => pack.id === row.pack)?.title ?? '名称暂不可读';
-      return row.via === 'user' ? `${title}（直接）` : `${title}（${row.via.team}）`;
-    });
-    return labels.length ? tooltip(`${count(labels.length)} 个`, labels.join('、')) : '无';
-  }
-  return titles.length ? tooltip(`${count(titles.length)} 个`, titles.join('、')) : '无';
+const nameOf = (user: User): string => user.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : user.name;
+const stateOf = (user: User): Html => chip(uiLabelOf('account_status', user.deleted_at ? 'deleted' : user.disabled ? 'disabled' : 'enabled'), user.deleted_at || user.disabled ? 'plain' : 'pass');
+const workflowsOf = async (ctx: PageContext): Promise<PackListing[]> => [...byId((await ctx.deps.packs.list(ctx.principal)).filter((pack) => pack.kind === 'workflow' && (!pack.space || pack.space === 'team') && !pack.withdrawn)).values()].map(shownVersion);
+const memberPath = (user: string): string => `/console/team/${user}`;
+const connectionsOf = (tokens: readonly TokenInfo[], owner: string) => tokens.filter((token) => token.revoked_at === null).map((token) => ({ token, owner }));
+
+/** The people and the teams of the Hub; with a member's id, the page of that member. */
+export async function teamPage(ctx: PageContext, member?: string): Promise<PageResult> {
+  if (member !== undefined) return memberPage(ctx, member);
+  return ctx.admin && ctx.url.searchParams.get('tab') === 'members' ? membersPage(ctx) : teamsPage(ctx);
 }
 
-/** Selection is resolved exclusively from the same authorized member/device projection as the tables. */
-export async function teamPage(ctx:PageContext,member?:string):Promise<PageResult>{
- const {principals,authorizations}=ctx.deps.records,spaces=ctx.deps.knowledge?.spaces;
- if(member!==undefined&&!ctx.admin&&member!==ctx.principal.id)return neutralPage(ctx);
- if(member===undefined&&!ctx.url.searchParams.get('circle')){
-  const asked=ctx.url.searchParams.get('tab');
-  if(!ctx.admin||(asked!=='members'&&asked!=='clients'))return teamsPage(ctx);
- }
- const users=ctx.admin?await principals.list():[await principals.get(ctx.principal.id)].filter(user=>user!==null);
- const selectedUser=member?users.find(user=>user.id===member):undefined;
- if(member&&!selectedUser)return neutralPage(ctx);
- const packs=(await ctx.deps.packs.list(ctx.principal)).filter(pack=>pack.kind==='workflow'&&!pack.space&&!pack.withdrawn);
- const circleId=ctx.url.searchParams.get('circle'),workflow=ctx.url.searchParams.get('workflow');
- const members:unknown[][]=[],circles:unknown[][]=[],connections:Array<{owner:string;token:Awaited<ReturnType<typeof principals.tokens>>[number]}>=[];
- const clientsOf=new Map<string,number>();
- const teams=teamsApi(ctx);
- const [assignedByUser,tokensByUser,teamsByUser,fullNames]=await Promise.all([
-  assignmentsForMembers(authorizations,users.map(user=>user.id)),
-  tokensForMembers(principals,users.map(user=>user.id)),
-  membershipsForUsers(ctx,teams,users.map(user=>user.id)),
-  fullNamesOf(ctx,users.map(user=>user.id)),
- ]);
- for(const user of users){
-  const assigned=assignedByUser.get(user.id)??[];
-  const name=user.deleted_at?uiLabelOf('account_display_name','deleted_member'):user.name;
-  for(const token of tokensByUser.get(user.id)??[]){
-   if(token.revoked_at!==null||user.disabled||user.deleted_at)continue;
-   connections.push({owner:user.name,token});clientsOf.set(user.id,(clientsOf.get(user.id)??0)+1);
-  }
-  const titles=assigned.map(id=>packs.find(pack=>pack.id===id)?.title??'名称暂不可读'),clients=clientsOf.get(user.id)??0;
-  const belonging=(teamsByUser.get(user.id)??[]).map(team=>team.name).join('、')||'无';
-  members.push([link('/console/team/'+user.id,name),user.deleted_at?'不适用':fullNameCell(fullNames,user.id),uiLabelOf('permission_role',user.role),chip(uiLabelOf('account_status',user.deleted_at?'deleted':user.disabled?'disabled':'enabled'),user.disabled?'plain':'pass'),belonging,user.deleted_at?'不适用':workflowCell(titles,null,packs,user.role==='admin'),clients?`${count(clients)} 个`:'无']);
- }
- const devices:Array<ConnectedClient&{id:string}>=(await connectedClients(ctx.deps.records,connections)).map(client=>({...client,id:client.token.id}));
- for(const device of devices)circles.push(clientRow(device,link(href('/console/team',{circle:device.id}),clientLabel(device))));
- const selectedDevice=circleId?devices.find(device=>device.id===circleId):undefined;
- if(circleId&&!selectedDevice)return neutralPage(ctx);
- const dialogs:CommandDialog[]=[];
- let inspector:Html,confirmations=html``,capacityLine=html``;
- if(selectedDevice){
-  const revoke=commands.tokenRevoke(selectedDevice.token,selectedDevice.owner);
-  if(ctx.admin)dialogs.push(revoke);
-  inspector=html`<div data-inspector-content>${clientInspector(selectedDevice)}<footer class="ch-inspector-actions">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):ownDisconnect(selectedDevice)}</footer></div>`;
- }else if(selectedUser?.deleted_at){
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">用户</span>${chip(uiLabelOf('account_status','deleted'),'plain')}</div><h2 class="ch-panel-title">${uiLabelOf('account_display_name','deleted_member')}</h2>${definitions([['用户编号',selectedUser.id],['删除时间',when(selectedUser.deleted_at)]])}${ctx.admin?await memberDeletionProgress(ctx,selectedUser.id):''}${await externalIdentityAuditCard(ctx,selectedUser.id)}</div>`;
- }else if(selectedUser){
-  const deletion=ctx.admin&&ctx.url.searchParams.get('deletion')==='preview'?await memberDeletionDialog(ctx,selectedUser.id,ctx.url.searchParams.get('handover_to')??undefined):html``;
-  confirmations=html`${confirmations}${deletion}`;
-  const user=selectedUser,assigned=assignedByUser.get(user.id)??[],canPublish=await authorizations.canPublish(user.id);
-  const csrf=ctx.csrf??'';
-  const publish=commands.memberPublish(user.id,canPublish);
-  if(ctx.admin)dialogs.push(publish);
-  const belonging=(teamsByUser.get(user.id)??[]).map(team=>team.name).join('、')||'无';
-  const permissions:Array<[string,unknown]>=[['角色',uiLabelOf('permission_role',user.role)],['所属团队',belonging],['具有发布权',canPublish?'是':'否'],...await memberSpaceMetadata(ctx,user)];
-  if(ctx.admin&&spaces){try{const usage=await spaces.usage(ctx.principal,user.id);confirmations=html`${confirmations}${await spaceCapacityDialog(ctx,user.id,usage)}`;permissions.push(['容量管理',actionLink('#adjust-member-capacity','调整容量…')]);}catch{}}
-  const assignment=packs.find(pack=>pack.id===workflow);
-  if(workflow&&!assignment)return neutralPage(ctx);
-  const sources=await packSourcesFor(ctx,user.id);
-  const usable=(packId:string)=>user.role==='admin'||(sources?sources.some(row=>row.pack===packId):assigned.includes(packId));
-  const rows=packs.map(pack=>{
-   const via=sources?.find(row=>row.pack===pack.id);
-   const mark=usable(pack.id)?'是':'否';
-   const note=via?via.via==='user'?'直接':`团队 ${via.via.team}`:assigned.includes(pack.id)?'直接':'无';
-   return [link('/console/team/'+user.id,pack.title,{workflow:pack.id}),note?`${mark} · ${note}`:mark];
-  });
-  let selectedAssignment=html``;
-  if(assignment&&ctx.admin&&(user.role!=='admin'||assigned.includes(assignment.id))){
-   const hasDirect=assigned.includes(assignment.id);
-   selectedAssignment=card({title:assignment.title},html`<p>${usable(assignment.id)?'可使用':'不可使用'}</p>${registeredActionForm(hasDirect?'pack-unassign':'pack-assign',csrf,hasDirect?'移出使用范围':'加入使用范围',{values:{user:user.id,pack:assignment.id},primary:!hasDirect})}`);
-  }else if(assignment){
-   selectedAssignment=card({title:assignment.title},html`<p>${user.role==='admin'?'可使用（管理员默认可用，无需分配）':usable(assignment.id)?'可使用':'不可使用'}</p>`);
-  }
-  const enableConsequence='启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。未吊销且未过期的客户端访问令牌恢复可用；已关闭的控制台会话需要重新登录。';
-  const disableConsequence='停用后，该用户无法访问 Hub，私人空间冻结，已分享的私人内容暂停访问。团队已取得的内容保留。重新启用后恢复仍有效的分享；不会清除内容或停止远程客户端。';
-  const boundIssuers=ctx.admin&&typeof ctx.deps.records.principals.externalIdentities==='function'?await ctx.deps.records.principals.externalIdentities(user.id):[];
-  const memberOps=ctx.admin?html`<div class="ch-stack" data-member-ops>
-${card({title:'修改角色',hint:'改后从下一次请求生效；不吊销现有会话和客户端令牌。'},registeredActionForm('user-set-role',csrf,'保存角色',{values:{user:user.id,role:user.role},primary:false}))}
-${card({title:user.disabled?'启用账户':'停用账户',meta:user.disabled?enableConsequence:disableConsequence},registeredActionForm(user.disabled?'user-enable':'user-disable',csrf,user.disabled?'启用':'停用',{values:{user:user.id},primary:!!user.disabled}))}
-${boundIssuers.length>0?card({title:'外部扫码身份',meta:`已绑定 ${boundIssuers.length} 项外部身份，解除后原外部身份可立即重新绑定其他账户。`},actionForm('bot-identity-unbind',csrf,html`<input type="hidden" name="user" value="${user.id}">`,'解除外部身份绑定')):''}
-${user.disabled?'':card({title:'签发客户端访问令牌',hint:'新令牌仅在结果页显示一次，只用于连接客户端。'},registeredActionForm('token-issue',csrf,'签发令牌',{values:{user:user.id,label:'客户端'},primary:true}))}
-${card({title:'重置密码',hint:'生成仅显示一次的初始密码；下次登录必须修改。'},registeredActionForm('password-reset',csrf,'重置密码',{values:{user:user.id}}))}
-</div>`:'';
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">用户</span>${chip(uiLabelOf('account_status',user.deleted_at?'deleted':user.disabled?'disabled':'enabled'),user.disabled?'plain':'pass')}</div><h2 class="ch-panel-title">${user.name}</h2>${fullNames.has(user.id)?html`<p class="ch-meta" data-full-name>姓名：${evidence(fullNames.get(user.id)!)}</p>`:''}${card({title:'权限'},definitions(permissions))}${ctx.admin?html`<div class="ch-actions">${link(memberCapabilitiesHref(user.id),'按这个用户的视角看')}${commandLink(publish,'调整发布权…')}</div>`:''}${card({title:'工作流分配'},table([uiLabelOf('pack_kind','workflow'),'可使用'],rows,'尚无工作流',undefined,{selected:packs.findIndex(pack=>pack.id===workflow),hrefs:packs.map(pack=>href('/console/team/'+user.id,{workflow:pack.id}))}))}${selectedAssignment}${memberOps}${await externalIdentityAuditCard(ctx,user.id)}${card({title:'已连接的客户端'},table(CLIENT_COLUMNS,devices.filter(device=>device.token.user===user.id).map(device=>clientRow(device,link(href('/console/team',{circle:device.id}),clientLabel(device)))),noClients(ctx.admin)))}<footer class="ch-inspector-actions">${ctx.admin?html`${actionLink('/console/team/'+user.id+'?deletion=preview#'+deletionDialogId,'删除用户…','danger')}`:''}</footer></div>`;
- }else{
-  const capacity=await teamCapacityUi(ctx);
-  confirmations=html`${confirmations}${capacity.dialog}`;
-  // Decision 151: with nothing selected there is no pane. The member and client counts are the heads of the two lists.
-  capacityLine=capacity.line;
-  inspector=html``;
- }
- const selected=!!selectedUser||!!selectedDevice;
- const asked=ctx.url.searchParams.get('tab');
- const tab:TeamTab=selectedDevice?'clients':selectedUser?'members':asked==='clients'?'clients':'members';
- const counts:Record<TeamTab,number|undefined>={members:users.length,teams:undefined,clients:devices.length};
- const tabs=liveModule('team-tabs',['member.connected'],segments('用户与团队',TEAM_TABS.map(key=>{
-  const path=key==='teams'?'/console/team':href('/console/team',key==='members'?{tab:'members'}:{tab:key});
-  return {href:path,label:TEAM_TAB_LABEL[key],count:counts[key],current:key===tab};
- }),'data-team-tabs'));
- const content=tab==='members'
-  ?html`${capacityLine}${liveModule('members',['member.connected'],box(null,table(['用户名','姓名','角色','状态','所属团队','可用的工作流','客户端'],members,'没有可读的用户',undefined,{selected:users.findIndex(user=>user.id===member),hrefs:users.map(user=>'/console/team/'+user.id)}),{flush:true}))}`
-  :liveModule('member-circles',['member.connected'],box(null,table(CLIENT_COLUMNS,circles,noClients(ctx.admin),undefined,{selected:devices.findIndex(device=>device.id===circleId),hrefs:devices.map(device=>href('/console/team',{circle:device.id}))}),{flush:devices.length>0}));
- return {status:200,body:page(ctx.chrome('团队',{active:'team',hint:'第一个账户是管理员；账户仅由管理员添加，用户权限和工作流分配在此管理。',actions:html`${ctx.admin?'':button(memberCapabilitiesHref(),'我能做的事')}${button('/console/password','修改密码')}${ctx.admin?button('/console/operations/member','添加用户',{primary:true,icon:'plus'}):''}`}),pageLayout(html`<div class="ch-stack" data-team>${tabs}<div class="ch-stack" data-team-tab="${tab}">${content}</div>${selected||tab!=='members'?'':confirmations}</div>`,{inspector:selected?liveModule('team-inspector',['member.connected'],html`${inspector}${confirmations}${dialogs.map(commandModal)}`):null,detail:selected,back:link('/console/team','返回团队',tab==='members'?{tab:'members'}:{tab})}))};
-}
-
-function countCell(value: number | undefined): string {
-  return value === undefined ? '—' : count(value);
-}
-
-async function teamCapacityUi(ctx: PageContext): Promise<{ line: Html; dialog: Html }> {
-  const spaces = ctx.deps.knowledge?.spaces;
-  let usage = null;
-  if (ctx.admin && spaces) { try { usage = await spaces.usage(ctx.principal, 'team'); } catch { usage = null; } }
-  if (!usage) return { line: html``, dialog: html`` };
-  return {
-    line: html`<p class="ch-meta" data-team-capacity>公共空间容量 ${capacitySummary(usage)} · <a href="#adjust-team-capacity">调整容量…</a></p>`,
-    dialog: await spaceCapacityDialog(ctx, 'team', usage),
+/** Every account, a row each: who it is, which teams and workflows it has and how many clients it connected. */
+async function membersPage(ctx: PageContext): Promise<PageResult> {
+  const { principals, authorizations } = ctx.deps.records, users = (await principals.list()).filter((user) => !user.deleted_at), ids = users.map((user) => user.id);
+  const [packs, assigned, tokens, teams, fullNames] = await Promise.all([workflowsOf(ctx), assignmentsForMembers(authorizations, ids), tokensForMembers(principals, ids), membershipsForUsers(ctx, teamsApi(ctx), ids), fullNamesOf(ctx, ids)]);
+  const titles = new Map(packs.map((pack) => [pack.id, pack.title]));
+  const workflows = (user: User): unknown => {
+    const names = (assigned.get(user.id) ?? []).map((id) => titles.get(id) ?? '名称暂不可读');
+    return user.role === 'admin' ? '全部' : names.length === 0 ? '' : tooltip(`${count(names.length)} 个`, names.join('、'));
   };
+  const clients = (user: User): number => user.disabled ? 0 : connectionsOf(tokens.get(user.id) ?? [], user.name).length;
+  const list = box(null, listTable(users, [
+    { head: '用户名', min: 'sm', cell: (user) => html`<a href="${memberPath(user.id)}">${user.name}</a>` },
+    { head: '姓名', cell: (user) => fullNames.has(user.id) ? evidence(fullNames.get(user.id)!) : '', skip: users.every((user) => !fullNames.has(user.id)) },
+    { head: '角色', nowrap: true, cell: (user) => uiLabelOf('permission_role', user.role) },
+    { head: '团队', cell: (user) => (teams.get(user.id) ?? []).map((team) => team.name).join('、') },
+    { head: uiLabelOf('pack_kind', 'workflow'), nowrap: true, cell: workflows },
+    { head: '客户端', nowrap: true, cell: (user) => { const n = clients(user); return n === 0 ? '' : `${count(n)} 个`; } },
+    { head: '状态', nowrap: true, cell: stateOf, skip: users.every((user) => !user.disabled) },
+  ], { to: (user) => memberPath(user.id) }), { flush: true });
+  // A deleted account keeps its page, which says how far the removal of its private content went.
+  const deleted = (await principals.list()).filter((user) => user.deleted_at), gone = deleted.length === 0 ? '' : box({ title: '已删除的成员', meta: `${count(deleted.length)} 个` }, rowList(deleted.map((user) => ({ title: nameOf(user), href: memberPath(user.id), time: when(user.deleted_at!) })), { label: '已删除的成员', lined: true, flush: true }), { flush: true });
+  return { status: 200, body: page(ctx.chrome('团队', { active: 'team', actions: button('/console/operations/member', '添加用户', { primary: true, icon: 'plus' }) }), pageLayout(html`<div class="hub-column" data-team>${await teamTabs(ctx, 'members')}<div class="hub-column" data-team-tab="members">${liveModule('members', ['member.connected'], list)}${gone}</div></div>`, { inspector: null })) };
 }
 
+/** One member: the workflows he may use and the clients he connected, beside his account and his space. */
+async function memberPage(ctx: PageContext, member: string): Promise<PageResult> {
+  if (!ctx.admin && member !== ctx.principal.id) return neutralPage(ctx);
+  const { principals, authorizations } = ctx.deps.records, user = await principals.get(member);
+  if (!user) return neutralPage(ctx);
+  const crumbs = ctx.admin ? [{ href: '/console/team', label: '团队' }, { href: href('/console/team', { tab: 'members' }), label: '用户' }] : [{ href: '/console/team', label: '团队' }];
+  if (user.deleted_at) {
+    const body = html`${ctx.admin ? box({ title: '私人内容的清除' }, await memberDeletionProgress(ctx, user.id)) : ''}${await externalIdentityAuditCard(ctx, user.id)}${technical(code(user.id))}`;
+    return { status: 200, body: page(ctx.chrome(nameOf(user), { active: 'team', crumbs, state: stateOf(user), facts: [html`${when(user.deleted_at)} 删除`] }), pageLayout(html`<div class="hub-column">${body}</div>`, { inspector: null })) };
+  }
+  const csrf = ctx.csrf ?? '', stay = hereOf(ctx), me = html`<input type="hidden" name="user" value="${user.id}">`, spaces = ctx.deps.knowledge?.spaces;
+  const [packs, assignments, sources, teams, fullNames, tokens, canPublish, space] = await Promise.all([workflowsOf(ctx), assignmentsForMembers(authorizations, [user.id]), packSourcesFor(ctx, user.id), membershipsForUsers(ctx, teamsApi(ctx), [user.id]), fullNamesOf(ctx, [user.id]), tokensForMembers(principals, [user.id]), authorizations.canPublish(user.id), memberSpaceMetadata(ctx, user)]);
+  const teamNames = new Map((teams.get(user.id) ?? []).map((team) => [team.id, team.name])), direct = new Set((sources ?? []).flatMap((row) => row.via === 'user' ? [row.pack] : [])), has = new Set(assignments.get(user.id) ?? []), clients = user.disabled ? [] : await connectedClients(ctx.deps.records, connectionsOf(tokens.get(user.id) ?? [], user.name));
+  const given = (pack: PackListing): string => [...(direct.has(pack.id) ? ['直接分配'] : []), ...(sources ?? []).flatMap((row) => row.pack === pack.id && row.via !== 'user' ? [`团队 ${teamNames.get(row.via.team) ?? '名称暂不可读'}`] : [])].join('、');
+  const usable = packs.filter((pack) => has.has(pack.id)), rest = ctx.admin ? packs.filter((pack) => !has.has(pack.id)) : [];
+  // What a team gives is taken back on the team's page; here only what was given to this member, and what he lacks.
+  const assign = (pack: PackListing): Html | '' => has.has(pack.id) && !direct.has(pack.id) ? '' : actionForm(direct.has(pack.id) ? 'pack-unassign' : 'pack-assign', csrf, html`${me}<input type="hidden" name="pack" value="${pack.id}">`, direct.has(pack.id) ? '收回' : '分配', { inline: true, stay });
+  const workflowCard = user.role === 'admin' ? box({ title: uiLabelOf('pack_kind', 'workflow') }, html`<p>管理员可以用全部工作流，不用分配。</p>`)
+    : usable.length + rest.length === 0 ? box({ title: uiLabelOf('pack_kind', 'workflow') }, html`<p>${ctx.admin ? '还没有发布工作流。' : '还没有分配工作流。'}</p>`)
+      : box({ title: uiLabelOf('pack_kind', 'workflow'), meta: `可以用 ${count(usable.length)} 个` }, listTable([...usable, ...rest], [
+        { head: '名称', min: 'sm', cell: (pack) => html`<a href="${workflowPath(pack.id)}">${pack.title}</a>` },
+        { head: '怎样得到', cell: (pack) => given(pack) || '没有分配', skip: sources === null },
+        { head: '操作', nowrap: true, cell: assign, skip: !ctx.admin },
+      ]), { flush: true });
+  const clientPath = (client: ConnectedClient): string => href('/console/connections', { circle: client.token.id });
+  const clientCard = clients.length === 0 ? '' : box({ title: '客户端', meta: `${count(clients.length)} 个` }, listTable(clients, [
+    { head: CLIENT_COLUMNS[0], min: 'sm', cell: (client) => html`<a href="${clientPath(client)}">${clientLabel(client)}</a>` },
+    { head: CLIENT_COLUMNS[2], cell: connectionText },
+    { head: CLIENT_COLUMNS[3], nowrap: true, cell: (client) => client.token.last_used_at === null ? '还没有用过' : when(client.token.last_used_at) },
+  ], { to: clientPath }), { flush: true });
+
+  const publish = commands.memberPublish(user.id, canPublish), belonging = teams.get(user.id) ?? [];
+  const account = box({ title: '账户' }, facts([
+    ...(fullNames.has(user.id) ? [['姓名', html`<span data-full-name>${evidence(fullNames.get(user.id)!)}</span>`] as const] : []),
+    ['角色', uiLabelOf('permission_role', user.role)],
+    ['团队', belonging.length === 0 ? '没有加入团队' : html`${belonging.map((team) => html`<div>${link(`/console/team/${team.id}`, team.name)}</div>`)}`],
+    ['发布权', canPublish ? '有，可以发布和更新工作流' : '没有'],
+  ]), ctx.admin ? { foot: html`<div class="${BASE.actions}"><a href="#member-role">更改角色…</a><a href="#${publish.id}">调整发布权…</a></div>` } : {});
+  let capacity: Html | '' = '', capacityDialog: Html | '' = '';
+  if (ctx.admin && spaces) {
+    try { capacityDialog = await spaceCapacityDialog(ctx, user.id, await spaces.usage(ctx.principal, user.id)); } catch { capacityDialog = ''; }
+    capacity = box({ title: '私人空间' }, html`${space.capacity ?? ''}${facts(space.rows)}`, capacityDialog === '' ? {} : { foot: html`<a href="#adjust-member-capacity">调整容量…</a>` });
+  }
+  const bound = ctx.admin && typeof principals.externalIdentities === 'function' ? await principals.externalIdentities(user.id) : [];
+  const identities = bound.length === 0 ? '' : box({ title: '外部扫码身份' }, html`<p>绑定了 ${count(bound.length)} 个</p>`, { foot: html`<a href="#member-unbind">解除绑定…</a>` });
+
+  const actions = !ctx.admin ? button(memberCapabilitiesHref(), '我能做的事') : html`${button(memberCapabilitiesHref(user.id), '能做的事')}${user.disabled ? '' : actionLink('#member-token', '签发令牌…')}${actionLink('#member-password', '重置密码…')}${actionLink('#member-account', user.disabled ? '启用…' : '停用…', user.disabled ? 'secondary' : 'danger')}${actionLink(`${memberPath(user.id)}?deletion=preview#${deletionDialogId}`, '删除…', 'danger')}`;
+  const accountText = user.disabled ? '启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。没有吊销也没有过期的令牌恢复可用；控制台要重新登录。'
+    : '停用后，该用户不能访问 Hub，私人空间冻结，已分享的私人内容暂停访问；团队已取得的内容保留。重新启用后恢复。停用不会清除内容，也不会停止远程客户端。';
+  const dialogs = !ctx.admin ? '' : html`${formDialog('member-role', '更改角色', { action: '/console/admin/do/user-set-role', csrf, stay, submit: '保存', text: '从下一次请求起生效；现有的会话和令牌不变。', fields: html`${me}${field('角色', selectControl('role', PERMISSION_ROLE.map((role) => ({ value: role, label: uiLabelOf('permission_role', role), selected: role === user.role }))))}` })}
+${user.disabled ? '' : formDialog('member-token', '签发访问令牌', { action: '/console/admin/do/token-issue', csrf, submit: '签发', text: '新令牌只在结果页显示一次，只用来连接客户端，不能登录控制台。', fields: html`${me}${field('标签', html`<input name="label" value="客户端" maxlength="200" autocomplete="off">`, '区分同一用户的多个客户端')}` })}
+${confirmation('member-password', '重置密码', html`<p>生成一个只显示一次的初始密码，下次登录必须修改；控制台的会话立即失效。</p>`, postForm({ action: '/console/admin/do/password-reset', csrf, fields: me, submit: '重置密码' }))}
+${confirmation('member-account', `${user.disabled ? '启用' : '停用'}${user.name}`, html`<p>${accountText}</p>`, postForm({ action: `/console/admin/do/${user.disabled ? 'user-enable' : 'user-disable'}`, csrf, stay, fields: me, submit: user.disabled ? '启用' : '停用', danger: !user.disabled }), user.disabled ? {} : { tone: 'danger' })}
+${bound.length === 0 ? '' : confirmation('member-unbind', '解除外部身份绑定', html`<p>解除后，这些外部身份可以马上绑定到别的账户。</p>`, actionForm('bot-identity-unbind', csrf, me, '解除绑定', { stay }), { tone: 'danger' })}
+${capacityDialog}${commandModal(publish)}${ctx.url.searchParams.get('deletion') === 'preview' ? await memberDeletionDialog(ctx, user.id, ctx.url.searchParams.get('handover_to') ?? undefined) : ''}`;
+  const body = html`<div class="hub-column" data-team-member>${liveModule('member', ['member.connected'], board(html`${workflowCard}${clientCard}`, [account, capacity, identities, await externalIdentityAuditCard(ctx, user.id)]))}${dialogs}</div>`;
+  return { status: 200, body: page(ctx.chrome(user.name, { active: 'team', crumbs, actions, ...(user.disabled ? { state: stateOf(user) } : {}) }), pageLayout(body, { inspector: null })) };
+}
+
+/** The teams: an administrator sees what each has, a member the names of his own. */
 export async function teamsPage(ctx: PageContext): Promise<PageResult> {
-  const teams = teamsApi(ctx);
-  const spaces = ctx.deps.knowledge?.spaces;
-  const rows = teams ? listedTeams(await teams.list(ctx.principal)) : [];
-  const detailPath = (id: string) => `/console/team/${id}`;
-  const tableRows = rows.map((row) => {
-    const name = link(detailPath(row.id), row.name);
-    if (!ctx.admin) return [name];
-    return [name, countCell(row.member_count), countCell(row.pack_count), countCell(row.resource_count)];
-  });
-  const columns = ctx.admin ? ['名称', '成员', uiLabelOf('pack_kind', 'workflow'), '业务系统'] : ['名称'];
-  let create = html``, confirmations = html``, capacityLine = html``;
-  if (ctx.admin) {
-    const capacity = await teamCapacityUi(ctx);
-    confirmations = capacity.dialog;
-    capacityLine = capacity.line;
-    create = card({ title: '新建团队', hint: '只有管理员能建团队和管成员。删除时一并撤回该团队名下的分配。' },
-      registeredActionForm('team-create', ctx.csrf ?? '', '新建', { primary: true }));
-    for (const row of rows) {
-      const packs = row.pack_count ?? 0;
-      const resources = row.resource_count ?? 0;
-      const id = `delete-team-${row.id}`;
-      confirmations = html`${confirmations}${dialog(id, '删除团队', html`<p>删除“${row.name}”会一并撤回它名下的分配：工作流 ${count(packs)} 条，业务系统 ${count(resources)} 条。名称可再用，编号不复用。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf: ctx.csrf ?? '', fields: html`<input type="hidden" name="team" value="${row.id}">`, submit: '删除', danger: true }))}`;
-    }
+  const teams = teamsApi(ctx), rows = teams ? listedTeams(await teams.list(ctx.principal)) : [];
+  if (!ctx.admin) {
+    const list = rows.length === 0 ? box(null, emptyBlock({ title: '还没有加入团队', text: '管理员加入后列在这里。' }, { card: true })) : box({ title: '所在的团队' }, rowList(rows.map((row) => ({ lead: icon('users'), title: row.name })), { label: '所在的团队', lined: true, flush: true }), { flush: true });
+    return { status: 200, body: page(ctx.chrome('团队', { active: 'team', actions: button(memberPath(ctx.principal.id), '我的账户') }), pageLayout(html`<div class="hub-column" data-teams>${list}</div>`, { inspector: null })) };
   }
-  const list = rows.length === 0
-    ? emptyBlock({title:'尚无团队',text: ctx.admin ? '新建一个团队后，再把成员、工作流和业务系统分给它。' : '管理员尚未把当前账户加入任何团队。'})
-    : box(null, table(columns, tableRows, '尚无团队', undefined, {
-        hrefs: rows.map((row) => detailPath(row.id)),
-      }), { flush: true });
-  const adminActions = ctx.admin && rows.length > 0
-    ? html`<div class="ch-actions">${rows.map((row) => actionLink(`#delete-team-${row.id}`, `删除 ${row.name}…`, 'danger'))}</div>`
-    : html``;
-  const visibleTabs = ctx.admin ? TEAM_TABS : (['teams'] as const);
-  const tabs = segments('用户与团队', [...visibleTabs].map((key) => ({
-    href: key === 'teams' ? '/console/team' : href('/console/team', { tab: key }),
-    label: TEAM_TAB_LABEL[key],
-    current: key === 'teams',
-  })), 'data-team-tabs');
-  return {
-    status: 200,
-    body: page(ctx.chrome('团队', {
-      active: 'team',
-      hint: ctx.admin
-        ? '管理员新建团队、加减成员、分配工作流与业务系统；删除时撤回该团队名下的分配。'
-        : '只显示当前账户所属团队的名字。',
-      actions: html`${button('/console/password', '修改密码')}${ctx.admin ? button('/console/operations/member', '添加用户', { primary: true, icon: 'plus' }) : ''}`,
-    }), pageLayout(html`<div class="ch-stack" data-teams>${tabs}${capacityLine}${list}${adminActions}${create}${confirmations}</div>`, {})),
-  };
+  const list = rows.length === 0 ? box(null, emptyBlock({ title: '还没有团队', text: '建好团队后，把成员、工作流和业务系统分给它。' }, { card: true })) : box(null, listTable(rows, [
+    { head: '名称', min: 'sm', cell: (row) => html`<a href="${memberPath(row.id)}">${row.name}</a>` },
+    { head: '成员', nowrap: true, cell: (row) => `${count(row.member_count ?? 0)} 人` },
+    { head: uiLabelOf('pack_kind', 'workflow'), nowrap: true, cell: (row) => `${count(row.pack_count ?? 0)} 个` },
+    { head: '业务系统', nowrap: true, cell: (row) => `${count(row.resource_count ?? 0)} 个` },
+  ], { to: (row) => memberPath(row.id) }), { flush: true });
+  const create = formDialog('new-team', '新建团队', { action: '/console/admin/do/team-create', csrf: ctx.csrf ?? '', stay: hereOf(ctx), submit: '新建', fields: field('名称', html`<input name="name" required maxlength="200" autocomplete="off">`) });
+  return { status: 200, body: page(ctx.chrome('团队', { active: 'team', actions: actionLink('#new-team', '新建团队…', 'primary') }), pageLayout(html`<div class="hub-column" data-teams>${await teamTabs(ctx, 'teams')}${list}${create}</div>`, { inspector: null })) };
 }
 
+/** One team: its members and the workflows given to it, beside the business systems and the test environments. */
 export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<PageResult> {
   if (!teamId.startsWith('tm_') || teamId === 'team') return neutralPage(ctx);
   const teams = teamsApi(ctx);
   if (!teams) return neutralPage(ctx);
   const team = await teams.get(ctx.principal, teamId);
   if (!team || team.id === 'team' || team.deleted_at) return neutralPage(ctx);
-  if (!ctx.admin) {
-    return {
-      status: 200,
-      body: page(ctx.chrome(team.name, { active: 'team', hint: '普通用户只看到自己所属团队的名字。', actions: button('/console/team', '返回团队') }),
-        pageLayout(html`<div class="ch-stack" data-team-detail>${card({ title: team.name }, definitions([['名称', team.name]]))}</div>`, { back: link('/console/team', '返回团队') })),
-    };
-  }
+  const crumbs = [{ href: '/console/team', label: '团队' }];
+  if (!ctx.admin) return { status: 200, body: page(ctx.chrome(team.name, { active: 'team', crumbs }), pageLayout(html`<div class="hub-column" data-team-detail>${box(null, html`<p>${team.name}的成员和分配由管理员管理。</p>`)}</div>`, { inspector: null })) };
   const [members, assignments, packs, resources, users] = await Promise.all([
     teams.members(ctx.principal, team.id),
     teams.assignments(ctx.principal, team.id),
@@ -307,69 +218,51 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   const environmentName = (id: string) => executorById.get(id)?.target ?? '名称暂不可读';
   const activeUsers = users.filter((user) => !user.disabled && !user.deleted_at);
   const memberIds = new Set(members.map((row) => row.user.id));
-  const memberRows = members.map((row) => {
-    const name = row.user.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : row.user.name;
-    const status = chip(uiLabelOf('account_status', row.user.deleted_at ? 'deleted' : row.user.disabled ? 'disabled' : 'enabled'), row.user.disabled || row.user.deleted_at ? 'plain' : 'pass');
-    const remove = row.user.deleted_at ? '' : actionForm('team-remove', ctx.csrf ?? '', html`<input type="hidden" name="team" value="${team.id}"><input type="hidden" name="user" value="${row.user.id}">`, '移出', { inline: true });
-    return [link(`/console/team/${row.user.id}`, name), row.user.deleted_at ? '不适用' : fullNameCell(fullNames, row.user.id), uiLabelOf('permission_role', row.user.role), status, when(row.added_at), remove];
-  });
   const assignedPacks = new Set(assignments.packs.filter((row) => !row.body.revoked).map((row) => row.body.object));
-  const assignedObjects = assignments.resources.filter((row) => !row.body.revoked);
-  const assignedBusiness = assignedObjects.filter((row) => !isExecutorObject(row.body.object));
-  const assignedEnvironments = assignedObjects.filter((row) => isExecutorObject(row.body.object));
-  const assignedBusinessIds = new Set(assignedBusiness.map((row) => row.body.object));
-  const teamFields = html`<input type="hidden" name="team" value="${team.id}"><input type="hidden" name="team_label" value="${team.name}">`;
-  const packRows = workflows.map((pack) => {
-    const has = assignedPacks.has(pack.id);
-    return [pack.title, has ? '已分配' : '未分配', actionForm(has ? 'pack-unassign-team' : 'pack-assign-team', ctx.csrf ?? '', html`${teamFields}<input type="hidden" name="pack" value="${pack.id}">`, has ? '撤回' : '分配', { inline: true })];
-  });
-  const resourceRows = assignedBusiness.map((row) => {
-    const id = row.body.object;
-    return [resourceName(id), when(row.body.decided_at), actionForm('resource-unassign', ctx.csrf ?? '', html`<input type="hidden" name="resource" value="${id}"><input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}`, '撤回', { inline: true })];
-  });
-  const envEntries = await Promise.all(assignedEnvironments.map(async (row, index) => {
-    const id = row.body.object, target = environmentName(id), dialogId = `unassign-environment-${index}`;
-    const occupancy = await heldOccupancyForEnvironment(ctx, executorById.get(id) ?? { id, target, endpoint: '', enabled: true, resources: [] }, memberIds);
-    return {
-      dialog: dialog(dialogId, `撤回测试环境分配：${target}`, html`<p>${commands.executorUnassignConsequence}</p>`, postForm({
-        action: '/console/admin/do/executor-unassign', csrf: ctx.csrf ?? '', submit: '确认撤回', danger: true,
-        fields: html`<input type="hidden" name="executor" value="${id}">${teamFields}${unassignOccupancyFields(occupancy)}`,
-      })),
-      row: [target, when(row.body.decided_at), actionLink(`#${dialogId}`, '撤回…', 'danger')],
-    };
+  const assignedObjects = assignments.resources.filter((row) => !row.body.revoked), systems = assignedObjects.filter((row) => !isExecutorObject(row.body.object)), environments = assignedObjects.filter((row) => isExecutorObject(row.body.object));
+  const csrf = ctx.csrf ?? '', stay = hereOf(ctx), teamFields = html`<input type="hidden" name="team" value="${team.id}"><input type="hidden" name="team_label" value="${team.name}">`;
+  const given = workflows.filter((pack) => assignedPacks.has(pack.id)), missing = workflows.filter((pack) => !assignedPacks.has(pack.id));
+  const missingSystems = resources.filter((row) => !systems.some((one) => one.body.object === row.id)), candidates = activeUsers.filter((user) => !memberIds.has(user.id));
+  const openers = (id: string, label: string, n: number): { foot?: Html } => n === 0 ? {} : { foot: html`<a href="#${id}">${label}</a>` };
+
+  const memberCard = members.length === 0 ? box({ title: '成员' }, emptyBlock({ title: '还没有成员', text: '成员可以用分给团队的工作流和业务系统。' }, { card: true })) : box({ title: '成员', meta: `${count(members.length)} 人` }, listTable(members, [
+    { head: '用户名', min: 'sm', cell: ({ user }) => html`<a href="${memberPath(user.id)}">${nameOf(user)}</a>` },
+    { head: '姓名', cell: ({ user }) => fullNames.has(user.id) ? evidence(fullNames.get(user.id)!) : '', skip: members.every(({ user }) => !fullNames.has(user.id)) },
+    { head: '角色', nowrap: true, cell: ({ user }) => uiLabelOf('permission_role', user.role) },
+    { head: '状态', nowrap: true, cell: ({ user }) => stateOf(user), skip: members.every(({ user }) => !user.disabled && !user.deleted_at) },
+    { head: '加入时间', nowrap: true, cell: (row) => when(row.added_at) },
+    { head: '操作', nowrap: true, cell: ({ user }) => user.deleted_at ? '' : actionForm('team-remove', csrf, html`<input type="hidden" name="team" value="${team.id}"><input type="hidden" name="user" value="${user.id}">`, '移出', { inline: true, stay }) },
+  ]), { flush: true });
+  const workflowCard = given.length === 0 ? box({ title: uiLabelOf('pack_kind', 'workflow') }, html`<p>还没有分配。</p>`, openers('give-workflows', '分配工作流…', missing.length)) : box({ title: uiLabelOf('pack_kind', 'workflow'), meta: `${count(given.length)} 个` }, listTable(given, [
+    { head: '名称', min: 'sm', cell: (pack) => html`<a href="${workflowPath(pack.id)}">${pack.title}</a>` },
+    { head: '操作', nowrap: true, cell: (pack) => actionForm('pack-unassign-team', csrf, html`${teamFields}<input type="hidden" name="pack" value="${pack.id}">`, '收回', { inline: true, stay }) },
+  ]), { flush: true, ...openers('give-workflows', '分配工作流…', missing.length) });
+  const systemCard = box({ title: '业务系统', ...(systems.length === 0 ? {} : { meta: `${count(systems.length)} 个` }) }, systems.length === 0 ? html`<p>还没有分配。</p>` : listTable(systems, [
+    { head: '名称', cell: (row) => resourceName(row.body.object) },
+    { head: '操作', nowrap: true, cell: (row) => actionForm('resource-unassign', csrf, html`<input type="hidden" name="resource" value="${row.body.object}"><input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}`, '收回', { inline: true, stay }) },
+  ]), { flush: systems.length > 0, ...openers('give-systems', '分配业务系统…', missingSystems.length) });
+  const withdrawals = await Promise.all(environments.map(async (row, index) => {
+    const id = row.body.object, target = environmentName(id), occupancy = await heldOccupancyForEnvironment(ctx, executorById.get(id) ?? { id, target, endpoint: '', enabled: true, resources: [] }, memberIds);
+    return { target, dialogId: `unassign-environment-${index}`, dialog: confirmation(`unassign-environment-${index}`, `收回测试环境：${target}`, html`<p>${commands.executorUnassignConsequence}</p>`, postForm({
+      action: '/console/admin/do/executor-unassign', csrf, stay, submit: '收回', danger: true,
+      fields: html`<input type="hidden" name="executor" value="${id}">${teamFields}${unassignOccupancyFields(occupancy)}`,
+    }), { tone: 'danger' }) };
   }));
-  const environmentConfirmations = envEntries.map((e) => e.dialog), environmentRows = envEntries.map((e) => e.row);
-  const addCandidates = activeUsers.filter((user) => !memberIds.has(user.id));
-  const addMember = card({ title: '加入成员' }, actionForm('team-add', ctx.csrf ?? '', html`${teamFields}${field('成员', selectControl(
-    'user',
-    addCandidates.map((user) => ({ value: user.id, label: user.name })),
-    addCandidates.length === 0 ? { value: '', label: '没有可加入的账户' } : undefined,
-    { required: true, disabled: addCandidates.length === 0 },
-  ))}`, '加入'));
-  const unassignedBusiness = resources.filter((row) => !assignedBusinessIds.has(row.id));
-  const assignResource = card({ title: '批量分配业务系统', hint: '可一次勾选多个业务系统分给本团队。' }, actionForm('resource-assign', ctx.csrf ?? '', html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${unassignedBusiness.length === 0 ? html`<p class="ch-meta">没有未分配的业务系统。</p>` : html`<div data-fields>${unassignedBusiness.map((row) => html`<label class="check" data-wide-field><input type="checkbox" name="resources" value="${row.id}"> ${row.name}</label>`)}</div>`}`, '分配选中的业务系统', { primary: true }));
-  const packCount = assignedPacks.size;
-  const resourceCount = assignedBusiness.length;
-  const environmentCount = assignedEnvironments.length;
-  const deleteId = 'delete-team-detail';
-  const deleteDialog = dialog(deleteId, '删除团队', html`<p>删除“${team.name}”会一并撤回它名下的分配：工作流 ${count(packCount)} 条，业务系统 ${count(resourceCount)} 条${environmentCount ? html`，测试环境 ${count(environmentCount)} 条` : ''}。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf: ctx.csrf ?? '', fields: teamFields, submit: '删除', danger: true }));
+  const environmentCard = withdrawals.length === 0 ? '' : box({ title: '测试环境', meta: `${count(withdrawals.length)} 个`, hint: '决定用户的“我能做的事”列出哪些测试环境；谁能预订和测试执行由工作流的规则决定。' }, listTable(withdrawals, [
+    { head: '名称', cell: ({ target }) => target },
+    { head: '操作', nowrap: true, cell: ({ dialogId }) => actionLink(`#${dialogId}`, '收回…', 'secondary', { small: true }) },
+  ]), { flush: true });
+
+  const choices = (name: string, rows: readonly { id: string; label: string }[]): Html => html`${rows.map((row) => checkbox({ name, value: row.id, label: row.label }))}`;
+  const dialogs = html`${candidates.length === 0 ? '' : formDialog('add-member', '加入成员', { action: '/console/admin/do/team-add', csrf, stay, submit: '加入', fields: html`${teamFields}${field('成员', selectControl('user', candidates.map((user) => ({ value: user.id, label: user.name })), undefined, { required: true }))}` })}
+${missing.length === 0 ? '' : formDialog('give-workflows', '分配工作流', { action: '/console/admin/do/pack-assign-team', csrf, stay, submit: '分配', fields: html`${teamFields}${choices('packs', missing.map((pack) => ({ id: pack.id, label: pack.title })))}` })}
+${missingSystems.length === 0 ? '' : formDialog('give-systems', '分配业务系统', { action: '/console/admin/do/resource-assign', csrf, stay, submit: '分配', fields: html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${choices('resources', missingSystems.map((row) => ({ id: row.id, label: row.name })))}` })}
+${confirmation('delete-team-detail', '删除团队', html`<p>删除“${team.name}”会一并收回分给它的 ${count(given.length)} 个工作流、${count(systems.length)} 个业务系统${withdrawals.length === 0 ? '' : `、${count(withdrawals.length)} 个测试环境`}。成员的账户不受影响。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf, stay: '/console/team', fields: teamFields, submit: '删除', danger: true }), { tone: 'danger' })}
+${withdrawals.map(({ dialog }) => dialog)}`;
   return {
     status: 200,
-    body: page(ctx.chrome(team.name, {
-      active: 'team',
-      hint: '成员继承所在团队的工作流分配；业务系统按团队或全体分配，没有分配不开放。测试环境分配在本页单独列出。',
-      actions: html`${button('/console/team', '返回团队')}${actionLink(`#${deleteId}`, '删除团队…', 'danger')}`,
-    }), pageLayout(html`<div class="ch-stack" data-team-detail>
-${card({ title: '概况' }, definitions([['名称', team.name], ['成员', count(members.length)], [uiLabelOf('pack_kind', 'workflow'), count(packCount)], ['业务系统', count(resourceCount)], ['测试环境', count(environmentCount)], ['创建时间', when(team.created_at)]]))}
-${card({ title: '成员' }, table(['用户名', '姓名', '角色', '状态', '加入时间', ''], memberRows, '没有成员'))}
-${addMember}
-${card({ title: '工作流分配' }, table([uiLabelOf('pack_kind', 'workflow'), '状态', ''], packRows, '尚无工作流'))}
-${card({ title: '批量分配工作流', hint: '可一次勾选多个工作流分给本团队。' }, actionForm('pack-assign-team', ctx.csrf ?? '', html`${teamFields}${workflows.filter((pack) => !assignedPacks.has(pack.id)).length === 0 ? html`<p class="ch-meta">没有未分配的工作流。</p>` : html`<div data-fields>${workflows.filter((pack) => !assignedPacks.has(pack.id)).map((pack) => html`<label class="check" data-wide-field><input type="checkbox" name="packs" value="${pack.id}"> ${pack.title}</label>`)}</div>`}`, '分配选中的工作流', { primary: true }))}
-${card({ title: '业务系统分配' }, table(['名称', '分配时间', ''], resourceRows, '尚未分配业务系统'))}
-${assignResource}
-${card({ title: '测试环境分配', hint: '测试环境的分配只决定用户的“我能做的事”列出哪些测试环境；谁能预订和测试执行按工作流的分配和预订规则判断。' }, table(['目标', '分配时间', ''], environmentRows, '尚未分配测试环境'))}
-${environmentConfirmations}${deleteDialog}
-</div>`, { back: link('/console/team', '返回团队') })),
+    body: page(ctx.chrome(team.name, { active: 'team', crumbs, facts: [html`${when(team.created_at)} 创建`], actions: html`${actionLink('#delete-team-detail', '删除团队…', 'danger')}${candidates.length === 0 ? '' : actionLink('#add-member', '加入成员…', 'primary')}` }),
+      pageLayout(html`<div class="hub-column" data-team-detail>${board(html`${memberCard}${workflowCard}`, [systemCard, environmentCard])}${dialogs}</div>`, { inspector: null })),
   };
 }
 

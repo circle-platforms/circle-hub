@@ -44,37 +44,36 @@ after(async()=>{await client?.close();await other?.close();await admin?.close();
 test('space panels show all four readable scopes and only verified own knowledge can be selected', {skip},async()=>{
  const home=await browser.get('/console/knowledge');assert.equal(home.status,200,home.body);
  for(const scope of ['all','personal','shared','team'] as const)assert.ok(home.body.includes(uiLabelOf('knowledge_search_scope',scope)));
- assert.match(home.body,/最近变化/);assert.doesNotMatch(home.body,/知识入库流程/);
+ assert.match(home.body,/最近更新/);assert.doesNotMatch(home.body,/知识入库流程/);
  assert.match(home.body,/与我共享 › 合成控制台接收人 › 共享经验/);
  const own=await browser.get(space({space:owner.user.id,path:verified.path}));assert.equal(own.status,200,own.body);
  // The trail is an ordered list of links whose separators the style sheet draws: the places above, then the page itself.
- assert.deepEqual([.../<nav class="ch-crumbs" aria-label="位置"><ol>(.*?)<\/ol><\/nav>/.exec(own.body)![1].matchAll(/<li><a href="[^"]*"( aria-current="page")?>([^<]*)<\/a><\/li>/g)].map(item=>[item[2],item[1]!==undefined]),[['知识库',false],['我的',false],['方法',false],['认证',true]]);
- assert.match(own.body,/<h1[^>]*>认证<\/h1>/);assert.doesNotMatch(own.body,/id="page-sub"/);assert.match(own.body,new RegExp('name="selected_entry" value="'+verified.entry+'"'));
+ assert.deepEqual([.../<nav class="ch-crumbs" aria-label="位置"><ol class="ch-crumbs-list">(.*?)<\/ol><\/nav>/.exec(own.body)![1].matchAll(/<li class="ch-crumbs-item"><a class="ch-crumbs-(?:link|current)" href="[^"]*"( aria-current="page")?>([^<]*)<\/a><\/li>/g)].map(item=>[item[2],item[1]!==undefined]),[['知识库',false],['我的',false],['方法',false],['认证',true]]);
+ assert.match(own.body,/<h1[^>]*>认证<\/h1>/);assert.match(own.body,new RegExp('name="selected_entry" value="'+verified.entry+'"'));
  assert.doesNotMatch(own.body,new RegExp('name="selected_entry" value="'+note+'"'));assert.match(own.body,/type="checkbox"/);
- assert.match(own.body,/<span class="ch-badge ch-badge--pass"><span[^>]*><\/span>已验证<\/span>/);assert.match(own.body,/<span class="ch-badge ch-badge--pending"><span[^>]*><\/span>待验证<\/span>/);
+ assert.match(own.body,/<span class="ch-badge ch-badge--pass"><svg class="ch-i"[^>]*>[\s\S]*?<\/svg>已验证<\/span>/);assert.match(own.body,/<span class="ch-badge ch-badge--pending"><svg class="ch-i"[^>]*>[\s\S]*?<\/svg>待验证<\/span>/);
  // Issue 227: the verified status carries its scope beside it in the list and visibly in the entry's own view.
  assert.match(own.body,/已验证<\/span><span class="ch-tip-bubble"|已验证<\/span>[\s\S]{0,40}ch-tip-bubble/);assert.ok(own.body.includes('已逐字验证来源引文与路径，不代表陈述已获事实确认。'));
- {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.match(detail.body,/<p class="ch-meta" data-verified-scope>已逐字验证来源引文与路径，不代表陈述已获事实确认。<\/p>/);}
- assert.match(textOf(parse(own.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(own.body,/上限 1073741824 字节/);
- assert.match(own.body,/<details class="ch-section" id="knowledge-history"><summary[^>]*>知识版本记录<\/summary>/);assert.doesNotMatch(own.body,/<details[^>]*open[^>]*><summary[^>]*>知识版本记录/);
- // The label says which version it is, and the hover text gives the full time with its zone (wording table, W37 and W38).
- assert.match(own.body,/<span class="nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · (?:今天 \d{2}:\d{2}|昨天|\d{2}-\d{2}|\d{4}-\d{2}-\d{2})<\/span> ·/);
+ {const detail=await browser.get(space({space:owner.user.id,path:verified.path,entry:verified.entry}));assert.equal(detail.status,200,detail.body);assert.ok(detail.body.includes('已逐字验证来源引文与路径，不代表陈述已获事实确认。'));}
+ {const mine=await browser.get('/console/knowledge?scope=personal');assert.match(textOf(parse(mine.body)),/\/ 上限 1\.0 GB/);assert.doesNotMatch(mine.body,/上限 1073741824 字节/);}
+ // Beside the folder stand the latest versions, and the way to all of them, where the hover text of each gives the full time with its zone (wording table, W37).
+ assert.match(own.body,/>知识版本记录</);
+ {const all=await browser.get(space({space:owner.user.id,path:verified.path,history:'1'}));assert.equal(all.status,200);assert.match(all.body,/<span class="ch-nowrap" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[+-]\d{2}:\d{2}）">知识版本 2 · /);}
  assert.equal((own.body.match(/href="#grant-knowledge"/g)??[]).length,1);
  const checked=await browser.post('/console/knowledge/do/grant',{csrf:csrf(own.body),path:verified.path,audience:'administrators',member:reader.user.name,preview_grant:'1'});
  assert.equal(checked.status,303);const checkedPage=await browser.get(String(checked.headers.location));
- assert.match(checkedPage.body,/<option value="administrators" selected>/);assert.equal((await hub.hub.knowledge.spaces!.grants(owner.principal)).length,0,'preview grants nothing');
- const shared=await browser.get(knowledge('shared'));assert.match(shared.body,/来自 合成控制台接收人/);assert.match(shared.body,/合成接收范围观察/);
+ assert.match(checkedPage.body,/<input type="radio" name="audience" value="administrators" checked>/);assert.equal((await hub.hub.knowledge.spaces!.grants(owner.principal)).length,0,'preview grants nothing');
+ const shared=await browser.get(knowledge('shared'));assert.match(textOf(parse(shared.body)),/合成控制台接收人 › 共享经验/,'whose it is');assert.match(shared.body,/合成接收范围观察/);
  const outsider=await adminBrowser.get(knowledge('shared'));assert.doesNotMatch(outsider.body,/合成接收范围观察/);
  const metadata=await adminBrowser.get('/console/team/'+owner.user.id);assert.equal(metadata.status,200,metadata.body);assert.match(metadata.body,/私人空间容量/);assert.doesNotMatch(metadata.body,/合成认证观察|合成待验证笔记|本文件夹条目/);
 });
 
-test('folder statistics disclose historical records separately from the paginated current listing',{skip},async()=>{
+test('a folder lists and counts only its current entries; the earlier ones stay in its versions',{skip},async()=>{
  const spaces=hub.hub.knowledge.spaces!,path='/合成计数',first=await spaces.write(owner.principal,{path,kind:'observation',statement:'合成计数初稿'});
  const revised=await spaces.write(owner.principal,{path,kind:'observation',statement:'合成计数修订',replaces:first.entry,expected_version:first.root});
  const removed=await spaces.write(owner.principal,{path,kind:'observation',statement:'合成计数撤回'});await spaces.withdraw(owner.principal,removed.entry,owner.user.id);
  const current=await spaces.current(owner.user.id);assert.ok(current);assert.equal(current.body.entries.filter(row=>row.path===path).length,3);
- const page=await browser.get(space({space:owner.user.id,path}));assert.equal(page.status,200,page.body);const text=textOf(parse(page.body));
- assert.match(text,/本文件夹条目记录（含早期版本及撤回）3/);assert.match(text,/本页当前可读条目/);assert.match(text,/只统计本页已加载的当前可读条目/);
+ const page=await browser.get(space({space:owner.user.id,path}));assert.equal(page.status,200,page.body);assert.match(textOf(parse(page.body)),/条目1 条/,'an earlier version and a withdrawn entry are not counted');
  const rows=rowTexts(parse(page.body));assert.ok(rows.some(row=>row.includes('合成计数修订')));assert.ok(!rows.some(row=>row.includes('合成计数初稿')||row.includes('合成计数撤回')));
  assert.ok(revised.entry!==first.entry);
 });
@@ -85,11 +84,11 @@ test('a duplicate stops the preview before credential scanning and team rows ret
  const input={root:saved.root,path:verified.path,entry:saved.entry,team_path:'/共享/重复'};
  const merged=await client.call('upload_file',{share_entry:input});assert.equal(merged.isError,false,merged.text);
  const home=await browser.get('/console/knowledge');
- assert.match(home.body,/<a href="\/console\/knowledge\/space\?space=team[^\"]+">合成重复预检观察<\/a>/);
+ assert.match(home.body,/<a href="\/console\/knowledge\/space\?space=team[^\"]+">(?:<[^>]+>)?合成重复预检观察/);
  assert.doesNotMatch(home.body,new RegExp('>'+saved.entry.slice(0,12)+'</a>'));
  const preview=await browser.get(space({space:owner.user.id,root:saved.root,path:verified.path,entry:saved.entry,team_path:input.team_path,share:'1'}));assert.equal(preview.status,200,preview.body);
  const checks=rowTexts(parse(preview.body));assert.ok(checks.some(row=>row.startsWith('与团队条目不重复未通过')));assert.ok(checks.some(row=>row.startsWith('凭据扫描未执行')));assert.match(preview.body,/已有团队条目/);
- const team=await received.get(space({space:'team',path:input.team_path}));assert.equal(team.status,200,team.body);for(const field of ['提交人','来源','合并时间'])assert.ok(team.body.includes(field));assert.doesNotMatch(team.body,/<input[^>]+name="selected_entry"/);
+ const team=await received.get(space({space:'team',path:input.team_path}));assert.equal(team.status,200,team.body);for(const field of ['提交人','更新'])assert.ok(team.body.includes(field));assert.doesNotMatch(team.body,/<input[^>]+name="selected_entry"/);
 });
 
 test('knowledge batch previews stop honestly and confirmation rechecks a withdrawal', {skip},async()=>{
@@ -105,7 +104,7 @@ test('knowledge batch previews stop honestly and confirmation rechecks a withdra
  params.set('csrf',csrf(preview.body));
  const confirmed=await browser.send('/console/knowledge/do/share-batch',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',origin:'http://127.0.0.1:'+browser.port},body:params.toString()});
  assert.equal(confirmed.status,303,confirmed.body);
- const history=await browser.get(String(confirmed.headers.location));assert.match(history.body,/SHARE_UNVERIFIED/);assert.match(history.body,/已拒收/);
+ const history=await browser.get(String(confirmed.headers.location));assert.match(history.body,/个人条目尚未核验，或已被撤回、取代/);assert.match(history.body,/已拒收/);
  const receipts=await hub.hub.knowledge.spaces!.shareHistory(owner.principal);
  assert.equal(receipts.items.find(receipt=>receipt.source?.entry===second.entry)?.status,'merged','another selected entry is rechecked and merged independently');
 });
@@ -139,7 +138,7 @@ test('memory modes remain private, reject evidence binding and accept independen
  assert.equal((await other.call('get_nodes',{memory:{document:memoryDocument}})).isError,true);
  const own=await browser.get(memory({scope:'personal'}));assert.match(own.body,/memory-grants/);
  // Issue 244: a memory's size reads in the console's unit style with the exact count in its tooltip, not as "N 字节".
- assert.match(own.body,/<span class="nowrap" title="[\d,]+ 字节">[\d.,]+ (?:B|KB|MB)<\/span>/);assert.doesNotMatch(own.body,/<span class="nowrap">[\d,]+ 字节<\/span>/);
+ {const opened=await browser.get(memory({scope:'personal',document:memoryDocument}));assert.match(opened.body,/<span class="ch-nowrap" title="[\d,]+ 字节">[\d.,]+ (?:B|KB|MB)<\/span>/);assert.doesNotMatch(opened.body,/<span class="ch-nowrap">[\d,]+ 字节<\/span>/);}
  assert.equal((await browser.post('/console/knowledge/do/memory-grant',{csrf:csrf(own.body),path:'/偏好',audience:'member',member:reader.user.name})).status,303);
  const browsed=await other.call('get_nodes',{memory:{document:memoryDocument}});assert.equal(browsed.isError,false,browsed.text);assert.equal(browsed.out.memory_document?.auto_load_allowed,false);
  assert.equal((await other.call('get_nodes',{memory:{document:memoryDocument,version:memoryVersion,for_session:true}})).isError,true);
@@ -183,11 +182,11 @@ test('entry inspectors keep counts with labels and one ordered action row; openi
  const path=space({space:owner.user.id,path:'/方法/认证',root:current.root,entry:current.entry});
  const before=await hub.records.store.watermark!(),reply=await browser.get(path);
  assert.equal(reply.status,200,reply.body);
- assert.match(reply.body,/<h2 class="ch-section-label"[^>]*>来源 · 1<\/h2>/);
- const foot=/<footer class="ch-inspector-actions">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
+ assert.match(reply.body,/来源 <span class="ch-section-count">1<\/span>/);
+ const foot=/<footer class="ch-inspector-foot">([\s\S]*?)<\/footer>/.exec(reply.body)?.[1]??'';
   assert.match(foot,/ch-btn--ghost[^>]*>知识版本记录<\/a>[\s\S]*ch-btn--danger[^>]*>撤回…<\/a>[\s\S]*ch-btn--secondary[^>]*>分享到公共空间…<\/a>[\s\S]*ch-btn--primary[^>]*>编辑<\/a>/);
  assert.doesNotMatch(foot,/<details|<summary|<form/);
- assert.match(reply.body,/<div class="ch-dialog" id="withdraw-entry"[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);
+ assert.match(reply.body,/<div class="ch-dialog-layer" id="withdraw-entry">[\s\S]*action="\/console\/knowledge\/do\/withdraw"/);
  const confirmation=await browser.get(path+'#withdraw-entry');assert.equal(confirmation.status,200);
  assert.equal(await hub.records.store.watermark!(),before,'GET selection and confirmation never perform a withdrawal');
  assert.equal((await spaces.entry(owner.principal,current.root,'/方法/认证',current.entry))?.row.status,'verified');

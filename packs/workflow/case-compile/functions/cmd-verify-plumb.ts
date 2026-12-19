@@ -17,7 +17,7 @@ import {
   createCaseJudge,
   extractPlumbCliOptions,
   formatPlumbCallError,
-  formatPlumbCliError,
+  plumbCliFailure,
   judgeOf,
   normalizeJudgeAnswer,
   parseFlagMap,
@@ -790,6 +790,6 @@ export async function runCmdVerifyPlumb(
     }
     return { code: 0, stdout: serialized, stderr: '' };
   } catch (error) {
-    return { code: 1, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
+    return plumbCliFailure(error);
   }
 }

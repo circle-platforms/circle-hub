@@ -1,24 +1,28 @@
-import {chart,comparisons,parts} from './charts.ts';
-import {technicalCode,facts} from './presentation.ts';
-// 记录 (the design canvas's Audit board): the append-only call log with its filters, the calls per day and tool, per member
-// and per result over the last 14 days, and the lines themselves. Administrators see every call with the admin notes; a
-// member sees their own calls only (the call log answers so itself). /console/admin/calls is the administrators' path of
-// the same page (decision 122).
+import {dailyCurve,parts,viewSwitch} from './charts.ts';
+import {facts,panel as card,technical,techText} from './presentation.ts';
+// 记录: the append-only call log with its filters, beside it how many calls there were, how they went and who made them; the
+// changes of what is shared; and, for administrators, the trials of business systems. Administrators see every call with the
+// admin notes; a member sees their own calls only (the call log answers so itself). /console/admin/calls is the
+// administrators' path of the same page (decision 122).
 import { CALL_RESULT, uiLabelOf, type CallResult } from '../../../contracts/generated/vocabulary.ts';
 import { TOOLS } from '../../../contracts/src/tools.ts';
 import { TRIAL_REPORT_SCHEMA, TrialRecord } from '../../connectors/api.ts';
 import type { CallLogLine, Page } from '../../records/api.ts';
-import { href, html, link, page, pageLayout, table, type Html } from './html.ts';
+import { asChild, code, emptyBlock, fromDesign, href, html, link, page, pageLayout, pre, table, type Html } from './html.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { callTable, names } from './pages.ts';
-import { TOOL_LABELS, toolName } from './tasks.ts';
-import { param } from './params.ts';
+import { byId, shownVersion } from './pack-listing.ts';
+import { TOOL_LABELS, callName } from './tasks.ts';
+import { DAY_MS, SHA256, param } from './params.ts';
 import { queryCallLog, resolveCallLogFilters } from './record-reads.ts';
-import { errorLine, filterForm, segments, selectControl } from './components.ts';
-import { box, card, count, duration, kpi, when } from './ui.ts';
+import { errorLine, filterField, filterForm, nextPage, segments, selectControl, toolbar } from './components.ts';
+import { dateRangeFields } from 'circle-design/components/date-range';
+import { BASE } from 'circle-design/base';
+import { inspectorHead } from 'circle-design/components/inspector';
+import { board, box, chip, count, duration, foldedRow, rowList, when } from './ui.ts';
 import { spaceRecords } from './space-records.ts';
 
-/** Trial actions are administrator-only and separate from the MCP call log and the real reads' statistics. */
+/** The trials of business systems (尝试读取), administrators only: which access was tried, how the login went and what each interface answered. */
 async function trials(ctx: PageContext, path: string, user: string | undefined, from: string | undefined, to: string | undefined): Promise<Html> {
   if (!ctx.admin) return html``;
   const found = user === '' ? { items: [], next: null } : await ctx.deps.records.store.find({
@@ -26,102 +30,108 @@ async function trials(ctx: PageContext, path: string, user: string | undefined, 
     newestFirst: true, limit: 100, cursor: param(ctx, 'trial_cursor') ?? null,
   });
   const visible = found.items.filter((record) => record.schema === TRIAL_REPORT_SCHEMA && (from === undefined || record.created_at >= from) && (to === undefined || record.created_at <= to));
+  const titles = new Map([...byId((await ctx.deps.packs.list(ctx.principal)).filter((pack) => pack.kind === 'system')).values()].map(shownVersion).map((pack) => [pack.id, pack.title]));
+  const outcome = (ok: boolean | null): string => uiLabelOf('action_result', ok === null ? 'unknown' : ok ? 'completed' : 'error');
   const rows = await Promise.all(visible.map(async (record) => {
     const parsed = TrialRecord.safeParse(record.body);
-    if (!parsed.success) return [when(record.created_at), uiLabelOf('action_kind', 'trial'), '记录格式不可读', '', '', '', ''];
-    const body = parsed.data;
-    const outcome = (ok: boolean | null) => uiLabelOf('action_result', ok === null ? 'unknown' : ok ? 'completed' : 'error');
-    const routes = body.routes.map((r) => [r.route, r.tried ? outcome(r.ok) : '未尝试读取', r.status === null ? (r.tried ? '无应答' : '不适用') : `HTTP ${r.status}`, r.code ?? '无', r.ms === null ? (r.tried ? '未记录' : '不适用') : duration(r.ms)]);
-    return [when(body.started_at), uiLabelOf('action_kind', body.action), await ctx.userName(body.principal), technicalCode(`${body.system_pack.id}@${body.system_pack.version}`),
-      uiLabelOf('environment', body.environment), body.auth.sent ? `${outcome(body.auth.ok)}${body.auth.code === null ? '' : ` · ${body.auth.code}`}` : '未发送登录',
-      html`<details><summary>${body.routes.length} 个接口</summary>${table(['接口', '结果', '状态码', '错误码', '耗时'], routes, '没有接口')}<p class="ch-meta">结束于 ${body.ended_at}</p></details>`,
-    ];
+    if (!parsed.success) return foldedRow({ title: '读不出的记录', time: when(record.created_at), more: technical(code(record.digest)) });
+    const body = parsed.data, readable = body.routes.filter((route) => route.ok === true).length;
+    return foldedRow({
+      title: titles.get(body.system_pack.id) ?? '名称暂不可读',
+      facts: [uiLabelOf('environment', body.environment), await ctx.userName(body.principal), body.auth.sent ? `登录${outcome(body.auth.ok)}` : '没有登录', `${count(body.routes.length)} 个接口，读到 ${count(readable)} 个`],
+      time: when(body.started_at),
+      more: html`${body.auth.code === null ? '' : html`<p>登录的错误码：${code(body.auth.code)}</p>`}${table(['接口', '结果', '状态码', '错误码', '耗时'], body.routes.map((route) => [route.route, route.tried ? outcome(route.ok) : '没有尝试', route.status === null ? '' : String(route.status), route.code ?? '', route.ms === null ? '' : duration(route.ms)]), '没有接口')}${technical(code(`${body.system_pack.id}@${body.system_pack.version}`), '查看编号')}`,
+    });
   }));
-  const next = found.next === null ? html`` : link(path, '下一页尝试读取记录', {...Object.fromEntries(ctx.url.searchParams),trial_cursor:found.next,call:null});
-  return card({ title: `${uiLabelOf('action_kind', 'trial')}记录`, meta: '仅管理员可见 · 新的在前' },
-    html`${table(['开始时间', '操作', '用户', uiLabelOf('pack_kind', 'system'), '环境', '登录', '接口结果'], rows, '本页没有尝试读取记录')}${next}`);
+  const next = found.next === null ? undefined : nextPage(path, { ...Object.fromEntries(ctx.url.searchParams), trial_cursor: found.next, call: null }, '更早的记录');
+  if (rows.length === 0 && next === undefined) return box(null, emptyBlock({ title: '这段时间没有尝试读取', text: '接入业务系统前的每次尝试连接记一条。' }, { card: true }));
+  return box(null, html`${rows.length === 0 ? html`<p>本页没有记录。</p>` : rowList(rows, { label: RECORD_TAB_LABEL.trials, lined: true, flush: true })}`, { flush: rows.length > 0, ...(next === undefined ? {} : { foot: next }) });
 }
 
-const STATS_LIMIT = 500;
+const STATS_LIMIT = 500, SHOWN_MEMBERS = 8, CHART_DAYS = 92;
 const RESULT_FILL: Readonly<Record<CallResult, string>> = { ok: 'fill-pass', error: 'fill-fail', transport_failure: 'fill-incomplete' };
 
-/** The figures of the period and its charts, from one read of the call log: the figures head two tabs, the charts are one. */
-async function statistics(ctx:PageContext,now:number,daysCount:number,query:Parameters<PageContext['deps']['records']['callLog']['query']>[1]):Promise<{figures:Html;charts:Html}>{
- let found:Page<CallLogLine>;try{found=query?.userId===''?{items:[],next:null}:await ctx.deps.records.callLog.query(ctx.principal,{...query,limit:STATS_LIMIT,cursor:null});}catch{return {figures:card({title:'统计'},errorLine('统计暂不可用')),charts:html``};}
- const items=found.items,scope=found.next?`所选时段最近 ${STATS_LIMIT} 次调用`:'所选时段',errors=items.filter(line=>line.call_result!=='ok').length,refused=items.filter(line=>line.acceptance==='not_accepted').length;
- const kpis=html`<section class="ch-stats">${kpi('工具调用',items.length,{note:scope})}${kpi('检查',items.filter(line=>line.tool==='submit_result').length,{note:'其中检查有错误 '+refused+' 次'})}${kpi('调用出错',errors)}${kpi(ctx.admin?'用户':'本人',new Set(items.map(line=>line.user).filter(Boolean)).size)}</section>`;
- const end=query?.to?Date.parse(query.to):now,start=query?.from?Date.parse(query.from):end-daysCount*86400000;
- const first=new Date(start);first.setHours(0,0,0,0);const dayCount=Math.max(1,Math.ceil((end-first.getTime())/86400000)),long=dayCount>31,n=long?31:dayCount;
- const tools=TOOLS.map(tool=>tool.name);
- const groups: string[][]=[...tools.slice(0,3).map(tool=>[tool]),tools.slice(3)];
- const primary=new Set<string>(tools.slice(0,3));
- const groupSets=groups.map((group)=>new Set<string>(group));
- const series=groups.map((group,index)=>({label:index===3?'其他':toolName(group[0]),className:'s'+(index+1),unit:'次'}));
- const points=Array.from({length:n},(_,i)=>{const date=new Date(first);date.setDate(date.getDate()+i);const next=new Date(date);next.setDate(next.getDate()+1);const at=long?start+i*(end-start)/n:date.getTime(),until=long?start+(i+1)*(end-start)/n:next.getTime();return {label:long?new Date(at).toISOString()+' 至 '+new Date(until).toISOString():date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0'),values:groupSets.map((group,index)=>items.filter(line=>(index===3?!primary.has(line.tool):group.has(line.tool))&&Date.parse(line.at)>=at&&Date.parse(line.at)<until).length)};});
- const distribution=chart('工具调用趋势',points,series,'line',scope+'；其他：'+groups[3].map(toolName).join('、')+'及协议调用',long?'时段':'日期');
- const totals=new Map<string,number>();for(const line of items)if(line.user)totals.set(line.user,(totals.get(line.user)??0)+1);
- const top=await Promise.all([...totals].sort((a,b)=>b[1]-a[1]).slice(0,6).map(async([user,value])=>({label:await ctx.userName(user),value})));
- const statuses=CALL_RESULT.map(result=>({label:uiLabelOf('call_result',result),value:items.filter(line=>line.call_result===result).length,className:RESULT_FILL[result]}));
- return {figures:kpis,charts:html`<h2 class="ch-visually-hidden">统计图</h2><section data-columns="2">${distribution}<div class="ch-section">${ctx.admin&&top.length?comparisons('按用户',top,scope+'；最多显示调用次数前 6 名',{rows:'用户',column:'调用次数',unit:'次'}):''}${parts(statuses,'调用状态')}</div></section>`};
+/** Beside the list, from one read of the call log: the calls of each day, how they went, and who made them with which tool. Each name filters the list. */
+async function statistics(ctx: PageContext, query: { userId?: string; tool?: string; runId?: string; from?: string; to?: string }, filtered: (params: Record<string, string>) => string): Promise<unknown[]> {
+  let found: Page<CallLogLine>;
+  try { found = query.userId === '' ? { items: [], next: null } : await ctx.deps.records.callLog.query(ctx.principal, { ...query, limit: STATS_LIMIT, cursor: null }); } catch { return [box({ title: '统计' }, errorLine('统计暂不可用'))]; }
+  const items = found.items;
+  if (items.length === 0) return [];
+  // A period longer than the chart holds starts at the oldest call read, and is counted by the month where that is still too long.
+  const end = Date.parse(query.to ?? items[0].at), long = (start: number): boolean => end - start > CHART_DAYS * DAY_MS;
+  let start = Date.parse(query.from ?? items.at(-1)!.at);
+  if (long(start)) start = Date.parse(items.at(-1)!.at);
+  const monthly = long(start), first = new Date(start);
+  first.setHours(0, 0, 0, 0);
+  if (monthly) first.setDate(1);
+  const days: { label: string; value: number }[] = [], perDay = new Map<string, number>(), two = (n: number): string => String(n).padStart(2, '0'), periodOf = (at: Date): string => monthly ? `${at.getFullYear()}-${two(at.getMonth() + 1)}` : `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  for (const line of items) { const period = periodOf(new Date(line.at)); perDay.set(period, (perDay.get(period) ?? 0) + 1); }
+  for (const at = new Date(first); at.getTime() < end; monthly ? at.setMonth(at.getMonth() + 1) : at.setDate(at.getDate() + 1)) days.push({ label: monthly ? periodOf(at) : periodOf(at).slice(5), value: perDay.get(periodOf(at)) ?? 0 });
+  const most = (of: (line: CallLogLine) => string | null): [string, number][] => {
+    const totals = new Map<string, number>();
+    for (const line of items) { const key = of(line); if (key !== null) totals.set(key, (totals.get(key) ?? 0) + 1); }
+    return [...totals].sort((a, b) => b[1] - a[1]);
+  };
+  const daily = monthly ? '每月的调用' : '每天的调用', times = (n: number): string => `${count(n)} 次`, all = `${found.next === null ? '' : '最近 '}${times(items.length)}`, members = ctx.admin ? most((line) => line.user) : [], tools = most((line) => line.tool);
+  const names = new Map(await Promise.all(members.slice(0, SHOWN_MEMBERS).map(async ([user]) => [user, await ctx.userName(user)] as const)));
+  return [
+    days.length < 2 ? '' : box({ title: daily, meta: all, tail: viewSwitch('calls-daily', daily) }, dailyCurve('调用', '次', days)),
+    box({ title: '调用结果', tail: viewSwitch('calls-result', '调用结果') }, parts(CALL_RESULT.map((result) => ({ label: uiLabelOf('call_result', result), value: items.filter((line) => line.call_result === result).length, className: RESULT_FILL[result] })), '调用结果', { untitled: true, switched: true })),
+    tools.length < 2 ? '' : box({ title: '工具' }, rowList(tools.map(([tool, n]) => ({ title: callName(tool), href: filtered({ tool }), time: times(n) })), { label: '工具', lined: true, flush: true }), { flush: true }),
+    members.length < 2 ? '' : box({ title: '用户', ...(members.length > SHOWN_MEMBERS ? { meta: `调用最多的 ${count(SHOWN_MEMBERS)} 人` } : {}) }, rowList(members.slice(0, SHOWN_MEMBERS).map(([user, n]) => ({ title: names.get(user)!, href: filtered({ user: names.get(user)! }), time: times(n) })), { label: '用户', lined: true, flush: true }), { flush: true }),
+  ];
 }
 
-/** The tabs of the records page (decision 151), in the order shown; the last two are the administrators'. */
-const RECORD_TABS = ['calls', 'stats', 'sharing', 'trials'] as const;
+/** The tabs of the records page, in the order shown; the last is the administrators'. */
+const RECORD_TABS = ['calls', 'sharing', 'trials'] as const;
 type RecordTab = typeof RECORD_TABS[number];
-const RECORD_TAB_LABEL: Record<RecordTab, string> = { calls: '调用记录', stats: '统计', sharing: '分享记录', trials: `${uiLabelOf('action_kind', 'trial')}记录` };
+const RECORD_TAB_LABEL: Record<RecordTab, string> = { calls: '调用', sharing: '分享', trials: uiLabelOf('action_kind', 'trial') };
 const ADMIN_TABS: readonly RecordTab[] = ['trials'];
+
+/** One call, opened from the list: everything recorded of it. */
+async function callPane(ctx: PageContext, call: CallLogLine): Promise<Html> {
+  const result = chip(uiLabelOf('call_result', call.call_result), call.call_result === 'ok' ? 'pass' : call.call_result === 'error' ? 'fail' : 'incomplete');
+  const note = !ctx.admin || !call.admin_note ? '' : card({ title: '管理员备注', label: true }, html`<p>${call.admin_note}</p>${call.admin_reasons?.length ? html`<ol>${call.admin_reasons.map((reason) => html`<li>${pre(reason)}</li>`)}</ol>` : ''}`);
+  return html`<div class="hub-stack" data-inspector-content>${fromDesign(inspectorHead({ kind: '调用', state: asChild(result), title: callName(call.tool), facts: asChild(when(call.at)) }))}
+${facts([...(ctx.admin ? [['用户', call.user === null ? '没有记录' : await ctx.userName(call.user)] as const] : []), ...(call.acceptance ? [['检查结果', uiLabelOf('acceptance', call.acceptance)] as const] : []), ...(call.error_code ? [['错误码', code(call.error_code)] as const] : []), ['耗时', duration(call.duration_ms)], ...(call.run ? [['任务', link('/console/runs/' + call.run, '查看任务')] as const] : [])])}
+${note}${technical(techText(JSON.stringify(call, null, 2)))}</div>`;
+}
+
+/** A call another page leads to, such as a search: it need not be on the page of the list. */
+const callNamed = async (ctx: PageContext, digest: string): Promise<CallLogLine | undefined> =>
+  SHA256.test(digest) ? (await ctx.deps.records.callLog.query(ctx.principal, { digest, limit: 1 })).items[0] : undefined;
 
 export async function recordsPage(ctx: PageContext, path: '/console/records' | '/console/admin/calls'): Promise<PageResult> {
   if (path === '/console/admin/calls' && !ctx.admin) return neutralPage(ctx);
-  const user = ctx.admin ? param(ctx, 'user') : undefined;
-  const tool = param(ctx, 'tool');
-  const run = param(ctx, 'run');
-  const rawDays=Number(param(ctx,'days')??'14'),days=[7,14,30].includes(rawDays)?rawDays:14;
-  const now=(ctx.deps.now?.()??new Date()).getTime();
-  const ready = await resolveCallLogFilters(ctx, {
-    user, tool, run, from: param(ctx, 'from'), to: param(ctx, 'to'), cursor: param(ctx, 'cursor') ?? null, limit: 100, defaultDays: days, now,
-  });
+  const user = ctx.admin ? param(ctx, 'user') : undefined, tool = param(ctx, 'tool'), run = param(ctx, 'run'), rawDays = Number(param(ctx, 'days') ?? '14'), days = [7, 14, 30].includes(rawDays) ? rawDays : 14;
+  const now = (ctx.deps.now?.() ?? new Date()).getTime();
+  const ready = await resolveCallLogFilters(ctx, { user, tool, run, from: param(ctx, 'from'), to: param(ctx, 'to'), cursor: param(ctx, 'cursor') ?? null, limit: 100, defaultDays: days, now });
   const { from, to, userId, rangeFrom, rangeTo, problems } = ready;
-  // Decision 151, step 7: one list a tab. A selected call opens the call list; the filters a tab does not use are not shown on it.
-  const selectedDigest=param(ctx,'call');
-  const tabsOf = RECORD_TABS.filter((key) => ctx.admin || !ADMIN_TABS.includes(key));
-  const tab: RecordTab = selectedDigest ? 'calls' : tabsOf.find((key) => key === param(ctx, 'tab')) ?? 'calls';
-  const byCall = tab === 'calls' || tab === 'stats';
-  const kept = { ...(ctx.admin ? { user } : {}), ...(byCall ? { tool, run } : {}), from: param(ctx, 'from'), to: param(ctx, 'to') };
-  const toolOptions = [
-    ...TOOLS.map((t) => ({ value: t.name, label: t.label, selected: t.name === tool })),
-    ...(tool !== undefined && !TOOL_LABELS.has(tool) ? [{ value: tool, label: tool, selected: true }] : []),
-  ];
-  const filters = filterForm(path, html`<input type="hidden" name="days" value="${days}">${tab === 'calls' ? '' : html`<input type="hidden" name="tab" value="${tab}">`}
-${ctx.admin ? html`<label>用户 <input name="user" value="${user ?? ''}"></label>` : ''}${byCall ? html`<label>工具 ${selectControl('tool', toolOptions, { value: '', label: '全部工具', selected: tool === undefined })}</label>
-<label>任务 <input name="run" value="${run ?? ''}"></label>` : ''}<label>从 <input name="from" value="${param(ctx, 'from') ?? ''}" placeholder="2026-11-01"></label>
-<label>到 <input name="to" value="${param(ctx, 'to') ?? ''}"></label>`);
-  const chrome = ctx.chrome('记录', { active: 'records', hint: ctx.admin ? '操作与校验记录仅追加、不可修改，可按用户、工具、任务与时间筛选' : '仅显示与本人相关的调用；记录仅追加、不可修改' });
-  if (problems.length > 0 || from === null || to === null) {
-    return { status: 400, body: page(chrome, html`${card(null, html`${filters}${errorLine(problems.join('；'))}`)}`) };
-  }
-  const lines = tab !== 'calls' ? { items: [], next: null } : await queryCallLog(ctx, ready);
-  const next = lines.next === null ? html`` : html`<p>${link(path, '下一页', { ...kept, days, cursor: lines.next })}</p>`;
-  const selected=selectedDigest?lines.items.find(line=>line.digest===selectedDigest):undefined;
-  if(selectedDigest&&!selected)return neutralPage(ctx);
-  const inspector=selected?html`<div data-inspector-content><span class="ch-tag">调用记录</span><h2 class="ch-panel-title">${toolName(selected.tool)}</h2>${facts([['时间',when(selected.at)],['用户',await ctx.userName(selected.user)],['调用结果',uiLabelOf('call_result',selected.call_result)],['检查结果',selected.acceptance?uiLabelOf('acceptance',selected.acceptance):'不适用'],['错误码',selected.error_code??'无'],['耗时',duration(selected.duration_ms)],['任务',selected.run?link('/console/runs/'+selected.run,'查看任务'):'无']])}${ctx.admin&&selected.admin_note?card({title:'管理员备注'},html`<p>${selected.admin_note}</p>${selected.admin_reasons?.length ? html`<ol>${selected.admin_reasons.map(reason => html`<li><pre>${reason}</pre></li>`)}</ol>` : ''}`):''}${technicalCode(JSON.stringify(selected,null,2))}</div>`:null;
-  const tabs = segments('记录内容', tabsOf.map((key) => ({
-    href: href(path, { ...kept, ...(key === 'calls' || key === 'stats' ? {} : { tool: undefined, run: undefined }), ...(days === 14 ? {} : { days }), ...(key === 'calls' ? {} : { tab: key }) }),
-    label: RECORD_TAB_LABEL[key],
-    current: key === tab,
-  })), 'data-record-tabs');
-  const period = segments('时间范围', [7, 14, 30].map((value) => ({
-    href: href(path, { ...(ctx.admin ? { user } : {}), ...(byCall ? { tool, run } : {}), days: value, ...(tab === 'calls' ? {} : { tab }) }),
-    label: `近 ${value} 天`,
-    current: value === days && !from && !to,
-  })));
-  const stats = byCall ? await statistics(ctx,now,days,{userId,tool,runId:run,from:rangeFrom,to:rangeTo}) : null;
-  const content = tab === 'calls' ? html`${stats!.figures}<p class="ch-meta" data-tab-facts>本页 ${count(lines.items.length)} 条 · 新的在前</p>${box(null, html`${callTable(lines.items, ctx.admin, await names(ctx, lines.items),{path,params:Object.fromEntries(ctx.url.searchParams),selected:selected?.digest,compact:true})}${next}`, { flush: true })}`
-    : tab === 'stats' ? html`${stats!.figures}${stats!.charts}`
-    : tab === 'sharing' ? await spaceRecords(ctx,path,userId,rangeFrom,rangeTo)
-    : await trials(ctx,path,userId,rangeFrom,rangeTo);
+  // One list a tab. A selected call opens the call list; the filters a tab does not use are not shown on it.
+  const selectedDigest = param(ctx, 'call'), tabsOf = RECORD_TABS.filter((key) => ctx.admin || !ADMIN_TABS.includes(key));
+  const tab: RecordTab = selectedDigest ? 'calls' : tabsOf.find((key) => key === param(ctx, 'tab')) ?? 'calls', byCall = tab === 'calls';
+  const kept = { ...(ctx.admin ? { user } : {}), ...(byCall ? { tool, run } : {}), from: param(ctx, 'from'), to: param(ctx, 'to'), ...(days === 14 ? {} : { days }) };
+  const accounts = ctx.admin ? (await ctx.deps.records.principals.list()).filter((one) => !one.deleted_at).map(({ id, name }) => ({ value: name, label: name, selected: name === user || id === user })) : [];
+  const members = user === undefined || accounts.some(({ selected }) => selected) ? accounts : [...accounts, { value: user, label: user, selected: true }];
+  const tools = [...TOOLS.map(({ name, label }) => ({ value: name, label, selected: name === tool })), ...(tool === undefined || TOOL_LABELS.has(tool) ? [] : [{ value: tool, label: callName(tool), selected: true }])];
+  const filters = filterForm(path, html`${days === 14 ? '' : html`<input type="hidden" name="days" value="${days}">`}${tab === 'calls' ? '' : html`<input type="hidden" name="tab" value="${tab}">`}${byCall && run !== undefined ? html`<input type="hidden" name="run" value="${run}">` : ''}
+${ctx.admin ? filterField('用户', selectControl('user', members, { value: '', label: '全部用户', selected: user === undefined })) : ''}${byCall ? filterField('工具', selectControl('tool', tools, { value: '', label: '全部工具', selected: tool === undefined })) : ''}${fromDesign(dateRangeFields({ from: { label: '从', name: 'from', value: param(ctx, 'from') ?? '', placeholder: '2026-11-01' }, to: { label: '到', name: 'to', value: param(ctx, 'to') ?? '' } }))}`);
+  const chrome = ctx.chrome('记录', { active: 'records', hint: ctx.admin ? '记录只增加，不能修改。' : '只列本人的调用；记录只增加，不能修改。' });
+  if (problems.length > 0 || from === null || to === null) return { status: 400, body: page(chrome, pageLayout(html`<div class="hub-column">${toolbar(filters)}${errorLine(problems.join('；'))}</div>`, { inspector: null })) };
+  const lines = byCall ? await queryCallLog(ctx, ready) : { items: [], next: null }, selected = selectedDigest ? lines.items.find((line) => line.digest === selectedDigest) ?? await callNamed(ctx, selectedDigest) : undefined;
+  if (selectedDigest && !selected) return neutralPage(ctx);
+  const tabs = segments('记录内容', tabsOf.map((key) => ({ href: href(path, { ...kept, ...(key === 'calls' ? {} : { tool: undefined, run: undefined, tab: key }) }), label: RECORD_TAB_LABEL[key], current: key === tab })), 'data-record-tabs');
+  const period = segments('时间范围', [7, 14, 30].map((value) => ({ href: href(path, { ...kept, from: undefined, to: undefined, days: value, ...(tab === 'calls' ? {} : { tab }) }), label: `近 ${value} 天`, current: value === days && !from && !to })));
+  const calls = async (): Promise<Html> => {
+    const only = run === undefined ? '' : html`<p class="${BASE.meta}">只列一个任务的调用。${link(path, '查看全部调用', { ...kept, run: undefined })}</p>`;
+    if (lines.items.length === 0) return html`${only}${box(null, emptyBlock({ title: '这段时间没有调用', text: '换一个时间范围或筛选条件再看。' }, { card: true }))}`;
+    const table = box(null, callTable(lines.items, ctx.admin, await names(ctx, lines.items), { selection: { path, params: Object.fromEntries(ctx.url.searchParams), selected: selected?.digest }, flush: true }), { flush: true, ...(lines.next === null ? {} : { foot: nextPage(path, { ...kept, cursor: lines.next }, '更早的调用') }) });
+    const beside = selected ? [] : await statistics(ctx, { userId, tool, runId: run, from: rangeFrom, to: rangeTo }, (params) => href(path, { ...kept, ...params }));
+    return html`${only}${board(table, beside)}`;
+  };
+  const content = tab === 'calls' ? await calls() : tab === 'sharing' ? await spaceRecords(ctx, path, userId, rangeFrom, rangeTo) : await trials(ctx, path, userId, rangeFrom, rangeTo);
   return {
     status: 200,
-    body: page(chrome,pageLayout(html`<div class="ch-stack" data-records>${tabs}<div class="ch-toolbar">${period}${filters}</div><div class="ch-stack" data-record-tab="${tab}">${content}</div></div>`,{inspector,detail:!!selected,back:link(path,'返回记录',Object.fromEntries([...ctx.url.searchParams].filter(([key])=>key!=='call')))})),
+    body: page(chrome, pageLayout(html`<div class="hub-column" data-records>${tabs}${toolbar(period, filters)}<div class="hub-column" data-record-tab="${tab}">${content}</div></div>`, { inspector: selected ? await callPane(ctx, selected) : null, detail: !!selected, back: { href: href(path, Object.fromEntries([...ctx.url.searchParams].filter(([key]) => key !== 'call'))), label: '返回列表' } })),
   };
 }

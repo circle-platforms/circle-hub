@@ -14,7 +14,17 @@ its bytes, identities or expected outcomes. The specification is `docs/protocols
 
 The discovery document also lists `first-sync-notice` and `share-single-item` (owner rulings on issue 141). Their
 shapes are `personal-sync-state@1` (`never_synced`), `personal-sync-share@1` and `personal-sync-share-result@1` in
-`contracts/generated/schemas/`; `hub/server/sync-rulings.test.ts` exercises them over HTTP with synthetic objects.
+`contracts/generated/schemas/`.
 
-`contracts/src/sync.test.ts` parses these vectors; `hub/server/sync-discovery.test.ts` compares `discovery.json` with
-the server's own document and serves it over HTTP. These vectors establish shapes, not authorization or a deployment.
+- `share.json` holds single-item shares (`POST /share`) of the frozen objects of `../v1/exchange.json`: `merged`, a
+  verified entry with its quotation bytes, source revision and chunk; `repeat`, the identical request and the same
+  answer; `rejected`, an entry whose quotation is not in its source (`SHARE_QUOTE_MISMATCH`). Each case has its
+  `request_identity`, the `request` member of the answer: SHA-256 of the RFC 8785 canonical JSON of
+  `{"path": "/api/sync/v1/share", "request": <the whole request body>}` (specification section 15). The epoch,
+  `record`, `team_root`, `reference` and `at` are synthetic.
+- `state.json` holds a `personal-sync-state@1` with `never_synced: true` (capability `first-sync-notice`) and the same
+  state from a server without the capability, where the member is absent.
+
+`contracts/src/sync.test.ts` parses these vectors and recomputes the share identities; `hub/server/sync-discovery.test.ts`
+compares `discovery.json` with the server's own document and serves it over HTTP; `tests/acceptance/49-personal-sync.test.ts`
+sends the share requests to a Hub with the account's own epoch and compares the answers. These vectors establish shapes, not authorization or a deployment.

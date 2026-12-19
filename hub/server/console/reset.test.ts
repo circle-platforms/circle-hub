@@ -27,16 +27,16 @@ function ctx(principal: Principal, path = '/console/settings?tab=hub'): PageCont
   };
 }
 
-test('settings reset card posts to admin/do/reset with confirm and keep_config', () => {
+test('the dialog that resets the Hub posts to admin/do/reset with confirm and keep_config', () => {
   const body = String(resetRebuildSection(ctx(ADMIN)));
-  assert.match(body, /重置和重建/);
+  assert.match(body, /id="reset-rebuild"/);
   assert.match(body, /action="\/console\/admin\/do\/reset"/);
   assert.match(body, /name="confirm"/);
   assert.match(body, /name="keep_config"/);
   assert.match(body, new RegExp(RESET_CONFIRM_WORD));
   for (const row of RESET_SCOPES) {
     assert.match(body, new RegExp(row.label));
-    assert.match(body, new RegExp(row.clears.slice(0, 8)));
+    assert.match(body, new RegExp(row.clears.replace(/^清掉|。$/g, '').slice(0, 8)));
   }
   assert.equal(String(resetRebuildSection(ctx(MEMBER))), '');
 });

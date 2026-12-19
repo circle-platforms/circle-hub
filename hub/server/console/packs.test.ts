@@ -4,11 +4,15 @@ import assert from 'node:assert/strict';
 import {packsPage,packPage,skillInstallation,teamWorkflowTitles} from './packs.ts';
 import type { PackListing } from '../../ports.ts';
 import type { PageContext } from './context.ts';
+import {byRole} from './testing-read.ts';
+
+/** Who may use each pack of a list, as its column says. */
+const audienceOf=(body:string)=>[...body.matchAll(/<td data-label="谁能用"[^>]*>([\s\S]*?)<\/td>/g)].map(match=>match[1].replace(/<[^>]+>/g,'').trim());
 
 const detailContext=(kind:string,checks:unknown[]=[])=>{
  const principal={id:'reader',name:'合成成员',role:'user'};
  const pack={id:'synthetic-detail',kind,version:'1.0.0',title:'合成详情',owner:'admin',withdrawn:false,digest:'a'.repeat(64),samples:{},published_at:'2026-11-02T00:00:00.000Z'};
- return {principal,admin:false,url:new URL('http://127.0.0.1/console/workflows/'+pack.id),userName:async(id:string)=>id,chrome:(title:string,options:Record<string,unknown>)=>({title,...options,user:{name:principal.name,role:'成员',admin:false}}),deps:{packs:{list:async()=>[pack]},workflows:{byDigest:async()=>({requirements:[],checks})},records:{teams:{memberships:async()=>[]},authorizations:{teamsOf:async()=>({teams:[],all:false})}}}} as unknown as PageContext;
+ return {principal,admin:false,url:new URL('http://127.0.0.1/console/workflows/'+pack.id),userName:async(id:string)=>id,chrome:(title:string,options:Record<string,unknown>)=>({title,...options,user:{name:principal.name,role:'成员',admin:false}}),deps:{packs:{list:async()=>[pack]},workflows:{byDigest:async()=>({manifest:{description:'合成说明'},requirements:[],checks})},records:{teams:{memberships:async()=>[]},authorizations:{teamsOf:async()=>({teams:[],all:false})}}}} as unknown as PageContext;
 };
 
 test('check descriptors display the module and selected export instead of an object coercion',async()=>{
@@ -17,14 +21,13 @@ test('check descriptors display the module and selected export instead of an obj
   {id:'second',title:'具名导出',function:{module:'functions/named.ts',export:'verify'},judges:'target'},
   {id:'third',title:'解释器',interpreter:'structure@1',judges:'target'},
  ]);
- // The scripts of the checks are technical values: they stand on the last tab.
- assert.doesNotMatch(String((await packPage(ctx,'synthetic-detail')).body),/functions\/check\.ts/);
- ctx.url=new URL(ctx.url.href+'?tab=technical');
  const body=String((await packPage(ctx,'synthetic-detail')).body);
+ // The scripts of the checks are technical values: nobody reads them without opening them.
+ assert.doesNotMatch(body.replace(/<details\b(?![^>]*\bopen)[^>]*>[\s\S]*?<\/details>/g,''),/functions\/check\.ts/);
  assert.doesNotMatch(body,/\[object Object\]/);
  assert.match(body,/functions\/check\.ts/);assert.match(body,/default/);
  assert.match(body,/functions\/named\.ts/);assert.match(body,/verify/);assert.match(body,/structure@1/);
- const unsafe=detailContext('workflow',[{id:'escaped',function:{module:'functions/<script>.ts',export:'<unsafe>'},judges:'target'}]);unsafe.url=new URL(unsafe.url.href+'?tab=technical');
+ const unsafe=detailContext('workflow',[{id:'escaped',function:{module:'functions/<script>.ts',export:'<unsafe>'},judges:'target'}]);
  const escaped=String((await packPage(unsafe,'synthetic-detail')).body);
  assert.ok(escaped.includes('functions/&lt;script&gt;.ts'));assert.ok(escaped.includes('&lt;unsafe&gt;'));
 });
@@ -32,7 +35,7 @@ test('check descriptors display the module and selected export instead of an obj
 test('breadcrumbs keep distinct classifications without repeating the area a place already names',async()=>{
  for(const [kind,labels] of [['workflow',['工作流','合成详情']],['skill',['skill','合成详情']],['product',['知识库','产品知识来源','合成详情']],['system',['连接','业务系统接入','合成详情']]] as const){
   // The trail lists the places above; page() adds the page itself, by its title, as the last place.
-  const ctx=detailContext(kind);let places:string[]=[];ctx.chrome=(title,options)=>{places=[...(options?.crumbs??[]).map(String),title];return {title,user:null,csrf:null};};
+  const ctx=detailContext(kind);let places:string[]=[];ctx.chrome=(title,options)=>{places=[...(options?.crumbs??[]).map((place)=>String(place.label)),title];return {title,user:null,csrf:null};};
   await packPage(ctx,'synthetic-detail');
   assert.deepEqual(places.map(part=>part.replace(/<[^>]*>/g,'')),labels);
  }
@@ -47,21 +50,20 @@ test('received skills stay in their own group and team scopes disclose assignmen
  const ctx={principal:users[0],url:new URL('http://127.0.0.1/console/workflows'),userName:async(id:string)=>users.find(user=>user.id===id)?.name??'—',chrome:(title:string)=>({title,user:{name:'合成作者',role:'成员',admin:false}}),deps:{packs:{list:async()=>listings},records:{principals:{list:async()=>users},teams:{memberships:async()=>memberships},authorizations:{canPublish:async()=>false,usersOf:async()=>assignments,teamsOf:async()=>({teams:grants,all:false})}}}} as unknown as PageContext;
  const render=async(kind:'workflow'|'skill'='workflow')=>String((await packsPage(ctx,kind)).body);
  const body=await render(),skills=await render('skill');
- // One table per place: the row of a skill someone shared says so, and is not counted as the reader's own.
+ // The row of a skill someone shared names the member it belongs to.
  const rowOf=(body:string,title:string)=>[...body.matchAll(/<tr[\s\S]*?<\/tr>/g)].find(match=>match[0].includes(title))?.[0]??'';
- assert.match(rowOf(skills,'合成受权技能'),/data-pack-scope="shared"/);assert.doesNotMatch(skills,/data-pack-scope="personal"/);
- assert.match(rowOf(body,'合成团队工作流'),/data-pack-scope="team"/);
+ assert.match(rowOf(skills,'合成受权技能'),/合成协作者/);
  // Decision 151: each place lists its own kind only, and a skill's row links into the skills place.
  assert.ok(!body.includes('合成受权技能'));assert.ok(!skills.includes('合成团队工作流'));
  assert.match(skills,/href="\/console\/skills\/synthetic-shared\?/);assert.match(body,/href="\/console\/workflows\/synthetic-team\?/);
- const audience=(body:string)=>[...body.matchAll(/<span data-pack-audience>([^<]*)<\/span>/g)].map(match=>match[1]);
+ const audience=(body:string)=>audienceOf(rowOf(body,'合成团队工作流'));
  assert.deepEqual(audience(body),['团队 合成团队甲']);
  memberships=[];assert.deepEqual(audience(await render()),['已分配给当前账户（合成作者）']);
  ctx.admin=true;ctx.principal={...ctx.principal,role:'admin'};
  assert.deepEqual(audience(await render()),['合成作者']);
  assignments=[];assert.deepEqual(audience(await render()),['尚未指定成员']);
  assignments=['owner','peer','disabled'];assert.deepEqual(audience(await render()),['合成作者、合成协作者'],'a disabled member is not named');
- grants=[{id:'tm_a',name:'合成团队甲'},{id:'tm_b',name:'合成团队乙'}];assert.deepEqual(audience(await render()),['团队 合成团队甲、团队 合成团队乙']);
+ grants=[{id:'tm_a',name:'合成团队甲'},{id:'tm_b',name:'合成团队乙'}];assert.deepEqual(audience(await render()),['团队 合成团队甲、合成团队乙']);
 });
 
 test('workflow and skill details retain the scope counts of their own place without including the other kinds',async()=>{
@@ -69,7 +71,7 @@ test('workflow and skill details retain the scope counts of their own place with
  const listings=[{...base,id:'workflow-one',title:'合成工作流',kind:'workflow'},{...base,id:'workflow-two',title:'合成第二工作流',kind:'workflow'},{...base,id:'skill-one',title:'合成技能',kind:'skill'},{...base,id:'skill-one',title:'合成旧技能',kind:'skill',version:'0.9.0',withdrawn:true},{...base,id:'system-one',title:'合成系统',kind:'system'},{...base,id:'product-one',title:'合成产品',kind:'product'}];
  const ctx={principal,admin:false,url:new URL('http://127.0.0.1/console/workflows?scope=all'),userName:async()=>principal.name,chrome:(title:string,extra:object)=>({title,...extra,csrf:null,user:{name:principal.name,role:'成员',admin:false}}),deps:{packs:{list:async()=>listings},workflows:{byDigest:async()=>null},records:{teams:{memberships:async()=>[]},authorizations:{canPublish:async()=>false,teamsOf:async()=>({teams:[],all:false})}}}} as unknown as PageContext;
  // The counts of the scopes beside the navigation; a pack's own page also counts its tabs, which are not these.
- const counts=(body:string)=>[...body.matchAll(/<a href="\/console\/(?:workflows|skills)\?scope=\w+"(?: aria-current="page")?>[^<]*<span class="ch-count">([^<]+)<\/span><\/a>/g)].map(match=>match[1]);
+ const counts=(body:string)=>byRole(body,'link').filter(a=>/^\/console\/(?:workflows|skills)\?scope=\w+$/.test(a.attrs.href??'')).map(a=>/ (\S+)$/.exec(a.text)?.[1]);
  // All, mine, team: two workflows in one place, one skill (two versions of it) in the other.
  const workflows=String((await packsPage(ctx)).body);assert.deepEqual(counts(workflows),['2','0','2']);
  ctx.url=new URL('http://127.0.0.1/console/skills?scope=all');
@@ -88,9 +90,9 @@ test('member team scopes reveal neither assignment counts nor member names on ca
  const ctx={principal,admin:false,url:new URL('http://127.0.0.1/console/workflows?scope=team'),userName:async(id:string)=>{assert.ok(!hidden.includes(id),'member rendering must not resolve assignment names');return id==='admin'?'合成管理员':principal.name;},chrome:(title:string)=>({title,user:{name:principal.name,role:'成员',admin:false}}),deps:{packs:{list:async()=>[{...pack,assigned_to:assigned}]},workflows:{byDigest:async()=>null},records:{principals:{list:async()=>[principal,{id:'admin',name:'合成管理员',role:'admin'}]},teams:{memberships:async()=>[{id:'tm_a',name:'合成团队甲'}]},authorizations:{canPublish:async()=>false,teamsOf:async()=>({teams:[],all:false}),usersOf:async()=>{assert.fail('member rendering must not query assignments');}}}}} as unknown as PageContext;
  for(const ids of [[],hidden.slice(0,1),hidden]){
   assigned=ids;const cards=String((await packsPage(ctx)).body);
-  assert.deepEqual([...cards.matchAll(/<span data-pack-audience>([^<]*)<\/span>/g)].map(match=>match[1]),['团队 合成团队甲']);
+  assert.deepEqual(audienceOf(cards),['团队 合成团队甲']);
   const detail=String((await packPage(ctx,pack.id)).body);
-  assert.deepEqual([...detail.matchAll(/使用范围：([^<]*)/g)].map(match=>match[1]),['团队 合成团队甲']);
+  assert.match(detail,/>谁能用<[\s\S]{0,200}团队 合成团队甲</);
   for(const body of [cards,detail]){assert.doesNotMatch(body,/名成员|尚未指定成员/);for(const id of hidden)assert.ok(!body.includes(id));}
  }
 });

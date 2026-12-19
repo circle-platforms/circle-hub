@@ -4,18 +4,19 @@ export const HOST_ENV_PROBE_LINE = 'uname -sr; which curl nghttp h2load openssl 
 export const READ_LINES_PER_CASE = 6;
 const PLAIN_LINE = /^[A-Za-z][A-Za-z0-9_.:/-]*(?: [A-Za-z0-9_.:/-]+)*$/;
 
-export function readOnlyPrefixes(brief: string): string[] {
-  const stated = /只读前缀 ([^；。\n]+)[；。]/.exec(brief);
-  return stated ? stated[1]!.split('、').map((part) => part.trim()).filter((part) => part.startsWith('/')) : [];
-}
-
 const ONLY_OPTIONAL = /^(?: \[[^\[\]]*\])+$/;
 
-export function readableLines(brief: string, limit = READ_LINES_PER_CASE): string[] {
-  const prefixes = readOnlyPrefixes(brief), rows = brief.split('\n'), found: string[] = [];
+/**
+ * The commands of a brief that the booked device is asked for: a node block of the command tree (a `# <path>` line, then its
+ * syntax rows, the format of knowledge/commands.txt) under one of `prefixes` whose line takes no parameter or only optional ones.
+ * The caller hands over the prefixes the product declares read-only (`command_policy.read_only` of run.json); no sentence
+ * of the brief says which commands are read-only. A prefix that is not a path (an empty string would match every header) is dropped.
+ */
+export function readableLines(brief: string, prefixes: readonly string[], limit = READ_LINES_PER_CASE): string[] {
+  const allowed = prefixes.filter((prefix) => prefix.startsWith('/')), rows = brief.split('\n'), found: string[] = [];
   for (let at = 0; at < rows.length && found.length < limit; at++) {
     const header = /^# (\/\S+)$/.exec(rows[at]!);
-    if (!header || !prefixes.some((prefix) => header[1] === prefix || header[1]!.startsWith(prefix + '/'))) continue;
+    if (!header || !allowed.some((prefix) => header[1] === prefix || header[1]!.startsWith(prefix + '/'))) continue;
     let line: string;
     try { line = header[1]!.split('/').slice(2).map((word) => decodeURIComponent(word)).join(' '); } catch { continue; }
     if (!PLAIN_LINE.test(line) || found.includes(line)) continue;

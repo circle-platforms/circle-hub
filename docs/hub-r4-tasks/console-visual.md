@@ -3,13 +3,13 @@
 依据：
 - 所有者 2026-11-02 选定主题版本 A“石墨”：沉稳的仪器感，深色优先，三栏布局，品牌色作区域标识。要求同时提供浅色与深色两套。先定主题元素，再定结构，即每类元素怎样划分、同类元素的交互保持一致。图表、表格、文字和动效按新布局重新适配。
 - 随后所有者要求 Circle 保持相同的设计感（“同样的方案也要让circle保持相同设计感”）。因此设计规范由 Circle 工作台与 circle-hub 控制台共用。
-- 设计规范《Circle 设计规范》在 [`docs/design/circle-design-system/`](../design/circle-design-system/README.md)，效果图在 [Circle 仓库的文档](https://github.com/circle-platforms/circle/blob/main/docs/design/circle-design-system-screens.md)：
+- 设计规范《Circle 设计规范》在 `docs/design/circle-design-system/`（2026-12-09 起搬到 [Circle 组件库](https://github.com/circle-platforms/circle-design)，本仓库不再存副本），效果图在 [Circle 仓库的文档](https://github.com/circle-platforms/circle/blob/main/docs/design/circle-design-system-screens.md)：
   - `README.md`：品牌手册，含结构、交互、图表与用词规则；
   - `tokens.json`：深浅两套设定；
   - `components/bundle.css`：组件样式；
   - `components/<组件>/preview.html` 与 `README.md`：组件预览与用法；
   - `assets/Logos`：两个标志。
-  这份目录与 Circle 仓库里的副本逐字节相同，文件摘要记在 `docs/design/circle-design-system.sha256`。改规范时先改这份目录、更新摘要，再同步到 Circle。
+  当时这份目录与 Circle 仓库里的副本逐字节相同，文件摘要记在 `docs/design/circle-design-system.sha256`；2026-12-09 起规范只在 Circle 组件库里改（决定 271）。
 
 前提：页面重做与记忆（PR #132，`kw-console.md`）已完成，CI 通过，等所有者审阅合并。本任务在其基础上只改外观、结构与用词，不改功能。
 

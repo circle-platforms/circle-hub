@@ -52,7 +52,7 @@ test('initial passwords cannot bypass the first change through pages, APIs, mana
   assert.equal((await send('/console/team','GET',undefined,session)).status,303,'old console session is revoked');
   assert.equal((await send('/console/team','GET',undefined,elsewhere)).status,303,'every other console session of the account is revoked');
   assert.equal((await login({username:user.name,password:initial})).status,401);
-  const fresh=await login({username:user.name,password:next});assert.equal(fresh.headers.location,'/console/me','a member signs in to 我能做的事');
+  const fresh=await login({username:user.name,password:next});assert.equal(fresh.headers.location,'/console/overview','a member signs in to the same home as an administrator');
   assert.equal((await server.records.principals.authenticate('Bearer '+circle.token))?.id,user.id,'MCP token stays bound to its account');
 });
 test('a password that is not an initial one changes in a fresh session and ends every other session of the account',async()=>{
@@ -73,7 +73,7 @@ test('a password that is not an initial one changes in a fresh session and ends 
   assert.equal((await send('/console/me','GET',undefined,session)).status,303,'the session the change was made in is revoked');
   assert.equal((await send('/console/me','GET',undefined,elsewhere)).status,303,'every other console session of the account is revoked');
   assert.equal((await login({username:user.name,password:before})).status,401);
-  assert.equal((await login({username:user.name,password:next})).headers.location,'/console/me');
+  assert.equal((await login({username:user.name,password:next})).headers.location,'/console/overview');
 });
 test('only administrators reset a member password and the generated value is returned once',async()=>{
   const initial='synthetic-before-reset';
@@ -109,7 +109,7 @@ test('the failure limit also applies to unknown accounts and cannot be bypassed 
 test('a valid administrator token and a valid member token are both refused by the console sign-in, with no session',async()=>{
   assert.doesNotMatch((await send('/console/login')).body,/name="token"/,'the sign-in has no token field');
   const admin=await server.createUser('合成令牌管理员','admin'), member=await server.createUser('合成令牌成员');
-  for(const [user,landing] of [[admin,'/console/overview'],[member,'/console/me']] as const){
+  for(const [user,landing] of [[admin,'/console/overview'],[member,'/console/overview']] as const){
     assert.equal((await server.records.principals.authenticate('Bearer '+user.token))?.id,user.user.id,'the token is valid: it connects a Circle');
     for(const fields of [{token:user.token},{username:user.user.name,password:user.token}] as Record<string,string>[]){
       const refused=await login(fields), what=`${user.user.role}: ${Object.keys(fields).join(' and ')}`;
@@ -156,7 +156,7 @@ test('login preserves passwords as typed and accepts the same Unicode username l
   await server.records.principals.createUser(server.admin.principal,name,'user',{password,mustChange:false});
   assert.equal((await login({username:name,password:password.trim()})).status,401);
   const signed=await login({username:name,password});
-  assert.equal(signed.status,303);assert.equal(signed.headers.location,'/console/me','a member signs in to 我能做的事');
+  assert.equal(signed.status,303);assert.equal(signed.headers.location,'/console/overview','a member signs in to the same home as an administrator');
 });
 
 test('username failures lock a source for every account and an account from every source, and neither lock reaches the other',async t=>{
