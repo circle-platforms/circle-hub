@@ -583,4 +583,50 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal((await settled(second)).outcome, 'effective');
     assert.equal(submissions, before + 2); await release(nextBooking);
   });
+  test('a post-intent unsent dispatch does not spend the effect budget and a repeat submit_result dispatches anew', async t => {
+    const admin = bed.hub.admin.principal, registry = dispatch().registry;
+    const base = await registry.readSource(executor); assert.ok(base);
+    await registry.update(admin, executor, { ...base.source, submit_timeout_ms: 12000 });
+    const put = bed.hub.records.store.put.bind(bed.hub.records.store);
+    let delayed = false;
+    bed.hub.records.store.put = (async (input: any, tx?: any) => {
+      const stored = await put(input, tx);
+      if (!delayed && input.kind === 'action' && input.body?.detail?.phase === 'intent') {
+        delayed = true;
+        await new Promise(resolve => setTimeout(resolve, 12500));
+      }
+      return stored;
+    }) as typeof bed.hub.records.store.put;
+    const booked = await booking();
+    t.after(async () => {
+      bed.hub.records.store.put = put;
+      await registry.update(admin, executor, base.source);
+    });
+    try {
+      const p = await plan(booked); const before = submissions;
+      const first = await verify(p);
+      const unsent = await settled(first);
+      assert.equal(unsent.outcome, 'not_dispatched', JSON.stringify(unsent));
+      assert.equal(unsent.not_sent, true, JSON.stringify(unsent));
+      assert.equal(unsent.frozen, false, JSON.stringify(unsent));
+      assert.equal(submissions, before);
+      const retried = (await client.call('submit_result', first.sent!)).out;
+      const nextNote = retried.dispatch?.find(note => note.job && note.job !== unsent.job);
+      assert.ok(nextNote?.job, JSON.stringify(retried.dispatch));
+      let secondState: JobStatus | undefined;
+      for (let i = 0; i < 600; i++) {
+        const job = (await readRunJobs(bed.hub.records, dispatch(), admin, first.run)).find(row => row.job === nextNote.job);
+        if (job?.ended) { secondState = job.status; break; }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.ok(secondState);
+      assert.equal(secondState.outcome, 'effective', JSON.stringify(secondState));
+      assert.equal(submissions, before + 1);
+      await resultReport(secondState);
+    } finally {
+      bed.hub.records.store.put = put;
+      await registry.update(admin, executor, base.source);
+      await release(booked);
+    }
+  });
 });

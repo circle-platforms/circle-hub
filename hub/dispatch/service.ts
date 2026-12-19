@@ -21,7 +21,7 @@ import { checkEffectBoundary, incompleteEffectBoundary, deny, refusalText, type 
 import { verifiedContent } from './content.ts';
 import { WHOLE_HUB, canonicalBytes, canonicalize, sha256Hex, type AuthorizationRecord, type ActionBody, type ArtifactSource, type Principal, type RecordsKit, type Transaction } from '../records/api.ts';
 import type { LeaseService, HolderSnapshot } from '../leases/api.ts';
-import type { WorkflowStore } from '../ports.ts';
+import type { RunDetail, WorkflowStore } from '../ports.ts';
 import { labelOf, isCallErrorCategory, type CallErrorCategory, type EffectOutcome, type Disposition, type EffectMark, type QualifierMark, type RequestKind, type ActionKind, type ActionResult, type LeaseOp, type EffectClass, type RetrySafety, type Signing, type Verdict, type Reason, VerdictSchema, isDisposition, isEffectOutcome, isVerdict } from '../../contracts/generated/vocabulary.ts';
 import { worseVerdict } from '../../contracts/src/validation.ts';
 import { at, bind, mapped, registrationMissing, type CallRole, type ExecutorDefinition } from './definition.ts';
@@ -234,14 +234,30 @@ export class DispatchService {
       frozen: unknown || missingReceipt, ...(typeof result?.body.detail.reference === 'string' ? { result: result.body.detail.reference } : {}), events: events.length, ...(gap||missingFact ? { missing_fact:[missingFact,gap?.missing_fact].filter(Boolean).join('；') } : {}),
       ...(gap?{next_action:String(gap.next_action)}:pendingReport&&!unknown&&!missingReceipt?{next_action:typeof end?.body.detail.next_action==='string'?end.body.detail.next_action:`circle-hub job resume ${job}；只读补报告，不重交`}:riskDisposed ? {next_action:'处置已完成，原效果保留未知；后续作业须重新核验与授权，不得将原请求当作未执行重交'} : unknown || missingReceipt ? { next_action: typeof uncertainty?.body.detail.next_action==='string'?uncertainty.body.detail.next_action:`circle-hub job resume ${job}；只读原请求，不重交` } : typeof end?.body.detail.next_action === 'string' ? { next_action: end.body.detail.next_action } : !isDone(events) ? { next_action: `circle-hub job resume ${job}` } : {}) };
   }
+  private memoizedRuns(seed?: { by: Principal; id: string; detail: RunDetail | null }): VerificationPort {
+    const cache = new Map<string, Promise<RunDetail | null>>();
+    if (seed) cache.set(`${seed.by.id}\0${seed.id}`, Promise.resolve(seed.detail));
+    return {
+      ...this.options.runs,
+      getRun: (p, id) => {
+        const key = `${p.id}\0${id}`;
+        let hit = cache.get(key);
+        if (!hit) {
+          hit = this.options.runs.getRun(p, id).catch((err) => { cache.delete(key); throw err; });
+          cache.set(key, hit);
+        }
+        return hit;
+      },
+    };
+  }
   /** Read-only clause-3 diagnosis: no connector session, policy replay, reservation or journal write. */
-  async explainRelease(by:Principal,run:string,executor:string){
+  async explainRelease(by:Principal,run:string,executor:string,runs:VerificationPort=this.memoizedRuns()){
     await this.registry.admin(by);const registered=await this.registry.get(executor);
     if(!registered)throw new Error('执行器对当前账户不可用；先用 executor list 核对编号');
     const d=registered.definition;
     const unresolved=missingOwnershipCertification(d);
     try{
-      const gate=await prepareEffectGate({records:this.options.records,runs:this.options.runs,workflows:this.options.workflows,by,run,executor,definition:d,resolved_digest:registered.resolved_digest,now:this.now});
+      const gate=await prepareEffectGate({records:this.options.records,runs,workflows:this.options.workflows,by,run,executor,definition:d,resolved_digest:registered.resolved_digest,now:this.now});
       const rows=[];
       for(const row of gate.context.effects){
         const applicable=row.resource_kind==='executor'&&row.action==='submit'&&row.effect_class===gate.context.write.effect_class&&row.trigger===gate.context.trigger;
@@ -249,17 +265,17 @@ export class DispatchService {
       }
       // The gate dispatch applies after every release condition: the run's lineage holds every resource key the executor declares.
       // Reported beside the clause-3 verdict, not inside it: dispatchAccepted picks its executor by `satisfied` and then lets the dispatch itself refuse and tell the runner.
-      const coverage=await this.explainCoverage(by,run,d);
+      const coverage=await this.explainCoverage(by,run,d,runs);
       return {run_sha256:releaseDigest(run),executor_sha256:releaseDigest(executor),satisfied:registered.definition.enabled&&rows.some(row=>row.applicable&&row.checks.every(check=>check.satisfied===true)),checks:[{condition:'executor.enabled',label:'执行器已启用',satisfied:d.enabled,fields:[]} as ReleaseCheck,...(!rows.length?[{condition:'release.rows',label:'冻结包声明了效果行',satisfied:false,fields:[]} as ReleaseCheck]:[])],rows,unresolved,lease_coverage:coverage};
     }catch(error){
-      const proof=await inspectInput(by,run,d,this.options.records,this.options.runs,this.options.workflows,this.now());
+      const proof=await inspectInput(by,run,d,this.options.records,runs,this.options.workflows,this.now());
       return {run_sha256:releaseDigest(run),executor_sha256:releaseDigest(executor),satisfied:false,checks:[...proof.checks,...releaseFailure(error)],rows:[],unresolved,lease_coverage:null as ReleaseCheck|null};
     }
   }
   /** The lease-coverage clause of explain-release: read-only, names the declared keys the lineage lacks, never contacts the executor. */
-  private async explainCoverage(by:Principal,run:string,d:ExecutorDefinition):Promise<ReleaseCheck>{
+  private async explainCoverage(by:Principal,run:string,d:ExecutorDefinition,runs:VerificationPort=this.options.runs):Promise<ReleaseCheck>{
     const condition='lease.coverage',label='同一谱系持有执行器声明的全部资源键';
-    const proof=await inspectInput(by,run,d,this.options.records,this.options.runs,this.options.workflows,this.now());
+    const proof=await inspectInput(by,run,d,this.options.records,runs,this.options.workflows,this.now());
     if(!proof.input)return {condition,label,satisfied:null,fields:[],missing_fact:'派发前提尚未全部核对通过，无法确定运行的谱系和发起用户，因此还不能判断租约是否覆盖',next_action:'先处理上面未满足的放行条件，再重跑 job explain-release'};
     try{
       const {missing}=await this.coverage(proof.input.ancestors,proof.input.user,d.resources,d.submit_timeout_ms+d.max_run_ms);
@@ -474,10 +490,11 @@ export class DispatchService {
     // When every candidate refuses, the runner is told the conditions of the nearest (refusalRankOf); the registry order
     // decides only among equals.
     const bound = boundSourceDigests(detail.run.sources);
+    const candidateRuns = this.memoizedRuns({ by: admin, id: run, detail });
     for (const candidate of candidates) {
       const manifestBound = typeof candidate.definition.manifest_sha256 === 'string' && bound.has(candidate.definition.manifest_sha256);
       try {
-        const explanation = await this.explainRelease(admin, run, candidate.id);
+        const explanation = await this.explainRelease(admin, run, candidate.id, candidateRuns);
         if (explanation.satisfied) { released.push(candidate); continue; }
         const checks = releaseChecksOf(explanation), rank = refusalRankOf(checks, manifestBound);
         if (rank < refusalRank) { refusalRank = rank; refusalChecks = checks; refusalExecutor = candidate.id; }

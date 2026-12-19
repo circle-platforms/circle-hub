@@ -1143,3 +1143,49 @@ test('execution_parts responder global part + DUT segment part allows read-only 
   assert.ok(checkContractShape(piggyback.docs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(piggyback.docs)));
   assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: piggyback.slots }), /设备调用没有绑定原始动作的执行身份/);
 });
+
+test('pure responder seat covers segment-labeled responder setup execution_parts while forbidding cross-seat material split', () => {
+  const { profile, peerObj, peerGlobal } = twoSeatManagedFixture();
+  // Add a non-CLI seat method (analogous to importKey/importCert) on peerObj
+  const withMaterial: typeof profile = {
+    ...profile,
+    allowed: [
+      ...profile.allowed,
+      { object: peerObj, method: 'importKey', parameters: { host: 'runner_option', asset: 'runner_option' } },
+    ],
+    responder_services: [
+      { name: 'tls-small', host: 'dut1', ip: '192.0.2.130', target_addresses: ['192.0.2.130', '192.0.2.131'], temporary_tls_endpoint: true },
+    ],
+  };
+  const recomposition = {
+    record: {
+      execution_parts: [
+        { atom_id: 'a2', segment: { named: false }, depth: 2, quote: 'segment下测试支持的协议', identity: { from_plan: true } },
+        { atom_id: 'a3', segment: { named: false }, depth: 2, quote: 'segment下测试支持的协议', identity: { from_plan: true } },
+      ],
+    },
+  };
+  const responderCfg = { object: peerObj, method: session.method, args: ['widget health interval 60 192.0.2.130'], keywords: { context: peerGlobal.id }, author_step_refs: ['a2'] };
+  const responderMat = { object: peerObj, method: 'importKey', args: ['tls_h1', 'cert/k.key'], keywords: {}, author_step_refs: ['a2'] };
+  const dutSegReq = { object: session.object, method: session.method, args: ['echo 192.0.2.130'], keywords: { context: session.id }, author_step_refs: ['a3'] };
+  const opts = { profile: withMaterial, executionRequirements: [{ criterion: 'tls-small@1', after: 3 }] };
+
+  // 1. Responder setup (a2) on peerObj global + DUT action (a3) on segment passes cleanly.
+  const scope = requiredContext(undefined, recomposition, withMaterial.execution_contexts, [responderCfg, responderMat, dutSegReq], opts);
+  assert.deepEqual(scope, [
+    { atom_id: 'a2', segment: null, identity: peerGlobal.identity },
+    { atom_id: 'a3', segment: session.segment, identity: session.identity },
+  ]);
+  assert.deepEqual(executionContextGaps(withMaterial, [responderCfg, responderMat, dutSegReq], scope, opts), []);
+
+  // 2. Splitting peerObj.importKey('tls_h1') with DUT CLI referencing 'tls_h1' and NO peerObj CLI MUST fail.
+  const dutWrongCfg = { object: session.object, method: session.method, args: ['ssl host virtual tls_h1 vs1'], keywords: { context: session.id }, author_step_refs: ['a2'] };
+  const splitScope = requiredContext(undefined, recomposition, withMaterial.execution_contexts, [dutWrongCfg, responderMat, dutSegReq], opts);
+  const splitGaps = executionContextGaps(withMaterial, [dutWrongCfg, responderMat, dutSegReq], splitScope, opts);
+  assert.ok(splitGaps.some(g => g.verdict === 'fail' && g.pointer === '/steps/1'), JSON.stringify(splitGaps));
+
+  // 3. Downgrading the DUT segment action (a3) to DUT global MUST still fail (scope null).
+  const globalProfile = { ...withMaterial, execution_contexts: [...(withMaterial.execution_contexts ?? []), { ...session, id: 'dut-global', segment: null, identity: 'observer' }] };
+  const dutWrongGlobal = { object: session.object, method: session.method, args: ['echo 192.0.2.130'], keywords: { context: 'dut-global' }, author_step_refs: ['a3'] };
+  assert.equal(requiredContext(undefined, recomposition, globalProfile.execution_contexts, [responderCfg, responderMat, dutWrongGlobal], { ...opts, profile: globalProfile }), null);
+});

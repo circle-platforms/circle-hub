@@ -1,4 +1,4 @@
-import { coversOriginals } from './runner-version.ts';
+import { coversOriginals, observationFor } from './runner-version.ts';
 import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
 import {refusalText} from './refusal-form.ts';
@@ -221,6 +221,65 @@ export function checkAddresses(input: unknown): Outcome[] {
         const key=addressKey(address);
         if(key&&authored.has(key)&&!reaching.length){if(!kept.includes(address))kept.push(address);continue;}
         out.push(refute(s,'driver_no_path',`查询发不到目标：${step.object}.${step.method} 在清单设备 ${host.device} 上执行，它的接口（${interfacesOf(bed,host.device).join('、')||'清单未列'}）都不在 ${address} 所在网段，清单也没有声明路由；这一步的输出被断言读取，上机只会超时或网络不可达。下一步：改由与 ${address} 同网段的主机发起（${reaching.length?reaching.join('、'):'清单里没有这样的主机'}），或把目标换成 ${host.device} 所在网段上的被测设备接口地址`,v.pointer));
+      }
+    }
+  }
+  const extractStepIps = (step: { args: unknown[]; keywords?: Record<string, unknown> }): Array<{ ip: string; key: string; pointerSuffix: string }> => {
+    const found: Array<{ ip: string; key: string; pointerSuffix: string }> = [];
+    const scanText = (text: string, suffix: string) => {
+      for (const m of text.matchAll(/(?<![0-9.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9.])/g)) {
+        const key = addressKey(m[0]);
+        if (key) found.push({ ip: m[0], key, pointerSuffix: suffix });
+      }
+      for (const m of text.matchAll(/\[([0-9a-fA-F:.]+)\]/g)) {
+        const key = addressKey(m[1]!);
+        if (key) found.push({ ip: m[1]!, key, pointerSuffix: suffix });
+      }
+    };
+    step.args.forEach((v, idx) => { if (typeof v === 'string' && v) scanText(v, `args/${idx}`); });
+    for (const [k, v] of Object.entries(step.keywords ?? {})) if (typeof v === 'string' && v) scanText(v, `keywords/${k}`);
+    return found;
+  };
+  const bedServiceRows = Array.isArray(s.bed_services) ? s.bed_services.filter(isRecord) : [];
+  const seatDeviceOf = (object: string): string | undefined => s.profile!.seats.find((seat) => seat.object === object)?.device;
+  for (const req of slots.execution_requirements ?? []) {
+    const step = slots.steps[req.after - 1];
+    if (!step || step.input_register) continue;
+    const rule = observationFor(s.profile!, step, req.criterion);
+    if (!rule?.resource || rule.equals?.nat_readback_matches === true) continue;
+    const svc = bedServiceRows.find((row) => row.name === rule.resource);
+    if (!svc || svc.proto === 'local') continue;
+    const allowedMap = new Map<string, string>();
+    const rawTargets = [
+      ...(typeof svc.ip === 'string' ? [svc.ip] : []),
+      ...(Array.isArray(svc.target_addresses) ? svc.target_addresses.filter((v): v is string => typeof v === 'string') : []),
+    ];
+    for (const addr of rawTargets) {
+      const k = addressKey(addr);
+      if (k && !allowedMap.has(k)) allowedMap.set(k, addr);
+    }
+    if (!allowedMap.size) continue;
+    const stepPtr = blockMeta(slots) && step.origin ? '/data' + step.origin : `/data/steps/${req.after - 1}`;
+    const stepIps = extractStepIps(step);
+    for (const hit of stepIps) {
+      if (!allowedMap.has(hit.key) && !authorWrote(hit.ip)) {
+        out.push(refute(s, 'param_value', `位置 ${stepPtr}/${hit.pointerSuffix}：步骤绑定判据 ${req.criterion}（服务 ${String(svc.name)}），收到目标地址 ${hit.ip}，允许 ${[...allowedMap.values()].join('、')}`, `${stepPtr}/${hit.pointerSuffix}`));
+      }
+    }
+    if ((svc.provisioned_in_task === true || svc.temporary_tls_endpoint === true) && typeof svc.host === 'string') {
+      const configuredVips = new Map<string, string>();
+      for (const prev of slots.steps.slice(0, req.after - 1)) {
+        if (prev.cleanup || seatDeviceOf(prev.object) !== svc.host) continue;
+        for (const hit of extractStepIps(prev)) {
+          if (allowedMap.has(hit.key) && !configuredVips.has(hit.key)) configuredVips.set(hit.key, hit.ip);
+        }
+      }
+      if (configuredVips.size > 0) {
+        for (const hit of stepIps) {
+          if (allowedMap.has(hit.key) && !configuredVips.has(hit.key)) {
+            out.push(refute(s, 'param_value', `位置 ${stepPtr}/${hit.pointerSuffix}：应答主机 ${svc.host} 前置步骤已配置地址 ${[...configuredVips.values()].join('、')}，但请求收到 ${hit.ip}，允许 ${[...configuredVips.values()].join('、')}`, `${stepPtr}/${hit.pointerSuffix}`));
+          }
+        }
       }
     }
   }

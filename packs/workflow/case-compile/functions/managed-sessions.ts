@@ -97,6 +97,31 @@ function plannedContexts(claim: Record<string, unknown>, sessions: readonly Mana
       const seatDeviceOf = (object: string): string | undefined => options.profile!.seats.find(seat => seat.object === object)?.device;
       const nonResponder = collectPlannedContexts(claim, sessions, steps, responderHostDevices, seatDeviceOf);
       if (nonResponder.length > 0) return nonResponder;
+      // When a multi-part action delegates responder service provisioning to a pure responder host
+      // (whose sessions are global) while another action runs in a segment on the DUT, resolve that
+      // atom's part to the responder's managed session without allowing the DUT action to downgrade.
+      if (typeof claim.atom_id === 'string' && claim.atom_id) {
+        const hasDutSegmentStep = steps.some((step) => {
+          if (step.cleanup) return false;
+          const dev = seatDeviceOf(step.object);
+          if (dev && responderHostDevices.has(dev)) return false;
+          const sess = managedSession({ execution_contexts: sessions }, step.object, step.method, step.keywords.context);
+          return Boolean(sess && sess.segment !== null);
+        });
+        if (hasDutSegmentStep) {
+          const responderSelected: ExecutionContext[] = [];
+          let hasNonResponderForAtom = false;
+          for (const step of steps) {
+            if (step.cleanup || !step.author_step_refs?.includes(claim.atom_id)) continue;
+            const dev = seatDeviceOf(step.object);
+            if (!dev || !responderHostDevices.has(dev)) { hasNonResponderForAtom = true; continue; }
+            const sess = managedSession({ execution_contexts: sessions }, step.object, step.method, step.keywords.context);
+            if (!sess || !(actorFromPlan(claim.identity) || claim.identity === sess.identity)) continue;
+            if (!responderSelected.some(s => sameContext(s, sess))) responderSelected.push({ segment: sess.segment, identity: sess.identity });
+          }
+          if (!hasNonResponderForAtom && responderSelected.length > 0) return responderSelected;
+        }
+      }
     }
   }
   return collectPlannedContexts(claim, sessions, steps);
@@ -210,6 +235,56 @@ function activeResponderHostDevices(profile: RuntimeProfile, steps: readonly Pla
   return hosts;
 }
 
+function responderMaterialSplitGaps(
+  profile: RuntimeProfile,
+  steps: readonly PlanStep[],
+  responderHostDevices: ReadonlySet<string>,
+  dutDevices: ReadonlySet<string>,
+  seatDeviceOf: (object: string) => string | undefined,
+): AuthorityGap[] {
+  if (!responderHostDevices.size) return [];
+  const gaps: AuthorityGap[] = [];
+  for (const [index, step] of steps.entries()) {
+    if (step.cleanup) continue;
+    const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
+    if (!call || Object.values(call.parameters).includes('device_cli')) continue;
+    const stepDevice = seatDeviceOf(step.object);
+    if (!stepDevice || !responderHostDevices.has(stepDevice) || dutDevices.has(stepDevice)) continue;
+    const responderCliSteps = steps.filter((other) => {
+      if (other.cleanup) return false;
+      const otherCall = profile.allowed.find(row => row.object === other.object && row.method === other.method);
+      return Boolean(otherCall && Object.values(otherCall.parameters).includes('device_cli') && seatDeviceOf(other.object) === stepDevice);
+    });
+    const hostArg = typeof step.args[0] === 'string' ? step.args[0].trim().replace(/^"|"$/g, '') : '';
+    const tokenIn = (list: readonly PlanStep[], token: string): boolean => {
+      if (!token) return false;
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<![A-Za-z0-9_.-])${escaped}(?![A-Za-z0-9_.-])`);
+      return list.some(s => s.args.some(a => typeof a === 'string' && re.test(a)));
+    };
+    const dutCliSteps = steps.filter((other) => {
+      if (other.cleanup) return false;
+      const otherCall = profile.allowed.find(row => row.object === other.object && row.method === other.method);
+      const dev = seatDeviceOf(other.object);
+      return Boolean(otherCall && Object.values(otherCall.parameters).includes('device_cli') && dev && dutDevices.has(dev));
+    });
+    const missingResponderCli = responderCliSteps.length === 0;
+    const hostSplitToDut = Boolean(hostArg) && !tokenIn(responderCliSteps, hostArg) && tokenIn(dutCliSteps, hostArg);
+    if (missingResponderCli || hostSplitToDut) {
+      const allowedResponder = (profile.execution_contexts ?? [])
+        .filter(s => seatDeviceOf(s.object) === stepDevice)
+        .map(s => `${s.object}.${s.method} context=${s.id}`);
+      gaps.push({
+        document: 'profile',
+        pointer: `/steps/${index}`,
+        verdict: 'fail',
+        message: `位置 /steps/${index}：收到应答座位调用 ${step.object}.${step.method}${hostArg ? `(${hostArg})` : ''}，但对应配置步骤未落在同一应答座位 ${stepDevice} 上；允许在该应答座位使用 ${listed(allowedResponder.length ? allowedResponder : [step.object])}`,
+      });
+    }
+  }
+  return gaps;
+}
+
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
@@ -225,8 +300,11 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
         .filter((d): d is string => Boolean(d)),
     );
     const responderHostDevices = activeResponderHostDevices(profile, steps, options);
+    const splitGaps = responderMaterialSplitGaps(profile, steps, responderHostDevices, dutDevices, seatDeviceOf);
+    if (splitGaps.length) return splitGaps;
     const covered = new Set<number>();
     const partDevices = new Map<number, Set<string>>();
+    let dutCovered = false;
     for (const [index, step] of steps.entries()) {
       const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
       if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
@@ -237,6 +315,7 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
         if (!step.cleanup) for (const [i, part] of required.entries()) {
           if (sameContext(part, session) && step.author_step_refs?.includes(part.atom_id)) {
             covered.add(i);
+            if (!stepDevice || dutDevices.has(stepDevice)) dutCovered = true;
             if (stepDevice && responderHostDevices.size > 0 && dutDevices.size > 0) {
               let seen = partDevices.get(i);
               if (!seen) { seen = new Set<string>(); partDevices.set(i, seen); }
@@ -261,17 +340,31 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
       ) {
         continue;
       }
-      if (session && stepDevice && responderHostDevices.has(stepDevice) && !dutDevices.has(stepDevice)) continue;
+      if (session && stepDevice && responderHostDevices.has(stepDevice) && !dutDevices.has(stepDevice)) {
+        if (!step.cleanup) for (const [i, part] of required.entries()) {
+          if (step.author_step_refs?.includes(part.atom_id) && (part.identity === session.identity || actorFromPlan(part.identity))) {
+            covered.add(i);
+            let seen = partDevices.get(i);
+            if (!seen) { seen = new Set<string>(); partDevices.set(i, seen); }
+            seen.add(stepDevice);
+            const hasDut = [...seen].some(d => dutDevices.has(d));
+            if (hasDut) {
+              return [{ document: 'profile', pointer: '/steps/' + index, message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }];
+            }
+          }
+        }
+        continue;
+      }
       return [{ document: 'profile', pointer: '/steps/' + index, message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }];
     }
-    return covered.size === required.length ? [] : missing('原始动作的执行部分没有逐项绑定到设备调用');
+    return covered.size === required.length && (!dutDevices.size || dutCovered) ? [] : missing('原始动作的执行部分没有逐项绑定到设备调用');
   }
   if (required !== undefined && !validContext(required)) return missing('原始用例的执行上下文不完整或有冲突');
   const choices = required && profile.execution_contexts?.filter(row => sameContext(row, required));
   if (required && !choices?.length) return missing('运行环境没有声明与用例分区和身份一致的受管会话');
   const dutDevices = new Set((choices ?? []).map(c => seatDeviceOf(c.object)).filter((d): d is string => Boolean(d)));
   const responderHostDevices = required ? activeResponderHostDevices(profile, steps, options) : new Set<string>();
-  const gaps: AuthorityGap[] = [];
+  const gaps: AuthorityGap[] = responderMaterialSplitGaps(profile, steps, responderHostDevices, dutDevices, seatDeviceOf);
   let dutExecution = false;
   for (const [i, step] of steps.entries()) {
     const call = profile.allowed.find(row => row.object === step.object && row.method === step.method);
