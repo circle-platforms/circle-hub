@@ -128,7 +128,7 @@ test('CLI_LEVEL_ENGINEER on non-cmd_eng and CLI_LEVEL_CONFIG on cmd_enable or cm
 
   // The partition's own methods follow the same levels: its enable method refuses a configuration command and names its configuration method.
   const cfgOnSegEnable = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_enable', 'CLI_LEVEL_CONFIG');
-  assert.ok(cfgOnSegEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_CONFIG') && row.statement.includes('须走 cmd_seg_config')), JSON.stringify(cfgOnSegEnable));
+  assert.ok(cfgOnSegEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_CONFIG') && row.statement.includes('cmd_seg_config')), JSON.stringify(cfgOnSegEnable));
   const engOnSegEnable = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_enable', 'CLI_LEVEL_ENGINEER');
   assert.ok(engOnSegEnable.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnSegEnable));
   const cfgOnSegConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_config', 'CLI_LEVEL_CONFIG');

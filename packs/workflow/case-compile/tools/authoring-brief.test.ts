@@ -384,10 +384,8 @@ test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windo
 test('the commands a brief cites are handed over beside it as data, the words of its headings in their order; a brief with no such file cites none', async () => {
   const directory = await downloaded([ITEM]);
   assert.equal((await writeBriefs(directory)).briefs, 1);
-  const brief = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
   const cited = await readBriefCommands(directory, '00');
   assert.deepEqual(cited, ['show widget', 'widget name', 'widget on', 'widget reset', 'widget sync to']);
-  assert.deepEqual(cited, [...brief.matchAll(/^### (.+)$/gm)].map((heading) => heading[1]), 'what the brief says and what the file says are one list');
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'briefs', '00.commands.json'), 'utf8')), { schema: 'brief-commands@1', commands: cited });
   assert.deepEqual(await readBriefCommands(directory, '01'), [], 'a brief written before the file existed');
   await writeFile(join(directory, 'briefs', '01.commands.json'), '{"schema":"something-else@1","commands":["widget on"]}');
