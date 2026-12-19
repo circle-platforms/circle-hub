@@ -75,7 +75,7 @@
       "path": "/plmquery/product/all/",
       "response": "json",
       "envelope": true,
-      "max_bytes": 4194304,
+      "max_bytes": 134217728,
       "timeout_ms": 30000,
       "read": true,
       "description": "全部产品"
@@ -101,7 +101,7 @@
       },
       "response": "json",
       "envelope": "when_present",
-      "max_bytes": 16777216,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "一个产品的全部构建（带信封或裸数组，不分页）"
@@ -120,7 +120,7 @@
       },
       "response": "json",
       "envelope": "when_present",
-      "max_bytes": 16777216,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "keep": [
@@ -166,7 +166,7 @@
       },
       "response": "json",
       "envelope": true,
-      "max_bytes": 16777216,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "缺陷详情（读接口，用 POST）"
@@ -223,7 +223,7 @@
       },
       "response": "json",
       "envelope": "when_present",
-      "max_bytes": 16777216,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "按条件列出缺陷：只收产品、状态、严重程度、经办人、创建人和最后修改时间段几个条件（至少一个、各值的精确格式由读法函数检查；列表接口不分页）"
@@ -263,7 +263,7 @@
       },
       "response": "json",
       "envelope": true,
-      "max_bytes": 16777216,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "需求详情（读接口，用 POST）"
