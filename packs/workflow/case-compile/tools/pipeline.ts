@@ -86,9 +86,12 @@ export interface PipelineState {
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; files: Record<string, string>; asked: Record<string, number> };
 }
-export interface Action { label: string; subagent_type: string; description: string }
+/** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. */
+export interface Action { label: string; subagent_type: string; description: string; autoid?: string }
 export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string; retried?: true }>; queued: number; all_done: boolean; message: string;
+  /** By stage, the cases that will still be handed a task of that stage: those not there yet. The tasks in `actions` and those at work are not counted. */
+  pending: { recompose: number; write: number; audit: number };
   waiting?: Array<{ label: string; reason: string }>;
   excluded?: Array<{ label: string; reason: string }>;
 }
@@ -98,6 +101,7 @@ export type RunTool = (skill: string, tool: string, args: string[], stdin?: stri
 const RECOMPOSER = 'case-compile:compile-recomposer', WRITER = 'case-compile:compile-writer', AUDITOR = 'case-fidelity:fidelity-auditor';
 const NOTE_CHARS = 1500;
 const label = (stage: 'recompose' | 'write' | 'audit', k: string) => `${stage === 'recompose' ? '重组' : stage === 'write' ? '编写' : '审计'} ${k}`;
+const taskFor = (c: CaseState, stage: 'recompose' | 'write' | 'audit', subagent_type: string, description: string): Action => ({ label: label(stage, c.k), subagent_type, description, ...(c.autoid ? { autoid: c.autoid } : {}) });
 const RUNNING: Stage[] = ['recomposing', 'writing', 'auditing'];
 export const words = (run: ToolRun) => `${run.stderr.trim()}\n${run.stdout.trim()}`.trim().slice(0, NOTE_CHARS);
 
@@ -274,7 +278,7 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   c.stage = 'recomposing'; c.attempts.recompose += 1; note = noteFor(c, note); delete c.pending;
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'recompose', '--case', c.autoid, '--brief', join(state.recompose_dir, 'items', `${c.recompose.index}.json`), '--out', join(state.records_dir, `${c.recompose.index}.json`), '--task-file', join('tasks', 'recompose', `${c.k}-${c.attempts.recompose}.md`), '--run', state.recompose_dir, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成重组任务失败（${c.autoid}）：${words(brief)}`);
-  return (c.action = { label: label('recompose', c.k), subagent_type: RECOMPOSER, description: brief.stdout.trim() });
+  return (c.action = taskFor(c, 'recompose', RECOMPOSER, brief.stdout.trim()));
 }
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
   const audits = join('cases', c.k, 'audit');
@@ -287,7 +291,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${c.attempts.write}.md` : `${c.k}-${c.attempts.write}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  return (c.action = { label: label('write', c.k), subagent_type: WRITER, description: brief.stdout.trim() });
+  return (c.action = taskFor(c, 'write', WRITER, brief.stdout.trim()));
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
 async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
@@ -732,7 +736,7 @@ async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Actio
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${c.audits}.md`);
   const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(c.decision ? ['--note', c.decision] : [])]);
   if (made.code !== 0) throw new Error(`生成保真盲审任务失败（${c.autoid}）：${words(made)}`);
-  return (c.action = { label: label('audit', c.k), subagent_type: AUDITOR, description: made.stdout.trim() });
+  return (c.action = taskFor(c, 'audit', AUDITOR, made.stdout.trim()));
 }
 
 async function reviewZoneVerdicts(audits: string): Promise<string[]> {
@@ -830,6 +834,9 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   const queued = state.cases.filter((c) => c.stage === 'queued' || c.stage === 'accepted' || auditWaits(c)).length;
   const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.excluded ?? '' }));
   const allDone = !running.length && !queued && !actions.length;
+  // A case is handed its stages in order, so one that has not reached a stage will still be handed it
+  const before = (...stages: Stage[]) => state.cases.filter((c) => stages.includes(c.stage)).length;
+  const pending = { recompose: before('queued'), write: before('queued', 'recomposing', 'accepted'), audit: before('queued', 'recomposing', 'accepted', 'writing') + state.cases.filter(auditWaits).length };
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
   const retried = stopped.filter((row) => row.retried).length;
   const message = [
@@ -841,7 +848,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     excluded.length ? `${excluded.length} 条不放进自动化用例 Excel` : '',
     waiting.length ? `等待 ${waiting.length} 条` : '',
   ].filter(Boolean).join('，');
-  return { actions, running, ready, stopped, queued, all_done: allDone, message, ...(waiting.length ? { waiting } : {}), ...(excluded.length ? { excluded } : {}) };
+  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
 async function saveState(path: string, state: PipelineState) {

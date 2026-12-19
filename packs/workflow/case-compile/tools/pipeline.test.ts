@@ -76,6 +76,9 @@ test('init queues every case paired by node and starts six recomposers; the seve
   const step = JSON.parse(out.join(''));
   assert.deepEqual(step.actions.map((a: { label: string }) => a.label), ['重组 00', '重组 01', '重组 02', '重组 03', '重组 04', '重组 05']);
   assert.match(step.message, /^待派 6 个子代理，在跑 6 个，排队 2 条，就绪 0 条$/);
+  // each task names its case by the mind map's id, and the step says, stage by stage, how many cases will still be handed a task
+  assert.deepEqual(step.actions.map((a: { autoid?: string }) => a.autoid), [0, 1, 2, 3, 4, 5].map((n) => `99000000000000100${n}`));
+  assert.deepEqual(step.pending, { recompose: 2, write: 8, audit: 8 });
   assert.equal((JSON.parse(readFileSync('pipeline.json', 'utf8')) as PipelineState).open, 'open-compile.json', 'the state keeps the open file the merge takes');
   assert.equal(step.queued, 2);
   const asked = async (): Promise<{ actions: Array<{ label: string; subagent_type: string; description: string }>; queued: number }> => {

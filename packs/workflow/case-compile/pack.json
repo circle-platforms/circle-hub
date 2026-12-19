@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.31.1",
+  "version": "3.31.2",
   "kind": "workflow",
   "dependencies": [
     {
@@ -864,7 +864,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "b6152f76aea17f1af6d6a30da8dc0ba0b80a2390038d624460a4ffe50bda5d2d",
+      "sha256": "d64cfec1f807c196f399cb843e94ecf5fb36156a99c40a874892a64f1d88f86e",
       "size": 196519
     },
     {
@@ -904,7 +904,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "aa5dfd8718f5f14a68b9abee4f96d93603e9b30035bc91b07169fbed3d38e253",
+      "sha256": "8afb00f1bdf661ebaa186d7b484a0a0d9e5433fbadf5d50b7f3e0f586711840a",
       "size": 196523
     },
     {
@@ -994,7 +994,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "fc6373847f5be05fe592f5935a6eadaef5060c7609d7dfeaa7e388c897e8ff5d",
+      "sha256": "a695d6dc5073b3ae86b2c12cc2265aeb36950e58b0257bb1596ade743e62ae5a",
       "size": 196472
     },
     {
@@ -1039,7 +1039,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "579bb3d1c0355f7db8cf59a83c74166aef57030dbf1cd4c4763c31560163ca08",
+      "sha256": "2b646baf2b70aff0c19eab52161826ceb23cf517e402ba268160608578b25331",
       "size": 196476
     },
     {
@@ -1144,7 +1144,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "7e3c96ae9a38b132592bd8a6dc5fbb55876b37b7f5f1c88560fae29ac14b084b",
+      "sha256": "d2f4d3c6c282902fbafdfc4416adc215fca337d0a3e50cf1288bd2ae2020e89b",
       "size": 553
     },
     {
@@ -1299,8 +1299,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "7d35af35488778b6081ce4cd46bd7797f2f642b80068fcfb5e1ca45aaaec0de0",
-      "size": 149210
+      "sha256": "3bb39aa049f7aa5795a7be74b973b7971e35bf2b4092828aec0603be466a54c0",
+      "size": 150078
     },
     {
       "path": "tools/plan-fields.md",
@@ -1354,8 +1354,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "92e9613dc273e938e44911469df18261f34c9278bb04243275efe8bfd33d3e15",
-      "size": 61609
+      "sha256": "a87e23079e106faf13a7c53cf6a64f872dfa750da9a3babdbac9a3e3715575b4",
+      "size": 62887
     }
   ]
 }

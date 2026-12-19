@@ -46,6 +46,11 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   // the rework: the two that did not pass were analysed and written again, each with the plan that ran, stamped with the run its batch was judged in
   const analysed = ran.agents.filter((label) => label.startsWith('失败分析 ')), rewritten = ran.agents.filter((label) => label.startsWith('编写 '));
   assert.deepEqual([analysed.length, rewritten.length], [2, count + 2], '两条做了失败分析，这两条各多写了一次');
+  // what the client shows of the launch: each subagent is named by its stage, its case's number and the mind map's id of the case, and the
+  // total last said for a stage is the number of subagents the stage was sent
+  const stages = ['重组', '编写', '审计', '失败分析'];
+  assert.deepEqual(ran.agents.filter((label) => !/^(重组|编写|审计|失败分析) \d+ · \d+$/.test(label)), [], '每个子代理的名字带着它那条用例的脑图 id');
+  assert.deepEqual(ran.totals, Object.fromEntries(stages.map((stage) => [stage, ran.agents.filter((label) => label.startsWith(stage + ' ')).length])), '各阶段报的总数就是派出的子代理数：' + JSON.stringify(ran.totals));
   const opened = json(join(ran.folder, 'open-compile.json')), merges = ['merge-1', 'merge-1-b2'].map((dir) => json(join(ran.folder, dir, 'open-merge.json')));
   assert.deepEqual(merges.map((one) => [one.plan_run, one.batch]), [[opened.plan_run, 1], [opened.plan_run, 2]]);
   const judged = merges.map((one) => one.batch_plan_run as string);

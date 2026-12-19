@@ -32,6 +32,8 @@ export interface FlowRun {
   commands: Array<{ label: string; code: number }>;
   /** The label of every subagent the workflow started. */
   agents: string[];
+  /** By stage, the number of subagents the workflow last said the stage will run (`phase(title, { total })`). */
+  totals: Record<string, number>;
   /** The number of cases in each submission the devices got during this launch, in order. */
   submissions: number[];
   /** The original cases the devices failed during this launch. */
@@ -235,7 +237,9 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
-  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, () => undefined)) as Record<string, unknown>;
+  const totals: Record<string, number> = {};
+  const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };
+  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, commands, agents, totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }
