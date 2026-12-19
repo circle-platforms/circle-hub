@@ -1,10 +1,12 @@
 import {EffectRecord} from '../../contracts/src/resources.ts';
+import type { Claim } from '../../contracts/src/claim.ts';
 import {isEffectOutcome} from '../../contracts/generated/vocabulary.ts';
 import type { ActionBody, Principal, RecordsKit, StoredRecord, Transaction } from '../records/api.ts';
 import type { ActionKind, ActionResult } from '../../contracts/generated/vocabulary.ts';
-import { newId, sha256Hex, canonicalBytes } from '../records/api.ts';
+import { IntegrityError, newId, sha256Hex, canonicalBytes } from '../records/api.ts';
 import type { HolderSnapshot } from '../leases/api.ts';
 import type { VerifiedInput } from './proof.ts';
+import { holdingReservationCandidates } from './read-runs.ts';
 export interface JobBinding { run?:string; job: string; initiated_by: string; acting_by?: string; executor: string; executor_digest: string; executor_source_digest?:string; variables?:import('../../contracts/src/variables.ts').OrdinaryVariableUse[]; target_key: string; scope?: {target:string;origin:string}; input: VerifiedInput | null; user: string; resources: string[]; fences?: HolderSnapshot[]; context?: Record<string, unknown>; }
 export type Event = StoredRecord<ActionBody>;
 export class Journal {
@@ -25,9 +27,32 @@ export class Journal {
   }
   async events(job: string,tx?:Transaction): Promise<Event[]> { return this.records.store.findMany<ActionBody>({ key: 'dispatch.job', values: [job], kind: 'action' },tx); }
   async targets(resources: readonly string[]): Promise<Event[]> { return this.records.store.findMany<ActionBody>({ key: 'dispatch.resource', values: resources.map(r => sha256Hex(r)), kind: 'action' }); }
-  async blockers(executor:string,target:string,origin:string,resources:readonly string[]):Promise<string[]> {
+  async blockers(executor:string,target:string,origin:string,resources:readonly string[],options:{openTries?:number;openWaitMs?:number}={}):Promise<string[]> {
     // Discover legacy reservations too, then inspect complete histories in bounded batches. A phase allow-list
     // drops terminal/refreeze/answer records and cannot establish whether a physical reservation still owns anything.
+    const followed = await holdingReservationCandidates(this.records.store, options);
+    if (followed !== null) {
+      const jobs: string[] = [];
+      for (const candidate of followed) {
+        let matches =
+          candidate.executor === executor ||
+          candidate.resources.some((key) => resources.includes(key)) ||
+          (candidate.scope?.target ?? candidate.input_target) === target ||
+          candidate.scope?.origin === origin;
+        if (!matches && !candidate.scope) {
+          const bytes = candidate.executor_digest ? await this.records.objects.get(candidate.executor_digest) : null;
+          if (!bytes) matches = true;
+          else {
+            const d = JSON.parse(new TextDecoder().decode(bytes));
+            matches = d.target === target || new URL(d.endpoint).origin === origin;
+          }
+        }
+        if (matches) jobs.push(candidate.job);
+      }
+      if (jobs.length === 0) return [];
+      const histories = await this.histories(jobs);
+      return jobs.filter((job) => holdsPhysicalTarget(histories.get(job) ?? []));
+    }
     const reservations=await this.records.store.findMany<ActionBody>({kind:'action',key:'dispatch.phase',values:['reservation']});
     const candidates=new Map<string,JobBinding>();
     for(const reservation of reservations){const b=reservation.body.detail.binding as JobBinding|undefined;
@@ -86,10 +111,31 @@ export class Journal {
       visibility: { readers: [binding.user], admins: true, packs: [], shareable: false }, readTier: 'function_bytes_only', name: complete ? 'response.json' : 'incomplete-response.json' });
     return { reference: `src:${source.body.sha256}`, record: `rec:${source.digest}` };
   }
+  async hydrateJudgments(binding: JobBinding | undefined): Promise<Claim[] | undefined> {
+    const input = binding?.input;
+    if (!input) return undefined;
+    if (Array.isArray(input.judgments)) return input.judgments;
+    if (typeof input.judgments_sha256 === 'string') {
+      const bytes = await this.records.objects.get(input.judgments_sha256);
+      if (!bytes || sha256Hex(bytes) !== input.judgments_sha256) {
+        throw new IntegrityError('作业缺少匹配的模型判断前提原件');
+      }
+      const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+      if (!Array.isArray(parsed)) throw new IntegrityError('作业模型判断前提原件格式无效');
+      return parsed as Claim[];
+    }
+    return undefined;
+  }
   async binding(job: string): Promise<JobBinding> {
     const event = (await this.events(job)).find(e => e.body.detail.phase === 'reservation');
     if (!event) throw new Error('作业对当前账户不可用');
-    return event.body.detail.binding as unknown as JobBinding;
+    const raw = event.body.detail.binding as unknown as JobBinding;
+    if (raw.input && raw.input.judgments === undefined && typeof raw.input.judgments_sha256 === 'string') {
+      const judgments = await this.hydrateJudgments(raw);
+      const { judgments_sha256: _sha, ...restInput } = raw.input;
+      return { ...raw, input: { ...restInput, ...(judgments ? { judgments } : {}) } };
+    }
+    return raw;
   }
 }
 export const newJob = () => sha256Hex(newId('job'));
@@ -122,7 +168,7 @@ export function holdsPhysicalTarget(events:readonly Event[]):boolean{
  if(end.outcome==='not_dispatched')return !(end.submit_invoked===false||end.phase==='boundary_refused'||lastIntent<0);
  return false;
 }
-export const isDone = (events: readonly Event[]) => events.some(e => e.body.detail.done === true);
+export function isDone(events: readonly Event[]): boolean { return events.some(e => e.body.detail.done === true); }
 export const eventOf = (events: readonly Event[], phase: string) => [...events].reverse().find(e => e.body.detail.phase === phase);
 export const digestOfValue = (value: unknown) => sha256Hex(canonicalBytes(value));
 

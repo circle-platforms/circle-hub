@@ -104,6 +104,16 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       if (answer !== null && !answer.ok) { bytes = Buffer.from('运行没有开运行后再绑定的输入（工作流没有声明，或开运行时给的是已受理结果的 rec: 引用，已冻结）；运行和已受理结果用 /run-export/<运行> 导出\n'); note = '运行没有开运行后再绑定的输入'; }
       else if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(answer.body)); note = '开运行后再绑定的输入'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
     }
+    else if (jobsOnly && deps.runs.exportJobs) {
+      status = 404; bytes = ABSENT; note = '运行不可见';
+      const listed = await deps.runs.exportJobs(principal, run);
+      if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-jobs@1', run, jobs: listed.jobs })); note = '运行的作业'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+    }
+    else if (successorsOnly && deps.runs.exportSuccessors) {
+      status = 404; bytes = ABSENT; note = '运行不可见';
+      const listed = await deps.runs.exportSuccessors(principal, run);
+      if (listed) { status = 200; bytes = Buffer.from(canonicalBytes({ schema: 'run-successors@1', run, successors: listed.successors })); note = '运行的后继'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+    }
     else {
       status = 404; bytes = ABSENT; note = '运行不可见';
       // Only the whole export hands the accepted result and its submission out; the run, its jobs, its successors, its knowledge and one of its sources need the run alone.
